@@ -67,7 +67,8 @@ public sealed class AutoMaintenanceTests : IDisposable
             if (f.RefreshFailure is not null) return Task.FromException<ModelDiscoveryRefreshResult>(f.RefreshFailure);
             f.Candidates.AddRange(f.AddedOnRefresh);
             f.AddedOnRefresh.Clear();
-            return Task.FromResult(new ModelDiscoveryRefreshResult { Outcome = "refreshed" });
+            foreach (ModelDiscoveryCandidate candidate in f.Candidates) candidate.LastSeenUtc = _now;
+            return Task.FromResult(new ModelDiscoveryRefreshResult { Outcome = "refreshed", ObservedUtc = _now });
         },
         RefreshMediaDiscovery = ct =>
         {
@@ -131,6 +132,53 @@ public sealed class AutoMaintenanceTests : IDisposable
         f.Candidates.First(c => c.Key == cands[0].Key).Revision = "r2";
         var r3 = await svc.RunAsync("manual", default);
         Assert.Contains(r3.Proposals, p => p.Key == cands[0].Key && p.Revision == "r2");
+    }
+
+    [Theory]
+    [InlineData("cooldown", null)]
+    [InlineData("offline", null)]
+    [InlineData("failed", "timeout")]
+    [InlineData("refreshed", null)]
+    public async Task Missing_fresh_refresh_witness_never_proposes_a_cached_candidate(string outcome, string? error)
+    {
+        var f = new Fakes();
+        var library = Cand("cached", "fixture/coder", 4L << 30, "r1", "trending");
+        library.LastSeenUtc = _now;
+        f.Candidates.Add(library);
+        f.RefreshOverride = _ => Task.FromResult(new ModelDiscoveryRefreshResult { Outcome = outcome, ErrorCode = error });
+
+        var result = await Make(f).RunAsync("manual", default);
+
+        Assert.DoesNotContain(result.Proposals, p => p.Key == library.Key);
+    }
+
+    [Fact]
+    public async Task Fresh_trending_is_preferred_at_equal_fit_without_displacing_a_gpu_fit_or_including_retained_rows()
+    {
+        var f = new Fakes();
+        var old = Cand("old", "fixture/coder-old", 4L << 30, "r1", "trending");
+        var gpu = Cand("gpu", "fixture/coder-gpu", 4L << 30, "r1", "popular");
+        var trending = Cand("z-trend", "fixture/coder-trend", 4L << 30, "r1", "trending");
+        var lessRecent = Cand("a-trend", "fixture/coder-less-recent", 4L << 30, "r1", "trending");
+        var fewerDownloads = Cand("0-trend", "fixture/coder-fewer-downloads", 4L << 30, "r1", "trending");
+        var spill = Cand("spill", "fixture/coder-spill", 30L << 30, "r1", "trending");
+        old.LastSeenUtc = _now.AddHours(-1);
+        gpu.LastSeenUtc = trending.LastSeenUtc = lessRecent.LastSeenUtc = fewerDownloads.LastSeenUtc = spill.LastSeenUtc = _now;
+        trending.PublisherUpdatedUtc = _now.AddHours(-1);
+        lessRecent.PublisherUpdatedUtc = _now.AddHours(-2);
+        lessRecent.PublisherDownloads = 9999;
+        fewerDownloads.PublisherUpdatedUtc = lessRecent.PublisherUpdatedUtc;
+        fewerDownloads.PublisherDownloads = 99;
+        f.Candidates.AddRange([old, gpu, trending, lessRecent, fewerDownloads, spill]);
+        f.RefreshOverride = _ => Task.FromResult(new ModelDiscoveryRefreshResult { Outcome = "refreshed", ObservedUtc = _now });
+
+        var result = await Make(f).RunAsync("manual", default);
+
+        Assert.Equal(new[] { "z-trend", "a-trend", "0-trend", "gpu", "spill" },
+            result.Proposals.Where(p => p.Kind == "new_candidate").Select(p => p.Key));
+        Assert.Contains("not a local quality or speed result", result.Proposals.First(p => p.Key == trending.Key).Reason);
+        Assert.DoesNotContain(result.Proposals, p => p.Key == old.Key);
+        Assert.Equal(0, f.DownloadCalls);
     }
 
     [Fact]

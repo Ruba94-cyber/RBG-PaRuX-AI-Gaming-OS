@@ -32,7 +32,7 @@ public sealed class ModelDiscoveryCandidate
     public DateTime? PublisherUpdatedUtc { get; set; }
     public long? PublisherDownloads { get; set; }
     /// <summary>Provenance labels of the public feeds that listed this repository revision
-    /// (popular, new, recently_updated). Discovery provenance only: never quality evidence.</summary>
+    /// (popular, new, recently_updated, trending). Discovery provenance only: never quality evidence.</summary>
     public List<string> DiscoveryCohorts { get; set; } = new();
     public string IntegrityStatus { get; set; } = "unverified";
     public DateTime FirstSeenUtc { get; set; }
@@ -56,6 +56,9 @@ public sealed class ModelDiscoveryRefreshResult
 {
     public string Outcome { get; set; } = string.Empty;
     public int CandidateCount { get; set; }
+    /// <summary>Observation timestamp for a successful refresh performed by this call, never a cached or refused result.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? ObservedUtc { get; set; }
     public DateTime? NextRefreshUtc { get; set; }
     public string? ErrorCode { get; set; }
     public string? ReasonCode { get; set; }

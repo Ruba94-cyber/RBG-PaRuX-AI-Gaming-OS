@@ -32,6 +32,8 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
 
         ModelDiscoveryRefreshResult result = await service.RefreshAsync(CancellationToken.None);
         Assert.Equal("refreshed", result.Outcome);
+        Assert.Equal(_start, result.ObservedUtc);
+        Assert.Null((await service.RefreshAsync(CancellationToken.None)).ObservedUtc);
         ModelDiscoveryCatalog catalog = service.GetCatalog();
         Assert.Equal(1, catalog.SchemaVersion);
         Assert.Equal(2, catalog.Candidates.Count);

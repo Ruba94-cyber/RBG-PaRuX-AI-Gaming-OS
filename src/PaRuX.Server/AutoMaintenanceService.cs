@@ -365,10 +365,17 @@ internal sealed class AutoMaintenanceService
             ModelDiscoveryRefreshResult result = await RefreshDiscoveryWithInternetTokenAsync(ct).ConfigureAwait(false);
             report.DiscoveryOutcome = Clip(result.Outcome + (result.ErrorCode is null ? "" : ":" + result.ErrorCode));
             if (result.Outcome == "failed" || result.ErrorCode is not null) markFailed(true);
-            if (result.Outcome == "cancelled_internet_off") return;
-            if (fingerprint is null) return; // cannot rank without a hardware fingerprint
+            // Cached rows remain visible in Model Hub. Do not create a new maintenance notice
+            // from a cooldown, offline or failed refresh, or from rows retained from another batch.
+            if (result.Outcome != "refreshed" || result.ErrorCode is not null
+                || result.ObservedUtc is not { Kind: DateTimeKind.Utc } observedUtc
+                || observedUtc == default || observedUtc > _deps.UtcNow()
+                || !_deps.IsInternetEnabled() || _deps.IsGamingActive() || fingerprint is null)
+                return;
+            ct.ThrowIfCancellationRequested();
             var proposals = MaintenanceCandidateRanker.Rank(
-                _deps.DiscoveryCandidates(), _deps.ListInstalledModels(), fingerprint, snapshot?.Runtime, state.ProposedCandidates);
+                _deps.DiscoveryCandidates(), _deps.ListInstalledModels(), fingerprint, snapshot?.Runtime, state.ProposedCandidates,
+                observedUtc);
             foreach (MaintenanceProposal p in proposals)
             {
                 if (report.Proposals.Count >= MaintenanceCandidateRanker.MaxProposals) break;

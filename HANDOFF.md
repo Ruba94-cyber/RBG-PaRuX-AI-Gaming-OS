@@ -1,3 +1,8 @@
+## 2026-12-08 — Only surface fresh publisher observations in new maintenance proposals
+
+- This commit (base `04fde8c`) binds new maintenance notices to the exact successful catalogue refresh, excluding retained rows and suppressing fresh proposals on cooldown, offline, failure, Gaming or revocation. Within each capability and lane, hardware fit still comes first; Trending, update time and download count only break ties and never imply locally measured quality or speed. The cache and all explicit review, download and promotion gates stay unchanged; AUTO is not enabled.
+- Linux Release xUnit: 176 passed, 0 failed, 0 skipped, including 7 release-status contracts. The first build exposed an outdated direct ranker fixture; the updated lane fixture and final build passed. Native Model Hub recommendations, a live reference-PC cohort, local evaluation and actual promotion are NOT RUN.
+
 ## 2026-12-08 — Read image checkpoint provenance from the final submitted graph
 
 - This commit (base `61d9b0d`) observes managed image, edit, inpaint and variation loader literals at the same final-submission boundary as video. The shared reader requires the declared loader class or the explicit GGUF conversion, the matching file format and one bounded basename. Create shows an unattributed model as not recorded instead of using the result image name. No changes select, install or run a different model.

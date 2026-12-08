@@ -43,7 +43,7 @@ internal static class MaintenanceCandidateRanker
         IReadOnlyList<ManagedModelInfo> installed,
         HardwareFingerprint hardware,
         InstalledRuntime? runtime,
-        IReadOnlyDictionary<string, string> alreadyProposed)
+        IReadOnlyDictionary<string, string> alreadyProposed, DateTime observedUtc)
     {
         long vram = hardware.Adapters.Count == 0 ? 0 : hardware.Adapters.Max(a => a.DedicatedVramBytes);
         long ram = hardware.SystemRamBytes;
@@ -57,7 +57,7 @@ internal static class MaintenanceCandidateRanker
         var scored = new List<(ModelDiscoveryCandidate C, ModelSuitability Fit, string Cap, string Reason, int Cohort, ModelLaneAssignment Lane)>();
         foreach (ModelDiscoveryCandidate c in candidates)
         {
-            if (c.Disposition != "active" || c.IgnoredUtc is not null) continue;
+            if (c.Disposition != "active" || c.IgnoredUtc is not null || c.LastSeenUtc != observedUtc) continue;
             if (alreadyProposed.TryGetValue(c.Key, out string? rev) && rev == c.Revision) continue;
             if (c.DeclaredSizeBytes is not > 0) continue;
             string file = Path.GetFileName(c.RepoFilePath);
@@ -74,18 +74,22 @@ internal static class MaintenanceCandidateRanker
             string reason = bestInstalled >= 99
                 ? $"Criterion: hardware fit. No installed model covers {cap}; this candidate is estimated to {Describe(fit)}."
                 : $"Criterion: hardware fit. Estimated to {Describe(fit)}, better than the best installed {cap} model ({Describe(Fit(installedFits, cap))}).";
-            int cohort = c.DiscoveryCohorts.Any(x => x is "new" or "recently_updated") ? 0 : 1;
+            int cohort = c.DiscoveryCohorts.Contains("trending", StringComparer.Ordinal) ? 0
+                : c.DiscoveryCohorts.Any(x => x is "new" or "recently_updated") ? 1 : 2;
+            if (cohort == 0) reason += " Listed in Hugging Face Trending, not a local quality or speed result.";
             scored.Add((c, fit, cap, reason, cohort, ModelLaneClassifier.Assign(c.RepoId, file, c.DeclaredTags)));
         }
 
         var result = new List<MaintenanceProposal>();
-        // Each lane keeps its own ranking per capability: hardware fit first, then declared cohort, then key.
-        // Popularity is never used as quality.
+        // Each lane keeps its own bounded list per capability. Publisher signals break
+        // equal-fit ties only; they never override hardware fit or stand in for local evidence.
         var ranked = scored
             .GroupBy(x => (x.Lane.Lane, x.Cap))
-            .SelectMany(g => g.OrderBy(x => FitRank(x.Fit)).ThenBy(x => x.Cohort).ThenBy(x => x.C.Key, StringComparer.Ordinal).Take(MaxPerLaneCapability))
-            .OrderBy(x => x.Lane.Lane == ModelLaneClassifier.Standard ? 0 : 1).ThenBy(x => x.Cap, StringComparer.Ordinal)
-            .ThenBy(x => FitRank(x.Fit)).ThenBy(x => x.Cohort).ThenBy(x => x.C.Key, StringComparer.Ordinal);
+            .OrderBy(g => g.Key.Lane == ModelLaneClassifier.Standard ? 0 : 1).ThenBy(g => g.Key.Cap, StringComparer.Ordinal)
+            .SelectMany(g => g.OrderBy(x => FitRank(x.Fit)).ThenBy(x => x.Cohort)
+                .ThenByDescending(x => x.C.PublisherUpdatedUtc is { } updated && updated <= observedUtc ? updated : DateTime.MinValue)
+                .ThenByDescending(x => Math.Max(0, x.C.PublisherDownloads ?? 0))
+                .ThenBy(x => x.C.Key, StringComparer.Ordinal).Take(MaxPerLaneCapability));
         foreach (var s in ranked)
         {
             ModelRuntimeAssessment rt = ModelRuntimeRequirements.Evaluate(

@@ -330,6 +330,7 @@ internal sealed class ModelDiscoveryService
         string? reasonCode = null, string? message = null) => new()
     {
         Outcome = outcome, CandidateCount = catalog.Candidates.Count,
+        ObservedUtc = outcome == "refreshed" ? catalog.LastSuccessUtc : null,
         NextRefreshUtc = catalog.NextRefreshUtc, ErrorCode = catalog.LastErrorCode,
         ReasonCode = reasonCode, Message = message
     };

@@ -44,8 +44,10 @@ public sealed class ModelSuggestionLaneTests
             Cand("s-new", "o/c-coder-new", 4L << 30, "new"),               // fits GPU, new sorts first
             Cand("u-fit", "o/d-coder-abliterated", 4L << 30, "popular"),   // uncensored lane
         };
+        DateTime observed = new(2026, 10, 25, 12, 0, 0, DateTimeKind.Utc);
+        foreach (ModelDiscoveryCandidate candidate in cands) candidate.LastSeenUtc = observed;
         List<MaintenanceProposal> r = MaintenanceCandidateRanker.Rank(
-            cands, new List<ManagedModelInfo>(), hw, null, new Dictionary<string, string>());
+            cands, new List<ManagedModelInfo>(), hw, null, new Dictionary<string, string>(), observed);
         string[] standard = r.Where(p => p.Lane == "standard").Select(p => p.Key).ToArray();
         Assert.Equal(new[] { "s-new", "s-fit", "s-big" }, standard);
         MaintenanceProposal u = Assert.Single(r, p => p.Lane == "uncensored");
