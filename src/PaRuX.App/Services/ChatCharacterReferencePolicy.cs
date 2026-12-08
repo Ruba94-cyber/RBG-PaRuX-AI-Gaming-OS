@@ -83,10 +83,16 @@ internal static class ChatCharacterReferencePolicy
 
     private static string? TryExplicitStoryFollowUp(string text)
     {
+        int startLength = PrefixLength(text, "start a character storyboard:", "inizia uno storyboard del personaggio:");
+        if (startLength > 0)
+        {
+            if (!IsBoundedLine(text, startLength + 1 + 96)) return null;
+            string title = text[startLength..].Trim();
+            return IsBoundedLine(title, 96) ? "start " + title : null;
+        }
         const string addEnglish = "add storyboard scene:";
         const string addItalian = "aggiungi una scena allo storyboard:";
-        int prefixLength = text.StartsWith(addEnglish, StringComparison.OrdinalIgnoreCase) ? addEnglish.Length
-            : text.StartsWith(addItalian, StringComparison.OrdinalIgnoreCase) ? addItalian.Length : 0;
+        int prefixLength = PrefixLength(text, addEnglish, addItalian);
         if (prefixLength > 0)
         {
             if (!IsBoundedLine(text, prefixLength + 1 + MaximumSceneTextLength)) return null;
@@ -111,6 +117,10 @@ internal static class ChatCharacterReferencePolicy
             _ => null
         };
     }
+
+    private static int PrefixLength(string text, string english, string italian) =>
+        text.StartsWith(english, StringComparison.OrdinalIgnoreCase) ? english.Length
+            : text.StartsWith(italian, StringComparison.OrdinalIgnoreCase) ? italian.Length : 0;
 
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or Clear or Edit or Notice or Render or Video or VideoRender
@@ -208,7 +218,7 @@ internal static class ChatCharacterReferencePolicy
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
         if ((command is "show" or "check" or "assemble" or "assemble-narrated" or "runtime" or "render") && value.Length == 0) return new(command, string.Empty);
-        if (command == "new" && IsBoundedLine(value, 96)) return new("new", value);
+        if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command is "edit" or "move")
         {
@@ -340,6 +350,14 @@ internal static class ChatCharacterReferencePolicy
                 return ReferenceEquals(message, ActiveNarration(chat, target)) ? target : null;
             }
         return null;
+    }
+
+    internal enum StoryStartAdmission { Allowed, ExistingBoard, Busy }
+
+    internal static StoryStartAdmission AdmitStoryboardStart(Conversation chat, Storyboard? board, bool allowReplace)
+    {
+        if (HasActiveStoryJobs(chat)) return StoryStartAdmission.Busy;
+        return board != null && !allowReplace ? StoryStartAdmission.ExistingBoard : StoryStartAdmission.Allowed;
     }
 
     internal enum SceneRenderStage { Image, Video, Verify, Busy, Ambiguous }

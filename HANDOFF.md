@@ -1,3 +1,12 @@
+## 2026-12-08 — Start the first storyboard in normal Chat
+
+- An exact English or Italian request starts the first board with a valid same-chat pinned reference.
+  It cannot replace the active board. The explicit slash command still supports replacement, but both
+  paths refuse to start while a scene job is running. The response explains how to add the first scene.
+- Linux Release xUnit: 244 passed, zero failures or skips, including 7 plan contracts, 6 new cases and
+  the opt-in synthetic FFmpeg/ffprobe montage. C# syntax for the changed Desktop dispatch also passed.
+  Native Windows Chat creation, protection of an existing board and real media generation remain NOT RUN.
+
 ## 2026-12-08 — Add a storyboard scene from normal Chat
 
 - An exact English or Italian request with title, still prompt and motion prompt appends a scene in the

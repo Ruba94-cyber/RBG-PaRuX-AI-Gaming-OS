@@ -372,6 +372,52 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Start a character storyboard: The lighthouse.", true)]
+    [InlineData("Inizia uno storyboard del personaggio: The lighthouse.", true)]
+    [InlineData("How do I start a character storyboard: The lighthouse?", false)]
+    [InlineData("Start a character storyboard:", false)]
+    [InlineData("Start a character storyboard: The\nlighthouse", false)]
+    public void Normal_chat_start_is_explicit_and_never_uses_the_replace_command(string input, bool accepted)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: true);
+        Assert.Equal(accepted ? ChatCharacterReferencePolicy.Story : null, route.Action);
+        Assert.Null(ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin: false).Action);
+        if (!accepted) return;
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal("start", command.Operation);
+        Assert.Equal("The lighthouse.", command.Text);
+    }
+
+    [Fact]
+    public void Story_start_refuses_implicit_replacement_and_neither_route_replaces_during_a_scene_job()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        chat.Messages.Add(Action(chat, "pin", CreateImage(), digest));
+        var empty = ChatCharacterReferencePolicy.ReadStoryboard(chat);
+        Assert.Null(empty);
+        Assert.Equal(ChatCharacterReferencePolicy.StoryStartAdmission.Allowed,
+            ChatCharacterReferencePolicy.AdmitStoryboardStart(chat, empty, allowReplace: false));
+        AddStoryRecord(chat, "story-start", "The lighthouse");
+        var scene = AddStoryRecord(chat, "story-scene", "Pier | On the pier | Run");
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        Assert.Equal(ChatCharacterReferencePolicy.StoryStartAdmission.ExistingBoard,
+            ChatCharacterReferencePolicy.AdmitStoryboardStart(chat, board, allowReplace: false));
+        Assert.Equal(ChatCharacterReferencePolicy.StoryStartAdmission.Allowed,
+            ChatCharacterReferencePolicy.AdmitStoryboardStart(chat, board, allowReplace: true));
+
+        var running = Action(chat, "render", role: "assistant");
+        running.CharacterStorySceneId = scene.MessageId;
+        running.IsStreaming = true;
+        chat.Messages.Add(running);
+        Assert.Equal(ChatCharacterReferencePolicy.StoryStartAdmission.Busy,
+            ChatCharacterReferencePolicy.AdmitStoryboardStart(chat, board, allowReplace: false));
+        Assert.Equal(ChatCharacterReferencePolicy.StoryStartAdmission.Busy,
+            ChatCharacterReferencePolicy.AdmitStoryboardStart(chat, board, allowReplace: true));
+        Assert.True(ChatCharacterReferencePolicy.MatchesRenderStoryboard(chat, board));
+    }
+
+    [Theory]
     [InlineData("Add storyboard scene: Pier | At sunrise on the pier | Run to the boat.", true)]
     [InlineData("Aggiungi una scena allo storyboard: Pier | At sunrise on the pier | Run to the boat.", true)]
     [InlineData("How do I add storyboard scene: Pier | On the pier | Run?", false)]
