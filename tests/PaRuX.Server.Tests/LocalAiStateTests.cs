@@ -8,6 +8,7 @@ public sealed class LocalAiStateTests
     [Theory]
     [InlineData("Qwen3.8-27B Standard GPU", "Qwen3.8-27B · Standard")]
     [InlineData("Qwen3.8-27B Uncensored GPU", "Qwen3.8-27B · Uncensored")]
+    [InlineData("Qwen3.5-4B media assistant", "Media prompt assistant · Qwen3.5-4B")]
     [InlineData("Qwen3.5-4B Uncensored media assistant", "Media prompt assistant · Qwen3.5-4B")]
     [InlineData("Llama-3-8B Standard GPU", "Llama-3-8B · Standard")]
     [InlineData("Mistral-7B Uncensored CPU/Vulkan", "Mistral-7B · Uncensored")]

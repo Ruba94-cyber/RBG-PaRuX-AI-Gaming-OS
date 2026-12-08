@@ -49,6 +49,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         /// <summary>True for the narrow LoRA lane (CivitAI source, exact-host redirects, optional CivitAI token).</summary>
         public bool LoraLane;
         public bool DeferGuidedMediaPlacement;
+        public bool CreateOnlyPublication;
         /// <summary>The set request this file belongs to, or null for a single file.</summary>
         public SplitSetCompletionTracker? SplitSet { get; init; }
         public Entry(ModelDownloadStatus status, ModelDownloadRequest request,
@@ -948,6 +949,20 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
     public async Task<IReadOnlyList<ModelDownloadStatus>> StartModelDownloadPlanAsync(
         string repoId, string? quantization, ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct,
         string? setName = null, string? expectedRevision = null, string? directory = null, int? partCount = null)
+        => await StartPlannedDownloadsAsync(repoId, quantization, licenseEvidence, ct,
+            setName, expectedRevision, directory, partCount, requirePublisherPins: false);
+
+    /// <summary>Guided official downloads require an immutable reviewed revision and publisher pins
+    /// on every part, including a projector if selected by the planner.</summary>
+    internal Task<IReadOnlyList<ModelDownloadStatus>> StartVerifiedModelDownloadPlanAsync(
+        string repoId, string? quantization, ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct,
+        string? expectedRevision)
+        => StartPlannedDownloadsAsync(repoId, quantization, licenseEvidence, ct,
+            null, expectedRevision, null, null, requirePublisherPins: true);
+
+    private async Task<IReadOnlyList<ModelDownloadStatus>> StartPlannedDownloadsAsync(
+        string repoId, string? quantization, ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct,
+        string? setName, string? expectedRevision, string? directory, int? partCount, bool requirePublisherPins)
     {
         if (!ModelRevisionIdentity.IsValid(expectedRevision))
             throw new InvalidDataException("A valid reviewed repository revision is required before downloading this set.");
@@ -969,7 +984,14 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         if (CorporateMode.IsActive && (!CorporateMode.ModelDownloadsAllowed
             || files.Any(file => !CorporateModelDownloadPolicy.IsTextGgufFileName(file.FileName))))
             throw new InvalidDataException("Corporate Lite can download text GGUF models only when the model-download launcher is enabled. Vision projectors/media are not supported.");
-        string planKey = CreatePlanDownloadKey(plan, files);
+        if (requirePublisherPins && (files.Count == 0
+            || files.Any(file => !ModelDownloadProvenanceManifestStore.IsSafeFileName(file.FileName)
+                || file.SizeBytes <= 0 || !VerifiedDownload.IsValidSha256(file.Sha256))
+            || files.Select(file => file.FileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count))
+            throw new InvalidDataException("Every guided model file requires a distinct safe name, exact size and publisher SHA-256. Nothing was downloaded.");
+
+        // Never join an unpinned legacy transfer, even when it targets the same planned filenames.
+        string planKey = CreatePlanDownloadKey(plan, files) + (requirePublisherPins ? ":verified" : string.Empty);
         PlanStartSlot startSlot = AcquirePlanStartSlot(planKey);
         try
         {
@@ -978,7 +1000,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             {
                 if (FindInFlightPlanJobs(planKey) is { } existingJobs) return existingJobs;
                 _planDownloadJobs.TryRemove(planKey, out _);
-                return await StartModelDownloadPlanCoreAsync(plan, files, planKey, licenseEvidence, ct);
+                return await StartModelDownloadPlanCoreAsync(plan, files, planKey, licenseEvidence, ct, requirePublisherPins);
             }
             finally { startSlot.Gate.Release(); }
         }
@@ -1022,18 +1044,26 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
 
     private async Task<IReadOnlyList<ModelDownloadStatus>> StartModelDownloadPlanCoreAsync(
         ModelDownloadPlan plan, IReadOnlyList<ModelDownloadPlanFile> files, string planKey,
-        ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct)
+        ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct, bool requirePublisherPins)
     {
         var toFetch = new List<ModelDownloadPlanFile>();
         var alreadyLanded = new List<string>();
+        if (requirePublisherPins) EnsureGuidedLibraryIsNotLinked();
         foreach (ModelDownloadPlanFile file in files)
         {
+            ct.ThrowIfCancellationRequested();
             string destination = Path.Combine(ModelsDirectory, file.FileName);
-            if (!File.Exists(destination)) { toFetch.Add(file); continue; }
-            if (new FileInfo(destination).Length != file.SizeBytes)
+            if (requirePublisherPins)
+            {
+                if (!await IsVerifiedPlannedFilePresentAsync(destination, file, ct))
+                { toFetch.Add(file); continue; }
+            }
+            else if (!File.Exists(destination)) { toFetch.Add(file); continue; }
+            if (!requirePublisherPins && new FileInfo(destination).Length != file.SizeBytes)
                 throw new InvalidOperationException("A different " + file.FileName + " is already in the Managed Model Library. Remove it before downloading this model.");
             alreadyLanded.Add(file.FileName);
         }
+        if (requirePublisherPins && toFetch.Count == 0) return Array.Empty<ModelDownloadStatus>();
         if (toFetch.Count == 0)
             throw new InvalidOperationException("Every file of this model is already in the Managed Model Library.");
 
@@ -1069,10 +1099,12 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                     FileName = part.FileName,
                     DownloadUrl = part.DownloadUrl,
                     SizeBytes = part.SizeBytes,
+                    ExpectedSha256 = requirePublisherPins ? part.Sha256 : null,
                     LicenseEvidence = licenseEvidence
                 };
                 started.Add(await CreateDownloadCoreAsync(request, ct, triggerCompletionHandler: false,
-                    candidateKey: null, exactSizeBytes: null, requireAuthoritativeSize: false, splitSet: setCompletion));
+                    candidateKey: null, exactSizeBytes: requirePublisherPins ? part.SizeBytes : null,
+                    requireAuthoritativeSize: false, splitSet: setCompletion, createOnlyPublication: requirePublisherPins));
             }
         }
         catch
@@ -1082,6 +1114,52 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         }
         _planDownloadJobs[planKey] = started.Select(status => status.Id).ToArray();
         return started;
+    }
+
+    private static void EnsureGuidedLibraryIsNotLinked()
+    {
+        for (DirectoryInfo? parent = new(ModelsDirectory); parent is not null; parent = parent.Parent)
+        {
+            try
+            {
+                FileAttributes? attributes = TryReadGuidedPathAttributes(parent.FullName);
+                if (attributes.HasValue && IsReparsePoint(attributes.Value))
+                    throw new InvalidDataException("The guided managed library must not traverse a symbolic link.");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    private static string ModelPartialPath(string finalPath, bool createOnlyPublication) =>
+        finalPath + (createOnlyPublication ? ".guided-part" : ".partial");
+
+    private static FileAttributes? TryReadGuidedPathAttributes(string path)
+    {
+        try { return File.GetAttributes(path); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    private static async Task<bool> IsVerifiedPlannedFilePresentAsync(
+        string destination, ModelDownloadPlanFile file, CancellationToken ct)
+    {
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(destination); }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+            throw new IOException("An existing guided model path is not a regular managed file and was left unchanged.");
+        var before = new FileInfo(destination);
+        long beforeLength = before.Length;
+        DateTime beforeWrite = before.LastWriteTimeUtc;
+        if (!await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(destination, file.SizeBytes, file.Sha256!, ct))
+            throw new IOException("An existing guided model path changed during verification.");
+        var after = new FileInfo(destination);
+        if (!after.Exists || IsReparsePoint(after.Attributes)
+            || after.Length != beforeLength || after.LastWriteTimeUtc != beforeWrite)
+            throw new IOException("An existing guided model path changed during verification.");
+        return true;
     }
 
     private static string CreatePlanDownloadKey(ModelDownloadPlan plan, IReadOnlyCollection<ModelDownloadPlanFile> files)
@@ -1182,7 +1260,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             splitSet: resumedEntry?.SplitSet,
             allowUnclassifiedSafetensors: resumedEntry?.AllowUnclassifiedSafetensors ?? false,
             requiredSha256: resumedEntry?.DeferGuidedMediaPlacement == true ? resumedEntry.Status.Sha256 : null,
-            deferGuidedMediaPlacement: resumedEntry?.DeferGuidedMediaPlacement ?? false);
+            deferGuidedMediaPlacement: resumedEntry?.DeferGuidedMediaPlacement ?? false,
+            createOnlyPublication: resumedEntry?.CreateOnlyPublication ?? false);
     }
 
     /// <summary>Internal pinned companion path. The ordinary download API never grants the
@@ -1294,7 +1373,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         bool allowUnclassifiedSafetensors = false,
         string? requiredSha256 = null,
         bool loraLane = false,
-        bool deferGuidedMediaPlacement = false)
+        bool deferGuidedMediaPlacement = false,
+        bool createOnlyPublication = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (CorporateMode.IsActive && (!CorporateMode.ModelDownloadsAllowed
@@ -1386,7 +1466,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             && TryAnswerFromVerifiedFile(request, sha256, probedDeclaredSize) is { } inPlace)
             return inPlace;
 
-        long alreadyOnDisk = GetReusablePartialLength(request);
+        long alreadyOnDisk = GetReusablePartialLength(request, createOnlyPublication);
         long additionalBytes = AdmissionBytes(knownSize, alreadyOnDisk, TransferPolicy);
 
         // Admission only needs the shared managed-storage quota. Avoid probing physical drive
@@ -1426,7 +1506,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
             SplitSet = splitSet,
             DeclaredSizeBytes = probedDeclaredSize > 0 ? probedDeclaredSize : null,
             LoraLane = loraLane,
-            DeferGuidedMediaPlacement = deferGuidedMediaPlacement
+            DeferGuidedMediaPlacement = deferGuidedMediaPlacement,
+            CreateOnlyPublication = createOnlyPublication
         };
         _jobs[status.Id] = entry;
         if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
@@ -1773,9 +1854,9 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
     /// this sidecar; their main-branch rows remain resumable for compatibility, but an untracked
     /// partial is never appended to a newly revision-pinned download.
     /// </summary>
-    private static long GetReusablePartialLength(ModelDownloadRequest request)
+    private static long GetReusablePartialLength(ModelDownloadRequest request, bool createOnlyPublication)
     {
-        string partialPath = Path.Combine(ModelsDirectory, request.FileName) + ".partial";
+        string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, request.FileName), createOnlyPublication);
         string identityPath = partialPath + ".source.json";
         try
         {
@@ -1793,9 +1874,9 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         catch { return 0; }
     }
 
-    private static long PreparePartialForSource(ModelDownloadRequest request, long? expectedSizeBytes, string? expectedSha256)
+    private static long PreparePartialForSource(ModelDownloadRequest request, string partialPath,
+        long? expectedSizeBytes, string? expectedSha256, bool createOnlyPublication)
     {
-        string partialPath = Path.Combine(ModelsDirectory, request.FileName) + ".partial";
         string identityPath = partialPath + ".source.json";
         var expected = new PartialSourceIdentity
         {
@@ -1811,6 +1892,16 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         lock (PartialSourceIdentityLock)
         {
             Directory.CreateDirectory(ModelsDirectory);
+            if (createOnlyPublication)
+            {
+                EnsureGuidedLibraryIsNotLinked();
+                foreach (string path in new[] { partialPath, identityPath, identityPath + ".tmp", partialPath + ".validator" })
+                {
+                    if (TryReadGuidedPathAttributes(path) is { } attributes
+                        && (attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                        throw new InvalidDataException("A linked guided model staging path was left unchanged.");
+                }
+            }
             if (File.Exists(partialPath))
             {
                 bool hasIdentitySidecar = File.Exists(identityPath);
@@ -1827,11 +1918,13 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
                 bool identityCouldBeVerified = !hasIdentitySidecar || existing != null;
                 bool sameSource = identityCouldBeVerified && (existing == null
                     ? IsLegacyMainRevisionRequest(request)
-                    : IsSamePartialSource(existing, request));
+                    : IsSamePartialSource(existing, request)
+                        && (!createOnlyPublication || (existing.ExpectedSha256 == expectedSha256
+                            && existing.ExpectedSizeBytes == expectedSizeBytes)));
 
                 if (!sameSource)
                 {
-                    if (!request.DiscardPartial)
+                    if (createOnlyPublication || !request.DiscardPartial)
                         throw new ModelDownloadFailure(ModelDownloadFailureClass.Permanent,
                             identityCouldBeVerified
                                 ? "The existing partial belongs to a different model source and was preserved."
@@ -2128,7 +2221,7 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         if (!destinationSlot.Wait(TimeSpan.FromSeconds(5))) return false;
         try
         {
-            string partialPath = Path.Combine(ModelsDirectory, entry.Request.FileName) + ".partial";
+            string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, entry.Request.FileName), entry.CreateOnlyPublication);
             if (!_jobs.TryRemove(id, out _)) return false;
             if (PartialBelongsToSource(partialPath, entry.Request)) DeletePartialArtifacts(partialPath);
         }
@@ -2180,9 +2273,26 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
     /// </summary>
     private async Task RunDownloadAsync(Entry entry, ModelDownloadRequest request, CancellationTokenSource run)
     {
+        if (entry.CreateOnlyPublication)
+        {
+            try { EnsureGuidedLibraryIsNotLinked(); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                MarkTerminal(entry, "failed", ModelDownloadFailureClass.Permanent,
+                    "The guided managed library could not be verified.", "Choose an unlinked, writable library.", null);
+                return;
+            }
+        }
         Directory.CreateDirectory(ModelsDirectory);
         string finalPath = Path.Combine(ModelsDirectory, request.FileName);
-        string partialPath = finalPath + ".partial";
+        string partialPath = ModelPartialPath(finalPath, entry.CreateOnlyPublication);
+        if (entry.CreateOnlyPublication && TryReadGuidedPathAttributes(finalPath) is not null)
+        {
+            MarkTerminal(entry, "failed", ModelDownloadFailureClass.Permanent,
+                "A file already occupies the guided model destination and was left unchanged.",
+                "Refresh guided setup to verify the existing file.", null);
+            return;
+        }
         ModelDownloadTransferPolicy policy = TransferPolicy;
 
         // Recheck after acquiring the per-destination slot. Another job may have published a
@@ -2336,7 +2446,8 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
     private async Task<string> RunTransferAttemptAsync(Entry entry, ModelDownloadRequest request, string partialPath, CancellationToken ct)
     {
         string? hubToken = ResolveHubToken();
-        long alreadyDownloaded = PreparePartialForSource(request, entry.DeclaredSizeBytes, entry.Status.Sha256);
+        long alreadyDownloaded = PreparePartialForSource(request, partialPath, entry.CreateOnlyPublication ? entry.ExactSizeBytes : entry.DeclaredSizeBytes,
+            entry.Status.Sha256, entry.CreateOnlyPublication);
         if (alreadyDownloaded > _maximumSingleDownloadBytes
             || entry.ExactSizeBytes is long exactPartialSize && alreadyDownloaded > exactPartialSize)
         {
@@ -2763,9 +2874,10 @@ public sealed class ModelDownloadService : PaRuX.Server.Orchestration.Gaming.IGa
         // Forget stale evidence before replacing bytes under the same file name. If the process stops
         // between model promotion and the new manifest write, the file remains present but its
         // provenance is conservatively unknown rather than mislabeled.
-        if (entry.DeferGuidedMediaPlacement)
+        if (entry.DeferGuidedMediaPlacement || entry.CreateOnlyPublication)
         {
-            // Guided placement owns publication separately. Do not overwrite any file that appeared during transfer.
+            // Guided transfers do not overwrite any file that appeared during transfer.
+            if (entry.CreateOnlyPublication) EnsureGuidedLibraryIsNotLinked();
             File.Move(partialPath, finalPath, overwrite: false);
             ModelDownloadProvenanceManifestStore.Remove(ModelsDirectory, request.FileName);
         }

@@ -54,4 +54,56 @@ public sealed class MediaAssistantModelPathTests : IDisposable
 
         Assert.Equal(Path.Combine(root, "models", "Qwen3.5-4B-Q4_K_M.gguf"), LocalAiPaths.SmallModel);
     }
+
+    [Fact]
+    public async Task An_uncensored_file_alone_never_satisfies_guided_media_or_starts_the_assistant()
+    {
+        string managed = Path.Combine(_dir, "managed");
+        Directory.CreateDirectory(managed);
+        using IDisposable r = LocalAiPaths.UseRootForTests(Path.Combine(_dir, "root"));
+        using IDisposable state = LocalAiPaths.UseStateDirForTests(Path.Combine(_dir, "state"));
+        using IDisposable m = ModelDownloadService.UseModelsDirectoryForTests(managed);
+        File.WriteAllText(Path.Combine(managed, "Qwen3.5-4B-Uncensored-Q4_K_M.gguf"), "legacy");
+        Assert.False(LocalAiPaths.IsStandardMediaAssistantInstalled);
+
+        var manager = new LocalAiProcessManager(0);
+        var started = await manager.StartMediaAssistantAsync(CancellationToken.None);
+        Assert.False(started.Success);
+        Assert.Contains("standard media assistant is not installed", started.Message);
+        Assert.Null(manager.GetTextProcessId());
+
+        string standard = Path.Combine(managed, "Qwen3.5-4B-Q4_K_M.gguf");
+        File.WriteAllText(standard, "regular");
+        Assert.True(LocalAiPaths.IsStandardMediaAssistantInstalled);
+        Assert.Equal(standard, LocalAiPaths.StandardMediaAssistantModel);
+    }
+
+    [Fact]
+    public void Reuse_requires_the_new_label_and_exact_standard_path_but_cleanup_recognizes_the_old_label()
+    {
+        const string legacy = "Qwen3.5-4B Uncensored media assistant";
+        const string standard = LocalAiProcessManager.MediaAssistantProfileLabel;
+        string standardModel = Path.Combine(_dir, "standard", "Qwen3.5-4B-Q4_K_M.gguf");
+        string duplicateName = Path.Combine(_dir, "other", Path.GetFileName(standardModel));
+        string uncensored = Path.Combine(_dir, "Qwen3.5-4B-Uncensored-Q4_K_M.gguf");
+        Directory.CreateDirectory(Path.GetDirectoryName(standardModel)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(duplicateName)!);
+        File.WriteAllText(standardModel, "111");
+        File.WriteAllText(duplicateName, "222");
+        File.WriteAllText(uncensored, "333");
+
+        using IDisposable state = LocalAiPaths.UseStateDirForTests(Path.Combine(_dir, "state"));
+        Directory.CreateDirectory(Path.GetDirectoryName(LocalAiPaths.ActiveProfileFile)!);
+        File.WriteAllText(LocalAiPaths.ActiveProfileFile, legacy);
+        Assert.True(new LocalAiProcessManager(0).HasMediaAssistantProfile);
+        Assert.True(LocalAiProcessManager.IsMediaAssistantProfile(legacy));
+        Assert.True(LocalAiProcessManager.IsMediaAssistantProfile(standard));
+        Assert.False(LocalAiProcessManager.IsMediaAssistantProfile("Role: Standard"));
+        Assert.False(LocalAiProcessManager.CanReuseStandardMediaAssistant(legacy, standardModel, standardModel));
+        Assert.False(LocalAiProcessManager.CanReuseStandardMediaAssistant(standard, uncensored, standardModel));
+        Assert.False(LocalAiProcessManager.CanReuseStandardMediaAssistant(standard, duplicateName, standardModel));
+        Assert.True(LocalAiProcessManager.CanReuseStandardMediaAssistant(standard, standardModel, standardModel));
+        File.Delete(standardModel);
+        Assert.False(LocalAiProcessManager.CanReuseStandardMediaAssistant(standard, standardModel, standardModel));
+    }
 }

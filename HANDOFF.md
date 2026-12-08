@@ -1,3 +1,8 @@
+## 2026-12-08 — Keep the guided media assistant in the verified standard lane
+
+- This commit (base `d12136a0`) resolves the standard assistant only, on its exact supported path; reuse requires the same owned runtime before and after the health check. Legacy media assistants remain identifiable for safe cleanup, not automatic reuse. New guided downloads fail before transferring any weight if a selected file lacks an exact publisher SHA-256 or size. Existing guided destination conflicts are preserved; exact bytes must match for reuse, and publication is create-only. Ordinary manual download semantics are unchanged.
+- Linux Release xUnit: 160 passed, 0 failed, 0 skipped (assistant path/identity, idle and runtime regressions, guided download admission/digest/reuse, setup, active-plan contract). Actual installed Windows runtime, RTX generation, live assistant weight download and dynamic assistant role discovery remain NOT RUN.
+
 ## 2026-12-08 — Review an exact measured shortlist in Model Hub
 
 - This commit (base `56c0d9b2`) adds a bounded desktop-owner-only shortlist request anchored to one active reference, verified local files, a common actual runtime/workload, a single evidence snapshot and independent quality checks. It discards the whole selection when a selected entry is incomparable or evidence drifts. Model Hub can explicitly review one challenger; Core supports two. A sole eligible leader is review-only; ties/refusals have no winner. No downloads, benchmark launches, promotion, routing or AUTO changes.

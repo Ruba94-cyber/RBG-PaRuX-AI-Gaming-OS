@@ -170,6 +170,107 @@ public sealed class ModelDownloadPlanDedupeTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verified_plan_rejects_unpinned_member_or_projector_before_any_transfer(bool unpinnedProjector)
+    {
+        using var library = new IsolatedLibrary();
+        byte[] body = Enumerable.Repeat((byte)1, 64).ToArray();
+        const string model = "Qwen3-VL-8B-Instruct-Q4_K_M.gguf";
+        const string projector = "mmproj-Qwen3-VL-8B-F16.gguf";
+        string listing = JsonSerializer.Serialize(new
+        {
+            id = "acme/split", sha = Revision,
+            siblings = new[]
+            {
+                new { rfilename = model, size = body.Length, lfs = new { size = body.Length,
+                    oid = unpinnedProjector ? Convert.ToHexString(SHA256.HashData(body)).ToLowerInvariant() : null } },
+                new { rfilename = projector, size = body.Length, lfs = new { size = body.Length,
+                    oid = (string?)null } }
+            }
+        });
+        var handler = new PlanTransferHandler(listing, new Dictionary<string, byte[]>
+        { [model] = body, [projector] = body }, Task.CompletedTask, expectedListings: 1);
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+
+        ModelDownloadPlan observed = await service.PlanModelDownloadAsync("acme/split", "Q4_K_M", CancellationToken.None);
+        Assert.Equal(projector, observed.Projector?.FileName);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            service.StartVerifiedModelDownloadPlanAsync("acme/split", "Q4_K_M", null, CancellationToken.None, Revision));
+        Assert.Empty(service.List());
+        Assert.Equal(0, handler.TransferCount(model));
+        Assert.Equal(0, handler.TransferCount(projector));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verified_plan_reuses_only_exact_existing_bytes(bool matching)
+    {
+        using var library = new IsolatedLibrary();
+        byte[] body = Enumerable.Repeat((byte)1, 64).ToArray();
+        byte[] existing = matching ? body : Enumerable.Repeat((byte)2, 64).ToArray();
+        const string model = "text-Q4_K_M.gguf";
+        string destination = Path.Combine(library.Root, model);
+        File.WriteAllBytes(destination, existing);
+        var handler = new PlanTransferHandler(Listing(new[] { (model, body) }),
+            new Dictionary<string, byte[]> { [model] = body }, Task.CompletedTask, expectedListings: 1);
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+
+        Task<IReadOnlyList<ModelDownloadStatus>> start =
+            service.StartVerifiedModelDownloadPlanAsync("acme/split", "Q4_K_M", null, CancellationToken.None, Revision);
+        if (matching) Assert.Empty(await start);
+        else await Assert.ThrowsAsync<IOException>(() => start);
+        Assert.Equal(existing, File.ReadAllBytes(destination));
+        Assert.Equal(0, handler.TransferCount(model));
+        Assert.Empty(service.List());
+    }
+
+    [Theory]
+    [InlineData("intact")]
+    [InlineData("same-size-mismatch")]
+    [InlineData("destination-race")]
+    public async Task Verified_transfer_checks_publisher_digest_and_never_replaces_existing_bytes(string scenario)
+    {
+        using var library = new IsolatedLibrary();
+        byte[] expected = Enumerable.Repeat((byte)1, 64).ToArray();
+        byte[] different = Enumerable.Repeat((byte)2, 64).ToArray();
+        const string model = "text-Q4_K_M.gguf";
+        string destination = Path.Combine(library.Root, model);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new PlanTransferHandler(Listing(new[] { (model, expected) }),
+            new Dictionary<string, byte[]> { [model] = scenario == "same-size-mismatch" ? different : expected },
+            release.Task, expectedListings: 1);
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+        ModelDownloadStatus? started = null;
+        try
+        {
+            started = Assert.Single(await service.StartVerifiedModelDownloadPlanAsync(
+                "acme/split", "Q4_K_M", null, CancellationToken.None, Revision));
+            await handler.FirstTransferPerPartStarted.WaitAsync(TimeSpan.FromSeconds(10));
+            if (scenario == "destination-race") File.WriteAllBytes(destination, different);
+            release.TrySetResult();
+            ModelDownloadStatus terminal = await WaitForTerminalAsync(service, started.Id);
+            Assert.Equal(scenario == "intact" ? "completed" : "failed", terminal.Status);
+            if (scenario == "intact")
+            {
+                Assert.Equal("verified", terminal.VerificationStatus);
+                Assert.Equal(expected, File.ReadAllBytes(destination));
+            }
+            else if (scenario == "destination-race") Assert.Equal(different, File.ReadAllBytes(destination));
+            else Assert.False(File.Exists(destination));
+        }
+        finally
+        {
+            release.TrySetResult();
+            if (started is not null) await WaitForTerminalAsync(service, started.Id);
+        }
+    }
+
     private static async Task<ModelDownloadStatus> WaitForTerminalAsync(ModelDownloadService service, string id)
     {
         DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
@@ -259,7 +360,7 @@ public sealed class ModelDownloadPlanDedupeTests
             _scope = ModelDownloadService.UseModelsDirectoryForTests(Root);
         }
 
-        private string Root { get; }
+        public string Root { get; }
 
         public void Dispose()
         {

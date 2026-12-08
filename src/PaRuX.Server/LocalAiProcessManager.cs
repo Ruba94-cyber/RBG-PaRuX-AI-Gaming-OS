@@ -345,7 +345,16 @@ public sealed class LocalAiProcessManager
     private string CurrentMediaEndpointUrl => MediaPortForTests == MediaPort
         ? MediaEndpointUrl
         : "http://127.0.0.1:" + MediaPortForTests;
-    internal const string MediaAssistantProfileLabel = "Qwen3.5-4B Uncensored media assistant";
+    internal const string MediaAssistantProfileLabel = "Qwen3.5-4B media assistant";
+    private const string LegacyMediaAssistantProfileLabel = "Qwen3.5-4B Uncensored media assistant";
+
+    // Legacy profiles are recognizable for cleanup, never for reuse as the standard assistant.
+    internal static bool IsMediaAssistantProfile(string? profile) =>
+        profile is MediaAssistantProfileLabel or LegacyMediaAssistantProfileLabel;
+
+    internal static bool CanReuseStandardMediaAssistant(string? profile, string? activeModel, string standardModel) =>
+        profile == MediaAssistantProfileLabel && File.Exists(standardModel) &&
+        IsExactCorporateCpuModelPath(activeModel, standardModel);
     // A live llama-server under heavy prompt-processing load (large context, GPU offload short of
     // ideal) can leave its HTTP listener thread starved for several seconds before it answers even
     // a trivial /health GET. Confirmed live: a real coding-agent task on a borderline-VRAM 27B
@@ -2385,12 +2394,26 @@ public sealed class LocalAiProcessManager
     internal async Task<RuntimeResult> StartMediaAssistantAsync(CancellationToken ct, Action? onOutgoingTextReleased)
     {
         string wanted = MediaAssistantProfileLabel;
-        if (ReadTrimmed(LocalAiPaths.ActiveProfileFile) == wanted && await IsTextHealthyAsync(ct).ConfigureAwait(false))
+        string model = LocalAiPaths.StandardMediaAssistantModel;
+        string profile = ReadTrimmed(LocalAiPaths.ActiveProfileFile);
+        ct.ThrowIfCancellationRequested();
+        if (!File.Exists(model))
+        {
+            // Do not disrupt an unrelated chat runtime just to report a missing model, but retire a previous media assistant
+            // that cannot satisfy this run. Never use the uncensored file merely because it is the only one installed.
+            if (IsMediaAssistantProfile(profile) && ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server") && !StopText())
+                return new RuntimeResult(false, "The previous media assistant did not stop. The standard media assistant is not installed.");
+            return new RuntimeResult(false, "The standard media assistant is not installed. Run guided media setup to install it.");
+        }
+
+        if (CanReuseStandardMediaAssistant(profile, GetActiveTextModelPath(), model)
+            && GetVerifiedTextLaunchProcessId() is int residentPid
+            && await IsTextHealthyAsync(ct).ConfigureAwait(false)
+            && GetVerifiedTextLaunchProcessId() == residentPid)
             return new RuntimeResult(true, "Already running.");
         if (ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server") && !StopText())
             return new RuntimeResult(false, "The previous text runtime did not stop, so the media assistant was not started.");
 
-        string model = File.Exists(LocalAiPaths.SmallUncensoredModel) ? LocalAiPaths.SmallUncensoredModel : LocalAiPaths.SmallModel;
         // The assistant answers chat for the whole media burst window (about a minute) and writes the image prompts. Measured on the
         // RTX 5080 with this exact argv: 27 tok/s on the Vulkan build against 178 tok/s on CUDA for the same 4B model, with the same
         // ~3.2 GiB of VRAM and a Z-Image job still fitting beside it. So an NVIDIA machine with the CUDA runtime installed uses CUDA;
@@ -2574,7 +2597,7 @@ public sealed class LocalAiProcessManager
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (ReadTrimmed(LocalAiPaths.ActiveProfileFile) == MediaAssistantProfileLabel) return false;
+            if (HasMediaAssistantProfile) return false;
             if (!ManagedRuntimeMayBeRunning(LocalAiPaths.MediaPidFile, "python", "pythonw")) return false;
             return StopMedia();
         }
@@ -2582,7 +2605,7 @@ public sealed class LocalAiProcessManager
     }
 
     internal bool HasMediaAssistantProfile =>
-        ReadTrimmed(LocalAiPaths.ActiveProfileFile) == MediaAssistantProfileLabel;
+        IsMediaAssistantProfile(ReadTrimmed(LocalAiPaths.ActiveProfileFile));
 
     /// <summary>
     /// Called by the shared media idle timer under its exclusive GPU lease. Never unloads another

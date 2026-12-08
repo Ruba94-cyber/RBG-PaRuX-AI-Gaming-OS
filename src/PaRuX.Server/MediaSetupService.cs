@@ -107,7 +107,7 @@ public sealed class MediaSetupService
     internal static MediaSetupFacts ReadFacts(string type = "image")
     {
         bool comfy = File.Exists(LocalAiPaths.ComfyMain) && File.Exists(LocalAiPaths.ComfyPython);
-        bool assistant = File.Exists(LocalAiPaths.SmallModel) || File.Exists(LocalAiPaths.SmallUncensoredModel);
+        bool assistant = LocalAiPaths.IsStandardMediaAssistantInstalled;
         HashSet<string> checkpoints = MediaCatalogueLive.InstalledFiles();
         long? missingCompanions = null;
         if (comfy && checkpoints.Count > 0)
@@ -434,7 +434,7 @@ public sealed class MediaSetupService
         // The assistant is PaRuX's own pinned, permissively licensed (Apache-2.0) choice; the download service still
         // requires the exact commit it will fetch, so the plan is read first and its revision is the one passed on.
         ModelDownloadPlan plan = await _downloads.PlanModelDownloadAsync(step.RepoId!, "Q4_K_M", ct);
-        IReadOnlyList<ModelDownloadStatus> jobs = await _downloads.StartModelDownloadPlanAsync(
+        IReadOnlyList<ModelDownloadStatus> jobs = await _downloads.StartVerifiedModelDownloadPlanAsync(
             step.RepoId!, "Q4_K_M", null, ct, expectedRevision: plan.Revision);
         await WaitForDownloadsAsync(step, jobs.Select(j => j.Id).ToList(), ct);
     }

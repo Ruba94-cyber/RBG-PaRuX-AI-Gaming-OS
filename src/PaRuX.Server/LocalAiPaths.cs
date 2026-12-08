@@ -571,13 +571,17 @@ public static class LocalAiPaths
     public static string? UncensoredVision => GetRoleOverride("uncensored") != null
         ? null : GetBundledVisionProjectorForModel("uncensored", UncensoredModel);
 
-    public static string SmallModel => ResolveAssistantModel("Qwen3.5-4B-Q4_K_M.gguf");
+    private const string StandardAssistantFileName = "Qwen3.5-4B-Q4_K_M.gguf";
+    public static string SmallModel => ResolveAssistantModel(StandardAssistantFileName);
+    // Media setup provisions this exact standard variant. A local portable role marker is not a media lane choice.
+    internal static string StandardMediaAssistantModel => ResolveAssistantModel(StandardAssistantFileName, allowPortableRoleFallback: false);
+    internal static bool IsStandardMediaAssistantInstalled => File.Exists(StandardMediaAssistantModel);
     public static string SmallUncensoredModel => ResolveAssistantModel("Qwen3.5-4B-Uncensored-Q4_K_M.gguf");
 
     /// <summary>The Local AI root's models folder wins; otherwise PaRuX's managed download folder, where the guided media setup
     /// and the Model Hub put downloaded files on a clean install. Absent in both, the Local AI root path is returned so errors
     /// name the expected location.</summary>
-    private static string ResolveAssistantModel(string fileName)
+    private static string ResolveAssistantModel(string fileName, bool allowPortableRoleFallback = true)
     {
         string inRoot = Path.Combine(ModelsPath, fileName);
         if (File.Exists(inRoot)) return inRoot;
@@ -586,7 +590,7 @@ public static class LocalAiPaths
         // A new Standard Portable can ship a small starter instead of several
         // heavyweight role-specific weights. Do not inherit host models or guess
         // a projector for the text-only packaged starter.
-        return PaRuXDataRoot.FindPortableDataRoot(AppContext.BaseDirectory) != null
+        return allowPortableRoleFallback && PaRuXDataRoot.FindPortableDataRoot(AppContext.BaseDirectory) != null
             ? FindBundledPortableModel() ?? inRoot : inRoot;
     }
 
