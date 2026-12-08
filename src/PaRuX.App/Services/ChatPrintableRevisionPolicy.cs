@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.RegularExpressions;
 using PaRuX.Contracts;
 using PaRuX.Models;
 
@@ -7,6 +8,29 @@ namespace PaRuX.Services;
 
 internal static class ChatPrintableRevisionPolicy
 {
+    private static readonly Regex UnplacedHole = new(
+        @"^(?:add (?:a )?[0-9]{1,2}(?:[.,][0-9])?\s*mm (?:through[- ])?hole|(?:aggiungi (?:un )?)?foro(?: passante)? da [0-9]{1,2}(?:[.,][0-9])?\s*mm)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // Implicit references never search backward: even a failed/newer turn cuts off the prior STL.
+    internal static (ChatMessage? Target, bool NeedsPosition) InspectFollowUp(Conversation owner, string? text)
+    {
+        if (text is null || text.Length > 80) return default;
+        bool needsPosition = !PrintableHoleRevision.IsSupportedRevision(text);
+        if (needsPosition && !UnplacedHole.IsMatch(text.Trim().TrimEnd('.', '!').Trim()))
+            return default;
+
+        ChatMessage? last = owner.Messages.LastOrDefault();
+        if (last == null || !IsSelectable(owner, last)
+            || last.TextInterruption != null
+            || last.Attachments.Count(a => a.MediaType == "model/stl") != 1
+            || !Guid.TryParseExact(last.MessageId, "N", out _)
+            || owner.Messages.Count(m => string.Equals(m.MessageId, last.MessageId, StringComparison.Ordinal)) != 1)
+            return default;
+
+        return (last, needsPosition);
+    }
+
     internal static bool IsSelectable(Conversation owner, ChatMessage target) =>
         target.Role == "assistant" && !target.IsStreaming && !target.IsError
         && owner.Messages.Contains(target)

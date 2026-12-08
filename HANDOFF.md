@@ -1,3 +1,8 @@
+## 2026-12-08 — Recognize narrow printable follow-ups in normal Chat
+
+- This commit (base `1f9def98`) accepts an exact taller or explicitly centered-bore instruction against the immediately preceding, uniquely owned and revisionable STL in the same conversation. It uses the existing typed, create-only recipe, never infers an artifact from another turn/chat or overwrites it. A narrow positionless hole request adds a local clarification and makes no model or Core call; unsupported geometry and broader placement stay unresolved.
+- Linux Release xUnit: 108 passed, 0 failed, 0 skipped (route, exact ownership, height/bore geometry and Chat/plan regressions). Three App sources passed Roslyn syntax checking. Native Chat with the real model and physical print tolerances remain NOT RUN.
+
 ## 2026-12-08 — Render missing character scenes in a bounded local sequence
 
 - This commit (base `fa3a3062`) adds an explicit Story Render command in desktop Chat: up to three missing scenes per request, one still or clip job at a time, and exact pin, scene order and revision checked between stages. Already completed clips must pass verification without being regenerated. If a previous request is still running or its terminal result cannot be proven, batch rendering refuses to resubmit it and directs the owner to explicit recovery. Batch outputs go to PaRuX-managed scene storage without changing the general media paths. Stop, Gaming and the first failure stop further submissions. No implicit assembly, install, cloud sending or publishing.

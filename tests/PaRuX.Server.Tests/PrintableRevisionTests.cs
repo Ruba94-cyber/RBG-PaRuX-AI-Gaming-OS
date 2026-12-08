@@ -152,6 +152,62 @@ public sealed class PrintableRevisionTests
         Assert.Null(ChatPrintableRevisionPolicy.Resolve(reopened, reopened.Messages[1]));
     }
 
+    [Theory]
+    [InlineData("Fallo più alto!", false)]
+    [InlineData("Make it taller", false)]
+    [InlineData("Add a centered 5 mm through hole", false)]
+    [InlineData("Aggiungi un foro passante centrato da 5,5 mm", false)]
+    [InlineData("foro da 5 mm", true)]
+    [InlineData("Add a 5 mm hole", true)]
+    public void Natural_follow_up_selects_the_exact_immediate_result(string text, bool needsPosition)
+    {
+        var chat = new Conversation();
+        Result(chat, "older-recipe");
+        ChatMessage latest = Result(chat, "current-recipe");
+        var plan = ChatPrintableRevisionPolicy.InspectFollowUp(chat, text);
+        Assert.Same(latest, plan.Target);
+        Assert.Equal(needsPosition, plan.NeedsPosition);
+        Assert.Equal(2, chat.Messages.Count); // The planner never edits a chat or dispatches anything.
+    }
+
+    [Theory]
+    [InlineData("Make it taller in the image")]
+    [InlineData("Where should a 5 mm hole go?")]
+    [InlineData("Make it taller and add a hole")]
+    [InlineData("Add a centered 99 mm through hole")]
+    [InlineData("Do not add a 5 mm hole")]
+    public void Natural_follow_up_leaves_unrelated_or_unsupported_text_alone(string text)
+    {
+        var chat = new Conversation();
+        Result(chat, "recipe");
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, text).Target);
+    }
+
+    [Fact]
+    public void Natural_follow_up_refuses_stale_cross_chat_or_ambiguous_geometry()
+    {
+        var chat = new Conversation();
+        var original = Result(chat, "recipe");
+        var latest = Result(chat, "new-recipe");
+        latest.MessageId = original.MessageId;
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, "Make it taller").Target);
+        latest.MessageId = Guid.NewGuid().ToString("N");
+        latest.IsError = true;
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, "Make it taller").Target);
+        latest.IsError = false;
+        latest.IsStreaming = true;
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, "Make it taller").Target);
+        latest.IsStreaming = false;
+        latest.Attachments.Add(new ChatAttachment { MediaType = "model/stl" });
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, "Make it taller").Target);
+        var fork = new Conversation { Messages = [original] };
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(fork, "Make it taller").Target);
+        chat.Messages.Add(new ChatMessage { Role = "assistant", Content = "Other successful reply" });
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, "Make it taller").Target);
+        chat.Messages.Add(new ChatMessage { Role = "user" });
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, "foro da 5 mm").Target);
+    }
+
     private static ChatMessage Result(Conversation owner, string recipe)
     {
         var result = new ChatMessage

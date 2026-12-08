@@ -428,6 +428,10 @@ namespace PaRuX.Services
             bool hasAttachments = attachments != null && attachments.Count > 0;
             if (string.IsNullOrWhiteSpace(text) && !hasAttachments) return Task.CompletedTask;
 
+            if (!hasAttachments && string.IsNullOrEmpty(oneShotSkillId)
+                && TrySendPrintableFollowUp(text) is { } printableFollowUp)
+                return printableFollowUp;
+
             RouteKind ordinaryRoute = RouterService.Classify(text);
             var character = ChatCharacterReferencePolicy.Parse(text, ordinaryRoute, ChatCharacterReferencePolicy.HasPin(Conversation));
             if (character.Action != null)
@@ -1998,6 +2002,7 @@ namespace PaRuX.Services
                         var (stlPath, previewPath) = await PrintableModelClient.SaveAsync(model, cts.Token).ConfigureAwait(false);
                         if (model.RecipeJson is { Length: > 0 and <= PrintableHeightRevision.MaximumRecipeCharacters })
                         {
+                            ConversationBranching.EnsureMessageId(reply);
                             reply.PrintableRecipeJson = model.RecipeJson;
                             reply.PrintableRecipeOwnerId = turnConversation.Id;
                         }
