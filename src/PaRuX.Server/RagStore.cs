@@ -251,6 +251,34 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
         return results;
     }
 
+    // Retrieval uses source identity only. Do not query per-folder document/chunk
+    // statistics or read folder paths when the caller needs an enabled-ID snapshot.
+    internal IReadOnlyList<string> ListEnabledSourceIds()
+    {
+        lock (Gate)
+        {
+            using SqliteConnection connection = Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT id FROM rag_sources WHERE enabled <> 0 ORDER BY added_utc DESC;";
+            using SqliteDataReader reader = command.ExecuteReader();
+            var ids = new List<string>();
+            while (reader.Read()) ids.Add(reader.GetString(0));
+            return ids;
+        }
+    }
+
+    internal bool IsEnabledSource(string sourceId)
+    {
+        lock (Gate)
+        {
+            using SqliteConnection connection = Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM rag_sources WHERE id = $id AND enabled <> 0 LIMIT 1;";
+            command.Parameters.AddWithValue("$id", sourceId);
+            return command.ExecuteScalar() is not null;
+        }
+    }
+
     public void SetSourceEnabled(string sourceId, bool enabled)
     {
         lock (Gate)

@@ -1,3 +1,13 @@
+## 2026-12-08 — Avoid per-folder statistics during retrieval scope checks
+
+- The retrieval scope reads enabled IDs directly. An explicitly scoped search uses primary-key
+  lookups before search and before returning hits. No authorization, result or indexing
+  behavior changed; management views still get statistics.
+- Linux Release xUnit: 73 passed, zero failures or skips, including 7 plan contracts and the
+  opted-in synthetic registry comparison (1,000 added rows, 9 matched alternating warm pairs).
+  Median enabled-ID enumeration: 61.3463 to 0.4052 ms. Median single-ID check: 51.9385 to
+  0.0385 ms. This measures registry lookup only; Windows and end-to-end search are NOT RUN.
+
 ## 2026-12-08 — Keep Document Chat consent in the conversation that owns it
 
 - Moving to a different chat clears the previous document switch and source selection. A turn

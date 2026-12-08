@@ -197,7 +197,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         }
     }
 
-    public IReadOnlyCollection<string> EnabledSourceIds() => _sources.ListSources().Where(s => s.Enabled).Select(s => s.Id).ToList();
+    public IReadOnlyCollection<string> EnabledSourceIds() => _sources.ListEnabledSourceIds();
 
     /// <summary>The chosen sources that exist and are enabled; every enabled source when none are chosen.</summary>
     public IReadOnlyCollection<string> ScopedSourceIds(IReadOnlyCollection<string>? chosen)
@@ -238,11 +238,10 @@ public sealed partial class KnowledgeJobService : IDisposable
     internal IReadOnlyList<KnowledgeHit>? SearchSingleSource(string sourceId, string query, KnowledgeSearchMode mode, int topK)
     {
         if (!IsExplicitSearchSourceId(sourceId)) return null;
-        IReadOnlyCollection<string> allowed = ScopedSourceIds([sourceId]);
-        if (allowed.Count != 1) return null;
-        IReadOnlyList<KnowledgeHit> hits = Index.Search(query, mode, Math.Clamp(topK, 1, 50), allowed);
+        if (!_sources.IsEnabledSource(sourceId)) return null;
+        IReadOnlyList<KnowledgeHit> hits = Index.Search(query, mode, Math.Clamp(topK, 1, 50), [sourceId]);
         // A source removed or disabled while a search was running must not return stale results.
-        return ScopedSourceIds([sourceId]).Count == 1 ? hits : null;
+        return _sources.IsEnabledSource(sourceId) ? hits : null;
     }
 
     // Progress<T> posts callbacks asynchronously; a late callback can overwrite
