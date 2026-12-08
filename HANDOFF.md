@@ -1,3 +1,8 @@
+## 2026-12-08 — Apply the Internet permission to one-shot speech and runtime setup
+
+- This commit (base `cfbede2`) binds explicit speech runtime package setup and the one-shot STT/TTS path to the saved Internet permission. Cache-only children remain available with Internet off; a network-capable direct child must start in the captured enabled period and is stopped when that period is revoked. Resident workers are unchanged in this slice. No OS network confinement or publisher-model acquisition is claimed.
+- Linux Release xUnit after restoring and checking all 82 exact dependency content and archive hashes: 139 passed, 0 failed, 6 native Windows child lifecycle fixtures NOT RUN. The installer refuses before any work while disabled. Two C# sources parsed; installing the voice runtime and native one-shot/resident model behavior are NOT RUN.
+
 ## 2026-12-08 — Apply the saved Internet permission to the depth worker
 
 - This commit (base `32afaab`) launches depth probes and inference cache-only when the saved Internet permission is off, or when global offline mode applies. Network-capable inference starts only under the exact captured ON period and is stopped when that permission is revoked. Explicit depth runtime setup refuses before work while off and links cancellation to the admitted period. Library flags are not OS network confinement, and exact publisher-verified depth model acquisition is still open.

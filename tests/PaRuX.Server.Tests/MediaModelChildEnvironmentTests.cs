@@ -83,6 +83,17 @@ public sealed class MediaModelChildEnvironmentTests
     }
 
     [Fact]
+    public async Task Speech_runtime_install_refuses_before_work_when_internet_is_disabled()
+    {
+        using IDisposable policy = ModelNetworkPolicy.OverrideForTests(false);
+        string temporary = Path.Combine(Path.GetTempPath(), "parux-child-internet-test-" + Guid.NewGuid().ToString("N"));
+        using var speech = new SpeechService(new InternetSettingsService(temporary));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => speech.InstallEngineAsync(CancellationToken.None));
+        Assert.Contains("explicitly enabled Internet", error.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(temporary));
+    }
+
+    [Fact]
     public void Child_privacy_does_not_override_an_existing_offline_setting()
     {
         using IDisposable scope = ModelNetworkPolicy.OverrideForTests(false);

@@ -23,6 +23,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
 
     private readonly object _workerGate = new();
     private readonly LocalRuntimeService? _runtime;
+    private readonly InternetSettingsService _internet = new();
     private readonly SpeechProcessAdmission _admission;
     private SpeechWarmWorker? _sttWorker;
     private SpeechWarmWorker? _ttsWorker;
@@ -41,9 +42,12 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         _engineInstalled = () => ManagedPythonRuntime.IsManagedVenv(VenvRoot);
     }
 
-    public SpeechService(LocalRuntimeService runtime)
+    internal SpeechService(InternetSettingsService internet) : this() => _internet = internet;
+
+    public SpeechService(LocalRuntimeService runtime, InternetSettingsService? internet = null)
     {
         _runtime = runtime;
+        if (internet != null) _internet = internet;
         _admission = SpeechProcessAdmission.For(runtime);
         _gamingActive = () => runtime.GamingMode;
         _gamingToken = () => runtime.GamingCancellationToken;
@@ -104,6 +108,26 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
 
     public async Task<string> InstallEngineAsync(CancellationToken ct)
     {
+        var scope = MediaModelChildEnvironment.Capture(_internet);
+        if (scope.CacheOnly)
+            throw new InvalidOperationException("Speech runtime setup needs explicitly enabled Internet access. The existing offline runtime is unchanged.");
+        using var installation = CancellationTokenSource.CreateLinkedTokenSource(ct, scope.SwitchOff);
+        ct.ThrowIfCancellationRequested();
+        if (scope.SwitchOff.IsCancellationRequested)
+            throw new InvalidOperationException("Internet access was switched off; speech runtime setup did not start.");
+        try
+        {
+            return await InstallPermittedAsync(installation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && scope.SwitchOff.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("Internet access was switched off; speech runtime setup stopped.");
+        }
+    }
+
+    private async Task<string> InstallPermittedAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         Directory.CreateDirectory(RuntimeRoot);
         var log = new System.Text.StringBuilder();
         TorchHardwareProfile torchHardware = await TorchInstallHardwareDetector.DetectAsync(ct).ConfigureAwait(false);
@@ -386,7 +410,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         File.WriteAllText(ScriptPath, ScriptSource);
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
+    private async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
         string fileName, string arguments, CancellationToken ct, TimeSpan timeout,
         string? workingDirectory = null, SpeechProcessAdmission? admission = null, long? generation = null,
         bool onlyLocalProbe = false)
@@ -399,29 +423,43 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         };
         if (workingDirectory != null) psi.WorkingDirectory = workingDirectory;
         ManagedPythonRuntime.ApplyEnvironment(psi);
-        MediaModelChildEnvironment.Apply(psi, onlyLocalProbe);
+        var network = MediaModelChildEnvironment.Capture(_internet, onlyLocalProbe);
+        MediaModelChildEnvironment.Apply(psi, network.CacheOnly);
         var process = new Process { StartInfo = psi };
         bool started = false;
         bool confirmedExited = false;
         try
         {
-            if (admission != null) admission.StartOwned(process, generation ?? admission.Capture());
-            else if (!process.Start()) throw new InvalidOperationException("The speech process could not start.");
-            started = true;
+            ct.ThrowIfCancellationRequested();
+            if (network.CacheOnly) Launch();
+            else _internet.UseEnabledEpoch(network.SwitchOff, Launch);
+
+            bool Launch()
+            {
+                if (admission != null) admission.StartOwned(process, generation ?? admission.Capture());
+                else if (!process.Start()) throw new InvalidOperationException("The speech process could not start.");
+                started = true;
+                return true;
+            }
             // Same kill-on-close job as every other PaRuX AI child: a Core crash cannot orphan a one-shot speech process.
             ChildProcessJob.Assign(process);
             Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
             Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct, network.SwitchOff);
             timeoutCts.CancelAfter(timeout);
             try { await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false); }
             catch (OperationCanceledException)
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 ct.ThrowIfCancellationRequested();
+                if (network.SwitchOff.IsCancellationRequested) throw InternetWasDisabled();
                 throw new TimeoutException("The local speech operation timed out.");
             }
-            return (process.ExitCode, await stdoutTask.ConfigureAwait(false), await stderrTask.ConfigureAwait(false));
+            string stdout = await stdoutTask.ConfigureAwait(false);
+            string stderr = await stderrTask.ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (network.SwitchOff.IsCancellationRequested) throw InternetWasDisabled();
+            return (process.ExitCode, stdout, stderr);
         }
         finally
         {
@@ -441,6 +479,9 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
                 process.Dispose();
         }
     }
+
+    private static InvalidOperationException InternetWasDisabled() =>
+        new("Internet access was switched off; the network-capable speech worker stopped.");
 
     public void Dispose()
     {
