@@ -1,3 +1,10 @@
+## 2026-12-08 — Require a Standard checkpoint that fits guided setup
+
+- Guided image/edit/video checkpoint setup only counts installed, supported Standard-lane files that are not
+  classified TooLarge. Unrelated or oversized installed files no longer mark that step ready; existing usable
+  Standard checkpoints still work without download. No files are changed by the decision.
+- Linux Release xUnit: 203 passed, zero failed, three opt-in live discovery tests NOT RUN; all 7 plan contracts and 3 new cases passed. Native Windows onboarding and generation remain NOT RUN.
+
 ## 2026-12-08 — Bind Trending shortlist measurements to the publisher observation
 
 - A Trending comparison now requires each measured challenger to match the captured publisher observation by

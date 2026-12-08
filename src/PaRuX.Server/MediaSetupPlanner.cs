@@ -260,8 +260,11 @@ internal static class MediaSetupPlanner
         MediaSelection selection = MediaSelectionEngine.Select(
             catalogue, CapabilityFor(type), "standard", hw, facts.InstalledCheckpoints, lastJobSeconds);
 
-        MediaEvaluatedVariant? installed = selection.Ranked.FirstOrDefault(v => v.Family.IsSupported
-            && !MediaCheckpointResolution.IsGguf(v.Variant.FileName) && v.Installed);
+        // A filename on disk alone does not satisfy beginner setup: it must
+        // be in the default lane and not exceed the known hardware limits.
+        MediaEvaluatedVariant? installed = selection.Ranked.FirstOrDefault(v =>
+            v.Variant.Lane == "standard" && v.Selectable && v.Installed && v.Eligible
+            && !MediaCheckpointResolution.IsGguf(v.Variant.FileName));
         if (installed is not null)
             return new(checkpointId, title, MediaSetupStepState.Done, 0, installed.Variant.Title + " is installed.", installed.Variant.FileName,
                 License: installed.Variant.License);

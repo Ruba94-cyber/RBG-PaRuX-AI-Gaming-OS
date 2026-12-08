@@ -75,6 +75,35 @@ public sealed class MediaSetupPlannerTests
         }, MediaCompanionRegistry.Shipped);
     }
 
+    [Theory]
+    [InlineData("uncensored", 3)]
+    [InlineData("standard", 128)]
+    public void Guided_checkpoint_does_not_mark_an_installed_wrong_lane_or_oversized_file_ready(string lane, int gib)
+    {
+        const string installedFile = "current-image.safetensors";
+        var catalogue = DiscoveredCatalogue(new string('a', 64), lane, size: gib * Gib);
+        var plan = MediaSetupPlanner.Plan(catalogue, Hw(16, 32), Facts(true, true, installedFile), NoSpeed,
+            allowDiscovered: true, discoveryLastSuccessUtc: DiscoveryObserved);
+        var step = plan.Steps.Single(s => s.Id == "image-checkpoint");
+
+        Assert.False(plan.Ready);
+        Assert.NotEqual(MediaSetupStepState.Done, step.State);
+        Assert.NotEqual(installedFile, step.FileName);
+    }
+
+    [Fact]
+    public void Guided_checkpoint_keeps_an_installed_standard_model_that_fits_without_a_download()
+    {
+        const string installedFile = "current-image.safetensors";
+        var catalogue = DiscoveredCatalogue(new string('a', 64));
+        var plan = MediaSetupPlanner.Plan(catalogue, Hw(16, 32), Facts(true, true, installedFile), NoSpeed);
+        var step = plan.Steps.Single(s => s.Id == "image-checkpoint");
+
+        Assert.Equal(MediaSetupStepState.Done, step.State);
+        Assert.Equal(installedFile, step.FileName);
+        Assert.Null(step.DownloadUrl);
+    }
+
     [Fact]
     public void Fresh_verified_discovery_precedes_the_seed_and_pins_the_exact_publisher_file()
     {
