@@ -139,6 +139,65 @@ internal static class MediaCheckpointPlacement
         }
     }
 
+    /// <summary>For duplicate activation, prove both complete files match and hold their read handles through selection.
+    /// On Windows FileShare.Read prevents replacement or writes through ordinary Win32 opens while the lease is held.
+    /// This does not pin a separate later runtime open or claim a cross-platform mandatory lock.</summary>
+    internal static async Task<IDisposable?> HoldMatchingActivationCopiesAsync(
+        string staged, string installed, CancellationToken ct)
+    {
+        FileStream? first = null;
+        FileStream? second = null;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(90));
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            const FileAttributes notLocal = FileAttributes.ReparsePoint | FileAttributes.Offline
+                | (FileAttributes)0x40000 | (FileAttributes)0x400000;
+            if ((File.GetAttributes(staged) & notLocal) != 0 || (File.GetAttributes(installed) & notLocal) != 0)
+                return null;
+            first = new FileStream(staged, FileMode.Open, FileAccess.Read, FileShare.Read,
+                128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            second = new FileStream(installed, FileMode.Open, FileAccess.Read, FileShare.Read,
+                128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            long length = first.Length;
+            if (length <= 0 || length > MediaDiscoveryPolicy.MaxFileBytes || second.Length != length)
+                return null;
+            using var firstHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var secondHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await ReadPinnedBytesAsync(first, null, firstHash, length, limit.Token).ConfigureAwait(false);
+            await ReadPinnedBytesAsync(second, null, secondHash, length, limit.Token).ConfigureAwait(false);
+            if (!CryptographicOperations.FixedTimeEquals(firstHash.GetHashAndReset(), secondHash.GetHashAndReset()))
+                return null;
+            ct.ThrowIfCancellationRequested();
+            var lease = new MatchingActivationCopies(first, second);
+            first = second = null;
+            return lease;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        finally
+        {
+            second?.Dispose();
+            first?.Dispose();
+        }
+    }
+
+    private sealed class MatchingActivationCopies(FileStream staged, FileStream installed) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { installed.Dispose(); }
+            finally { staged.Dispose(); }
+        }
+    }
+
     /// <summary>The installed path to activate for a file name: the text-model folder copy (not yet placed), otherwise the main-model copy
     /// already in ComfyUI. Null when neither exists.</summary>
     internal static string? FindActivationSource(string fileName)

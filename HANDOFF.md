@@ -1,3 +1,8 @@
+## 2026-12-08 — Verify the existing installed bytes before activating a staged duplicate
+
+- This commit (base `2ee4527`) makes the existing desktop-only activation route refuse a differently resolved ComfyUI folder or an installed duplicate that does not match the staged bytes. Matching ordinary local copies are read under a bounded SHA-256 comparison, and both read handles remain held while selecting the checkpoint. A mismatch preserves both copies and leaves the selected model unchanged. Existing no-duplicate placement and explicit manual choice remain available.
+- Linux Release xUnit: 87 passed, 0 failed, 0 skipped. Native Windows sharing, ComfyUI folder resolution and actual activation remain NOT RUN. The comparison does not lease a separate later runtime open.
+
 ## 2026-12-08 — Use explicit normal-chat storyboard follow-ups with a current character pin
 
 - This commit (base `d216e19`) maps exact English and Italian sentences to the existing show, render-missing-scenes and narrated-export operations only when the current chat has a character pin. The operations remain local and use the same storyboard, resource limits and export checks. Questions, quoted examples, longer prose and use from a chat without the pin are not intercepted. Existing slash commands remain available.

@@ -4536,7 +4536,7 @@ app.MapPost("/api/v1/media/setup/verify", (string? type, MediaSetupService setup
     Results.Accepted("/api/v1/media/setup", setup.Start(type, discover: true, verifyOnly: true))).RequireDesktopOwner();
 app.MapPost("/api/v1/media/setup/cancel", (string? type, MediaSetupService setup) => { setup.Cancel(type); return Results.Ok(setup.GetStatus(type)); }).RequireDesktopOwner();
 
-app.MapPost("/api/v1/media/checkpoints/activate", (ActivateCheckpointRequest request) =>
+app.MapPost("/api/v1/media/checkpoints/activate", async (ActivateCheckpointRequest request, CancellationToken ct) =>
 {
     if (request.Type != "image" && request.Type != "video" && request.Type != "edit")
         return Results.BadRequest(new { error = "Type must be \"image\", \"video\", or \"edit\"." });
@@ -4551,6 +4551,7 @@ app.MapPost("/api/v1/media/checkpoints/activate", (ActivateCheckpointRequest req
         return Results.BadRequest(new { error = "No downloaded file named \"" + request.FileName + "\" was found - download it first." });
 
     MediaDependencyError? familyRefusal = null;
+    IDisposable? duplicateLease = null;
     try
     {
         // Family gate BEFORE the file is moved: a refused file stays where the download put it.
@@ -4560,12 +4561,23 @@ app.MapPost("/api/v1/media/checkpoints/activate", (ActivateCheckpointRequest req
             string destinationFolder = MediaCheckpointResolution.DestinationFolderFor(source);
             Directory.CreateDirectory(destinationFolder);
             string destination = Path.Combine(destinationFolder, request.FileName);
-            if (!File.Exists(destination))
+            string currentlyResolved = LocalAiPaths.MainModelPath(request.FileName);
+            if (File.Exists(currentlyResolved) && !string.Equals(currentlyResolved, destination,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                return Results.Conflict(new { error = "Another ComfyUI model folder already resolves this file name. Nothing was activated." });
+            if (File.Exists(destination))
+            {
+                duplicateLease = await MediaCheckpointPlacement.HoldMatchingActivationCopiesAsync(source, destination, ct);
+                if (duplicateLease is null)
+                    return Results.Conflict(new { error = "An installed file has the same name but did not match the staged checkpoint. Both files were preserved and nothing was activated." });
+            }
+            else
             {
                 try { File.Move(source, destination); }
                 catch (IOException) { File.Copy(source, destination, overwrite: false); File.Delete(source); }
             }
         }
+        ct.ThrowIfCancellationRequested();
         if (request.AssignOverride) LocalAiPaths.SetMediaCheckpointOverride(request.Type, request.FileName);
         return Results.Ok(DescribeCheckpoint(request.Type));
     }
@@ -4578,7 +4590,9 @@ app.MapPost("/api/v1/media/checkpoints/activate", (ActivateCheckpointRequest req
         });
     }
     catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
     catch (Exception ex) { return Results.Json(new { error = "Couldn't activate: " + ex.Message }, statusCode: StatusCodes.Status500InternalServerError); }
+    finally { duplicateLease?.Dispose(); }
 }).RequireDesktopOwner();
 
 // Media checkpoints an older build left in the text-model folder. GET lists them; POST installs them in ComfyUI. A file PaRuX

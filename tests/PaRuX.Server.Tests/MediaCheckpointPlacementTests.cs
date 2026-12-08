@@ -126,6 +126,38 @@ public sealed class MediaCheckpointPlacementTests : IDisposable
         Assert.True(File.Exists(gguf));
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task An_activation_duplicate_requires_complete_equal_bytes(bool sameLength, bool sameBytes)
+    {
+        string staged = WriteStaged("activation.safetensors", [1, 2, 3]);
+        InstallComfy();
+        Directory.CreateDirectory(LocalAiPaths.DiffusionModelsPath);
+        string installed = Path.Combine(LocalAiPaths.DiffusionModelsPath, "activation.safetensors");
+        byte[] existing = sameBytes ? [1, 2, 3] : sameLength ? [1, 2, 4] : [1, 2];
+        await File.WriteAllBytesAsync(installed, existing);
+
+        using var lease = await MediaCheckpointPlacement.HoldMatchingActivationCopiesAsync(
+            staged, installed, CancellationToken.None);
+
+        Assert.Equal(sameBytes, lease is not null);
+        Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(staged));
+        Assert.Equal(existing, await File.ReadAllBytesAsync(installed));
+    }
+
+    [Fact]
+    public async Task A_cancelled_duplicate_activation_does_not_hold_or_change_files()
+    {
+        string staged = WriteStaged("activation.safetensors", [1]);
+        string other = WriteStaged("existing.safetensors", [1]);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            MediaCheckpointPlacement.HoldMatchingActivationCopiesAsync(staged, other, new CancellationToken(canceled: true)));
+        Assert.True(File.Exists(staged));
+        Assert.True(File.Exists(other));
+    }
+
     [Fact]
     public void Activation_finds_a_file_already_placed_in_comfyui()
     {
