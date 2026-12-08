@@ -204,6 +204,31 @@ public sealed class FirstModelAdvisorTests
     }
 
     [Fact]
+    public void Public_signals_break_fit_ties_but_never_turn_an_oversized_model_into_a_pick()
+    {
+        ModelDiscoveryCandidate popular = PublishedRow("fixture/llama-popular-8b", 'a');
+        popular.PublisherDownloads = 999_999;
+        ModelDiscoveryCandidate trending = PublishedRow("fixture/llama-trending-8b", 'b');
+        trending.DiscoveryCohorts = ["trending"];
+        trending.PublisherUpdatedUtc = PublishedDate.AddDays(-1);
+        ModelDiscoveryCandidate bigger = PublishedRow("fixture/llama-oversized-8b", 'c');
+        bigger.DiscoveryCohorts = ["trending"];
+        bigger.PublisherUpdatedUtc = PublishedDate;
+        bigger.DeclaredSizeBytes = 100 * Gb;
+        ModelDiscoveryCandidate old = PublishedRow("fixture/llama-old-trending-8b", 'd');
+        old.DiscoveryCohorts = ["trending"];
+        old.PublisherUpdatedUtc = PublishedDate.AddYears(-1);
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(popular, trending, bigger, old));
+        Assert.Equal(new[] { trending.RepoId, old.RepoId, popular.RepoId, bigger.RepoId },
+            advice.Candidates.Select(c => c.Model.HuggingFaceRepoId));
+        FirstModelCandidate first = advice.Candidates[0];
+        Assert.Equal(first.Model.Id, advice.RecommendedId);
+        Assert.False(first.HasComparableBenchmark);
+        Assert.False(first.HasComparableQualityEvidence);
+    }
+
+    [Fact]
     public void Incomplete_or_ambiguous_newest_pins_do_not_fall_back_to_old_files_or_seeds()
     {
         var old = PublishedRow("fixture/llama-8b", 'a');

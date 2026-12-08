@@ -1,3 +1,8 @@
+## 2026-12-08 — Rank equally fitting models with actual publisher signals
+
+- This commit (base `3bb8754`) records optional Hugging Face last-modified and download fields from the existing public response. After hardware fit and eligibility, recommendations break ties by trending feed membership, publisher date and downloads. Model Hub details expose these as public provenance, not measured speed or quality. Missing fields are not fabricated; explicit refresh retains the recorded signals and runtime architecture of unrelated cached candidates. No new request or promotion authority is added.
+- Linux Release xUnit: 204 passed, 0 failed, 0 skipped. The recorded publisher row, tie order, oversized refusal, and cached metadata retention passed. The Model Hub App source passed Roslyn syntax checking. Native ranking UX, exact measured-throughput influence and contender promotion on the physical reference PC remain NOT RUN.
+
 ## 2026-12-08 — Keep the exact eligible quantization in automatic first setup
 
 - This commit (base `7672cc3`) lets automatic setup review only the unique complete set at the hardware advisor's chosen public quantization and size; mismatches stay unselected. Eligible alternatives of the same fit use the higher Core rank and the usual immutable publisher plan still follows. The Core keeps small below-floor display variants available to manual review but no longer ranks them for automatic setup; the floor is the existing quantization policy, not a new speed or quality measurement.

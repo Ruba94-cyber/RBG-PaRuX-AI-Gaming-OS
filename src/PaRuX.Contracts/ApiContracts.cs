@@ -356,6 +356,10 @@ public sealed class RecommendedModel
     public string? ChosenQuant { get; set; }
     /// <summary>"installed" | "curated" | "discovered" | "builtin_engine".</summary>
     public string SourceKind { get; set; } = "curated";
+    /// <summary>Public discovery signals only; missing fields are not replaced with guesses.</summary>
+    public DateTime? PublisherUpdatedUtc { get; set; }
+    public long? PublisherDownloads { get; set; }
+    public bool PublisherTrending { get; set; }
     public string? DeclaredLicense { get; set; }
     public bool IsGated { get; set; }
     public bool HasVisionProjector { get; set; }

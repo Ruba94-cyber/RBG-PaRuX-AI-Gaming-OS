@@ -99,7 +99,8 @@ internal sealed class ModelDiscoveryCatalogStore
                 || candidate.FirstSeenUtc > candidate.LastSeenUtc
                 || candidate.DeclaredLicense is { Length: > 256 }
                 || candidate.DeclaredPipelineTag is { Length: > 128 }
-                || candidate.DeclaredSizeBytes is <= 0
+                || candidate.DeclaredSizeBytes is <= 0 || !ValidUtc(candidate.PublisherUpdatedUtc)
+                || candidate.PublisherDownloads is < 0
                 || candidate.DeclaredSha256 is not null && ModelDiscoveryIdentity.NormalizeSha256(candidate.DeclaredSha256) != candidate.DeclaredSha256
                 || candidate.DeclaredTags is null || candidate.DeclaredTags.Count > 32
                 || candidate.DeclaredTags.Any(tag => tag is null or { Length: 0 or > 128 }))

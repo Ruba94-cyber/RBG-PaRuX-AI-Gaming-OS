@@ -785,6 +785,9 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         ModelDiscoveryCandidate unrelated = Candidate(8, 'a');
         unrelated.FirstSeenUtc = now.AddDays(-2);
         unrelated.LastSeenUtc = now.AddDays(-1);
+        unrelated.PublisherUpdatedUtc = now.AddDays(-4);
+        unrelated.PublisherDownloads = 7_000;
+        unrelated.DeclaredArchitecture = "fixture-v1";
         ModelDiscoveryCandidate ignoredTarget = Candidate(7, 'c');
         ignoredTarget.FirstSeenUtc = now.AddDays(-3);
         ignoredTarget.LastSeenUtc = now.AddDays(-2);
@@ -809,7 +812,11 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         Assert.Equal("stale", catalog.Candidates.Single(candidate => candidate.Key == oldTarget.Key).Disposition);
         Assert.Equal("active", catalog.Candidates.Single(candidate => candidate.Key == latestTarget.Key).Disposition);
         Assert.Equal("ignored", catalog.Candidates.Single(candidate => candidate.Key == ignoredTarget.Key).Disposition);
-        Assert.Equal("active", catalog.Candidates.Single(candidate => candidate.Key == unrelated.Key).Disposition);
+        ModelDiscoveryCandidate retained = catalog.Candidates.Single(candidate => candidate.Key == unrelated.Key);
+        Assert.Equal("active", retained.Disposition);
+        Assert.Equal(unrelated.PublisherUpdatedUtc, retained.PublisherUpdatedUtc);
+        Assert.Equal(unrelated.PublisherDownloads, retained.PublisherDownloads);
+        Assert.Equal(unrelated.DeclaredArchitecture, retained.DeclaredArchitecture);
     }
 
     [Theory]

@@ -4679,6 +4679,10 @@ namespace PaRuX.Views
                         (T("Category", "Categoria"), model.Category),
                         (T("Parameters", "Parametri"), _isAdvancedMode ? model.ApproxParams : null),
                         (T("Suggested quantization", "Quantizzazione suggerita"), _isAdvancedMode ? model.ChosenQuant ?? model.QuantHint : null),
+                        (T("Publisher last updated", "Ultimo aggiornamento del publisher"), model.PublisherUpdatedUtc?.ToLocalTime().ToString("g")),
+                        (T("Public downloads", "Download pubblici"), model.PublisherDownloads?.ToString("N0")),
+                        (T("Source signal", "Segnale dalla fonte"), model.PublisherTrending
+                            ? T("Hugging Face trending feed; not a speed or quality test", "Tendenze Hugging Face: non è una prova di velocità o qualità") : null),
                         (T("Estimated download size", "Dimensione stimata del download"), FormatBytes(model.EstimatedSizeBytes)),
                         (T("Hardware fit estimate", "Stima di compatibilità hardware"), ModelHubRowPresentation.HardwareFit(fit.Verdict, fit.Summary)),
                         ("Repository", model.HuggingFaceRepoId)

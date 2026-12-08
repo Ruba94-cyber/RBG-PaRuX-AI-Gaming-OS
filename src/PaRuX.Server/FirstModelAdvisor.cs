@@ -309,6 +309,9 @@ public static class FirstModelAdvisor
                     ContentProfileId = lane,
                     EstimatedSizeBytes = variants.Min(v => v.TotalBytes),
                     SourceKind = "discovered",
+                    PublisherUpdatedUtc = disc.PublisherUpdatedUtc,
+                    PublisherDownloads = disc.PublisherDownloads,
+                    PublisherTrending = files.Any(file => file.DiscoveryCohorts.Contains("trending", StringComparer.Ordinal)),
                     DeclaredLicense = disc.DeclaredLicense,
                     HasVisionProjector = false,
                     SizeBasis = "exact_hf_listing",
@@ -329,6 +332,11 @@ public static class FirstModelAdvisor
 
         List<FirstModelCandidate> ordered = candidates
             .OrderByDescending(c => c.Rank)
+            // Below safety and fit, prefer actual public observations. These fields
+            // do not set measured speed/quality and cannot enable promotion.
+            .ThenByDescending(c => discoveryFirst && c.Model.PublisherTrending)
+            .ThenByDescending(c => discoveryFirst ? c.Model.PublisherUpdatedUtc : null)
+            .ThenByDescending(c => discoveryFirst ? c.Model.PublisherDownloads : null)
             .ThenByDescending(c => c.Model.EstimatedSizeBytes)
             .ToList();
 

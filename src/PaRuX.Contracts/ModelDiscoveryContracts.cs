@@ -28,6 +28,9 @@ public sealed class ModelDiscoveryCandidate
     public List<string> DeclaredTags { get; set; } = new();
     public long? DeclaredSizeBytes { get; set; }
     public string? DeclaredSha256 { get; set; }
+    /// <summary>Optional public repository signals, never measured model quality or throughput.</summary>
+    public DateTime? PublisherUpdatedUtc { get; set; }
+    public long? PublisherDownloads { get; set; }
     /// <summary>Provenance labels of the public feeds that listed this repository revision
     /// (popular, new, recently_updated). Discovery provenance only: never quality evidence.</summary>
     public List<string> DiscoveryCohorts { get; set; } = new();

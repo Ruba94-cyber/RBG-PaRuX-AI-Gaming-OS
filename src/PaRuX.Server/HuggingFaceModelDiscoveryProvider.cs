@@ -171,6 +171,15 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             : new List<string>();
         string? license = ExtractLicense(root, tags);
         string? pipeline = ReadString(root, "pipeline_tag", 128);
+        string? publishedDate = ReadString(root, "lastModified", 64);
+        DateTime? publisherUpdated = publishedDate is not null
+            && (publishedDate.EndsWith("Z", StringComparison.Ordinal) || publishedDate.EndsWith("+00:00", StringComparison.Ordinal))
+            && root.GetProperty("lastModified").TryGetDateTimeOffset(out DateTimeOffset timestamp)
+            && timestamp.Offset == TimeSpan.Zero && timestamp.UtcDateTime <= DateTime.UtcNow.AddMinutes(5)
+            && timestamp.Year >= 2000 ? timestamp.UtcDateTime : null;
+        long? publisherDownloads = root.TryGetProperty("downloads", out JsonElement downloads)
+            && downloads.ValueKind == JsonValueKind.Number && downloads.TryGetInt64(out long downloadCount)
+            && downloadCount >= 0 ? downloadCount : null;
         string? architecture = root.TryGetProperty("gguf", out JsonElement ggufMeta) && ggufMeta.ValueKind == JsonValueKind.Object
             ? ReadString(ggufMeta, "architecture", 64) : null;
         if (architecture is not null && !System.Text.RegularExpressions.Regex.IsMatch(architecture, "^[a-z0-9][a-z0-9._-]{1,63}$")) architecture = null;
@@ -215,7 +224,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 RepoId = repoId, Revision = revision, RepoFilePath = path,
                 PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repoId, revision, path),
                 DeclaredLicense = license, DeclaredPipelineTag = pipeline, DeclaredArchitecture = architecture, DeclaredTags = tags.ToList(),
-                DeclaredSizeBytes = size, DeclaredSha256 = sha256 ?? oid
+                DeclaredSizeBytes = size, DeclaredSha256 = sha256 ?? oid,
+                PublisherUpdatedUtc = publisherUpdated, PublisherDownloads = publisherDownloads
             });
         }
         if (required && candidates.Count == before)

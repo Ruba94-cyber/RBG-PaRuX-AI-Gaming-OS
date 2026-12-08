@@ -20,6 +20,7 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
             {
               "id": "Qwen/Qwen3-8B-GGUF", "sha": "7c41481f57cb95916b40956ab2f0b139b296d974",
               "gated": false, "private": false, "cardData": { "license": "apache-2.0" },
+              "lastModified": "2025-05-21T06:31:50.000Z", "downloads": 883249,
               "siblings": [{
                 "rfilename": "Qwen3-8B-Q4_K_M.gguf", "size": 5027783488,
                 "lfs": { "size": 5027783488, "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785" }
@@ -36,6 +37,8 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Equal("d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785", file.DeclaredSha256);
         Assert.Equal(5027783488L, file.DeclaredSizeBytes);
         Assert.Equal("apache-2.0", file.DeclaredLicense);
+        Assert.Equal(883249L, file.PublisherDownloads);
+        Assert.Equal(new DateTime(2025, 5, 21, 6, 31, 50, DateTimeKind.Utc), file.PublisherUpdatedUtc);
         Assert.EndsWith("/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf", file.PinnedUrl);
         Assert.Single(handler.Requests);
     }
