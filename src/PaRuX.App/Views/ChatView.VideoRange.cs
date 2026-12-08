@@ -1,0 +1,183 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using PaRuX.Models;
+using PaRuX.Services;
+using Windows.Media.Core;
+using Windows.Media.Playback;
+using Windows.Storage;
+
+namespace PaRuX.Views;
+
+public sealed partial class ChatView
+{
+    private static bool IsChatVideoRangeSource(ChatAttachment attachment) =>
+        string.Equals(attachment.MediaType, "video/mp4", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Path.GetExtension(attachment.LocalPath), ".mp4", StringComparison.OrdinalIgnoreCase);
+
+    private async Task ShowChatVideoRangeAsync(ChatAttachment attachment)
+    {
+        Conversation owner = ChatSession.Current.Conversation;
+        if (XamlRoot == null || GamingManager.Current.IsActive || !StillInChat() || !IsChatVideoRangeSource(attachment)) return;
+        try
+        {
+            if (!Path.IsPathFullyQualified(attachment.LocalPath)) throw new InvalidDataException("A local video is required.");
+            string path = Path.GetFullPath(attachment.LocalPath);
+            if (path.StartsWith(@"\\", StringComparison.Ordinal) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("Redirected or network video is not previewed here.");
+            for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
+                if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException("The selected video directory is redirected.");
+            string configured = SettingsStore.Current.Data.GeneratedVideosFolder;
+            string expected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(
+                string.IsNullOrWhiteSpace(configured) ? AppPaths.GeneratedVideosDir : configured));
+            string builtIn = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.GeneratedVideosDir));
+            string? parent = Path.GetDirectoryName(path);
+            if (!string.Equals(parent, expected, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(parent, builtIn, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("This preview starts with a generated local MP4.");
+            using (var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var prefix = new byte[8];
+                probe.ReadExactly(prefix);
+                if (prefix[4] != 'f' || prefix[5] != 't' || prefix[6] != 'y' || prefix[7] != 'p')
+                    throw new InvalidDataException("The selected source is not an MP4 file.");
+            }
+            StorageFile file = await StorageFile.GetFileFromPathAsync(path);
+            if (XamlRoot == null || GamingManager.Current.IsActive || !StillInChat()) return;
+
+            using var source = MediaSource.CreateFromStorageFile(file);
+            using var player = new MediaPlayer { AutoPlay = false };
+            var video = new MediaPlayerElement { AreTransportControlsEnabled = true, Height = 278, MaxWidth = 480 };
+            AutomationProperties.SetAutomationId(video, "Chat_VideoRange_Player");
+            video.SetMediaPlayer(player);
+            var first = new Button { Content = T("Set start", "Segna inizio"), IsEnabled = false };
+            var last = new Button { Content = T("Set end", "Segna fine"), IsEnabled = false };
+            var play = new Button { Content = T("Play selection", "Riproduci selezione"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(first, "Chat_VideoRange_Start");
+            AutomationProperties.SetAutomationId(last, "Chat_VideoRange_End");
+            AutomationProperties.SetAutomationId(play, "Chat_VideoRange_Play");
+            var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            toolbar.Children.Add(first); toolbar.Children.Add(last); toolbar.Children.Add(play);
+            var status = new TextBlock { Text = T("Opening local video…", "Apertura del video locale…"), TextWrapping = TextWrapping.Wrap };
+            var content = new StackPanel { Spacing = 8 };
+            content.Children.Add(video);
+            content.Children.Add(toolbar);
+            content.Children.Add(status);
+
+            TimeSpan duration = TimeSpan.Zero;
+            TimeSpan? from = null, to = null;
+            ChatVideoRange? playing = null;
+            bool closed = false, release = false;
+            int updatePending = 0;
+            first.Click += (_, _) => Mark(start: true);
+            last.Click += (_, _) => Mark(start: false);
+            play.Click += (_, _) =>
+            {
+                if (release || GamingManager.Current.IsActive || !StillInChat()) return;
+                if (ChatVideoRangePolicy.Resolve(duration, from, to) is not { } range) return;
+                playing = range;
+                player.PlaybackSession.Position = range.Start;
+                player.Play();
+            };
+            player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (closed || release) return;
+                duration = player.PlaybackSession.NaturalDuration;
+                bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
+                first.IsEnabled = last.IsEnabled = supported;
+                status.Text = supported
+                    ? T("Seek in the player, then mark the start and end. The file is not changed.",
+                        "Spostati nel video, poi segna l’inizio e la fine. Il file non cambia.")
+                    : T("A bounded duration could not be verified.", "Non è stato possibile verificare una durata supportata.");
+            });
+            player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (closed || release) return;
+                first.IsEnabled = last.IsEnabled = play.IsEnabled = false;
+                status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
+            });
+            player.PlaybackSession.PositionChanged += (_, _) =>
+            {
+                if (Interlocked.Exchange(ref updatePending, 1) != 0) return;
+                if (!DispatcherQueue.TryEnqueue(() =>
+                {
+                    Interlocked.Exchange(ref updatePending, 0);
+                    if (closed || release) return;
+                    if (GamingManager.Current.IsActive || !StillInChat()) { Release(); return; }
+                    if (playing is { } range && range.HasEnded(player.PlaybackSession.Position))
+                    {
+                        playing = null;
+                        player.Pause();
+                        player.PlaybackSession.Position = range.End;
+                    }
+                })) Interlocked.Exchange(ref updatePending, 0);
+            };
+            EventHandler onGamingChange = (_, _) =>
+            {
+                if (GamingManager.Current.IsActive)
+                    DispatcherQueue.TryEnqueue(() => { if (!closed) Release(); });
+            };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot, Title = T("Review video range", "Controlla intervallo video"), Content = content,
+                CloseButtonText = T("Done", "Fine"), DefaultButton = ContentDialogButton.Close
+            };
+            GamingManager.Current.StateChanged += onGamingChange;
+            try
+            {
+                if (GamingManager.Current.IsActive || !StillInChat()) return;
+                player.Source = source;
+                await dialog.ShowAsync();
+            }
+            finally
+            {
+                closed = true;
+                GamingManager.Current.StateChanged -= onGamingChange;
+                Release();
+            }
+
+            void Mark(bool start)
+            {
+                if (release || GamingManager.Current.IsActive || !StillInChat()) return;
+                playing = null;
+                if (start) from = player.PlaybackSession.Position;
+                else to = player.PlaybackSession.Position;
+                play.IsEnabled = ChatVideoRangePolicy.Resolve(duration, from, to).HasValue;
+                string Position(TimeSpan? value) => value?.ToString(@"hh\:mm\:ss\.fff") ?? "–";
+                status.Text = T("Start ", "Inizio ") + Position(from) + T(" · End ", " · Fine ") + Position(to)
+                    + (from.HasValue && to.HasValue && !play.IsEnabled
+                        ? T(" · Set an end after the start.", " · Imposta una fine successiva all’inizio.") : "");
+            }
+
+            void Release()
+            {
+                if (release) return;
+                release = true;
+                playing = null;
+                try { player.Pause(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+                try { player.Source = null; }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+                first.IsEnabled = last.IsEnabled = play.IsEnabled = false;
+                if (!closed)
+                    status.Text = T("Video preview stopped. Reopen it to continue.",
+                        "Anteprima video interrotta. Riaprila per continuare.");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            Log.Write("Local video range preview failed: " + ex.GetType().Name);
+            ShowTransientStatus(T("This video could not be opened locally.", "Non è stato possibile aprire questo video in locale."));
+        }
+
+        bool StillInChat() => ReferenceEquals(owner, ChatSession.Current.Conversation)
+            && owner.Messages.Any(message => message.Attachments?.Any(a => ReferenceEquals(a, attachment)) == true);
+    }
+}

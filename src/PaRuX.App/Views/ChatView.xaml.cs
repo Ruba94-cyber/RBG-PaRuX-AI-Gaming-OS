@@ -1706,6 +1706,13 @@ namespace PaRuX.Views
                     && File.Exists(a.LocalPath));
             if (video != null)
             {
+                if (IsChatVideoRangeSource(video))
+                {
+                    var range = new Button { Content = T("Video range", "Intervallo video") };
+                    AutomationProperties.SetAutomationId(range, "Chat_VideoRange_Button");
+                    range.Click += async (_, _) => await ShowChatVideoRangeAsync(video);
+                    actions.Children.Add(range);
+                }
                 Button saveVideo = BuildActionButton("\uE74E", "Save video as");
                 saveVideo.Click += (s, e) => { _ = SaveMediaAsAsync(video); };
                 actions.Children.Add(saveVideo);

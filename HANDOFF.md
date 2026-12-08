@@ -1,3 +1,8 @@
+## 2026-12-08 — Mark and preview a local video interval in Chat
+
+- This commit (base `41c8db5`) opens a same-conversation generated MP4 in the Windows player and adds explicit in/out marks and selection playback. Closing the preview or entering Gaming releases playback. The original is unchanged; this slice does not export a clip or use the network.
+- Linux Release xUnit: 76 passed, 0 failed, 0 skipped, including time bounds, invalid and reversed intervals, media preview regressions and the active release contract. Three App sources passed Roslyn syntax checking. Native playback, seeking, interval stop, Gaming transition and clip export are NOT RUN.
+
 ## 2026-12-08 — Crop a local image as a new copy in the same Chat
 
 - This commit (base `276c481`) adds a drag rectangle to the local PNG/JPEG Chat viewer. Its visible preview and region mapping use the same decoded orientation. On explicit save, only the selected source pixels are encoded into a new PNG, then committed to the originating non-incognito conversation if the source and ownership still match. No inference, network transfer or replacement of the original is involved. Limits bound the file, decode dimensions and pixel count; redirected sources are refused.
