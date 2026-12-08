@@ -59,6 +59,28 @@ internal static class StoryMediaClient
         };
     }
 
+    internal static async Task<bool> VerifyCoreClipAsync(string scope, StoryClipCheckItem expected, CancellationToken ct)
+    {
+        using var request = Post("validate");
+        request.Content = JsonContent.Create(new StoryClipCheckRequest(scope, [expected]));
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is > 4096) return false;
+        try
+        {
+            await using Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            byte[] buffer = new byte[4097];
+            int read = await body.ReadAtLeastAsync(buffer.AsMemory(), buffer.Length, throwOnEndOfStream: false,
+                cancellationToken: ct).ConfigureAwait(false);
+            if (read is <= 0 or > 4096) return false;
+            var result = JsonSerializer.Deserialize<StoryClipCheckResult>(buffer.AsSpan(0, read), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            return result is { Status: "verified-not-assembled", Clips.Count: 1 }
+                && result.Clips[0] is { SizeBytes: > 0 } actual
+                && actual.JobId == expected.JobId && actual.RevisionId == expected.RevisionId
+                && string.Equals(actual.Sha256, expected.OutputSha256, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (JsonException) { return false; }
+    }
+
     internal static async Task<ChatAttachment> AssembleAsync(StoryClipCheckRequest selection, CancellationToken ct)
     {
         using var request = Post("assemble");

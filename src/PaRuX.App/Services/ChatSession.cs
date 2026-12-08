@@ -23,7 +23,9 @@ namespace PaRuX.Services
 
         public Conversation Conversation { get; private set; } = new Conversation();
 
-        public bool IsBusy { get; private set; }
+        private bool _isBusy;
+        private CancellationTokenSource? _storyRender;
+        public bool IsBusy { get => _isBusy || _storyRender != null; private set => _isBusy = value; }
 
         private static string T(string en, string it) =>
             System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it" ? it : en;
@@ -354,6 +356,7 @@ namespace PaRuX.Services
 
         public void Cancel()
         {
+            try { _storyRender?.Cancel(); } catch { }
             CancellationTokenSource? cts = _cts;
             if (cts != null)
             {
@@ -494,8 +497,12 @@ namespace PaRuX.Services
         }
 
         private async Task SendCharacterTurnAsync(string action, string prompt, IReadOnlyList<ChatAttachment>? input,
-            string? replayDigest = null, string? storySceneId = null, string? storyScopeId = null)
+            string? replayDigest = null, string? storySceneId = null, string? storyScopeId = null,
+            CancellationToken storyCancellation = default)
         {
+            bool isRenderStep = storyCancellation.CanBeCanceled && _storyRender is { } batch && batch.Token == storyCancellation;
+            if (storyCancellation.CanBeCanceled && !isRenderStep) return;
+            storyCancellation.ThrowIfCancellationRequested();
             Conversation owner = Conversation;
             if (action == ChatCharacterReferencePolicy.Story)
             {
@@ -547,7 +554,7 @@ namespace PaRuX.Services
                 }
                 LastRoute = RouteKind.Video;
                 AddCharacterMessage("user", ChatCharacterReferencePolicy.Video, prompt, still, stillDigest, storySceneId: storySceneId, storyScopeId: storyScopeId);
-                await RunTurnAsync(RouteKind.Video, oneShotSkillId: null, forcedModelRoute: null);
+                await RunTurnAsync(RouteKind.Video, oneShotSkillId: null, forcedModelRoute: null, storyCancellation);
                 return;
             }
             if (action != ChatCharacterReferencePolicy.Edit)
@@ -560,7 +567,8 @@ namespace PaRuX.Services
             var (image, pinnedDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, input, CharacterImageLimit);
             string? digest = image == null || !IsManagedCharacterImage(image)
                 ? null : replayDigest ?? pinnedDigest ?? await CaptureCharacterImageAsync(image);
-            if (!ReferenceEquals(owner, Conversation) || IsBusy) return;
+            if (!ReferenceEquals(owner, Conversation) || (IsBusy && !isRenderStep)) return;
+            storyCancellation.ThrowIfCancellationRequested();
             if (image == null || !ChatCharacterReferencePolicy.IsDigest(digest))
             {
                 RecordCharacterNotice(T("No usable character reference in this chat. Attach one supported image or pin one with /character pin.",
@@ -570,7 +578,7 @@ namespace PaRuX.Services
             LastRoute = RouteKind.ImageEdit;
             MediaPrewarmClient.Request("chat-media-intent");
             AddCharacterMessage("user", ChatCharacterReferencePolicy.Edit, prompt, image, digest, storySceneId: storySceneId, storyScopeId: storyScopeId);
-            await RunTurnAsync(RouteKind.ImageEdit, oneShotSkillId: null, forcedModelRoute: null);
+            await RunTurnAsync(RouteKind.ImageEdit, oneShotSkillId: null, forcedModelRoute: null, storyCancellation);
         }
 
         private async Task SendCharacterStoryAsync(string prompt, IReadOnlyList<ChatAttachment>? input)
@@ -618,6 +626,11 @@ namespace PaRuX.Services
                 AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryScene, command.Text);
                 RecordStoryNotice(T("Scene saved. View the storyboard with /character story show.",
                     "Scena salvata. Visualizza lo storyboard con /character story show."));
+                return;
+            }
+            if (command.Operation == "render")
+            {
+                await RenderCharacterStoryAsync(board);
                 return;
             }
             if (command.Operation is "check" or "assemble")
@@ -688,6 +701,130 @@ namespace PaRuX.Services
                 await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Edit, chosen.Still, null, storySceneId: chosen.RevisionId, storyScopeId: board.ScopeId);
             else
                 await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Video, chosen.Motion, null, storySceneId: chosen.RevisionId, storyScopeId: board.ScopeId);
+        }
+
+        private async Task RenderCharacterStoryAsync(ChatCharacterReferencePolicy.Storyboard board)
+        {
+            Conversation owner = Conversation;
+            if (IsBusy || _characterIntake) return;
+            var (pin, pinDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
+            if (board.Scenes.Count == 0 || !Guid.TryParseExact(board.ScopeId, "N", out _) || pin == null
+                || !ChatCharacterReferencePolicy.IsDigest(pinDigest) || !IsManagedCharacterImage(pin))
+            {
+                RecordStoryNotice(T("Render needs a current pinned image and a storyboard with at least one scene.",
+                    "Per generare le scene serve un riferimento fissato e uno storyboard con almeno una scena."), error: true);
+                return;
+            }
+            using var batch = new CancellationTokenSource();
+            _storyRender = batch;
+            CancellationToken ct = batch.Token;
+            int preserved = 0, rendered = 0, sceneNumber = 0;
+            RaiseState();
+            try
+            {
+                void CheckScope()
+                {
+                    if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
+                    ct.ThrowIfCancellationRequested();
+                    if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(ct);
+                    var currentPin = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
+                    if (currentPin.Image?.Id != pin.Id || currentPin.Digest != pinDigest
+                        || !ChatCharacterReferencePolicy.MatchesRenderStoryboard(owner, board))
+                        throw new StoryMediaException("story_scope_changed");
+                }
+
+                for (int i = 0; i < board.Scenes.Count; i++)
+                {
+                    sceneNumber = i + 1;
+                    var scene = board.Scenes[i];
+                    CheckScope();
+                    var stage = ChatCharacterReferencePolicy.NextSceneRenderStage(owner, board, scene, CharacterImageLimit);
+                    if (stage == ChatCharacterReferencePolicy.SceneRenderStage.Busy)
+                        throw new StoryMediaException("story_job_pending");
+                    if (stage == ChatCharacterReferencePolicy.SceneRenderStage.Ambiguous)
+                        throw new StoryMediaException("story_scene_unverified");
+                    bool needsGeneration = stage != ChatCharacterReferencePolicy.SceneRenderStage.Verify;
+                    if (needsGeneration && rendered >= ChatCharacterReferencePolicy.MaximumNewScenesPerRender)
+                        break;
+
+                    Status = T($"Story scene {sceneNumber}/{board.Scenes.Count}…", $"Scena {sceneNumber}/{board.Scenes.Count}…");
+                    RaiseState();
+                    if (stage == ChatCharacterReferencePolicy.SceneRenderStage.Image)
+                    {
+                        await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Edit, scene.Still, null,
+                            storySceneId: scene.RevisionId, storyScopeId: board.ScopeId, storyCancellation: ct);
+                        CheckScope();
+                        stage = ChatCharacterReferencePolicy.NextSceneRenderStage(owner, board, scene, CharacterImageLimit);
+                        if (stage != ChatCharacterReferencePolicy.SceneRenderStage.Video)
+                            throw new StoryMediaException("story_image_failed");
+                    }
+
+                    if (stage == ChatCharacterReferencePolicy.SceneRenderStage.Video)
+                    {
+                        await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Video, scene.Motion, null,
+                            storySceneId: scene.RevisionId, storyScopeId: board.ScopeId, storyCancellation: ct);
+                        CheckScope();
+                        if (ChatCharacterReferencePolicy.NextSceneRenderStage(owner, board, scene, CharacterImageLimit)
+                            != ChatCharacterReferencePolicy.SceneRenderStage.Verify)
+                            throw new StoryMediaException("story_clip_failed");
+                    }
+
+                    var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
+                        AppPaths.GeneratedVideosDir, ct, scene.RevisionId);
+                    CheckScope();
+                    var clip = manifest.Clips.Single();
+                    var expected = new PaRuX.Contracts.StoryClipCheckItem(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256);
+                    await PaRuXServerController.Current.EnsureRunningAsync(null, ct);
+                    CheckScope();
+                    if (!await StoryMediaClient.VerifyCoreClipAsync(board.ScopeId!, expected, ct))
+                        throw new StoryMediaException("missing_clip_receipt");
+                    CheckScope();
+                    if (needsGeneration) rendered++;
+                    else preserved++;
+                }
+
+                CheckScope();
+                bool complete = preserved + rendered == board.Scenes.Count;
+                RecordStoryNotice(complete
+                    ? T($"All {board.Scenes.Count} scenes verified. Generated {rendered}; kept {preserved}. Nothing was assembled.",
+                        $"Verificate tutte le {board.Scenes.Count} scene. Generate {rendered}; mantenute {preserved}. Nessun montaggio eseguito.")
+                    : T($"Generated and verified {rendered} scene(s); kept {preserved}. Run /character story render again to continue. Nothing was assembled.",
+                        $"Generate e verificate {rendered} scene; mantenute {preserved}. Esegui di nuovo /character story render per continuare. Nessun montaggio eseguito."));
+            }
+            catch (OperationCanceledException)
+            {
+                if (ReferenceEquals(owner, Conversation))
+                    RecordStoryNotice(T("Story rendering stopped. Verified scenes were kept; no further scenes were queued.",
+                        "Generazione della storia interrotta. Le scene verificate sono state mantenute; nessun’altra scena è stata messa in coda."));
+            }
+            catch (Exception ex) when (ex is IOException or LocalAiException or System.Net.Http.HttpRequestException
+                or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                if (!ReferenceEquals(owner, Conversation)) return;
+                string detail = (ex as StoryMediaException)?.Code switch
+                {
+                    "gaming_active" => T("Gaming Mode is active.", "La modalità Gaming è attiva."),
+                    "story_scope_changed" => T("The character reference, scene order or revision changed.",
+                        "Il riferimento del personaggio, l’ordine o la revisione delle scene è cambiato."),
+                    "story_job_pending" => T("A story job is already running. Check its result before continuing.",
+                        "C’è già un lavoro della storia in corso. Controlla l’esito prima di continuare."),
+                    "story_scene_unverified" => T("Check or explicitly retry the preceding scene job. This batch will not replace an uncertain result.",
+                        "Controlla o riprova esplicitamente il lavoro precedente della scena. La generazione in sequenza non sostituisce un risultato incerto."),
+                    "story_image_failed" => T("The scene image did not complete. Check the preceding media result.",
+                        "L’immagine della scena non è stata completata. Controlla il risultato precedente."),
+                    "story_clip_failed" => T("The scene clip did not complete. Check the preceding media result.",
+                        "La clip della scena non è stata completata. Controlla il risultato precedente."),
+                    _ => T("The exact local clip or its Core receipt could not be verified. No replacement was submitted.",
+                        "Non è stato possibile verificare la clip locale o la ricevuta Core. Nessuna sostituzione è stata inviata.")
+                };
+                RecordStoryNotice(T($"Story render stopped at scene {sceneNumber}. ", $"Generazione interrotta alla scena {sceneNumber}. ") + detail, error: true);
+            }
+            finally
+            {
+                if (ReferenceEquals(_storyRender, batch)) _storyRender = null;
+                Status = null;
+                RaiseState();
+            }
         }
 
         private async Task CheckCharacterStoryAsync(bool assemble)
@@ -862,8 +999,8 @@ namespace PaRuX.Services
         }
 
         private static string StoryHelp() => T(
-            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story edit N with the same three scene fields or /character story move N M to change its position. A new storyboard replaces the active one.",
-            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena. Un nuovo storyboard sostituisce quello attivo.");
+            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render to fill missing scenes sequentially in PaRuX-managed storage, up to three per run. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story edit N with the same three scene fields or /character story move N M to change its position. A new storyboard replaces the active one.",
+            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare in sequenza le scene mancanti nelle cartelle gestite da PaRuX, fino a tre per volta. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena. Un nuovo storyboard sostituisce quello attivo.");
 
         private void RecordStoryNotice(string text, bool error = false)
         {
@@ -1467,8 +1604,10 @@ namespace PaRuX.Services
             }
         }
 
-        private async Task RunTurnAsync(RouteKind route, string? oneShotSkillId, RouteRequest? forcedModelRoute)
+        private async Task RunTurnAsync(RouteKind route, string? oneShotSkillId, RouteRequest? forcedModelRoute,
+            CancellationToken storyCancellation = default)
         {
+            storyCancellation.ThrowIfCancellationRequested();
             if (GamingManager.Current.IsActive)
             {
                 var blocked = new ChatMessage
@@ -1549,7 +1688,8 @@ namespace PaRuX.Services
             Action<ChatMessage>? addedReply = MessageAdded;
             if (addedReply != null) addedReply(reply);
 
-            var cts = new CancellationTokenSource();
+            var cts = storyCancellation.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(storyCancellation) : new CancellationTokenSource();
             _cts = cts;
             IsBusy = true;
             RaiseState();
@@ -1699,7 +1839,8 @@ namespace PaRuX.Services
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",
                             "Il motore locale non ha restituito un video per questa scena."));
                     byte[] bytes = Convert.FromBase64String(video.Base64Data);
-                    string outputFolder = string.IsNullOrWhiteSpace(settings.GeneratedVideosFolder)
+                    // Batch scenes use the managed destination required by their exact clip receipts.
+                    string outputFolder = storyCancellation.CanBeCanceled || string.IsNullOrWhiteSpace(settings.GeneratedVideosFolder)
                         ? AppPaths.GeneratedVideosDir : settings.GeneratedVideosFolder;
                     if (StorageQuotaService.IsManagedPath(outputFolder)) StorageQuotaService.EnsureCapacity(bytes.LongLength);
                     Directory.CreateDirectory(outputFolder);
@@ -1788,7 +1929,8 @@ namespace PaRuX.Services
                         AppSettings settings = SettingsStore.Current.Data;
                         byte[] bytes = Convert.FromBase64String(edited.Base64Data);
                         string extension = edited.MediaType == "image/jpeg" ? ".jpg" : ".png";
-                        string outputFolder = string.IsNullOrWhiteSpace(settings.GeneratedImagesFolder)
+                        // Keep batch stills in the managed folder so the next stage can verify them.
+                        string outputFolder = storyCancellation.CanBeCanceled || string.IsNullOrWhiteSpace(settings.GeneratedImagesFolder)
                             ? AppPaths.GeneratedImagesDir : settings.GeneratedImagesFolder;
                         if (StorageQuotaService.IsManagedPath(outputFolder)) StorageQuotaService.EnsureCapacity(bytes.LongLength);
                         Directory.CreateDirectory(outputFolder);

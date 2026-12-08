@@ -25,6 +25,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string StoryMove = "story-move";
     internal const string StorySummary = "story-summary";
     internal const int MaximumScenes = 12;
+    internal const int MaximumNewScenesPerRender = 3;
     internal const long MaximumBytes = 20L * 1024 * 1024;
 
     private static readonly Regex SameCharacter = new(
@@ -159,7 +160,7 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
-        if ((command is "show" or "check" or "assemble" or "runtime") && value.Length == 0) return new(command, string.Empty);
+        if ((command is "show" or "check" or "assemble" or "runtime" or "render") && value.Length == 0) return new(command, string.Empty);
         if (command == "new" && IsBoundedLine(value, 96)) return new("new", value);
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command is "edit" or "move")
@@ -232,6 +233,50 @@ internal static class ChatCharacterReferencePolicy
         return title == null ? null : new Storyboard(title, scopeId, scenes);
     }
 
+    internal enum SceneRenderStage { Image, Video, Verify, Busy, Ambiguous }
+
+    internal static bool MatchesRenderStoryboard(Conversation chat, Storyboard before)
+    {
+        Storyboard? current = ReadStoryboard(chat);
+        if (current == null || !Guid.TryParseExact(before.ScopeId, "N", out _)
+            || current.ScopeId != before.ScopeId || current.Scenes.Count != before.Scenes.Count)
+            return false;
+        for (int i = 0; i < before.Scenes.Count; i++)
+            if (current.Scenes[i].Id != before.Scenes[i].Id || current.Scenes[i].RevisionId != before.Scenes[i].RevisionId)
+                return false;
+        return true;
+    }
+
+    internal static bool HasActiveStoryJobs(Conversation chat) =>
+        System.Linq.Enumerable.Any(chat.Messages, message => IsOwnedBy(chat, message)
+            && message.Role == "assistant" && message.CharacterStorySceneId != null
+            && (message.CharacterReferenceAction is Render or VideoRender)
+            && (message.IsStreaming || message.MediaJobState == ChatMediaJobReconciler.Running));
+
+    internal static SceneRenderStage NextSceneRenderStage(Conversation chat, Storyboard board, Scene scene, long imageLimit)
+    {
+        if (!MatchesRenderStoryboard(chat, board) || !System.Linq.Enumerable.Any(board.Scenes, item => item.RevisionId == scene.RevisionId))
+            return SceneRenderStage.Ambiguous;
+        if (HasActiveStoryJobs(chat)) return SceneRenderStage.Busy;
+        bool SameScene(ChatMessage message) => IsOwnedBy(chat, message)
+            && message.CharacterStoryScopeId == board.ScopeId && message.CharacterStorySceneId == scene.RevisionId;
+        // A request alone, cancelled or locally failed can still have reached Core.
+        // Never start a replacement automatically unless there was no prior attempt.
+        ChatMessage? priorImage = System.Linq.Enumerable.LastOrDefault(chat.Messages, message =>
+            SameScene(message) && (message.CharacterReferenceAction is Render or Edit));
+        var (still, digest) = ChooseVideoStill(chat, imageLimit, scene.RevisionId);
+        if (still == null)
+            return priorImage is null ? SceneRenderStage.Image : SceneRenderStage.Ambiguous;
+        if (priorImage is not { CharacterReferenceAction: Render, MediaJobState: ChatMediaJobReconciler.Completed })
+            return SceneRenderStage.Ambiguous;
+        ChatMessage? priorVideo = System.Linq.Enumerable.LastOrDefault(chat.Messages, message =>
+            SameScene(message) && (message.CharacterReferenceAction is Video or VideoRender));
+        ChatMessage? currentClip = FindSceneClip(chat, scene.RevisionId, still, digest);
+        if (ReferenceEquals(priorVideo, currentClip) && currentClip?.MediaJobState == ChatMediaJobReconciler.Completed)
+            return SceneRenderStage.Verify; // Verify preserved exact bytes and Core receipt, never submit a new clip.
+        return priorVideo is null ? SceneRenderStage.Video : SceneRenderStage.Ambiguous;
+    }
+
     internal static string? SceneClipState(Conversation chat, string id, ChatAttachment? currentStill, string? currentDigest)
     {
         ChatMessage? render = FindSceneClip(chat, id, currentStill, currentDigest);
@@ -277,7 +322,7 @@ internal static class ChatCharacterReferencePolicy
     internal const long MaximumStoryClipBytes = 256L * 1024 * 1024;
 
     internal static async Task<StoryClipManifest> BuildClipManifestAsync(Conversation chat, long imageLimit,
-        string managedVideoRoot, CancellationToken ct)
+        string managedVideoRoot, CancellationToken ct, string? revisionId = null)
     {
         var board = ReadStoryboard(chat);
         if (board == null || board.Scenes.Count == 0) throw new StoryClipCheckException("empty", 0);
@@ -289,6 +334,7 @@ internal static class ChatCharacterReferencePolicy
         {
             ct.ThrowIfCancellationRequested();
             Scene scene = board.Scenes[i];
+            if (revisionId != null && scene.RevisionId != revisionId) continue;
             var (still, stillDigest) = ChooseVideoStill(chat, imageLimit, scene.RevisionId);
             ChatMessage? render = FindSceneClip(chat, scene.RevisionId, still, stillDigest);
             if (render == null || render.IsError || render.IsStreaming || render.MediaJobKind != "video"
@@ -312,6 +358,7 @@ internal static class ChatCharacterReferencePolicy
                 mediaType, clip.SizeBytes, render.CharacterReferenceDigest!.ToUpperInvariant(), stillDigest!.ToUpperInvariant()), path));
         }
 
+        if (inputs.Count == 0) throw new StoryClipCheckException("empty", 0);
         foreach (SceneClipInput input in inputs)
         {
             ct.ThrowIfCancellationRequested();

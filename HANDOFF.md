@@ -1,3 +1,8 @@
+## 2026-12-08 — Render missing character scenes in a bounded local sequence
+
+- This commit (base `fa3a3062`) adds an explicit Story Render command in desktop Chat: up to three missing scenes per request, one still or clip job at a time, and exact pin, scene order and revision checked between stages. Already completed clips must pass verification without being regenerated. If a previous request is still running or its terminal result cannot be proven, batch rendering refuses to resubmit it and directs the owner to explicit recovery. Batch outputs go to PaRuX-managed scene storage without changing the general media paths. Stop, Gaming and the first failure stop further submissions. No implicit assembly, install, cloud sending or publishing.
+- Linux Release xUnit after the refusal guards: 97 passed, 0 failed, 0 skipped (Chat routing/privacy, render-stage classification, recovery, story receipt/montage and active-plan contract). Three App files passed Roslyn syntax checking. Native WinUI/RTX, physical Stop/Gaming behavior and narration remain NOT RUN.
+
 ## 2026-12-08 — Prepare owner-only packet observation and document platform feasibility
 
 - This commit (base `1edc84fb`) adds an inert Packet Monitor plan generator for two scoped, owner-operated windows (positive control, then observation). It does not invoke Packet Monitor, elevate, capture traffic or collect payload. It records coverage limits and keeps native capture NOT RUN. The canonical plan also contains a Linux/macOS feasibility estimate; no port, package or release was started.
