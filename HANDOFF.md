@@ -1,3 +1,8 @@
+## 2026-12-08 — Keep media offers and dates on the same discovery snapshot
+
+- This commit (base `ed41166`) uses one catalogue snapshot for the media catalogue, discovery response and maintenance proposals. A retained discovery row remains visible and an existing local selection is unaffected, but a new offer requires a current observation, exact immutable revision and publisher SHA-256. Missing, stale or offline discovered offers expose no download URL. Rows from a later explicit search remain visible without borrowing the earlier full refresh offer. Curated entries and the direct explicit-search and download gates are unchanged.
+- Linux Release xUnit: 209 passed, 0 failed, 3 opt-in public checks NOT RUN in the default pass. A separate public read-only smoke passed against Hugging Face search and the immutable Z-Image Turbo LFS listing and bounded header, without downloading model weights. The package cache expired between runs; a fresh official restore matched all 82 recorded package hashes and archive receipts before the final test. Native Model Hub/Create, a live reference-PC refresh, actual model downloads and RTX inference remain NOT RUN.
+
 ## 2026-12-08 — Bind model licence reviews to the observed candidate row
 
 - This commit (base `a0742c0`) keeps a retained candidate's actual observation time in both Desktop and the Core transfer gate, instead of treating a later refresh of unrelated candidates as fresh licence evidence for that file. The candidate card shows its own observation date. Missing, invalid or future timestamps remain unavailable. Reviewed revision, file size and SHA-256 checks and the explicit download gates are unchanged.

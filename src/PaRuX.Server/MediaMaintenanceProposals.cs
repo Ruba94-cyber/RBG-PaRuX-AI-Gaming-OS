@@ -18,7 +18,8 @@ internal static class MediaMaintenanceProposals
         var result = new List<MaintenanceProposal>();
         foreach (MediaCatalogueCapability cap in catalogue.Capabilities)
         {
-            MediaSelection sel = MediaSelectionEngine.Select(catalogue, cap.Id, "standard", hw, installedFiles, speedFor(cap.Id));
+            MediaSelection sel = MediaSelectionEngine.Select(catalogue, cap.Id, "standard", hw, installedFiles,
+                speedFor(cap.Id), discoveredUsable: false);
             MediaEvaluatedVariant? best = sel.Recommended;
             if (best is null || best.Installed || alreadyProposed.Contains(best.Variant.Id)) continue;
             if (!best.Family.IsSupported || !best.Variant.ListingVerified || best.Variant.Bundled || best.Variant.DownloadUrl is null) continue;
@@ -49,8 +50,9 @@ internal static class MediaMaintenanceProposals
         try
         {
             var (hw, _, digest) = MediaCatalogueLive.DetectHardware();
-            MediaCatalogue catalogue = MediaDiscoveryLive.Effective();
-            var discovery = MediaDiscoveryLive.Status();
+            var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
+            MediaCatalogue catalogue = snapshot.Catalogue;
+            var discovery = snapshot.Status;
             bool discoveredUsable = MediaDiscoveryLive.IsDiscoveryUsable(discovery);
             ISet<string> installed = MediaCatalogueLive.InstalledFiles();
             Func<string, Func<string, double?>> speed = cap => MediaCatalogueLive.SpeedLookup(cap, digest);
@@ -61,7 +63,8 @@ internal static class MediaMaintenanceProposals
             string lane = string.Equals(MediaContentLaneStore.Get(), MediaContentLanes.Uncensored, StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
             var covered = new HashSet<string>(curated.Select(p => p.Capability ?? string.Empty));
             if (discoveredUsable)
-                curated.AddRange(MediaDiscoveryProposals.Propose(catalogue, hw, installed, speed, lane, covered, new HashSet<string>()));
+                curated.AddRange(MediaDiscoveryProposals.Propose(catalogue, hw, installed, speed, lane, covered,
+                    new HashSet<string>(), discovery.LastSuccess));
             return curated;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return Array.Empty<MaintenanceProposal>(); }

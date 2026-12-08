@@ -95,7 +95,7 @@ internal static class MediaSelectionEngine
     internal static MediaSelection Select(
         MediaCatalogue catalogue, string capability, string lane, MediaHardware hw,
         ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null,
-        bool discoveredUsable = true)
+        bool discoveredUsable = true, Func<MediaCatalogueVariant, bool>? currentDiscoveryOffer = null)
     {
         var all = catalogue.VariantsFor(capability)
             .Select(x => Evaluate(catalogue, x.Family, x.Variant, hw, installedFiles, lastJobSeconds, eligible))
@@ -105,7 +105,8 @@ internal static class MediaSelectionEngine
 
         MediaEvaluatedVariant? Best(string l, bool installedOnly) => all.FirstOrDefault(v =>
             v.Variant.Lane == l && v.Selectable
-            && (!v.Variant.IsDiscovered || discoveredUsable || v.Installed)
+            && (!v.Variant.IsDiscovered || v.Installed
+                || (discoveredUsable && (currentDiscoveryOffer?.Invoke(v.Variant) ?? true)))
             && (!installedOnly || (v.Installed && v.Eligible)));
 
         MediaEvaluatedVariant? recommended = Best(lane, false);

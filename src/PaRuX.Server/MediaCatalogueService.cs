@@ -8,27 +8,33 @@ internal static class MediaCatalogueView
     internal static MediaCatalogueResponse Build(
         MediaCatalogue catalogue, MediaHardware hw, string hardwareSummary, string lane,
         ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null,
-        bool discoveredUsable = true)
+        bool discoveredUsable = true, DateTime? batchObservedUtc = null)
     {
         var response = new MediaCatalogueResponse { CatalogueVersion = catalogue.Version, HardwareSummary = hardwareSummary };
+        bool CurrentOffer(MediaCatalogueVariant variant) =>
+            discoveredUsable && MediaDiscoveryCatalogue.IsCurrentOffer(variant, batchObservedUtc);
         foreach (MediaCatalogueCapability cap in catalogue.Capabilities)
         {
-            MediaSelection sel = MediaSelectionEngine.Select(catalogue, cap.Id, lane, hw, installedFiles, lastJobSeconds, eligible, discoveredUsable);
+            MediaSelection sel = MediaSelectionEngine.Select(catalogue, cap.Id, lane, hw, installedFiles,
+                lastJobSeconds, eligible, discoveredUsable, CurrentOffer);
             var dto = new MediaCatalogueCapabilityDto
             {
                 CapabilityId = cap.Id, Label = cap.Label,
                 AutomaticExplanation = sel.Explanation, AutomaticFile = sel.Automatic?.Variant.FileName
             };
+            var eligibleOffers = sel.Ranked.Where(v => CurrentOffer(v.Variant)).ToArray();
             var bestProposed = new Dictionary<string, MediaEvaluatedVariant?>
             {
-                ["standard"] = MediaDiscoveryRanking.BestProposed(sel.Ranked, "standard"),
-                ["uncensored"] = MediaDiscoveryRanking.BestProposed(sel.Ranked, "uncensored")
+                ["standard"] = MediaDiscoveryRanking.BestProposed(eligibleOffers, "standard"),
+                ["uncensored"] = MediaDiscoveryRanking.BestProposed(eligibleOffers, "uncensored")
             };
             foreach (MediaEvaluatedVariant v in sel.Ranked)
             {
                 bool recommended = ReferenceEquals(v, sel.Recommended);
                 bool unsupportedGguf = MediaCheckpointResolution.IsGguf(v.Variant.FileName) && !ComfyGgufNodeService.VerifiedForGates();
-                bool downloadable = v.Family.IsSupported && !unsupportedGguf && v.Variant.ListingVerified && !v.Variant.Bundled && v.Variant.DownloadUrl is not null;
+                bool offerCurrent = CurrentOffer(v.Variant);
+                bool downloadable = v.Family.IsSupported && !unsupportedGguf && v.Variant.ListingVerified && !v.Variant.Bundled
+                    && v.Variant.DownloadUrl is not null && (!v.Variant.IsDiscovered || offerCurrent);
                 var evidence = new List<string>
                 {
                     $"fit: {v.Fit.Reason}",
@@ -39,7 +45,7 @@ internal static class MediaCatalogueView
                 };
                 if (v.LastJobSeconds is { } s) evidence.Add($"last measured job on this PC: {s:0.#} s");
                 MediaDiscoveryMeta? disc = v.Variant.Discovery;
-                bool isBestProposed = discoveredUsable && disc is not null && ReferenceEquals(v, bestProposed.GetValueOrDefault(v.Variant.Lane));
+                bool isBestProposed = offerCurrent && ReferenceEquals(v, bestProposed.GetValueOrDefault(v.Variant.Lane));
                 if (disc is not null)
                 {
                     evidence[1] = "size basis: exact_listing (Hugging Face file listing)";
@@ -58,7 +64,7 @@ internal static class MediaCatalogueView
                     Support = unsupportedGguf ? "unsupported" : v.Family.Support,
                     SupportReason = unsupportedGguf ? MediaCheckpointResolution.GgufUnavailableMessage : v.Family.Reason ?? string.Empty,
                     Installed = v.Installed, Downloadable = downloadable,
-                    IsRecommended = recommended && (!v.Variant.IsDiscovered || discoveredUsable || v.Installed),
+                    IsRecommended = recommended && (!v.Variant.IsDiscovered || offerCurrent || v.Installed),
                     UsedAutomatically = ReferenceEquals(v, sel.Automatic),
                     Reason = MediaSelectionEngine.ReasonFor(v, recommended), Evidence = evidence,
                     Discovered = disc is not null, IsBestProposed = isBestProposed,
@@ -140,11 +146,12 @@ internal static class MediaCatalogueLive
         var speeds = new Dictionary<string, Func<string, double?>>();
         Func<string, double?> Speed(string cap) => speeds.TryGetValue(cap, out var f) ? f : speeds[cap] = SpeedLookup(cap, digest);
         // Build per capability so each uses its own speed table.
-        MediaCatalogue catalogue = MediaDiscoveryLive.Effective();
-        var disc = MediaDiscoveryLive.Status();
+        var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
+        MediaCatalogue catalogue = snapshot.Catalogue;
+        var disc = snapshot.Status;
         bool discoveredUsable = MediaDiscoveryLive.IsDiscoveryUsable(disc, internetEnabled: internetEnabled);
         MediaCatalogueResponse response = MediaCatalogueView.Build(
-            catalogue, hw, summary, lane, installed, _ => null, null, discoveredUsable);
+            catalogue, hw, summary, lane, installed, _ => null, null, discoveredUsable, disc.LastSuccess);
         response.DiscoveryLastSuccessUtc = disc.LastSuccess;
         response.DiscoveryStatus = disc.Status;
         // Overlay per-capability speed & eligibility without re-evaluating every capability N^2 times.
@@ -155,7 +162,8 @@ internal static class MediaCatalogueLive
             var speedLookup = Speed(capModel.Id);
             var eligLookup = EligibilityFor(capModel.Id);
             MediaCatalogue single = new(catalogue.Version, new[] { capModel }, catalogue.Families.Where(f => f.Capability == capModel.Id).ToList());
-                MediaCatalogueResponse built = MediaCatalogueView.Build(single, hw, summary, lane, installed, speedLookup, eligLookup, discoveredUsable);
+            MediaCatalogueResponse built = MediaCatalogueView.Build(single, hw, summary, lane, installed,
+                speedLookup, eligLookup, discoveredUsable, disc.LastSuccess);
             MediaCatalogueCapabilityDto? updatedCap = built.Capabilities.FirstOrDefault();
             if (updatedCap is not null)
             {

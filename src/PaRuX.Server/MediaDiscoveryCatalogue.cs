@@ -13,6 +13,18 @@ internal static class MediaDiscoveryCatalogue
     internal const string SourceLabel = "discovered, not curated";
     internal static string N(long n) => n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
 
+    internal static bool IsCurrentOffer(MediaCatalogueVariant variant, DateTime? batchObservedUtc)
+    {
+        if (variant.Discovery is not { LastObservedUtc: { Kind: DateTimeKind.Utc } seen } || seen == default)
+            return false;
+        return batchObservedUtc is { Kind: DateTimeKind.Utc } batch && seen == batch
+            && variant.SizeBytes is > 0
+            && ModelDiscoveryIdentity.IsSafeRepoId(variant.Repository)
+            && ModelDiscoveryIdentity.IsSafeRepoFilePath(variant.Path)
+            && ModelRevisionIdentity.IsValid(variant.Revision)
+            && ModelDiscoveryIdentity.NormalizeSha256(variant.Sha256) is not null;
+    }
+
     internal static MediaCatalogue Merge(MediaCatalogue shipped, MediaDiscoveryCatalog discovered, MediaCompanionRegistry registry)
     {
         var families = new List<MediaCatalogueFamily>();
@@ -85,14 +97,15 @@ internal static class MediaDiscoveryProposals
 {
     internal static List<MaintenanceProposal> Propose(
         MediaCatalogue catalogue, MediaHardware hw, ISet<string> installedFiles, Func<string, Func<string, double?>> speedFor,
-        string lane, ISet<string> skipCapabilities, ISet<string> alreadyProposed)
+        string lane, ISet<string> skipCapabilities, ISet<string> alreadyProposed, DateTime? batchObservedUtc = null)
     {
         var result = new List<MaintenanceProposal>();
         foreach (MediaCatalogueCapability cap in catalogue.Capabilities)
         {
             if (skipCapabilities.Contains(cap.Id)) continue;
             MediaSelection sel = MediaSelectionEngine.Select(catalogue, cap.Id, lane, hw, installedFiles, speedFor(cap.Id));
-            MediaEvaluatedVariant? best = MediaDiscoveryRanking.BestProposed(sel.Ranked, lane);
+            MediaEvaluatedVariant? best = MediaDiscoveryRanking.BestProposed(
+                sel.Ranked.Where(v => MediaDiscoveryCatalogue.IsCurrentOffer(v.Variant, batchObservedUtc)), lane);
             if (best is null || alreadyProposed.Contains(best.Variant.Id) || best.Variant.DownloadUrl is null) continue;
 
             MediaEvaluatedVariant? current = sel.Ranked.Where(v => v.Installed && v.Selectable && v.Variant.Lane == lane)
@@ -180,14 +193,21 @@ internal static class MediaDiscoveryLive
                 MediaDiscoveryCatalog file = store.Load();
                 string status = file.LastSuccessUtc is null && file.LastAttemptUtc is null ? "never_refreshed"
                     : file.LastErrorCode is null ? "ok" : file.LastErrorCode is "offline" or "timeout" ? "offline_cached" : "failed_cached";
-                // Older builds could save partial rows during a failed refresh. Never attribute rows
-                // observed after the last complete pass to its earlier success date.
-                if (file.LastErrorCode is not null && file.LastSuccessUtc is { } last)
-                    file.Candidates.RemoveAll(c => c.LastSeenUtc > last);
-                if (file.LastSuccessUtc is null) file.Candidates.Clear();
-                if (file.ReviewedCutout is { } cutout && (file.LastSuccessUtc is not { } lastCutoutSuccess
-                    || cutout.LastSeenUtc > lastCutoutSuccess))
+                // Explicit live keyword search can persist newer rows without changing the last full
+                // refresh date. Retain them for review, but do not grant them that batch's offer status.
+                // Older writers could also persist partial rows during a failure; keep that fence.
+                if (file.LastSuccessUtc is { Kind: DateTimeKind.Utc } last && last != default)
+                {
+                    file.Candidates.RemoveAll(c => c.LastSeenUtc.Kind != DateTimeKind.Utc || c.LastSeenUtc == default
+                        || (file.LastErrorCode is not null && c.LastSeenUtc > last));
+                    if (file.ReviewedCutout is { } cutout && !ObservedBy(cutout.LastSeenUtc, last))
+                        file.ReviewedCutout = null;
+                }
+                else
+                {
+                    file.Candidates.Clear();
                     file.ReviewedCutout = null;
+                }
                 value = new(MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, file, MediaCompanionRegistry.Shipped),
                     (file.LastSuccessUtc, file.LastAttemptUtc, file.LastErrorCode, status),
                     file.Candidates.Where(MusicDiscoveryOffer.IsEligible).OrderByDescending(c => c.LastSeenUtc)
@@ -205,6 +225,15 @@ internal static class MediaDiscoveryLive
         }
 
         static Snapshot Unavailable(string error) => new(MediaCatalogue.Shipped, (null, null, error, "failed_cached"));
+    }
+
+    private static bool ObservedBy(DateTime seen, DateTime last) =>
+        seen.Kind == DateTimeKind.Utc && seen != default && seen <= last;
+
+    internal static Snapshot ReadEffectiveSnapshot()
+    {
+        Snapshot snapshot = ReadSnapshot();
+        return CatalogueOverride is { } catalogue ? snapshot with { Catalogue = catalogue } : snapshot;
     }
 
     internal static MediaCatalogue Effective() => CatalogueOverride ?? ReadSnapshot().Catalogue;
@@ -238,8 +267,9 @@ internal static class MediaDiscoveryEndpoints
         app.MapGet("/api/v1/media/discovery", (string? lane, InternetSettingsService internet) =>
         {
             var (hw, summary, digest) = MediaCatalogueLive.DetectHardware();
-            var status = MediaDiscoveryLive.Status();
-            MediaCatalogue effective = MediaDiscoveryLive.Effective();
+            var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
+            var status = snapshot.Status;
+            MediaCatalogue effective = snapshot.Catalogue;
             var response = new MediaDiscoveryResponse
             {
                 LastAttemptUtc = status.LastAttempt, LastSuccessUtc = status.LastSuccess, LastErrorCode = status.Error,
@@ -248,7 +278,7 @@ internal static class MediaDiscoveryEndpoints
             string? laneFilter = lane is null ? null : string.Equals(lane, "uncensored", StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
             bool discoveredUsable = MediaDiscoveryLive.IsDiscoveryUsable(status, internetEnabled: internet.GetEnabled);
             MediaCatalogueResponse full = MediaCatalogueView.Build(effective, hw, summary, laneFilter ?? "standard", MediaCatalogueLive.InstalledFiles(),
-                _ => null, null, discoveredUsable);
+                _ => null, null, discoveredUsable, status.LastSuccess);
             foreach (MediaCatalogueCapabilityDto cap in full.Capabilities)
                 foreach (MediaCatalogueEntryDto e in cap.Entries.Where(e => e.Discovered && (laneFilter is null || e.Lane == laneFilter)))
                     response.Candidates.Add(e);

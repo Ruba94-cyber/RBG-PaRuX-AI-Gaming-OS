@@ -773,7 +773,7 @@ public sealed class MediaDiscoveryTests : IDisposable
     private static MediaHardware Hw(double vram = 24, double ram = 64) => new((long)(vram * Gib), (long)(ram * Gib));
 
     private static MediaCatalogueResponse View(MediaCatalogue c, MediaHardware hw, params string[] installed) =>
-        MediaCatalogueView.Build(c, hw, "test", "standard", new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase), _ => null, null);
+        MediaCatalogueView.Build(c, hw, "test", "standard", new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase), _ => null, null, batchObservedUtc: Now);
 
     [Fact]
     public void Embedded_entries_win_over_a_discovered_one_with_the_same_file_or_path()
@@ -910,7 +910,7 @@ public sealed class MediaDiscoveryTests : IDisposable
         MediaCatalogue merged = MergedFor(c => c.Candidates.Add(Cand("x/y", "xy_bf16.safetensors", 1234, likes: 77)));
         Func<string, Func<string, double?>> speed = _ => _ => null;
         // The curated catalogue has proposals of its own for image.generate; covering the capability leaves only discovered gaps.
-        var all = MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string>(), speed, "standard", new HashSet<string>(), new HashSet<string>());
+        var all = MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string>(), speed, "standard", new HashSet<string>(), new HashSet<string>(), Now);
         MaintenanceProposal p = Assert.Single(all, x => x.Capability == "image.generate");
         Assert.Equal("media_candidate", p.Kind);
         Assert.Contains("Better image generation model available for this PC", p.Reason);
@@ -920,14 +920,14 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Equal("x/y", p.Repo);
         Assert.Equal(Rev('a'), p.Revision);
 
-        Assert.Empty(MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string>(), speed, "standard", new HashSet<string> { "image.generate" }, new HashSet<string>()));
-        Assert.Empty(MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string>(), speed, "uncensored", new HashSet<string>(), new HashSet<string>()));
+        Assert.Empty(MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string>(), speed, "standard", new HashSet<string> { "image.generate" }, new HashSet<string>(), Now));
+        Assert.Empty(MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string>(), speed, "uncensored", new HashSet<string>(), new HashSet<string>(), Now));
         // Already installed: no proposal.
-        Assert.DoesNotContain(MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string> { "xy_bf16.safetensors" }, speed, "standard", new HashSet<string>(), new HashSet<string>()),
+        Assert.DoesNotContain(MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string> { "xy_bf16.safetensors" }, speed, "standard", new HashSet<string>(), new HashSet<string>(), Now),
             x => x.Capability == "image.generate");
         // An installed model that already fits as well is not "better".
         var installedFits = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "z_image_turbo_nvfp4.safetensors" };
-        Assert.DoesNotContain(MediaDiscoveryProposals.Propose(merged, Hw(), installedFits, speed, "standard", new HashSet<string>(), new HashSet<string>()),
+        Assert.DoesNotContain(MediaDiscoveryProposals.Propose(merged, Hw(), installedFits, speed, "standard", new HashSet<string>(), new HashSet<string>(), Now),
             x => x.Capability == "image.generate");
     }
 
@@ -975,6 +975,74 @@ public sealed class MediaDiscoveryTests : IDisposable
             Assert.Equal(Now, second.Status.LastSuccess);
             Assert.Contains(second.Catalogue.Families.SelectMany(f => f.Variants), v => v.Repository == "x/b");
             Assert.DoesNotContain(second.Catalogue.Families.SelectMany(f => f.Variants), v => v.Repository == "x/a");
+        }
+        finally { MediaDiscoveryLive.DirectoryOverride = null; }
+    }
+
+    [Fact]
+    public void Discovered_downloads_and_new_proposals_require_a_current_row_with_an_exact_file_pin()
+    {
+        var old = Cand("x/old", "old_bf16.safetensors", 90_000);
+        old.LastSeenUtc = Now.AddMinutes(-60);
+        old.FirstSeenUtc = old.LastSeenUtc;
+        var unsigned = Cand("x/no-sha", "missing_sha_bf16.safetensors", 99_000);
+        unsigned.Sha256 = null;
+        var fresh = Cand("x/fresh", "fresh_bf16.safetensors", 400);
+        MediaCatalogue merged = MergedFor(c => c.Candidates.AddRange([old, unsigned, fresh]));
+
+        var view = MediaCatalogueView.Build(merged, Hw(), "test", "standard", new HashSet<string>(), _ => null,
+            discoveredUsable: true, batchObservedUtc: Now);
+        var entries = view.Capabilities.SelectMany(c => c.Entries).Where(v => v.Discovered).ToDictionary(v => v.Repository);
+        Assert.True(entries["x/fresh"].Downloadable);
+        Assert.True(entries["x/fresh"].IsBestProposed);
+        foreach (string repo in new[] { "x/old", "x/no-sha" })
+        {
+            Assert.False(entries[repo].Downloadable);
+            Assert.False(entries[repo].IsBestProposed);
+            Assert.False(entries[repo].IsRecommended);
+            Assert.Empty(entries[repo].DownloadUrl);
+        }
+
+        view = MediaCatalogueView.Build(merged, Hw(), "test", "standard", new HashSet<string>(), _ => null,
+            discoveredUsable: false, batchObservedUtc: Now);
+        Assert.All(view.Capabilities.SelectMany(c => c.Entries).Where(v => v.Discovered), v =>
+        {
+            Assert.False(v.Downloadable);
+            Assert.False(v.IsBestProposed);
+        });
+
+        var noWitness = MediaCatalogueView.Build(merged, Hw(), "test", "standard", new HashSet<string>(),
+            _ => null, discoveredUsable: true);
+        Assert.All(noWitness.Capabilities.SelectMany(c => c.Entries).Where(v => v.Discovered),
+            v => Assert.False(v.Downloadable || v.IsBestProposed));
+
+        var proposals = MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string>(), _ => _ => null,
+            "standard", new HashSet<string>(), new HashSet<string>(), Now);
+        Assert.Equal("x/fresh", Assert.Single(proposals).Repo);
+    }
+
+    [Fact]
+    public void Later_explicit_search_rows_remain_visible_without_inheriting_the_previous_batch_offer()
+    {
+        MediaDiscoveryLive.DirectoryOverride = _dir;
+        try
+        {
+            var store = new MediaDiscoveryStore(_dir);
+            var cat = new MediaDiscoveryCatalog { LastSuccessUtc = Now };
+            var later = Cand("x/later", "later_bf16.safetensors", 99);
+            later.LastSeenUtc = Now.AddSeconds(1);
+            cat.Candidates.AddRange([Cand("x/current", "current_bf16.safetensors", 3), later]);
+            store.Save(cat);
+
+            var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
+            Assert.Equal(Now, snapshot.Status.LastSuccess);
+            var view = MediaCatalogueView.Build(snapshot.Catalogue, Hw(), "test", "standard",
+                new HashSet<string>(), _ => null, discoveredUsable: true, batchObservedUtc: snapshot.Status.LastSuccess);
+            var variants = view.Capabilities.SelectMany(c => c.Entries).Where(v => v.Discovered).ToDictionary(v => v.Repository);
+            Assert.Equal(2, variants.Count);
+            Assert.True(variants["x/current"].Downloadable);
+            Assert.False(variants["x/later"].Downloadable);
+            Assert.False(variants["x/later"].IsBestProposed);
         }
         finally { MediaDiscoveryLive.DirectoryOverride = null; }
     }
@@ -1284,7 +1352,7 @@ public sealed class MediaDiscoveryTests : IDisposable
         foreach (var c in cat.Candidates.OrderBy(c => c.Capability).ThenBy(c => c.Lane).ThenByDescending(c => c.Downloads))
             Console.WriteLine($"LIVE cand {c.Capability} {c.Lane} {c.RegistryFamilyId} {c.RepoId} {c.FileName} {c.SizeBytes / 1e9:0.0}GB {c.Precision} dl={c.Downloads} lic={c.License} ev={c.LaneEvidence}");
         MediaCatalogue merged = MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, cat, MediaCompanionRegistry.Shipped);
-        MediaCatalogueResponse view = MediaCatalogueView.Build(merged, Hw(), "test", "standard", new HashSet<string>(), _ => null, null);
+        MediaCatalogueResponse view = MediaCatalogueView.Build(merged, Hw(), "test", "standard", new HashSet<string>(), _ => null, null, batchObservedUtc: cat.LastSuccessUtc);
         foreach (var e in view.Capabilities.SelectMany(c => c.Entries).Where(e => e.IsBestProposed))
             Console.WriteLine($"LIVE best {e.CapabilityId} {e.Lane}: {e.Title} fit={e.FitClass}");
         Assert.Equal("ok", r.Outcome);
