@@ -18,7 +18,7 @@ namespace PaRuX.Services
     /// <summary>Builds plain-language UI evidence without turning routing estimates into quality claims.</summary>
     public static class ChatModelRouteExplanationBuilder
     {
-        public static IReadOnlyList<ChatModelRouteExplanationLine> Build(ChatModelRouteInfo? route)
+        public static IReadOnlyList<ChatModelRouteExplanationLine> Build(ChatModelRouteInfo? route, bool italian = false)
         {
             if (route == null)
             {
@@ -61,6 +61,12 @@ namespace PaRuX.Services
                 string.IsNullOrWhiteSpace(route.Reason)
                     ? "Core did not provide a detailed reason for this turn."
                     : LimitText(route.Reason.Trim(), 600)));
+            if (route.ProviderRenderedPromptTokens is { } rendered)
+                lines.Add(new ChatModelRouteExplanationLine(
+                    italian ? "Token del prompt" : "Prompt tokens",
+                    rendered.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US"))
+                        + (italian ? " · Conteggio del renderer locale prima della generazione, non consumo effettivo."
+                            : " · Count reported by the local renderer before generation, not actual token usage.")));
             if (!string.IsNullOrWhiteSpace(route.ModalityReason))
                 lines.Add(new ChatModelRouteExplanationLine("Audio, tools or Computer Use", LimitText(route.ModalityReason.Trim(), 600)));
             return lines;

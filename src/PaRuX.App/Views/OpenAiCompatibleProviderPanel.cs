@@ -28,6 +28,7 @@ internal sealed class OpenAiCompatibleProviderPanel : StackPanel
     private readonly Button _test = new();
     private readonly Button _save = new();
     private readonly TextBox _name = new();
+    private readonly CheckBox _vllmRenderCount = new();
     private readonly PasswordBox _key = new();
     private readonly Button _remove = new();
     private readonly TextBlock _keyNote = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
@@ -95,10 +96,24 @@ internal sealed class OpenAiCompatibleProviderPanel : StackPanel
         _remove.Click += async (_, _) => await RemoveAsync();
         AutomationProperties.SetAutomationId(_remove, "Settings_OpenAiCompatible_Remove");
 
+        _vllmRenderCount.Content = new TextBlock
+        {
+            Text = T("Count tokens before chat (vLLM on this PC only)", "Conta i token prima della chat (solo vLLM su questo PC)"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        AutomationProperties.SetAutomationId(_vllmRenderCount, "Settings_OpenAiCompatible_VllmRenderCount");
+        AutomationProperties.SetHelpText(_vllmRenderCount, T(
+            "Opt in only for your local vLLM server. This sends the same chat prompt to its render-only endpoint and does not generate an extra reply.",
+            "Attiva solo per il tuo server vLLM locale. Invia lo stesso prompt all'endpoint di sola preparazione, senza generare una seconda risposta."));
+        _address.TextChanged += (_, _) => _vllmRenderCount.IsChecked = false;
+        _models.SelectionChanged += (_, _) => _vllmRenderCount.IsChecked = false;
+        _useForChat.Toggled += (_, _) => { if (!_useForChat.IsOn) _vllmRenderCount.IsChecked = false; };
+
         var advanced = new StackPanel { Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
         advanced.Children.Add(_name);
         advanced.Children.Add(_key);
         advanced.Children.Add(_keyNote);
+        advanced.Children.Add(_vllmRenderCount);
         advanced.Children.Add(_remove);
         var expander = new Expander
         {
@@ -144,6 +159,7 @@ internal sealed class OpenAiCompatibleProviderPanel : StackPanel
         {
             _status.Text = T("No server configured. Chat uses PaRuX's own model.", "Nessun server configurato. La chat usa il modello di PaRuX.");
             _useForChat.IsOn = false;
+            _vllmRenderCount.IsChecked = false;
             return;
         }
 
@@ -155,6 +171,7 @@ internal sealed class OpenAiCompatibleProviderPanel : StackPanel
             ? T("An API key is stored (encrypted). Type a new one to replace it.", "Una chiave API è memorizzata (cifrata). Digitane una nuova per sostituirla.")
             : T("No API key stored.", "Nessuna chiave API memorizzata.");
         SetModels(string.IsNullOrEmpty(status.SelectedModel) ? Array.Empty<string>() : new[] { status.SelectedModel }, status.SelectedModel);
+        _vllmRenderCount.IsChecked = status.UseVllmRenderTokenCount;
 
         string where = status.IsLanHost ? T("on your network", "sulla tua rete") : T("on this PC", "su questo PC");
         _status.Text = status.UseForChat
@@ -180,6 +197,7 @@ internal sealed class OpenAiCompatibleProviderPanel : StackPanel
         ApiKey = string.IsNullOrEmpty(_key.Password) ? null : _key.Password,
         SelectedModel = _models.SelectedItem as string,
         UseForChat = _useForChat.IsOn,
+        UseVllmRenderTokenCount = _vllmRenderCount.IsChecked == true,
     };
 
     private async Task TestAsync()

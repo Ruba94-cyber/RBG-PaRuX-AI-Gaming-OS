@@ -1069,8 +1069,9 @@ public sealed class ChatProxyService
     private async Task ServeFromOpenAiCompatibleAsync(
         ChatCompletionRequest request, bool hasVisualInput, bool documentMode, bool toolUse, HttpResponse downstream, CancellationToken cancellationToken)
     {
+        OpenAiCompatibleProviderService provider = _openAiProvider!;
         (string Type, string Message)? refusal = OpenAiCompatibleRefusal(
-            _runtime.GamingMode || _openAiProvider!.GamingActive(), hasVisualInput, toolUse, documentMode, request.ContinueFinalMessage);
+            _runtime.GamingMode || provider.GamingActive(), hasVisualInput, toolUse, documentMode, request.ContinueFinalMessage);
         if (refusal is { } refused)
         {
             downstream.StatusCode = StatusCodes.Status409Conflict;
@@ -1086,12 +1087,25 @@ public sealed class ChatProxyService
         OpenAiCompatibleProviderService.ChatTarget target;
         try
         {
-            target = await _openAiProvider!.ResolveChatTargetAsync(cancellationToken).ConfigureAwait(false);
+            target = await provider.ResolveChatTargetAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OpenAiCompatibleProviderException failure)
         {
             downstream.StatusCode = failure.HttpStatus;
             await downstream.WriteAsJsonAsync(new { error = new { message = failure.Message, type = failure.State } }, cancellationToken);
+            return;
+        }
+
+        LocalInferenceRequest externalRequest = LocalInferenceChatBridge.BuildExternalProviderRequest(request, target.Model);
+        int? renderedPromptTokens = await provider.TryCountVllmRenderedPromptAsync(target, externalRequest, cancellationToken)
+            .ConfigureAwait(false);
+        if (target.VllmRenderConsent is not null && !provider.IsVllmTargetCurrent(target))
+        {
+            downstream.StatusCode = StatusCodes.Status409Conflict;
+            await downstream.WriteAsJsonAsync(new { error = new
+            {
+                message = "The selected vLLM provider changed. Review Settings and retry.", type = "openai_compatible_route_changed"
+            } }, cancellationToken);
             return;
         }
 
@@ -1109,14 +1123,16 @@ public sealed class ChatProxyService
             provider = ChatRouteDestination.ExternalProvider,
             locality = "local",
             ownership = "USER_MANAGED",
-            network = target.IsLan ? "lan" : "loopback"
+            network = target.IsLan ? "lan" : "loopback",
+            providerPromptTokens = renderedPromptTokens,
+            providerPromptCountBasis = renderedPromptTokens.HasValue ? "provider_rendered" : "unverified"
         }) + "\n\n";
         await downstream.WriteAsync(routeLine, cancellationToken);
         await downstream.Body.FlushAsync(cancellationToken);
 
         await LocalInferenceChatBridge.StreamExternalProviderAsync(
-            _openAiProvider.CreateEngine(target),
-            LocalInferenceChatBridge.BuildExternalProviderRequest(request, target.Model),
+            provider.CreateEngine(target),
+            externalRequest,
             downstream,
             cancellationToken);
     }

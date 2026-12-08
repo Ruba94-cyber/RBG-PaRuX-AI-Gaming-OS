@@ -66,6 +66,129 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     private static OpenAiCompatibleProviderRequest Request(string url, string? key = null, string? model = null, bool use = true) =>
         new() { DisplayName = "Fake", BaseUrl = url, ApiKey = key, SelectedModel = model, UseForChat = use };
 
+    private static LocalInferenceRequest FixtureChat(string model) =>
+        LocalInferenceChatBridge.BuildExternalProviderRequest(new ChatCompletionRequest
+        {
+            Messages = new List<ChatCompletionMessage>
+            {
+                new() { Role = "system", Content = "Be brief." },
+                new() { Role = "user", Content = "Synthetic prompt only." }
+            }
+        }, model);
+
+    [Fact]
+    public async Task Opted_in_vllm_renders_the_exact_generation_payload_without_extra_inference()
+    {
+        string? rendered = null, generated = null, renderAuthorization = null;
+        int generations = 0;
+        var server = Start(async context =>
+        {
+            string path = context.Request.Url!.AbsolutePath;
+            if (path == "/v1/models") { await Json(context, 200, ModelList); return; }
+            using var reader = new StreamReader(context.Request.InputStream);
+            string body = await reader.ReadToEndAsync();
+            if (path == "/v1/chat/completions/render")
+            {
+                rendered = body;
+                renderAuthorization = context.Request.Headers["Authorization"];
+                await Json(context, 200, """{"token_ids":[100,200,300,0]}""");
+                return;
+            }
+            Assert.Equal("/v1/chat/completions", path);
+            Interlocked.Increment(ref generations);
+            generated = body;
+            await Sse(context, Chunk("content", "Answer"), "data: [DONE]");
+        });
+        var service = NewService();
+        var config = Request(server.Url, key: "synthetic-vllm-key", model: "alpha-7b");
+        config.UseVllmRenderTokenCount = true;
+        Assert.True(service.Save(config).UseVllmRenderTokenCount);
+        var target = await service.ResolveChatTargetAsync(CancellationToken.None);
+        var request = FixtureChat(target.Model);
+
+        Assert.Equal(4, await service.TryCountVllmRenderedPromptAsync(target, request, CancellationToken.None));
+        Assert.Equal(0, generations);
+        Assert.Equal("Bearer synthetic-vllm-key", renderAuthorization);
+        await foreach (var _ in service.StreamChatAsync(target, request, CancellationToken.None)) { }
+        Assert.Equal(1, generations);
+        Assert.NotNull(rendered);
+        Assert.Equal(rendered, generated);
+    }
+
+    [Fact]
+    public async Task Generic_gaming_or_reconfigured_provider_never_receives_a_render_prompt()
+    {
+        int renderCalls = 0;
+        var server = Start(async context =>
+        {
+            if (context.Request.Url!.AbsolutePath == "/v1/models") { await Json(context, 200, ModelList); return; }
+            Interlocked.Increment(ref renderCalls);
+            await Json(context, 200, """{"token_ids":[1]}""");
+        });
+        var service = NewService();
+        var config = Request(server.Url, model: "alpha-7b");
+        service.Save(config);
+        var generic = await service.ResolveChatTargetAsync(CancellationToken.None);
+        Assert.Null(await service.TryCountVllmRenderedPromptAsync(generic, FixtureChat(generic.Model), CancellationToken.None));
+
+        config.UseVllmRenderTokenCount = true;
+        service.Save(config);
+        var original = await service.ResolveChatTargetAsync(CancellationToken.None);
+        service.GamingActive = () => true;
+        Assert.Null(await service.TryCountVllmRenderedPromptAsync(original, FixtureChat(original.Model), CancellationToken.None));
+        service.GamingActive = () => false;
+        config.SelectedModel = "beta-13b";
+        service.Save(config);
+        Assert.Null(await service.TryCountVllmRenderedPromptAsync(original, FixtureChat(original.Model), CancellationToken.None));
+        Assert.Equal(0, renderCalls);
+    }
+
+    [Theory]
+    [InlineData(404, "{}")]
+    [InlineData(200, """{"count":3}""")]
+    [InlineData(200, """{"token_ids":[-1]}""")]
+    [InlineData(200, """{"token_ids":[1],"token_ids":[2]}""")]
+    public async Task Unsupported_or_invalid_render_never_returns_an_estimate_as_exact(int status, string body)
+    {
+        var server = Start(context => context.Request.Url!.AbsolutePath == "/v1/models"
+            ? Json(context, 200, ModelList) : Json(context, status, body));
+        var service = NewService();
+        var config = Request(server.Url, model: "alpha-7b");
+        config.UseVllmRenderTokenCount = true;
+        service.Save(config);
+        var target = await service.ResolveChatTargetAsync(CancellationToken.None);
+        Assert.Null(await service.TryCountVllmRenderedPromptAsync(target, FixtureChat(target.Model), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Oversized_renderer_response_is_not_a_valid_exact_count()
+    {
+        string oversized = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            token_ids = new[] { 1 }, padding = new string('x', OpenAiCompatibleProviderService.MaxRenderResponseBytes)
+        });
+        var server = Start(context => context.Request.Url!.AbsolutePath == "/v1/models"
+            ? Json(context, 200, ModelList) : Json(context, 200, oversized));
+        var service = NewService();
+        var config = Request(server.Url, model: "alpha-7b");
+        config.UseVllmRenderTokenCount = true;
+        service.Save(config);
+        var target = await service.ResolveChatTargetAsync(CancellationToken.None);
+        Assert.Null(await service.TryCountVllmRenderedPromptAsync(target, FixtureChat(target.Model), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("http://192.168.1.20:8000", true, "alpha-7b")]
+    [InlineData("http://localhost:8000", true, "alpha-7b")]
+    [InlineData("http://127.0.0.1:8000", true, null)]
+    [InlineData("http://127.0.0.1:8000", false, "alpha-7b")]
+    public void Render_count_opt_in_requires_literal_loopback_selected_model_and_chat_consent(string url, bool use, string? model)
+    {
+        var config = Request(url, model: model, use: use);
+        config.UseVllmRenderTokenCount = true;
+        Assert.Throws<InvalidDataException>(() => NewService().Save(config));
+    }
+
     // ------------------------------------------------------------------ address rules
 
     [Theory]

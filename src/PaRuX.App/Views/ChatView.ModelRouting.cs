@@ -77,7 +77,7 @@ namespace PaRuX.Views
             }
 
             var content = new StackPanel { Spacing = 12, MaxWidth = 560 };
-            foreach (ChatModelRouteExplanationLine line in ChatModelRouteExplanationBuilder.Build(route))
+            foreach (ChatModelRouteExplanationLine line in ChatModelRouteExplanationBuilder.Build(route, ChatItalian))
             {
                 var label = new TextBlock
                 {

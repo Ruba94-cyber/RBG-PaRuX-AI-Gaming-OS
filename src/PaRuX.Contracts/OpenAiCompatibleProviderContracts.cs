@@ -23,6 +23,9 @@ public sealed class OpenAiCompatibleProviderRequest
 
     /// <summary>When true, the chat uses this server instead of PaRuX's own runtime. Off by default.</summary>
     public bool UseForChat { get; set; }
+
+    /// <summary>Owner opt-in for vLLM render-only token counting on this PC and the selected chat model.</summary>
+    public bool UseVllmRenderTokenCount { get; set; }
 }
 
 public sealed class OpenAiCompatibleProviderStatus
@@ -33,6 +36,9 @@ public sealed class OpenAiCompatibleProviderStatus
     public bool HasApiKey { get; set; }
     public string? SelectedModel { get; set; }
     public bool UseForChat { get; set; }
+
+    /// <summary>Owner opt-in for vLLM render-only token counting on this PC and the selected chat model.</summary>
+    public bool UseVllmRenderTokenCount { get; set; }
 
     /// <summary>Always USER_MANAGED: PaRuX talks to this server but never installs or mutates it.</summary>
     public string Ownership { get; set; } = "USER_MANAGED";

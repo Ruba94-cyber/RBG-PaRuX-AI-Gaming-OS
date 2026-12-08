@@ -1,3 +1,8 @@
+## 2026-12-08 — Show optional vLLM-rendered prompt counts for local plain-text chat
+
+- This commit (base `dac254a`) adds explicit Settings opt-in for a selected vLLM model on a literal loopback address. Core requests the same chat JSON from the bounded non-generating renderer, without redirects or proxies, and sends a count only if the renderer reports valid token IDs for the still-consented target. Chat route details label it as a pre-generation renderer count, not actual usage. An absent, unsupported or invalid response is unverified, never estimated. LAN-only providers, MCP/tools, visual and document prompts do not use this count.
+- Linux Release xUnit after wiring the route explanation: 134 passed, 0 failed, 0 skipped. Four App files passed Roslyn syntax checking. Native vLLM renderer/generation parity and WinUI remain NOT RUN. The provider must already expose its [optional renderer API](https://docs.vllm.ai/en/latest/serving/online_serving/renderer/); no server was configured or installed.
+
 ## 2026-12-08 — Verify the exact publisher file for Desktop Compare GGUF downloads
 
 - This commit (base `e9825df`) requires Desktop Compare to select an immutable repository revision and an exact relative file. Core resolves publisher licence, byte length and SHA-256 independently before transferring weights; mismatches and offline mode refuse the start. The strict transfer is create-only and the desktop client never falls back to the legacy URL endpoint. Split and projector files require the reviewed plan instead.

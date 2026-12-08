@@ -12,6 +12,7 @@ namespace PaRuX.Services
         public double? RequiredIntelligence { get; set; }
         public double? SelectedIntelligence { get; set; }
         public double? TokensPerSecond { get; set; }
+        public int? ProviderRenderedPromptTokens { get; private set; }
         public bool ManualLock { get; set; }
         public bool FellBackToStandard { get; set; }
         public string Reason { get; set; } = string.Empty;
@@ -37,6 +38,7 @@ namespace PaRuX.Services
                     RequiredIntelligence = ReadDouble(root, "requiredIntelligence"),
                     SelectedIntelligence = ReadDouble(root, "selectedIntelligence"),
                     TokensPerSecond = ReadDouble(root, "tokensPerSecond"),
+                    ProviderRenderedPromptTokens = ReadProviderRenderedCount(root),
                     ManualLock = ReadBoolean(root, "manualLock"),
                     FellBackToStandard = ReadBoolean(root, "fellBackToStandard"),
                     Reason = ReadString(root, "reason") ?? string.Empty,
@@ -53,6 +55,17 @@ namespace PaRuX.Services
         private static double? ReadDouble(JsonElement root, string name) =>
             root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number
                 && value.TryGetDouble(out double result) ? result : null;
+
+        private static int? ReadProviderRenderedCount(JsonElement root)
+        {
+            if (ReadString(root, "mode") != "external" || ReadString(root, "network") != "loopback"
+                || ReadString(root, "engineId") != "openai-compatible-local"
+                || ReadString(root, "providerPromptCountBasis") != "provider_rendered")
+                return null;
+            return root.TryGetProperty("providerPromptTokens", out JsonElement value)
+                && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int count)
+                && count is > 0 and <= 131_072 ? count : null;
+        }
 
         private static bool ReadBoolean(JsonElement root, string name) =>
             root.TryGetProperty(name, out JsonElement value)

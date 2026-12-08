@@ -77,6 +77,37 @@ public sealed class ChatModelRouteExplanationTests
         Assert.Contains("Send a chat turn", explanation[0].Value, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("loopback", "provider_rendered", "1536", true)]
+    [InlineData("lan", "provider_rendered", "1536", false)]
+    [InlineData("loopback", "unverified", "1536", false)]
+    [InlineData("loopback", "provider_rendered", "0", false)]
+    [InlineData("loopback", "provider_rendered", "131073", false)]
+    [InlineData("loopback", "provider_rendered", "1.5", false)]
+    public void Shows_only_an_explicit_bounded_loopback_renderer_count(string network, string basis, string count, bool visible)
+    {
+        ChatModelRouteInfo? route = ChatModelRouteInfo.TryParse($$"""
+            {"parux_event":"model_routed","mode":"external","engineId":"openai-compatible-local","network":"{{network}}",
+             "providerPromptCountBasis":"{{basis}}","providerPromptTokens":{{count}}}
+            """);
+        Assert.NotNull(route);
+        var english = ChatModelRouteExplanationBuilder.Build(route);
+        var italian = ChatModelRouteExplanationBuilder.Build(route, italian: true);
+        if (visible)
+        {
+            Assert.Equal(1536, route.ProviderRenderedPromptTokens);
+            Assert.Contains("1,536", Value(english, "Prompt tokens"), StringComparison.Ordinal);
+            Assert.Contains("not actual token usage", Value(english, "Prompt tokens"), StringComparison.Ordinal);
+            Assert.Contains("1.536", Value(italian, "Token del prompt"), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Null(route.ProviderRenderedPromptTokens);
+            Assert.DoesNotContain(english, line => line.Label == "Prompt tokens");
+            Assert.DoesNotContain(italian, line => line.Label == "Token del prompt");
+        }
+    }
+
     private static string Value(IReadOnlyList<ChatModelRouteExplanationLine> lines, string label) =>
         Assert.Single(lines, line => line.Label == label).Value;
 }

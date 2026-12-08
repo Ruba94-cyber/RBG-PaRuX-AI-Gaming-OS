@@ -41,6 +41,9 @@ public sealed class OpenAiCompatibleProviderService
     private const string SecretPurpose = "PaRuX.OpenAiCompatibleProvider.v1";
     private const int MaxModels = 200;
     private const int MaxBodyBytes = 1 << 20;
+    private const int MaxRenderRequestBytes = 256 * 1024;
+    internal const int MaxRenderResponseBytes = 1024 * 1024;
+    internal TimeSpan RenderTimeout { get; set; } = TimeSpan.FromSeconds(5);
     private const int MaxStreamChars = 8 * 1024 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly TimeSpan ListTimeout = TimeSpan.FromSeconds(8);
@@ -92,6 +95,7 @@ public sealed class OpenAiCompatibleProviderService
             HasApiKey = !string.IsNullOrEmpty(config.ProtectedApiKey),
             SelectedModel = config.SelectedModel,
             UseForChat = config.UseForChat,
+            UseVllmRenderTokenCount = config.VllmRenderConsent != null,
             IsLanHost = !IsLoopbackHost(config.BaseUrl)
         };
     }
@@ -104,6 +108,8 @@ public sealed class OpenAiCompatibleProviderService
             throw new InvalidDataException(error);
         string? apiKey = ValidateApiKey(request.ApiKey);
         string? model = NormalizeModel(request.SelectedModel);
+        if (request.UseVllmRenderTokenCount && (!IsLiteralLoopback(baseUrl) || model is null || !request.UseForChat))
+            throw new InvalidDataException("Enable vLLM token counting only for a literal loopback address, a selected model and an active chat provider.");
         string name = string.IsNullOrWhiteSpace(request.DisplayName)
             ? "OpenAI-compatible server"
             : Truncate(request.DisplayName.Trim(), 60);
@@ -128,7 +134,8 @@ public sealed class OpenAiCompatibleProviderService
                 BaseUrl = baseUrl,
                 ProtectedApiKey = protectedKey,
                 SelectedModel = model,
-                UseForChat = request.UseForChat
+                UseForChat = request.UseForChat,
+                VllmRenderConsent = request.UseVllmRenderTokenCount ? Guid.NewGuid().ToString("N") : null
             };
             string temp = ConfigPath + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(config, JsonOptions));
@@ -218,6 +225,11 @@ public sealed class OpenAiCompatibleProviderService
         && (string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)
             || (IPAddress.TryParse(uri.Host, out IPAddress? address) && IPAddress.IsLoopback(address)));
 
+    private static bool IsLiteralLoopback(string baseUrl) =>
+        Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri? uri)
+        && IPAddress.TryParse(uri.Host.Trim('[', ']'), out IPAddress? address)
+        && IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address);
+
     private static string? ValidateApiKey(string? apiKey)
     {
         if (string.IsNullOrEmpty(apiKey)) return null;
@@ -250,6 +262,9 @@ public sealed class OpenAiCompatibleProviderService
             // A file edited by hand must not bypass the address rule.
             if (config == null || !TryNormalizeBaseUrl(config.BaseUrl, out string normalized, out _)) return null;
             config.BaseUrl = normalized;
+            if (!IsLiteralLoopback(normalized) || !config.UseForChat || string.IsNullOrWhiteSpace(config.SelectedModel)
+                || !Guid.TryParseExact(config.VllmRenderConsent, "N", out _))
+                config.VllmRenderConsent = null;
             return config;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
@@ -415,7 +430,8 @@ public sealed class OpenAiCompatibleProviderService
     // ---------------------------------------------------------------- chat
 
     /// <summary>The resolved target of one chat turn.</summary>
-    internal sealed record ChatTarget(string BaseUrl, string Model, string? ApiKey, string DisplayName, bool IsLan);
+    internal sealed record ChatTarget(string BaseUrl, string Model, string? ApiKey, string DisplayName, bool IsLan,
+        string? VllmRenderConsent = null);
 
     /// <summary>True when the user switched the provider on for chat.</summary>
     public bool IsActiveForChat() => Load() is { UseForChat: true };
@@ -460,7 +476,87 @@ public sealed class OpenAiCompatibleProviderService
         {
             model = probe.Models[0];
         }
-        return new ChatTarget(config.BaseUrl, model, apiKey, config.DisplayName, !IsLoopbackHost(config.BaseUrl));
+        return new ChatTarget(config.BaseUrl, model, apiKey, config.DisplayName, !IsLoopbackHost(config.BaseUrl), config.VllmRenderConsent);
+    }
+
+    internal bool IsVllmTargetCurrent(ChatTarget target)
+    {
+        if (target.VllmRenderConsent is null || target.IsLan || !IsLiteralLoopback(target.BaseUrl)) return false;
+        Config? current = Load();
+        if (current is not { UseForChat: true } || current.VllmRenderConsent != target.VllmRenderConsent
+            || !string.Equals(current.BaseUrl, target.BaseUrl, StringComparison.Ordinal)
+            || !string.Equals(current.SelectedModel, target.Model, StringComparison.Ordinal)) return false;
+        string? key = ReadKey(current);
+        return (string.IsNullOrEmpty(current.ProtectedApiKey) || key is not null)
+            && string.Equals(key, target.ApiKey, StringComparison.Ordinal);
+    }
+
+    /// <summary>Only the explicitly admitted local vLLM target may render the exact plain-text chat payload.
+    /// No generic probe, token approximation, or generation to obtain usage.</summary>
+    internal async Task<int?> TryCountVllmRenderedPromptAsync(ChatTarget target, LocalInferenceRequest request, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (target.VllmRenderConsent is null || GamingActive() || !IsVllmTargetCurrent(target)) return null;
+        string body = BuildChatPayload(target, request).ToJsonString(JsonOptions);
+        if (Encoding.UTF8.GetByteCount(body) > MaxRenderRequestBytes) return null;
+        using var gaming = new GamingHardOffWatch(GamingActive, ct, GamingPollInterval);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(gaming.Token);
+        budget.CancelAfter(RenderTimeout);
+        CancellationToken token = budget.Token;
+        try
+        {
+            using HttpClient http = new(ValidatedRemoteConnector.CreateHandler(
+                (_, address) => IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address), _resolver))
+            { Timeout = Timeout.InfiniteTimeSpan };
+            using var render = new HttpRequestMessage(HttpMethod.Post, target.BaseUrl + "/v1/chat/completions/render")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+            ApplyAuthorization(render, target.ApiKey);
+            if (!IsVllmTargetCurrent(target) || token.IsCancellationRequested) return null;
+            using HttpResponseMessage response = await http.SendAsync(render, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxRenderResponseBytes) return null;
+
+            byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(MaxRenderResponseBytes + 1);
+            try
+            {
+                using Stream stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                int length = 0;
+                while (length <= MaxRenderResponseBytes)
+                {
+                    int read = await stream.ReadAsync(rented.AsMemory(length, MaxRenderResponseBytes + 1 - length), token).ConfigureAwait(false);
+                    if (read == 0) break;
+                    length += read;
+                }
+                if (length > MaxRenderResponseBytes) return null;
+                using JsonDocument document = JsonDocument.Parse(rented.AsMemory(0, length),
+                    new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                JsonElement root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("token_ids", out var ids)
+                    || ids.ValueKind != JsonValueKind.Array || ids.GetArrayLength() is 0 or > 131_072) return null;
+                foreach (JsonElement id in ids.EnumerateArray())
+                    if (id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out int value) || value < 0) return null;
+                token.ThrowIfCancellationRequested();
+                return IsVllmTargetCurrent(target) ? ids.GetArrayLength() : null;
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(rented, clearArray: true);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException) { return null; }
+    }
+
+    private static JsonObject BuildChatPayload(ChatTarget target, LocalInferenceRequest request)
+    {
+        var messages = new JsonArray();
+        foreach ((string role, string content) in request.Messages)
+            messages.Add(new JsonObject { ["role"] = role, ["content"] = content });
+        var payload = new JsonObject { ["model"] = target.Model, ["messages"] = messages, ["stream"] = true };
+        if (request.MaxOutputTokens > 0) payload["max_tokens"] = request.MaxOutputTokens;
+        if (!double.IsNaN(request.Temperature)) payload["temperature"] = request.Temperature;
+        return payload;
     }
 
     /// <summary>Wraps a resolved target as an engine for <see cref="LocalInferenceChatBridge"/>.</summary>
@@ -480,12 +576,12 @@ public sealed class OpenAiCompatibleProviderService
         idle.CancelAfter(FirstByteTimeout);
         const string GamingStopped = "Gaming Mode started, so the answer from the external server was stopped.";
 
-        var messages = new JsonArray();
-        foreach ((string role, string content) in request.Messages)
-            messages.Add(new JsonObject { ["role"] = role, ["content"] = content });
-        var payload = new JsonObject { ["model"] = target.Model, ["messages"] = messages, ["stream"] = true };
-        if (request.MaxOutputTokens > 0) payload["max_tokens"] = request.MaxOutputTokens;
-        if (!double.IsNaN(request.Temperature)) payload["temperature"] = request.Temperature;
+        if (target.VllmRenderConsent is not null && !IsVllmTargetCurrent(target))
+        {
+            yield return new LocalInferenceChunk(null, null, false, "The selected vLLM provider changed. Review Settings and retry.");
+            yield break;
+        }
+        JsonObject payload = BuildChatPayload(target, request);
 
         using var message = new HttpRequestMessage(HttpMethod.Post, target.BaseUrl + "/v1/chat/completions")
         {
@@ -621,6 +717,7 @@ public sealed class OpenAiCompatibleProviderService
         public string? ProtectedApiKey { get; set; }
         public string? SelectedModel { get; set; }
         public bool UseForChat { get; set; }
+        public string? VllmRenderConsent { get; set; }
     }
 }
 

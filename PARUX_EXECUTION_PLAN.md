@@ -92,7 +92,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Same-chat character stories | Ordered editable scenes, explicit image/video generation and durable exact clip provenance are implemented. Explicit sequential rendering fills up to three missing scenes per request and preserves verified clips; silent local assembly requires the verified offline encoder. Durable whole-story orchestration, narration and native evidence remain open |
 | Media catalogue | Create image/edit/video uses eligible discovered offers, labels historical results as unavailable to download, and verifies installed pinned companions through an explicit local-only action; extend the dynamically discovered supported catalogue to the other media capabilities, assistant role and legacy entry points, and run native RTX proof |
 | Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V remain unverified; the resident Diffusers image benchmark now guards worker exit and GPU admission. A verified supported Diffusers video pipeline and production wiring are still missing (BIC-13) |
-| Tokens and code intelligence | Exact token count for MCP/non-llama providers (BIC-11); C# Roslyn member projection is expanded, but multi-language AST/LSP and native validation remain open (BIC-10) |
+| Tokens and code intelligence | Plain-text vLLM render counts are optional on loopback and shown in Chat route details when available; exact tool/MCP and other non-llama counts remain open (BIC-11); C# Roslyn member projection is expanded, but multi-language AST/LSP and native validation remain open (BIC-10) |
 | Model promotion | Coding/reasoning/tool-use quality suite (BIC-16, BIC-03) |
 | Support apps | XOutput/pad bridge stop with Console only when `stopWithConsole` is set per app |
 | Xbox Game Bar | Only the opt-in HKCU block exists; Win+G itself is not blocked |
@@ -126,7 +126,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-08 | P1 | PARTIAL | Honest ONNX capabilities, cancellation, warm recovery | NPU execution provider (BLOCKED-EXTERNAL on this PC) |
 | BIC-09 | P2 | PARTIAL | Efficient coding orchestration and native editor review | Native editor review depth |
 | BIC-10 | P2 | PARTIAL | Incremental semantic indexing | Expand beyond C# declaration AST to typed multi-language AST/LSP; parser-epoch invalidation or explicit reindex for unchanged prior files; 50k synthetic Linux benchmark recorded, native/real-repository evidence pending |
-| BIC-11 | P2 | PARTIAL | Tokenizer-bound cache identity, final prompt budget | Exact counting for non-llama providers |
+| BIC-11 | P2 | PARTIAL | Tokenizer-bound cache identity, final prompt budget | Validate opt-in loopback vLLM plain-text render counts against native generation; authoritative prompt counts for tool/MCP and other non-llama routes remain open |
 | BIC-12 | P2 | DONE | Native workbook formulas, editing, charts, validation | — |
 | BIC-13 | P2 | PARTIAL | Media, training and voice depth | Validate guided image/edit/video discovery and local companion verification natively, extend discovery to remaining supported media, and run native image and video generation; Wan 14B/I2V or successor, production resident Diffusers video (image benchmark lifecycle only), same-chat character story orchestration/narration and native assembly and clip checks, human quality review |
 | BIC-14 | P2 | DONE | Browser/mobile workflow coverage, paired-client acceptance | — |
