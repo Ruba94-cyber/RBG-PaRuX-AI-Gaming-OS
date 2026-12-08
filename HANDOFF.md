@@ -1,3 +1,8 @@
+## 2026-12-08 — Same-chat character references
+
+- This commit (base `beb2c92d`) adds a single explicitly pinned, local character reference to normal desktop Chat. A user can use the chat image viewer's `Use as character` button or attach one photo and send `/character pin`; use `/character <scene>` or a supported same-character follow-up, and clear the pin with `/character clear`. The current chat owns the reference. Explicit replacement is per turn unless pinned. Retries preserve original reference SHA-256; forks lose private image payloads and private media-job identifiers. Character-only turns are excluded from text-model history.
+- Focused Linux Release xUnit for character, wire history, branching, routing, media recovery, Character Studio and active-plan contract: 179 passed, 0 failed, 0 skipped. The seven app sources were syntax-checked with Roslyn, not built or run with WinUI. Native image generation and identity similarity across scenes, multiple references, and Character Studio model conditioning from Chat remain NOT RUN.
+
 ## 2026-12-08 — BIC-16 desktop-only verified speed query
 
 - This commit (base `43857041`) exposes an explicit read-only desktop owner/loopback POST for matching evidence. It accepts one bounded request, does not queue competitors, cancels for Gaming or caller interruption, and returns only the validated speed observation or unavailable status. No benchmark or model launch, network discovery, promotion or AUTO change. Model Hub selection wiring and physical measurement still NOT RUN.

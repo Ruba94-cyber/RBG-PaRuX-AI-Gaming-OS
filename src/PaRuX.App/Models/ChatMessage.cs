@@ -33,6 +33,15 @@ namespace PaRuX.Models
 
         public List<ChatAttachment> Attachments { get; set; } = new List<ChatAttachment>();
 
+        /// <summary>Local visual-character control or media turn. Never part of model chat history.</summary>
+        public string? CharacterReferenceAction { get; set; }
+
+        /// <summary>Only the owning conversation may resolve this pin or replay the captured reference.</summary>
+        public string? CharacterReferenceOwnerId { get; set; }
+
+        /// <summary>SHA-256 of the local image explicitly captured for this pin or edit.</summary>
+        public string? CharacterReferenceDigest { get; set; }
+
         /// <summary>Route label recorded for user turns, e.g. "Fast". Null for assistant turns.</summary>
         public string? Route { get; set; }
 

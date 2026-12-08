@@ -61,6 +61,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Same-hardware competitor comparison for each performance claim | Competitors not installed side by side | `scripts/benchmark-local-ai-competitors.ps1` |
 | Listening checks | Human ears | Speech pronunciation; music peak reached 0.0 dB (possible clipping) |
 | Sleeping llama-server path live | The 27B profile exits after 10 idle minutes instead of sleeping | Edit after a 4B-only chat has slept |
+| Normal Chat, single character reference | Native WinUI/ComfyUI reference rendering NOT RUN | Pin a synthetic reference, request two distinct scenes, reopen/retry in this chat, clear or fork and verify no reuse |
 | Model Hub Trending (BIC-16) | Hugging Face live listing checked off the reference PC; native UI NOT RUN | Refresh with Internet allowed on the reference PC, select Trending, check standard-lane filtering and layout |
 | Model Hub exact local Use (BIC-16) | Real WinUI selection and stale inventory NOT RUN | Compare multiple local variants from one repository; verify Use never substitutes a file |
 | Guided checkpoint/music SHA-256 placement | Byte verification and conflict preservation are covered locally; actual ComfyUI install and generation NOT RUN | Run setup with a verified current checkpoint in a clean local workspace; verify media output and staging disk headroom |
@@ -73,6 +74,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Goal-driven automation (PRX-AUTO-001…004) | Generic workflow editing; social-post drafts; per-step model-routing evidence; trend searches also return old articles; the 4B gives fewer ideas |
 | STL from Chat | Shape quality is not reliable (cable clip, phone stand came out wrong); follow-up edits ("make it taller") |
 | Model choice | Wire the desktop-owner speed read into Model Hub ranking without mixing benchmark scopes or using legacy history |
+| Recurring character in normal Chat | Verify local identity continuity across scenes; support multiple explicitly selected references or optional Character Studio conditioning only within the originating chat |
 | Media catalogue | Guided recommendations still need current, compatible, licensed discoveries with immutable verified files; add cached-date display and a native RTX 5080 image/video proof |
 | Media assistant | The 4B prompt assistant stays loaded (about 3 GB VRAM) after a media burst |
 | Video | Wan 2.2 14B beyond 640x352x17 and I2V/S2V; resident diffusers session in production (BIC-13) |

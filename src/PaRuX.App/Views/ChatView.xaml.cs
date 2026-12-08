@@ -1783,6 +1783,10 @@ namespace PaRuX.Views
             Button save = new Button { Content = T("Save as…", "Salva con nome…") };
             Button external = new Button { Content = T("Open", "Apri") };
             Button folder = new Button { Content = T("Folder", "Cartella") };
+            Button pinCharacter = new Button { Content = T("Use as character", "Usa come personaggio") };
+            AutomationProperties.SetAutomationId(pinCharacter, "Chat_ImageViewer_PinCharacter");
+            ToolTipService.SetToolTip(pinCharacter, T("Use this image as the reference only in this chat",
+                "Usa questa immagine come riferimento solo in questa chat"));
             navigationRow.Children.Add(previous);
             navigationRow.Children.Add(next);
             navigationRow.Children.Add(fit);
@@ -1790,6 +1794,7 @@ namespace PaRuX.Views
             fileRow.Children.Add(save);
             fileRow.Children.Add(external);
             fileRow.Children.Add(folder);
+            fileRow.Children.Add(pinCharacter);
             toolbar.Children.Add(navigationRow);
             toolbar.Children.Add(fileRow);
 
@@ -1834,6 +1839,19 @@ namespace PaRuX.Views
                 Content = content,
                 CloseButtonText = T("Close", "Chiudi"),
                 XamlRoot = XamlRoot
+            };
+            pinCharacter.Click += async (s, e) =>
+            {
+                pinCharacter.IsEnabled = false;
+                try
+                {
+                    if (await ChatSession.Current.TryPinCharacterImageAsync(images[index]))
+                        dialog.Hide();
+                    else
+                        ShowTransientStatus(T("This image could not be pinned. Attach a supported local copy in this chat.",
+                            "Impossibile fissare questa immagine. Allega una copia locale supportata in questa chat."));
+                }
+                finally { pinCharacter.IsEnabled = true; }
             };
             try { await dialog.ShowAsync(); }
             catch (Exception ex)
@@ -2948,6 +2966,15 @@ namespace PaRuX.Views
         private void UpdateRouteLabel()
         {
             string text = InputBox.Text ?? string.Empty;
+            var character = ChatCharacterReferencePolicy.Parse(text, RouterService.Classify(text),
+                ChatCharacterReferencePolicy.HasPin(ChatSession.Current.Conversation));
+            if (character.Action != null)
+            {
+                SetRoutePreview(T("Character · this chat", "Personaggio · questa chat"));
+                ToolTipService.SetToolTip(RoutePill, T("Use /character pin with one image, /character followed by a scene, or /character clear.",
+                    "Usa /character pin con un’immagine, /character seguito da una scena oppure /character clear."));
+                return;
+            }
             bool hasAudio = _pendingAttachments.Any(a => ChatAudioAttachmentPolicy.IsAudioMediaType(a.MediaType));
             string? modalityLabel = RouterService.ModalityLabel(text, hasAudio);
             ToolTipService.SetToolTip(RoutePill,

@@ -312,7 +312,7 @@ namespace PaRuX.Services
                 string.IsNullOrEmpty(message.TextInterruption) || string.IsNullOrWhiteSpace(message.Content) ||
                 !ReferenceEquals(Conversation.Messages.LastOrDefault(), message) ||
                 message.ActionKind != null || message.CodeTaskId != null || message.MediaJobId != null ||
-                Conversation.Messages.Any(m => (m.Attachments?.Count ?? 0) > 0)) return false;
+                Conversation.Messages.Any(m => !ChatCharacterReferencePolicy.IsLocalTurn(m) && (m.Attachments?.Count ?? 0) > 0)) return false;
             ChatMessage? user = Conversation.Messages.LastOrDefault(m => m.Role == "user");
             return user != null && RouterService.Classify(user.Content) is
                 (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning);
@@ -421,11 +421,16 @@ namespace PaRuX.Services
 
         public Task SendAsync(string text, IReadOnlyList<ChatAttachment>? attachments, string? oneShotSkillId)
         {
-            if (IsBusy) return Task.CompletedTask;
+            if (IsBusy || _characterIntake) return Task.CompletedTask;
             bool hasAttachments = attachments != null && attachments.Count > 0;
             if (string.IsNullOrWhiteSpace(text) && !hasAttachments) return Task.CompletedTask;
 
-            RouteKind route = hasAttachments ? RouterService.ClassifyWithAttachment(text) : RouterService.Classify(text);
+            RouteKind ordinaryRoute = RouterService.Classify(text);
+            var character = ChatCharacterReferencePolicy.Parse(text, ordinaryRoute, ChatCharacterReferencePolicy.HasPin(Conversation));
+            if (character.Action != null)
+                return SendCharacterTurnAsync(character.Action, character.Prompt, attachments);
+
+            RouteKind route = hasAttachments ? RouterService.ClassifyWithAttachment(text) : ordinaryRoute;
             if (RouterService.UsesPriorGeneratedImage(route) && !hasAttachments
                 && RouterService.ShouldAttachPriorGeneratedImage(route, text))
             {
@@ -456,11 +461,127 @@ namespace PaRuX.Services
             if (added != null) added(userMessage);
 
             bool eligibleForForcedModelRoute = route is (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning)
-                && !Conversation.Messages.Any(message => message.Attachments != null && message.Attachments.Count > 0);
+                && !Conversation.Messages.Any(message => !ChatCharacterReferencePolicy.IsLocalTurn(message)
+                    && message.Attachments != null && message.Attachments.Count > 0);
             RouteRequest? forcedModelRoute = eligibleForForcedModelRoute
                 ? ModelRoutingClient.Current.TakeForcedNextChatRoute()
                 : null;
             return RunTurnAsync(route, oneShotSkillId, forcedModelRoute);
+        }
+
+        private static long CharacterImageLimit =>
+            Math.Min(ChatCharacterReferencePolicy.MaximumBytes,
+                Math.Max(1L, SettingsStore.Current.Data.MaxImageMegabytes) * 1024L * 1024L);
+
+        private bool _characterIntake;
+
+        private static bool IsManagedCharacterImage(ChatAttachment image) =>
+            ChatCharacterReferencePolicy.IsManagedSource(image, AppPaths.AttachmentsDir, AppPaths.GeneratedImagesDir);
+
+        private async Task<string?> CaptureCharacterImageAsync(ChatAttachment image)
+        {
+            if (!IsManagedCharacterImage(image)) return null;
+            _characterIntake = true;
+            try
+            {
+                return await ChatCharacterReferencePolicy.CaptureDigestAsync(image, CharacterImageLimit, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+            finally { _characterIntake = false; }
+        }
+
+        private async Task SendCharacterTurnAsync(string action, string prompt, IReadOnlyList<ChatAttachment>? input,
+            string? replayDigest = null)
+        {
+            Conversation owner = Conversation;
+            if (action == ChatCharacterReferencePolicy.Pin)
+            {
+                ChatAttachment? source = ChatCharacterReferencePolicy.SingleImage(input, CharacterImageLimit);
+                string? hash = source == null ? null : await CaptureCharacterImageAsync(source);
+                if (!ReferenceEquals(owner, Conversation) || IsBusy) return;
+                if (source == null || hash == null)
+                    RecordCharacterNotice(T("Attach one supported image and send /character pin.",
+                        "Allega una sola immagine supportata e invia /character pin."), error: true);
+                else
+                    RecordCharacterPin(source, hash);
+                return;
+            }
+            if (action == ChatCharacterReferencePolicy.Clear)
+            {
+                if (input is { Count: > 0 })
+                {
+                    RecordCharacterNotice(T("To clear the character reference, send /character clear without attachments.",
+                        "Per rimuovere il riferimento, invia /character clear senza allegati."), error: true);
+                    return;
+                }
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.Clear, "/character clear");
+                RecordCharacterNotice(T("Character reference cleared in this chat.", "Riferimento del personaggio rimosso da questa chat."));
+                return;
+            }
+            if (action != ChatCharacterReferencePolicy.Edit)
+            {
+                RecordCharacterNotice(T("Attach one image and send /character pin. Then use /character followed by the new scene. To remove the reference, use /character clear.",
+                    "Allega un’immagine e invia /character pin. Poi scrivi /character seguito dalla nuova scena. Per rimuovere il riferimento, usa /character clear."));
+                return;
+            }
+
+            var (image, pinnedDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, input, CharacterImageLimit);
+            string? digest = image == null || !IsManagedCharacterImage(image)
+                ? null : replayDigest ?? pinnedDigest ?? await CaptureCharacterImageAsync(image);
+            if (!ReferenceEquals(owner, Conversation) || IsBusy) return;
+            if (image == null || !ChatCharacterReferencePolicy.IsDigest(digest))
+            {
+                RecordCharacterNotice(T("No usable character reference in this chat. Attach one supported image or pin one with /character pin.",
+                    "Nessun riferimento utilizzabile in questa chat. Allega una sola immagine supportata o fissala con /character pin."), error: true);
+                return;
+            }
+            LastRoute = RouteKind.ImageEdit;
+            MediaPrewarmClient.Request("chat-media-intent");
+            AddCharacterMessage("user", ChatCharacterReferencePolicy.Edit, prompt, image, digest);
+            await RunTurnAsync(RouteKind.ImageEdit, oneShotSkillId: null, forcedModelRoute: null);
+        }
+
+        public async Task<bool> TryPinCharacterImageAsync(ChatAttachment image)
+        {
+            Conversation owner = Conversation;
+            if (IsBusy || _characterIntake || !owner.Messages.Any(message =>
+                (message.Role is "user" or "assistant") && !message.IsError && !message.IsStreaming
+                && message.Attachments?.Any(attachment => ReferenceEquals(attachment, image)) == true))
+                return false;
+            ChatAttachment? source = ChatCharacterReferencePolicy.SingleImage(new[] { image }, CharacterImageLimit);
+            string? digest = source == null ? null : await CaptureCharacterImageAsync(source);
+            if (!ReferenceEquals(owner, Conversation) || IsBusy || source == null || digest == null) return false;
+            RecordCharacterPin(source, digest);
+            return true;
+        }
+
+        private void RecordCharacterPin(ChatAttachment image, string digest)
+        {
+            AddCharacterMessage("user", ChatCharacterReferencePolicy.Pin, "/character pin", image, digest);
+            RecordCharacterNotice(T("Character reference pinned for this chat. Use /character followed by a new scene, or ask to draw the same character. Use /character clear to remove it.",
+                "Riferimento fissato per questa chat. Usa /character seguito da una nuova scena, oppure chiedi di disegnare lo stesso personaggio. Per rimuoverlo, usa /character clear."));
+        }
+
+        private void RecordCharacterNotice(string text, bool error = false)
+        {
+            AddCharacterMessage("assistant", ChatCharacterReferencePolicy.Notice, text, error: error);
+            Persist();
+        }
+
+        private void AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false)
+        {
+            var message = new ChatMessage
+            {
+                Role = role, Content = text, IsError = error,
+                Route = action == ChatCharacterReferencePolicy.Edit ? RouterService.Label(RouteKind.ImageEdit) : null,
+                CharacterReferenceAction = action, CharacterReferenceOwnerId = Conversation.Id, CharacterReferenceDigest = digest
+            };
+            if (image != null) message.Attachments.Add(image);
+            Conversation.Messages.Add(message);
+            MessageAdded?.Invoke(message);
         }
 
         /// <summary>
@@ -470,22 +591,30 @@ namespace PaRuX.Services
         /// </summary>
         public Task ResendEditedUserMessageAsync(ChatMessage? target, string editedText)
         {
-            if (IsBusy || target == null || target.Role != "user") return Task.CompletedTask;
+            if (IsBusy || _characterIntake || target == null || target.Role != "user") return Task.CompletedTask;
             string text = (editedText ?? string.Empty).Trim();
             if (text.Length == 0) return Task.CompletedTask;
             List<ChatMessage> msgs = Conversation.Messages;
             int index = msgs.IndexOf(target);
             if (index < 0) return Task.CompletedTask;
+            if (ChatCharacterReferencePolicy.IsLocalTurn(target)
+                && (target.CharacterReferenceAction != ChatCharacterReferencePolicy.Edit
+                    || !ChatCharacterReferencePolicy.IsOwnedBy(Conversation, target)
+                    || !ChatCharacterReferencePolicy.IsDigest(target.CharacterReferenceDigest)
+                    || ChatCharacterReferencePolicy.SingleImage(target.Attachments, CharacterImageLimit) == null))
+                return Task.CompletedTask;
             var attachments = target.Attachments is { Count: > 0 } ? target.Attachments.ToList() : null;
             msgs.RemoveRange(index, msgs.Count - index);
             Action? changed = ConversationChanged;
             if (changed != null) changed();
-            return SendAsync(text, attachments);
+            return target.CharacterReferenceAction == ChatCharacterReferencePolicy.Edit
+                ? SendCharacterTurnAsync(ChatCharacterReferencePolicy.Edit, text, attachments, target.CharacterReferenceDigest)
+                : SendAsync(text, attachments);
         }
 
         public Task RegenerateAsync(ChatMessage? targetAssistant = null)
         {
-            if (IsBusy) return Task.CompletedTask;
+            if (IsBusy || _characterIntake) return Task.CompletedTask;
 
             List<ChatMessage> msgs = Conversation.Messages;
             if (msgs.Count == 0) return Task.CompletedTask;
@@ -497,11 +626,24 @@ namespace PaRuX.Services
                 if (msgs[i].Role == "assistant") { lastAssistant = i; break; }
             }
             if (lastAssistant < 0) return Task.CompletedTask;
+            if (ChatCharacterReferencePolicy.IsLocalTurn(msgs[lastAssistant])
+                && (msgs[lastAssistant].CharacterReferenceAction != ChatCharacterReferencePolicy.Render
+                    || !ChatCharacterReferencePolicy.IsOwnedBy(Conversation, msgs[lastAssistant])))
+                return Task.CompletedTask;
+            ChatMessage? priorUser = msgs.Take(lastAssistant).LastOrDefault(m => m.Role == "user");
+            if (priorUser != null && ChatCharacterReferencePolicy.IsLocalTurn(priorUser)
+                && (priorUser.CharacterReferenceAction != ChatCharacterReferencePolicy.Edit
+                    || !ChatCharacterReferencePolicy.IsOwnedBy(Conversation, priorUser)
+                    || !ChatCharacterReferencePolicy.IsDigest(priorUser.CharacterReferenceDigest)
+                    || ChatCharacterReferencePolicy.SingleImage(priorUser.Attachments, CharacterImageLimit) == null))
+                return Task.CompletedTask;
 
             msgs.RemoveRange(lastAssistant, msgs.Count - lastAssistant);
 
             ChatMessage? lastUser = msgs.LastOrDefault(m => m.Role == "user");
-            RouteKind route = lastUser != null
+            RouteKind route = lastUser?.CharacterReferenceAction == ChatCharacterReferencePolicy.Edit
+                ? RouteKind.ImageEdit
+                : lastUser != null
                 ? (lastUser.Attachments != null && lastUser.Attachments.Count > 0
                     ? RouterService.ClassifyWithAttachment(lastUser.Content)
                     : RouterService.Classify(lastUser.Content))
@@ -1039,6 +1181,12 @@ namespace PaRuX.Services
 
             Conversation turnConversation = Conversation;
             var reply = new ChatMessage { Role = "assistant", Content = string.Empty, IsStreaming = true };
+            if (route == RouteKind.ImageEdit
+                && turnConversation.Messages.LastOrDefault(m => m.Role == "user")?.CharacterReferenceAction == ChatCharacterReferencePolicy.Edit)
+            {
+                reply.CharacterReferenceAction = ChatCharacterReferencePolicy.Render;
+                reply.CharacterReferenceOwnerId = turnConversation.Id;
+            }
             Conversation.Messages.Add(reply);
             Action<ChatMessage>? addedReply = MessageAdded;
             if (addedReply != null) addedReply(reply);
@@ -1178,16 +1326,23 @@ namespace PaRuX.Services
                 }
                 else if (route == RouteKind.ImageEdit)
                 {
-                    ChatMessage request = Conversation.Messages.Last(m => m.Role == "user");
-                    ChatAttachment? sourceAttachment = request.Attachments?.FirstOrDefault(a =>
-                        a.MediaType != null && a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
-                        && !string.IsNullOrWhiteSpace(a.LocalPath) && File.Exists(a.LocalPath));
-                    if (sourceAttachment == null)
+                    cts.Token.ThrowIfCancellationRequested();
+                    if (!ReferenceEquals(turnConversation, Conversation))
+                        throw new OperationCanceledException(cts.Token);
+                    ChatMessage request = turnConversation.Messages.Last(m => m.Role == "user");
+                    bool characterEdit = request.CharacterReferenceAction == ChatCharacterReferencePolicy.Edit;
+                    ChatAttachment? sourceAttachment = characterEdit
+                        ? ChatCharacterReferencePolicy.IsOwnedBy(Conversation, request)
+                            ? ChatCharacterReferencePolicy.SingleImage(request.Attachments, CharacterImageLimit) : null
+                        : request.Attachments?.FirstOrDefault(a =>
+                            a.MediaType != null && a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                            && !string.IsNullOrWhiteSpace(a.LocalPath) && File.Exists(a.LocalPath));
+                    if (sourceAttachment == null || (characterEdit && !IsManagedCharacterImage(sourceAttachment)))
                     {
                         reply.Content = T("I need an attached image to edit - attach one and describe the change.", "È necessaria un'immagine allegata da modificare: allegala e descrivi la modifica.");
                         reply.IsError = true;
                     }
-                    else if (CutoutPhrasing.IsBackgroundRemoval(request.Content))
+                    else if (!characterEdit && CutoutPhrasing.IsBackgroundRemoval(request.Content))
                     {
                         // "Remove the background" / "rimuovi lo sfondo" is a cutout (transparent PNG), not a diffusion edit.
                         Status = T("Removing the background locally…", "Rimozione dello sfondo localmente…");
@@ -1209,7 +1364,11 @@ namespace PaRuX.Services
                     {
                         Status = T("Editing your image locally…", "Modifica dell'immagine in corso localmente…");
                         RaiseState();
-                        string sourceBase64 = Convert.ToBase64String(await File.ReadAllBytesAsync(sourceAttachment.LocalPath, cts.Token).ConfigureAwait(false));
+                        string sourceBase64 = characterEdit
+                            ? await ChatCharacterReferencePolicy.ReadSourceAsync(sourceAttachment, request.CharacterReferenceDigest, CharacterImageLimit, cts.Token).ConfigureAwait(false)
+                            : Convert.ToBase64String(await File.ReadAllBytesAsync(sourceAttachment.LocalPath, cts.Token).ConfigureAwait(false));
+                        if (characterEdit && !ReferenceEquals(turnConversation, Conversation))
+                            throw new OperationCanceledException(cts.Token);
                         var mediaProgress = new Progress<PaRuX.Contracts.MediaJobStatus>(job =>
                         {
                             if (job.Status == "completed")
@@ -1222,12 +1381,15 @@ namespace PaRuX.Services
                             Status = job.Stage + " · " + job.ProgressPercent + "%" + eta;
                             RaiseState();
                         });
-                        double? strength = TryParseStrength(request.Content);
+                        double? strength = characterEdit ? null : TryParseStrength(request.Content);
                         PaRuX.Contracts.MediaAsset edited = await RunTrackedMediaJobAsync(reply, strength.HasValue ? "img2img" : "edit", false,
                             new PaRuX.Contracts.MediaJobRequest
                             {
                                 Type = strength.HasValue ? "img2img" : "edit",
-                                Prompt = request.Content, SourceImageBase64 = sourceBase64, Seed = -1,
+                                Prompt = characterEdit
+                                    ? ChatCharacterReferencePolicy.RenderPrompt(request.Content)
+                                    : request.Content,
+                                SourceImageBase64 = sourceBase64, Seed = -1,
                                 Strength = strength
                             }, mediaProgress, cts.Token).ConfigureAwait(false);
 

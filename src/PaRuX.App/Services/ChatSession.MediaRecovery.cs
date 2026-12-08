@@ -72,14 +72,16 @@ namespace PaRuX.Services
         {
             foreach (ChatMessage m in Conversation.Messages.Where(ChatMediaJobReconciler.NeedsReconcile).ToList())
             {
-                if (ReferenceEquals(m, activeReply) || ReferenceEquals(m, _retryingMediaReply) || m.IsStreaming) continue;
+                if (!ChatCharacterReferencePolicy.CanRecoverMedia(Conversation, m)
+                    || ReferenceEquals(m, activeReply) || ReferenceEquals(m, _retryingMediaReply) || m.IsStreaming) continue;
                 var cts = new CancellationTokenSource();
                 lock (_mediaGate)
                 {
                     if (_mediaAttached.ContainsKey(m)) { cts.Dispose(); continue; }
                     _mediaAttached[m] = cts;
                 }
-                _ = Task.Run(() => ReattachAsync(m, cts));
+                Conversation owner = Conversation;
+                _ = Task.Run(() => ReattachAsync(owner, m, cts));
             }
         }
 
@@ -96,10 +98,11 @@ namespace PaRuX.Services
             if (cts != null) { try { cts.Cancel(); } catch { } }
         }
 
-        private async Task ReattachAsync(ChatMessage m, CancellationTokenSource cts)
+        private async Task ReattachAsync(Conversation owner, ChatMessage m, CancellationTokenSource cts)
         {
             try
             {
+                if (!ChatCharacterReferencePolicy.CanRecoverMedia(owner, m)) return;
                 // Bounded wait for the server (it may still be starting after an app restart).
                 MediaJobStatus? job = null;
                 bool reachable = false;
@@ -170,7 +173,12 @@ namespace PaRuX.Services
         public async Task RetryMediaAsync(ChatMessage reply)
         {
             if (IsBusy) return;
-            ChatMediaRetryPlan? plan = ChatMediaRetryPlanner.Plan(Conversation.Messages, reply);
+            Conversation owner = Conversation;
+            bool character = ChatCharacterReferencePolicy.IsLocalTurn(reply);
+            if (!ChatCharacterReferencePolicy.CanRecoverMedia(owner, reply)) return;
+            var (characterPlan, characterSource, digest) = character
+                ? ChatCharacterReferencePolicy.PlanRenderRetry(owner, reply, CharacterImageLimit) : default;
+            ChatMediaRetryPlan? plan = character ? characterPlan : ChatMediaRetryPlanner.Plan(owner.Messages, reply);
             if (plan == null) return;
 
             var cts = new CancellationTokenSource();
@@ -182,6 +190,24 @@ namespace PaRuX.Services
             try
             {
                 string? sourceBase64 = null;
+                if (character)
+                {
+                    if (characterSource == null || !IsManagedCharacterImage(characterSource))
+                        throw new LocalAiException(T("The original character reference is no longer available.",
+                            "Il riferimento originale del personaggio non è più disponibile."));
+                    try
+                    {
+                        sourceBase64 = await ChatCharacterReferencePolicy.ReadSourceAsync(characterSource, digest,
+                            CharacterImageLimit, cts.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                    {
+                        throw new LocalAiException(T("The original character reference changed or is unreadable. The edit was not restarted.",
+                            "Il riferimento originale del personaggio è cambiato o non è leggibile. La modifica non è stata riavviata."));
+                    }
+                    if (!ReferenceEquals(owner, Conversation))
+                        throw new OperationCanceledException(cts.Token);
+                }
                 if (plan.RequiresRetainedVideoSource)
                 {
                     try
@@ -231,9 +257,18 @@ namespace PaRuX.Services
 
                 if (plan.RunEdit)
                 {
-                    if (string.IsNullOrWhiteSpace(plan.SourceImagePath) || !File.Exists(plan.SourceImagePath))
-                        throw new LocalAiException("The source image for this edit is no longer on disk.");
-                    string src = Convert.ToBase64String(await File.ReadAllBytesAsync(plan.SourceImagePath, cts.Token).ConfigureAwait(false));
+                    string src;
+                    if (character)
+                    {
+                        if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(cts.Token);
+                        src = sourceBase64 ?? throw new LocalAiException("The character reference could not be verified.");
+                    }
+                    else
+                    {
+                        if (string.IsNullOrWhiteSpace(plan.SourceImagePath) || !File.Exists(plan.SourceImagePath))
+                            throw new LocalAiException("The source image for this edit is no longer on disk.");
+                        src = Convert.ToBase64String(await File.ReadAllBytesAsync(plan.SourceImagePath, cts.Token).ConfigureAwait(false));
+                    }
                     double? strength = plan.EditType == "img2img" ? TryParseStrength(plan.Prompt) : null;
                     MediaAsset edited = await RunTrackedMediaJobAsync(reply, plan.EditType, false,
                         new MediaJobRequest

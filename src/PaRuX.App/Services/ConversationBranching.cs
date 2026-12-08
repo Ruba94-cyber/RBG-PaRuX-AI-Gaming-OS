@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using PaRuX.Models;
 
@@ -47,8 +48,44 @@ namespace PaRuX.Services
                 ParentConversationId = source.Id,
                 ParentMessageId = parentMessageId
             };
-            for (int i = 0; i < count; i++) copy.Messages.Add(CloneMessage(source.Messages[i]));
+            var privateCharacterAttachmentIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ChatMessage message in source.Messages)
+                if (ChatCharacterReferencePolicy.IsLocalTurn(message) && ChatCharacterReferencePolicy.IsOwnedBy(source, message)
+                    && message.Attachments != null)
+                    foreach (ChatAttachment attachment in message.Attachments)
+                        if (!string.IsNullOrEmpty(attachment.Id)) privateCharacterAttachmentIds.Add(attachment.Id);
+
+            for (int i = 0; i < count; i++)
+            {
+                ChatMessage clone = CloneMessage(source.Messages[i]);
+                if (ChatCharacterReferencePolicy.IsLocalTurn(clone))
+                {
+                    // A new conversation does not carry the source chat's private reference or derived image.
+                    clone.Attachments?.Clear();
+                    clone.CharacterReferenceDigest = null;
+                    ClearMediaMetadata(clone);
+                }
+                else
+                {
+                    // A viewer-pinned image can also appear on its original ordinary turn.
+                    if (clone.Attachments?.RemoveAll(a => privateCharacterAttachmentIds.Contains(a.Id)) > 0)
+                        ClearMediaMetadata(clone);
+                }
+                copy.Messages.Add(clone);
+            }
             return copy;
+        }
+
+        private static void ClearMediaMetadata(ChatMessage clone)
+        {
+            clone.MediaJobId = null;
+            clone.MediaJobKind = null;
+            clone.MediaJobState = null;
+            clone.MediaJobError = null;
+            clone.MediaProgressPercent = 0;
+            clone.MediaProgressStage = null;
+            clone.MediaEtaSeconds = null;
+            clone.MediaChainVideoPending = false;
         }
 
         internal static ChatMessage CloneMessage(ChatMessage message)

@@ -7,7 +7,7 @@ namespace PaRuX.Services
     internal static class DesktopChatWireHistory
     {
         internal static bool HasUsableContinuation(IReadOnlyList<ChatMessage> history) =>
-            history.Count > 0 &&
+            history.Count > 0 && !ChatCharacterReferencePolicy.IsLocalTurn(history[^1]) &&
             string.Equals(history[^1].Role, "assistant", StringComparison.OrdinalIgnoreCase) &&
             !history[^1].IsError && !string.IsNullOrWhiteSpace(history[^1].Content);
 
@@ -17,6 +17,7 @@ namespace PaRuX.Services
             for (int index = 0; index < history.Count; index++)
             {
                 ChatMessage message = history[index];
+                if (ChatCharacterReferencePolicy.IsLocalTurn(message)) continue;
                 if (string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase) &&
                     (message.IsStreaming || message.TextInterruption != null) &&
                     !(continueFinalMessage && index == history.Count - 1))
