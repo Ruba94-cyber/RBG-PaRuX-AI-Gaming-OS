@@ -31,7 +31,9 @@ public static class PlayniteEndpoints
         services.AddSingleton<IPlayniteProcessHost, WindowsPlayniteProcessHost>();
         services.AddSingleton(sp => new PlayniteLauncher(
             sp.GetRequiredService<IPlayniteProcessHost>(), sp.GetRequiredService<IPlayniteEnvironment>(),
-            id => sp.GetRequiredService<OwnedGameWindowPlacementService>().HasConnectedTarget(id)));
+            id => sp.GetRequiredService<OwnedGameWindowPlacementService>().HasConnectedTarget(id),
+            (id, stable) => OperatingSystem.IsWindows() && PlayniteLauncher.MatchesConnectedTv(
+                sp.GetRequiredService<GamingDisplayTopologyService>().Snapshot(), id, stable)));
         services.AddSingleton<IPlayniteYieldTarget>(sp => new OrchestratorYieldTarget(sp.GetRequiredService<WorkloadOrchestrator>()));
         services.AddSingleton(sp => new PlayniteInstaller(new HttpClient { Timeout = TimeSpan.FromMinutes(20) }));
         services.AddSingleton<PlayniteSessionService>();
@@ -118,6 +120,23 @@ public static class PlayniteEndpoints
             session.Boost();   // PaRuX is starting Playnite: a game may follow within seconds
             PlayniteLaunchResultDto result = launcher.Launch(session.Component(true), settings.Get(), request?.Mode, request?.DisplayId, request?.Explicit == true);
             return result.Outcome == "refused" ? Results.Conflict(result) : Results.Ok(result);
+        }).RequireDesktopOwner();
+
+        // A separate route ensures a newer App cannot fall back to the permissive legacy launch
+        // behavior when connected to an older Core. Only the desktop owner can request it.
+        app.MapPost(root + "/launch-connected-tv", (PlayniteConnectedTvLaunchRequest? request, PlayniteSessionService session,
+            PlayniteLauncher launcher, PlayniteSettingsStore settings, PaRuX.Server.LocalRuntimeService runtime) =>
+        {
+            PlayniteLaunchResultDto? blocked = PlayniteForegroundAdmission.Check(session.GameRunning, runtime.GamingMode);
+            if (blocked is not null) return Results.Conflict(blocked);
+            if (request is null || !ConsoleDisplaySelectionPolicy.ValidDisplayId(request.DisplayId)
+                || !PlayniteLauncher.IsStrongDisplayId(request.StableDisplayId))
+                return Results.BadRequest(new { error = "An exact connected TV identity is required." });
+            PlayniteLaunchResultDto result = launcher.LaunchForConnectedTv(
+                session.Component(true), settings.Get(), request.DisplayId, request.StableDisplayId);
+            if (result.Outcome == "refused") return Results.Conflict(result);
+            session.Boost();
+            return Results.Ok(result);
         }).RequireDesktopOwner();
 
         app.MapPost(root + "/switch", (PlayniteLaunchRequest? request, PlayniteSessionService session, PlayniteLauncher launcher, PlayniteSettingsStore settings) =>

@@ -186,6 +186,9 @@ public sealed class PlayniteLaunchRequest
     public bool Explicit { get; set; }
 }
 
+/// <summary>Stable monitor identity plus the connected display identifier from the same topology observation.</summary>
+public sealed record PlayniteConnectedTvLaunchRequest(string? DisplayId, string? StableDisplayId);
+
 public sealed class PlayniteLaunchResultDto
 {
     public bool Ok { get; set; }

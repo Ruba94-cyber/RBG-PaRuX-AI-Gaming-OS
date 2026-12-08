@@ -226,7 +226,93 @@ public sealed class PlayniteLauncherTests
         var host = new FakeHost();
         foreach (string f in Directory.GetFiles(dir)) env.Files.Add(f);
         var comp = new PlayniteLocator(env).FromFolder(dir, "installed", "registry")!;
-        return (new PlayniteLauncher(host, env, _ => displayConnected), host, env, comp, dir);
+        return (new PlayniteLauncher(host, env, _ => displayConnected,
+            (id, stable) => displayConnected && id == "display:fixture" && stable == "ABC1234-001122334455"), host, env, comp, dir);
+    }
+
+    [Theory]
+    [InlineData(null, true, false)]
+    [InlineData("display:fixture", false, false)]
+    [InlineData("display:fixture", true, true)]
+    public void Connected_tv_never_uses_saved_fallback_or_guesses_the_display(string? requested, bool connected, bool launch)
+    {
+        var (l, h, _, c, dir) = Make(connected);
+        try
+        {
+            var result = l.LaunchForConnectedTv(c, new PlayniteSettingsDto
+            {
+                ConsoleOnlyWhenTargetConnected = true, TargetDisplayId = "display:other",
+                StartMode = PlayniteModes.Desktop, FallbackWithoutDisplay = ConsoleStartupPolicy.FallbackMinimized
+            }, requested, "ABC1234-001122334455");
+            Assert.Equal(launch, result.Ok);
+            if (launch) Assert.EndsWith("Playnite.FullscreenApp.exe", Assert.Single(h.Starts).Exe);
+            else Assert.Empty(h.Starts);
+            Assert.Empty(h.Focused);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Connected_tv_does_not_focus_or_restart_existing_playnite(bool owned)
+    {
+        var (l, h, e, c, dir) = Make();
+        try
+        {
+            if (owned) Assert.True(l.Launch(c, new PlayniteSettingsDto(), PlayniteModes.Desktop, null).Ok);
+            else e.Running.Add(new PlayniteRunningProcess(321, Path.Combine(dir, "Playnite.FullscreenApp.exe")));
+            var result = l.LaunchForConnectedTv(c, new PlayniteSettingsDto(), "display:fixture", "ABC1234-001122334455");
+            Assert.Equal("refused", result.Outcome);
+            Assert.Equal(owned ? 1 : 0, h.Starts.Count);
+            Assert.Empty(h.Focused);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void Connected_tv_never_overrides_disabled_automatic_console_start()
+    {
+        var (l, h, _, c, dir) = Make();
+        try
+        {
+            var result = l.LaunchForConnectedTv(c, new PlayniteSettingsDto { ConsoleStartsPlaynite = false }, "display:fixture", "ABC1234-001122334455");
+            Assert.Equal("refused", result.Outcome);
+            Assert.Empty(h.Starts);
+            Assert.Empty(h.Focused);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void Connected_tv_topology_rejects_reassigned_names_and_ambiguous_stable_ids()
+    {
+        const string stable = "ABC1234-001122334455";
+        var tv = new GamingDisplayModeDto("display:fixture", false, 0, 0, 1920, 1080, 60) { StableId = stable };
+        var reassigned = tv with { StableId = "ABC1234-554433221100" };
+        var second = tv with { DisplayId = "display:other" };
+        Assert.True(PlayniteLauncher.MatchesConnectedTv(new(true, "", new[] { tv }), tv.DisplayId, stable));
+        Assert.False(PlayniteLauncher.MatchesConnectedTv(new(true, "", new[] { reassigned }), tv.DisplayId, stable));
+        Assert.False(PlayniteLauncher.MatchesConnectedTv(new(true, "", new[] { tv, second }), tv.DisplayId, stable));
+        Assert.False(PlayniteLauncher.MatchesConnectedTv(new(true, "", new[] { tv, reassigned }), tv.DisplayId, stable));
+        Assert.False(PlayniteLauncher.MatchesConnectedTv(new(false, "", new[] { tv }), tv.DisplayId, stable));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("win:display:fixture")]
+    [InlineData("ABC1234-554433221100")]
+    public void Connected_tv_never_launches_for_missing_weak_or_mismatched_stable_identity(string? identity)
+    {
+        var (l, h, _, c, dir) = Make();
+        try
+        {
+            var result = l.LaunchForConnectedTv(c, new PlayniteSettingsDto(), "display:fixture", identity);
+            Assert.Equal("refused", result.Outcome);
+            Assert.Empty(h.Starts);
+            Assert.Empty(h.Focused);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
     }
 
     [Fact]

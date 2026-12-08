@@ -155,8 +155,10 @@ The owner reaffirmed the five Gaming choices on 2026-12-08: Playnite provides th
 keeps the existing integrated launch/handoff, display switch/topology, controller setup/profiles/remapping/diagnostics and local
 game guide. Emulator registry/discovery remains backend-only. Hide only the obsolete native TV pad navigation editor; the stored
 overrides remain intact for rollback. Keep the chosen-TV startup preference for Playnite. Its existing presence gate does not
-prove Fullscreen opens on the chosen monitor. An opt-in Fullscreen start when that TV connects after desktop startup and native
-placement on the selected monitor remain open; keep existing manual and startup behavior unchanged.
+prove Fullscreen opens on the chosen monitor. Core has an isolated owner-only automatic admission route that rechecks one exact
+connected monitor identity and refuses to switch/focus a running Playnite instance. This route does not change manual or startup
+behavior and has no automatic caller yet. The opt-in desktop watcher, native startup under hot-plug and Fullscreen placement
+on the selected monitor remain open.
 
 **Pending (work stops here, do not decide silently):**
 1. Returning any SUPERSEDED native-library item is not in the agreed Playnite architecture and requires a separate owner decision.

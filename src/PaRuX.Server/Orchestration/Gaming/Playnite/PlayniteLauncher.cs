@@ -88,16 +88,19 @@ internal sealed class PlayniteLauncher
     private readonly IPlayniteProcessHost _host;
     private readonly IPlayniteEnvironment _env;
     private readonly Func<string?, bool> _displayConnected;
+    private readonly Func<string, string, bool> _stableDisplayConnected;
     private readonly object _gate = new();
     private IOwnedPlayniteProcess? _owned;
     private string? _ownedMode;
     private long _closedCounter;
 
-    public PlayniteLauncher(IPlayniteProcessHost host, IPlayniteEnvironment env, Func<string?, bool> displayConnected)
+    public PlayniteLauncher(IPlayniteProcessHost host, IPlayniteEnvironment env, Func<string?, bool> displayConnected,
+        Func<string, string, bool>? stableDisplayConnected = null)
     {
         _host = host;
         _env = env;
         _displayConnected = displayConnected;
+        _stableDisplayConnected = stableDisplayConnected ?? ((_, _) => false);
     }
 
     public bool PaRuXLaunched { get { lock (_gate) return _owned is { HasExited: false }; } }
@@ -124,11 +127,24 @@ internal sealed class PlayniteLauncher
         };
     }
 
-    public PlayniteLaunchResultDto Launch(PlayniteComponentDto component, PlayniteSettingsDto settings, string? requestedMode, string? requestedDisplay, bool explicitRequest = false)
+    public PlayniteLaunchResultDto Launch(PlayniteComponentDto component, PlayniteSettingsDto settings, string? requestedMode, string? requestedDisplay, bool explicitRequest = false) =>
+        LaunchCore(component, settings, requestedMode, requestedDisplay, explicitRequest, requireConnectedDisplay: false, stableDisplayId: null);
+
+    /// <summary>Automatic connection intent: never focus, switch or start Desktop when the exact target is absent.</summary>
+    internal PlayniteLaunchResultDto LaunchForConnectedTv(PlayniteComponentDto component, PlayniteSettingsDto settings,
+        string? displayId, string? stableDisplayId) =>
+        LaunchCore(component, settings, PlayniteModes.Console, displayId, explicitRequest: false, requireConnectedDisplay: true, stableDisplayId);
+
+    private PlayniteLaunchResultDto LaunchCore(PlayniteComponentDto component, PlayniteSettingsDto settings,
+        string? requestedMode, string? requestedDisplay, bool explicitRequest, bool requireConnectedDisplay, string? stableDisplayId)
     {
         if (settings.Skipped) return Refused("Playnite is skipped. Choose it again in Settings before starting it.");
+        if (requireConnectedDisplay && !settings.ConsoleStartsPlaynite)
+            return Refused("Automatic Console startup is disabled; nothing was changed.");
         if (!component.Detected || component.Folder is null) return Refused("Playnite was not found. Locate it or install it first.");
-        (string mode, bool minimized, string? note) = ResolveMode(settings, requestedMode, requestedDisplay, explicitRequest);
+        (string mode, bool minimized, string? note) = requireConnectedDisplay
+            ? (PlayniteModes.Console, false, null)
+            : ResolveMode(settings, requestedMode, requestedDisplay, explicitRequest);
         string? exe = mode == PlayniteModes.Console ? component.FullscreenExe : component.DesktopExe;
         if (exe is null) return Refused(mode == PlayniteModes.Console
             ? "This Playnite folder has no Fullscreen executable." : "This Playnite folder has no Desktop executable.");
@@ -141,6 +157,7 @@ internal sealed class PlayniteLauncher
             // prevent another launch even if a user has since changed the located folder.
             if (_owned is { HasExited: false } owned)
             {
+                if (requireConnectedDisplay) return Refused("Playnite is already running; nothing was changed.");
                 bool sameMode = string.Equals(_ownedMode, mode, StringComparison.Ordinal);
                 bool focused = _host.Focus(owned.Id);
                 return new PlayniteLaunchResultDto
@@ -160,6 +177,7 @@ internal sealed class PlayniteLauncher
                 .FirstOrDefault(r => PlayniteLocator.IsInFolder(r.ExePath, component.Folder));
             if (running is not null)
             {
+                if (requireConnectedDisplay) return Refused("Playnite is already running; nothing was changed.");
                 bool sameMode = string.Equals(Path.GetFileName(running.ExePath), Path.GetFileName(exe), StringComparison.OrdinalIgnoreCase);
                 bool focused = _host.Focus(running.Pid);
                 return new PlayniteLaunchResultDto
@@ -174,6 +192,15 @@ internal sealed class PlayniteLauncher
             }
             try
             {
+                if (requireConnectedDisplay)
+                {
+                    if (!ConsoleDisplaySelectionPolicy.ValidDisplayId(requestedDisplay)
+                        || !IsStrongDisplayId(stableDisplayId)
+                        || !_stableDisplayConnected(requestedDisplay!, stableDisplayId!))
+                        return Refused("The selected TV is not connected; no Playnite process was started.");
+                    if (!_env.CanProvePlayniteIsAbsent())
+                        return Refused("No safe new Playnite session could be started; nothing was changed.");
+                }
                 IOwnedPlayniteProcess? started = _host.Start(exe, component.Folder, minimized);
                 if (started is null) return Refused("Windows did not start Playnite.");
                 _owned?.Dispose();
@@ -197,6 +224,26 @@ internal sealed class PlayniteLauncher
                 return Refused("Playnite could not be started: " + ex.GetType().Name);
             }
         }
+    }
+
+    internal static bool IsStrongDisplayId(string? id)
+    {
+        if (!ConsoleMonitorIdentity.ValidStableId(id)) return false;
+        int separator = id!.IndexOf('-');
+        return separator is > 0 and <= 16 && id.Length - separator == 13
+            && id[..separator].All(char.IsAsciiLetterOrDigit)
+            && id[(separator + 1)..].All(char.IsAsciiHexDigit);
+    }
+
+    internal static bool MatchesConnectedTv(GamingDisplaySnapshotDto? snapshot, string displayId, string stableDisplayId)
+    {
+        if (snapshot is not { Supported: true } || !ConsoleDisplaySelectionPolicy.ValidDisplayId(displayId)
+            || !IsStrongDisplayId(stableDisplayId)) return false;
+        GamingDisplayModeDto[] active = snapshot.Displays.Where(d => d.Width > 0 && d.Height > 0).ToArray();
+        GamingDisplayModeDto[] exact = active.Where(d =>
+            string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return exact.Length == 1 && string.Equals(exact[0].StableId, stableDisplayId, StringComparison.OrdinalIgnoreCase)
+            && active.Count(d => string.Equals(d.StableId, stableDisplayId, StringComparison.OrdinalIgnoreCase)) == 1;
     }
 
     /// <summary>Console &lt;-&gt; Desktop. Only possible for a Playnite that PaRuX started and only while no game is running.</summary>

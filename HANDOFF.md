@@ -1,3 +1,8 @@
+## 2026-12-08 — Isolate a strict Playnite launch route for future TV hot-plug
+
+- This commit (base `f118f0d`) adds a separate desktop-owner route intended for a future opt-in TV-connection watcher. It requires the live display identifier and bounded stable monitor identity on the same unique connected monitor. It declines a missing or ambiguous display, disabled Console startup, known foreground Gaming or a detected running Playnite. It does not choose Desktop, focus/switch an existing instance, change playback settings or create another gaming frontend. Existing startup and manual routes are unchanged. Display presence is not proof of Fullscreen window placement.
+- Linux Release xUnit: 127 passed, 0 failed, 0 skipped. The strict-launch fixture uses a fake process host, not Playnite. No desktop watcher or opt-in has been wired, and the real TV-connection, monitor placement, Windows process and Playnite behavior remain NOT RUN.
+
 ## 2026-12-08 — Preserve Playnite, controllers and chosen-TV startup
 
 - This commit (base `66565d4`) records the confirmed integrated Gaming scope and hides only the obsolete native Console/TV controller-binding editor. Normal Desktop/Gaming controller tools, display selection and chosen-TV startup, Playnite handoff and return, local game guidance and the emulator backend remain in place. The serialized native TV overrides are deliberately untouched for rollback; no settings, library data or real Windows preferences were written by this change.

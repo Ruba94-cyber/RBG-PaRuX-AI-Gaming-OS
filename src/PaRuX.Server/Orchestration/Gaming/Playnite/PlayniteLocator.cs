@@ -19,6 +19,7 @@ internal interface IPlayniteEnvironment
     bool FileExists(string path);
     string? FileVersion(string path);
     IReadOnlyList<PlayniteRunningProcess> RunningPlaynite();
+    bool CanProvePlayniteIsAbsent() => RunningPlaynite().Count == 0;
 }
 
 internal sealed class WindowsPlayniteEnvironment : IPlayniteEnvironment
@@ -65,6 +66,20 @@ internal sealed class WindowsPlayniteEnvironment : IPlayniteEnvironment
     {
         try { return FileVersionInfo.GetVersionInfo(path).ProductVersion?.Split('+')[0]; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FileNotFoundException) { return null; }
+    }
+
+    public bool CanProvePlayniteIsAbsent()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        // Exact process names are enough to refuse. Do not ignore a known
+        // instance because MainModule access is denied or its folder differs.
+        foreach (string name in new[] { PlayniteLocator.DesktopName, PlayniteLocator.FullscreenName })
+        {
+            Process[] processes = Process.GetProcessesByName(name);
+            foreach (Process process in processes) process.Dispose();
+            if (processes.Length != 0) return false;
+        }
+        return true;
     }
 
     public IReadOnlyList<PlayniteRunningProcess> RunningPlaynite()
