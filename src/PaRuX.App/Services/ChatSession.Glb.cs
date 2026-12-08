@@ -10,12 +10,12 @@ public sealed partial class ChatSession
     internal bool CanSaveGlbCopy(Conversation owner) =>
         ReferenceEquals(owner, Conversation) && !owner.IsIncognito && !IsBusy && !GamingManager.Current.IsActive;
 
-    internal async Task<bool> SaveOrientedGlbCopyAsync(Conversation owner, byte[] verifiedBytes)
+    internal async Task<bool> SaveTransformedGlbCopyAsync(Conversation owner, byte[] verifiedBytes)
     {
         if (!CanSaveGlbCopy(owner) || verifiedBytes.Length is < 32 or > LocalGlbPreview.MaximumBytes) return false;
         AppPaths.EnsureCreated();
         StorageQuotaService.EnsureCapacity(verifiedBytes.LongLength);
-        string file = Path.Combine(AppPaths.GeneratedModelsDir, "oriented-" + Guid.NewGuid().ToString("N") + ".glb");
+        string file = Path.Combine(AppPaths.GeneratedModelsDir, "transformed-" + Guid.NewGuid().ToString("N") + ".glb");
         bool owned = false, retained = false;
         try
         {
@@ -28,8 +28,8 @@ public sealed partial class ChatSession
             {
                 FileName = Path.GetFileName(file), LocalPath = file,
                 MediaType = "model/gltf-binary", SizeBytes = verifiedBytes.LongLength
-            }, T("Oriented GLB copy. The original, topology and embedded assets are unchanged.",
-                "Copia GLB orientata. L’originale, la topologia e le risorse incorporate non sono stati modificati."),
+            }, T("Transformed GLB copy. The original, topology and embedded assets are unchanged.",
+                "Copia GLB modificata. L’originale, la topologia e le risorse incorporate non sono stati modificati."),
                 () => CanSaveGlbCopy(owner));
             return retained;
         }

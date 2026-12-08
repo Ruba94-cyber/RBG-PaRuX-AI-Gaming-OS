@@ -104,6 +104,35 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(WithoutOrientationScene(), 90, 0));
     }
 
+    [Theory]
+    [InlineData(0, 25, 0.25f, 0f)]
+    [InlineData(0, 150, 1.5f, 0f)]
+    [InlineData(90, 200, 0f, -2f)]
+    [InlineData(0, 400, 4f, 0f)]
+    public void Model_scale_changes_world_dimensions_but_not_source_or_mesh_buffers(int yaw, int percent, float x, float z)
+    {
+        byte[] source = BuildCubeGlb(), original = source.ToArray();
+        byte[] output = LocalGlbOrientation.TransformCopy(source, yaw, 0, percent);
+        Assert.Equal(original, source);
+        Assert.Equal(Binary(source), Binary(output));
+        GlbMeshData mesh = LocalGlbPreview.ReadMesh(output);
+        Assert.InRange(Vector3.Distance(mesh.Positions[1], new(x, 0, z)), 0f, 0.00001f);
+        var bounds = LocalGlbPreview.Read(output).SizeMm;
+        Assert.InRange(Vector3.Distance(bounds, new Vector3(percent / 100f)), 0f, 0.00001f);
+        Assert.Equal(LocalGlbPreview.ReadMesh(source).TriangleIndices, mesh.TriangleIndices);
+
+        static byte[] Binary(byte[] glb) => glb[(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12)))..];
+    }
+
+    [Theory]
+    [InlineData(-100)]
+    [InlineData(0)]
+    [InlineData(24)]
+    [InlineData(100)]
+    [InlineData(401)]
+    public void Out_of_range_or_identity_scale_does_not_create_a_copy(int percent) =>
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(BuildCubeGlb(), 0, 0, percent));
+
     private static byte[] WithoutOrientationScene()
     {
         byte[] source = BuildCubeGlb();

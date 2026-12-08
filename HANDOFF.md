@@ -1,3 +1,8 @@
+## 2026-12-08 — Resize a GLB proportionally from the Chat viewer
+
+- The local geometry viewer separates model size from camera zoom. A verified uniform scale about the scene origin from 25% to 400% can be combined with orientation. The review shows previous and proposed bounds before explicit save, keeps mesh topology and binary resources, and invalidates the proposed copy if the controls change.
+- Linux Release xUnit: 119 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. The touched C# files passed Roslyn syntax checking. Native Chat mouse/touch/keyboard scale preview, original/copy persistence and unsupported scene messaging remain NOT RUN.
+
 ## 2026-12-08 — Tune Chat video marks with editable timecodes
 
 - The existing local Chat video viewer now exposes editable in/out seconds next to its player controls, accepts dot or comma decimals to millisecond precision, and revalidates the visible selection on both play and export. Invalid edits cannot use previous marks. Rendering and same-chat ownership restrictions are unchanged; the original is never overwritten.

@@ -64,7 +64,7 @@ public sealed partial class ChatView
         {
             XamlRoot = XamlRoot, Title = T("Inspect GLB", "Esamina GLB"),
             Content = new ScrollViewer { Content = content, MaxHeight = 520 },
-            PrimaryButtonText = editAvailable ? T("Save oriented copy", "Salva copia orientata") : "",
+            PrimaryButtonText = editAvailable ? T("Save transformed copy", "Salva copia modificata") : "",
             IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
             DefaultButton = ContentDialogButton.Close
         };
@@ -74,30 +74,38 @@ public sealed partial class ChatView
         {
             var yaw = new Slider { Header = T("Model yaw (degrees)", "Rotazione modello (gradi)"), Minimum = -180, Maximum = 180, StepFrequency = 5 };
             var pitch = new Slider { Header = T("Model pitch (degrees)", "Inclinazione modello (gradi)"), Minimum = -90, Maximum = 90, StepFrequency = 5 };
+            var scale = new Slider { Minimum = LocalGlbOrientation.MinimumScalePercent, Maximum = LocalGlbOrientation.MaximumScalePercent,
+                Value = 100, StepFrequency = 5, Header = ScaleLabel(100) };
+            AutomationProperties.SetAutomationId(scale, "Chat_GLB_ModelScale_Percent");
             var review = new Button { Content = T("Preview model change", "Anteprima modifica modello") };
             AutomationProperties.SetAutomationId(yaw, "Chat_GLB_Orientation_Yaw");
             AutomationProperties.SetAutomationId(pitch, "Chat_GLB_Orientation_Pitch");
             AutomationProperties.SetAutomationId(review, "Chat_GLB_Orientation_Preview");
-            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = T("View controls do not edit the file. Set a model angle below, preview it, then save a separate copy.",
-                "I comandi della vista non modificano il file. Imposta un angolo del modello, verifica l’anteprima e salva una copia separata.") };
-            content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch); content.Children.Add(review);
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = T("View controls do not edit the file. Set the model angles or size below, preview the change, then save a separate copy.",
+                "I comandi della vista non modificano il file. Imposta orientamento o dimensione del modello, verifica l’anteprima e salva una copia separata.") };
+            content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch); content.Children.Add(scale); content.Children.Add(review);
             yaw.ValueChanged += (_, _) => Invalidate();
             pitch.ValueChanged += (_, _) => Invalidate();
+            scale.ValueChanged += (_, _) =>
+            {
+                scale.Header = ScaleLabel((int)scale.Value);
+                Invalidate();
+            };
             review.Click += async (_, _) =>
             {
                 if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
-                int y = (int)yaw.Value, p = (int)pitch.Value;
-                if (y == 0 && p == 0) return;
+                int y = (int)yaw.Value, p = (int)pitch.Value, percent = (int)scale.Value;
+                if (y == 0 && p == 0 && percent == 100) return;
                 busy = true;
-                review.IsEnabled = yaw.IsEnabled = pitch.IsEnabled = false;
+                review.IsEnabled = yaw.IsEnabled = pitch.IsEnabled = scale.IsEnabled = false;
                 revised = null;
                 dialog.IsPrimaryButtonEnabled = false;
-                status.Text = T("Verifying the model rotation…", "Verifica dell’orientamento del modello…");
+                status.Text = T("Verifying the model change…", "Verifica della modifica del modello…");
                 try
                 {
                     (byte[] newBytes, PrintableStlViewport scene) = await Task.Run(() =>
                     {
-                        byte[] result = LocalGlbOrientation.RotateCopy(source, y, p);
+                        byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent);
                         return (result, LocalGlbPreview.Read(result));
                     });
                     if (closed || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
@@ -105,31 +113,36 @@ public sealed partial class ChatView
                     viewportHolder.Children.Add(LocalGlbPreviewPanel.Create(scene, T, "Chat_GLB_Local"));
                     revised = newBytes;
                     dialog.IsPrimaryButtonEnabled = true;
-                    status.Text = T("Model rotation verified. Save a new copy in this chat.", "Orientamento verificato. Salva una nuova copia in questa chat.");
+                    var before = original.SizeMm;
+                    var after = scene.SizeMm; // Scene units are metres for GLB, unlike the STL overload.
+                    string dimensions = $"{before.X:G4} × {before.Y:G4} × {before.Z:G4} → {after.X:G4} × {after.Y:G4} × {after.Z:G4} m";
+                    status.Text = T("Verified bounds (width × depth × height): ", "Ingombro verificato (larghezza × profondità × altezza): ")
+                        + dimensions + "\n" + T("Save a new copy in this chat.", "Salva una nuova copia in questa chat.");
                 }
                 catch (Exception ex) when (GlbError(ex))
                 {
-                    if (!closed) status.Text = T("This model rotation cannot be verified. No file was changed.",
-                        "Non è stato possibile verificare l’orientamento. Nessun file è stato modificato.");
+                    if (!closed) status.Text = T("This model change cannot be verified. No file was changed.",
+                        "Non è stato possibile verificare la modifica. Nessun file è stato modificato.");
                 }
                 finally
                 {
                     busy = false;
-                    if (!closed) review.IsEnabled = yaw.IsEnabled = pitch.IsEnabled = true;
+                    if (!closed) review.IsEnabled = yaw.IsEnabled = pitch.IsEnabled = scale.IsEnabled = true;
                 }
             };
+            string ScaleLabel(int percent) => T($"Model scale from origin: {percent}%", $"Scala del modello dall’origine: {percent}%");
             void Invalidate()
             {
                 revised = null;
                 dialog.IsPrimaryButtonEnabled = false;
-                status.Text = T("Preview the new model angles before saving.", "Visualizza gli angoli modificati prima di salvare.");
+                status.Text = T("Preview the model change before saving.", "Visualizza la modifica del modello prima di salvare.");
             }
         }
         ContentDialogResult choice;
         try { choice = await dialog.ShowAsync(); }
         finally { closed = true; }
         if (choice == ContentDialogResult.Primary && revised != null && StillHere())
-            if (!await session.SaveOrientedGlbCopyAsync(owner, revised))
+            if (!await session.SaveTransformedGlbCopyAsync(owner, revised))
                 ShowTransientStatus(T("The copy was not added to this chat.", "La copia non è stata aggiunta a questa chat."));
     }
 

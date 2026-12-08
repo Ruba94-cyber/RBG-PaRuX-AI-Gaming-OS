@@ -9,16 +9,22 @@ using PaRuX.Server;
 
 namespace PaRuX.Services;
 
-/// <summary>Builds a separate, oriented copy of a simple self-contained GLB scene.</summary>
+/// <summary>Builds a separate, transformed copy of a simple self-contained GLB scene.</summary>
 internal static class LocalGlbOrientation
 {
     internal const int MaximumSourceBytes = 8 * 1024 * 1024;
+    internal const int MinimumScalePercent = 25;
+    internal const int MaximumScalePercent = 400;
     private const int MaximumModelVertices = 250_000;
 
-    internal static byte[] RotateCopy(byte[] source, int yawDegrees, int pitchDegrees)
+    internal static byte[] RotateCopy(byte[] source, int yawDegrees, int pitchDegrees) =>
+        TransformCopy(source, yawDegrees, pitchDegrees, 100);
+
+    internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees, int scalePercent)
     {
         if (source.Length > MaximumSourceBytes || yawDegrees is < -180 or > 180
-            || pitchDegrees is < -90 or > 90 || (yawDegrees == 0 && pitchDegrees == 0))
+            || pitchDegrees is < -90 or > 90 || scalePercent is < MinimumScalePercent or > MaximumScalePercent
+            || (yawDegrees == 0 && pitchDegrees == 0 && scalePercent == 100))
             throw Invalid();
 
         // Establish the exact same self-contained boundary as interactive inspection.
@@ -39,12 +45,15 @@ internal static class LocalGlbOrientation
             if (node == null || !node.AsValue().TryGetValue(out int index) || (uint)index >= (uint)nodes.Count || !seen.Add(index))
                 throw Invalid();
         Quaternion rotation = Quaternion.CreateFromYawPitchRoll(yawDegrees * (MathF.PI / 180), pitchDegrees * (MathF.PI / 180), 0);
+        float scale = scalePercent / 100f;
         int parentIndex = nodes.Count;
-        nodes.Add(new JsonObject
+        var parent = new JsonObject
         {
             ["rotation"] = new JsonArray(rotation.X, rotation.Y, rotation.Z, rotation.W),
             ["children"] = roots.DeepClone()
-        });
+        };
+        if (scalePercent != 100) parent["scale"] = new JsonArray(scale, scale, scale);
+        nodes.Add(parent);
         scene["nodes"] = new JsonArray(parentIndex);
 
         byte[] newJson = JsonSerializer.SerializeToUtf8Bytes(root);
@@ -63,14 +72,14 @@ internal static class LocalGlbOrientation
         bool changed = false;
         for (int i = 0; i < original.VertexCount; i++)
         {
-            Vector3 from = original.Positions[i], expected = Vector3.Transform(from, rotation), to = revised.Positions[i];
-            float tolerance = Math.Max(1e-6f, from.Length() * 2e-6f);
+            Vector3 from = original.Positions[i], expected = Vector3.Transform(from * scale, rotation), to = revised.Positions[i];
+            float tolerance = Math.Max(1e-6f, Math.Max(from.Length(), expected.Length()) * 2e-6f);
             if (Vector3.Distance(expected, to) > tolerance) throw Invalid();
             if (Vector3.Distance(from, to) > tolerance) changed = true;
         }
         if (!changed) throw Invalid();
         return output;
 
-        static InvalidDataException Invalid() => new("This GLB orientation is unsupported or could not be verified.");
+        static InvalidDataException Invalid() => new("This GLB transform is unsupported or could not be verified.");
     }
 }
