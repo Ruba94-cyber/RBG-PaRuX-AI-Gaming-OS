@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
+using PaRuX.Contracts;
 using PaRuX.Models;
 using PaRuX.Services;
 using Xunit;
@@ -26,6 +27,11 @@ public sealed class StoryNarrationWavTests : IDisposable
         Assert.Equal(44 + rate * 2 * channels * 2, audio.Bytes.Length);
         Assert.DoesNotContain("private", Encoding.ASCII.GetString(audio.Bytes), StringComparison.Ordinal);
         Assert.Equal(audio.Bytes, StoryNarrationWav.Parse(audio.Bytes).Bytes);
+        Assert.False(StoryCanonicalPcm.TryInspect(source, out _));
+        Assert.True(StoryCanonicalPcm.TryInspect(audio.Bytes, out var witness));
+        Assert.Equal(audio.Frames, witness.Frames);
+        Assert.Equal(audio.Rate, witness.Rate);
+        Assert.Equal(audio.Channels, witness.Channels);
     }
 
     [Fact]
@@ -43,6 +49,30 @@ public sealed class StoryNarrationWavTests : IDisposable
         BinaryPrimitives.WriteUInt32LittleEndian(changed.AsSpan(28), 1);
         Assert.Throws<InvalidDataException>(() => StoryNarrationWav.Parse(changed));
         Assert.Throws<InvalidDataException>(() => StoryNarrationWav.Parse(MakeWav(24_000, 1, 24_000 * 20 + 1)));
+    }
+
+    [Fact]
+    public void Canonical_reader_has_no_sample_copy_and_refuses_malformed_or_extended_layouts()
+    {
+        byte[] source = MakeWav(48_000, 2, 48_000 * 20);
+        Assert.True(StoryCanonicalPcm.TryInspect(source, out var valid));
+        Assert.Equal(20, valid.DurationSeconds);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        bool observed = true;
+        for (int i = 0; i < 32; i++) observed &= StoryCanonicalPcm.TryInspect(source, out _);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(observed);
+        Assert.Equal(0, allocated);
+
+        Assert.False(StoryCanonicalPcm.TryInspect(source.AsSpan(0, 45), out _));
+        Assert.False(StoryCanonicalPcm.TryInspect([.. source, 0], out _));
+        Assert.False(StoryCanonicalPcm.TryInspect(MakeWav(48_000, 2, 48_000 * 20 + 1), out _));
+        BinaryPrimitives.WriteUInt16LittleEndian(source.AsSpan(32), 2);
+        Assert.False(StoryCanonicalPcm.TryInspect(source, out _));
+        BinaryPrimitives.WriteUInt16LittleEndian(source.AsSpan(32), 4);
+        "JUNK"u8.CopyTo(source.AsSpan(36));
+        Assert.False(StoryCanonicalPcm.TryInspect(source, out _));
     }
 
     [Fact]

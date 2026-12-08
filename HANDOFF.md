@@ -1,3 +1,8 @@
+## 2026-12-08 — Verify saved story PCM without copying sample data for preview
+
+- This commit (base `e620a48`) shares the canonical bounded 16-bit PCM witness. Saved local narration is hashed and checked on the same held bytes; preview no longer parses arbitrary chunks or copies all samples a second time. Original intake still normalizes supported WAV metadata away. Scene revision checks, playback and silent MP4 export are otherwise unchanged. The shared witness does not implement audio mux or generated narration.
+- Linux Release xUnit: 95 passed, 0 failed, 0 skipped. The App source passed Roslyn syntax checking. Native playback and audible story export remain NOT RUN or open.
+
 ## 2026-12-08 — Review current publisher metadata for guided background removal
 
 - This commit (base `34e13ba`) adds a guided Create Cutout offer only for the exact ONNX bytes already accepted by the managed CPU path. It requires the public standard-lane publisher and immutable revision, exact path/size/SHA-256 and MIT licence, and at least 8 GiB of detected system RAM as a conservative planning floor, not a measured inference bound. Historical offers cannot download or replace verified installed files. The exact ONNX listing stays in an optional cache field so it never widens the generic safetensors validation or changes the existing generic row schema. The [publisher file](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/blob/main/onnx/model.onnx) and exact public Hub search, model metadata and immutable file tree were checked without downloading weights: the current immutable revision and LFS size/hash match the reviewed pin.

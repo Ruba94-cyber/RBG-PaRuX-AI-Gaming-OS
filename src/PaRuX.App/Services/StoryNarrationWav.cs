@@ -9,16 +9,17 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
+using PaRuX.Contracts;
 using PaRuX.Models;
 
 namespace PaRuX.Services;
 
 internal static class StoryNarrationWav
 {
-    internal const int MaximumSeconds = 20;
-    internal const int MaximumBytes = 4 * 1024 * 1024;
+    internal const int MaximumSeconds = StoryCanonicalPcm.MaximumSeconds;
+    internal const int MaximumBytes = StoryCanonicalPcm.MaximumBytes;
     private const FileAttributes RecallAttributes = (FileAttributes)0x00440000; // RECALL_ON_OPEN or RECALL_ON_DATA_ACCESS
-    private const int MinimumBytes = 46; // RIFF, PCM format, data, at least one signed 16-bit sample
+    private const int MinimumBytes = StoryCanonicalPcm.MinimumBytes;
     private static StringComparison PathComparison => OperatingSystem.IsWindows()
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
@@ -155,9 +156,9 @@ internal static class StoryNarrationWav
         RequireLocalRoot(managedRoot);
         byte[] bytes = await ReadBoundedAsync(ManagedFile(managedRoot, receipt.AssetId), receipt.SizeBytes, ct).ConfigureAwait(false);
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), Convert.FromHexString(receipt.Sha256))) throw Invalid();
-        Audio audio = Parse(bytes);
-        if (audio.Frames != receipt.Frames || audio.Rate != receipt.SampleRate || audio.Channels != receipt.Channels
-            || !audio.Bytes.AsSpan().SequenceEqual(bytes)) throw Invalid();
+        if (!StoryCanonicalPcm.TryInspect(bytes, out var audio)
+            || audio.Frames != receipt.Frames || audio.Rate != receipt.SampleRate || audio.Channels != receipt.Channels)
+            throw Invalid();
         return bytes; // playback uses these exact held bytes, never reopens a path
     }
 
