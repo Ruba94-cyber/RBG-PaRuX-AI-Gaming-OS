@@ -43,7 +43,10 @@ public sealed class MediaGenerationService
         MediaJobProvenance provenance = CreateManagedEngineProvenance(request);
         try
         {
-            MediaAsset asset = await GenerateAsync(request, progress, ct).ConfigureAwait(false);
+            (MediaAsset asset, string? submittedModel) = await GenerateWithSubmittedModelAsync(request, progress, ct).ConfigureAwait(false);
+            string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
+            if (type is "image" or "edit")
+                provenance = MediaJobProvenanceFactory.WithSubmittedModel(provenance, submittedModel);
             return MediaGenerationOutcome.Success(asset, provenance);
         }
         catch (OperationCanceledException)
@@ -81,6 +84,10 @@ public sealed class MediaGenerationService
     }
 
     public async Task<MediaAsset> GenerateAsync(MediaJobRequest request,
+        IProgress<(string Stage, int Percent, int? Eta)>? progress, CancellationToken ct) =>
+        (await GenerateWithSubmittedModelAsync(request, progress, ct).ConfigureAwait(false)).Asset;
+
+    private async Task<(MediaAsset Asset, string? SubmittedModel)> GenerateWithSubmittedModelAsync(MediaJobRequest request,
         IProgress<(string Stage, int Percent, int? Eta)>? progress, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -206,7 +213,7 @@ public sealed class MediaGenerationService
             };
             if (request.StoryClip != null)
                 StoryClipProvenance.RecordOutput(asset, result.Path, bytes, _comfy.MediaOutputRoot);
-            return asset;
+            return (asset, result.SubmittedPrimaryModel);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && budgetCts.IsCancellationRequested)
         {

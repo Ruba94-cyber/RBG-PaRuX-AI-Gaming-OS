@@ -52,6 +52,15 @@ internal static class MediaJobProvenanceFactory
         };
     }
 
+    internal static MediaJobProvenance WithSubmittedModel(MediaJobProvenance planned, string? submitted)
+    {
+        MediaJobProvenance result = Sanitize(planned);
+        result.ModelFileName = FileNameOnly(submitted);
+        if (!string.Equals(planned.ModelFileName, result.ModelFileName, StringComparison.OrdinalIgnoreCase))
+            result.ModelSelectionReason = result.ModelFileName == null ? null : "Checkpoint recorded from the submitted workflow.";
+        return result;
+    }
+
     public static MediaJobProvenance WithFailure(MediaJobProvenance provenance, Exception failure)
     {
         ArgumentNullException.ThrowIfNull(provenance);

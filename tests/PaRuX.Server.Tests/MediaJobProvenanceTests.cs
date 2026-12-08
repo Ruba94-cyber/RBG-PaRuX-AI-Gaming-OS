@@ -15,6 +15,27 @@ public sealed class MediaJobProvenanceTests : IDisposable
 
     public MediaJobProvenanceTests() => Directory.CreateDirectory(_root);
 
+    [Fact]
+    public void Successful_provenance_records_the_submitted_loader_not_the_preflight_guess()
+    {
+        var effective = new MediaCheckpointEffective("image", "fixture", "planned.safetensors", true, [], null);
+        var graph = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"prompt":{"1":{"class_type":"UNETLoader","inputs":{"unet_name":"submitted.safetensors"}}}}
+            """)!.AsObject();
+        string? submitted = ComfyWorkflowRunner.ReadSubmittedPrimaryModel(graph, effective);
+        var planned = MediaJobProvenanceFactory.Create("ComfyUI", "fixture-runtime", "planned.safetensors",
+            modelSelectionReason: "Initial candidate picked.");
+        var actual = MediaJobProvenanceFactory.WithSubmittedModel(planned, submitted);
+        Assert.Equal("submitted.safetensors", actual.ModelFileName);
+        Assert.Equal(planned.RuntimeIdentityHash, actual.RuntimeIdentityHash);
+        Assert.NotEqual(planned.ModelSelectionReason, actual.ModelSelectionReason);
+        Assert.Equal("planned.safetensors", planned.ModelFileName);
+        Assert.Null(MediaJobProvenanceFactory.WithSubmittedModel(planned, null).ModelFileName);
+        graph["prompt"]!["1"]!["inputs"]!["unet_name"] = "dir/submitted.safetensors";
+        Assert.Null(ComfyWorkflowRunner.ReadSubmittedPrimaryModel(graph, effective));
+    }
+
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); }

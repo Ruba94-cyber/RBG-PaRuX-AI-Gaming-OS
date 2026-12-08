@@ -1,3 +1,8 @@
+## 2026-12-08 — Record the checkpoint submitted by the completed image and edit workflows
+
+- This commit (base `c7ba172`) records the literal primary loader filename from the final submitted image/edit workflow instead of the earlier prediction. A missing or ambiguous literal is not guessed, and a changed checkpoint does not inherit the obsolete preflight rationale. The provenance remains path-free. This does not prove checkpoint file bytes, measure speed, or change which model the job uses.
+- Linux Release xUnit: 160 passed, 0 failed, 0 skipped, including disagreement between preflight and submitted loader, unsafe literal refusal, media-job persistence, routing and release contract. Four C# sources parsed. Native ComfyUI generation and verified model timing on the reference PC are NOT RUN.
+
 ## 2026-12-08 — Rank equally fitting installed media discoveries without a made-up tier
 
 - This commit (base `21c71fb`) uses the same evidence tie-break in the catalogue and request router: finite admitted local timing when reported, then publisher demand and recency between otherwise equivalent discovered options. The artificial ordering floor is not reported as a quality score. No change grants downloads, broadens accepted media families, or enables AUTO authority; exact new GPU timing and file provenance are still open.

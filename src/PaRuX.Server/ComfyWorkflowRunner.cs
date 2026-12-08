@@ -49,7 +49,10 @@ public sealed class ComfyWorkflowRunner
         MediaBaseUrl = _comfyUiBaseAddress.GetLeftPart(UriPartial.Authority);
     }
 
-    public sealed record MediaResult(string Path, long Seed, int Width, int Height, double DurationSeconds, int Fps, int Steps);
+    public sealed record MediaResult(string Path, long Seed, int Width, int Height, double DurationSeconds, int Fps, int Steps)
+    {
+        internal string? SubmittedPrimaryModel { get; init; }
+    }
 
     /// <summary>Turns the user's raw chat message into a proper image/video-generation prompt
     /// using the small media-assistant model StartMediaAssistantAsync already loads for exactly
@@ -110,6 +113,7 @@ public sealed class ComfyWorkflowRunner
             MediaLoraStackCheck loraStack = MediaLoraStack.ResolveOrRefuse(effective, loras);
             string refinedPrompt = await RefineUnlessReviewedAsync(skipPromptRefinement, prompt, RefinePromptAsync, ct);
             refinedPrompt = MediaImageGraph.WithPromptPrefix(refinedPrompt, effective);
+            string? submittedModel = null;
             string path = await SubmitAndWaitAsync(MediaCheckpointResolution.TemplatePathFor(effective), request =>
             {
                 SetIn(request, "4", effective.FamilyId == "qwen-image-2.1" ? "prompt" : "text", refinedPrompt);
@@ -120,8 +124,9 @@ public sealed class ComfyWorkflowRunner
                 ApplyResolvedCheckpoint(request, effective);
                 MediaNegativePrompt.Apply(request, negativePrompt);
                 MediaLoraStack.Inject(request, loraStack.Loras);
+                submittedModel = ReadSubmittedPrimaryModel(request, effective);
             }, saveNode: effective.FamilyId == "qwen-image-2.1" ? "9" : "10", timeout: TimeSpan.FromMinutes(10), ct, progressPercent, mediaType: "image");
-            return new MediaResult(path, seed, width, height, 0, 0, 0);
+            return new MediaResult(path, seed, width, height, 0, 0, 0) { SubmittedPrimaryModel = submittedModel };
         }
         finally { TriggerBackgroundTextRestore(); }
     }
@@ -135,14 +140,16 @@ public sealed class ComfyWorkflowRunner
             // One resolution per job picks the checkpoint and the graph of its family. Every edit template shares the node
             // contract patched below: 4 source image, 7 instruction, 13 the noise/sampler node that holds the seed, 19 save.
             MediaCheckpointEffective effective = MediaJobModelSelection.Resolve("edit", mediaModelId) ?? MediaCheckpointResolution.ResolveForJob("edit");
+            string? submittedModel = null;
             string path = await SubmitAndWaitAsync(MediaCheckpointResolution.TemplatePathFor(effective), request =>
             {
                 SetIn(request, "4", "image", uploadedName);
                 SetEditInstruction(request, instruction);
                 SetEditSeed(request, seed);
                 ApplyResolvedCheckpoint(request, effective);
+                submittedModel = ReadSubmittedPrimaryModel(request, effective);
             }, saveNode: "19", timeout: TimeSpan.FromMinutes(10), ct, mediaType: "edit");
-            return new MediaResult(path, seed, 0, 0, 0, 0, 0);
+            return new MediaResult(path, seed, 0, 0, 0, 0, 0) { SubmittedPrimaryModel = submittedModel };
         }
         finally { TriggerBackgroundTextRestore(); }
     }
@@ -565,6 +572,20 @@ public sealed class ComfyWorkflowRunner
         // The family's own loader input (unet_name, or ckpt_name for a single-file checkpoint) plus its catalogue sampler hints.
         MediaImageGraph.ApplyEffective(request, effective);
         ApplyGgufLoaderIfNeeded(request, effective);
+    }
+
+    internal static string? ReadSubmittedPrimaryModel(JsonObject request, MediaCheckpointEffective effective)
+    {
+        if (request["prompt"] is not JsonObject prompt || prompt[effective.LoaderNode] is not JsonObject loader
+            || loader["inputs"] is not JsonObject inputs)
+            return null;
+        string field = loader["class_type"] is JsonValue kind && kind.TryGetValue<string>(out string? cls)
+            && string.Equals(cls, "UnetLoaderGGUF", StringComparison.Ordinal) ? "unet_name" : effective.LoaderInput;
+        if (inputs[field] is not JsonValue literal || !literal.TryGetValue<string>(out string? name) || string.IsNullOrWhiteSpace(name)
+            || name.IndexOfAny(['\\', '/', ':']) >= 0 || !name.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+                && !name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return name;
     }
 
     internal static void ApplyGgufLoaderIfNeeded(JsonObject request, MediaCheckpointEffective effective)
