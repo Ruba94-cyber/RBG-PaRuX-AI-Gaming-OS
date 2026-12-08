@@ -231,7 +231,7 @@ internal sealed class ComfyRuntimeUpdateHost : IManagedRuntimeHost
             if (snap.Footprint.DiffusionBytes <= 0)
                 return new RuntimeSmokeResult(true, "binary_only", "no media model is installed, so only startup of ComfyUI and CUDA PyTorch was verified");
             IReadOnlyList<string> args = ComfyLaunchPlanner.Legacy(snap.Caps).Arguments;
-            ComfyCandidateRun run = await harness.RunAsync(args, 0, ct).ConfigureAwait(false);
+            ComfyCandidateRun run = await harness.RunAsync(args, 0, ct, snap).ConfigureAwait(false);
             long bytes = new FileInfo(run.Samples[0].ImagePath).Length;
             return bytes > 20_000
                 ? new RuntimeSmokeResult(true, "served", $"rendered a {snap.ModelLabel} test image in {run.Samples[0].Seconds:0.0} s from cold start")
@@ -257,7 +257,7 @@ internal sealed class ComfyRuntimeUpdateHost : IManagedRuntimeHost
         ComfyCalibrationHarness harness = HarnessFor(build, DataRootFor(build));
         ComfyEngineSnapshot snap = await harness.InspectAsync(ct).ConfigureAwait(false);
         if (snap.Footprint.DiffusionBytes <= 0 || !snap.Env.TorchHasCuda) return null;
-        ComfyCandidateRun run = await harness.RunAsync(ComfyLaunchPlanner.Legacy(snap.Caps).Arguments, 2, ct).ConfigureAwait(false);
+        ComfyCandidateRun run = await harness.RunAsync(ComfyLaunchPlanner.Legacy(snap.Caps).Arguments, 2, ct, snap).ConfigureAwait(false);
         double cold = run.Samples[0].Seconds;
         double warm = run.Samples.Skip(1).Select(s => s.Seconds).OrderBy(s => s).ElementAt((run.Samples.Count - 1) / 2);
         var result = new RuntimeBenchResult(1.0 / cold, 1.0 / warm, snap.ModelLabel, "img/s", "cold", "warm");

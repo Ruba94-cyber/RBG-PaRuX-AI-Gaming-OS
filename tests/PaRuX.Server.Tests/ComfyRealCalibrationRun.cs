@@ -52,7 +52,7 @@ public sealed class ComfyRealCalibrationRun
 
         ComfyEngineSnapshot snap = await harness.InspectAsync(cts.Token);
         IReadOnlyList<string> args = mode == "plain" ? Array.Empty<string>() : ComfyLaunchPlanner.Legacy(snap.Caps).Arguments;
-        ComfyCandidateRun run = await harness.RunAsync(args, ComfyMediaOptimizer.WarmRuns, cts.Token);
+        ComfyCandidateRun run = await harness.RunAsync(args, ComfyMediaOptimizer.WarmRuns, cts.Token, snap);
         File.WriteAllText(outFile, JsonSerializer.Serialize(new { snapshot = snap, args, run }, json));
     }
 }

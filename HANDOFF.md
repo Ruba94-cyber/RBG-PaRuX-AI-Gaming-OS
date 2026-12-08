@@ -1,3 +1,8 @@
+## 2026-12-08 — Discard ComfyUI tuning when the inspected target changes
+
+- Pass the original inspection to the calibration and runtime-update runners. Recheck the selected graph and checkpoint/companion observations before GPU acquisition, after admission, before submission and before recording results. Observed drift halts the race without storing samples or adopting any flags. Changes in the selected override bypass the timed inspection cache. This is a bounded change witness, not full byte attribution or a cross-model ranking.
+- Linux Release xUnit: 160 passed, 0 failed, 0 skipped; all 7 release-status contracts passed. Native Windows selections, ComfyUI graph submission and RTX timing remain NOT RUN.
+
 ## 2026-12-08 — Preserve GPU admission and cleanup on calibration setup errors
 
 - Prepare calibration directories before acquiring the GPU lease or evicting any resident runtime. When Core configures a coordinator, no returned lease means no launch. An acquired lease is disposed on all exits, including cancellation immediately after acquisition and failures before process startup.

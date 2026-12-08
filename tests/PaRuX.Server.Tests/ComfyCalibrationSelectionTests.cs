@@ -162,6 +162,37 @@ public sealed class ComfyCalibrationSelectionTests : IDisposable
         Assert.Null(ComfyCalibrationHarness.MatchCalibrationLoaderName(null, "model.safetensors"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Changed_checkpoint_or_companion_never_acquires_gpu_for_a_stale_calibration(bool companion)
+    {
+        InstallCompleteZImage();
+        int acquisitions = 0;
+        var harness = Harness(_ => { acquisitions++; return Task.FromResult<IAsyncDisposable?>(null); });
+        var target = Assert.IsType<ComfyCalibrationHarness.CalibrationWorkflowTarget>(harness.ResolveCalibrationTarget());
+        string witness = Assert.IsType<string>(ComfyCalibrationHarness.TargetWitness(target));
+        var snap = new ComfyEngineSnapshot("hw", "comfy", "torch", "model", "label",
+            default!, default!, default!, ComfyCapabilities.None) { CalibrationTargetWitness = witness };
+
+        string file = companion ? target.TextEncoderPath! : target.MainPath;
+        File.SetLastWriteTimeUtc(file, File.GetLastWriteTimeUtc(file).AddMinutes(-5));
+        Assert.NotEqual(witness, ComfyCalibrationHarness.TargetWitness(target));
+
+        await Assert.ThrowsAsync<ComfyCalibrationTargetChangedException>(() => harness.RunAsync([], 0, default, snap));
+        Assert.Equal(0, acquisitions);
+    }
+
+    [Fact]
+    public void Workflow_change_changes_the_target_witness_without_changing_model_bytes()
+    {
+        InstallCompleteZImage();
+        var target = Assert.IsType<ComfyCalibrationHarness.CalibrationWorkflowTarget>(Harness().ResolveCalibrationTarget());
+        string witness = Assert.IsType<string>(ComfyCalibrationHarness.TargetWitness(target));
+        target.Workflow["fixture-change"] = "different graph";
+        Assert.NotEqual(witness, ComfyCalibrationHarness.TargetWitness(target));
+    }
+
     [Fact]
     public async Task Unusable_work_directory_never_acquires_or_evicts_the_gpu()
     {

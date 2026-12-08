@@ -13,14 +13,18 @@ internal sealed record ComfyEngineSnapshot(
 {
     /// <summary>Hardware + ComfyUI + PyTorch: what a launch can know before any job names a model.</summary>
     internal string StackKey => HardwareDigest + "|comfy-" + ComfyVersion + "|torch-" + TorchVersion;
-    /// <summary>A stored result is valid for exactly this fingerprint (adds the benchmark model).</summary>
-    internal string Fingerprint => StackKey + "|" + ModelId + "|" + ComfyMediaOptimizer.TimingWorkloadId;
+    internal string? CalibrationTargetWitness { get; init; }
+    /// <summary>Retain the inspected target observation separately from the benchmark format and hardware key.</summary>
+    internal string Fingerprint => StackKey + "|" + ModelId + "|" + ComfyMediaOptimizer.TimingWorkloadId
+        + (CalibrationTargetWitness is { } witness ? "|" + witness : "");
 }
 
 internal sealed record ComfyRunSample(long Seed, double Seconds, string ImagePath);
 /// <summary>One candidate's measured runs. Samples[0] is the cold run (process start + first load); the rest are warm.</summary>
 internal sealed record ComfyCandidateRun(IReadOnlyList<ComfyRunSample> Samples, long PeakVramBytes, double StartupSeconds);
 internal sealed record ComfyImageComparison(bool PixelIdentical, double Ssim);
+internal sealed class ComfyCalibrationTargetChangedException() : InvalidOperationException(
+    "The selected calibration model, companion or workflow changed. No tuning result was saved.") { }
 
 /// <summary>Production: a private ComfyUI process on a private port with an isolated output directory. Tests: a pure fake.</summary>
 internal interface IComfyCalibrationHarness
@@ -31,7 +35,9 @@ internal interface IComfyCalibrationHarness
     Task<ComfyEngineSnapshot> InspectAsync(CancellationToken ct);
     /// <summary>Starts ComfyUI with <paramref name="tuningArguments"/>, runs the fixed workflow once cold and
     /// <paramref name="warmRuns"/> times warm with distinct seeds, samples peak VRAM, always stops the process it started.</summary>
-    Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct);
+    Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct,
+        ComfyEngineSnapshot? expected = null);
+    void EnsureCurrentTarget(ComfyEngineSnapshot expected) { }
     Task<ComfyImageComparison> CompareAsync(string referenceImage, string candidateImage, CancellationToken ct);
     /// <summary>Why the selected media model cannot be calibrated (null when no model was selected or it resolved).</summary>
     string? TargetRefusal => null;
@@ -624,7 +630,7 @@ internal sealed class ComfyMediaOptimizer
                 try
                 {
                     touchedGpu = true;
-                    ComfyCandidateRun run = await _harness.RunAsync(plan.Arguments, WarmRuns, ct).ConfigureAwait(false);
+                    ComfyCandidateRun run = await _harness.RunAsync(plan.Arguments, WarmRuns, ct, snap).ConfigureAwait(false);
                     ValidateSamples(run, WarmRuns);
                     result.ColdSeconds = run.Samples[0].Seconds;
                     result.WarmSeconds = Median(run.Samples.Skip(1).Select(s => s.Seconds));
@@ -656,6 +662,7 @@ internal sealed class ComfyMediaOptimizer
                     }
                     else result.Status = "ok";
                 }
+                catch (ComfyCalibrationTargetChangedException) { throw; }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -674,7 +681,6 @@ internal sealed class ComfyMediaOptimizer
             }
 
             ComfyCandidateResult baseline = results[0];
-            if (_lastFacts is not null) _lastFacts = _lastFacts with { PeakVramBytes = baseline.PeakVramBytes, BaselineWarmSeconds = baseline.WarmSeconds };
             ComfyCandidateResult? best = null;
             foreach (ComfyCandidateResult c in results.Skip(1).Where(c => c.Status == "ok"))
             {
@@ -703,8 +709,14 @@ internal sealed class ComfyMediaOptimizer
                 record.Summary = $"{best.Label}: warm {baseline.WarmSeconds:0.00} -> {best.WarmSeconds:0.00} s, cold {baseline.ColdSeconds:0.00} -> {best.ColdSeconds:0.00} s, "
                     + $"peak VRAM {Mb(baseline.PeakVramBytes)} -> {Mb(best.PeakVramBytes)}, image SSIM {best.MinSsim:0.0000}; measured locally.";
             }
+            _harness.EnsureCurrentTarget(snap);
+            if (_lastFacts is not null) _lastFacts = _lastFacts with { PeakVramBytes = baseline.PeakVramBytes, BaselineWarmSeconds = baseline.WarmSeconds };
             AppendHistory(snap, results, record.ChosenId);
             return Finish(record, persist: true);
+        }
+        catch (ComfyCalibrationTargetChangedException ex)
+        {
+            return Finish(new ComfyOptimizationRecord { Outcome = "deferred", Summary = ex.Message }, persist: false);
         }
         catch (OperationCanceledException)
         {

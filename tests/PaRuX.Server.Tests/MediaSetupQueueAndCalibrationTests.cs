@@ -435,7 +435,8 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
         public bool IsGamingActive() => Gaming;
         public bool IsBusy() => Busy;
         public Task<ComfyEngineSnapshot> InspectAsync(CancellationToken ct) => Task.FromResult(Snapshot);
-        public Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct)
+        public Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct,
+            ComfyEngineSnapshot? expected = null)
         {
             RunCalls++;
             ComfyRunSample[] samples = Enumerable.Range(0, warmRuns + 1)

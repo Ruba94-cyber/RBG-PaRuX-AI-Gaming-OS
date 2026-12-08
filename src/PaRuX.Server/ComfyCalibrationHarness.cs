@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PaRuX.Contracts;
@@ -39,6 +40,7 @@ internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
     private readonly ComfyHarnessOptions _o;
     private ComfyEngineSnapshot? _snapshot;
     private DateTime _snapshotUtc;
+    private string? _snapshotSelection;
 
     internal ComfyCalibrationHarness(ComfyHarnessOptions options) => _o = options;
 
@@ -63,7 +65,9 @@ internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
 
     public async Task<ComfyEngineSnapshot> InspectAsync(CancellationToken ct)
     {
-        if (_snapshot is not null && DateTime.UtcNow - _snapshotUtc < TimeSpan.FromMinutes(10)) return _snapshot;
+        string? selection = SelectedOverride();
+        if (_snapshot is { } cached && DateTime.UtcNow - _snapshotUtc < TimeSpan.FromMinutes(10)
+            && string.Equals(selection, _snapshotSelection, StringComparison.Ordinal)) return cached;
         (string name, long total, long free, double? cc, string? driver) = await ReadGpuAsync(ct).ConfigureAwait(false);
         string installRoot = _o.WorkingDirectory;
         string comfyVersion = ReadComfyVersion(installRoot);
@@ -83,12 +87,15 @@ internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
         long vae = target?.VaePath is null ? 0 : FileSizeOrZero(target.VaePath);
         string modelId = target is null ? "unknown" : (LocalBenchmarkIdentity.ModelId(target.MainPath) ?? target.MainFileName);
         string label = target is null ? "unknown" : Path.GetFileNameWithoutExtension(target.MainFileName);
-        bool hasComplete = target is not null && diffusion > 0;
+        string? witness = target is null ? null : TargetWitness(target);
+        bool hasComplete = witness is not null && diffusion > 0;
         var gpuStatus = new GpuInventoryService().GetStatus();
         string hw = LocalBenchmarkIdentity.HardwareDigest(gpuStatus, 0, LocalBenchmarkIdentity.CpuLabel());
         _snapshot = new ComfyEngineSnapshot(hw, comfyVersion, torch, modelId, label,
             new ComfyGpuFacts(name, total, free, cc, driver, name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase), OperatingSystem.IsWindows()),
-            new ComfyModelFootprint(diffusion, te, vae, 1024, 1024), env, caps, hasComplete);
+            new ComfyModelFootprint(diffusion, te, vae, 1024, 1024), env, caps, hasComplete)
+        { CalibrationTargetWitness = witness };
+        _snapshotSelection = selection;
         _snapshotUtc = DateTime.UtcNow;
         return _snapshot;
     }
@@ -176,7 +183,7 @@ print(json.dumps(out))";
                 orderedFamilies.Add(fam);
 
         TargetRefusal = null;
-        string? activeOverride = LocalAiPaths.GetMediaCheckpointOverride("image") ?? LocalAiPaths.GetMediaCheckpointOverride("edit");
+        string? activeOverride = SelectedOverride();
         if (!string.IsNullOrWhiteSpace(activeOverride))
         {
             foreach (RegistryFamily fam in orderedFamilies)
@@ -204,6 +211,42 @@ print(json.dumps(out))";
 
         return null;
     }
+
+    private static string? SelectedOverride() =>
+        LocalAiPaths.GetMediaCheckpointOverride("image") ?? LocalAiPaths.GetMediaCheckpointOverride("edit");
+
+    // Bounded local change witness, not a proof of all checkpoint bytes. Do not store paths or add it to catalogue rankings.
+    internal static string? TargetWitness(CalibrationWorkflowTarget target)
+    {
+        try
+        {
+            var files = new List<object>();
+            foreach (string? path in new[] { target.MainPath, target.TextEncoderPath, target.VaePath })
+            {
+                if (path is null) { files.Add(""); continue; }
+                var file = new FileInfo(path);
+                if (!file.Exists || file.Length <= 0) return null;
+                files.Add(new { file.FullName, file.Length, Modified = file.LastWriteTimeUtc.Ticks });
+            }
+            return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                new { target.FamilyId, target.MainLoaderName, target.Workflow, Files = files })));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private CalibrationWorkflowTarget ResolveInspectedTarget(ComfyEngineSnapshot? expected)
+    {
+        CalibrationWorkflowTarget? target = ResolveCalibrationTarget();
+        if (expected is not null && (target is null || expected.CalibrationTargetWitness is not { } witness
+            || !string.Equals(witness, TargetWitness(target), StringComparison.Ordinal)))
+        {
+            _snapshot = null;
+            throw new ComfyCalibrationTargetChangedException();
+        }
+        return target ?? throw new InvalidOperationException("No complete supported media model and companion files were found on disk.");
+    }
+
+    public void EnsureCurrentTarget(ComfyEngineSnapshot expected) => ResolveInspectedTarget(expected);
 
     private CalibrationWorkflowTarget? ResolveCustomTemplateTarget(string customPath)
     {
@@ -488,22 +531,23 @@ print(json.dumps(out))";
 
     // ---- one candidate --------------------------------------------------------------------------------------------
 
-    public async Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct)
+    public async Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct,
+        ComfyEngineSnapshot? expected = null)
     {
         // SEC-F01: the calibration ComfyUI is bound to loopback like the managed one; no candidate may re-bind or expose it.
         if (ComfyLaunchArguments.ContainsNetworkFlag(tuningArguments) || ComfyLaunchArguments.ContainsNetworkFlag(_o.ExtraLaunchArguments))
             throw new InvalidOperationException("A ComfyUI calibration argument names a network option; PaRuX binds ComfyUI to loopback only.");
-        CalibrationWorkflowTarget target = ResolveCalibrationTarget()
-            ?? throw new InvalidOperationException("No complete supported media model and companion files were found on disk.");
+        CalibrationWorkflowTarget target = ResolveInspectedTarget(expected);
         ct.ThrowIfCancellationRequested();
         // Prepare calibration directories before preparing or evicting any resident GPU model.
         foreach (string sub in new[] { "output", "temp", "input", "user" }) Directory.CreateDirectory(Path.Combine(_o.DataRoot, sub));
         await using IAsyncDisposable? lease = _o.AcquireGpu is null ? null : await _o.AcquireGpu(ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The calibration could not acquire its GPU lease.");
         ct.ThrowIfCancellationRequested();
+        if (expected is not null) target = ResolveInspectedTarget(expected);
         int port = FreePort();
         string output = Path.Combine(_o.DataRoot, "output");
-        ComfyCapabilities caps = _snapshot?.Caps ?? ComfyCapabilities.None;
+        ComfyCapabilities caps = expected?.Caps ?? _snapshot?.Caps ?? ComfyCapabilities.None;
         // Isolation and quiet-output flags are optional niceties: a ComfyUI that does not list one still runs, just less isolated.
         var args = new List<string> { "-B", "-s", _o.MainPy, "--listen", "127.0.0.1", "--port", port.ToString(CultureInfo.InvariantCulture) };
         void Optional(string flag, string? value = null)
@@ -548,6 +592,7 @@ print(json.dumps(out))";
             process.BeginErrorReadLine();
             await WaitReadyAsync(process, port, log, ct).ConfigureAwait(false);
             double startup = startClock.Elapsed.TotalSeconds;
+            if (expected is not null) target = ResolveInspectedTarget(expected);
             await VerifyWorkflowModelsInComfyAsync(port, target, ct).ConfigureAwait(false);
 
             var samples = new List<ComfyRunSample>();
@@ -563,6 +608,7 @@ print(json.dumps(out))";
             }
             var result = new ComfyCandidateRun(samples, sampler.PeakAboveBaseline(), startup);
             ComfyMediaOptimizer.ValidateSamples(result, warmRuns);
+            if (expected is not null) EnsureCurrentTarget(expected);
             return result;
         }
         finally

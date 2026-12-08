@@ -126,11 +126,13 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         public List<string> Runs = new();
         public Func<IReadOnlyList<string>, Task>? OnRun;
         public Func<string, ComfyCandidateRun, ComfyCandidateRun>? TransformRun;
+        public Action<ComfyEngineSnapshot>? OnConfirm;
 
         public bool IsGamingActive() => Gaming;
         public bool IsBusy() => Busy;
         public Task<ComfyEngineSnapshot> InspectAsync(CancellationToken ct) => Task.FromResult(Snapshot);
-        public async Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> args, int warmRuns, CancellationToken ct)
+        public async Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> args, int warmRuns, CancellationToken ct,
+            ComfyEngineSnapshot? expected = null)
         {
             ct.ThrowIfCancellationRequested();
             string key = string.Join(' ', args);
@@ -142,6 +144,7 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
             var run = new ComfyCandidateRun(samples, s.PeakMib << 20, 4.0);
             return TransformRun?.Invoke(key, run) ?? run;
         }
+        public void EnsureCurrentTarget(ComfyEngineSnapshot expected) => OnConfirm?.Invoke(expected);
         public Task<ComfyImageComparison> CompareAsync(string reference, string candidate, CancellationToken ct)
         {
             string key = candidate[..candidate.LastIndexOf('#')];
@@ -207,6 +210,26 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         Assert.Equal(8200, adopted.WarmMs!.Value, 1);
         Assert.Equal(31000, adopted.LoadMs!.Value, 1);
         Assert.Equal("measured_locally", adopted.Provenance);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Target_drift_abandons_all_results_and_never_adopts_flags(bool afterComparison)
+    {
+        FakeHarness h = Scripted();
+        h.OnRun = _ => h.Runs.Count == 2 && !afterComparison
+            ? Task.FromException(new ComfyCalibrationTargetChangedException()) : Task.CompletedTask;
+        if (afterComparison)
+            h.OnConfirm = _ => throw new ComfyCalibrationTargetChangedException();
+        var (opt, store, hist) = Make(h);
+
+        ComfyOptimizationRecord r = await opt.RunAsync(false, default);
+
+        Assert.Equal("deferred", r.Outcome);
+        Assert.Empty(r.ChosenArguments);
+        Assert.Empty(store.List());
+        Assert.Empty(hist.List());
     }
 
     [Theory]
