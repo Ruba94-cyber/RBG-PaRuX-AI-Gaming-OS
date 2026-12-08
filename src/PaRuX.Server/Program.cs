@@ -3283,7 +3283,7 @@ app.MapPost("/api/v1/models/discovery/{key}/downloads", async (
     if (candidate is null) return Results.NotFound(new { error = "candidate_not_found" });
     if (candidate.Lifecycle != "Candidate" || candidate.Disposition != "active")
         return Results.Conflict(new { error = "candidate_not_active" });
-    if (catalog.LastSuccessUtc is not DateTime metadataObservedUtc
+    if (ModelDiscoveryObservation.CandidateMetadataUtc(catalog, candidate, DateTime.UtcNow) is not DateTime metadataObservedUtc
         || request.LicenseEvidence.MetadataObservedUtc != metadataObservedUtc)
         return Results.Conflict(new { error = "candidate_metadata_snapshot_changed" });
 

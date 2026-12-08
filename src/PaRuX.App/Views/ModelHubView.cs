@@ -2084,8 +2084,9 @@ namespace PaRuX.Views
                     ? FindMatchingManagedCandidate(candidate, managedFileName!)
                     : null;
                 bool pinnedSourceValid = textGguf && IsCandidatePinnedSourceValid(candidate, managedFileName!);
-                bool metadataTimeValid = _discoveryCatalog.LastSuccessUtc is DateTime observedUtc
-                    && observedUtc.Kind == DateTimeKind.Utc;
+                DateTime? publisherObservedUtc =
+                    ModelDiscoveryObservation.CandidateMetadataUtc(_discoveryCatalog, candidate, DateTime.UtcNow);
+                bool metadataTimeValid = publisherObservedUtc.HasValue;
                 bool candidateDownloadActive = textGguf && _downloadJobs.Any(job => IsActive(job)
                     && string.Equals(job.FileName, managedFileName, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(job.Revision, candidate.Revision, StringComparison.OrdinalIgnoreCase));
@@ -2114,6 +2115,8 @@ namespace PaRuX.Views
                     StartItalian ? "Metadati dell'autore non verificati" : "Unverified publisher metadata",
                     (StartItalian ? "revisione " : "revision ") + LimitDisplay(candidate.Revision, 64)
                 };
+                if (publisherObservedUtc is DateTime observedAt)
+                    declaredMetadata.Add((StartItalian ? "osservato il " : "observed ") + observedAt.ToLocalTime().ToString("g"));
                 if (!string.IsNullOrWhiteSpace(candidate.DeclaredPipelineTag))
                     declaredMetadata.Add("pipeline " + LimitDisplay(candidate.DeclaredPipelineTag, 60));
                 if (candidate.DeclaredSizeBytes is > 0)
@@ -3274,8 +3277,8 @@ namespace PaRuX.Views
                     return;
                 }
 
-                if (_discoveryCatalog?.LastSuccessUtc is not DateTime metadataObservedUtc
-                    || metadataObservedUtc.Kind != DateTimeKind.Utc)
+                if (ModelDiscoveryObservation.CandidateMetadataUtc(_discoveryCatalog, candidate, DateTime.UtcNow)
+                    is not DateTime metadataObservedUtc)
                 {
                     _status.Text = StartItalian
                         ? "I metadati della licenza del candidato non hanno un orario di osservazione verificato. Aggiorna i candidati prima del download."
@@ -3959,8 +3962,8 @@ namespace PaRuX.Views
             explanation.Add(CompareDeclaredSizeWithResource(StartItalian ? "Stima quota" : "Quota estimate", declaredSize, quotaHeadroom));
             explanation.Add(CompareDeclaredSizeWithResource(StartItalian ? "Stima spazio di destinazione" : "Destination-space estimate", declaredSize, destinationFree));
 
-            DateTime? metadataObservedUtc = _discoveryCatalog?.LastSuccessUtc is DateTime observedUtc
-                && observedUtc.Kind == DateTimeKind.Utc ? observedUtc : null;
+            DateTime? metadataObservedUtc =
+                ModelDiscoveryObservation.CandidateMetadataUtc(_discoveryCatalog, candidate, DateTime.UtcNow);
             ModelLicenseConsentPolicy.Decision license = ModelLicenseConsentPolicy.Evaluate(
                 candidate.DeclaredLicense, metadataRetrieved: metadataObservedUtc.HasValue, metadataObservedUtc);
             string licenseState = !license.MetadataRetrieved
@@ -4218,6 +4221,7 @@ namespace PaRuX.Views
             string hash = new string('c', 64);
             string repoId = "parux-ui-test/candidate-evaluation-fixture";
             const string fileName = "fixture-model.gguf";
+            DateTime fixtureObservedUtc = DateTime.UtcNow;
             string source = "https://huggingface.co/" + repoId + "/resolve/" + revision + "/" + fileName;
             bool fixtureIgnored = _candidateIgnoreFixtureIgnored.Contains(key);
             var candidate = new ModelDiscoveryCandidate
@@ -4226,7 +4230,9 @@ namespace PaRuX.Views
                 PinnedUrl = source, DeclaredLicense = "custom-research-only", DeclaredSizeBytes = 1_234_567,
                 Lifecycle = "Candidate",
                 Disposition = fixtureIgnored ? "ignored" : "active",
-                IgnoredUtc = fixtureIgnored ? DateTime.UtcNow : null,
+                FirstSeenUtc = fixtureObservedUtc,
+                LastSeenUtc = fixtureObservedUtc,
+                IgnoredUtc = fixtureIgnored ? fixtureObservedUtc : null,
                 NoticePending = !fixtureIgnored,
                 IntegrityStatus = "unverified"
             };
@@ -4240,7 +4246,7 @@ namespace PaRuX.Views
             _discoveryCatalog = new ModelDiscoveryCatalog
             {
                 Candidates = new List<ModelDiscoveryCandidate> { candidate },
-                LastSuccessUtc = DateTime.UtcNow
+                LastSuccessUtc = fixtureObservedUtc
             };
             _storageBudget = new AiStorageBudgetStatus
             {

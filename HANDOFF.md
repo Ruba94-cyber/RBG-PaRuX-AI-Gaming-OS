@@ -1,3 +1,8 @@
+## 2026-12-08 — Bind model licence reviews to the observed candidate row
+
+- This commit (base `a0742c0`) keeps a retained candidate's actual observation time in both Desktop and the Core transfer gate, instead of treating a later refresh of unrelated candidates as fresh licence evidence for that file. The candidate card shows its own observation date. Missing, invalid or future timestamps remain unavailable. Reviewed revision, file size and SHA-256 checks and the explicit download gates are unchanged.
+- Linux Release xUnit: 128 regression checks and 22 follow-up checks passed, 0 failed or skipped; these include the in-process desktop download endpoint refusing an unrelated catalogue timestamp. The Model Hub view passed Roslyn syntax checking. Native licence review, actual publisher transfer and the physical reference PC remain NOT RUN.
+
 ## 2026-12-08 — Only surface fresh publisher observations in new maintenance proposals
 
 - This commit (base `04fde8c`) binds new maintenance notices to the exact successful catalogue refresh, excluding retained rows and suppressing fresh proposals on cooldown, offline, failure, Gaming or revocation. Within each capability and lane, hardware fit still comes first; Trending, update time and download count only break ties and never imply locally measured quality or speed. The cache and all explicit review, download and promotion gates stay unchanged; AUTO is not enabled.

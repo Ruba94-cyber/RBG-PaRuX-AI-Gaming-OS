@@ -147,7 +147,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         var store = new ModelDiscoveryCatalogStore(_directory);
         store.Save(new ModelDiscoveryCatalog
         {
-            LastSuccessUtc = _start,
+            LastSuccessUtc = _start.AddSeconds(1),
             Candidates = new List<ModelDiscoveryCandidate> { candidate }
         });
         using var baseFactory = new ApiSecurityTests.PaRuXFactory();
