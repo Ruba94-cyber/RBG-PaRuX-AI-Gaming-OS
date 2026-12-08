@@ -10,7 +10,7 @@ namespace PaRuX.Server;
 /// </summary>
 internal static class MediaStartImageValidator
 {
-    internal const long MaximumBytes = 25L * 1024 * 1024;
+    internal const long MaximumBytes = PaRuX.Contracts.VideoStartImageUpload.MaximumBytes;
     internal const int MinimumSide = 64;
     internal const int MaximumSide = 8192;
 

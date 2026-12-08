@@ -1,3 +1,8 @@
+## 2026-12-08 — Bound selected video images at desktop intake
+
+- This commit (base `5a39b40`) shares the 25 MiB limit between Create and Core. Create checks the preview stream before invoking its image header decoder and reads a bounded file handle only after the operation is admitted, with the operation's cancellation. A changed selection or incompatible file is shown as a refusal rather than silently sending a text-only job. Existing Core format, aspect and selected-graph checks still apply.
+- Linux Release xUnit: 61 passed, 0 failed, 0 skipped. The App source passed Roslyn syntax checking. Native picker, cancellation and GPU generation remain NOT RUN.
+
 ## 2026-12-08 — Add a passive physical Playnite TV connection observation
 
 - This commit (base `7d8309f`) adds `tools/validation-runs/watch-playnite-tv-connection.ps1`. On an interactive native Windows desktop, set up the selected TV and Playnite monitor in advance, keep PaRuX open, close Playnite, unplug the TV, run with `-ConfiguredForTest`, and attach the TV when armed. It observes one new logical monitor and one visible main window owned by the new Playnite Fullscreen process on that monitor for at least three seconds. It starts no process, changes no preference and emits no monitor names, window handles, process identifiers or paths. It cannot attribute a manual launch or verify focus/placement at boot, games, controller actions or visual quality.

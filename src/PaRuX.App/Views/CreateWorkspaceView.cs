@@ -366,18 +366,27 @@ namespace PaRuX.Views
         // The server checks format, size and aspect again before queueing, so this is guidance, not the gate.
         private async Task RefreshVideoStartImageCheckAsync()
         {
-            if (string.IsNullOrEmpty(_videoStartImagePath))
+            string? path = _videoStartImagePath;
+            if (string.IsNullOrEmpty(path))
             {
                 _videoStartLabel.Text = T("No start image: text-to-video", "Nessuna immagine iniziale: da testo a video");
                 _videoStartCheck.Text = string.Empty;
                 return;
             }
-            _videoStartLabel.Text = Path.GetFileName(_videoStartImagePath);
+            _videoStartLabel.Text = Path.GetFileName(path);
+            _videoStartCheck.Text = string.Empty;
             try
             {
-                Windows.Storage.StorageFile file = await Windows.Storage.StorageFile.GetFileFromPathAsync(_videoStartImagePath);
+                Windows.Storage.StorageFile file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
                 using Windows.Storage.Streams.IRandomAccessStream stream = await file.OpenAsync(Windows.Storage.FileAccessMode.Read);
+                if (!string.Equals(path, _videoStartImagePath, StringComparison.Ordinal)) return;
+                if (stream.Size == 0 || stream.Size > (ulong)VideoStartImageUpload.MaximumBytes)
+                {
+                    _videoStartCheck.Text = T("Choose an image no larger than 25 MiB.", "Scegli un’immagine di massimo 25 MiB.");
+                    return;
+                }
                 Windows.Graphics.Imaging.BitmapDecoder decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+                if (!string.Equals(path, _videoStartImagePath, StringComparison.Ordinal)) return;
                 int width = (int)decoder.PixelWidth;
                 int height = (int)decoder.PixelHeight;
                 int videoWidth = IntValue(_videoWidth, 1280);
@@ -387,9 +396,10 @@ namespace PaRuX.Views
                     ? T($"Start image {width}×{height} matches the {videoWidth}×{videoHeight} aspect ratio.", $"L'immagine iniziale {width}×{height} corrisponde alle proporzioni {videoWidth}×{videoHeight}.")
                     : T($"Start image {width}×{height} does not match the {videoWidth}×{videoHeight} aspect ratio. Choose an image with the same proportions; PaRuX does not stretch or crop it.", $"L'immagine iniziale {width}×{height} non corrisponde alle proporzioni {videoWidth}×{videoHeight}. Scegli un'immagine con le stesse proporzioni; PaRuX non la stira né la ritaglia.");
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                _videoStartCheck.Text = T("This file could not be read as an image: ", "Impossibile leggere questo file come immagine: ") + ex.Message;
+                if (string.Equals(path, _videoStartImagePath, StringComparison.Ordinal))
+                    _videoStartCheck.Text = T("This file could not be read as an image.", "Impossibile leggere questo file come immagine.");
             }
         }
 
@@ -636,6 +646,7 @@ namespace PaRuX.Views
             try
             {
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
+                string? selectedStartImage = type == "video" ? _videoStartImagePath : null;
                 if (type == "image")
                 {
                     request.Prompt = RequireText(_imagePrompt.Text, T("An image prompt is required.", "Serve una descrizione dell'immagine."));
@@ -653,11 +664,6 @@ namespace PaRuX.Views
                     request.DurationSeconds = Math.Clamp(_videoDuration.Value, 1, 60);
                     request.Fps = IntValue(_videoFps, 24);
                     request.Steps = IntValue(_videoSteps, 30);
-                    if (!string.IsNullOrEmpty(_videoStartImagePath))
-                    {
-                        byte[] start = await File.ReadAllBytesAsync(_videoStartImagePath);
-                        request.SourceImageBase64 = Convert.ToBase64String(start);
-                    }
                 }
                 else if (type is "edit" or "img2img" or "inpaint")
                 {
@@ -672,6 +678,26 @@ namespace PaRuX.Views
 
                 ticket = BeginOperation(type == "video" ? T("Generating video…", "Generazione del video…") : type == "image" ? T("Generating image…", "Generazione dell'immagine…") : type == "inpaint" ? T("Repainting masked area…", "Ridipintura dell'area mascherata…") : T("Editing image…", "Modifica dell'immagine…"));
                 if (ticket == null) return;
+                if (type == "video")
+                {
+                    if (!string.Equals(selectedStartImage, _videoStartImagePath, StringComparison.Ordinal))
+                        throw new InvalidOperationException(T("The selected start image changed. Review it and try again.",
+                            "L’immagine iniziale selezionata è cambiata. Controllala e riprova."));
+                    if (!string.IsNullOrEmpty(selectedStartImage))
+                    {
+                        byte[] start;
+                        try { start = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage, ticket.Token); }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                        {
+                            throw new InvalidOperationException(T("Choose a readable PNG, JPEG or WebP no larger than 25 MiB.",
+                                "Scegli un file PNG, JPEG o WebP leggibile di massimo 25 MiB."));
+                        }
+                        if (!string.Equals(selectedStartImage, _videoStartImagePath, StringComparison.Ordinal))
+                            throw new InvalidOperationException(T("The selected start image changed. Review it and try again.",
+                                "L’immagine iniziale selezionata è cambiata. Controllala e riprova."));
+                        request.SourceImageBase64 = Convert.ToBase64String(start);
+                    }
+                }
                 MediaJobProvenance? jobProvenance = null;
                 var jobClock = System.Diagnostics.Stopwatch.StartNew();
                 var progress = new Progress<MediaJobStatus>(job =>
