@@ -18,6 +18,7 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
     private readonly ModelDiscoveryCandidate _candidate;
     private readonly ModelDownloadProvenance _provenance;
     private readonly RuntimeProbe _runtime;
+    private Action? _atObservation;
 
     private string Models => Path.Combine(_root, "models");
     private string ModelPath => Path.Combine(Models, FileName);
@@ -41,7 +42,11 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         };
         _catalog = new ModelDiscoveryCatalogStore(_root);
         _ledger = new CandidateEvidenceStore(_root);
-        _service = new CandidateEvidenceService(_catalog, _ledger, Models, () => Now);
+        _service = new CandidateEvidenceService(_catalog, _ledger, Models, () =>
+        {
+            _atObservation?.Invoke();
+            return Now;
+        });
         _provenance = new ModelDownloadProvenance
         {
             RepoId = repo, Revision = revision, RepoFilePath = path, PinnedSourceUrl = _candidate.PinnedUrl,
@@ -145,6 +150,26 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         SaveCandidate();
         _runtime.DuringPlan = () => AddEvidence(Now, failed: true);
         Assert.Null(await Read());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Final_observation_uses_the_latest_committed_attempt_without_falling_back(bool failed)
+    {
+        AddEvidence(Now.AddMinutes(-1));
+        _atObservation = () =>
+        {
+            _atObservation = null;
+            AddEvidence(Now, failed);
+        };
+
+        CandidateDecodeSpeedObservation? result = await Read();
+        Assert.Null(_atObservation);
+        if (failed)
+            Assert.Null(result);
+        else
+            Assert.Equal(Now, Assert.IsType<CandidateDecodeSpeedObservation>(result).RecordedUtc);
     }
 
     [Fact]

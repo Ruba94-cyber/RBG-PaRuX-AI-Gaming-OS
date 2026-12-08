@@ -1,3 +1,11 @@
+## 2026-12-08 — Observe the latest single-model speed attempt at final validation
+
+- The read-only speed hint now selects its exact matching attempt under the final metadata and ledger
+  gates, in the established lock order. A newer committed failing or ambiguous attempt cannot be
+  lost behind an earlier successful snapshot. No model is downloaded, launched, promoted or changed.
+- Linux Release xUnit: 210 passed, zero failures or skips, including 7 plan contracts and 2 new
+  interleavings. A real Windows model/runtime and Model Hub hint refresh remain NOT RUN.
+
 ## 2026-12-08 — Revise a storyboard scene from normal Chat
 
 - An exact English or Italian command revises a numbered scene in the current pinned board. New edits

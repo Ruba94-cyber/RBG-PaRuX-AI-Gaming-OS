@@ -163,23 +163,31 @@ internal sealed partial class CandidateEvidenceService
                 || !CandidateLaunchScope.SamePath(launch.ModelPath, modelPath))
                 return null;
 
-            CandidatePerformanceEvidence? latest = LatestUnique(_ledger.Load().Performance.Where(item =>
-                IsCurrentWorkload(item) && SameEnvironment(item.Environment, spec.Environment)).ToArray(),
-                item => item.RecordedUtc);
-            if (latest is null || !PerformanceComplete(latest) || latest.RecordedUtc > _utcNow())
-                return null;
-            CandidateMeasuredMetric? decode = latest.Metrics.SingleOrDefault(item =>
-                item.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId
-                && item.Unit == CandidatePerformanceMetric.TokensPerSecondUnit);
-            if (decode is null || !double.IsFinite(decode.Value) || decode.Value <= 0) return null;
+            DateTime observed = _utcNow();
             lock (CandidateEvidenceMetadataGate.SyncRoot)
             {
                 ct.ThrowIfCancellationRequested();
                 if (!IsManagedFilePathCurrent(managedFileName, expected.SizeBytes)
                     || !IsProvenanceSnapshotCurrent(expected) || !HasVerifiedPublisherPin(expected))
                     return null;
-                return new CandidateDecodeSpeedObservation(expected.CandidateKey, decode.Value,
-                    latest.RecordedUtc, latest.WorkloadId, latest.WorkloadVersion);
+
+                // Choose the latest attempt inside the final locked observation so an already
+                // committed failed or ambiguous result cannot be dropped in favor of a prior pass.
+                return CandidateEvidenceStore.WithGate<CandidateDecodeSpeedObservation?>(() =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    CandidatePerformanceEvidence? latest = LatestUnique(_ledger.Load().Performance.Where(item =>
+                        IsCurrentWorkload(item) && SameEnvironment(item.Environment, spec.Environment)).ToArray(),
+                        item => item.RecordedUtc);
+                    if (latest is null || !PerformanceComplete(latest) || latest.RecordedUtc > observed)
+                        return null;
+                    CandidateMeasuredMetric? decode = latest.Metrics.SingleOrDefault(item =>
+                        item.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId
+                        && item.Unit == CandidatePerformanceMetric.TokensPerSecondUnit);
+                    if (decode is null || !double.IsFinite(decode.Value) || decode.Value <= 0) return null;
+                    return new CandidateDecodeSpeedObservation(expected.CandidateKey, decode.Value,
+                        latest.RecordedUtc, latest.WorkloadId, latest.WorkloadVersion);
+                });
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
