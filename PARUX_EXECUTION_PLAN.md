@@ -59,6 +59,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Network observation with no sensitive payload capture | Native owner-operated capture NOT RUN; the generator does not capture | Run `tools/validation-runs/prepare-packet-capture.ps1` for preflight; use a same-component positive control and document unobserved paths (BIC-15) |
 | NPU / Windows ML provider | No supported NPU | — (BLOCKED-EXTERNAL on this PC) |
 | Same-hardware competitor comparison for each performance claim | Competitors not installed side by side; wrapper capability accounting tested with synthetic services only | Run `scripts/benchmark-local-ai-competitors.ps1` on approved real providers; preserve diagnostic/unsupported/inconclusive distinctions and record parity evidence |
+| Ollama client on the current PaRuX build (BIC-05) | Upstream SDK 0.6.5 wire fixtures passed; live current Core/model NOT RUN | Run `tools/validation-runs/verify-ollama-python-client.py` against the Core loopback port using the exact SDK wheel and a short-lived provider-only API key; add `--live-chat` for two synthetic local inference requests |
 | Listening checks | Human ears | Speech pronunciation; music peak reached 0.0 dB (possible clipping) |
 | Sleeping llama-server path live | The 27B profile exits after 10 idle minutes instead of sleeping | Edit after a 4B-only chat has slept |
 | Normal Chat, single character reference | Native WinUI/ComfyUI reference rendering NOT RUN | Pin a synthetic reference, request two distinct scenes, reopen/retry in this chat, clear or fork and verify no reuse |
@@ -120,7 +121,7 @@ regression tests, production integration, failure/recovery and real evidence.
 | BIC-02 | P1 | DONE | Immutable benchmark start and complete edit-scope audit | — |
 | BIC-03 | P1 | PARTIAL | Representative independent evaluation and valid winner rules | Complete the live, independent multi-provider matrix; the diagnostic wrapper now preserves per-capability outcomes and rejects invalid embedding vectors |
 | BIC-04 | P1 | PARTIAL | Unified GPU/backend inventory and shared-memory budgets | Live dedicated VRAM query on AMD/Intel |
-| BIC-05 | P1 | PARTIAL | Ollama request/response compatibility | Real third-party Ollama clients against PaRuX |
+| BIC-05 | P1 | PARTIAL | Ollama request/response compatibility | Re-run the pinned upstream SDK probe against the current Core and installed local model; verify additional real clients and error/cancellation paths |
 | BIC-06 | P1 | PARTIAL | Every workspace reachable under real WinUI layouts | OS DPI scaling 100/125/150 % checked by hand |
 | BIC-07 | P1 | PARTIAL | Commit-linked release artifacts and signed update delivery | Self-signed Authenticode certificate; a publicly trusted certificate is BLOCKED-EXTERNAL |
 | BIC-08 | P1 | PARTIAL | Honest ONNX capabilities, cancellation, warm recovery | NPU execution provider (BLOCKED-EXTERNAL on this PC) |
