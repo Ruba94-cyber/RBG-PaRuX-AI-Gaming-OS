@@ -19,7 +19,10 @@ public sealed class ThreedEngineStatus
 
 public sealed class ThreedGenerateRequest
 {
-    /// <summary>Base64-encoded source image (PNG/JPEG). Required - text prompts go through
+    public const int MaximumSourceBytes = 16 * 1024 * 1024;
+    public const int MaximumSourceBase64Characters = ((MaximumSourceBytes + 2) / 3) * 4;
+
+    /// <summary>Base64-encoded source image (PNG/JPEG/WebP/BMP). Required - text prompts go through
     /// Image Generation first (text -> image -> 3D), matching spec section 70's two modes.</summary>
     public string SourceImageBase64 { get; set; } = string.Empty;
     public string FileName { get; set; } = "source.png";

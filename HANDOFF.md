@@ -1,3 +1,13 @@
+## 2026-12-08 — Bound image-to-3D source work before local inference
+
+- Core bounds Base64 and decoded bytes, identifies the input format from bytes, and rejects oversized
+  or too-narrow PNG/JPEG/WebP/BMP inputs before staging or loading the runtime. Pillow independently
+  checks actual dimensions before conversion. Each run owns its Python script and temporary files.
+  Desktop selection bounds the file read and releases its handle before contacting Core.
+- Linux Release xUnit: 87 passed, zero failures or skips, including 7 plan contracts and 10 new
+  input/admission cases. Four local synthetic Pillow checks and C# syntax for Desktop passed.
+  Native WinUI, depth quality, and verified model acquisition remain NOT RUN.
+
 ## 2026-12-08 — Preserve model bytes when legacy media placement races
 
 - Legacy placement uses a unique sibling staging name and does not delete another partial file.

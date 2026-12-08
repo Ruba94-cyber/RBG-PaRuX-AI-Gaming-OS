@@ -19,7 +19,6 @@ public sealed class ThreedService
 
     private static string VenvRoot => Path.Combine(RuntimeRoot, ".venv");
     private static string VenvPython => ManagedPythonRuntime.VenvPython(VenvRoot);
-    private static string ScriptPath => Path.Combine(RuntimeRoot, "parux_3d.py");
     private static string LastErrorPath => Path.Combine(RuntimeRoot, "last-install-error.txt");
 
     public async Task<ThreedEngineStatus> GetStatusAsync(CancellationToken ct)
@@ -104,30 +103,21 @@ public sealed class ThreedService
 
     public async Task<ThreedGenerateResponse> GenerateAsync(ThreedGenerateRequest request, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.SourceImageBase64)) throw new InvalidDataException("sourceImageBase64 is required.");
-        if (!File.Exists(VenvPython)) throw new InvalidOperationException("The 3D Studio engine is not installed on this machine yet.");
-        WriteScriptIfMissing();
-
-        byte[] sourceBytes;
-        try { sourceBytes = Convert.FromBase64String(request.SourceImageBase64); }
-        catch (FormatException) { throw new InvalidDataException("sourceImageBase64 is not valid Base64 image data."); }
-        if (sourceBytes.Length == 0) throw new InvalidDataException("sourceImageBase64 decoded to an empty image payload.");
-
-        string extension;
-        try { extension = Path.GetExtension(request.FileName); }
-        catch (ArgumentException) { extension = string.Empty; }
-        extension = extension.ToLowerInvariant();
-        if (extension is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp")) extension = ".png";
-
+        ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
+        ThreedImageSource source = ThreedImageSource.Read(request.SourceImageBase64);
+        if (!File.Exists(VenvPython)) throw new InvalidOperationException("The 3D Studio engine is not installed on this machine yet.");
+
         DirectoryInfo work = Directory.CreateTempSubdirectory("parux-3d-");
         try
         {
-            string imagePath = Path.Combine(work.FullName, "source" + extension);
+            string imagePath = Path.Combine(work.FullName, "source" + source.Extension);
             string outputPath = Path.Combine(work.FullName, "result.glb");
-            await File.WriteAllBytesAsync(imagePath, sourceBytes, ct);
+            string scriptPath = Path.Combine(work.FullName, "depth_worker.py");
+            await File.WriteAllBytesAsync(imagePath, source.Bytes, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(scriptPath, ScriptSource, ct).ConfigureAwait(false);
             (int exitCode, string stdout, string stderr) = await RunCapturedAsync(VenvPython,
-                "\"" + ScriptPath + "\" \"" + imagePath + "\" \"" + outputPath + "\" " + request.Seed,
+                "\"" + scriptPath + "\" \"" + imagePath + "\" \"" + outputPath + "\" " + request.Seed,
                 ct, TimeSpan.FromMinutes(4));
             if (exitCode != 0)
             {
@@ -163,12 +153,6 @@ public sealed class ThreedService
             try { return JsonDocument.Parse(candidate).RootElement.Clone(); } catch (JsonException) { }
         }
         throw new InvalidDataException("The 3D engine returned an unreadable result.");
-    }
-
-    private static void WriteScriptIfMissing()
-    {
-        Directory.CreateDirectory(RuntimeRoot);
-        File.WriteAllText(ScriptPath, ScriptSource);
     }
 
     internal async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
@@ -235,7 +219,7 @@ public sealed class ThreedService
         return value.Length <= 2000 ? value : "…" + value[^2000..];
     }
 
-    private const string ScriptSource = @"
+    private static readonly string ScriptSource = FormattableString.Invariant($@"
 import sys, json, time
 import numpy as np
 from PIL import Image
@@ -247,14 +231,18 @@ image_path = sys.argv[1]
 output_path = sys.argv[2]
 
 start = time.monotonic()
-image = Image.open(image_path).convert('RGB')
-
-max_dim = 512
-w, h = image.size
-scale = min(1.0, max_dim / max(w, h))
-if scale < 1.0:
-    image = image.resize((max(1, int(w * scale)), max(1, int(h * scale))))
-w, h = image.size
+max_dim = {ThreedImageSource.RasterEdge}
+with Image.open(image_path, formats=('PNG', 'JPEG', 'WEBP', 'BMP')) as source:
+    w, h = source.size
+    if w < 2 or h < 2 or max(w, h) > {ThreedImageSource.MaximumSide} or w * h > {ThreedImageSource.MaximumPixels}:
+        raise ValueError('The 3D source image dimensions are outside the supported range.')
+    if min(w, h) * max_dim < 2 * max(w, h):
+        raise ValueError('The 3D source image is too narrow to form a mesh.')
+    image = source.convert('RGB')
+if max(w, h) > max_dim:
+    longest = max(w, h)
+    w, h = w * max_dim // longest, h * max_dim // longest
+    image = image.resize((w, h))
 
 device = 0 if torch.cuda.is_available() else -1
 depth_pipe = pipeline(task='depth-estimation', model='depth-anything/Depth-Anything-V2-Small-hf', device=device)
@@ -296,6 +284,6 @@ mesh = trimesh.Trimesh(vertices=vertices, faces=faces, visual=visual, process=Fa
 mesh.export(output_path)
 
 elapsed = time.monotonic() - start
-print(json.dumps({'duration': elapsed}))
-";
+print(json.dumps(dict(duration=elapsed)))
+");
 }

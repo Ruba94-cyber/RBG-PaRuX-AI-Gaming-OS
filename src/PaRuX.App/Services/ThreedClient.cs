@@ -48,7 +48,17 @@ namespace PaRuX.Services
 
         public async Task<ThreedGenerateResponse> GenerateAsync(string sourceImagePath, CancellationToken ct)
         {
-            byte[] bytes = await File.ReadAllBytesAsync(sourceImagePath, ct).ConfigureAwait(false);
+            byte[] bytes;
+            await using (var stream = new FileStream(sourceImagePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                long length = stream.Length;
+                if (length <= 0 || length > ThreedGenerateRequest.MaximumSourceBytes)
+                    throw new LocalAiException("Select a non-empty source image of at most 16 MiB.");
+                bytes = new byte[(int)length];
+                await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+                if (stream.ReadByte() != -1) throw new LocalAiException("The source image changed while it was read.");
+            }
             return await GenerateFromBase64Async(
                 Convert.ToBase64String(bytes),
                 Path.GetFileName(sourceImagePath),
