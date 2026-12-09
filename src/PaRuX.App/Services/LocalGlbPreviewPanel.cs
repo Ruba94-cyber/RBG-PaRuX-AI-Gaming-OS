@@ -56,8 +56,11 @@ internal static class LocalGlbPreviewPanel
         result.Children.Add(yaw); result.Children.Add(pitch); result.Children.Add(zoom);
         result.Children.Add(new TextBlock
         {
-            Text = translate("Drag to rotate or turn on Move view to pan. Geometry only.",
-                "Trascina per ruotare oppure attiva Sposta vista. Solo geometria."),
+            Text = translate("Drag to rotate or turn on Move view to pan. Wireframe only; no textures.",
+                "Trascina per ruotare oppure attiva Sposta vista. Solo reticolo, senza texture.")
+                + (scene.HasPreviewColors || comparisonOriginal?.HasPreviewColors == true
+                    ? translate(" Opaque materials can tint the edges.", " I materiali opachi possono colorare i bordi.")
+                    : string.Empty),
             TextWrapping = TextWrapping.Wrap
         });
         bool pending = false;

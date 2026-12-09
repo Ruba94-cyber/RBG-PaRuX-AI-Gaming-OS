@@ -1,3 +1,16 @@
+## 2026-12-09 -- Give supported GLB wireframes local base-color accents
+
+- This commit (base `5e623b29`) uses explicit opaque, factor-only
+  [glTF base colors](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#materials)
+  to tint bounded wireframe edges. The local view does not decode
+  textures or apply alpha, vertex colors, lighting or material
+  extensions. Those cases keep the ordinary geometry view.
+  The source file and geometry exports remain unchanged.
+- 75 focused managed tests passed, with 0 optional checks not
+  selected. The fixtures verify red tint and neutral fallback,
+  source bytes and STL export invariance. Actual Windows rendering,
+  local viewport controls and texture rendering are NOT RUN.
+
 ## 2026-12-09 -- Refuse ambiguous binary glTF geometry metadata
 
 - This commit (base `0f1ac97f`) rejects duplicate JSON members at

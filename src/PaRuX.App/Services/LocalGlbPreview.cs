@@ -17,11 +17,11 @@ internal static class LocalGlbPreview
 
     internal static PrintableStlViewport Read(byte[] bytes)
     {
-        GlbMeshData mesh = ReadMesh(bytes);
-        return PrintableStlViewport.FromGlbMesh(mesh.Positions, mesh.TriangleIndices);
+        GlbMeshData mesh = ReadMesh(bytes, readPreviewColors: true);
+        return PrintableStlViewport.FromGlbMesh(mesh.Positions, mesh.TriangleIndices, mesh.PreviewColorRuns);
     }
 
-    internal static GlbMeshData ReadMesh(byte[] bytes)
+    internal static GlbMeshData ReadMesh(byte[] bytes, bool readPreviewColors = false)
     {
         if (bytes.Length is < 32 or > MaximumBytes)
             throw Invalid();
@@ -79,7 +79,7 @@ internal static class LocalGlbPreview
             }
         }
 
-        return GlbMeshConverter.ParseGlb(bytes);
+        return GlbMeshConverter.ParseGlb(bytes, readPreviewColors);
 
         uint Word(int offset) => BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset, 4));
         static InvalidDataException Invalid() => new("The file is not a supported self-contained GLB preview.");

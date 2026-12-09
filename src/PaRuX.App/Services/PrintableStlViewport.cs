@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Threading;
+using PaRuX.Server;
 
 namespace PaRuX.Services;
 
@@ -18,13 +19,16 @@ internal sealed class PrintableStlViewport
     private readonly Vector3[] _triangles;
     private readonly Vector3 _center;
     private readonly float _span;
+    private readonly int[]? _wireColors;
+    internal bool HasPreviewColors => _wireColors?.Any(rgb => rgb >= 0) == true;
     internal int TriangleCount { get; }
     internal int PreviewTriangleCount => _triangles.Length / 3;
     internal Vector3 SizeMm { get; }
 
-    private PrintableStlViewport(Vector3[] triangles, Vector3 min, Vector3 max, int triangleCount)
+    private PrintableStlViewport(Vector3[] triangles, Vector3 min, Vector3 max, int triangleCount, int[]? wireColors = null)
     {
         _triangles = triangles;
+        _wireColors = wireColors;
         _center = (min + max) / 2;
         SizeMm = max - min;
         _span = Math.Max(SizeMm.X, Math.Max(SizeMm.Y, SizeMm.Z));
@@ -103,7 +107,8 @@ internal sealed class PrintableStlViewport
         static bool InBounds(float value) => float.IsFinite(value) && Math.Abs(value) <= 400;
     }
 
-    internal static PrintableStlViewport FromGlbMesh(ReadOnlySpan<Vector3> positions, ReadOnlySpan<int> indices)
+    internal static PrintableStlViewport FromGlbMesh(ReadOnlySpan<Vector3> positions, ReadOnlySpan<int> indices,
+        ReadOnlySpan<GlbWireColorRun> colors = default)
     {
         if (positions.IsEmpty || indices.Length < 3 || indices.Length % 3 != 0)
             throw new InvalidDataException("A GLB preview requires complete triangles.");
@@ -121,10 +126,18 @@ internal sealed class PrintableStlViewport
         if (span < 1e-10f) throw new InvalidDataException("The GLB geometry has no visible extent.");
         int count = indices.Length / 3, take = Math.Min(count, MaximumPreviewTriangles);
         var points = new Vector3[take * 3];
-        int target = 0;
+        int[]? sampledColors = colors.IsEmpty ? null : new int[take];
+        if (sampledColors != null) Array.Fill(sampledColors, -1);
+        int target = 0, color = 0;
         for (int i = 0; i < count; i++)
         {
             bool sample = (long)i * take / count != (long)(i + 1) * take / count;
+            if (sample && sampledColors != null)
+            {
+                while (color < colors.Length && i >= colors[color].FirstTriangle + colors[color].TriangleCount) color++;
+                if (color < colors.Length && i >= colors[color].FirstTriangle)
+                    sampledColors[target / 3] = colors[color].Rgb;
+            }
             for (int j = 0; j < 3; j++)
             {
                 int index = indices[3 * i + j];
@@ -133,7 +146,7 @@ internal sealed class PrintableStlViewport
                 if (sample) points[target++] = ToZUp(positions[index]);
             }
         }
-        return new PrintableStlViewport(points, min, max, count);
+        return new PrintableStlViewport(points, min, max, count, sampledColors);
 
         static Vector3 ToZUp(Vector3 point) => new(point.X, -point.Z, point.Y);
     }
@@ -206,14 +219,21 @@ internal sealed class PrintableStlViewport
         {
             Vector3 a = Rotate(_triangles[i]), b = Rotate(_triangles[i + 1]), c = Rotate(_triangles[i + 2]);
             byte light = (byte)Math.Clamp(150 + (a.Z + b.Z + c.Z) * 32 / _span, 100, 220);
-            Draw(a, b, light);
-            Draw(b, c, light);
-            Draw(c, a, light);
+            int rgb = _wireColors?[i / 3] ?? -1;
+            byte blue = rgb < 0 ? light : Tint(rgb & 255, light);
+            byte green = rgb < 0 ? (byte)(light * 0.82) : Tint((rgb >> 8) & 255, light);
+            byte red = rgb < 0 ? (byte)(light * 0.55) : Tint((rgb >> 16) & 255, light);
+            Draw(a, b, blue, green, red);
+            Draw(b, c, blue, green, red);
+            Draw(c, a, blue, green, red);
         }
 
         Vector3 Rotate(Vector3 value) => Vector3.Transform(value - _center, rotation);
 
-        void Draw(Vector3 from, Vector3 to, byte light)
+        // Even a black material keeps a visible wire against the viewport background.
+        static byte Tint(int channel, byte light) => (byte)(48 + channel * light * 3 / (255 * 4));
+
+        void Draw(Vector3 from, Vector3 to, byte blue, byte green, byte red)
         {
             float x = width * 0.5f + pan.X + from.X * scale, y = height * 0.5f + pan.Y - from.Y * scale;
             float dx = (to.X - from.X) * scale, dy = (from.Y - to.Y) * scale;
@@ -224,9 +244,9 @@ internal sealed class PrintableStlViewport
                 int px = (int)MathF.Round(x + dx * t), py = (int)MathF.Round(y + dy * t);
                 if ((uint)px >= (uint)width || (uint)py >= (uint)height) continue;
                 int index = (py * width + px) * 4;
-                frame[index] = Math.Max(frame[index], light);
-                frame[index + 1] = Math.Max(frame[index + 1], (byte)(light * 0.82));
-                frame[index + 2] = Math.Max(frame[index + 2], (byte)(light * 0.55));
+                frame[index] = Math.Max(frame[index], blue);
+                frame[index + 1] = Math.Max(frame[index + 1], green);
+                frame[index + 2] = Math.Max(frame[index + 2], red);
             }
         }
     }

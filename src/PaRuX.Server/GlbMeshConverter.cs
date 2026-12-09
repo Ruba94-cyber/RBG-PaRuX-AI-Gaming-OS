@@ -10,11 +10,14 @@ using System.Text.Json;
 
 namespace PaRuX.Server;
 
+internal readonly record struct GlbWireColorRun(int FirstTriangle, int TriangleCount, int Rgb);
+
 public sealed class GlbMeshData
 {
     public Vector3[] Positions { get; init; } = Array.Empty<Vector3>();
     public Vector3[] Normals { get; init; } = Array.Empty<Vector3>();
     public int[] TriangleIndices { get; init; } = Array.Empty<int>();
+    internal GlbWireColorRun[] PreviewColorRuns { get; init; } = Array.Empty<GlbWireColorRun>();
     public int VertexCount => Positions.Length;
     public int TriangleCount => TriangleIndices.Length / 3;
 }
@@ -47,7 +50,9 @@ public static class GlbMeshConverter
 
     private static readonly uint[] Crc32Table = BuildCrc32Table();
 
-    public static GlbMeshData ParseGlb(byte[] bytes)
+    public static GlbMeshData ParseGlb(byte[] bytes) => ParseGlb(bytes, readPreviewColors: false);
+
+    internal static GlbMeshData ParseGlb(byte[] bytes, bool readPreviewColors)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         if (bytes.Length < 20)
@@ -127,11 +132,11 @@ public static class GlbMeshConverter
 
         using (doc)
         {
-            return ExtractMeshData(doc.RootElement, binChunk.Span);
+            return ExtractMeshData(doc.RootElement, binChunk.Span, readPreviewColors);
         }
     }
 
-    private static GlbMeshData ExtractMeshData(JsonElement root, ReadOnlySpan<byte> binChunk)
+    private static GlbMeshData ExtractMeshData(JsonElement root, ReadOnlySpan<byte> binChunk, bool readPreviewColors)
     {
         List<byte[]> buffers = ResolveBuffers(root, binChunk);
         if (!root.TryGetProperty("bufferViews", out JsonElement bufferViewsEl) || bufferViewsEl.ValueKind != JsonValueKind.Array)
@@ -147,6 +152,9 @@ public static class GlbMeshConverter
         var allPositions = new List<Vector3>();
         var allNormals = new List<Vector3>();
         var allIndices = new List<int>();
+        List<GlbWireColorRun>? coloredRuns = readPreviewColors ? new() : null;
+        JsonElement materials = readPreviewColors && root.TryGetProperty("materials", out JsonElement materialList)
+            ? materialList : default;
         bool hasAnyExplicitNormals = false;
 
         List<(int MeshIndex, Matrix4x4 Transform)> instances = CollectMeshInstances(root, meshesEl.GetArrayLength());
@@ -223,7 +231,15 @@ public static class GlbMeshConverter
                     }
                 }
 
+                int startTriangle = allIndices.Count / 3;
                 AppendTriangles(rawIndices, mode, baseVertex, allIndices, reverseWinding);
+                int added = allIndices.Count / 3 - startTriangle;
+                if (coloredRuns != null && added > 0 && !attrs.TryGetProperty("COLOR_0", out _)
+                    && TryGetOpaquePreviewColor(materials, prim) is { } rgb)
+                {
+                    if (coloredRuns.Count == 8192) coloredRuns = null;
+                    else coloredRuns.Add(new(startTriangle, added, rgb));
+                }
             }
         }
 
@@ -240,8 +256,41 @@ public static class GlbMeshConverter
         {
             Positions = finalPositions,
             Normals = finalNormals,
-            TriangleIndices = finalIndices
+            TriangleIndices = finalIndices,
+            PreviewColorRuns = coloredRuns?.ToArray() ?? Array.Empty<GlbWireColorRun>()
         };
+    }
+
+    // An accent for an explicit opaque factor-only material. Textures, vertex
+    // colors, alpha and extension material models still use ordinary geometry.
+    private static int? TryGetOpaquePreviewColor(JsonElement materials, JsonElement primitive)
+    {
+        if (materials.ValueKind != JsonValueKind.Array
+            || !primitive.TryGetProperty("material", out JsonElement selector) || selector.ValueKind != JsonValueKind.Number
+            || !selector.TryGetInt32(out int index) || (uint)index >= (uint)materials.GetArrayLength())
+            return null;
+        JsonElement material = materials[index];
+        if (material.ValueKind != JsonValueKind.Object || material.TryGetProperty("extensions", out _)
+            || material.TryGetProperty("alphaMode", out JsonElement alphaMode)
+                && (alphaMode.ValueKind != JsonValueKind.String || alphaMode.GetString() != "OPAQUE")
+            || !material.TryGetProperty("pbrMetallicRoughness", out JsonElement pbr)
+            || pbr.ValueKind != JsonValueKind.Object || pbr.TryGetProperty("baseColorTexture", out _)
+            || !pbr.TryGetProperty("baseColorFactor", out JsonElement factor)
+            || factor.ValueKind != JsonValueKind.Array || factor.GetArrayLength() != 4)
+            return null;
+
+        int rgb = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            JsonElement value = factor[i];
+            if (value.ValueKind != JsonValueKind.Number || !value.TryGetSingle(out float channel)
+                || !float.IsFinite(channel) || channel < 0 || channel > 1 || (i == 3 && channel != 1))
+                return null;
+            if (i == 3) break;
+            float display = channel <= 0.0031308f ? channel * 12.92f : 1.055f * MathF.Pow(channel, 1f / 2.4f) - 0.055f;
+            rgb = (rgb << 8) | Math.Clamp((int)MathF.Round(display * 255f), 0, 255);
+        }
+        return rgb;
     }
 
     private static List<byte[]> ResolveBuffers(JsonElement root, ReadOnlySpan<byte> binChunk)

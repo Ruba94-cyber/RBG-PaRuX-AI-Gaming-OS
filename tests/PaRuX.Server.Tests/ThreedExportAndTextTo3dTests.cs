@@ -46,6 +46,41 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
     }
 
     [Theory]
+    [InlineData("", "", true)]
+    [InlineData("", ",\"alphaMode\":\"BLEND\"", false)]
+    [InlineData("", ",\"extensions\":{}", false)]
+    [InlineData(",\"baseColorTexture\":{\"index\":0}", "", false)]
+    public void Offline_wireframe_tints_only_supported_opaque_factor_materials(string extraPbr, string extra, bool tinted)
+    {
+        byte[] source = BuildCubeGlb();
+        int n = (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12));
+        string json = Encoding.UTF8.GetString(source, 20, n).TrimEnd()
+            .Replace("\"primitives\":[{", "\"primitives\":[{\"material\":0,", StringComparison.Ordinal);
+        json = json[..^1] + ",\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,0,0,1]" + extraPbr + "}" + extra + "}]}";
+        byte[] metadata = Encoding.UTF8.GetBytes(json.PadRight((json.Length + 3) & ~3));
+        byte[] colored = new byte[source.Length - n + metadata.Length];
+        source.AsSpan(0, 20).CopyTo(colored);
+        BinaryPrimitives.WriteUInt32LittleEndian(colored.AsSpan(8), (uint)colored.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(colored.AsSpan(12), (uint)metadata.Length);
+        metadata.CopyTo(colored.AsSpan(20));
+        source.AsSpan(20 + n).CopyTo(colored.AsSpan(20 + metadata.Length));
+
+        byte[] unchanged = colored.ToArray();
+        PrintableStlViewport preview = LocalGlbPreview.Read(colored);
+        Assert.Equal(tinted, preview.HasPreviewColors);
+        var frame = new byte[96 * 72 * 4];
+        preview.RenderInto(frame, 96, 72, 0, 0, 1);
+        Assert.Equal(tinted, Enumerable.Range(0, frame.Length / 4).Any(pixel => frame[4 * pixel + 2] > frame[4 * pixel] + 20));
+        Assert.Empty(GlbMeshConverter.ParseGlb(colored).PreviewColorRuns);
+        var wireRuns = LocalGlbPreview.ReadMesh(colored, readPreviewColors: true).PreviewColorRuns;
+        if (tinted) Assert.Equal(new GlbWireColorRun(0, 12, 0xff0000), Assert.Single(wireRuns));
+        else Assert.Empty(wireRuns);
+        Assert.Equal(GlbMeshConverter.ExportStlBinary(GlbMeshConverter.ParseGlb(source)),
+            GlbMeshConverter.ExportStlBinary(GlbMeshConverter.ParseGlb(colored)));
+        Assert.Equal(unchanged, colored);
+    }
+
+    [Theory]
     [InlineData(0, 0)]
     [InlineData(35, 55)]
     public void Glb_comparison_preserves_relative_size_and_camera_when_switching_versions(float yaw, float pitch)
