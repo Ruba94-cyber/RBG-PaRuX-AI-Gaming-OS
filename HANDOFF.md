@@ -1,3 +1,16 @@
+## 2026-12-09 -- Show known controller button glyphs in live diagnostics
+
+- Face and directional marks complement verified localized button names
+  and raw indexes, without guessing unknown controls or changing mappings.
+  The UI Automation label keeps the readable name without a decorative
+  symbol. No change to device opening, polling, remapping, or Playnite.
+- Linux Release: 125 focused controller, profile and plan tests passed
+  with zero failures or skips on an unchanged rerun. The first run had
+  124 passes and one timeout waiting for the synthetic virtual pad to
+  restore its mapping. The glyph path does not feed forwarding, and the
+  timeout was not reproduced in the rerun. Native WinUI, screen-reader
+  and physical controller checks remain NOT RUN.
+
 ## 2026-12-09 -- Exercise the Ollama JavaScript client against Core
 
 - Add a local acceptance probe using the locked official JavaScript SDK.

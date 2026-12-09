@@ -163,11 +163,12 @@ namespace PaRuX.Views
             while (_chips.Count < Math.Min(buttonCount, ControllerLiveModel.VisibleButtonCount))
             {
                 string label = ControllerLiveModel.ButtonIndexLabel(_chips.Count, _buttonLabels);
+                string visualLabel = ControllerLiveModel.ButtonVisualLabel(_chips.Count, _buttonLabels);
                 var chip = new Border
                 {
                     MinWidth = 30, Height = 24, Padding = new Thickness(4, 0, 4, 0), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 4, 4),
                     Background = new SolidColorBrush(Idle),
-                    Child = new TextBlock { Text = label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                    Child = new TextBlock { Text = visualLabel, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 };
                 AutomationProperties.SetName(chip, T("Button ", "Pulsante ") + label);
                 _chips.Add(chip);

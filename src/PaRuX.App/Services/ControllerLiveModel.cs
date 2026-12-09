@@ -119,6 +119,32 @@ namespace PaRuX.Services
         }
 
         /// <summary>
+        /// Add a visual legend only to a known physical label. Keep the localized words and raw index
+        /// visible beside the mark; never infer a button name from device brand or position.
+        /// </summary>
+        public static string ButtonVisualLabel(int index, IReadOnlyList<string?>? labels)
+        {
+            if (labels is null || (uint)index >= (uint)labels.Count || labels[index] is not { } name)
+                return ButtonIndexLabel(index, labels);
+
+            string? glyph = name switch
+            {
+                "Cross" or "Croce" => "×",
+                "Circle" or "Cerchio" => "○",
+                "Square" or "Quadrato" => "□",
+                "Triangle" or "Triangolo" => "△",
+                "Up" or "Su" => "↑",
+                "Down" or "Giù" => "↓",
+                "Left" or "Sinistra" => "←",
+                "Right" or "Destra" => "→",
+                _ => null
+            };
+            // Lettered, shoulder, and +/− labels are already the physical legend.
+            return glyph is null ? ButtonIndexLabel(index, labels)
+                : index.ToString(CultureInfo.InvariantCulture) + " (" + glyph + " " + name + ")";
+        }
+
+        /// <summary>
         /// Names the control that changed between two readings ("button 3", "axis 2") so the owner can find the index to type into
         /// the mapping boxes. Buttons win over axes; an axis must move by at least <paramref name="axisDelta"/> to count (noise is ignored).
         /// Returns null when nothing changed.

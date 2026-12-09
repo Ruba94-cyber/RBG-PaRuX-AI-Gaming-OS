@@ -57,6 +57,40 @@ public sealed class ControllerLiveModelTests
         }
     }
 
+    [Theory]
+    [InlineData("Cross", "× Cross", "× Croce", "Cross", "Croce")]
+    [InlineData("Circle", "○ Circle", "○ Cerchio", "Circle", "Cerchio")]
+    [InlineData("Square", "□ Square", "□ Quadrato", "Square", "Quadrato")]
+    [InlineData("Triangle", "△ Triangle", "△ Triangolo", "Triangle", "Triangolo")]
+    [InlineData("XboxUp", "↑ Up", "↑ Su", "Up", "Su")]
+    [InlineData("Down", "↓ Down", "↓ Giù", "Down", "Giù")]
+    [InlineData("Left", "← Left", "← Sinistra", "Left", "Sinistra")]
+    [InlineData("Right", "→ Right", "→ Destra", "Right", "Destra")]
+    [InlineData("XboxA", "A", "A", "A", "A")]
+    [InlineData("LetterB", "B", "B", "B", "B")]
+    [InlineData("Plus", "+", "+", "+", "+")]
+    [InlineData("Minus", "−", "−", "−", "−")]
+    public void Physical_legend_and_readable_name_stay_bound_to_the_same_reported_button(
+        string reported, string visualEn, string visualIt, string nameEn, string nameIt)
+    {
+        foreach (var (italian, visual, name) in new[] { (false, visualEn, nameEn), (true, visualIt, nameIt) })
+        {
+            var labels = ControllerLiveModel.LiveButtonLabels(1, 1, 2, 0, 0, italian,
+                i => i == 1 ? reported : "Unknown");
+            Assert.Equal($"1 ({visual})", ControllerLiveModel.ButtonVisualLabel(1, labels));
+            Assert.Equal($"1 ({name})", ControllerLiveModel.ButtonIndexLabel(1, labels));
+            Assert.Equal("0", ControllerLiveModel.ButtonVisualLabel(0, labels));
+        }
+    }
+
+    [Fact]
+    public void The_button_legend_never_guesses_an_unreported_shape_from_a_known_manufacturer()
+    {
+        var labels = ControllerLiveModel.LiveButtonLabels(0x054c, 0x09cc, 1, 0, 0, false, _ => "None");
+        Assert.Equal("0", ControllerLiveModel.ButtonVisualLabel(0, labels));
+        Assert.Equal("9", ControllerLiveModel.ButtonVisualLabel(9, new[] { "Cross" }));
+    }
+
     [Fact]
     public void Measured_stadia_names_take_priority_and_unrecognized_metadata_stays_numeric()
     {
