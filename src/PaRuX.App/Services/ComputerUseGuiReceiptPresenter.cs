@@ -1,5 +1,6 @@
 using System;
 using System.Text.Json;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
@@ -47,6 +48,12 @@ namespace PaRuX.Services
                     || (ready && outcome != "ready_for_independent_verifier")
                     || (!ready && outcome == "ready_for_independent_verifier")
                     || (ready && guiTest && (!finalReadback || passed == 0 || checks == 0)))
+                    return null;
+
+                if (receipt.TryGetProperty("actionDeliveryOrdinalMask", out JsonElement ordinals)
+                    && (ordinals.ValueKind != JsonValueKind.Number || !ordinals.TryGetUInt32(out uint mask)
+                        || !TryInt(receipt, "stepsTaken", 0, ComputerUseActionDeliveryPolicy.MaximumActionOrdinals, out int steps)
+                        || attempts > steps || !ComputerUseActionDeliveryPolicy.IsConsistent(mask, attempts, delivered)))
                     return null;
 
                 // Older v1 receipts may lack this additive field. Newly

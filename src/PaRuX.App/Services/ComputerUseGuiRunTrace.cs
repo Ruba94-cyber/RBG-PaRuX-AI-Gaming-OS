@@ -1,4 +1,6 @@
 using System;
+using System.Text.Json.Serialization;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
@@ -11,6 +13,8 @@ namespace PaRuX.Services
     internal sealed class ComputerUseGuiRunTrace
     {
         internal const int MaxEvents = 100;
+        private uint _deliveryOrdinals;
+        private bool _canWitnessDeliveryOrder = true;
         internal int ActionsAttempted { get; private set; }
         internal int ActionsDelivered { get; private set; }
         internal int UiAssertionsPassed { get; private set; }
@@ -29,6 +33,15 @@ namespace PaRuX.Services
         internal void RecordActionDelivered()
         {
             if (ActionsDelivered < MaxEvents) ActionsDelivered++;
+            if (ActionsAttempted is < 1 or > ComputerUseActionDeliveryPolicy.MaximumActionOrdinals)
+            {
+                _canWitnessDeliveryOrder = false;
+                return;
+            }
+
+            uint position = 1u << (ActionsAttempted - 1);
+            if ((_deliveryOrdinals & position) != 0) _canWitnessDeliveryOrder = false;
+            _deliveryOrdinals |= position;
         }
 
         internal void RecordAssertion(bool verified)
@@ -93,6 +106,9 @@ namespace PaRuX.Services
                 GoalReported = goalReported,
                 ActionsAttempted = ActionsAttempted,
                 ActionsDelivered = ActionsDelivered,
+                ActionDeliveryOrdinalMask = _canWitnessDeliveryOrder && ActionsAttempted <= boundedSteps
+                    && ComputerUseActionDeliveryPolicy.IsConsistent(_deliveryOrdinals, ActionsAttempted, ActionsDelivered)
+                    ? _deliveryOrdinals : null,
                 UiAssertionsPassed = UiAssertionsPassed,
                 UiAssertionsFailed = UiAssertionsFailed,
                 FinalReadbackChecks = FinalReadbackChecks,
@@ -120,6 +136,9 @@ namespace PaRuX.Services
         public bool GoalReported { get; init; }
         public int ActionsAttempted { get; init; }
         public int ActionsDelivered { get; init; }
+        // Additive and absent from legacy or incomplete traces. Absence does not imply no dispatch.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public uint? ActionDeliveryOrdinalMask { get; init; }
         public int UiAssertionsPassed { get; init; }
         public int UiAssertionsFailed { get; init; }
         public int FinalReadbackChecks { get; init; }

@@ -88,6 +88,11 @@ internal static class ComputerUseResultVerifierGate
                     return Reject("Distinct final GUI window counts contradict worker evidence.");
             }
 
+            if (receipt.TryGetProperty("actionDeliveryOrdinalMask", out JsonElement ordinals)
+                && (ordinals.ValueKind != JsonValueKind.Number || !ordinals.TryGetUInt32(out uint mask)
+                    || attempted > receiptSteps || !ComputerUseActionDeliveryPolicy.IsConsistent(mask, attempted, delivered)))
+                return Reject("Computer Use action ordinals contradict the worker dispatch counts.");
+
             if (receiptRequired != required || workerRequired != required)
                 return Reject("GUI testing requirement differs from the original user goal.");
             if (delivered > attempted || attempted > workerSteps || failures > checks

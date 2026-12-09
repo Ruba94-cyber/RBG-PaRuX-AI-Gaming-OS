@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
@@ -112,6 +113,9 @@ internal static class ComputerUseRunAttestation
             && r.ReadyForIndependentVerifier == (r.Outcome == "ready_for_independent_verifier")
             && (r.Outcome == "cancelled" || r.GoalReported == (r.Outcome is "ready_for_independent_verifier" or "unverified"))
             && Count(r.ActionsAttempted) && Count(r.ActionsDelivered) && r.ActionsDelivered <= r.ActionsAttempted
+            && (r.ActionDeliveryOrdinalMask is not uint mask
+                || (r.ActionsAttempted <= r.StepsTaken
+                    && ComputerUseActionDeliveryPolicy.IsConsistent(mask, r.ActionsAttempted, r.ActionsDelivered)))
             && Count(r.UiAssertionsPassed) && Count(r.UiAssertionsFailed)
             && Count(r.FinalReadbackChecks) && Count(r.FinalReadbackFailures) && r.FinalReadbackFailures <= r.FinalReadbackChecks
             && r.FinalDistinctControlsVerified is >= 0 and <= 8 && r.FinalDistinctWindowsVerified is >= 0 and <= 8

@@ -1,3 +1,20 @@
+## 2026-12-09 -- Authenticate redacted Computer Use dispatch ordinals
+
+- This commit (base `72e238c`) adds an optional bounded dispatch
+  ordinal mask to the locally signed worker receipt. It records only
+  which recognized action slots the executor reported delivering. It
+  does not record actions, text, controls or targets; it is not evidence
+  of an effect or guard approval. Ambiguous order is omitted, not inferred.
+- Core preflight and desktop history both reject optional malformed or
+  contradictory masks. A consistently shaped but tampered order does
+  not verify against the signature, even if the counters are unchanged.
+  Historical receipts without the optional field remain readable.
+- The previous preflight and presenter both accepted all six malformed
+  cases in a source-linked fixture. 101 scoped Linux-managed tests
+  passed (including ephemeral ECDSA and separate goal-verifier checks).
+  Native Windows KSP/worker, direct Chat, current-attempt replay binding,
+  and independently checked action effects were NOT RUN or remain open.
+
 ## 2026-12-09 -- Opt in to verified TypeScript assets at Windows x64 publish
 
 - This commit (base `80f15f0`) keeps regular distributions unchanged.
