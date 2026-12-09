@@ -1,3 +1,15 @@
+## 2026-12-09 -- Validate bounded ID-only per-text tokenizer replies
+
+- This commit (base `6135d406`) explicitly requests token IDs from
+  llama-compatible `/tokenize` and verifies the bounded response
+  before using any count. Non-integer or negative IDs, duplicate
+  fields and oversized bodies fall back to estimation and cannot
+  populate the shared tokenizer cache. The existing final rendered
+  prompt count and completed-provider usage are separate.
+- 141 focused Linux-managed runtime token, rendered-budget and release
+  plan tests passed with no failures or skips. A real Windows serving
+  runtime, native usage display and MCP provider parity remain NOT RUN.
+
 ## 2026-12-09 -- Retire stale Computer Use evidence on restart
 
 - This commit (base `70cac724`) clears the previous Computer Use result

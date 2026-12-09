@@ -85,6 +85,67 @@ public sealed class RuntimeTokenCounterTests
             responder(request);
     }
 
+    [Theory]
+    [InlineData("""{"tokens":[0,"1"]}""")]
+    [InlineData("""{"tokens":[0,{"id":1}]}""")]
+    [InlineData("""{"tokens":[0,-1]}""")]
+    [InlineData("""{"tokens":[0,1.0]}""")]
+    [InlineData("""{"tokens":[0,2147483648]}""")]
+    [InlineData("""{"tokens":[0,1],"tokens":[0]}""")]
+    public async Task Malformed_text_tokens_are_never_saved_as_tokenizer_measurements(string malformed)
+    {
+        string payload = malformed;
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(payload)
+        });
+        using var client = new HttpClient(handler);
+        var counter = new RuntimeTokenCounter(client);
+        string[] texts = ["Inert tokenizer test"];
+        const string endpoint = "http://127.0.0.1:1234";
+        const string identity = "fixture-known-generation";
+        RuntimeTokenCounter.PreparedCounter first = await counter.PrepareWithBasisAsync(
+            endpoint, "fixture", identity, texts, CancellationToken.None);
+
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Estimated, first.Basis);
+        payload = """{"tokens":[0,1,1,2147483647]}""";
+        RuntimeTokenCounter.PreparedCounter refreshed = await counter.PrepareWithBasisAsync(
+            endpoint, "fixture", identity, texts, CancellationToken.None);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, refreshed.Basis);
+        Assert.Equal(4 + RuntimeTokenCounter.PerMessageTemplateOverheadTokens, refreshed.Count(texts[0]));
+        Assert.Equal(2, handler.Requests);
+    }
+
+    [Fact]
+    public async Task Unframed_oversized_text_token_reply_cannot_publish_its_plausible_prefix()
+    {
+        const int cap = 4 * 1024 * 1024;
+        using var client = new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamingTextTokenContent(cap)
+        }));
+        var counter = new RuntimeTokenCounter(client);
+        RuntimeTokenCounter.PreparedCounter prepared = await counter.PrepareWithBasisAsync(
+            "http://127.0.0.1:1234", "fixture", "fixture-known-generation",
+            ["Inert tokenizer test"], CancellationToken.None);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Estimated, prepared.Basis);
+    }
+
+    private sealed class StreamingTextTokenContent(int cap) : HttpContent
+    {
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes("""{"tokens":[0,1]}"""));
+            await stream.WriteAsync(Enumerable.Repeat((byte)' ', cap).ToArray());
+        }
+    }
+
     [Fact]
     public async Task The_runtime_count_is_used_rather_than_the_character_heuristic()
     {

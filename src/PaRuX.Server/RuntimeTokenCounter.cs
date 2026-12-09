@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+﻿﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text;
@@ -204,6 +204,7 @@ public sealed class RuntimeTokenCounter
     }
 
     internal const int MaximumRenderedTokenResponseBytes = 4 * 1024;
+    internal const int MaximumTextTokenResponseBytes = 4 * 1024 * 1024;
 
     /// <summary>Ungated rendered-count request. Production callers go through the ownership gate above.</summary>
     internal async Task<int?> CountRenderedChatPromptCoreAsync(
@@ -481,26 +482,89 @@ public sealed class RuntimeTokenCounter
 
     private async Task<int> TokenizeAsync(string endpoint, string text, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (_http.Timeout != Timeout.InfiniteTimeSpan) budget.CancelAfter(_http.Timeout);
+        CancellationToken ct = budget.Token;
         try
         {
-            using HttpResponseMessage response = await _http
-                .PostAsJsonAsync(endpoint + "/tokenize", new { content = text }, cancellationToken)
-                .ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) return 0;
-            using JsonDocument document = JsonDocument.Parse(
-                await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
-            return ParseTokenCount(document.RootElement);
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint + "/tokenize")
+            {
+                Content = JsonContent.Create(new { content = text, with_pieces = false })
+            };
+            using HttpResponseMessage response = await AwaitRenderedCountAsync(
+                _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct), ct,
+                static late => late.Dispose()).ConfigureAwait(false);
+            int maximum = (int)Math.Min(MaximumTextTokenResponseBytes, _http.MaxResponseContentBufferSize);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maximum) return 0;
+            using var output = new BoundedTextTokenBuffer(maximum, ct);
+            await AwaitRenderedCountAsync(response.Content.CopyToAsync(output, ct), ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            using var bounded = new ByteArrayContent(output.GetBuffer(), 0, (int)output.Length);
+            bounded.Headers.ContentType = response.Content.Headers.ContentType;
+            using JsonDocument document = JsonDocument.Parse(await bounded.ReadAsStringAsync(ct).ConfigureAwait(false),
+                new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+            int count = ParseTokenCount(document.RootElement);
+            ct.ThrowIfCancellationRequested();
+            return count;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch { return 0; }
+        catch
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return 0;
+        }
     }
 
-    internal static int ParseTokenCount(JsonElement root) =>
-        root.ValueKind == JsonValueKind.Object
-        && root.TryGetProperty("tokens", out JsonElement tokens)
-        && tokens.ValueKind == JsonValueKind.Array
-            ? tokens.GetArrayLength()
-            : 0;
+    private sealed class BoundedTextTokenBuffer(int maximum, CancellationToken ct) : MemoryStream
+    {
+        private void RequireCapacity(int incoming)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (incoming > maximum - Length)
+                throw new InvalidDataException("The text token response exceeds its limit.");
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            RequireCapacity(buffer.Length);
+            base.Write(buffer);
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            RequireCapacity(count);
+            base.Write(buffer, offset, count);
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Write(buffer, offset, count);
+            return Task.CompletedTask;
+        }
+    }
+
+    internal static int ParseTokenCount(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("tokens", out JsonElement tokens)
+            || tokens.ValueKind != JsonValueKind.Array)
+            return 0;
+
+        foreach (JsonElement item in tokens.EnumerateArray())
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt32(out int id) || id < 0)
+                return 0;
+
+        return tokens.GetArrayLength();
+    }
 
     private void Remember(IRuntimeTokenCountCache cache, bool shared, string key, int tokens)
     {
