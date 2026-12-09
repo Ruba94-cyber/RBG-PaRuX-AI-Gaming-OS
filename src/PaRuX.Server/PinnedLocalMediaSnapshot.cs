@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace PaRuX.Server;
 
@@ -9,6 +10,43 @@ internal static class PinnedLocalMediaSnapshot
 {
     internal sealed record Entry(string FileName, long Bytes, string PublisherHash, bool Lfs);
     internal const string IdentityMismatch = "A local media snapshot input does not match the pinned identity.";
+
+    internal static bool MatchesReadyMarker(string path, IReadOnlyDictionary<string, string> expected)
+    {
+        if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            return false;
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        return MatchesReadyMarker(stream, expected);
+    }
+
+    internal static bool MatchesReadyMarker(Stream stream, IReadOnlyDictionary<string, string> expected)
+    {
+        if (expected.Count == 0) return false;
+        const int maxBytes = 4096;
+        byte[] record = new byte[maxBytes + 1];
+        int length = stream.ReadAtLeast(record, record.Length, throwOnEndOfStream: false);
+        if (length == 0 || length > maxBytes) return false;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(record.AsMemory(0, length));
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            int matched = 0;
+            foreach (JsonProperty property in root.EnumerateObject())
+            {
+                if (!seen.Add(property.Name)) return false;
+                if (!expected.TryGetValue(property.Name, out string? pin)) continue;
+                if (property.Value.ValueKind != JsonValueKind.String
+                    || !string.Equals(property.Value.GetString(), pin, StringComparison.Ordinal)) return false;
+                matched++;
+            }
+
+            return matched == expected.Count;
+        }
+        catch (JsonException) { return false; }
+    }
 
     internal static bool HasExpectedLengths(string root, IReadOnlyList<Entry> entries)
     {

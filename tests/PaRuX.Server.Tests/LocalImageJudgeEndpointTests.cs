@@ -95,6 +95,34 @@ public sealed class LocalImageJudgeEndpointTests(ApiSecurityTests.PaRuXFactory f
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         }
     }
+    [Fact]
+    public async Task Corrupt_media_readiness_records_never_break_the_status_routes()
+    {
+        string renderer = Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", "media-diffusers-zimage");
+        Assert.False(Directory.Exists(renderer));
+        try
+        {
+            string judge = Path.Combine(renderer, "semantic-judge");
+            Directory.CreateDirectory(judge);
+            await File.WriteAllTextAsync(Path.Combine(renderer, "ready.json"), "[]");
+            await File.WriteAllTextAsync(Path.Combine(judge, "ready.json"), "{\"judgeVersion\":3}");
+            using HttpClient desktop = factory.CreateClient();
+            desktop.DefaultRequestHeaders.Add("X-PaRuX-Token", factory.Services.GetRequiredService<ServerState>().Token);
+            var engine = await desktop.GetFromJsonAsync<ManagedMediaEngineStatus>(Status);
+            Assert.NotNull(engine);
+            Assert.False(engine.Ready);
+            Assert.Equal("publisher_hash_missing", engine.StatusCode);
+            var judgeStatus = await desktop.GetFromJsonAsync<ManagedClipJudgeStatus>("/api/v2/media/engine-race/judge");
+            Assert.NotNull(judgeStatus);
+            Assert.False(judgeStatus.Ready);
+            Assert.Equal("local_snapshot_unavailable", judgeStatus.StatusCode);
+        }
+        finally
+        {
+            if (Directory.Exists(renderer)) Directory.Delete(renderer, recursive: true);
+        }
+    }
+
     private sealed class TempSettingsDirectory : IDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("offline-diffusers-settings-fixture-");

@@ -107,4 +107,22 @@ public sealed class ClipJudgeLocalSnapshotTests
         }
         finally { directory.Delete(recursive: true); }
     }
+
+    [Fact]
+    public void Readiness_marker_is_bounded_and_only_accepts_exact_typed_pins()
+    {
+        var pins = new Dictionary<string, string> { ["modelRevision"] = "fixed", ["version"] = "3" };
+        const string good = """{"modelRevision":"fixed","version":"3","recordedUtc":"fixture"}""";
+        static MemoryStream Bytes(string json) => new(Encoding.UTF8.GetBytes(json));
+        Assert.True(PinnedLocalMediaSnapshot.MatchesReadyMarker(Bytes(good), pins));
+        foreach (string bad in new[]
+        {
+            "[]", "{", """{"modelRevision":"fixed"}""",
+            """{"modelRevision":"fixed","version":3}""",
+            """{"modelRevision":"fixed","version":"3","version":"3"}""",
+            """{"modelRevision":"next","version":"3"}""",
+            good + new string(' ', 4096)
+        })
+            Assert.False(PinnedLocalMediaSnapshot.MatchesReadyMarker(Bytes(bad), pins));
+    }
 }

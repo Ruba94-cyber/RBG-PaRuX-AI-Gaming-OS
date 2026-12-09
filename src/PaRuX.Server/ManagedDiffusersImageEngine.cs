@@ -23,6 +23,14 @@ public sealed class ManagedDiffusersImageEngine
     // Immutable upstream revision. Do not silently change the model behind an installed engine.
     public const string ModelRevision = DiffusersZImageLocalSnapshot.Revision;
 
+    private static readonly IReadOnlyDictionary<string, string> ReadyIdentity = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["engineId"] = EngineId, ["engineVersion"] = EngineVersion,
+        ["modelId"] = ModelId, ["modelRevision"] = ModelRevision,
+        ["diffusersVersion"] = DiffusersVersion, ["transformersVersion"] = TransformersVersion,
+        ["accelerateVersion"] = AccelerateVersion, ["torchVersion"] = TorchVersion
+    };
+
     private static readonly SemaphoreSlim InstallGate = new(1, 1);
     private static readonly SemaphoreSlim RenderGate = new(1, 1);
     private readonly LocalRuntimeService _runtime;
@@ -47,20 +55,13 @@ public sealed class ManagedDiffusersImageEngine
         {
             if (File.Exists(ReadyMarker))
             {
-                using JsonDocument document = JsonDocument.Parse(File.ReadAllText(ReadyMarker));
-                JsonElement root = document.RootElement;
-                markerValid = string.Equals(root.GetProperty("engineVersion").GetString(), EngineVersion, StringComparison.Ordinal)
-                    && string.Equals(root.GetProperty("modelRevision").GetString(), ModelRevision, StringComparison.Ordinal)
-                    && string.Equals(root.GetProperty("diffusersVersion").GetString(), DiffusersVersion, StringComparison.Ordinal)
-                    && string.Equals(root.GetProperty("transformersVersion").GetString(), TransformersVersion, StringComparison.Ordinal)
-                    && string.Equals(root.GetProperty("accelerateVersion").GetString(), AccelerateVersion, StringComparison.Ordinal)
-                    && string.Equals(root.GetProperty("torchVersion").GetString(), TorchVersion, StringComparison.Ordinal);
+                markerValid = PinnedLocalMediaSnapshot.MatchesReadyMarker(ReadyMarker, ReadyIdentity);
                 if (!markerValid) detail = "Runtime/model files exist but the pinned engine manifest changed; reinstall is required.";
             }
         }
-        catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            detail = "Managed engine state could not be verified: " + Trim(ex.Message, 240);
+            detail = "Managed engine state could not be verified.";
         }
         bool ready = runtimeInstalled && modelInstalled && markerValid;
         (string statusCode, string notReadyDetail) = ready
@@ -107,7 +108,16 @@ public sealed class ManagedDiffusersImageEngine
 
     private static string? ReadLastInstallError()
     {
-        try { return File.Exists(LastInstallErrorPath) ? File.ReadAllText(LastInstallErrorPath) : null; }
+        try
+        {
+            if (!File.Exists(LastInstallErrorPath)
+                || (File.GetAttributes(LastInstallErrorPath) & FileAttributes.ReparsePoint) != 0) return null;
+            using var stream = new FileStream(LastInstallErrorPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            Span<char> record = stackalloc char[4097];
+            int length = reader.ReadBlock(record);
+            return length is > 0 and <= 4096 ? new string(record[..length]) : null;
+        }
         catch (IOException) { return null; }
         catch (UnauthorizedAccessException) { return null; }
     }

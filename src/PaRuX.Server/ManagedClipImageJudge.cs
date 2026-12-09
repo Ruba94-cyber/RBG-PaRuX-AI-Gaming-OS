@@ -19,6 +19,13 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
     public const string ModelId = "openai/clip-vit-base-patch32";
     public const string ModelRevision = "b97b0100e55e367c057773c2a614676470b0d575";
 
+    private static readonly IReadOnlyDictionary<string, string> ReadyIdentity = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["judgeId"] = JudgeId, ["judgeVersion"] = JudgeVersion,
+        ["modelId"] = ModelId, ["modelRevision"] = ModelRevision,
+        ["assetPolicy"] = ClipJudgeLocalSnapshot.AssetPolicy
+    };
+
     private static readonly SemaphoreSlim InstallGate = new(1, 1);
     private readonly SemaphoreSlim _workerGate = new(1, 1);
     private Process? _worker;
@@ -59,18 +66,12 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
         {
             if (File.Exists(ReadyMarker))
             {
-                using JsonDocument document = JsonDocument.Parse(File.ReadAllText(ReadyMarker));
-                JsonElement root = document.RootElement;
-                markerReady = MarkerEquals(root, "judgeId", JudgeId)
-                    && MarkerEquals(root, "judgeVersion", JudgeVersion)
-                    && MarkerEquals(root, "modelId", ModelId)
-                    && MarkerEquals(root, "modelRevision", ModelRevision)
-                    && MarkerEquals(root, "assetPolicy", ClipJudgeLocalSnapshot.AssetPolicy);
+                markerReady = PinnedLocalMediaSnapshot.MatchesReadyMarker(ReadyMarker, ReadyIdentity);
             }
         }
-        catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            detail = "Semantic judge state could not be verified: " + Trim(ex.Message, 240);
+            detail = "Semantic judge state could not be verified.";
         }
 
         bool ready = runtimeReady && modelReady && markerReady;
@@ -91,10 +92,6 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
                         : detail ?? "Validate the existing pinned local CLIP files using managed Diffusers install/repair."
         };
     }
-
-    private static bool MarkerEquals(JsonElement root, string field, string expected) =>
-        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(field, out JsonElement value)
-        && value.ValueKind == JsonValueKind.String && string.Equals(value.GetString(), expected, StringComparison.Ordinal);
 
     /// <summary>Validate existing local inputs without network access; publish the marker only after success.</summary>
     public Task<string> InstallAsync(IProgress<string>? progress, CancellationToken ct) =>

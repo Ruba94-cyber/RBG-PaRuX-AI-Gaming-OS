@@ -1,3 +1,17 @@
+## 2026-12-09 -- Fail closed on bad local media readiness records
+
+- The Diffusers renderer and local image judge now use the same bounded,
+  typed readiness-record reader. Missing identities, wrong value types,
+  duplicate fields, oversized records and file links do not qualify as
+  ready. A corrupt record no longer throws from either status route.
+- The renderer also bounds its local last-error read. No missing or corrupt
+  record triggers dependency setup, model downloads, or changes to local
+  files from the status routes.
+- Linux Release: 181 tests passed, zero failures or skips, including actual
+  Core status routes over malformed fixtures, adjacent media and launch
+  regressions, and plan contracts. Native Settings and rendering remain
+  NOT RUN.
+
 ## 2026-12-09 -- Respect the Internet switch in Diffusers runtime setup
 
 - Dependency setup captures the current Internet-enabled period before it
