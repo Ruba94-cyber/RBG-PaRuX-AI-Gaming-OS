@@ -113,24 +113,25 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
 
     public async Task<string> InstallEngineAsync(CancellationToken ct)
     {
-        var scope = MediaModelChildEnvironment.Capture(_internet);
-        if (scope.CacheOnly)
+        RuntimeDependencyInternetAdmission? admission = RuntimeDependencyInternetAdmission.Capture(_internet);
+        if (admission == null)
             throw new InvalidOperationException("Speech runtime setup needs explicitly enabled Internet access. The existing offline runtime is unchanged.");
-        using var installation = CancellationTokenSource.CreateLinkedTokenSource(ct, scope.SwitchOff);
+        using var installation = CancellationTokenSource.CreateLinkedTokenSource(ct, admission.Epoch);
         ct.ThrowIfCancellationRequested();
-        if (scope.SwitchOff.IsCancellationRequested)
+        if (!admission.IsCurrent)
             throw new InvalidOperationException("Internet access was switched off; speech runtime setup did not start.");
         try
         {
-            return await InstallPermittedAsync(installation.Token).ConfigureAwait(false);
+            return await InstallPermittedAsync(admission, installation.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && scope.SwitchOff.IsCancellationRequested)
+        catch (Exception ex) when (ex is (OperationCanceledException or InvalidOperationException)
+            && !ct.IsCancellationRequested && !admission.IsCurrent)
         {
             throw new InvalidOperationException("Internet access was switched off; speech runtime setup stopped.");
         }
     }
 
-    private async Task<string> InstallPermittedAsync(CancellationToken ct)
+    private async Task<string> InstallPermittedAsync(RuntimeDependencyInternetAdmission admission, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         Directory.CreateDirectory(RuntimeRoot);
@@ -139,18 +140,20 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         TorchInstallChannelPlan torchPlan = TorchInstallChannelPolicy.Select(torchHardware);
         if (!torchPlan.CanInstall) throw new InvalidOperationException(torchPlan.Reason);
 
-        await ManagedPythonRuntime.EnsureVenvAsync(VenvRoot, ManagedPythonRuntime.DefaultPythonVersion, ct)
+        await ManagedPythonRuntime.EnsureVenvAsync(VenvRoot, ManagedPythonRuntime.DefaultPythonVersion, ct, admission)
             .ConfigureAwait(false);
 
         log.AppendLine(torchPlan.Reason);
         log.Append(await ManagedPythonRuntime.PipInstallAsync(
             VenvRoot,
             torchPlan.PipArguments,
-            ct, TimeSpan.FromMinutes(15)).ConfigureAwait(false));
+            ct, TimeSpan.FromMinutes(15), null, admission).ConfigureAwait(false));
         log.Append(await ManagedPythonRuntime.PipInstallAsync(
             VenvRoot,
             ManagedRequirementLocks.ArgumentsFor("speech"),
-            ct, TimeSpan.FromMinutes(15)).ConfigureAwait(false));
+            ct, TimeSpan.FromMinutes(15), null, admission).ConfigureAwait(false));
+        ct.ThrowIfCancellationRequested();
+        if (!admission.IsCurrent) throw new InvalidOperationException("Internet permission changed during speech runtime setup.");
         PrepareScript();
         return log.ToString();
     }

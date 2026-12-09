@@ -1,3 +1,17 @@
+## 2026-12-09 -- Bind speech and 3D dependency setup to one Internet period
+
+- Both explicit setup paths now reuse the permission admission that guards
+  uv transport and process startup. A queued dependency cannot acquire
+  new permission after Internet is turned off and on again. Cancellation
+  and refusal remain separate from normal missing- or offline-input use.
+- Voice and depth inference retain their cache-only behavior. No archive,
+  dependency, model or voice was fetched by these regression tests.
+- Linux Release: 174 tests passed, zero failures or skips, covering
+  Internet-off refusal, old-period and caller cancellation, launch
+  inventory, speech/depth regressions and plan contracts. Native installer
+  cancellation, packet capture and the Windows GPU/media checks remain
+  NOT RUN.
+
 ## 2026-12-09 -- Preview verified-source native speech candidates
 
 - The metadata-only preview dynamically reads the official Windows

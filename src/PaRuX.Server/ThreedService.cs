@@ -223,12 +223,12 @@ print('PARUX_DEPTH_VERIFIED:' + str(_verify_depth_snapshot(HF_HUB_CACHE)))
 
     public async Task<string> InstallEngineAsync(CancellationToken ct)
     {
-        var scope = MediaModelChildEnvironment.Capture(_internet);
-        if (scope.CacheOnly)
+        RuntimeDependencyInternetAdmission? admission = RuntimeDependencyInternetAdmission.Capture(_internet);
+        if (admission == null)
             throw new InvalidOperationException("3D runtime setup needs explicitly enabled Internet access. The existing offline runtime is unchanged.");
-        using var installation = CancellationTokenSource.CreateLinkedTokenSource(ct, scope.SwitchOff);
+        using var installation = CancellationTokenSource.CreateLinkedTokenSource(ct, admission.Epoch);
         ct.ThrowIfCancellationRequested();
-        if (scope.SwitchOff.IsCancellationRequested)
+        if (!admission.IsCurrent)
             throw new InvalidOperationException("Internet access was switched off; 3D runtime setup did not start.");
         Directory.CreateDirectory(RuntimeRoot);
         var log = new System.Text.StringBuilder();
@@ -238,22 +238,25 @@ print('PARUX_DEPTH_VERIFIED:' + str(_verify_depth_snapshot(HF_HUB_CACHE)))
             TorchInstallChannelPlan torchPlan = TorchInstallChannelPolicy.Select(torchHardware);
             if (!torchPlan.CanInstall) throw new InvalidOperationException(torchPlan.Reason);
 
-            await ManagedPythonRuntime.EnsureVenvAsync(VenvRoot, ManagedPythonRuntime.DefaultPythonVersion, installation.Token)
+            await ManagedPythonRuntime.EnsureVenvAsync(VenvRoot, ManagedPythonRuntime.DefaultPythonVersion, installation.Token, admission)
                 .ConfigureAwait(false);
             log.AppendLine(torchPlan.Reason);
             log.Append(await ManagedPythonRuntime.PipInstallAsync(
                 VenvRoot,
                 torchPlan.PipArguments,
-                installation.Token, TimeSpan.FromMinutes(15)).ConfigureAwait(false));
+                installation.Token, TimeSpan.FromMinutes(15), null, admission).ConfigureAwait(false));
             log.Append(await ManagedPythonRuntime.PipInstallAsync(
                 VenvRoot,
                 ManagedRequirementLocks.ArgumentsFor("threed"),
-                installation.Token, TimeSpan.FromMinutes(10)).ConfigureAwait(false));
+                installation.Token, TimeSpan.FromMinutes(10), null, admission).ConfigureAwait(false));
 
+            installation.Token.ThrowIfCancellationRequested();
+            if (!admission.IsCurrent) throw new InvalidOperationException("Internet permission changed during 3D runtime setup.");
             try { File.Delete(LastErrorPath); } catch { }
             return log.ToString();
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && scope.SwitchOff.IsCancellationRequested)
+        catch (Exception ex) when (ex is (OperationCanceledException or InvalidOperationException)
+            && !ct.IsCancellationRequested && !admission.IsCurrent)
         {
             throw new InvalidOperationException("Internet access was switched off; 3D runtime setup stopped.");
         }
