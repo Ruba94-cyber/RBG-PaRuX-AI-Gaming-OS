@@ -23,7 +23,13 @@ public sealed class KnowledgeRerankTests : IDisposable
     private sealed class FakeReranker : IRetrievalRerankerProvider
     {
         public RetrievalRerankerIdentity Identity { get; } = new("test", "fake", "1", "none");
-        public bool IsAvailable { get; set; } = true;
+        private bool _available = true;
+        public int ProbeReads { get; private set; }
+        public bool IsAvailable
+        {
+            get { ProbeReads++; return _available; }
+            set => _available = value;
+        }
         public bool Throw { get; set; }
         public int Calls { get; private set; }
 
@@ -68,6 +74,36 @@ public sealed class KnowledgeRerankTests : IDisposable
         await Seed();
         var reranked = _index.Search("calibration procedure", KnowledgeSearchMode.Auto, 3);
         Assert.Equal("right.txt", reranked[0].FileName);
+    }
+
+    [Fact]
+    public async Task Explicit_keyword_search_neither_probes_nor_invokes_the_installed_reranker()
+    {
+        await Seed();
+        const string query = "calibration procedure";
+        var lexical = _index.Search(query, KnowledgeSearchMode.Lexical, 4);
+        var keyword = _index.Search(query, KnowledgeSearchMode.Keyword, 4);
+        Assert.Equal(lexical, keyword);
+        Assert.NotEmpty(keyword);
+        Assert.Equal(0, _reranker.ProbeReads);
+        Assert.Equal(0, _reranker.Calls);
+
+        // The same installed provider is still available when the caller chooses Auto.
+        Assert.Equal("right.txt", _index.Search(query, KnowledgeSearchMode.Auto, 4)[0].FileName);
+        Assert.Equal(1, _reranker.Calls);
+    }
+
+    [Fact]
+    public async Task Explicit_keyword_retains_exact_identifier_lookup_without_a_model()
+    {
+        await Seed();
+        File.WriteAllText(Path.Combine(_docs, "code.txt"), "Part ZX-7731 needs a torque of 85 Nm.");
+        await _index.IndexFolderAsync("s1", _docs, null, null, default);
+        var result = _index.Search("ZX-7731 calibration procedure", KnowledgeSearchMode.Keyword, 4);
+        Assert.Equal("code.txt", result[0].FileName);
+        Assert.Equal("exact", result[0].Match);
+        Assert.Equal(0, _reranker.ProbeReads);
+        Assert.Equal(0, _reranker.Calls);
     }
 
     [Fact]

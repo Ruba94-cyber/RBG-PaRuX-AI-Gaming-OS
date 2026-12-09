@@ -1,3 +1,13 @@
+## 2026-12-09 -- Keep keyword-only retrieval independent of the reranker
+
+- This commit (base `45fee082`) keeps exact identifier handling and
+  lexical ordering in Keyword mode without consulting the optional
+  reranker. This also applies when Workspace Search falls back to
+  Keyword. Direct Auto can still rerank with a local provider.
+- 112 focused Release managed tests passed, zero failed or skipped,
+  including two SQLite-backed retrieval cases and the plan contract.
+  The native Windows workspace and local model resource trace are NOT RUN.
+
 ## 2026-12-09 -- Allow reviewed GLB scaling along independent axes
 
 - This commit (base `fab58dd5`) keeps proportional resizing as the

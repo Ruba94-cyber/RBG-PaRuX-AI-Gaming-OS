@@ -1256,8 +1256,9 @@ WHERE f.duplicate_of IS NULL AND k.ord>0"
                 if (exact.Count > 0) return exact;       // identifiers win: no semantic noise around an exact code
             }
             mode = semanticPossible ? KnowledgeSearchMode.Hybrid : KnowledgeSearchMode.Lexical;
-            // Lexical-only indexes (no embedder) still benefit from the cross-encoder when it is installed.
-            if (!semanticPossible && CanRerank())
+            // Automatic search may use a local reranker without an embedder.
+            // An explicit Keyword fallback must not invoke any retrieval model.
+            if (!keywordOnly && !semanticPossible && CanRerank())
             {
                 int lexPool = Math.Max(topK, RerankCandidateCount(topK));
                 return Current(Rerank(query, SearchLexical(query, lexPool, sourceIds, "lexical"), topK, exactTerms, ct));
