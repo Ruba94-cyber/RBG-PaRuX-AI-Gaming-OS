@@ -1,3 +1,25 @@
+## 2026-12-09 -- Prepare and verify the optional Windows TypeScript toolchain
+
+- This commit (base `8297280`) prepares an optional Windows x64 syntax
+  pack from the [Node.js 24.24.0 publisher archive and checksum](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt)
+  and the [TypeScript 6.0.3 publisher package](https://registry.npmjs.org/typescript/6.0.3).
+  Run `tools/validation-runs/prepare-typescript-syntax-pack.ps1` with
+  `-NodeArchive`, `-TypeScriptArchive`, and a fresh `-OutputDirectory`.
+  It verifies the exact archives and six assembled files, preserves
+  notices, does not overwrite a pack, and never starts the executable.
+- The Core launcher accepts its fixed app-relative Windows x64 layout,
+  verifies and leases the parser inputs, launches without a shell or
+  inherited Node configuration, and bounds the exchange. This is not
+  an operating-system sandbox. Repository sync is not wired in this slice.
+- 62 targeted Linux-managed tests passed (no failures or skips), plus
+  four PowerShell checks against the actual publisher archives. A
+  separate source-linked fixture passed five package-admission checks
+  and exchanged two declarations and a typed refusal with the matching
+  Linux Node release using the same launch arguments.
+- Native Windows process start, file leases, parser failure recovery
+  and index publication were NOT RUN. No runtime was installed or
+  added to the app distribution.
+
 ## 2026-12-09 -- Correlate bounded TypeScript declaration pipe replies
 
 - This commit (base `94cc97f`) adds a v2 worker exchange that echoes the
