@@ -1,3 +1,16 @@
+## 2026-12-09 -- Keep path-only capability history out of model ranking
+
+- Automatic, worker and exact-lock scoring no longer consult the
+  path-only profiler store. Candidate inspection retains labeled
+  historical scores separately from its heuristic estimate. No exact
+  performance or quality evidence is manufactured, recommendation
+  authority is unchanged, and the distinct tool modality gate is open.
+- Linux Release: 140 targeted routing and capability tests passed with
+  no failures or skips. An isolated SQLite fixture covered same-size
+  file replacement and an unavailable history store. Another 34 plan,
+  route explanation and UI source contract cases passed, including seven
+  plan cases repeated. Native WinUI and same-PC exact ranking remain NOT RUN.
+
 ## 2026-12-09 -- Preserve a pending selected-TV check across display churn
 
 - A removal notification in the same burst no longer turns a pending

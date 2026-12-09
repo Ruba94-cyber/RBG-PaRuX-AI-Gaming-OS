@@ -212,7 +212,7 @@ public sealed class SmartRouterService : IRoleRouter
         GetCandidateEvidenceAsync(role, includeManagedLibrary: false, ct);
 
     internal Task<List<CandidateEvidenceDto>> GetCandidateInspectionAsync(string role, CancellationToken ct) =>
-        GetCandidateEvidenceAsync(role, includeManagedLibrary: false, ct, includeHistoricalBenchmarks: true);
+        GetCandidateEvidenceAsync(role, includeManagedLibrary: false, ct, includeHistoricalInspection: true);
 
     internal static IReadOnlyDictionary<string, double>? ReadHistoricalBenchmarksForInspection(
         bool includeHistory, Func<IReadOnlyList<ModelBenchmarkSummary>> list)
@@ -233,7 +233,7 @@ public sealed class SmartRouterService : IRoleRouter
         bool includeManagedLibrary,
         CancellationToken ct,
         bool allowRetrievalReclaim = false,
-        bool includeHistoricalBenchmarks = false)
+        bool includeHistoricalInspection = false)
     {
         string? normalizedRole = LocalAiPaths.NormalizeTextRole(role);
         if (normalizedRole == null) return new List<CandidateEvidenceDto>();
@@ -258,7 +258,7 @@ public sealed class SmartRouterService : IRoleRouter
         }
         // A legacy path average does not authenticate the file bytes or
         // launch. Only the explicit inspection endpoint pays for that scan.
-        var benchmarkByPath = ReadHistoricalBenchmarksForInspection(includeHistoricalBenchmarks, _benchmarks.ListModels);
+        var benchmarkByPath = ReadHistoricalBenchmarksForInspection(includeHistoricalInspection, _benchmarks.ListModels);
 
         // A static total-RAM fit wrongly ranks the bundled 4B model as launchable on busy
         // 16 GB corporate PCs. Sample once for this AUTO pass, then preserve the final
@@ -277,13 +277,14 @@ public sealed class SmartRouterService : IRoleRouter
         for (int pathIndex = 0; pathIndex < paths.Count; pathIndex++)
         {
             string path = paths[pathIndex];
-            CapabilityModelSummaryDto? summary = _profilerStore.GetModelSummary(path);
+            // A per-path profile can outlive the file it was measured on.
+            // Only explicit inspection reads this history; it never affects rank.
+            CapabilityModelSummaryDto? summary = includeHistoricalInspection ? _profilerStore.GetModelSummary(path) : null;
             string fileName = Path.GetFileName(path);
             ModelCapabilityScorer.Assessment capability = ModelCapabilityScorer.Assess(
                 fileName, null, null, summary?.CategoryPassRates, normalizedRole);
             ModelIntelligenceEstimator.Estimate intelligence =
-                ModelIntelligenceEstimator.EstimateFrom(
-                    fileName, capability.RoleEmpiricalScore, capability.ModelCapabilities);
+                ModelIntelligenceEstimator.EstimateFrom(fileName, null, capability.ModelCapabilities);
 
             long sizeBytes = 0;
             try { sizeBytes = new FileInfo(path).Length; } catch { }
@@ -308,8 +309,8 @@ public sealed class SmartRouterService : IRoleRouter
                 IsCurrentlyLoaded = isCurrentlyLoaded,
                 BenchmarkTokensPerSecond = historicalSpeed,
                 BenchmarkIsHistorical = historicalSpeed.HasValue,
-                CapabilityScore = capability.OverallEmpiricalScore,
-                RoleCapabilityScore = capability.RoleEmpiricalScore,
+                HistoricalCapabilityScore = capability.OverallEmpiricalScore,
+                HistoricalRoleCapabilityScore = capability.RoleEmpiricalScore,
                 IntelligenceScore = intelligence.Score,
                 ParameterBillions = intelligence.ParameterBillions,
                 IntelligenceEvidence = intelligence.Evidence,
@@ -385,13 +386,10 @@ public sealed class SmartRouterService : IRoleRouter
 
     private CandidateEvidenceDto GetExactManagedModelEvidence(string role, string path)
     {
-        CapabilityModelSummaryDto? summary = _profilerStore.GetModelSummary(path);
         string fileName = Path.GetFileName(path);
-        ModelCapabilityScorer.Assessment capability = ModelCapabilityScorer.Assess(
-            fileName, null, null, summary?.CategoryPassRates, role);
+        ModelCapabilityScorer.Assessment capability = ModelCapabilityScorer.Assess(fileName, null, null, null, role);
         ModelIntelligenceEstimator.Estimate intelligence =
-            ModelIntelligenceEstimator.EstimateFrom(
-                fileName, capability.RoleEmpiricalScore, capability.ModelCapabilities);
+            ModelIntelligenceEstimator.EstimateFrom(fileName, null, capability.ModelCapabilities);
         string? currentAssignment = LocalAiPaths.GetRoleModelPathOrNull(role);
         long sizeBytes = 0;
         try { sizeBytes = new FileInfo(path).Length; } catch { }
@@ -409,8 +407,6 @@ public sealed class SmartRouterService : IRoleRouter
             IsCurrentAssignment = currentAssignment != null && PathsEqual(currentAssignment, path),
             BenchmarkTokensPerSecond = history,
             BenchmarkIsHistorical = history.HasValue,
-            CapabilityScore = capability.OverallEmpiricalScore,
-            RoleCapabilityScore = capability.RoleEmpiricalScore,
             IntelligenceScore = intelligence.Score,
             ParameterBillions = intelligence.ParameterBillions,
             IntelligenceEvidence = intelligence.Evidence,

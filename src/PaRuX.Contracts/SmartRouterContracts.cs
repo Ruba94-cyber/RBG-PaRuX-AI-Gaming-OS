@@ -69,6 +69,9 @@ public sealed class CandidateEvidenceDto
     public bool BenchmarkIsHistorical { get; set; }
     public double? CapabilityScore { get; set; }
     public double? RoleCapabilityScore { get; set; }
+    /// <summary>Path-only profile history for inspection, not a score of the installed bytes.</summary>
+    public double? HistoricalCapabilityScore { get; set; }
+    public double? HistoricalRoleCapabilityScore { get; set; }
     public double? IntelligenceScore { get; set; }
     public double? ParameterBillions { get; set; }
     public string IntelligenceEvidence { get; set; } = "unmeasured";

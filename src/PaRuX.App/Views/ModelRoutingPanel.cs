@@ -613,11 +613,14 @@ namespace PaRuX.Views
 
             ManagedModelInfo? installed = _installedModels.FirstOrDefault(m =>
                 string.Equals(m.FileName, candidate.FileName, StringComparison.OrdinalIgnoreCase));
-            string measuredCapability = candidate.CapabilityScore.HasValue
-                ? (candidate.CapabilityScore.Value * 100).ToString("0.0") + "% (measured)"
-                : candidate.IntelligenceScore.HasValue
-                    ? (candidate.IntelligenceScore.Value * 100).ToString("0.0") + "% (estimated)"
-                    : "Not measured";
+            string estimatedCapability = candidate.IntelligenceScore.HasValue
+                ? (candidate.IntelligenceScore.Value * 100).ToString("0.0") + T("% (estimated)", "% (stimata)")
+                : T("Estimate unavailable", "Stima non disponibile");
+            string? historicalCapability = candidate.HistoricalCapabilityScore is double history
+                ? (history * 100).ToString("0.0") + T("% (path history; not used for routing)", "% (storico del percorso; non usato per la selezione)")
+                : candidate.CapabilityScore is double legacy
+                    ? (legacy * 100).ToString("0.0") + T("% (legacy profile; file not verified)", "% (profilo precedente; file non verificato)")
+                    : null;
             string speed = CandidateSpeedLabel(candidate);
             string fit = candidate.HardwareCompatible switch
             {
@@ -649,7 +652,8 @@ namespace PaRuX.Views
             AddDetail("Parameter size", candidate.ParameterBillions.HasValue
                 ? candidate.ParameterBillions.Value.ToString("0.#") + "B" : null);
             AddDetail("Hardware compatibility", fit);
-            AddDetail("Capability", measuredCapability);
+            AddDetail(T("Capability estimate", "Stima delle capacità"), estimatedCapability);
+            AddDetail(T("Previous capability profile", "Storico delle capacità"), historicalCapability);
             AddDetail(T("Speed evidence", "Evidenza velocità"), speed);
             AddDetail("Capability evidence", candidate.IntelligenceEvidence);
 
