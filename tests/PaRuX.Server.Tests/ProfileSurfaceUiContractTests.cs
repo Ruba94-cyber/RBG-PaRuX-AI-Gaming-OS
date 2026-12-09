@@ -176,7 +176,15 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("HistoryBackupSafety.MostRecentUsableSnapshot(", history, StringComparison.Ordinal);
         Assert.Contains("catch (SqliteException ex) when (HistoryBackupSafety.IsCorruptionErrorCode(ex.SqliteErrorCode))", history, StringComparison.Ordinal);
         Assert.Contains("if (!RecoverDatabase()) throw;", history, StringComparison.Ordinal);
-        Assert.Contains("File.Copy(backup, AppPaths.DatabaseFile, overwrite: false)", history, StringComparison.Ordinal);
+        int stage = history.IndexOf("HistoryBackupSafety.StageRecoverySnapshot(backup, staging);", StringComparison.Ordinal);
+        int quarantine = history.IndexOf("File.Move(path, quarantine);", StringComparison.Ordinal);
+        int promote = history.IndexOf("File.Move(staging, AppPaths.DatabaseFile, overwrite: false);", StringComparison.Ordinal);
+        Assert.True(stage >= 0 && quarantine > stage && promote > quarantine,
+            "Verify a standalone staging copy before quarantining the live files, then promote without overwrite.");
+        Assert.DoesNotContain("File.Copy(backup, AppPaths.DatabaseFile", history, StringComparison.Ordinal);
+        Assert.Contains("original.BackupDatabase(copy);", safety, StringComparison.Ordinal);
+        Assert.Contains("DiscardTransientStoryboardResume(copy);", safety, StringComparison.Ordinal);
+        Assert.Contains("!IsUsableSnapshot(staging) || File.Exists(staging + \"-wal\")", safety, StringComparison.Ordinal);
         Assert.Contains("modelMutationAttempted", Read("src", "PaRuX.Server", "GroupChatService.cs"), StringComparison.Ordinal);
         Assert.Contains("HistoryBackupSafety.CountRows(source) == 0", history, StringComparison.Ordinal);
         Assert.Contains("HistoryBackupSafety.PromoteSnapshot(staging, backup)", history, StringComparison.Ordinal);

@@ -1,3 +1,18 @@
+## 2026-12-09 -- Verify staged history recovery in the profile contract
+
+- The six-pattern Linux-managed diagnostic on exact `1f2bb7dd` passed
+  2,959 checks, failed one outdated profile assertion and skipped 28
+  explicit cases. Coverage was 4,101 / 4,751 branches (86.31%, below 90%);
+  the two instrumented binaries were restored byte-for-byte.
+- This commit replaces the obsolete direct-copy assertion with a stronger
+  contract: verified SQLite staging precedes live file quarantine and
+  no-overwrite promotion; a raw copy into the live database is refused.
+  It does not change production code or remove the surrounding checks.
+- 49 focused Release managed tests passed, zero failures or skips,
+  including real disposable SQLite/WAL history recovery and occupied or
+  corrupt input refusals. The same broad diagnostic will be rerun.
+  Native Windows restoration and clean-host acceptance are NOT RUN.
+
 ## 2026-12-09 -- Refuse a placeholder Windows package run identity
 
 - This commit (base `0bf0ff63`) rejects an all-zero Corporate run identifier
