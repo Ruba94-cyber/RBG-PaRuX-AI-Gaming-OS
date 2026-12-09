@@ -77,6 +77,58 @@ public sealed class CorporateAuditMiddlewareTests
         Assert.Equal(0, ctx.Request.Body.Position);
     }
 
+    [Theory]
+    [InlineData("POST", "/api/v1/workflows/goal-research/approvals", "goal.scope.approve.request", 200)]
+    [InlineData("POST", "/api/v1/workflows/goal-research/draft-approvals", "goal.draft.approve.request", 403)]
+    [InlineData("POST", "/api/v1/workflows/goal-research/draft-revisions", "goal.draft.revise.request", 200)]
+    [InlineData("PUT", "/api/v1/workflows/goal-research/schedules/{revision}", "goal.schedule.policy.request", 200)]
+    [InlineData("POST", "/api/v1/workflows/goal-research/schedules/{revision}/stop", "goal.run.stop.request", 202)]
+    [InlineData("PUT", "/api/v1/workflows/goal-research/schedules/{revision}/phone", "goal.phone.access.request", 400)]
+    [InlineData("POST", "/api/v1/workflows/goal-research/proposals/{proposalId}/review", "goal.proposal.review.request", 404)]
+    [InlineData("PUT", PaRuX.Server.Workflow.GoalResearchEndpoints.MobileSchedules + "/{revision}", "goal.phone.schedule.request", 403)]
+    [InlineData("POST", PaRuX.Server.Workflow.GoalResearchEndpoints.MobileSchedules + "/{revision}/stop", "goal.phone.stop.request", 403)]
+    [InlineData("POST", PaRuX.Server.Workflow.GoalResearchEndpoints.MobileProposals, "goal.phone.propose.request", 403)]
+    public async Task Goal_controls_do_not_persist_workflow_inputs_or_assert_completion(
+        string method, string route, string action, int status)
+    {
+        var ctx = Context(method, route, route.StartsWith("/api/v2/", StringComparison.Ordinal) ? "device:private-phone" : "desktop");
+        ctx.Request.RouteValues["revision"] = "private-revision";
+        ctx.Request.RouteValues["proposalId"] = "private-proposal";
+        var entries = new List<(string Action, string Actor, string Detail)>();
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return c.Response.WriteAsync("private result");
+        }, (a, s, d) => entries.Add((a, s, d)));
+        var entry = Assert.Single(entries);
+        Assert.Equal("http." + action, entry.Action);
+        Assert.Equal(status switch
+        {
+            200 => "success http=200", 202 => "accepted http=202",
+            403 => "denied http=403", _ => "rejected http=" + status,
+        }, entry.Detail);
+        Assert.DoesNotContain("private", entry.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", entry.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
+    [Fact]
+    public async Task Ordinary_goal_discovery_and_reads_are_not_in_the_control_audit()
+    {
+        foreach (var (method, route) in new[]
+        {
+            ("POST", "/api/v1/workflows/goal-research/discover"),
+            ("POST", "/api/v1/workflows/goal-research/read"),
+            ("GET", "/api/v1/workflows/goal-research/schedules/{revision}"),
+            ("GET", PaRuX.Server.Workflow.GoalResearchEndpoints.MobileSchedules + "/{revision}"),
+        })
+        {
+            var ctx = Context(method, route);
+            await CorporateAuditMiddleware.InvokeAsync(ctx, _ => Task.CompletedTask,
+                (_, _, _) => throw new InvalidOperationException("A read was not part of the reviewed control set."));
+        }
+    }
+
     [Fact]
     public async Task Exception_and_cancellation_are_recorded_without_exception_message()
     {

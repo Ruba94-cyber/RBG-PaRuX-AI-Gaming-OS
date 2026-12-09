@@ -1,3 +1,15 @@
+## 2026-12-09 -- Audit reviewed goal controls in Corporate
+
+- Record fixed HTTP outcomes for goal approval and revision, schedule
+  changes, Stop requests, phone access and proposal submission/review.
+  This audit does not capture goals, identifiers, sources, request or
+  response data; it neither changes permissions nor attests job completion.
+- Linux Release: 276 Corporate audit, roles, goal research and plan tests
+  passed without failures or skips. The real application route inventory
+  verifies each mapped route; synthetic responses exercise accepted, denied
+  and rejected outcomes. Windows Corporate and paired-phone behavior
+  remain NOT RUN. No external search or publication was performed.
+
 ## 2026-12-09 -- Report variation across matched Gaming FPS captures
 
 - The offline PresentMon evaluator adds counts, failed pair IDs, and
