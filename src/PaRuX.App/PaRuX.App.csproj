@@ -69,6 +69,7 @@
   <ItemGroup>
     <Compile Include="..\PaRuX.Server\Knowledge\PresentationSdkText.cs" Link="Services\PresentationSdkText.cs" />
     <Compile Include="..\PaRuX.Server\ModelCategoryClassifier.cs" Link="Models\ModelCategoryClassifier.cs" />
+    <Compile Include="..\PaRuX.Server\ConnectedPeerAttestation.cs" Link="Services\ConnectedPeerAttestation.cs" />
     <Compile Include="..\PaRuX.Server\GlbMeshConverter.cs" Link="Services\GlbMeshConverter.cs" />
   </ItemGroup>
 

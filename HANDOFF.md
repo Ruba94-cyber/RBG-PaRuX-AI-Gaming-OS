@@ -1,3 +1,26 @@
+## 2026-12-09 -- Attest both private developer-browser control connections
+
+- This commit (base `c973f4c7`) captures the dedicated launched
+  browser's PID, creation time and executable identity. It reuses
+  the established-socket check before either target discovery or the
+  separately connected WebSocket sends protocol bytes. The control
+  handler accepts only the exact numeric IPv4 port, has no
+  unattested fallback, and keeps proxies, redirects and cookies off.
+- The original shared loopback transport remains the sole owner of
+  the no-proxy policy; the first run caught and removed a redundant
+  setter without widening the Corporate source allowlist.
+  The managed text-runtime peer wrapper moved without a behavior change.
+- A real local HTTP request and a separate WebSocket upgrade used
+  injected process ownership evidence; both required two matching
+  socket table observations. 147 Release managed tests passed, none
+  failed, and 22 Windows/opt-in tests were NOT RUN. The two shared
+  Desktop sources built with implicit usings off; the WinUI service
+  was syntax-checked only. Native Edge/Chrome ownership reads and
+  OS-level egress confinement are NOT RUN.
+- Sources: [Windows TCP-owner table](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable),
+  [WebSocket transport](https://learn.microsoft.com/dotnet/fundamentals/networking/websockets)
+  and [Chromium's debugger listener](https://chromium.googlesource.com/chromium/src/%2B/HEAD/chrome/browser/devtools/remote_debugging_server.cc).
+
 ## 2026-12-09 -- Bound Corporate audit previews and prevent response caching
 
 - This commit (base `815178b2`) retains only the requested newest

@@ -1,30 +1,52 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
+using System.Threading.Tasks;
+using PaRuX.Server;
 
 namespace PaRuX.Services;
 
-/// <summary>Local bootstrap for the dedicated developer browser, not a proof of OS network isolation
-/// or ownership of the process that has claimed a local port.</summary>
+/// <summary>Local bootstrap and connected-peer proof for the dedicated developer browser.
+/// This does not prove browser network isolation.</summary>
 internal static class BrowserCdpLoopbackEndpoint
 {
     internal const int MaximumListBytes = 256 * 1024;
     private const int MaximumTargets = 32;
 
-    internal static SocketsHttpHandler CreateDirectHandler() => new()
+    internal static SocketsHttpHandler CreateControlHandler(int port, ExpectedPeerIdentity peer,
+        ConnectedPeerAttestation? attestation = null)
     {
-        AllowAutoRedirect = false,
-        AutomaticDecompression = DecompressionMethods.None,
-        UseProxy = false,
-        UseCookies = false,
-        Credentials = null,
-        MaxResponseHeadersLength = 8,
-        ConnectTimeout = TimeSpan.FromSeconds(2)
-    };
+        _ = CanonicalPort(port);
+        if (peer.ProcessId <= 0 || peer.StartTimeUtcTicks <= 0 || string.IsNullOrWhiteSpace(peer.ImagePath))
+            throw new ArgumentException("A captured browser process identity is required.", nameof(peer));
+        ExpectedPeerIdentity[] expected = [peer];
+        var handler = AttestedLoopbackHttp.CreateHandler(endpoint =>
+            endpoint.Port == port && endpoint.Address.Equals(IPAddress.Loopback) ? expected : [],
+            attestation, allowUnattestedWhenPlatformUnsupported: false);
+        var connect = handler.ConnectCallback!;
+        handler.ConnectCallback = (context, ct) =>
+            context.DnsEndPoint.Port == port && context.DnsEndPoint.Host == "127.0.0.1"
+                ? connect(context, ct)
+                : ValueTask.FromException<Stream>(new HttpRequestException(
+                    "Developer browser control requires its exact IPv4 loopback endpoint."));
+        return Configure(handler);
+    }
 
-    internal static HttpClient CreateDiscoveryClient() => new(CreateDirectHandler())
+    private static SocketsHttpHandler Configure(SocketsHttpHandler handler)
+    {
+        // Loopback-only attestation already disables proxies and redirects.
+        handler.AutomaticDecompression = DecompressionMethods.None;
+        handler.UseCookies = false;
+        handler.Credentials = null;
+        handler.MaxResponseHeadersLength = 8;
+        handler.ConnectTimeout = TimeSpan.FromSeconds(2);
+        return handler;
+    }
+
+    internal static HttpClient CreateDiscoveryClient(HttpMessageHandler handler) => new(handler)
     {
         MaxResponseContentBufferSize = MaximumListBytes,
         Timeout = TimeSpan.FromSeconds(4)

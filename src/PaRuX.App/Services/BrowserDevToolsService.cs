@@ -15,6 +15,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
 using PaRuX.Models;
+using PaRuX.Server;
 
 namespace PaRuX.Services
 {
@@ -37,8 +38,6 @@ namespace PaRuX.Services
         private const int MaximumEvaluationCharacters = 20_000;
         // How often a browser launched with Internet ON checks whether the switch has gone OFF.
         private static readonly TimeSpan InternetSwitchPollInterval = TimeSpan.FromSeconds(1);
-        private static readonly HttpClient Http = BrowserCdpLoopbackEndpoint.CreateDiscoveryClient();
-        private static readonly HttpMessageInvoker WebSocketTransport = new(BrowserCdpLoopbackEndpoint.CreateDirectHandler());
         private static readonly JsonElement EmptyObject = CreateEmptyObject();
         private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
         private readonly SemaphoreSlim _sendGate = new(1, 1);
@@ -53,6 +52,7 @@ namespace PaRuX.Services
         private volatile string? _pendingNavigationUrl;
 
         private ClientWebSocket? _socket;
+        private HttpMessageInvoker? _controlTransport;
         private CancellationTokenSource? _readerCts;
         private Task? _readerTask;
         private Process? _browser;
@@ -405,13 +405,18 @@ namespace PaRuX.Services
                 // The browser joins a job that closes with PaRuX, so a crash cannot leave it running unguarded.
                 ChildProcessJob.Assign(_browser);
 
-                Uri websocket = await WaitForPageWebSocketAsync(_port, ct).ConfigureAwait(false);
+                ExpectedPeerIdentity peer = ConnectedPeerAttestation.TryCaptureIdentity(_browser.Id)
+                    ?? throw new InvalidOperationException("Could not verify the dedicated developer browser's identity.");
+                using var discovery = BrowserCdpLoopbackEndpoint.CreateDiscoveryClient(
+                    BrowserCdpLoopbackEndpoint.CreateControlHandler(_port, peer));
+                Uri websocket = await WaitForPageWebSocketAsync(discovery, _port, ct).ConfigureAwait(false);
+                _controlTransport = new HttpMessageInvoker(BrowserCdpLoopbackEndpoint.CreateControlHandler(_port, peer));
                 _socket = new ClientWebSocket();
                 _readerCts = new CancellationTokenSource();
                 using (var handshake = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
                     handshake.CancelAfter(TimeSpan.FromSeconds(6));
-                    try { await _socket.ConnectAsync(websocket, WebSocketTransport, handshake.Token).ConfigureAwait(false); }
+                    try { await _socket.ConnectAsync(websocket, _controlTransport, handshake.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
                         throw new TimeoutException("The private developer browser did not accept its local control connection.");
@@ -874,7 +879,7 @@ namespace PaRuX.Services
             return candidates.FirstOrDefault(File.Exists);
         }
 
-        private static async Task<Uri> WaitForPageWebSocketAsync(int port, CancellationToken ct)
+        private static async Task<Uri> WaitForPageWebSocketAsync(HttpClient client, int port, CancellationToken ct)
         {
             Uri discovery = BrowserCdpLoopbackEndpoint.ListUri(port);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -883,7 +888,7 @@ namespace PaRuX.Services
             {
                 try
                 {
-                    byte[] body = await Http.GetByteArrayAsync(discovery, timeout.Token).ConfigureAwait(false);
+                    byte[] body = await client.GetByteArrayAsync(discovery, timeout.Token).ConfigureAwait(false);
                     if (BrowserCdpLoopbackEndpoint.ReadSinglePage(body, port) is { } page)
                         return page;
                 }
@@ -1131,7 +1136,13 @@ namespace PaRuX.Services
         {
             ClientWebSocket? socket = _socket;
             _socket = null;
-            if (socket is null) return;
+            HttpMessageInvoker? transport = _controlTransport;
+            _controlTransport = null;
+            if (socket is null)
+            {
+                transport?.Dispose();
+                return;
+            }
             try
             {
                 if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
@@ -1142,6 +1153,7 @@ namespace PaRuX.Services
             }
             catch (Exception) { }
             try { socket.Dispose(); } catch (Exception) { }
+            transport?.Dispose();
         }
 
         private static async Task WaitQuietlyAsync(Task? task, TimeSpan timeout)

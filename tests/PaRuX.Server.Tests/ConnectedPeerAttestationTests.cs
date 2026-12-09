@@ -478,7 +478,7 @@ public sealed class ConnectedPeerAttestationTests : IDisposable
         using var handler = ManagedRuntimePeers.CreateHandler();
         Assert.NotNull(handler);
         Assert.Contains("ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy",
-            File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "PaRuX.Server", "ConnectedPeerAttestation.cs")));
+            File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "PaRuX.Server", "ManagedRuntimePeers.cs")));
     }
 
     private static string FindRepoRoot()
