@@ -242,6 +242,41 @@ public sealed class AuditLogService
 
     internal static string ComputeHash(AuditEntry e)
     {
+        const int maximumTypicalChars = 768;
+        const int headerRoom = 64; // sequence, timestamp and field delimiters
+        long fieldChars = (long)e.Action.AsSpan().Length + e.Subject.AsSpan().Length
+            + e.Detail.AsSpan().Length + e.PreviousHash.AsSpan().Length;
+        if (fieldChars > maximumTypicalChars - headerRoom) return ComputeLegacyHash(e);
+        Span<char> text = stackalloc char[(int)fieldChars + headerRoom];
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        if (!e.Sequence.TryFormat(text, out int length, provider: invariant)) return ComputeLegacyHash(e);
+        text[length++] = '\n';
+        if (!e.TimestampUtc.TryFormat(text[length..], out int dateLength, "O", invariant)) return ComputeLegacyHash(e);
+        length += dateLength;
+        if (!WriteHashField(e.Action, text, ref length) || !WriteHashField(e.Subject, text, ref length)
+            || !WriteHashField(e.Detail, text, ref length) || !WriteHashField(e.PreviousHash, text, ref length))
+            return ComputeLegacyHash(e);
+
+        Span<byte> bytes = stackalloc byte[length * 3 + 3];
+        // Encode the whole legacy payload at once to retain fallback and Unicode boundary semantics.
+        int byteCount = Encoding.UTF8.GetBytes(text[..length], bytes);
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(bytes[..byteCount], hash);
+        return Convert.ToHexStringLower(hash);
+    }
+
+    private static bool WriteHashField(string? value, Span<char> buffer, ref int length)
+    {
+        ReadOnlySpan<char> field = value.AsSpan();
+        if (field.Length >= buffer.Length - length) return false;
+        buffer[length++] = '\n';
+        field.CopyTo(buffer[length..]);
+        length += field.Length;
+        return true;
+    }
+
+    private static string ComputeLegacyHash(AuditEntry e)
+    {
         string payload = string.Join("\n", e.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
             e.TimestampUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture), e.Action, e.Subject, e.Detail, e.PreviousHash);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();

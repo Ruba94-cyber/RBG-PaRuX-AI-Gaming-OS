@@ -1,3 +1,18 @@
+## 2026-12-09 -- Reduce allocation for the existing audit digest
+
+- This commit (base `28940d65`) formats ordinary bounded audit payloads
+  into sized spans and retains the legacy path for larger inputs.
+  Record fields, delimiters, UTF-8 conversion, SHA-256 and lowercase wire
+  output are identical; it does not change log verification or anchoring.
+- 121 focused Release managed tests passed, zero failed or skipped,
+  including compatibility for timestamp kinds, Unicode and legacy size
+  fallback and the existing audit/role regressions.
+- In three matched Linux synthetic hash-only comparisons, all 10,000
+  digests per run agreed. Median managed allocation was about 955 bytes
+  per hash before and 152 after. Median batch times ranged from
+  16.537–18.917 ms before and 12.818–15.140 ms after for the chosen
+  adaptive path. Full audit throughput and native Corporate are NOT RUN.
+
 ## 2026-12-09 -- Expire guided media inventory by elapsed time
 
 - This commit (base `9e7e680a`) samples the speech, 3D and cutout cache

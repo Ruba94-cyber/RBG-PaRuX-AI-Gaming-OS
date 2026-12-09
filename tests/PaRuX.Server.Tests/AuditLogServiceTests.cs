@@ -10,6 +10,30 @@ public sealed class AuditLogServiceTests : IDisposable
     private string FilePath => Path.Combine(_dir, "audit-log.jsonl");
     public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
 
+    [Theory]
+    [InlineData(DateTimeKind.Utc, false)]
+    [InlineData(DateTimeKind.Unspecified, false)]
+    [InlineData(DateTimeKind.Local, false)]
+    [InlineData(DateTimeKind.Utc, true)]
+    public void Optimized_hash_keeps_the_exact_legacy_wire_digest(DateTimeKind kind, bool widerThanFastPath)
+    {
+        var entry = new AuditEntry
+        {
+            Sequence = long.MaxValue,
+            TimestampUtc = new DateTime(2026, 1, 2, 3, 4, 5, kind).AddTicks(1234567),
+            Action = widerThanFastPath ? new string('x', 900) : "review",
+            Subject = "café — " + char.ConvertFromUtf32(0x1F4D6),
+            Detail = "\uD800",
+            PreviousHash = new string('a', 64)
+        };
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        string payload = string.Join("\n", entry.Sequence.ToString(invariant), entry.TimestampUtc.ToString("O", invariant),
+            entry.Action, entry.Subject, entry.Detail, entry.PreviousHash);
+        string expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        Assert.Equal(expected, AuditLogService.ComputeHash(entry));
+    }
+
     [Fact]
     public void Entries_chain_together_and_the_log_verifies()
     {
