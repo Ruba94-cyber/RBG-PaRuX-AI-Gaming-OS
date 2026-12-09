@@ -33,14 +33,36 @@ internal static class GoalResearchDiscovery
         foreach (WebSearchResult item in matches.Take(MaxProviderResults))
         {
             ct.ThrowIfCancellationRequested();
-            if (!TryParseApprovedUrl(item?.Url, host, out Uri? uri) || uri is null) continue;
-            string canonical = new UriBuilder(uri) { Fragment = string.Empty }.Uri.AbsoluteUri;
-            if (!seen.Add(canonical)) continue;
-            leads.Add(new GoalResearchLead(Bound(item.Title, 160), canonical, Bound(item.Snippet, 400)));
+            if (item == null || !TryParseApprovedUrl(item.Url, host, out Uri? uri) || uri is null) continue;
+            Uri canonical = new UriBuilder(uri) { Fragment = string.Empty }.Uri;
+            if (!seen.Add(LeadBudgetKey(canonical))) continue;
+            leads.Add(new GoalResearchLead(Bound(item.Title, 160), canonical.AbsoluteUri, Bound(item.Snippet, 400)));
             if (leads.Count == MaxLeads) break;
         }
         return new GoalResearchDiscoveryResult(host, DateTimeOffset.UtcNow, leads);
     }
+
+    // Keep the first exact approved URI. This key only stops a second
+    // tracking-decorated result consuming another proposed source slot.
+    private static string LeadBudgetKey(Uri uri)
+    {
+        if (uri.Query.Length <= 1) return uri.AbsoluteUri;
+        string[] parts = uri.Query[1..].Split('&');
+        string[] retained = parts.Where(part =>
+        {
+            int equals = part.IndexOf('=');
+            if (equals <= 0) return true; // Keep ambiguous flag and empty query components.
+            string name = part[..equals];
+            return !TrackingParameterNames.Contains(name);
+        }).ToArray();
+        if (retained.Length == parts.Length) return uri.AbsoluteUri;
+        return uri.GetLeftPart(UriPartial.Path) + (retained.Length == 0 ? string.Empty : "?" + string.Join('&', retained));
+    }
+
+    private static readonly HashSet<string> TrackingParameterNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id", "gclid", "fbclid", "msclkid"
+    };
 
     internal static string ValidatePhrase(string? phrase)
     {

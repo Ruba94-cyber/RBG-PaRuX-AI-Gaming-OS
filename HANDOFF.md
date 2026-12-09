@@ -1,3 +1,14 @@
+## 2026-12-09 -- Spend research slots on distinct leads
+
+- Recognized tracking-only variants of an exact URL share one lead slot.
+  The first canonical URL, including its original non-fragment query,
+  remains the only candidate. Other query keys and their order remain
+  meaningful; scope, host checks and permissions do not change.
+- Linux Release: 212 goal research and plan tests passed without failures
+  or skips, including a synthetic lead set where tracking duplicates no
+  longer crowd out distinct articles. Live provider results and native
+  Desktop and Android display remain NOT RUN.
+
 ## 2026-12-09 -- Report cited host diversity in automation drafts
 
 - Core derives each idea's distinct host count from its admitted citation

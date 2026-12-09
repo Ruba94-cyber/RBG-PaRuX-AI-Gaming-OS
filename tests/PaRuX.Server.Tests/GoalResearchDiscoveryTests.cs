@@ -49,6 +49,29 @@ public sealed class GoalResearchDiscoveryTests
     }
 
     [Fact]
+    public async Task Tracking_variants_share_a_slot_but_the_retained_link_and_functional_query_are_unchanged()
+    {
+        const string prefix = "https://source.example.com/article";
+        const string first = prefix + "?topic=printing&utm_source=feed&edition=2";
+        var result = await GoalResearchDiscovery.SearchAsync(new("design trends", "source.example.com", true),
+            (_, _, _) => Task.FromResult(new List<WebSearchResult>
+            {
+                new() { Url = first + "#intro" },
+                new() { Url = prefix + "?topic=printing&edition=2&gclid=other" },
+                new() { Url = prefix + "?topic=printing&edition=2" },
+                new() { Url = prefix + "?topic=printing&edition=3" },
+                new() { Url = prefix + "?topic=printing&edition=2&utm_custom=kept" },
+                new() { Url = prefix + "?edition=2&topic=printing" },
+                new() { Url = "https://unapproved.example.com/article?topic=printing&edition=2" }
+            }), default);
+
+        Assert.Equal(new[] { first, prefix + "?topic=printing&edition=3",
+            prefix + "?topic=printing&edition=2&utm_custom=kept",
+            prefix + "?edition=2&topic=printing" }, result.Leads.Select(x => x.Url));
+        Assert.Equal(first, GoalResearchDiscovery.ApprovePage(new("source.example.com", first, true)).AbsoluteUri);
+    }
+
+    [Fact]
     public async Task Cancellation_during_discovery_does_not_return_late_leads()
     {
         using var stop = new CancellationTokenSource();
