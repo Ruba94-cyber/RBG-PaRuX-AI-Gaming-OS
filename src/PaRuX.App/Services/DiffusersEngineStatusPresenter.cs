@@ -37,6 +37,9 @@ namespace PaRuX.Services
                 "model_missing" => t(
                     "The Diffusers runtime is installed, but the pinned model snapshot has not been downloaded yet. Press Install again to finish it.",
                     "Il runtime Diffusers è installato, ma l'istantanea del modello fissato non è ancora stata scaricata. Premi di nuovo Installa per completarla."),
+                "publisher_hash_missing" => t(
+                    "The exact local Diffusers pipeline is unavailable. Some model files have no publisher SHA-256, so PaRuX will not download them.",
+                    "La pipeline locale esatta di Diffusers non è disponibile. Alcuni file del modello non hanno uno SHA-256 del fornitore e PaRuX non li scarica."),
                 "cuda_unavailable" => t(
                     "The Diffusers engine cannot run on this PC: PaRuX-managed PyTorch cannot use a CUDA GPU here. It needs a supported NVIDIA GPU; nothing was generated.",
                     "Il motore Diffusers non può funzionare su questo PC: il PyTorch gestito da PaRuX non può usare una GPU CUDA. Serve una GPU NVIDIA supportata; non è stato generato nulla."),
@@ -55,6 +58,6 @@ namespace PaRuX.Services
 
         /// <summary>The install button makes sense for every state except ready and the hardware refusal that a reinstall cannot fix.</summary>
         public static bool CanInstall(ManagedMediaEngineStatus status) =>
-            !(status.Ready || status.StatusCode == "ready" || status.StatusCode == "cuda_unavailable");
+            !(status.Ready || status.StatusCode is "ready" or "cuda_unavailable" or "publisher_hash_missing");
     }
 }

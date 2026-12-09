@@ -21,7 +21,7 @@ public sealed class ManagedDiffusersImageEngine
     public const string TorchVersion = ExLlamaV3BuildCatalog.TorchVersion;
     public const string ModelId = "Tongyi-MAI/Z-Image-Turbo";
     // Immutable upstream revision. Do not silently change the model behind an installed engine.
-    public const string ModelRevision = "f332072aa78be7aecdf3ee76d5c247082da564a6";
+    public const string ModelRevision = DiffusersZImageLocalSnapshot.Revision;
 
     private static readonly SemaphoreSlim InstallGate = new(1, 1);
     private static readonly SemaphoreSlim RenderGate = new(1, 1);
@@ -30,7 +30,6 @@ public sealed class ManagedDiffusersImageEngine
     private static string Root => Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", "media-diffusers-zimage");
     private static string VenvRoot => Path.Combine(Root, "venv");
     private static string ModelRoot => Path.Combine(Root, "model");
-    private static string RunnerPath => Path.Combine(Root, "runner.py");
     private static string ReadyMarker => Path.Combine(Root, "ready.json");
     private static string LastInstallErrorPath => Path.Combine(Root, "last-install-error.txt");
     private static string OutputRoot => Path.Combine(PaRuXDataRoot.Path, "media", "diffusers-zimage");
@@ -40,14 +39,8 @@ public sealed class ManagedDiffusersImageEngine
     public ManagedMediaEngineStatus GetStatus()
     {
         bool runtimeInstalled = ManagedPythonRuntime.IsManagedVenv(VenvRoot)
-            && File.Exists(ManagedPythonRuntime.VenvPython(VenvRoot))
-            && File.Exists(RunnerPath);
-        bool modelInstalled = File.Exists(Path.Combine(ModelRoot, "model_index.json"))
-            && Directory.Exists(Path.Combine(ModelRoot, "scheduler"))
-            && Directory.Exists(Path.Combine(ModelRoot, "transformer"))
-            && Directory.Exists(Path.Combine(ModelRoot, "text_encoder"))
-            && Directory.Exists(Path.Combine(ModelRoot, "tokenizer"))
-            && Directory.Exists(Path.Combine(ModelRoot, "vae"));
+            && File.Exists(ManagedPythonRuntime.VenvPython(VenvRoot));
+        bool modelInstalled = DiffusersZImageLocalSnapshot.HasExpectedLengths(ModelRoot);
         bool markerValid = false;
         string? detail = null;
         try
@@ -72,7 +65,9 @@ public sealed class ManagedDiffusersImageEngine
         bool ready = runtimeInstalled && modelInstalled && markerValid;
         (string statusCode, string notReadyDetail) = ready
             ? ("ready", string.Empty)
-            : DescribeNotReady(runtimeInstalled, modelInstalled, detail, ReadLastInstallError());
+            : !modelInstalled
+                ? ("publisher_hash_missing", DiffusersZImageLocalSnapshot.MissingSource)
+                : DescribeNotReady(runtimeInstalled, modelInstalled, detail, ReadLastInstallError());
         return new ManagedMediaEngineStatus
         {
             EngineId = EngineId,
@@ -84,7 +79,7 @@ public sealed class ManagedDiffusersImageEngine
             ModelRevision = ModelRevision,
             StatusCode = statusCode,
             Detail = ready
-                ? "Ready. Generation is pinned, local_files_only/offline, uses Z-Image-Turbo guidance_scale=0 and 1024-token prompt capacity."
+                ? "Ready to use the detected fixed local Z-Image-Turbo layout offline. The status check does not rehash model weights."
                 : notReadyDetail
         };
     }
@@ -120,15 +115,22 @@ public sealed class ManagedDiffusersImageEngine
         if (_runtime.GamingMode)
             throw new InvalidOperationException("Gaming Mode is active; installing a GPU media runtime is disabled.");
 
+        using var gaming = CancellationTokenSource.CreateLinkedTokenSource(ct, _runtime.GamingCancellationToken);
+        ct = gaming.Token;
         await InstallGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             ManagedMediaEngineStatus current = GetStatus();
             if (current.Ready)
-                return new ManagedMediaEngineInstallResult { Status = current, Validation = "Already installed and pinned." };
+                return new ManagedMediaEngineInstallResult { Status = current, Validation = "Existing local renderer setup detected." };
+
+            if (!current.ModelInstalled)
+                return new ManagedMediaEngineInstallResult { Status = current, Validation = DiffusersZImageLocalSnapshot.MissingSource };
+
+            progress?.Report("Verifying the existing pinned local Z-Image-Turbo snapshot...");
+            using IDisposable snapshot = await DiffusersZImageLocalSnapshot.OpenVerifiedAsync(ModelRoot, ct).ConfigureAwait(false);
 
             Directory.CreateDirectory(Root);
-            Directory.CreateDirectory(ModelRoot);
             Directory.CreateDirectory(OutputRoot);
             progress?.Report("Preparing PaRuX-managed Python...");
             await ManagedPythonRuntime.EnsureVenvAsync(
@@ -146,27 +148,10 @@ public sealed class ManagedDiffusersImageEngine
                 ManagedRequirementLocks.ArgumentsFor("diffusers-engine"),
                 ct, TimeSpan.FromMinutes(30)).ConfigureAwait(false);
 
-            await File.WriteAllTextAsync(RunnerPath, PythonRunner, new UTF8Encoding(false), ct).ConfigureAwait(false);
-
             progress?.Report("Validating CUDA + Diffusers imports...");
             string validation = await RunPythonAsync(
-                new[] { RunnerPath, "validate" },
-                ct, TimeSpan.FromMinutes(3), forceOffline: false).ConfigureAwait(false);
-
-            progress?.Report("Downloading pinned local Z-Image-Turbo snapshot (one-time, large download)...");
-            string downloadScript =
-                "from huggingface_hub import snapshot_download; " +
-                "snapshot_download(repo_id=" + PyQuote(ModelId) + ", revision=" + PyQuote(ModelRevision) +
-                ", local_dir=" + PyQuote(ModelRoot) +
-                ", allow_patterns=['model_index.json','scheduler/*','text_encoder/*','tokenizer/*','transformer/*','vae/*'], max_workers=4); " +
-                "print('snapshot-ready')";
-            await RunPythonAsync(new[] { "-c", downloadScript }, ct, TimeSpan.FromHours(6), forceOffline: false)
-                .ConfigureAwait(false);
-
-            if (!File.Exists(Path.Combine(ModelRoot, "model_index.json"))
-                || !Directory.Exists(Path.Combine(ModelRoot, "scheduler"))
-                || !Directory.Exists(Path.Combine(ModelRoot, "tokenizer")))
-                throw new InvalidDataException("The managed Diffusers model download completed without the complete pipeline files.");
+                new[] { "validate" },
+                ct, TimeSpan.FromMinutes(3)).ConfigureAwait(false);
 
             string readyJson = JsonSerializer.Serialize(new
             {
@@ -174,15 +159,24 @@ public sealed class ManagedDiffusersImageEngine
                 engineVersion = EngineVersion,
                 modelId = ModelId,
                 modelRevision = ModelRevision,
+                assetPolicy = DiffusersZImageLocalSnapshot.AssetPolicy,
                 diffusersVersion = DiffusersVersion,
                 transformersVersion = TransformersVersion,
                 accelerateVersion = AccelerateVersion,
                 torchVersion = TorchVersion,
                 installedUtc = DateTime.UtcNow
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true });
-            string tempMarker = ReadyMarker + ".tmp";
-            await File.WriteAllTextAsync(tempMarker, readyJson, new UTF8Encoding(false), ct).ConfigureAwait(false);
-            File.Move(tempMarker, ReadyMarker, overwrite: true);
+            string tempMarker = ReadyMarker + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await File.WriteAllTextAsync(tempMarker, readyJson, new UTF8Encoding(false), ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                File.Move(tempMarker, ReadyMarker, overwrite: true);
+            }
+            finally
+            {
+                try { File.Delete(tempMarker); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
 
             ManagedMediaEngineStatus status = GetStatus();
             if (!status.Ready) throw new InvalidOperationException(status.Detail ?? "Managed Diffusers engine did not become ready.");
@@ -250,8 +244,8 @@ public sealed class ManagedDiffusersImageEngine
             await File.WriteAllTextAsync(requestPath, json, new UTF8Encoding(false), ct).ConfigureAwait(false);
             progress?.Report(("Diffusers · loading local Z-Image", 10, null));
             await RunPythonAsync(
-                new[] { RunnerPath, "generate", requestPath },
-                ct, TimeSpan.FromMinutes(timeoutMinutes), forceOffline: true).ConfigureAwait(false);
+                new[] { "generate", requestPath },
+                ct, TimeSpan.FromMinutes(timeoutMinutes)).ConfigureAwait(false);
             progress?.Report(("Diffusers · finalizing", 95, 2));
 
             if (!File.Exists(outputPath))
@@ -282,7 +276,7 @@ public sealed class ManagedDiffusersImageEngine
     }
 
     private static async Task<string> RunPythonAsync(
-        IReadOnlyList<string> arguments, CancellationToken ct, TimeSpan timeout, bool forceOffline)
+        IReadOnlyList<string> arguments, CancellationToken ct, TimeSpan timeout)
     {
         string python = ManagedPythonRuntime.VenvPython(VenvRoot);
         if (!File.Exists(python)) throw new InvalidOperationException("The PaRuX Diffusers venv is unavailable.");
@@ -295,17 +289,20 @@ public sealed class ManagedDiffusersImageEngine
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        info.ArgumentList.Add("-I");
+        info.ArgumentList.Add("-X");
+        info.ArgumentList.Add("utf8");
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add(PythonRunner);
         foreach (string argument in arguments) info.ArgumentList.Add(argument);
         ManagedPythonRuntime.ApplyEnvironment(info);
         info.Environment["HF_HOME"] = Path.Combine(Root, "hf-cache");
         info.Environment["HF_HUB_DISABLE_TELEMETRY"] = "1";
         info.Environment["DO_NOT_TRACK"] = "1";
         info.Environment["TOKENIZERS_PARALLELISM"] = "false";
-        if (forceOffline)
-        {
-            info.Environment["HF_HUB_OFFLINE"] = "1";
-            info.Environment["TRANSFORMERS_OFFLINE"] = "1";
-        }
+        info.Environment["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1";
+        info.Environment["HF_HUB_OFFLINE"] = "1";
+        info.Environment["TRANSFORMERS_OFFLINE"] = "1";
 
         using var process = new Process { StartInfo = info };
         process.Start();
@@ -327,8 +324,6 @@ public sealed class ManagedDiffusersImageEngine
             throw new InvalidOperationException("PaRuX Diffusers engine failed: " + Trim(error.Length > 0 ? error : output, 1200));
         return Trim(output, 2000);
     }
-
-    private static string PyQuote(string value) => "'" + value.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
 
     private static (int Width, int Height)? TryReadPngSize(byte[] bytes)
     {
@@ -371,7 +366,7 @@ def generate(request_path):
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     import torch
-    from diffusers import DiffusionPipeline
+    from diffusers import ZImagePipeline
 
     with open(request_path, "r", encoding="utf-8") as stream:
         cfg = json.load(stream)
@@ -382,10 +377,11 @@ def generate(request_path):
     # the intended turbo path (eight DiT forwards). The larger sequence budget avoids silently
     # truncating detailed prompts produced by PaRuX's shared media prompt preparation.
     generator = torch.Generator(device="cuda").manual_seed(int(cfg["seed"]))
-    pipe = DiffusionPipeline.from_pretrained(
+    pipe = ZImagePipeline.from_pretrained(
         cfg["model_dir"],
         dtype=torch.bfloat16,
         local_files_only=True,
+        use_safetensors=True,
         device_map="cuda",
     )
     result = pipe(
@@ -409,6 +405,6 @@ if __name__ == "__main__":
     elif command == "generate" and len(sys.argv) == 3:
         generate(sys.argv[2])
     else:
-        raise SystemExit("usage: runner.py validate | runner.py generate <request.json>")
+        raise SystemExit("usage: Diffusers Z-Image validate | generate <request.json>")
 """;
 }

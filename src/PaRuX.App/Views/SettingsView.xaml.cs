@@ -5532,7 +5532,7 @@ namespace PaRuX.Views
             DiffusersInstallProgress.Visibility = Visibility.Visible;
             DiffusersEngineStatusText.Text = localJudgeOnly
                 ? T("Verifying the existing local image judge. No files are downloaded…", "Verifica del valutatore immagini locale. Non verranno scaricati file…")
-                : T("Installing (this downloads several GB and can take a while)…", "Installazione in corso (scarica diversi GB e può richiedere un po' di tempo)…");
+                : T("Verifying the local model and preparing the runtime. Runtime dependencies may be downloaded…", "Verifica del modello locale e preparazione del runtime. Potrebbero essere scaricate le dipendenze del runtime…");
             bool failed = false;
             try
             {

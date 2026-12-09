@@ -96,6 +96,8 @@ public static class ManagedMediaV2Endpoints
                 else
                 {
                     result = await renderer.InstallAsync(null, ct).ConfigureAwait(false);
+                    if (!result.Status.Ready)
+                        return Results.Conflict(new { error = result.Validation, engine = result.Status });
                 }
 
                 string judgeValidation = semanticJudge.GetStatus().Ready

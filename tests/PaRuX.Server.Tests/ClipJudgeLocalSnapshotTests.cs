@@ -11,31 +11,31 @@ public sealed class ClipJudgeLocalSnapshotTests
     [InlineData(false, "ce185872419c346f9e1a3457399878582babc2dc")]
     public async Task Local_bytes_must_match_the_exact_publisher_length_and_identity(bool lfs, string digest)
     {
-        var manifest = new ClipJudgeLocalSnapshot.Entry("fixture", 18, digest, lfs);
+        var manifest = new PinnedLocalMediaSnapshot.Entry("fixture", 18, digest, lfs);
         static MemoryStream Bytes(string text) => new(Encoding.ASCII.GetBytes(text));
-        Assert.True(await ClipJudgeLocalSnapshot.MatchesPublisherIdentityAsync(Bytes("example clip asset"), manifest, default));
-        Assert.False(await ClipJudgeLocalSnapshot.MatchesPublisherIdentityAsync(Bytes("example clip assec"), manifest, default));
-        Assert.False(await ClipJudgeLocalSnapshot.MatchesPublisherIdentityAsync(Bytes("example clip"), manifest, default));
-        Assert.False(await ClipJudgeLocalSnapshot.MatchesPublisherIdentityAsync(Bytes("example clip asset!"), manifest, default));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ClipJudgeLocalSnapshot
+        Assert.True(await PinnedLocalMediaSnapshot.MatchesPublisherIdentityAsync(Bytes("example clip asset"), manifest, default));
+        Assert.False(await PinnedLocalMediaSnapshot.MatchesPublisherIdentityAsync(Bytes("example clip assec"), manifest, default));
+        Assert.False(await PinnedLocalMediaSnapshot.MatchesPublisherIdentityAsync(Bytes("example clip"), manifest, default));
+        Assert.False(await PinnedLocalMediaSnapshot.MatchesPublisherIdentityAsync(Bytes("example clip asset!"), manifest, default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PinnedLocalMediaSnapshot
             .MatchesPublisherIdentityAsync(Bytes("example clip asset"), manifest, new CancellationToken(canceled: true)));
     }
 
     [Fact]
     public async Task Only_a_complete_exact_local_snapshot_can_be_opened_and_migration_is_read_only()
     {
-        var entry = new ClipJudgeLocalSnapshot.Entry(
+        var entry = new PinnedLocalMediaSnapshot.Entry(
             "weights.safetensors", 18, "3b8d8855b58c3be5fc81d77908d97a57f545f9abc8a684d036b775558c1e8c7d", true);
-        var config = new ClipJudgeLocalSnapshot.Entry(
+        var config = new PinnedLocalMediaSnapshot.Entry(
             "config.json", 18, "ce185872419c346f9e1a3457399878582babc2dc", false);
-        ClipJudgeLocalSnapshot.Entry[] entries = [entry, config];
+        PinnedLocalMediaSnapshot.Entry[] entries = [entry, config];
         DirectoryInfo directory = Directory.CreateTempSubdirectory("clip-judge-fixture-");
         try
         {
             string weights = Path.Combine(directory.FullName, entry.FileName);
             string metadata = Path.Combine(directory.FullName, config.FileName);
-            async Task<IDisposable> Open() => await ClipJudgeLocalSnapshot.OpenVerifiedAsync(
-                directory.FullName, default, entries);
+            async Task<IDisposable> Open() => await PinnedLocalMediaSnapshot.OpenVerifiedAsync(
+                directory.FullName, entries, default);
             await File.WriteAllTextAsync(weights, "example clip asset");
             await Assert.ThrowsAsync<InvalidDataException>(Open);
             Assert.False(File.Exists(metadata));
@@ -75,6 +75,35 @@ public sealed class ClipJudgeLocalSnapshotTests
             Directory.CreateSymbolicLink(alias, original);
             await Assert.ThrowsAsync<InvalidDataException>(() =>
                 ClipJudgeLocalSnapshot.OpenVerifiedAsync(alias, default));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task A_nested_pipeline_must_match_every_folder_and_file_without_following_alternate_inputs()
+    {
+        PinnedLocalMediaSnapshot.Entry[] entries =
+        [
+            new("model_index.json", 18, "ce185872419c346f9e1a3457399878582babc2dc", false),
+            new("transformer/weights.safetensors", 18, "3b8d8855b58c3be5fc81d77908d97a57f545f9abc8a684d036b775558c1e8c7d", true)
+        ];
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("nested-media-fixture-");
+        try
+        {
+            string modelIndex = Path.Combine(directory.FullName, "model_index.json");
+            string weights = Path.Combine(directory.FullName, "transformer", "weights.safetensors");
+            await File.WriteAllTextAsync(modelIndex, "example clip asset");
+            Assert.False(PinnedLocalMediaSnapshot.HasExpectedLengths(directory.FullName, entries));
+            Directory.CreateDirectory(Path.GetDirectoryName(weights)!);
+            await File.WriteAllTextAsync(weights, "example clip asset");
+            Assert.True(PinnedLocalMediaSnapshot.HasExpectedLengths(directory.FullName, entries));
+            using (await PinnedLocalMediaSnapshot.OpenVerifiedAsync(directory.FullName, entries, default)) { }
+            string alternate = Path.Combine(Path.GetDirectoryName(weights)!, "weights.bin");
+            await File.WriteAllTextAsync(alternate, "alternate");
+            Assert.False(PinnedLocalMediaSnapshot.HasExpectedLengths(directory.FullName, entries));
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                PinnedLocalMediaSnapshot.OpenVerifiedAsync(directory.FullName, entries, default));
+            Assert.Equal("alternate", await File.ReadAllTextAsync(alternate));
         }
         finally { directory.Delete(recursive: true); }
     }

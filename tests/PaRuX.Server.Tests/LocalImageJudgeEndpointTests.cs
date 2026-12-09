@@ -36,4 +36,21 @@ public sealed class LocalImageJudgeEndpointTests(ApiSecurityTests.PaRuXFactory f
         Assert.Equal("local_snapshot_unavailable", state.SemanticJudgeStatusCode);
         Assert.False(Directory.Exists(rendererPath));
     }
+
+    [Fact]
+    public async Task Renderer_setup_with_no_local_snapshot_refuses_before_creating_a_runtime()
+    {
+        string rendererPath = Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", "media-diffusers-zimage");
+        Assert.False(Directory.Exists(rendererPath));
+        using HttpClient desktop = factory.CreateClient();
+        desktop.DefaultRequestHeaders.Add("X-PaRuX-Token", factory.Services.GetRequiredService<ServerState>().Token);
+        using HttpResponseMessage response = await desktop.PostAsync(InstallPath, null);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("publisher_hash_missing", await response.Content.ReadAsStringAsync());
+        var state = await desktop.GetFromJsonAsync<ManagedMediaEngineStatus>(Status);
+        Assert.NotNull(state);
+        Assert.False(state.Ready);
+        Assert.Equal("publisher_hash_missing", state.StatusCode);
+        Assert.False(Directory.Exists(rendererPath));
+    }
 }

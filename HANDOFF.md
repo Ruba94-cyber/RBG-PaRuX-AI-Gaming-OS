@@ -1,3 +1,21 @@
+## 2026-12-09 -- Require existing pinned files for Diffusers image setup
+
+- The fixed Z-Image-Turbo renderer no longer downloads an entire model
+  snapshot. Eleven required metadata files lack a publisher SHA-256. Explicit
+  setup checks the exact 19-file existing local layout and verifies its
+  content before preparing the runtime; any missing layout refuses before
+  package setup. The nested verifier is shared with the image judge.
+- The one-shot and resident workers load local safetensors only. The one-shot
+  uses the built-in offline runner, not a stale script from an older setup.
+  Existing renderer readiness remains a layout/runtime/marker observation,
+  not a rehash of all weights before a timed run. Provisioning a fresh
+  verified model source and native runtime validation are still open.
+- Linux Release: 404 tests passed, zero failures or skips, including the
+  actual missing-model endpoint, nested snapshot checks, judge regressions,
+  launch access and plan contracts. Both embedded Python programs parsed and
+  all 19 pins matched the upstream metadata; no model inputs were downloaded.
+  Windows setup, RTX generation and benchmark timings remain NOT RUN.
+
 ## 2026-12-09 -- Offer offline image-judge validation from Settings
 
 - Settings shows Diffusers renderer readiness independently from the local

@@ -218,6 +218,7 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         ManagedPythonRuntime.ApplyEnvironment(info);
         info.Environment["HF_HOME"] = Path.Combine(Root, "hf-cache");
         info.Environment["HF_HUB_DISABLE_TELEMETRY"] = "1";
+        info.Environment["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1";
         info.Environment["HF_HUB_OFFLINE"] = "1";
         info.Environment["TRANSFORMERS_OFFLINE"] = "1";
         info.Environment["DO_NOT_TRACK"] = "1";
@@ -499,17 +500,18 @@ def main():
         raise SystemExit("usage: resident-worker.py <model-dir>")
 
     import torch
-    from diffusers import DiffusionPipeline
+    from diffusers import ZImagePipeline
 
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is not available to the resident PaRuX Diffusers worker")
 
     model_dir = sys.argv[1]
     load_started = time.perf_counter()
-    pipe = DiffusionPipeline.from_pretrained(
+    pipe = ZImagePipeline.from_pretrained(
         model_dir,
         dtype=torch.bfloat16,
         local_files_only=True,
+        use_safetensors=True,
         device_map="cuda",
     )
     torch.cuda.synchronize()
