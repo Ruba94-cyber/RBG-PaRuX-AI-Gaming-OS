@@ -95,6 +95,87 @@ public sealed class VerifierServiceTests : IDisposable
         Assert.Contains("current run", failed.Error!, StringComparison.Ordinal);
     }
 
+    private sealed class DelayedVerifierReply : ILocalCompletionClient
+    {
+        internal readonly TaskCompletionSource<string> Submitted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<CompletionResult> Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<CompletionResult> CompleteAsync(string systemPrompt, string userPrompt, CancellationToken cancellationToken)
+        {
+            Submitted.TrySetResult(userPrompt);
+            return Reply.Task.WaitAsync(cancellationToken);
+        }
+    }
+
+    [Theory]
+    [InlineData("PASS - synthetic retained observation", false)]
+    [InlineData("FAIL - synthetic retained observation", false)]
+    [InlineData("unparseable synthetic observation", false)]
+    [InlineData("PASS - synthetic retained observation", true)]
+    public async Task A_late_computer_use_verdict_cannot_dispose_or_archive_another_retained_result(
+        string verdict, bool providerFailure)
+    {
+        var store = new TaskStore(_tempDir);
+        var artifacts = new ArtifactStore(_tempDir);
+        var client = new DelayedVerifierReply();
+        var verifier = NewVerifier(store, client, artifacts);
+        AgentTaskDto task = store.Create(new CreateAgentTaskRequest
+        {
+            Goal = "Testa questa applicazione e verifica la sua interfaccia",
+            Role = "computer-use"
+        });
+        Guid run = Assert.IsType<Guid>(task.ComputerUseRunId);
+        string first = ComputerUseResultVerifierGateTests.AttestedFixture(run);
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Verifying, ExpectedComputerUseRunId = run, ResultJson = first
+        }));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        Task review = verifier.ReviewAsync(store.Get(task.Id)!, timeout.Token);
+        Assert.Contains(first, await client.Submitted.Task.WaitAsync(timeout.Token), StringComparison.Ordinal);
+
+        // Same authorized run, different retained evidence. Checking only the
+        // run ID at disposition would still let the earlier verdict win.
+        string replacement = first + " ";
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Verifying, ExpectedComputerUseRunId = run, ResultJson = replacement
+        }));
+        client.Reply.SetResult(providerFailure ? CompletionResult.Failure("synthetic transport error") : CompletionResult.Ok(verdict));
+        await review.WaitAsync(timeout.Token);
+
+        AgentTaskDto current = Assert.IsType<AgentTaskDto>(store.Get(task.Id));
+        Assert.Equal(AgentTaskStatus.Verifying, current.Status);
+        Assert.Equal(replacement, current.ResultJson);
+        Assert.Equal(run, current.ComputerUseRunId);
+        Assert.Empty(artifacts.List("agent-task-result"));
+    }
+
+    [Fact]
+    public void The_final_store_compare_rejects_replaced_result_and_nonverifying_status()
+    {
+        var store = new TaskStore(_tempDir);
+        AgentTaskDto task = store.Create(new CreateAgentTaskRequest
+        {
+            Goal = "Synthetic desktop evidence only",
+            Role = "computer-use"
+        });
+        string evidence = "{\"response\":\"A\"}";
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Verifying, ResultJson = evidence
+        }));
+        AgentTaskDto stale = store.Get(task.Id)!;
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Verifying, ResultJson = evidence.ToLowerInvariant()
+        }));
+        var completed = new UpdateAgentTaskStatusRequest { Status = AgentTaskStatus.Completed };
+        Assert.False(store.UpdateComputerUseReview(stale, completed));
+        AgentTaskDto fresh = store.Get(task.Id)!;
+        Assert.True(store.UpdateComputerUseReview(fresh, completed));
+        Assert.False(store.UpdateComputerUseReview(fresh, completed));
+    }
+
     [Fact]
     public async Task A_PASS_verdict_completes_the_task_and_records_the_verification_status()
     {

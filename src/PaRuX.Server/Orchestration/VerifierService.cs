@@ -90,6 +90,17 @@ public sealed class VerifierService
 
     public async Task ReviewAsync(AgentTaskDto task, CancellationToken cancellationToken)
     {
+        bool isComputerUse = string.Equals(task.Role, "computer-use", StringComparison.OrdinalIgnoreCase);
+        bool UpdateReviewStatus(UpdateAgentTaskStatusRequest request) => isComputerUse
+            ? _tasks.UpdateComputerUseReview(task, request)
+            : _tasks.UpdateStatus(task.Id, request);
+        bool CanContinueReview() => !isComputerUse
+            || (_tasks.Get(task.Id) is { Status: AgentTaskStatus.Verifying } current
+                && current.ComputerUseRunId == task.ComputerUseRunId
+                && string.Equals(current.Role, task.Role, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(current.ResultJson, task.ResultJson, StringComparison.Ordinal));
+        if (!CanContinueReview()) return;
+
         // Defense in depth: the desktop worker already gates pending tests,
         // but server verification must reject a bypassed/stale/malformed coding
         // result BEFORE it lets an LLM verdict or finish condition mark PASS.
@@ -100,7 +111,7 @@ public sealed class VerifierService
             string feedback = "Coding verification evidence rejected: " + codingEvidence.Reason;
             _tasks.AppendLog(task.Id, feedback);
             if (!TryStartRepair(task, feedback))
-                _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                 {
                     Status = AgentTaskStatus.Failed,
                     Stage = "Coding verification evidence rejected",
@@ -117,7 +128,7 @@ public sealed class VerifierService
             string feedback = "UI verification evidence rejected: " + uiEvidence.Reason;
             _tasks.AppendLog(task.Id, feedback);
             if (!TryStartRepair(task, feedback))
-                _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                 {
                     Status = AgentTaskStatus.Failed,
                     Stage = "UI verification evidence rejected",
@@ -137,7 +148,7 @@ public sealed class VerifierService
             string feedback = "Computer Use evidence rejected: " + computerUseEvidence.Reason;
             // Do not retry an uncertain desktop effect or let an old review
             // stop a replacement run that Core has assigned in the meantime.
-            if (_tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+            if (UpdateReviewStatus(new UpdateAgentTaskStatusRequest
             {
                 ExpectedComputerUseRunId = task.ComputerUseRunId,
                 Status = AgentTaskStatus.Failed,
@@ -173,7 +184,7 @@ public sealed class VerifierService
                 string feedback = "UI verification snapshot rejected: " + retained.Reason;
                 _tasks.AppendLog(task.Id, feedback);
                 if (!TryStartRepair(task, feedback))
-                    _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                    UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                     {
                         Status = AgentTaskStatus.Failed,
                         Stage = "UI verification snapshot rejected",
@@ -200,7 +211,7 @@ public sealed class VerifierService
             string checkFailure = "An executed check failed: " + gate.Reason + ". A model's opinion cannot override a failing command.";
             if (!TryStartRepair(task, checkFailure))
             {
-                _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                 {
                     Status = AgentTaskStatus.Failed,
                     Stage = "Verification failed: executed check exited non-zero",
@@ -219,7 +230,7 @@ public sealed class VerifierService
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
         {
-            FailVerificationIntegrity(task.Id, "Goal Mode V2 binding/specification integrity failed before verification: " + ex.Message);
+            FailVerificationIntegrity(task.Id, UpdateReviewStatus, "Goal Mode V2 binding/specification integrity failed before verification: " + ex.Message);
             return;
         }
 
@@ -244,7 +255,7 @@ public sealed class VerifierService
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
         {
             _tasks.AppendLog(task.Id, "Verifier could not validate Execution Profile: " + ex.Message);
-            _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+            UpdateReviewStatus(new UpdateAgentTaskStatusRequest
             {
                 Status = AgentTaskStatus.Failed,
                 Stage = "Verification policy invalid",
@@ -260,6 +271,7 @@ public sealed class VerifierService
         var passedVerdicts = new List<string>();
         for (int passIndex = 1; passIndex <= requiredPasses; passIndex++)
         {
+            if (!CanContinueReview()) return;
             if (goalSpecification != null)
             {
                 CompletionResult goalResult;
@@ -274,13 +286,14 @@ public sealed class VerifierService
                 catch (OperationCanceledException) { return; }
                 catch (Exception ex)
                 {
-                    FailVerificationRun(task.Id, passIndex, requiredPasses, "Goal verifier crashed", ex.Message);
+                    FailVerificationRun(task.Id, UpdateReviewStatus, passIndex, requiredPasses, "Goal verifier crashed", ex.Message);
                     return;
                 }
 
+                if (!CanContinueReview()) return;
                 if (!goalResult.Success)
                 {
-                    FailVerificationRun(task.Id, passIndex, requiredPasses, "Goal verification failed to run", goalResult.Error ?? "Unknown verifier error");
+                    FailVerificationRun(task.Id, UpdateReviewStatus, passIndex, requiredPasses, "Goal verification failed to run", goalResult.Error ?? "Unknown verifier error");
                     return;
                 }
 
@@ -289,7 +302,7 @@ public sealed class VerifierService
                 {
                     _tasks.AppendLog(task.Id,
                         $"Goal Mode V2 verifier pass {passIndex}/{requiredPasses} was structurally inconclusive: {parseError}");
-                    _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                    UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                     {
                         Status = AgentTaskStatus.Blocked,
                         Stage = "Goal acceptance verification inconclusive",
@@ -306,7 +319,7 @@ public sealed class VerifierService
                 }
                 catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
                 {
-                    FailVerificationIntegrity(task.Id, "Goal Mode V2 verifier evidence could not be bound durably: " + ex.Message);
+                    FailVerificationIntegrity(task.Id, UpdateReviewStatus, "Goal Mode V2 verifier evidence could not be bound durably: " + ex.Message);
                     return;
                 }
 
@@ -326,7 +339,7 @@ public sealed class VerifierService
                     bool repairStarted = TryStartRepair(task, feedback);
                     if (!repairStarted)
                     {
-                        _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                        UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                         {
                             Status = AgentTaskStatus.Failed,
                             Stage = "Goal acceptance criteria not satisfied",
@@ -354,7 +367,7 @@ public sealed class VerifierService
             catch (Exception ex)
             {
                 _tasks.AppendLog(task.Id, $"Verifier pass {passIndex}/{requiredPasses} crashed: " + ex.Message);
-                _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                 {
                     Status = AgentTaskStatus.Failed,
                     Stage = "Verification crashed",
@@ -364,10 +377,11 @@ public sealed class VerifierService
                 return;
             }
 
+            if (!CanContinueReview()) return;
             if (!result.Success)
             {
                 _tasks.AppendLog(task.Id, $"Verifier pass {passIndex}/{requiredPasses} could not run: " + result.Error);
-                _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                 {
                     Status = AgentTaskStatus.Failed,
                     Stage = "Verification failed to run",
@@ -394,7 +408,7 @@ public sealed class VerifierService
             {
                 _tasks.AppendLog(task.Id,
                     $"Verifier pass {passIndex}/{requiredPasses} did not parse as PASS/FAIL - marking blocked for manual review.");
-                _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                 {
                     Status = AgentTaskStatus.Blocked,
                     Stage = "Verifier response unparseable",
@@ -411,7 +425,7 @@ public sealed class VerifierService
                 bool repairStarted = TryStartRepair(task, feedback);
                 if (!repairStarted)
                 {
-                    _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                    UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                     {
                         Status = AgentTaskStatus.Failed,
                         Stage = "Verification failed",
@@ -427,7 +441,7 @@ public sealed class VerifierService
 
         if (passedVerdicts.Count != requiredPasses)
         {
-            _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+            UpdateReviewStatus(new UpdateAgentTaskStatusRequest
             {
                 Status = AgentTaskStatus.Blocked,
                 Stage = "Verification incomplete",
@@ -445,7 +459,7 @@ public sealed class VerifierService
             bool repairStarted = TryStartRepair(task, conditionFailure);
             if (!repairStarted)
             {
-                _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+                UpdateReviewStatus(new UpdateAgentTaskStatusRequest
                 {
                     Status = AgentTaskStatus.Failed,
                     Stage = "Finish condition not satisfied",
@@ -469,7 +483,7 @@ public sealed class VerifierService
             : CodingExecutedChecks.UnverifiedStage;
         if (gate is { Verdict: CodingCheckVerdict.Pass })
             verifiedStage += " by " + gate.Checks.Count + " executed check(s)";
-        _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        if (!UpdateReviewStatus(new UpdateAgentTaskStatusRequest
         {
             Status = AgentTaskStatus.Completed,
             Stage = unverified ? unverifiedStage : verifiedStage,
@@ -477,7 +491,7 @@ public sealed class VerifierService
             VerificationStatus = unverified ? "unverified" : "pass",
             ResultJson = gate == null ? null : CodingExecutedChecks.WithAdvisory(task.ResultJson, passedVerdicts, gate),
             FinishConditionSatisfied = task.FinishCondition == null ? null : true
-        });
+        })) return;
         RecordArtifact(task);
         RecordParentFinding(task);
     }
@@ -499,10 +513,10 @@ public sealed class VerifierService
         AgentWorkerService.CanExecute(role)
         || string.Equals(role, "coding", StringComparison.Ordinal);
 
-    private void FailVerificationIntegrity(string taskId, string error)
+    private void FailVerificationIntegrity(string taskId, Func<UpdateAgentTaskStatusRequest, bool> update, string error)
     {
         _tasks.AppendLog(taskId, error);
-        _tasks.UpdateStatus(taskId, new UpdateAgentTaskStatusRequest
+        update(new UpdateAgentTaskStatusRequest
         {
             Status = AgentTaskStatus.Failed,
             Stage = "Verification integrity failure",
@@ -511,10 +525,11 @@ public sealed class VerifierService
         });
     }
 
-    private void FailVerificationRun(string taskId, int passIndex, int requiredPasses, string stage, string error)
+    private void FailVerificationRun(string taskId, Func<UpdateAgentTaskStatusRequest, bool> update,
+        int passIndex, int requiredPasses, string stage, string error)
     {
         _tasks.AppendLog(taskId, $"Verifier pass {passIndex}/{requiredPasses} could not complete: {error}");
-        _tasks.UpdateStatus(taskId, new UpdateAgentTaskStatusRequest
+        update(new UpdateAgentTaskStatusRequest
         {
             Status = AgentTaskStatus.Failed,
             Stage = stage,

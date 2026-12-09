@@ -432,7 +432,17 @@ VALUES ($id, $parent, $goal, $role, $status, $stage, 0, NULL, NULL, NULL, NULL, 
         }
     }
 
-    public bool UpdateStatus(string id, UpdateAgentTaskStatusRequest request)
+    public bool UpdateStatus(string id, UpdateAgentTaskStatusRequest request) =>
+        UpdateStatus(id, request, reviewSnapshot: null);
+
+    // Keep an asynchronous verifier from publishing a disposition after the
+    // retained result or exact Computer Use run changed. The compare and write
+    // must share the same SQL statement; a preceding GET is not authority.
+    internal bool UpdateComputerUseReview(AgentTaskDto snapshot, UpdateAgentTaskStatusRequest request) =>
+        IsComputerUseRole(snapshot.Role) && snapshot.Status == AgentTaskStatus.Verifying
+        && UpdateStatus(snapshot.Id, request, snapshot);
+
+    private bool UpdateStatus(string id, UpdateAgentTaskStatusRequest request, AgentTaskDto? reviewSnapshot)
     {
         if (!AgentTaskStatus.All.Contains(request.Status))
             throw new InvalidDataException("Unknown task status: " + request.Status);
@@ -441,7 +451,7 @@ VALUES ($id, $parent, $goal, $role, $status, $stage, 0, NULL, NULL, NULL, NULL, 
         bool updated;
         lock (Gate)
         {
-            updated = UpdateStatusCore(id, request);
+            updated = UpdateStatusCore(id, request, reviewSnapshot);
             // STOP covers the whole task tree. A parent that is cancelled (user, LAN device, desktop
             // death reconciliation) or failed can no longer consume its children's answers, so any
             // live descendant is cancelled in the same critical section instead of running on
@@ -819,7 +829,7 @@ WHERE id = $id AND status = $running AND execution_attempt_id = $attempt;";
         return cancelledIds;
     }
 
-    private bool UpdateStatusCore(string id, UpdateAgentTaskStatusRequest request)
+    private bool UpdateStatusCore(string id, UpdateAgentTaskStatusRequest request, AgentTaskDto? reviewSnapshot = null)
     {
         lock (Gate)
         {
@@ -840,6 +850,9 @@ WHERE id = $id AND status = $running AND execution_attempt_id = $attempt;";
     updated_utc = $updated
 WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
   AND ($expectedComputerUse IS NULL OR (role COLLATE NOCASE = 'computer-use' AND computer_use_run_id = $expectedComputerUse))
+  AND ($isComputerUseReview = 0 OR (status = $verifying AND role COLLATE NOCASE = 'computer-use'
+       AND computer_use_run_id COLLATE BINARY IS $reviewRun
+       AND result_json COLLATE BINARY IS $reviewResult))
   AND NOT (status = $waiting AND stage = $waitingStage AND $status = $running AND COALESCE($stage, '') <> $resumedStage);";
             // Cancelled is terminal (AgentTaskResumeService: "cancelled tasks are immutable"). Live
             // benchmark: a worker's per-step "running" stage update landed after an API cancel, the
@@ -854,6 +867,10 @@ WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
             command.Parameters.AddWithValue("$running", AgentTaskStatus.Running);
             command.Parameters.AddWithValue("$resumedStage", AgentUserQuestionService.ResumedStage);
             command.Parameters.AddWithValue("$expectedComputerUse", (object?)request.ExpectedComputerUseRunId?.ToString("N") ?? DBNull.Value);
+            command.Parameters.AddWithValue("$isComputerUseReview", reviewSnapshot is null ? 0 : 1);
+            command.Parameters.AddWithValue("$verifying", AgentTaskStatus.Verifying);
+            command.Parameters.AddWithValue("$reviewRun", (object?)reviewSnapshot?.ComputerUseRunId?.ToString("N") ?? DBNull.Value);
+            command.Parameters.AddWithValue("$reviewResult", (object?)reviewSnapshot?.ResultJson ?? DBNull.Value);
             command.Parameters.AddWithValue("$status", request.Status);
             command.Parameters.AddWithValue("$stage", (object?)request.Stage ?? DBNull.Value);
             command.Parameters.AddWithValue("$progress", (object?)request.ProgressPercent ?? DBNull.Value);

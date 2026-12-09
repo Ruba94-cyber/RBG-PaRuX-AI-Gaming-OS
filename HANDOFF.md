@@ -1,3 +1,18 @@
+## 2026-12-09 -- Fence late Computer Use verdicts at the retained result
+
+- This commit (base `077f7a9b`) binds the verifier's terminal update to
+  the exact persisted Computer Use run, role, verifying status and retained
+  result text in the same update. A quick post-await check avoids consuming
+  a late response once the snapshot changed, and rejected completion never
+  publishes an artifact or finding for the replacement result.
+- 648 focused Release tests passed, zero failed or skipped, including a
+  held model reply with replaced evidence (PASS, FAIL, unparseable and
+  provider-failure forms) and the exact binary comparison at the store
+  boundary. Other roles preserve their ordinary status update behavior.
+- These tests use isolated local stores and inert model replies. They do
+  not prove a native Windows Computer Use action, trusted CNG verification,
+  or an atomic transaction across the task and separate goal evidence stores.
+
 ## 2026-12-09 -- Preserve incomplete Xbox Game Bar rollback and show current settings
 
 - This commit (base `92857183`) preserves the exact pending restore values
