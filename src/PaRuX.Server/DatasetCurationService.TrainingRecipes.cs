@@ -25,7 +25,8 @@ public sealed partial class DatasetCurationService
         TrainingDatasetRecipeRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.ExpectedPreviewSha256 is { } expected && !VerifiedDownload.IsValidSha256(expected))
+        if ((!request.PreviewOnly && request.ExpectedPreviewSha256 is null)
+            || (request.ExpectedPreviewSha256 is { } expected && !VerifiedDownload.IsValidSha256(expected)))
             throw new InvalidDataException("A valid preview SHA-256 is required to save a reviewed recipe.");
         string method = TrainingMethod.Normalize(request.Method);
         if (method is not (TrainingMethod.Sft or TrainingMethod.Dpo or TrainingMethod.Kto))

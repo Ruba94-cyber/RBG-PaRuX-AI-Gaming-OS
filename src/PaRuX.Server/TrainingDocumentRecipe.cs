@@ -27,7 +27,8 @@ public static class TrainingDocumentRecipe
         TrainingDocumentRecipeRequest request, string? outputRoot, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.ExpectedPreviewSha256 is { } expected && !VerifiedDownload.IsValidSha256(expected))
+        if ((!request.PreviewOnly && request.ExpectedPreviewSha256 is null)
+            || (request.ExpectedPreviewSha256 is { } expected && !VerifiedDownload.IsValidSha256(expected)))
             throw new InvalidDataException("A valid preview SHA-256 is required to save a reviewed document recipe.");
         if (string.IsNullOrWhiteSpace(request.SourcePath) || !File.Exists(request.SourcePath))
             throw new FileNotFoundException("Select a real local document first.", request.SourcePath);

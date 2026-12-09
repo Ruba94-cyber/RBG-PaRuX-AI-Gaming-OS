@@ -1,3 +1,15 @@
+## 2026-12-09 -- Require reviewed bytes when saving training recipes
+
+- Both local owner recipe endpoints now refuse a save without a valid preview
+  SHA-256, before reading the source or creating output. The existing Dataset
+  Hub already sends the approved digest. The digest covers every prepared
+  row, not just those displayed; changes after review still refuse to save.
+- Linux Release: 288 tests passed with no failures or skips. This includes
+  direct HTTP refusal for both endpoints and a real tabular preview/change/
+  refusal/restore/save sequence with exact bytes in test-owned storage.
+  Existing tabular shape, invalid mapping and document truncation tests remain
+  active. Native Dataset Hub UI, training and comparison remain NOT RUN.
+
 ## 2026-12-09 -- Require existing pinned files for Diffusers image setup
 
 - The fixed Z-Image-Turbo renderer no longer downloads an entire model

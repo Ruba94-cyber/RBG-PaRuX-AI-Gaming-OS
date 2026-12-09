@@ -30,17 +30,27 @@ public sealed class TrainingDatasetRecipeTests : IDisposable
         return path;
     }
 
+    private async Task<TrainingDatasetRecipeResult> PreviewAndSaveAsync(TrainingDatasetRecipeRequest request)
+    {
+        request.PreviewOnly = true;
+        TrainingDatasetRecipeResult preview = await _service.CreateTrainingRecipeAsync(request, CancellationToken.None);
+        Assert.Empty(preview.TrainJsonlPath);
+        request.PreviewOnly = false;
+        request.ExpectedPreviewSha256 = preview.PreviewSha256;
+        return await _service.CreateTrainingRecipeAsync(request, CancellationToken.None);
+    }
+
     [Fact]
     public async Task Csv_sft_recipe_preserves_system_user_answer_and_original_file()
     {
         string input = Source("supervised.csv",
             "question,answer,system\n\"What is CAN?\",\"A vehicle bus, not a car.\",\"Be concise\"\n\"Which bus?\",\"Controller Area Network.\",\n");
         byte[] before = await File.ReadAllBytesAsync(input);
-        TrainingDatasetRecipeResult recipe = await _service.CreateTrainingRecipeAsync(new()
+        TrainingDatasetRecipeResult recipe = await PreviewAndSaveAsync(new()
         {
             SourcePath = input, Method = TrainingMethod.Sft,
             PromptColumn = "question", ResponseColumn = "answer", SystemColumn = "system"
-        }, CancellationToken.None);
+        });
 
         Assert.Equal(2, recipe.WrittenRows);
         Assert.Equal(0, recipe.SkippedRows);
@@ -62,11 +72,11 @@ public sealed class TrainingDatasetRecipeTests : IDisposable
         string original = "line one, with comma and " + new string('x', 8193) + "\nline two";
         string path = Source("multiline.csv",
             "prompt,answer\n\"" + original.Replace("\"", "\"\"") + "\",\"fine\"\n");
-        TrainingDatasetRecipeResult result = await _service.CreateTrainingRecipeAsync(new()
+        TrainingDatasetRecipeResult result = await PreviewAndSaveAsync(new()
         {
             SourcePath = path, Method = TrainingMethod.Sft,
             PromptColumn = "prompt", ResponseColumn = "answer"
-        }, CancellationToken.None);
+        });
         using JsonDocument doc = JsonDocument.Parse(File.ReadLines(result.TrainJsonlPath).Single());
         string observed = doc.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!;
         Assert.Equal(original, observed);
@@ -77,11 +87,11 @@ public sealed class TrainingDatasetRecipeTests : IDisposable
     {
         string path = Source("preference.csv",
             "input,better,worse\nq1,yes,no\nq2,safe,unsafe\nq3,green,red\nq4,good,bad\n");
-        TrainingDatasetRecipeResult result = await _service.CreateTrainingRecipeAsync(new()
+        TrainingDatasetRecipeResult result = await PreviewAndSaveAsync(new()
         {
             SourcePath = path, Method = TrainingMethod.Dpo,
             PromptColumn = "input", ResponseColumn = "better", ExtraColumn = "worse"
-        }, CancellationToken.None);
+        });
         Assert.Equal(4, result.WrittenRows);
         using JsonDocument first = JsonDocument.Parse(File.ReadLines(result.TrainJsonlPath).First());
         Assert.Equal("yes", first.RootElement.GetProperty("chosen").GetString());
@@ -97,11 +107,11 @@ public sealed class TrainingDatasetRecipeTests : IDisposable
             "{\"p\":\"q2\",\"a\":\"no\",\"feedback\":false}\n" +
             "{\"p\":\"q3\",\"a\":\"green\",\"feedback\":true}\n" +
             "{\"p\":\"q4\",\"a\":\"red\",\"feedback\":false}\n");
-        TrainingDatasetRecipeResult result = await _service.CreateTrainingRecipeAsync(new()
+        TrainingDatasetRecipeResult result = await PreviewAndSaveAsync(new()
         {
             SourcePath = path, Method = TrainingMethod.Kto,
             PromptColumn = "p", ResponseColumn = "a", ExtraColumn = "feedback"
-        }, CancellationToken.None);
+        });
         var shape = TrainingDatasetShape.Inspect(result.TrainJsonlPath);
         Assert.True(shape.SupportsKto);
         Assert.Equal(2, shape.DesirableKtoRecords);
@@ -116,7 +126,7 @@ public sealed class TrainingDatasetRecipeTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => _service.CreateTrainingRecipeAsync(new()
         {
             SourcePath = path, Method = TrainingMethod.Kto,
-            PromptColumn = "p", ResponseColumn = "a", ExtraColumn = "label"
+            PromptColumn = "p", ResponseColumn = "a", ExtraColumn = "label", PreviewOnly = true
         }, CancellationToken.None));
         Assert.Empty(Directory.Exists(Path.Combine(_root, "managed"))
             ? Directory.GetFiles(Path.Combine(_root, "managed")) : Array.Empty<string>());
@@ -129,12 +139,12 @@ public sealed class TrainingDatasetRecipeTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => _service.CreateTrainingRecipeAsync(new()
         {
             SourcePath = path, Method = TrainingMethod.Sft,
-            PromptColumn = "prompt", ResponseColumn = "prompt"
+            PromptColumn = "prompt", ResponseColumn = "prompt", PreviewOnly = true
         }, CancellationToken.None));
         await Assert.ThrowsAsync<InvalidDataException>(() => _service.CreateTrainingRecipeAsync(new()
         {
             SourcePath = path, Method = TrainingMethod.Sft,
-            PromptColumn = "prompt", ResponseColumn = "missing-column"
+            PromptColumn = "prompt", ResponseColumn = "missing-column", PreviewOnly = true
         }, CancellationToken.None));
     }
 
@@ -193,7 +203,7 @@ public sealed class TrainingDatasetRecipeTests : IDisposable
         var error = await Assert.ThrowsAsync<InvalidDataException>(() => _service.CreateTrainingRecipeAsync(new()
         {
             SourcePath = path, Method = TrainingMethod.Sft,
-            PromptColumn = "prompt", ResponseColumn = "response"
+            PromptColumn = "prompt", ResponseColumn = "response", PreviewOnly = true
         }, CancellationToken.None));
         Assert.Contains("5%", error.Message);
     }

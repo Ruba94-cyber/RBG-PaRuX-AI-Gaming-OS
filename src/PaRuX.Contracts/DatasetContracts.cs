@@ -159,7 +159,7 @@ public sealed class TrainingDatasetRecipeRequest
     public string? SystemColumn { get; set; }
     /// <summary>True: run every check and return the first rows, but write nothing.</summary>
     public bool PreviewOnly { get; set; }
-    /// <summary>When provided, write only the exact UTF-8 JSONL bytes approved in the preview.</summary>
+    /// <summary>Required for a save. Use the preview SHA-256 to bind the exact UTF-8 JSONL bytes.</summary>
     public string? ExpectedPreviewSha256 { get; set; }
 }
 
@@ -187,7 +187,7 @@ public sealed class TrainingDocumentRecipeRequest
     public int OverlapCharacters { get; set; } = 200;
     /// <summary>True (default): return the preview only and write nothing.</summary>
     public bool PreviewOnly { get; set; } = true;
-    /// <summary>When provided, save only the exact prepared bytes reviewed by the owner.</summary>
+    /// <summary>Required for a save. Use the preview SHA-256 to bind the exact prepared bytes.</summary>
     public string? ExpectedPreviewSha256 { get; set; }
 }
 
