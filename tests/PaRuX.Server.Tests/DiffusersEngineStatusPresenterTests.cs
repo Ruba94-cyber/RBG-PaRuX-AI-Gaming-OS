@@ -14,6 +14,7 @@ public sealed class DiffusersEngineStatusPresenterTests
     [InlineData("runtime_missing", "not installed yet", "non è ancora installato")]
     [InlineData("model_missing", "pinned model snapshot", "istantanea del modello")]
     [InlineData("publisher_hash_missing", "no publisher SHA-256", "non hanno uno SHA-256")]
+    [InlineData("internet_off", "Turn on Internet in PaRuX", "Attiva Internet in PaRuX")]
     [InlineData("cuda_unavailable", "cannot use a CUDA GPU", "non può usare una GPU CUDA")]
     [InlineData("install_failed", "incomplete or failed", "incompleta o non riuscita")]
     public void Each_code_has_its_own_english_and_italian_text(string code, string english, string italian)
@@ -48,6 +49,7 @@ public sealed class DiffusersEngineStatusPresenterTests
     [InlineData("model_missing", true)]
     [InlineData("install_failed", true)]
     [InlineData("publisher_hash_missing", false)]
+    [InlineData("internet_off", false)]
     [InlineData("cuda_unavailable", false)]
     [InlineData("ready", false)]
     public void Install_is_offered_only_when_it_can_help(string code, bool offered) =>

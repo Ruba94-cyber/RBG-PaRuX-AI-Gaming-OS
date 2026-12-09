@@ -112,14 +112,34 @@ public sealed class ManagedDiffusersImageEngine
         catch (UnauthorizedAccessException) { return null; }
     }
 
-    public async Task<ManagedMediaEngineInstallResult> InstallAsync(IProgress<string>? progress, CancellationToken ct)
+    private const string InternetRequired = "Diffusers dependency setup requires Internet to be enabled in PaRuX. This does not download the model.";
+
+    public ManagedMediaEngineStatus GetSetupStatus(InternetSettingsService internet)
+    {
+        ManagedMediaEngineStatus status = GetStatus();
+        if (status.ModelInstalled && !status.Ready && status.StatusCode != "cuda_unavailable"
+            && RuntimeDependencyInternetAdmission.Capture(internet) == null)
+            return ExplainInternetOff(status);
+        return status;
+    }
+
+    private static ManagedMediaEngineStatus ExplainInternetOff(ManagedMediaEngineStatus status)
+    {
+        status.StatusCode = "internet_off";
+        status.Detail = InternetRequired;
+        return status;
+    }
+
+    public async Task<ManagedMediaEngineInstallResult> InstallAsync(
+        InternetSettingsService internet, IProgress<string>? progress, CancellationToken ct)
     {
         if (_runtime.GamingMode)
             throw new InvalidOperationException("Gaming Mode is active; installing a GPU media runtime is disabled.");
 
+        // Capture at admission, not after queueing: off/on is a new intent.
+        RuntimeDependencyInternetAdmission? admission = RuntimeDependencyInternetAdmission.Capture(internet);
         using var gaming = CancellationTokenSource.CreateLinkedTokenSource(ct, _runtime.GamingCancellationToken);
-        ct = gaming.Token;
-        await InstallGate.WaitAsync(ct).ConfigureAwait(false);
+        await InstallGate.WaitAsync(gaming.Token).ConfigureAwait(false);
         try
         {
             ManagedMediaEngineStatus current = GetStatus();
@@ -129,31 +149,37 @@ public sealed class ManagedDiffusersImageEngine
             if (!current.ModelInstalled)
                 return new ManagedMediaEngineInstallResult { Status = current, Validation = DiffusersZImageLocalSnapshot.MissingSource };
 
+            if (admission == null || !admission.IsCurrent)
+                return new ManagedMediaEngineInstallResult { Status = ExplainInternetOff(current), Validation = InternetRequired };
+
+            using var setup = CancellationTokenSource.CreateLinkedTokenSource(gaming.Token, admission.Epoch);
+            CancellationToken setupToken = setup.Token;
             progress?.Report("Verifying the existing pinned local Z-Image-Turbo snapshot...");
-            using IDisposable snapshot = await DiffusersZImageLocalSnapshot.OpenVerifiedAsync(ModelRoot, ct).ConfigureAwait(false);
+            using IDisposable snapshot = await DiffusersZImageLocalSnapshot.OpenVerifiedAsync(ModelRoot, setupToken).ConfigureAwait(false);
+            setupToken.ThrowIfCancellationRequested();
 
             Directory.CreateDirectory(Root);
             Directory.CreateDirectory(OutputRoot);
             progress?.Report("Preparing PaRuX-managed Python...");
             await ManagedPythonRuntime.EnsureVenvAsync(
-                VenvRoot, ManagedPythonRuntime.DefaultPythonVersion, ct).ConfigureAwait(false);
+                VenvRoot, ManagedPythonRuntime.DefaultPythonVersion, setupToken, admission).ConfigureAwait(false);
 
             progress?.Report("Installing pinned CUDA PyTorch " + TorchVersion + "...");
             await ManagedPythonRuntime.PipInstallAsync(
                 VenvRoot,
                 new[] { "torch==" + TorchVersion, "--index-url", ExLlamaV3BuildCatalog.TorchIndexUrl },
-                ct, TimeSpan.FromMinutes(40)).ConfigureAwait(false);
+                setupToken, TimeSpan.FromMinutes(40), null, admission).ConfigureAwait(false);
 
             progress?.Report("Installing pinned Diffusers engine packages...");
             await ManagedPythonRuntime.PipInstallAsync(
                 VenvRoot,
                 ManagedRequirementLocks.ArgumentsFor("diffusers-engine"),
-                ct, TimeSpan.FromMinutes(30)).ConfigureAwait(false);
+                setupToken, TimeSpan.FromMinutes(30), null, admission).ConfigureAwait(false);
 
             progress?.Report("Validating CUDA + Diffusers imports...");
             string validation = await RunPythonAsync(
                 new[] { "validate" },
-                ct, TimeSpan.FromMinutes(3)).ConfigureAwait(false);
+                setupToken, TimeSpan.FromMinutes(3)).ConfigureAwait(false);
 
             string readyJson = JsonSerializer.Serialize(new
             {
@@ -171,8 +197,8 @@ public sealed class ManagedDiffusersImageEngine
             string tempMarker = ReadyMarker + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                await File.WriteAllTextAsync(tempMarker, readyJson, new UTF8Encoding(false), ct).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
+                await File.WriteAllTextAsync(tempMarker, readyJson, new UTF8Encoding(false), setupToken).ConfigureAwait(false);
+                setupToken.ThrowIfCancellationRequested();
                 File.Move(tempMarker, ReadyMarker, overwrite: true);
             }
             finally
@@ -185,6 +211,15 @@ public sealed class ManagedDiffusersImageEngine
             try { File.Delete(LastInstallErrorPath); } catch (IOException) { }
             progress?.Report("PaRuX Diffusers engine installed. Engine Race now has an independent second renderer.");
             return new ManagedMediaEngineInstallResult { Status = status, Validation = validation };
+        }
+        catch (Exception ex) when (ex is (OperationCanceledException or InvalidOperationException)
+            && !gaming.IsCancellationRequested && admission is { IsCurrent: false })
+        {
+            return new ManagedMediaEngineInstallResult
+            {
+                Status = ExplainInternetOff(GetStatus()),
+                Validation = "PaRuX Internet permission changed during setup. Start a new setup when you want to continue."
+            };
         }
         catch (Exception ex) when (ex is not (OperationCanceledException or UnavailableDuringGamingException))
         {

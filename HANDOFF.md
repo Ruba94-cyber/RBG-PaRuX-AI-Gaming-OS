@@ -1,3 +1,18 @@
+## 2026-12-09 -- Respect the Internet switch in Diffusers runtime setup
+
+- Dependency setup captures the current Internet-enabled period before it
+  queues. The uv archive request and uv subprocess launches check that same
+  permission at their start. Switching Internet off cancels the setup token;
+  switching it on again does not resume a previously queued request.
+  Installed rendering and the separate local image-judge action are unaffected.
+- When the local model layout exists but Internet is off, the owner endpoint
+  refuses before checking model bytes or setting up a runtime. Settings
+  explains why in English and Italian. Model files still are not downloaded.
+- Linux Release: 152 tests passed, zero failures or skips. This includes the
+  actual owner endpoint with a synthetic sparse layout, cancellation and
+  stale-epoch checks, launch inventory, and plan contracts. Native installer
+  behavior, packet capture, and RTX rendering remain NOT RUN.
+
 ## 2026-12-09 -- Explain local Diffusers integrity refusals
 
 - Diffusers setup reports an exact-layout but mismatched local file separately

@@ -42,7 +42,9 @@ public static class ManagedPythonRuntime
 
     public static string VenvPython(string venvRoot) => Path.Combine(venvRoot, "Scripts", "python.exe");
 
-    public static async Task<string> EnsureUvAsync(CancellationToken ct)
+    public static Task<string> EnsureUvAsync(CancellationToken ct) => EnsureUvAsync(ct, null);
+
+    private static async Task<string> EnsureUvAsync(CancellationToken ct, RuntimeDependencyInternetAdmission? internet)
     {
         if (File.Exists(UvExe)) return UvExe;
         await Gate.WaitAsync(ct).ConfigureAwait(false);
@@ -63,7 +65,10 @@ public static class ManagedPythonRuntime
             Directory.CreateDirectory(Root);
             try
             {
-                await using (Stream source = await Http.GetStreamAsync(UvArchive, ct).ConfigureAwait(false))
+                Task<Stream> OpenArchive() => Http.GetStreamAsync(UvArchive, ct);
+                ct.ThrowIfCancellationRequested();
+                Task<Stream> download = internet == null ? OpenArchive() : internet.Start(OpenArchive);
+                await using (Stream source = await download.ConfigureAwait(false))
                 await using (var destination = new FileStream(archive, FileMode.Create, FileAccess.Write, FileShare.None))
                     await source.CopyToAsync(destination, ct).ConfigureAwait(false);
 
@@ -90,19 +95,23 @@ public static class ManagedPythonRuntime
         finally { Gate.Release(); }
     }
 
-    public static async Task<string> EnsurePythonAsync(string version, CancellationToken ct)
+    public static Task<string> EnsurePythonAsync(string version, CancellationToken ct) =>
+        EnsurePythonAsync(version, ct, null);
+
+    private static async Task<string> EnsurePythonAsync(
+        string version, CancellationToken ct, RuntimeDependencyInternetAdmission? internet)
     {
         ValidateVersion(version);
         // Store edition: an interpreter that is not already here is never downloaded.
         string? alreadyThere = TryGetInstalledPython(version);
         if (alreadyThere is null || !File.Exists(alreadyThere)) PaRuX.Contracts.StoreEditionPolicy.RequireExecutableDownloads();
-        await EnsureUvAsync(ct).ConfigureAwait(false);
+        await EnsureUvAsync(ct, internet).ConfigureAwait(false);
         // Already installed: do not ask uv again. `uv python install` for an installed version fails on some folders (see the fallback below).
         string? installed = TryGetInstalledPython(version);
         if (installed != null && File.Exists(installed)) return Path.GetFullPath(installed);
 
         (int installExit, _, string installErr) = await RunUvAsync(
-            new[] { "python", "install", version }, ct, TimeSpan.FromMinutes(10)).ConfigureAwait(false);
+            new[] { "python", "install", version }, ct, TimeSpan.FromMinutes(10), null, null, internet).ConfigureAwait(false);
         if (installExit != 0 && IsMinorVersionLinkFailure(installErr))
         {
             // uv 0.12 cannot create its minor-version link under some data folders (seen under %LOCALAPPDATA%\PaRuX on a clean install).
@@ -112,7 +121,7 @@ public static class ManagedPythonRuntime
             {
                 Directory.CreateDirectory(staging);
                 (installExit, _, installErr) = await RunUvAsync(
-                    new[] { "python", "install", version, "--no-bin" }, ct, TimeSpan.FromMinutes(10), pythonInstallDirOverride: staging)
+                    new[] { "python", "install", version, "--no-bin" }, ct, TimeSpan.FromMinutes(10), null, staging, internet)
                     .ConfigureAwait(false);
                 if (installExit == 0 && AdoptStagedPython(staging, PythonInstallRoot, version) == null)
                     throw new InvalidOperationException("PaRuX installed managed Python " + version + " in a staging folder but could not adopt it.");
@@ -126,7 +135,7 @@ public static class ManagedPythonRuntime
             throw new InvalidOperationException("PaRuX could not install managed Python " + version + ":\n" + Trim(installErr));
 
         (int findExit, string stdout, string findErr) = await RunUvAsync(
-            new[] { "python", "find", version }, ct, TimeSpan.FromMinutes(1)).ConfigureAwait(false);
+            new[] { "python", "find", version }, ct, TimeSpan.FromMinutes(1), null, null, internet).ConfigureAwait(false);
         string path = stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .LastOrDefault() ?? string.Empty;
         if (findExit != 0 || !File.Exists(path) || !IsInside(path, PythonInstallRoot))
@@ -186,7 +195,11 @@ public static class ManagedPythonRuntime
         return candidates.OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
     }
 
-    public static async Task<string> EnsureVenvAsync(string venvRoot, string version, CancellationToken ct)
+    public static Task<string> EnsureVenvAsync(string venvRoot, string version, CancellationToken ct) =>
+        EnsureVenvAsync(venvRoot, version, ct, null);
+
+    internal static async Task<string> EnsureVenvAsync(
+        string venvRoot, string version, CancellationToken ct, RuntimeDependencyInternetAdmission? internet)
     {
         string python = VenvPython(venvRoot);
         // A venv can survive an older installation even after the managed Python root has
@@ -203,14 +216,15 @@ public static class ManagedPythonRuntime
         // the machine with no training runtime at all - observed with a pinned 3.13.15 that does not
         // exist in uv's index: "Install/repair" removed a working environment and installed nothing.
         ManagedUvCachePlan.RequireVenvPathBudget(venvRoot); // honest early refusal before any download
-        string managedPython = await EnsurePythonAsync(version, ct).ConfigureAwait(false);
+        string managedPython = await EnsurePythonAsync(version, ct, internet).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
 
         if (Directory.Exists(venvRoot))
             Directory.Delete(venvRoot, recursive: true);
 
         Directory.CreateDirectory(Path.GetDirectoryName(venvRoot) ?? Root);
         (int exit, _, string error) = await RunUvAsync(
-            new[] { "venv", "--python", managedPython, venvRoot }, ct, TimeSpan.FromMinutes(3)).ConfigureAwait(false);
+            new[] { "venv", "--python", managedPython, venvRoot }, ct, TimeSpan.FromMinutes(3), null, null, internet).ConfigureAwait(false);
         if (exit != 0 || !File.Exists(python))
             throw new InvalidOperationException("PaRuX could not create the managed Python environment:\n" + Trim(error));
         return python;
@@ -272,9 +286,14 @@ public static class ManagedPythonRuntime
         catch { return false; }
     }
 
-    public static async Task<string> PipInstallAsync(
+    public static Task<string> PipInstallAsync(
         string venvRoot, IEnumerable<string> arguments, CancellationToken ct,
-        TimeSpan? timeout = null, string? unlockedSetId = null)
+        TimeSpan? timeout = null, string? unlockedSetId = null) =>
+        PipInstallAsync(venvRoot, arguments, ct, timeout, unlockedSetId, null);
+
+    internal static async Task<string> PipInstallAsync(
+        string venvRoot, IEnumerable<string> arguments, CancellationToken ct,
+        TimeSpan? timeout, string? unlockedSetId, RuntimeDependencyInternetAdmission? internet)
     {
         PaRuX.Contracts.StoreEditionPolicy.RequireExecutableDownloads(); // pip downloads packages (executable code)
         // SEC-F02: refuse an unpinned requirement set before any process starts; a known PyTorch pin is rewritten
@@ -296,7 +315,7 @@ public static class ManagedPythonRuntime
         var args = new List<string> { "pip", "install", "--python", python };
         args.AddRange(uvArguments);
         (int exit, string stdout, string stderr) = await RunUvAsync(
-            args, ct, timeout ?? TimeSpan.FromMinutes(20), workingDirectory: lockFolder).ConfigureAwait(false);
+            args, ct, timeout ?? TimeSpan.FromMinutes(20), lockFolder, null, internet).ConfigureAwait(false);
         string log = stdout + (string.IsNullOrWhiteSpace(stderr) ? string.Empty : "\n" + stderr);
         if (exit != 0)
         {
@@ -310,11 +329,16 @@ public static class ManagedPythonRuntime
         return log;
     }
 
-    public static async Task<(int ExitCode, string Stdout, string Stderr)> RunUvAsync(
+    public static Task<(int ExitCode, string Stdout, string Stderr)> RunUvAsync(
         IEnumerable<string> arguments, CancellationToken ct, TimeSpan timeout,
-        string? workingDirectory = null, string? pythonInstallDirOverride = null)
+        string? workingDirectory = null, string? pythonInstallDirOverride = null) =>
+        RunUvAsync(arguments, ct, timeout, workingDirectory, pythonInstallDirOverride, null);
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunUvAsync(
+        IEnumerable<string> arguments, CancellationToken ct, TimeSpan timeout,
+        string? workingDirectory, string? pythonInstallDirOverride, RuntimeDependencyInternetAdmission? internet)
     {
-        string uv = await EnsureUvAsync(ct).ConfigureAwait(false);
+        string uv = await EnsureUvAsync(ct, internet).ConfigureAwait(false);
         ProcessStartInfo info = CreateUvStartInfo(uv, arguments, workingDirectory ?? Root, pythonInstallDirOverride);
 
         using var process = new Process { StartInfo = info };
@@ -322,7 +346,8 @@ public static class ManagedPythonRuntime
         // cancel-with-resumable-state: uv extracts into a temp location and renames, downloads stay in the uv cache, and
         // every caller records "installed" only after its final verification, so an interrupted install is reported as a
         // typed 409 failure, never as success, and a re-run repairs it.
-        using GamingChildLease gaming = GamingChildGate.StartOwned(process, ct);
+        GamingChildLease Launch() => GamingChildGate.StartOwned(process, ct);
+        using GamingChildLease gaming = internet == null ? Launch() : internet.Start(Launch);
         Task<string> stdout = process.StandardOutput.ReadToEndAsync();
         Task<string> stderr = process.StandardError.ReadToEndAsync();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(gaming.Token);

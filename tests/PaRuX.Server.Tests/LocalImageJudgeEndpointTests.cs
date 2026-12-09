@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
@@ -52,5 +53,52 @@ public sealed class LocalImageJudgeEndpointTests(ApiSecurityTests.PaRuXFactory f
         Assert.False(state.Ready);
         Assert.Equal("publisher_hash_missing", state.StatusCode);
         Assert.False(Directory.Exists(rendererPath));
+    }
+
+    [LinuxOwnedMediaFact]
+    public async Task Renderer_setup_with_a_local_layout_and_internet_off_never_creates_dependencies()
+    {
+        using var settingsRoot = new TempSettingsDirectory();
+        using var offlineCore = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<InternetSettingsService>();
+            services.AddSingleton(new InternetSettingsService(settingsRoot.Path));
+        }));
+        var directory = Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", "media-diffusers-zimage");
+        Assert.False(Directory.Exists(directory));
+        try
+        {
+            // Linux sparse files provide only layout, never valid model bytes.
+            // If setup incorrectly tries to verify them first it will refuse with a different reason.
+            foreach (PinnedLocalMediaSnapshot.Entry entry in DiffusersZImageLocalSnapshot.Entries)
+            {
+                string file = Path.Combine(directory, "model", entry.FileName);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                using var stream = new FileStream(file, FileMode.CreateNew);
+                stream.SetLength(entry.Bytes);
+            }
+            using HttpClient desktop = offlineCore.CreateClient();
+            desktop.DefaultRequestHeaders.Add("X-PaRuX-Token", offlineCore.Services.GetRequiredService<ServerState>().Token);
+            using HttpResponseMessage response = await desktop.PostAsync(InstallPath, null);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Contains("internet_off", await response.Content.ReadAsStringAsync());
+            var state = await desktop.GetFromJsonAsync<ManagedMediaEngineStatus>(Status);
+            Assert.NotNull(state);
+            Assert.True(state.ModelInstalled);
+            Assert.Equal("internet_off", state.StatusCode);
+            Assert.False(Directory.Exists(Path.Combine(directory, "venv")));
+            Assert.False(Directory.Exists(Path.Combine(directory, "semantic-judge")));
+            Assert.False(File.Exists(Path.Combine(directory, "last-install-error.txt")));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+    private sealed class TempSettingsDirectory : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("offline-diffusers-settings-fixture-");
+        public string Path => _root.FullName;
+        public void Dispose() => _root.Delete(recursive: true);
     }
 }

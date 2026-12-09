@@ -31,6 +31,9 @@ namespace PaRuX.Services
             }
             return status.StatusCode switch
             {
+                "internet_off" => t(
+                    "Turn on Internet in PaRuX to prepare the Diffusers runtime. No model files will be downloaded.",
+                    "Attiva Internet in PaRuX per preparare il runtime Diffusers. Non verranno scaricati file del modello."),
                 "model_integrity_failed" => t(
                     "The local Diffusers files did not match the expected version. Restore the exact files before retrying setup.",
                     "I file locali di Diffusers non corrispondono alla versione attesa. Ripristina i file esatti prima di riprovare."),
@@ -62,8 +65,8 @@ namespace PaRuX.Services
         public static bool CanValidateLocalJudge(ManagedMediaEngineStatus status) =>
             status.Ready && status.SemanticJudgeStatusCode == "validation_required";
 
-        /// <summary>The install button makes sense for every state except ready and the hardware refusal that a reinstall cannot fix.</summary>
+        /// <summary>The install button is available when setup can make progress.</summary>
         public static bool CanInstall(ManagedMediaEngineStatus status) =>
-            !(status.Ready || status.StatusCode is "ready" or "cuda_unavailable" or "publisher_hash_missing");
+            !(status.Ready || status.StatusCode is "ready" or "cuda_unavailable" or "publisher_hash_missing" or "internet_off");
     }
 }

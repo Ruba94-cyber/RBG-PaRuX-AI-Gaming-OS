@@ -68,9 +68,9 @@ public static class ManagedMediaV2Endpoints
             }
         }).RequireDesktopOwner();
 
-        app.MapGet("/api/v2/media/engines/diffusers", (LocalRuntimeService runtime) =>
+        app.MapGet("/api/v2/media/engines/diffusers", (LocalRuntimeService runtime, InternetSettingsService internet) =>
         {
-            ManagedMediaEngineStatus status = new ManagedDiffusersImageEngine(runtime).GetStatus();
+            ManagedMediaEngineStatus status = new ManagedDiffusersImageEngine(runtime).GetSetupStatus(internet);
             status.SemanticJudgeStatusCode = new ManagedClipImageJudge().GetStatus().StatusCode;
             return Results.Ok(status);
         });
@@ -79,7 +79,7 @@ public static class ManagedMediaV2Endpoints
             Results.Ok(new ManagedClipImageJudge().GetStatus()));
 
         app.MapPost("/api/v2/media/engines/diffusers/install", async (
-            bool? localJudgeOnly, LocalRuntimeService runtime, CancellationToken ct) =>
+            bool? localJudgeOnly, LocalRuntimeService runtime, InternetSettingsService internet, CancellationToken ct) =>
         {
             try
             {
@@ -95,7 +95,7 @@ public static class ManagedMediaV2Endpoints
                 }
                 else
                 {
-                    result = await renderer.InstallAsync(null, ct).ConfigureAwait(false);
+                    result = await renderer.InstallAsync(internet, null, ct).ConfigureAwait(false);
                     if (!result.Status.Ready)
                         return Results.Conflict(new { error = result.Validation, engine = result.Status });
                 }
