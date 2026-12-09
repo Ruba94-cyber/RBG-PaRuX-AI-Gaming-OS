@@ -1,3 +1,18 @@
+## 2026-12-09 -- Preview verified-source native speech candidates
+
+- The metadata-only preview dynamically reads the official Windows
+  NeMo-Speech.cpp release and the reviewed Parakeet GGUF publisher metadata.
+  It requires exact repository, stable release, architecture, approved
+  licenses, file identity, lengths and publisher SHA-256. It lists
+  candidates, never selects, downloads, installs or enables one.
+- Live metadata reported x64 CPU, Vulkan and CUDA options for v0.3.1,
+  plus the single ~714 MB Parakeet GGUF; no runtime or model bytes were
+  fetched. The first comparison scope now has 19 outcomes in nine areas:
+  local transcription and synthesis are separate outcomes, both NOT RUN.
+- Five preview Python tests, 13 cohort-calculator tests and seven
+  release-plan contracts passed. Native NeMo integration, corpus quality,
+  latency, memory and release readiness remain unverified.
+
 ## 2026-12-09 -- Keep speech synthesis presets local and bounded
 
 - Both synthesis interfaces now normalize named presets, not file paths.

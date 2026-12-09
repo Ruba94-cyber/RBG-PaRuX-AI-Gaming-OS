@@ -284,6 +284,8 @@ are intentional; fill the actual workload hashes, versions and run profile befor
 | media-mask-local | media | BIC-13 | Apply the same mask to a user-selected image, verify unmasked pixels and the original file stay unchanged, then save an edited copy. |
 | media-character-story | media | BIC-13 | From the same character references, compose two scenes in one conversation, keep identity and scene order through local video export, and verify isolation on a fork. Review continuity blind; a successfully encoded clip alone is not a pass. |
 | media-print-revision | media | BIC-13 | Produce a valid dimensioned STL, then edit the existing artifact from a follow-up. Check manifold topology, requested millimetres and unchanged original bytes. |
+| speech-transcribe-local | media | BIC-13 | Transcribe the same pinned offline Italian and English audio, compare word error rate, start-to-text time and peak memory, and demonstrate CPU fallback without treating compatibility metadata as speed evidence. |
+| speech-synthesize-local | media | BIC-13 | Use the same language, text and equivalent local voice from the fixed cohort. Verify intelligibility, time to first audio frame, cancellation and refusal of missing assets without an inference-time download. |
 | rag-source-answer | documents | BIC-10 | Answer verified questions using the same fixed local corpus, open each correct source at its evidence, and abstain rather than citing irrelevant results on a held-out question. |
 | rag-incremental-source | documents | BIC-10 | Modify one watched local document and verify correct updated citations without leaking another workspace. Match the shared single-document outcome first; evaluate recursive folders and Gaming pause separately before claiming an advantage. |
 | training-recipe-review | training | BIC-13 | Prepare labeled rows from the same permitted local dataset, preview and save the exact data, then change a row after review and verify the stale approval cannot save it. |
@@ -293,6 +295,13 @@ are intentional; fill the actual workload hashes, versions and run profile befor
 | corporate-offline-start | corporate | BIC-15 | In the same clean standard-user Windows environment, use the agreed offline local runtime and open a synthetic document with no unapproved network traffic or administrative change. |
 | gaming-tv-controller | gaming | PRX-GAM | With separately authorized launch, confirm Playnite behavior both with TV connected at login and on hot-plug; navigate with a controller and verify session return without losing user settings. |
 | android-paired-control | android | PRX-AUTO-003 | From a physically paired authorized phone, review a private run, stop it and verify state; revoke pairing and confirm subsequent control is refused. |
+
+The native ASR candidate preview, `python tools/validation-runs/preview-native-speech-assets.py --live`,
+reads official release and Hub metadata only. It reports stable Windows CPU/Vulkan/CUDA artifact choices where
+available, the publisher's single Parakeet GGUF, the licenses and the required byte lengths and SHA-256 values.
+It downloads no assets, selects no backend or default model, and does not change installed runtimes.
+Freeze the selected archive, declared attribution, model revision and workload before authorized native trials.
+Use an explicit verified model path in the trial so an upstream default cannot silently fetch a different weight.
 
 ## Windows performance acceptance
 
