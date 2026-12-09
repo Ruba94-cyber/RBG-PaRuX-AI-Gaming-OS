@@ -640,10 +640,15 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
         return _supportedEfforts;
     }
 
+    private static readonly UTF8Encoding StrictCompletionUtf8 = new(false, true);
+
     internal static TextQualityCompletion ParseCompletion(byte[] bytes, string? expectedAlias = null)
     {
         try
         {
+            // Do not defer validation of raw bytes to the selected content field. Invalid text
+            // in the envelope cannot be evidence even if it is in an otherwise unused field.
+            StrictCompletionUtf8.GetCharCount(bytes);
             using JsonDocument doc = JsonDocument.Parse(bytes,
                 new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             JsonElement root = doc.RootElement;
@@ -665,6 +670,11 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
                 || !choice.TryGetProperty("message", out JsonElement message) || message.ValueKind != JsonValueKind.Object
                 || (message.TryGetProperty("role", out JsonElement role)
                     && (role.ValueKind != JsonValueKind.String || role.GetString() != "assistant"))
+                || (message.TryGetProperty("tool_calls", out JsonElement toolCalls)
+                    && toolCalls.ValueKind != JsonValueKind.Null
+                    && (toolCalls.ValueKind != JsonValueKind.Array || toolCalls.GetArrayLength() != 0))
+                || (message.TryGetProperty("function_call", out JsonElement functionCall)
+                    && functionCall.ValueKind != JsonValueKind.Null)
                 || !message.TryGetProperty("content", out JsonElement content) || content.ValueKind != JsonValueKind.String
                 || string.IsNullOrWhiteSpace(content.GetString()))
                 throw InvalidCompletion();
@@ -676,9 +686,10 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
             }
             return new TextQualityCompletion(content.GetString()!, reason);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or DecoderFallbackException or InvalidOperationException)
         {
-            // Do not surface runtime response text, which may contain model output.
+            // System.Text.Json can report an unpaired escaped surrogate from GetString as
+            // InvalidOperationException. Keep all text decoding failures on the same ledger path.
             throw InvalidCompletion();
         }
     }

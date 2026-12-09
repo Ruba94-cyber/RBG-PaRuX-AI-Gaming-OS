@@ -95,11 +95,33 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
     [InlineData("""{"choices":[{"index":1,"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
     [InlineData("""{"choices":[{"message":{"role":"user","content":"PARUX"},"finish_reason":"stop"}]}""")]
     [InlineData("""{"choices":[{"message":{"content":"PARUX"},"finish_reason":true}]}""")]
+    [InlineData("""{"choices":[{"message":{"content":"PARUX","tool_calls":[{}]},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"choices":[{"message":{"content":"PARUX","function_call":{}},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"choices":[{"message":{"content":"\ud800"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"model":"\udfff","choices":[{"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
     [InlineData("""{"choices":""")]
     public void AmbiguousOrContradictoryQualityEnvelopesCannotScore(string json)
     {
         Assert.Throws<InvalidDataException>(() =>
             LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes(json), "candidate"));
+    }
+
+    [Fact]
+    public void InvalidUtf8BytesInAnUnusedResponseFieldCannotScore()
+    {
+        byte[] prefix = "{\"ignored\":\""u8.ToArray();
+        byte[] suffix = "\",\"choices\":[{\"message\":{\"content\":\"PARUX\"},\"finish_reason\":\"stop\"}]}"u8.ToArray();
+        byte[] bytes = [.. prefix, 0xC0, 0xAF, .. suffix];
+        Assert.Throws<InvalidDataException>(() => LlamaTextQualitySession.ParseCompletion(bytes));
+    }
+
+    [Fact]
+    public void ValidSupplementaryCharactersAndEmptyToolMetadataStillScore()
+    {
+        var result = LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes(
+            """{"choices":[{"message":{"content":"\ud83c\udf1f","tool_calls":[],"function_call":null},"finish_reason":"stop"}]}"""));
+        Assert.Equal("🌟", result.Content);
+        Assert.Equal("stop", result.FinishReason);
     }
 
     [Fact]
@@ -136,6 +158,25 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
         Assert.Equal(expectedOutcome, evidence.Cases[^1].Outcome);
         Assert.Equal(expectedFinish, evidence.Cases[^1].FinishReason);
         Assert.Equal(malformed ? 1 : 0, evidence.ErrorCount);
+    }
+
+    [Theory]
+    [InlineData("""{"choices":[{"message":{"content":"\ud800"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"choices":[{"message":{"content":"PARUX","tool_calls":[{}]},"finish_reason":"stop"}]}""")]
+    public async Task Last_case_unicode_or_tool_metadata_failure_is_retained_as_failed_evidence(string wire)
+    {
+        string finalCase = CandidateTextQualitySuite.Cases[^1].Id;
+        var runtime = new FakeRuntime((item, _) => Task.FromResult(item.Id != finalCase
+            ? new TextQualityCompletion(item.Expected, "stop")
+            : LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes(wire))));
+        CandidateTextQualityRunResult run = await Runner(runtime).RunAsync(_candidate.Key, "model.gguf", CancellationToken.None);
+
+        Assert.Equal("Failed", run.Status);
+        Assert.True(run.Committed);
+        var evidence = Assert.Single(_ledger.Load().Quality);
+        Assert.False(evidence.Completed);
+        Assert.Equal(1, evidence.ErrorCount);
+        Assert.Equal("error", evidence.Cases[^1].Outcome);
     }
 
     [Fact]

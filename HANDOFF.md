@@ -1,3 +1,14 @@
+## 2026-12-09 — Keep malformed text and tool calls out of quality evidence
+
+- The text-only candidate runner refuses invalid UTF-8 anywhere in the envelope, malformed
+  Unicode in its answer fields, and nonempty tool or function calls rather than scoring the
+  accompanying text. Valid supplementary characters and empty optional tool metadata still work.
+- Reproduced an unpaired-surrogate decoding error bypassing the previous typed parser refusal
+  in an isolated .NET harness; the same bytes now record a failed final case. Linux Release:
+  241 xUnit tests passed, including eight new cases and all 7 plan contracts, with zero fails
+  or skips. Pinned Windows runtimes and dedicated live coding/reasoning/tool-use quality
+  benchmarks remain NOT RUN or open. AUTO authority and historical evidence are unchanged.
+
 ## 2026-12-09 — Keep the image-to-3D depth model cache-only
 
 - A depth run resolves one existing local Hub snapshot using only the required config,
