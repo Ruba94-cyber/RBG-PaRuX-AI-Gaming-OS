@@ -8,10 +8,10 @@ namespace PaRuX.Server.Tests;
 public sealed class PlayniteRealEnvironmentProbe(ITestOutputHelper output)
 {
     /// <summary>Opt-in READ-ONLY probe of the real Playnite on this PC (PARUX_PLAYNITE_REAL=1): detection and Aniki theme state. Starts and writes nothing.</summary>
-    [Fact]
+    [OptInWindowsAcceptanceFact("PARUX_PLAYNITE_REAL", requiresOne: true)]
     public void Describe_the_real_playnite_and_theme_without_changing_anything()
     {
-        if (Environment.GetEnvironmentVariable("PARUX_PLAYNITE_REAL") != "1") return;
+        Assert.Equal("1", Environment.GetEnvironmentVariable("PARUX_PLAYNITE_REAL"));
         var env = new PaRuX.Server.Orchestration.Gaming.Playnite.WindowsPlayniteEnvironment();
         var c = new PaRuX.Server.Orchestration.Gaming.Playnite.PlayniteLocator(env).Detect(null);
         output.WriteLine($"PLAYNITE detected={c.Detected} kind={c.InstallKind} source={c.Source} ver={c.Version} fullscreen={c.FullscreenExe is not null} running={c.Running}");
@@ -30,12 +30,15 @@ public sealed class PlayniteRealEnvironmentProbe(ITestOutputHelper output)
 
 public sealed class PlayniteRealLibraryProbe(ITestOutputHelper output)
 {
-    [Fact]
+    [OptInWindowsAcceptanceFact("PARUX_PLAYNITE_LIBRARY")]
     public void Describe_a_real_library_copy_when_provided()
     {
-        string? folder = Environment.GetEnvironmentVariable("PARUX_PLAYNITE_LIBRARY");
-        if (string.IsNullOrWhiteSpace(folder)) return;
-        foreach (PlayniteImportGame g in PlayniteLibraryReader.Read(folder))
+        string folder = Environment.GetEnvironmentVariable("PARUX_PLAYNITE_LIBRARY")
+            ?? throw new InvalidOperationException("The read-only copy was not configured.");
+        Assert.True(Directory.Exists(folder), "The configured Playnite copy is unavailable.");
+        var games = PlayniteLibraryReader.Read(folder);
+        Assert.NotEmpty(games);
+        foreach (PlayniteImportGame g in games)
             output.WriteLine($"{(g.Importable ? "IMPORT" : "skip  ")} | {g.Kind,-11} | {g.Name} | {g.EmulatorId} | rom={g.GameFilePath.Length > 0} cover={g.CoverPath.Length > 0} fav={g.Favorite} sec={g.PlaySeconds} | {g.SkipReason}");
     }
 }

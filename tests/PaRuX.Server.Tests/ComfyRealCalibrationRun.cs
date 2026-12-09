@@ -4,17 +4,6 @@ using Xunit;
 
 namespace PaRuX.Server.Tests;
 
-internal sealed class ComfyRealCalibrationFactAttribute : FactAttribute
-{
-    public ComfyRealCalibrationFactAttribute()
-    {
-        if (!OperatingSystem.IsWindows())
-            Skip = "NOT RUN: native Windows and an eligible GPU are required.";
-        else if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PARUX_COMFY_REAL_ROOT")))
-            Skip = "NOT RUN: the owner has not configured the isolated GPU pilot.";
-    }
-}
-
 /// <summary>
 /// Real-GPU measurement driver. Reports NOT RUN unless the isolated Windows pilot is configured.
 /// PARUX_COMFY_REAL_ROOT = folder holding comfy/ (ComfyUI code copy), venv/ (uv env) and data/ (isolated output).
@@ -24,7 +13,7 @@ internal sealed class ComfyRealCalibrationFactAttribute : FactAttribute
 [Trait("Category", "RealGpu")]
 public sealed class ComfyRealCalibrationRun
 {
-    [ComfyRealCalibrationFact]
+    [OptInWindowsAcceptanceFact("PARUX_COMFY_REAL_ROOT")]
     public async Task Real_run_on_this_pc()
     {
         string root = Environment.GetEnvironmentVariable("PARUX_COMFY_REAL_ROOT")

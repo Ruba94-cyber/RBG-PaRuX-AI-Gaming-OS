@@ -1,3 +1,15 @@
+## 2026-12-09 -- Report unconfigured Playnite pilots as not run
+
+- The opt-in installed-app and read-only library probes use the same
+  explicit NOT RUN discovery guard as the GPU calibration pilot. A
+  configured library directory must exist and contain records.
+  No game, Playnite process or theme installer was started.
+- Linux Release: 381 Playnite fixture and plan tests passed, zero
+  failed, and two existing native cases were skipped. The three
+  separately selected Playnite and CUDA pilots all reported NOT RUN.
+  Native startup, TV, physical controller and copied real-library
+  validation remain NOT RUN.
+
 ## 2026-12-09 -- Refuse ambiguous Computer Use verifier receipts
 
 - Core refuses duplicate evidence names in the result and receipt,
