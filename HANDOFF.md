@@ -1,3 +1,16 @@
+## 2026-12-09 -- Limit SDK load before the full diagnostic
+
+- This commit (base `05e7acf3`) bounds the integrated local wrapper's
+  restore, build, discovery and focused test commands before the
+  separately throttled full suite. It uses one MSBuild node, at
+  most two logical .NET processors, no node reuse/shared compiler,
+  and serial NuGet restore. The wrapper preserves a one-processor
+  preference and restores the original environment after errors.
+- Six synthetic PowerShell command fixtures passed; a real
+  subprocess returned its unchanged exit code. The existing native
+  architecture guard and exact plan contracts were rechecked.
+  Native load/thermals and the full Windows suites remain NOT RUN.
+
 ## 2026-12-09 -- Reject incomplete desktop sign-in callback authority
 
 - This commit (base `e1dbcd6f`) makes both internal Microsoft and

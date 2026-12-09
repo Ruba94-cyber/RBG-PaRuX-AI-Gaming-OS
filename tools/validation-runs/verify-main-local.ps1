@@ -28,6 +28,7 @@ $ResultsDirectory = Join-Path ([System.IO.Path]::GetFullPath($ResultsDirectory))
     [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $ResultsDirectory | Out-Null
 . (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
+. (Join-Path $PSScriptRoot 'foreground-validation-dotnet.ps1')
 . (Join-Path $root 'scripts\pre-signing-receipt.ps1')
 
 # This run marker is diagnostic evidence, not a Release Readiness verdict.
@@ -58,7 +59,7 @@ $uiTests = Join-Path $root 'tests\PaRuX.UITests\PaRuX.UITests.csproj'
 function Invoke-Checked([string]$Name, [string[]]$Arguments) {
     $results.lastStage = $Name
     Write-Host "[PaRuX local validation] $Name" -ForegroundColor Cyan
-    & $dotnet @Arguments
+    Invoke-PaRuXForegroundDotnet -Dotnet $dotnet -Arguments $Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "$Name failed (exit code $LASTEXITCODE). Keep logs in $ResultsDirectory for diagnosis."
     }
@@ -117,7 +118,9 @@ try {
     # actual compiled xUnit discovery list BEFORE claiming a successful local gate.
     $results.lastStage = 'Discover compiled server tests'
     Write-Host '[PaRuX local validation] Discover compiled server tests' -ForegroundColor Cyan
-    $testLines = @(& $dotnet test $serverTests -c Release -p:Platform=x64 --no-build --no-restore --list-tests --nologo 2>&1)
+    $testLines = @(Invoke-PaRuXForegroundDotnet -Dotnet $dotnet -Arguments @(
+        'test', $serverTests, '-c', 'Release', '-p:Platform=x64', '--no-build', '--no-restore', '--list-tests', '--nologo'
+    ) 2>&1)
     if ($LASTEXITCODE -ne 0) { throw "Server test discovery failed (exit code $LASTEXITCODE)." }
     $discovered = [string]::Join("`n", [string[]]$testLines)
     # Single source for discovery, execution selection and per-class TRX evidence.

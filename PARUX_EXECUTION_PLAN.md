@@ -238,6 +238,10 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
   from the compiled discovery snapshot are executed; its exact method inventory must match result definitions, with skips reported separately. A zero exit without evidence cannot advance progress.
   The integrated `verify-main-local.ps1 -FullSuite` delegates the full server diagnostic to this
   runner in an isolated Release/x64 child and requires a fresh, complete, exact-source summary.
+  Before that full-runner stage, the integrated wrapper also limits its own SDK restores, builds,
+  discovery and focused tests to one MSBuild node and at most two logical .NET processors,
+  preserving a stricter one-processor setting. It restores the calling environment and keeps
+  normal compiler reuse off for those child commands. This is not a native CPU/thermal benchmark.
   Skips propagate to the integrated result; this is not physical acceptance.
   The local `throttled-summary.json` records active, completed, reused and not-run batches with separate
   counts and a hardware NOT RUN marker. Dirty runs are isolated diagnostics. The readiness dashboard accepts
