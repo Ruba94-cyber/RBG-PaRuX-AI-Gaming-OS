@@ -168,8 +168,10 @@ namespace PaRuX.Views
             var panel = new StackPanel { Spacing = 4 };
             var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             head.Children.Add(new TextBlock { Text = model.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            string statusText = model.Installed
-                ? (StartItalian ? "Installato" : "Installed")
+            bool speechPackages = model.Installed && model.Type == "speech";
+            string statusText = speechPackages
+                ? (StartItalian ? "Pacchetti installati" : model.StatusLine)
+                : model.Installed ? (StartItalian ? "Installato" : "Installed")
                 : model.StatusLine == "Queued" ? (StartItalian ? "In coda" : "Queued") : model.StatusLine;
             var state = new TextBlock { Text = statusText, FontSize = 12, Opacity = model.Installed ? 1.0 : 0.8 };
             AutomationProperties.SetAutomationId(state, id + "_Status");
@@ -177,7 +179,8 @@ namespace PaRuX.Views
             panel.Children.Add(head);
             if (model.SizeLine.Length > 0) panel.Children.Add(new TextBlock { Text = model.SizeLine, FontSize = 12, Opacity = 0.8 });
             if (model.LicenseLine.Length > 0) panel.Children.Add(new TextBlock { Text = model.LicenseLine, FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap });
-            if (model.Detail.Length > 0) panel.Children.Add(new TextBlock { Text = model.Detail, FontSize = 12, Opacity = 0.72, TextWrapping = TextWrapping.Wrap });
+            string detail = speechPackages ? MediaEngineHubPresenter.SpeechModelsNotVerified(StartItalian) : model.Detail;
+            if (detail.Length > 0) panel.Children.Add(new TextBlock { Text = detail, FontSize = 12, Opacity = 0.72, TextWrapping = TextWrapping.Wrap });
             if (model.ShowProgress)
             {
                 var bar = new ProgressBar { Minimum = 0, Maximum = 1, IsIndeterminate = model.Indeterminate };

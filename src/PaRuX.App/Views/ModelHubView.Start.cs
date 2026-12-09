@@ -294,7 +294,7 @@ namespace PaRuX.Views
             "image" => it ? "Motore immagini (ComfyUI)" : "Image engine (ComfyUI)",
             "edit" => it ? "Motore modifica immagini (ComfyUI)" : "Image-edit engine (ComfyUI)",
             "video" => it ? "Motore video (ComfyUI)" : "Video engine (ComfyUI)",
-            "speech" => it ? "Motore voce" : "Speech engine",
+            "speech" => it ? "Pacchetti del motore vocale" : "Speech runtime packages",
             "music" => it ? "Motore musica" : "Music engine",
             "3d" => it ? "Motore da immagine a 3D" : "Image-to-3D engine",
             _ => fallback

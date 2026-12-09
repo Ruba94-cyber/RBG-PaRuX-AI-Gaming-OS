@@ -37,6 +37,21 @@ public sealed class MediaHubSelectionPresenterTests
     private static readonly MediaEngineDefinition Image = MediaEngineHubPresenter.Engines[0];
 
     [Fact]
+    public void Installed_speech_packages_never_claim_model_readiness_even_with_old_core_copy()
+    {
+        MediaEngineDefinition speech = MediaEngineHubPresenter.Engines.Single(entry => entry.Type == "speech");
+        var status = Status("completed", true);
+        status.Message = "Speech is set up.";
+        var card = MediaEngineHubPresenter.Present(speech, status);
+        Assert.True(card.Installed);
+        Assert.False(card.ButtonEnabled);
+        Assert.Equal("Packages installed", card.StatusLine);
+        Assert.Contains("not verified", card.Detail);
+        Assert.Contains("does not download", card.Detail);
+        Assert.Contains("non verificati", MediaEngineHubPresenter.SpeechModelsNotVerified(italian: true));
+    }
+
+    [Fact]
     public void Ready_engine_shows_installed_with_size_and_licence_and_no_action()
     {
         var card = MediaEngineHubPresenter.Present(Image, Status("completed", true,

@@ -252,13 +252,16 @@ public sealed class MediaSetupService
                 bool blocked = plan.Steps.Any(s => s.State == MediaSetupStepState.Blocked);
                 status.State = status.Ready ? "completed" : blocked ? "blocked" : "idle";
                 status.Message = plan.Ready
-                    ? status.Ready ? Label(type) + " is set up." : Label(type) + " files are present. Verify the pinned companions before using this setup."
+                    ? status.Ready ? SetupCompleteMessage(type) : Label(type) + " files are present. Verify the pinned companions before using this setup."
                     : blocked ? plan.Steps.First(s => s.State == MediaSetupStepState.Blocked).Detail
                     : Label(type) + " needs " + string.Join(", ", plan.Steps.Where(s => s.State == MediaSetupStepState.Pending).Select(s => s.Title)) + ".";
             }
             return status;
         }
     }
+
+    private static string SetupCompleteMessage(string type) => type == "speech"
+        ? MediaSetupPlanner.SpeechPackagesReady : Label(type) + " is set up.";
 
     private static string Label(string type) => type switch
     {
@@ -417,7 +420,7 @@ public sealed class MediaSetupService
                 || (verifiedStamp != null && string.Equals(verifiedStamp, after.CompanionInventoryStamp, StringComparison.Ordinal)
                     && string.Equals(verifiedCheckpoint, CheckpointName(after, type), StringComparison.OrdinalIgnoreCase));
             if (after.Ready && (!checkedCompanions || checkpointMatches))
-                Finish("completed", Label(type) + " is set up.", null, null,
+                Finish("completed", SetupCompleteMessage(type), null, null,
                     checkedCompanions, CheckpointName(after, type), after.CompanionInventoryStamp);
             else if (after.Ready)
                 Finish("failed", "The active checkpoint changed during verification. Verify the setup again.", null, companionsStepId);

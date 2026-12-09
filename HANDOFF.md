@@ -1,3 +1,19 @@
+## 2026-12-09 -- Distinguish speech packages from model verification
+
+- The setup API, Model Hub and Settings distinguish detected Python
+  speech packages from unverified voice and transcription models. The
+  installed package action remains disabled, including with older Core
+  status copy; no model install, routing or inference behavior changes.
+- A live metadata-only check found the official NeMo-Speech.cpp v0.3.1
+  Windows x64 CPU, Vulkan and CUDA options. The fixed CPU trial's
+  official archive and 713,975,456-byte Parakeet GGUF both passed exact
+  publisher length and SHA-256 checks on Linux, plus the required headers
+  and bundled runtime notices. Neither input was installed or run.
+- 165 focused Linux tests and 73 additional UI source-contract tests
+  passed without skips, along with nine Python asset-gate fixtures.
+  Native WinUI, Windows execution, offline transcription accuracy,
+  speech output, latency and resource usage remain NOT RUN.
+
 ## 2026-12-09 -- Index bounded ECMAScript declarations without execution
 
 - Acornima parses .js, .mjs and .cjs within source, token and declaration

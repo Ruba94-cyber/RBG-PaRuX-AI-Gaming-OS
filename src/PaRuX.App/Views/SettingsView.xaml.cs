@@ -4153,8 +4153,9 @@ namespace PaRuX.Views
             try
             {
                 SpeechEngineStatus status = await SpeechClient.Current.GetStatusAsync(CancellationToken.None);
-                SpeechEngineStatusText.Text = T("STT (Parakeet): ", "STT (Parakeet): ") + (status.SttInstalled ? T("installed", "installato") : T("not installed", "non installato"))
-                    + T("    ·    TTS (Kokoro): ", "    ·    TTS (Kokoro): ") + (status.TtsInstalled ? T("installed", "installato") : T("not installed", "non installato"));
+                SpeechEngineStatusText.Text = T("STT package (Parakeet): ", "Pacchetto STT (Parakeet): ") + (status.SttInstalled ? T("installed", "installato") : T("not installed", "non installato"))
+                    + T("    ·    TTS package (Kokoro): ", "    ·    Pacchetto TTS (Kokoro): ") + (status.TtsInstalled ? T("installed", "installato") : T("not installed", "non installato"))
+                    + T("    ·    Local models not verified by setup.", "    ·    Modelli locali non verificati dalla configurazione.");
             }
             catch (Exception ex)
             {

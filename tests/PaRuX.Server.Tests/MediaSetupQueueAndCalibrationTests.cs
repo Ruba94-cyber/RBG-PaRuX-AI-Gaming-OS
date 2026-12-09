@@ -22,6 +22,21 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
     // ---- C1: MediaSetupService FIFO queue & shared ComfyUI -----------------------------------------------------
 
     [Fact]
+    public void Polling_installed_speech_packages_does_not_claim_model_verification()
+    {
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (_, _) => MediaSetupPlanner.PlanSpeech(sttInstalled: true, ttsInstalled: true)
+        };
+        MediaSetupStatus status = service.GetStatus("speech");
+        Assert.Equal("completed", status.State);
+        Assert.True(status.Ready);
+        Assert.Contains("packages are installed", status.Message);
+        Assert.Contains("not verified", status.Message);
+        Assert.Contains("does not download", Assert.Single(status.Steps).Detail);
+    }
+
+    [Fact]
     public async Task Guided_setup_rejects_a_checkpoint_changed_while_queued_before_doing_any_work_for_it()
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

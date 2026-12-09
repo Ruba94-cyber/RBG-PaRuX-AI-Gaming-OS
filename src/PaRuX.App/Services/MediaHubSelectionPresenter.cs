@@ -75,7 +75,7 @@ public static class MediaEngineHubPresenter
         new MediaEngineDefinition("image", "Image engine (ComfyUI)"),
         new MediaEngineDefinition("video", "Video engine (ComfyUI)"),
         new MediaEngineDefinition("edit", "Image-edit engine (ComfyUI)"),
-        new MediaEngineDefinition("speech", "Speech engine"),
+        new MediaEngineDefinition("speech", "Speech runtime packages"),
         new MediaEngineDefinition("3d", "Image-to-3D engine"),
         new MediaEngineDefinition("music", "Music engine")
     };
@@ -91,6 +91,12 @@ public static class MediaEngineHubPresenter
         if (status == null) throw new ArgumentNullException(nameof(status));
         string size = SizeLine(status);
         string license = LicenseLine(status);
+        if (status.Ready && engine.Type == "speech")
+        {
+            // An older Core may also report ready after only detecting Python packages.
+            return new MediaEngineHubCard(engine.Type, engine.Title, AutomationIdFor(engine.Type), true,
+                "Packages installed", size, license, SpeechModelsNotVerified(), "Installed", false, false, false, 0, false);
+        }
         if (status.Ready)
         {
             return new MediaEngineHubCard(engine.Type, engine.Title, AutomationIdFor(engine.Type), true, "Installed",
@@ -125,6 +131,10 @@ public static class MediaEngineHubPresenter
         return new MediaEngineHubCard(engine.Type, engine.Title, AutomationIdFor(engine.Type), false, statusLine,
             size, license, detail, button, enabled, running, card.ShowProgress, card.Progress, card.Indeterminate);
     }
+
+    public static string SpeechModelsNotVerified(bool italian = false) => italian
+        ? "Pacchetti installati. Modelli vocali e di trascrizione non verificati dalla configurazione: l’inferenza non scarica le risorse mancanti."
+        : "Packages are installed. Voice and transcription models are not verified by setup; inference does not download missing assets.";
 
     internal static string SizeLine(MediaSetupStatus status)
     {

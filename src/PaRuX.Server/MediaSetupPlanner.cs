@@ -70,17 +70,20 @@ internal static class MediaSetupPlanner
     internal const long AssistantApproxBytes = 2_740_937_888;
 
     internal const string SpeechStepId = "speech-engine";
-    /// <summary>PyTorch (CUDA) plus the speech packages; the Kokoro and Parakeet weights download on first use.</summary>
+    /// <summary>Approximate package download budget; this setup does not fetch the model weights.</summary>
     internal const long SpeechApproxBytes = 4_000_000_000;
 
-    /// <summary>Speech (text-to-speech and transcription) is one managed Python engine: installed or not.</summary>
+    internal const string SpeechPackagesReady =
+        "Speech runtime packages are installed. Local voice and transcription models are not verified by setup; inference does not download assets.";
+
+    /// <summary>Setup installs packages only, not speech models or their validation evidence.</summary>
     internal static MediaSetupPlan PlanSpeech(bool sttInstalled, bool ttsInstalled) => new(new[]
     {
         sttInstalled && ttsInstalled
-            ? new MediaSetupStep(SpeechStepId, "Speech engine (Kokoro + Parakeet)", MediaSetupStepState.Done, 0,
-                "Runtime packages detected. Use a voice test to confirm the model is ready.", License: SpeechLicense)
-            : new MediaSetupStep(SpeechStepId, "Speech engine (Kokoro + Parakeet)", MediaSetupStepState.Pending, SpeechApproxBytes,
-                "Installs a private Python speech runtime. Voice model files may be fetched on the first online use; package installation alone does not verify local inference.",
+            ? new MediaSetupStep(SpeechStepId, "Speech runtime packages (Kokoro + Parakeet)", MediaSetupStepState.Done, 0,
+                SpeechPackagesReady, License: SpeechLicense)
+            : new MediaSetupStep(SpeechStepId, "Speech runtime packages (Kokoro + Parakeet)", MediaSetupStepState.Pending, SpeechApproxBytes,
+                "Installs a private Python speech runtime only. Inference uses local model files and does not download missing assets.",
                 License: SpeechLicense)
     });
 
