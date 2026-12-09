@@ -1,5 +1,6 @@
 package com.parux.android.ui.chat
 
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,7 +10,7 @@ class ChatErrorsTest {
     @Test
     fun anExpiredPairedTokenTellsTheUserToPairAgain() {
         val response = retrofit2.Response.error<Any>(
-            401, okhttp3.ResponseBody.create(null, ""))
+            401, "".toResponseBody())
         val text = ChatErrors.describe(retrofit2.HttpException(response))
         assertTrue(text.contains("Pair this device again"))
         assertEquals(ChatErrors.PAIR_AGAIN, ChatErrors.forHttpStatus(401, "x"))
@@ -84,6 +85,21 @@ class ChatErrorsTest {
         val failure = ChatErrors.serverFailure(500, """{"error":{"message":"Something odd happened in the router."}}""")
         assertEquals(ChatErrors.Reason.Unknown, failure.reason)
         assertEquals("server_detail|500|Something odd happened in the router.", ChatErrors.render(failure, fakeText))
+    }
+
+    @Test
+    fun localizedHttpStatusStaysAnIntegerAlongsideTheTextDetail() {
+        val failure = ChatErrors.serverFailure(503, """{"error":"Something odd happened in the router."}""")
+        val rendered = ChatErrors.render(failure) { id, args ->
+            assertEquals(com.parux.android.R.string.chat_error_server_detail, id)
+            assertEquals(2, args.size)
+            assertTrue(args[0] is Int)
+            assertEquals(503, args[0])
+            assertTrue(args[1] is String)
+            assertEquals("Something odd happened in the router.", args[1])
+            "localized"
+        }
+        assertEquals("localized", rendered)
     }
 
     @Test

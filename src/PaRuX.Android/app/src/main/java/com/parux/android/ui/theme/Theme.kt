@@ -2,6 +2,7 @@ package com.parux.android.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import android.view.Window
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -83,7 +84,7 @@ fun PaRuXTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            window.statusBarColor = colorScheme.background.toArgb()
+            applyLegacyStatusBarColor(window, colorScheme.background.toArgb())
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
         }
     }
@@ -92,4 +93,14 @@ fun PaRuXTheme(
         colorScheme = colorScheme,
         content = content
     )
+}
+
+
+// Apps targeting API 35 already use the platform's transparent edge-to-edge status bar.
+// Keep the previous explicit tint only where that older API still has an effect.
+@Suppress("DEPRECATION")
+private fun applyLegacyStatusBarColor(window: Window, color: Int) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        window.statusBarColor = color
+    }
 }

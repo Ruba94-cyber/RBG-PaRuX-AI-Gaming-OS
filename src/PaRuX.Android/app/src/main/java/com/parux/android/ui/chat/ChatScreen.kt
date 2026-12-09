@@ -35,7 +35,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -634,7 +634,7 @@ private fun Composer(
         )
         Spacer(Modifier.width(4.dp))
         if (isStreaming) IconButton(onClick = onStop) { Icon(Icons.Default.Stop, contentDescription = stringResource(R.string.common_stop)) }
-        else IconButton(onClick = onSend, enabled = !isMutatingHistory && (text.isNotBlank() || hasAttachment)) { Icon(Icons.Default.Send, contentDescription = stringResource(R.string.common_send)) }
+        else IconButton(onClick = onSend, enabled = !isMutatingHistory && (text.isNotBlank() || hasAttachment)) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.common_send)) }
     }
 }
 

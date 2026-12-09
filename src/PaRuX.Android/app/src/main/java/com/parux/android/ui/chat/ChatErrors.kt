@@ -163,9 +163,9 @@ object ChatErrors {
         val guidance = guidanceRes(failure.reason)
         return when {
             guidance != null && detail != null ->
-                text(guidance, emptyArray()) + "\n" + text(R.string.chat_error_details, arrayOf(failure.httpStatus, detail))
+                text(guidance, emptyArray()) + "\n" + text(R.string.chat_error_details, arrayOf<Any>(failure.httpStatus, detail))
             guidance != null -> text(guidance, emptyArray())
-            detail != null -> text(R.string.chat_error_server_detail, arrayOf(failure.httpStatus, detail))
+            detail != null -> text(R.string.chat_error_server_detail, arrayOf<Any>(failure.httpStatus, detail))
             else -> text(R.string.chat_error_server_no_detail, arrayOf(failure.httpStatus))
         }
     }

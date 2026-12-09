@@ -51,7 +51,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 |---|---|---|
 | Gaming FPS with and without PaRuX (< 2 % regression) | Installed games carry third-party crack files; Claude does not launch them | Owner starts a game; capture by PID, then compare receipt-bound pairs with the evaluator. Review p95/p99 and maximum present intervals separately from the exclusive 2% average-FPS gate |
 | MSI install, upgrade from 4.10.0, downgrade block, repair, uninstall | Needs UAC consent | Owner runs the signed MSI; `scripts/test-msi.ps1` |
-| Android app on a physical phone, pairing, phone-driven automation (PRX-AUTO-005), Internet tunnel | No phone attached | Install the signed APK, pair from Settings |
+| Android app on a physical phone, pairing, phone-driven automation (PRX-AUTO-005), Internet tunnel | Technical unsigned release build and 191 host unit tests passed; device validation NOT RUN | Install the authorized signed APK on a physical phone, pair from Settings and exercise device flows against the exact Windows Core |
 | Clean PC and managed corporate PC (AppLocker/EDR, 8 GB profile) | No such machine | Corporate Lite ZIP on that PC, `tests/corporate/measure-corporate-lite.ps1` |
 | TV, HDR/VRR switching, display modes on a TV | No TV attached | Console mode on the TV |
 | Read-only Playnite installation and library | Opt-in test discovery reports NOT RUN without Windows and explicit inputs | Use `PARUX_PLAYNITE_REAL=1` for installed Playnite metadata or `PARUX_PLAYNITE_LIBRARY` with a nonempty local copy. Filter `PlayniteReal` tests only. Read-only inspection does not verify launch, focus, TV or a physical controller |

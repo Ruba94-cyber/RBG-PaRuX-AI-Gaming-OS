@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.PermMedia
@@ -178,7 +178,7 @@ private fun PaRuXApp(container: AppContainer, openPcRequests: StateFlow<Long>) {
                 NavigationBarItem(
                     selected = tab == PaRuXTab.Chat,
                     onClick = { tab = PaRuXTab.Chat },
-                    icon = { Icon(Icons.Default.Chat, contentDescription = null) },
+                    icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
                     label = { NavLabel(stringResource(PaRuXTab.Chat.label)) }
                 )
                 NavigationBarItem(

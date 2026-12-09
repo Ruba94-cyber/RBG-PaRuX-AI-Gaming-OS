@@ -11,7 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -105,7 +105,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onForgetDevice: () -> Unit) {
                         }
                     }
                     if (status != SettingsConnectionStatus.Unpaired) {
-                        Divider(Modifier.padding(vertical = 12.dp))
+                        HorizontalDivider(Modifier.padding(vertical = 12.dp))
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -147,7 +147,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onForgetDevice: () -> Unit) {
                     QualityProfileRow(stringResource(R.string.settings_quality_balanced), "balanced", state, viewModel)
                     QualityProfileRow(stringResource(R.string.settings_quality_maximum), "maximum-quality", state, viewModel)
                     QualityProfileRow(stringResource(R.string.settings_quality_overnight), "overnight", state, viewModel)
-                    Divider(Modifier.padding(vertical = 10.dp))
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
                     StatusRow(stringResource(R.string.settings_preferred_context), when {
                         state.executionQualityProfile == null -> "—"
                         state.preferredContextTokens <= 0 -> stringResource(R.string.settings_auto)
@@ -178,7 +178,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onForgetDevice: () -> Unit) {
                             }
                         }
                     }
-                    Divider(Modifier.padding(vertical = 8.dp))
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     StatusRow(stringResource(R.string.settings_engine_races), state.engineRaceSummary.total.toString())
                     StatusRow(stringResource(R.string.settings_race_winners), state.engineRaceSummary.completed.toString())
                 }

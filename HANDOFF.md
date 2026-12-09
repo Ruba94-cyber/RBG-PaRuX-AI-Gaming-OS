@@ -1,3 +1,20 @@
+## 2026-12-09 -- Refresh Android companion APIs and formatting coverage
+
+- This commit (base `5e894eb1`) removes the ten Android Kotlin
+  compile warnings observed in the prior technical build. Replace
+  deprecated Compose icons, divider, lifecycle access and test response
+  construction; preserve legacy status-bar tint before Android 15 and
+  defer to the platform's edge-to-edge behavior from Android 15. Chat
+  error formatting retains its integer status and string description.
+- In an isolated JDK 17 / Android SDK 35 build, `assembleRelease`
+  (including release lint and R8) and `testReleaseUnitTest` succeeded:
+  191 tests in 42 suites, with no failures, errors or skips. This build
+  uses the development source marker. A tooling warning about the
+  unavailable SDK metrics directory remains visible.
+- No APK was signed, installed or published. Source-stamped APK
+  verification, native Android behavior including right-to-left layout
+  and status-bar appearance, and paired Windows sessions remain NOT RUN.
+
 ## 2026-12-09 -- Reconcile TypeScript emitted imports with local sources
 
 - This commit (base `e4c9837d`) keeps an exact emitted file as the
