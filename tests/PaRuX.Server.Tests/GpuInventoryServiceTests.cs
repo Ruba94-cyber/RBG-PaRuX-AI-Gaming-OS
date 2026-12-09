@@ -64,6 +64,29 @@ public sealed class GpuInventoryServiceTests
         Assert.True(status.Adapters[0].IsSoftware);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Software_memory_does_not_count_as_acceleration_capacity(bool physicalPresent, bool physicalNvidia)
+    {
+        const long gib = 1024L * 1024 * 1024;
+        var adapters = new List<GpuAdapterStatus>
+        {
+            new() { Index = 0, IsSoftware = true, VendorId = 0x10DE, DedicatedVideoMemoryBytes = 32 * gib }
+        };
+        if (physicalPresent)
+            adapters.Add(new() { Index = 1, VendorId = physicalNvidia ? 0x10DEu : 0x1002u, DedicatedVideoMemoryBytes = 8 * gib });
+
+        GpuInventoryStatus status = GpuInventoryService.BuildStatus(adapters, "test");
+
+        Assert.True(status.Adapters[0].IsSoftware);
+        Assert.Equal(32 * gib, status.Adapters[0].DedicatedVideoMemoryBytes);
+        Assert.Equal((physicalPresent ? 40 : 32) * gib, status.TotalDedicatedVideoMemoryBytes);
+        Assert.Equal(physicalPresent ? 8 * gib : 0, status.LargestDedicatedVideoMemoryBytes);
+        Assert.Equal(physicalNvidia, GpuInventoryService.HasNvidiaAdapterWithDedicatedVram(status));
+    }
+
     [Fact]
     public void Inventory_reports_unsupported_platform_without_attempting_dxgi()
     {

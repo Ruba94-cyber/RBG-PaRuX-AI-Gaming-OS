@@ -63,12 +63,12 @@ public sealed class GpuInventoryService
     internal const uint NvidiaVendorId = 0x10DE;
 
     /// <summary>
-    /// True only when DXGI positively reports an NVIDIA adapter with dedicated video memory. An unavailable
+    /// True only when DXGI positively reports a non-software NVIDIA adapter with dedicated video memory. An unavailable
     /// inventory is not evidence of an NVIDIA card, so it is false.
     /// </summary>
     internal static bool HasNvidiaAdapterWithDedicatedVram(GpuInventoryStatus status) =>
         status.Available
-        && status.Adapters.Any(adapter => adapter.VendorId == NvidiaVendorId && adapter.DedicatedVideoMemoryBytes > 0);
+        && status.Adapters.Any(adapter => !adapter.IsSoftware && adapter.VendorId == NvidiaVendorId && adapter.DedicatedVideoMemoryBytes > 0);
 
     internal static GpuInventoryStatus BuildStatus(IReadOnlyList<GpuAdapterStatus> adapters, string source)
     {
@@ -91,7 +91,7 @@ public sealed class GpuInventoryService
             TotalDedicatedVideoMemoryBytes = SaturatingSum(copy.Select(a => a.DedicatedVideoMemoryBytes)),
             TotalDedicatedSystemMemoryBytes = SaturatingSum(copy.Select(a => a.DedicatedSystemMemoryBytes)),
             TotalSharedSystemMemoryBytes = SaturatingSum(copy.Select(a => a.SharedSystemMemoryBytes)),
-            LargestDedicatedVideoMemoryBytes = copy.Count == 0 ? 0 : copy.Max(a => a.DedicatedVideoMemoryBytes),
+            LargestDedicatedVideoMemoryBytes = copy.Count == 0 ? 0 : copy.Max(a => a.IsSoftware ? 0 : a.DedicatedVideoMemoryBytes),
             Available = true,
             Source = source
         };

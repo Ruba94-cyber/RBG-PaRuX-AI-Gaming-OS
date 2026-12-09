@@ -22,9 +22,9 @@ public sealed class GpuAdapterStatus
 }
 
 /// <summary>Complete GPU inventory for the host. The aggregate fields are sums over every adapter
-/// returned in <see cref="Adapters"/>; LargestDedicatedVideoMemoryBytes remains separate because
-/// a single llama.cpp model cannot automatically treat two independent GPUs as one contiguous
-/// VRAM pool unless the selected runtime is explicitly configured for multi-device offload.</summary>
+/// returned in <see cref="Adapters"/>; LargestDedicatedVideoMemoryBytes considers only non-software
+/// adapters because an emulated adapter is not a GPU execution budget, and independent GPUs are
+/// not one contiguous VRAM pool unless the runtime is configured for multi-device offload.</summary>
 public sealed class GpuInventoryStatus
 {
     public List<GpuAdapterStatus> Adapters { get; set; } = new();

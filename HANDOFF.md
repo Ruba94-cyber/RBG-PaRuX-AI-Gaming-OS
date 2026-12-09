@@ -1,3 +1,15 @@
+## 2026-12-09 -- Exclude software GPUs from physical VRAM admission
+
+- This commit (base `1353b25c`) keeps software adapters and their reported
+  bytes in diagnostic inventory, but ignores them when measuring the
+  largest hardware dedicated VRAM capacity and gating NVIDIA-only
+  runtime offers. Raw rows and diagnostic totals are unchanged.
+- 204 focused Release managed tests passed, zero failed, two skipped.
+  Fixtures covered software-only, mixed software/AMD and mixed
+  software/NVIDIA observations and adjacent runtime/fit contracts.
+- The native Windows AMD/Intel dedicated VRAM probes were NOT RUN, as
+  were physical eGPU and native runtime admission checks.
+
 ## 2026-12-09 -- Retain conservative precision for matching source declarations
 
 - This commit (base `3e8ea7ce`) accepts an explicit publisher date and
