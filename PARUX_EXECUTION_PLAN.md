@@ -316,6 +316,11 @@ available, the publisher's single Parakeet GGUF, the licenses and the required b
 It downloads no assets, selects no backend or default model, and does not change installed runtimes.
 Freeze the selected archive, declared attribution, model revision and workload before authorized native trials.
 Use an explicit verified model path in the trial so an upstream default cannot silently fetch a different weight.
+For the fixed Windows x64 CPU comparison, `python tools/validation-runs/check-native-asr-pilot.py --archive <zip> --model <gguf>`
+checks explicitly provided local inputs against the pinned lengths and publisher SHA-256 values.
+The archive-only form leaves model verification NOT RUN. The checker inspects the archive's x64 CLI
+header and bundled attribution without extraction. This is a fixed baseline for one comparison, not
+a default or discovery-list entry; installation, offline transcription, quality and latency remain NOT RUN.
 
 ## Windows performance acceptance
 

@@ -1,3 +1,15 @@
+## 2026-12-09 -- Check fixed native ASR pilot inputs without installing
+
+- This commit adds a read-only input gate for the selected Windows x64 CPU
+  comparison. It checks the complete archive and optional model against
+  exact length and publisher SHA-256, inspects the CLI header and runtime
+  attribution in memory, and never starts a process or downloads inputs.
+  The fixed trial does not replace live model/runtimes discovery.
+- The authentic publisher CPU archive passed static input validation on
+  Linux. Four pilot fixtures, 19 preview and coverage checks, and seven
+  release-plan contracts passed. Real model bytes, installation, native ASR
+  accuracy, timings and memory remain NOT RUN.
+
 ## 2026-12-09 -- Expand the measurable Windows workflow inventory
 
 - This commit adds ten distinct acceptance outcomes to the canonical
