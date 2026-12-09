@@ -183,6 +183,31 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
     }
 
     [Fact]
+    public void Confirm_cannot_save_after_elapsed_deadline_even_before_the_timer_callback_runs()
+    {
+        var clock = new ManualClock();
+        var api = new FakeApi();
+        using var service = Make(api, timeout: TimeSpan.FromSeconds(15), clock: clock);
+        Assert.Equal(15, service.Request(new(Monitor, 3840, 2160, 120)).SecondsRemaining);
+
+        clock.JumpUtc(TimeSpan.FromHours(3));
+        clock.AdvanceElapsed(TimeSpan.FromSeconds(5));
+        Assert.Equal(10, service.Status().SecondsRemaining);
+
+        clock.JumpUtc(TimeSpan.FromHours(-6));
+        clock.AdvanceElapsed(TimeSpan.FromSeconds(10));
+        Assert.Equal(0, service.Status().SecondsRemaining);
+        Assert.False(service.Confirm().Pending);
+        Assert.DoesNotContain(api.Log, x => x.StartsWith("perm", StringComparison.Ordinal));
+        Assert.Equal(1920, api.Now.Width);
+        Assert.False(File.Exists(_record));
+
+        api.Log.Clear();
+        clock.FireDue();
+        Assert.Empty(api.Log);
+    }
+
+    [Fact]
     public void Confirm_saves_the_mode_and_clears_the_restore_point()
     {
         var api = new FakeApi();
@@ -356,12 +381,17 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
     private sealed class ManualClock : TimeProvider
     {
         private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+        private long _timestamp;
         private Action? _fire;
         public override DateTimeOffset GetUtcNow() => _now;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _timestamp;
+        public void JumpUtc(TimeSpan interval) => _now += interval;
+        public void AdvanceElapsed(TimeSpan interval) => _timestamp += interval.Ticks;
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             Assert.Equal(Timeout.InfiniteTimeSpan, period);
-            _fire = () => { _now += dueTime; callback(state); };
+            _fire = () => { JumpUtc(dueTime); AdvanceElapsed(dueTime); callback(state); };
             return new FixtureTimer();
         }
 

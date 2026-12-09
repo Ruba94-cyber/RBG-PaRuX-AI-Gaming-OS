@@ -24,6 +24,7 @@ public sealed class GamingDisplayModeService : IDisposable
     private readonly object _gate = new();
     private PendingRecord? _pending;
     private DisplayModeEntry? _applied;
+    private long? _confirmationStartedAt;
     private ITimer? _timer;
     private readonly TimeProvider _clock;
     private long _generation; // identifies the pending change a timer callback belongs to
@@ -49,10 +50,14 @@ public sealed class GamingDisplayModeService : IDisposable
         lock (_gate)
         {
             if (_pending is null) return new(false, null, 0, _lastMessage);
-            int seconds = (int)Math.Max(0, Math.Ceiling((_pending.DeadlineUtc - _clock.GetUtcNow().UtcDateTime).TotalSeconds));
+            int seconds = (int)Math.Max(0, Math.Ceiling(ConfirmationRemaining().TotalSeconds));
             return new(true, _pending.DisplayId, seconds, _lastMessage);
         }
     }
+
+    private TimeSpan ConfirmationRemaining() => _confirmationStartedAt is long start
+        ? _timeout - _clock.GetElapsedTime(start)
+        : TimeSpan.Zero; // A record from an earlier process is restore-only.
 
     /// <summary>Distinct modes the driver lists for a known monitor (largest first, bounded).</summary>
     public IReadOnlyList<GamingDisplayModeOptionDto> Modes(string displayId)
@@ -144,6 +149,7 @@ public sealed class GamingDisplayModeService : IDisposable
             }
             _pending = record;
             _applied = target;
+            _confirmationStartedAt = _clock.GetTimestamp();
             _timer?.Dispose();
             long generation = ++_generation;
             _timer = _clock.CreateTimer(_ => { try { TimedRevert(generation); } catch { } },
@@ -168,6 +174,10 @@ public sealed class GamingDisplayModeService : IDisposable
                 _lastMessage = "The pending display mode changed or could not be verified. It was not saved; the restore point was kept.";
                 return Status();
             }
+            // The timeout callback may already be queued but waiting for
+            // this gate. Never persist a mode after its confirmation window.
+            if (ConfirmationRemaining() <= TimeSpan.Zero)
+                return Revert("The change was not confirmed in time and was reverted.");
             if (!_api.ApplyPermanent(id, _applied))
             {
                 // Keep both the restore journal and automatic timeout.
@@ -183,6 +193,7 @@ public sealed class GamingDisplayModeService : IDisposable
             _timer = null;
             _pending = null;
             _applied = null;
+            _confirmationStartedAt = null;
             _generation++;
             DeleteRecord();
             _lastMessage = "Display change confirmed and saved.";
@@ -216,6 +227,7 @@ public sealed class GamingDisplayModeService : IDisposable
                 // record would block every later display change forever.
                 _pending = null;
                 _applied = null;
+                _confirmationStartedAt = null;
                 _generation++;
                 DeleteRecord();
                 _lastMessage = "The monitor is no longer connected; there was nothing to restore.";
@@ -229,6 +241,7 @@ public sealed class GamingDisplayModeService : IDisposable
             }
             _pending = null;
             _applied = null;
+            _confirmationStartedAt = null;
             _generation++;
             DeleteRecord();
             _lastMessage = message;

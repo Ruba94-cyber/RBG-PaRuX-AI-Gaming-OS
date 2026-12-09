@@ -1,3 +1,17 @@
+## 2026-12-09 -- Enforce the elapsed display confirmation deadline
+
+- This commit (base `5c29fe22`) counts the confirmation interval
+  using elapsed rather than wall time. A delayed timer callback no
+  longer lets an expired confirmation persist a temporary mode;
+  the same restore path runs instead. Disk-record format and
+  restore-only recovery remain unchanged.
+- A controlled clock made UTC jump forward and back, let the full
+  15 seconds elapse without invoking the timer, and verified that
+  no permanent write occurred. A later stale callback had no effect.
+- 485 focused Release managed tests passed, zero failed and four
+  opt-ins NOT RUN. Native driver, live timer, hot-plug and Playnite
+  acceptance remain NOT RUN. No physical mode change or game launch.
+
 ## 2026-12-09 -- Bind native DPI evidence review to one bounded report snapshot
 
 - This commit (base `40cfc009`) reads each operator-supplied report
