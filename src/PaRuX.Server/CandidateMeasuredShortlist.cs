@@ -116,6 +116,8 @@ internal sealed partial class CandidateEvidenceService
             CandidateEvidenceLedger ledger = _ledger.Load();
             string ledgerDigest = CandidateUtilityProofDigest.Ledger(ledger);
             DateTime observed = _utcNow();
+            if (trending is not null && !trending.IsCurrent(observed))
+                return CandidateMeasuredShortlistResult.Refuse("not_current_trending_cohort");
             var subjects = new List<CandidateUtilityComparisonSubject>(identities.Count);
             foreach (CandidateEvidenceIdentity identity in identities)
             {
@@ -182,9 +184,12 @@ internal sealed partial class CandidateEvidenceService
                     return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
                 if (identities.Skip(1).Any(identity => !IsStandardShortlistChallenger(identity)))
                     return CandidateMeasuredShortlistResult.Refuse("shortlist_requires_standard_candidate");
-                DateTimeOffset verified = _utcNow();
-                if (verified.UtcDateTime < observed)
+                DateTime verifiedUtc = _utcNow();
+                if (verifiedUtc < observed)
                     return CandidateMeasuredShortlistResult.Refuse("measurement_time_inconsistent");
+                if (trending is not null && !trending.IsCurrent(verifiedUtc))
+                    return CandidateMeasuredShortlistResult.Refuse("trending_cohort_changed");
+                DateTimeOffset verified = verifiedUtc;
                 CandidateMeasuredShortlistItem[] ordered = rows.OrderByDescending(row => row.DecodeTokensPerSecond)
                     .ThenBy(row => row.CandidateKey, StringComparer.Ordinal).ToArray();
                 var eligible = ordered.Where(row => row.MeetsPolicyMargin).ToArray();

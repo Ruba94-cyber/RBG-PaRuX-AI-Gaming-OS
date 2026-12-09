@@ -13,7 +13,7 @@ internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnl
     {
         if (catalog.LastErrorCode is not null || nowUtc.Kind != DateTimeKind.Utc ||
             catalog.LastSuccessUtc is not { Kind: DateTimeKind.Utc } batch ||
-            batch > nowUtc || nowUtc - batch > TimeSpan.FromHours(24) ||
+            !IsFresh(batch, nowUtc) ||
             !CandidateEvidenceService.ValidShortlistSelection(selection))
             return null;
 
@@ -39,6 +39,12 @@ internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnl
         }
         return new(batch, rows);
     }
+
+    private static bool IsFresh(DateTime observedUtc, DateTime nowUtc) =>
+        observedUtc.Kind == DateTimeKind.Utc && nowUtc.Kind == DateTimeKind.Utc
+        && observedUtc <= nowUtc && nowUtc - observedUtc <= TimeSpan.FromHours(24);
+
+    internal bool IsCurrent(DateTime nowUtc) => IsFresh(ObservedUtc, nowUtc);
 
     internal bool Attests(CandidateEvidenceIdentity identity) =>
         identity.Provider == "huggingface" && Rows.Any(row =>

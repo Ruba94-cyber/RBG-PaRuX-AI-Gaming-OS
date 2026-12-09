@@ -1,3 +1,16 @@
+## 2026-12-09 -- Check Trending freshness inside the shortlist evidence read
+
+- This commit (base `eb9cc558`) shares one 24-hour UTC freshness
+  rule for capture and evidence use. An expired or future
+  observation fails before model-file hashing; a cohort that
+  crosses the boundary during verification returns NoWinner
+  without measurements. Endpoint catalogue revalidation remains
+  in place. No activation, download or AUTO change.
+- 127 focused Release managed tests and seven exact plan
+  contract cases passed, zero failed/skipped. Fixtures cover
+  stale entry, future time and expiry one tick after the
+  inclusive boundary. Native Model Hub remains NOT RUN.
+
 ## 2026-12-09 -- Undo the last exact same-chat storyboard move
 
 - This commit (base `55ba3889`) adds a one-deep local undo

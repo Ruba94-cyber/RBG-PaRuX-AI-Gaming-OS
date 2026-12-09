@@ -584,6 +584,9 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("previous-digest", "NoWinner", "shortlist_reviewed_pin_changed")]
     [InlineData("previous-length", "NoWinner", "shortlist_reviewed_pin_changed")]
     [InlineData("trending-match", "ReviewOnly", "one_meets_policy_for_review")]
+    [InlineData("trending-expired", "NoWinner", "not_current_trending_cohort")]
+    [InlineData("trending-expired-at-verification", "NoWinner", "trending_cohort_changed")]
+    [InlineData("trending-future", "NoWinner", "not_current_trending_cohort")]
     [InlineData("trending-digest-changed", "NoWinner", "trending_publisher_pin_mismatch")]
     [InlineData("trending-size-changed", "NoWinner", "trending_publisher_pin_mismatch")]
     public async Task Measured_shortlist_never_ranks_an_incomplete_or_mixed_scope(
@@ -683,7 +686,13 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         var selection = new List<CandidateUtilityComparisonRequest> { chosen };
         if (second is not null) selection.Add(SelectReviewed(second));
         CandidateTrendingShortlist? trending = scenario.StartsWith("trending-", StringComparison.Ordinal)
-            ? new(Now, [new(challenger.CandidateKey, challenger.RepoId, challenger.Revision,
+            ? new(scenario switch
+            {
+                "trending-expired" => Now.AddHours(-24).AddTicks(-1),
+                "trending-expired-at-verification" => Now.AddHours(-24),
+                "trending-future" => Now.AddTicks(1),
+                _ => Now
+            }, [new(challenger.CandidateKey, challenger.RepoId, challenger.Revision,
                 challenger.RepoFilePath, scenario == "trending-digest-changed"
                     ? new string(challenger.LocalSha256[0] == '0' ? '1' : '0', 64) : challenger.LocalSha256,
                 challenger.SizeBytes + (scenario == "trending-size-changed" ? 1 : 0), "MIT")])
@@ -691,6 +700,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         bool ScopeStillCurrent()
         {
             if (scenario == "clock-reversed") _observationClock = Now.AddSeconds(-2);
+            if (scenario == "trending-expired-at-verification") _observationClock = Now.AddTicks(1);
             return scenario != "scope-changed";
         }
         CandidateMeasuredShortlistResult result = await _service.ReadMeasuredShortlistAsync(policy,
