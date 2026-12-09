@@ -135,7 +135,7 @@ internal sealed class GoogleDriveDesktopConsent : IDisposable
         CryptographicOperations.ZeroMemory(_stateDigest);
     }
 
-    private static bool ValidClient(string? value) => value is { Length: <= 128 }
+    internal static bool ValidClient(string? value) => value is { Length: <= 128 }
         && value.Length > ClientSuffix.Length && value.EndsWith(ClientSuffix, StringComparison.Ordinal)
         && value[..^ClientSuffix.Length].All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_');
 

@@ -1,3 +1,19 @@
+## 2026-12-09 -- Receive reviewed Google consent on an owned loopback socket
+
+- The internal receiver binds exactly one ephemeral IPv4 loopback
+  endpoint with bounded request limits and no inherited address or
+  request logging configuration. It exposes no browser, production
+  route, token endpoint or account access. A valid callback reuses the
+  strict one-shot consent parser; its fixed response does not echo
+  returned details. A terminal result, expiry or revoked scope releases
+  the listener.
+- The initial loopback run found an empty configuration provider issue;
+  the isolated in-memory configuration fixed it. Linux regression then
+  passed 84 tests without skips, including real loopback requests,
+  wrong host/path/state, local socket release after acceptance, denial
+  and owner/Internet revocation. No actual provider request or sign-in
+  occurred. Native Windows transport and real OAuth remain NOT RUN.
+
 ## 2026-12-09 -- Save a local video frame as a separate Chat image
 
 - The Windows MP4 review dialog now captures the reviewed playhead
