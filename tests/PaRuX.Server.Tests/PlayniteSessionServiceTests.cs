@@ -105,7 +105,7 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         var env = new FakeEnv();
         _service = new PlayniteSessionService(_settings, new PlayniteLocator(env),
             new PlayniteLauncher(_host, env, _ => true), _world, _target,
-            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)), () => _now);
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)), () => _now, elapsedClock: () => _now - FakeProcessWorld.T0);
     }
 
     public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
@@ -139,7 +139,7 @@ public sealed class PlayniteSessionServiceTests : IDisposable
             .Add(44, root.Id, "NativeGame.exe", 10, path: game);
         var pad = new PadFixture();
         var service = new PlayniteSessionService(_settings, new PlayniteLocator(env), launcher, source, _target,
-            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4)), () => _now, padTarget: pad);
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4)), () => _now, padTarget: pad, elapsedClock: () => _now - FakeProcessWorld.T0);
 
         _now = FakeProcessWorld.T0.AddSeconds(10);
         await service.TickAsync(default);
@@ -178,6 +178,41 @@ public sealed class PlayniteSessionServiceTests : IDisposable
             return Ledger.TryRegister(version, Guid.NewGuid().ToString("N"), "nativegame");
         }
         public void Finish(ManualGamePadSessionIdentity identity, bool confirmed) => Ledger.Finish(identity, confirmed);
+    }
+
+    [Fact]
+    public async Task Gaming_entry_and_restore_retries_use_elapsed_time_across_wall_clock_changes()
+    {
+        var env = new FakeEnv();
+        TimeSpan elapsed = TimeSpan.Zero;
+        var service = new PlayniteSessionService(_settings, new PlayniteLocator(env),
+            new PlayniteLauncher(_host, env, _ => true), _world, _target,
+            clock: () => _now, elapsedClock: () => elapsed);
+        _world.Add(200, 100, "game.exe", 10);
+        _target.EnterFailures = 1;
+        _target.ExitFailures = 1;
+
+        async Task Tick(double utcSeconds, double elapsedSeconds, int entered, int exited)
+        {
+            _now = FakeProcessWorld.T0.AddSeconds(utcSeconds);
+            elapsed = TimeSpan.FromSeconds(elapsedSeconds);
+            await service.TickAsync(default);
+            Assert.Equal(entered, _target.EnterCalls);
+            Assert.Equal(exited, _target.ExitCalls);
+        }
+
+        await Tick(10, 0, 0, 0);
+        await Tick(3610, 3, 0, 0);
+        await Tick(-3590, 4, 1, 0);
+        await Tick(3610, 5, 1, 0);
+        await Tick(-3590, 6, 2, 0);
+        _world.Remove(200);
+        await Tick(17, 7, 2, 0);
+        await Tick(3610, 14, 2, 0);
+        await Tick(-3590, 15, 2, 1);
+        await Tick(3610, 16, 2, 1);
+        await Tick(-3590, 17, 2, 2);
+        Assert.Equal("AiReady", _target.CurrentState);
     }
 
     [Fact]

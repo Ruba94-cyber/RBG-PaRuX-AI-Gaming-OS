@@ -33,7 +33,7 @@ public sealed class PlayniteGameSessionTrackerTests
     private static PlayniteGameSessionTracker Tracker() => new(Self, Debounce, Grace);
 
     private static PlayniteTrackerResult At(PlayniteGameSessionTracker t, FakeProcessWorld w, double seconds, string? folder = null) =>
-        t.Sample(w.CapturePresent(), FakeProcessWorld.T0.AddSeconds(seconds), w.Identify, folder);
+        t.Sample(w.CapturePresent(), FakeProcessWorld.T0.AddSeconds(seconds), TimeSpan.FromSeconds(seconds), w.Identify, folder);
 
     private static FakeProcessWorld WithPlaynite() =>
         new FakeProcessWorld().Add(100, 1, "Playnite.FullscreenApp.exe", -60, path: @"C:\P\Playnite.FullscreenApp.exe");
@@ -60,6 +60,24 @@ public sealed class PlayniteGameSessionTrackerTests
         Assert.Equal(PlayniteTrackerEvent.Start, r.Event);
         Assert.True(r.GameActive);
         Assert.Equal("game", r.Primary!.Name);
+    }
+
+    [Fact]
+    public void Wall_clock_jumps_do_not_shorten_or_prolong_entry_and_restore()
+    {
+        var world = WithPlaynite().Add(200, 100, "game.exe", 10);
+        var tracker = Tracker();
+        DateTime utc = FakeProcessWorld.T0.AddSeconds(10);
+        PlayniteTrackerEvent Sample(DateTime wall, double elapsed) =>
+            tracker.Sample(world.CapturePresent(), wall, TimeSpan.FromSeconds(elapsed), world.Identify).Event;
+
+        Assert.Equal(PlayniteTrackerEvent.None, Sample(utc, 0));
+        Assert.Equal(PlayniteTrackerEvent.None, Sample(utc.AddHours(1), 3));
+        Assert.Equal(PlayniteTrackerEvent.Start, Sample(utc.AddHours(-1), 4));
+        world.Remove(200);
+        Assert.Equal(PlayniteTrackerEvent.None, Sample(utc, 5));
+        Assert.Equal(PlayniteTrackerEvent.None, Sample(utc.AddHours(1), 12));
+        Assert.Equal(PlayniteTrackerEvent.End, Sample(utc.AddHours(-1), 13));
     }
 
     [Fact]
@@ -283,7 +301,7 @@ public sealed class PlayniteGameSessionTrackerTests
         var tracker = Tracker();
         Assert.Equal(PlayniteTrackerEvent.Start, Run(tracker, world, 10, 14).Event);
         world.Add(210, 200, "helper-game.exe", 20);
-        var gap = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(20),
+        var gap = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(20), TimeSpan.FromSeconds(20),
             pid => pid == 200 ? null : world.Identify(pid));
         Assert.True(gap.GameActive);
         Assert.Null(gap.Primary);
@@ -351,7 +369,7 @@ public sealed class PlayniteGameSessionTrackerTests
                                   .Add(302, 100, "direct.exe", 10);
         var tracker = Tracker();
         ProcDetail? MissingLauncher(int pid) => pid == 300 ? null : world.Identify(pid);
-        var partial = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(12), MissingLauncher);
+        var partial = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(12), TimeSpan.FromSeconds(12), MissingLauncher);
         Assert.Equal(302, Assert.Single(partial.Game).Pid);
         var complete = At(tracker, world, 13);
         Assert.Contains(complete.Game, game => game.Pid == 301);

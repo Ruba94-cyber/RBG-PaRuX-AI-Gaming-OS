@@ -69,7 +69,7 @@ public sealed class IdleCpuAdaptivePollingTests : IDisposable
         settings = new PlayniteSettingsStore(Path.Combine(_dir, "s.json"));
         var env = new FakeEnv();
         return new PlayniteSessionService(settings, new PlayniteLocator(env), new PlayniteLauncher(host, env, _ => true), world,
-            new FakeYieldTarget(), new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)), () => clock[0]);
+            new FakeYieldTarget(), new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)), () => clock[0], elapsedClock: () => clock[0] - FakeProcessWorld.T0);
     }
 
     [Fact]
@@ -127,7 +127,7 @@ public sealed class IdleCpuAdaptivePollingTests : IDisposable
         var env = new FakeEnv();
         var service = new PlayniteSessionService(new PlayniteSettingsStore(Path.Combine(_dir, "t.json")), new PlayniteLocator(env),
             new PlayniteLauncher(new FakeHost(), env, _ => true), world, target,
-            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)), () => clock[0]);
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)), () => clock[0], elapsedClock: () => clock[0] - FakeProcessWorld.T0);
         for (int s = 2; s <= 8; s++)   // one sample per second after the first sighting at t = 2
         {
             clock[0] = FakeProcessWorld.T0.AddSeconds(s);
@@ -148,7 +148,7 @@ public sealed class IdleCpuAdaptivePollingTests : IDisposable
         var env = new FakeEnv();
         var service = new PlayniteSessionService(new PlayniteSettingsStore(Path.Combine(_dir, settingsName)), new PlayniteLocator(env),
             new PlayniteLauncher(new FakeHost(), env, _ => true), world, target,
-            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)), () => clock[0]);
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)), () => clock[0], elapsedClock: () => clock[0] - FakeProcessWorld.T0);
         bool added = false;
         double nextTickAt = 0;
         for (double t = 0; t < 40; t += 0.05)
@@ -199,7 +199,7 @@ public sealed class IdleCpuAdaptivePollingTests : IDisposable
             var env = new FakeEnv();
             var service = new PlayniteSessionService(new PlayniteSettingsStore(Path.Combine(_dir, name)), new PlayniteLocator(env),
                 new PlayniteLauncher(new FakeHost(), env, _ => true), world, target,
-                new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)), () => clock[0]);
+                new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)), () => clock[0], elapsedClock: () => clock[0] - FakeProcessWorld.T0);
             double next = 0; bool added = false;
             for (double t = 0; t < 30; t += 0.05)
             {

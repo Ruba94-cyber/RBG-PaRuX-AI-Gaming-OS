@@ -23,7 +23,7 @@ public sealed class PlayniteControllerProfileAdmissionTests
         if (twoWindows) world.Add(23, 11, "fixture-other-game.exe", 9);
         var tracker = new PlayniteGameSessionTracker(9999, TimeSpan.Zero);
         var stamp = FakeProcessWorld.T0.AddSeconds(sameGeneration ? 0 : -1);
-        var result = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(10), world.Identify, folder, (11, stamp));
+        var result = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(10), TimeSpan.FromSeconds(10), world.Identify, folder, (11, stamp));
         Assert.True(result.GameActive); // Existing Gaming hard-off remains independent of controller authority.
         Assert.Equal(expected, result.ControllerCandidate is { Pid: 22 });
         if (!expected) Assert.Null(result.ControllerCandidate);

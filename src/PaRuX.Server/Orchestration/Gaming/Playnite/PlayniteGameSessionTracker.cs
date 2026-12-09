@@ -68,8 +68,8 @@ internal sealed class PlayniteGameSessionTracker
     private readonly int _selfPid;
     private readonly Dictionary<int, TrackedProcess> _tracked = new();
     private readonly Dictionary<int, DateTime> _agedWindowless = new();
-    private DateTime? _candidateSince;
-    private DateTime? _endingSince;
+    private TimeSpan? _candidateSince;
+    private TimeSpan? _endingSince;
     private bool _active;
 
     public PlayniteGameSessionTracker(int selfPid, TimeSpan? startDebounce = null, TimeSpan? endGrace = null)
@@ -86,8 +86,9 @@ internal sealed class PlayniteGameSessionTracker
 
     internal static bool IsHelper(string name) => HelperName.IsMatch(BaseName(name));
 
+    /// <param name="observationTime">Elapsed time from a single monotonic clock for this tracker.</param>
     /// <param name="installFolder">When known, only Playnite executables from this folder count as Playnite.</param>
-    public PlayniteTrackerResult Sample(IReadOnlyList<ProcEntry> table, DateTime nowUtc, Func<int, ProcDetail?> identify,
+    public PlayniteTrackerResult Sample(IReadOnlyList<ProcEntry> table, DateTime nowUtc, TimeSpan observationTime, Func<int, ProcDetail?> identify,
         string? installFolder = null, (int Pid, DateTime StartUtc)? ownedPlaynite = null)
     {
         var byPid = new Dictionary<int, ProcEntry>();
@@ -216,8 +217,8 @@ internal sealed class PlayniteGameSessionTracker
         {
             if (primary is not null)
             {
-                _candidateSince ??= nowUtc;
-                if (nowUtc - _candidateSince.Value >= _startDebounce) { _active = true; _endingSince = null; ev = PlayniteTrackerEvent.Start; }
+                _candidateSince ??= observationTime;
+                if (observationTime - _candidateSince.Value >= _startDebounce) { _active = true; _endingSince = null; ev = PlayniteTrackerEvent.Start; }
             }
             else _candidateSince = null;
         }
@@ -226,8 +227,8 @@ internal sealed class PlayniteGameSessionTracker
             if (anyGame) _endingSince = null;
             else
             {
-                _endingSince ??= nowUtc;
-                if (nowUtc - _endingSince.Value >= _endGrace)
+                _endingSince ??= observationTime;
+                if (observationTime - _endingSince.Value >= _endGrace)
                 {
                     _active = false; _endingSince = null; _candidateSince = null; ev = PlayniteTrackerEvent.End;
                     _tracked.Clear();

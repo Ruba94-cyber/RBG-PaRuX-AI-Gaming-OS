@@ -1,3 +1,17 @@
+## 2026-12-09 -- Use elapsed time for Playnite Gaming transitions
+
+- This commit (base `fe36709a`) separates elapsed entry/exit debounce,
+  retry, polling boost and component-cache timing from UTC process
+  identities and displayed session timestamps. It does not change the
+  configured time intervals or infer a new executable/controller mapping.
+- 116 focused Linux-managed tests passed with no failures,
+  including forward/backward wall-clock changes during Playnite start,
+  restore and retry with synthetic process snapshots. Two Windows-only
+  source fixtures were skipped; a third Windows-only window test was
+  excluded by the Linux filter.
+- Native Windows/Playnite, physical pad, TV and sleep/resume checks
+  are NOT RUN. No game, Playnite process or driver was launched.
+
 ## 2026-12-09 -- Recheck automatic model promotion authority through commit
 
 - This commit (base `dbfe10b5`) checks the persisted opt-in in the

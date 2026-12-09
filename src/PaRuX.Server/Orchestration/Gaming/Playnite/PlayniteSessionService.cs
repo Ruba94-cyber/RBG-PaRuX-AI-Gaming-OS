@@ -48,6 +48,7 @@ internal sealed class PlayniteSessionService : BackgroundService
     private readonly IPlayniteYieldTarget _target;
     private readonly PlayniteGameSessionTracker _tracker;
     private readonly Func<DateTime> _clock;
+    private readonly Func<TimeSpan> _elapsedClock;
     private readonly ILogger<PlayniteSessionService>? _logger;
     private readonly IPlaynitePadSessionTarget? _padTarget;
     private sealed record PadBinding(ManualGamePadSessionReceipt Receipt, TrackedProcess Process);
@@ -56,19 +57,19 @@ internal sealed class PlayniteSessionService : BackgroundService
     private readonly object _gate = new();
 
     private PlayniteComponentDto? _component;
-    private DateTime _componentAt = DateTime.MinValue;
+    private TimeSpan _componentAt;
     private string _state = "idle";
     private long? _drivenVersion;
     private bool _pendingYield;
     private int _attempts;
-    private DateTime _nextAttempt;
+    private TimeSpan _nextAttempt;
     private int _exitAttempts;
     private bool _pendingExit;
-    private DateTime _nextExitAttempt;
+    private TimeSpan _nextExitAttempt;
     private string? _lastError;
     private DateTime? _sessionStartedUtc, _lastEndedUtc;
     private volatile PlayniteTrackerResult? _last;
-    private DateTime _boostUntil = DateTime.MinValue;
+    private TimeSpan _boostUntil;
     private bool _lastTickFailed;
     private bool _snapshotUnavailable;
 
@@ -79,12 +80,13 @@ internal sealed class PlayniteSessionService : BackgroundService
     /// actively watching the session. Never slows anything down; the idle tick resumes by itself afterwards.</summary>
     internal void Boost()
     {
-        lock (_gate) _boostUntil = _clock() + PlayniteWatchCadence.BoostWindow;
+        lock (_gate) _boostUntil = _elapsedClock() + PlayniteWatchCadence.BoostWindow;
     }
 
     public PlayniteSessionService(PlayniteSettingsStore settings, PlayniteLocator locator, PlayniteLauncher launcher,
         IProcessSnapshotSource source, IPlayniteYieldTarget target, PlayniteGameSessionTracker? tracker = null,
-        Func<DateTime>? clock = null, ILogger<PlayniteSessionService>? logger = null, IPlaynitePadSessionTarget? padTarget = null)
+        Func<DateTime>? clock = null, ILogger<PlayniteSessionService>? logger = null, IPlaynitePadSessionTarget? padTarget = null,
+        Func<TimeSpan>? elapsedClock = null)
     {
         _settings = settings;
         _locator = locator;
@@ -93,6 +95,10 @@ internal sealed class PlayniteSessionService : BackgroundService
         _target = target;
         _tracker = tracker ?? new PlayniteGameSessionTracker(Environment.ProcessId);
         _clock = clock ?? (() => DateTime.UtcNow);
+        // Keep process identities and displayed dates in UTC, but do not let an
+        // NTP/manual clock jump decide entry, restore, or retry timing.
+        var monotonic = System.Diagnostics.Stopwatch.StartNew();
+        _elapsedClock = elapsedClock ?? (() => monotonic.Elapsed);
         _logger = logger;
         _padTarget = padTarget;
     }
@@ -102,10 +108,10 @@ internal sealed class PlayniteSessionService : BackgroundService
         PlayniteSettingsDto s = _settings.Get();
         lock (_gate)
         {
-            if (refresh || _component is null || _clock() - _componentAt > DetectCache)
+            if (refresh || _component is null || _elapsedClock() - _componentAt > DetectCache)
             {
                 _component = _locator.Detect(_settings.LocatedFolder);
-                _componentAt = _clock();
+                _componentAt = _elapsedClock();
             }
             _component.Skipped = s.Skipped;
             if (s.Skipped) _component.Actions = new[] { "unskip" };
@@ -180,7 +186,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 GameCandidateOrActive: (_last?.GameActive ?? false) || (_last?.Game.Count ?? 0) > 0,
                 Driving: driving,
                 PaRuXLaunchedPlaynite: _launcher.PaRuXLaunched,
-                BoostActive: _clock() < _boostUntil,
+                BoostActive: _elapsedClock() < _boostUntil,
                 LastTickFailed: _lastTickFailed || _snapshotUnavailable);
             return PlayniteWatchCadence.Next(signals);
         }
@@ -213,6 +219,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
 
         DateTime now = _clock();
+        TimeSpan elapsed = _elapsedClock();
         PlayniteComponentDto component = Component();
         PlayniteTrackerResult result;
         bool nothingTracked;
@@ -233,21 +240,21 @@ internal sealed class PlayniteSessionService : BackgroundService
                 lock (_gate) _snapshotUnavailable = true;
                 return;
             }
-            result = _tracker.Sample(table, now, _source.Identify, component.Folder, _launcher.OwnedIdentity);
+            result = _tracker.Sample(table, now, elapsed, _source.Identify, component.Folder, _launcher.OwnedIdentity);
         }
         lock (_gate) { _last = result; _snapshotUnavailable = false; }
 
         switch (result.Event)
         {
             case PlayniteTrackerEvent.Start:
-                OnGameStarted(now, allowYield);
+                OnGameStarted(now, elapsed, allowYield);
                 break;
             case PlayniteTrackerEvent.End:
-                OnGameEnded(now, allowYield);
+                OnGameEnded(now, elapsed, allowYield);
                 break;
         }
 
-        await DriveAsync(result, now, ct).ConfigureAwait(false);
+        await DriveAsync(result, elapsed, ct).ConfigureAwait(false);
         ObserveControllerSession(result, allowYield);
     }
 
@@ -292,7 +299,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
     }
 
-    private void OnGameStarted(DateTime now, bool allowYield)
+    private void OnGameStarted(DateTime now, TimeSpan elapsed, bool allowYield)
     {
         lock (_gate)
         {
@@ -330,11 +337,11 @@ internal sealed class PlayniteSessionService : BackgroundService
             }
             _state = "game-detected";
             _pendingYield = true;
-            _nextAttempt = now;
+            _nextAttempt = elapsed;
         }
     }
 
-    private void OnGameEnded(DateTime now, bool allowYield)
+    private void OnGameEnded(DateTime now, TimeSpan elapsed, bool allowYield)
     {
         lock (_gate)
         {
@@ -344,7 +351,7 @@ internal sealed class PlayniteSessionService : BackgroundService
             {
                 _pendingExit = true;
                 _exitAttempts = 0;
-                _nextExitAttempt = now;
+                _nextExitAttempt = elapsed;
                 _state = "restoring";
             }
             else
@@ -354,7 +361,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
     }
 
-    private async Task DriveAsync(PlayniteTrackerResult result, DateTime now, CancellationToken ct)
+    private async Task DriveAsync(PlayniteTrackerResult result, TimeSpan elapsed, CancellationToken ct)
     {
         bool tryEnter, tryExit;
         long? version;
@@ -369,16 +376,16 @@ internal sealed class PlayniteSessionService : BackgroundService
                 _state = "user-override";
                 version = null;
             }
-            tryEnter = _pendingYield && result.Primary is not null && now >= _nextAttempt;
-            tryExit = _pendingExit && now >= _nextExitAttempt;
+            tryEnter = _pendingYield && result.Primary is not null && elapsed >= _nextAttempt;
+            tryExit = _pendingExit && elapsed >= _nextExitAttempt;
         }
 
         if (tryEnter && _settings.Get() is { AiYieldEnabled: true, Skipped: false })
-            await TryEnterAsync(result, now, ct).ConfigureAwait(false);
-        if (tryExit && version is { } v) await TryExitAsync(v, now, ct).ConfigureAwait(false);
+            await TryEnterAsync(result, elapsed, ct).ConfigureAwait(false);
+        if (tryExit && version is { } v) await TryExitAsync(v, elapsed, ct).ConfigureAwait(false);
     }
 
-    private async Task TryEnterAsync(PlayniteTrackerResult result, DateTime now, CancellationToken ct)
+    private async Task TryEnterAsync(PlayniteTrackerResult result, TimeSpan elapsed, CancellationToken ct)
     {
         lock (_gate) { _attempts++; _state = "yielding"; }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -413,12 +420,12 @@ internal sealed class PlayniteSessionService : BackgroundService
             else
             {
                 _state = "game-detected";
-                _nextAttempt = now + Backoff[Math.Min(_attempts, Backoff.Length - 1)];
+                _nextAttempt = elapsed + Backoff[Math.Min(_attempts, Backoff.Length - 1)];
             }
         }
     }
 
-    private async Task TryExitAsync(long version, DateTime now, CancellationToken ct)
+    private async Task TryExitAsync(long version, TimeSpan elapsed, CancellationToken ct)
     {
         lock (_gate) _exitAttempts++;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -450,7 +457,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 _drivenVersion = null;
                 _state = "failed";
             }
-            else _nextExitAttempt = now + Backoff[Math.Min(_exitAttempts, Backoff.Length - 1)];
+            else _nextExitAttempt = elapsed + Backoff[Math.Min(_exitAttempts, Backoff.Length - 1)];
         }
     }
 }
