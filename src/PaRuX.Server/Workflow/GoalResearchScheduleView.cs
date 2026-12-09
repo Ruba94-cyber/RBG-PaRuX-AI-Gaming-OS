@@ -91,12 +91,34 @@ internal static class GoalResearchScheduleView
             _ => "rejected"
         },
         draft?.Evidence.Select(quote => new GoalResearchDraftQuoteView(quote.SourceIndex, quote.Quote)).ToArray(),
-        draft?.Ideas.Select(idea => new GoalResearchDraftIdeaView(idea.Idea, idea.Uncertainty, idea.EvidenceIds,
+        draft is null ? null : draft.Ideas.Select(idea => new GoalResearchDraftIdeaView(idea.Idea, idea.Uncertainty, idea.EvidenceIds,
             objectsFolder is not null && idea.StlFile is { } file && File.Exists(Path.Combine(objectsFolder, file))
                 ? Path.Combine(objectsFolder, file) : null, objectsFolder is null ? null : idea.SocialPost,
-            idea.Design, PrintablePairRecorded: idea.StlFile is not null)).ToArray(),
+            idea.Design, PrintablePairRecorded: idea.StlFile is not null,
+            CitedHostCount: CountCitedHosts(idea.EvidenceIds, draft.Evidence, latest.Result.Pages))).ToArray(),
         draft?.ExtractionModel, draft?.SynthesisModel, draft?.ExtractionUsedFallback ?? false,
         draft?.SynthesisUsedFallback ?? false, draft?.ExtractionRoute, draft?.SynthesisRoute,
         draft?.PrintableDesignRequested ?? false);
     }
+
+    // Count distinct hosts behind admitted citations, not distinct publishers
+    // or independent confirmations. A larger count never proves a trend.
+    internal static int? CountCitedHosts(IReadOnlyList<int> ids, IReadOnlyList<GoalResearchDraftQuote> quotes,
+        IReadOnlyList<GoalResearchPage> pages)
+    {
+        if (ids.Count is < 1 or > 4) return null;
+        var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (int id in ids)
+        {
+            if (id < 1 || id > quotes.Count) return null;
+            int index = quotes[id - 1].SourceIndex;
+            if (index < 1 || index > pages.Count || !Uri.TryCreate(pages[index - 1].Url, UriKind.Absolute, out Uri? uri)
+                || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0
+                || !GoalResearchDiscovery.TryNormalizeHost(uri.IdnHost, out string host))
+                return null;
+            hosts.Add(host);
+        }
+        return hosts.Count;
+    }
+
 }

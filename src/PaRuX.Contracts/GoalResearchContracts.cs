@@ -60,7 +60,8 @@ public sealed record GoalResearchSocialPostView(string Hook, string Body, string
 public sealed record GoalResearchDraftIdeaView(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds,
     string? StlPath = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchSocialPostView? SocialPost = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchDesignObservation? Design = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PrintablePairRecorded = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PrintablePairRecorded = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? CitedHostCount = null);
 /// <summary>Observed design provider for a successful pair, not a byte hash or performance measurement.</summary>
 public sealed record GoalResearchDesignObservation(string Kind, string? ModelFile = null,
     bool UsedStandardFallback = false, GoalResearchStageRouteView? Route = null);

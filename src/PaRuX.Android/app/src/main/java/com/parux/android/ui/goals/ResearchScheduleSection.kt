@@ -265,6 +265,10 @@ private fun SharedDraft(draft: ResearchSavedDraftDto) {
     draft.ideas.orEmpty().forEachIndexed { index, idea ->
         Text("${index + 1}. ${idea.idea}", style = MaterialTheme.typography.titleSmall)
         Text(stringResource(R.string.research_schedule_draft_uncertainty, idea.uncertainty))
+        idea.citedHostCount?.takeIf { it in 1..4 }?.let { count ->
+            Text(if (count == 1) stringResource(R.string.research_schedule_one_cited_site)
+                else stringResource(R.string.research_schedule_multiple_cited_hosts, count))
+        }
         idea.design?.takeIf { it.isDisplayable() }?.let { design ->
             val file = design.modelFile
             if (file == null) Text(stringResource(R.string.research_schedule_design_template))

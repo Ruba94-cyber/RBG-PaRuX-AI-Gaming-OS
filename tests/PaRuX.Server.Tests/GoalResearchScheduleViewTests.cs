@@ -188,6 +188,23 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
     }
 
     [Fact]
+    public void Citation_count_tracks_distinct_hosts_without_counting_repeated_passages()
+    {
+        var pages = new GoalResearchPage[]
+        {
+            new("https://one.example.com/article", "Fixture", "Example", false, _clock.Now),
+            new("https://ONE.example.com/other", "Fixture", "Example", false, _clock.Now),
+            new("https://two.example.com/article", "Fixture", "Example", false, _clock.Now),
+            new("http://three.example.com/article", "Fixture", "Example", false, _clock.Now)
+        };
+        GoalResearchDraftQuote[] quotes = [new(1, "A"), new(1, "B"), new(2, "C"), new(3, "D"), new(4, "E")];
+        Assert.Equal(1, GoalResearchScheduleView.CountCitedHosts([1, 2, 3], quotes, pages));
+        Assert.Equal(2, GoalResearchScheduleView.CountCitedHosts([1, 2, 3, 4], quotes, pages));
+        Assert.Null(GoalResearchScheduleView.CountCitedHosts([1, 5], quotes, pages));
+        Assert.Null(GoalResearchScheduleView.CountCitedHosts([0], quotes, pages));
+    }
+
+    [Fact]
     public void Owner_can_review_exact_draft_while_paired_projection_keeps_private_content_on_pc()
     {
         const string privateGoal = "Private exhibition goal.";
@@ -221,6 +238,7 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.True(desk.OwnerDraft.LastDraft.SynthesisUsedFallback);
         Assert.Equal(stageRoute, desk.OwnerDraft.LastDraft.SynthesisRoute);
         Assert.Equal(observed, Assert.Single(desk.OwnerDraft.LastDraft.Ideas!).Design);
+        Assert.Equal(1, Assert.Single(desk.OwnerDraft.LastDraft.Ideas!).CitedHostCount);
         Assert.Equal(Path.Combine(folder, "idea-1.stl"), Assert.Single(desk.OwnerDraft.LastDraft.Ideas!).StlPath);
 
         var phone = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, true)!;
@@ -242,6 +260,7 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.Equal("Private generated idea.", Assert.Single(shared.LastDraft.Ideas!).Idea);
         Assert.Equal(stageRoute, shared.LastDraft.SynthesisRoute);
         Assert.Equal(observed, Assert.Single(shared.LastDraft.Ideas!).Design);
+        Assert.Equal(1, Assert.Single(shared.LastDraft.Ideas!).CitedHostCount);
         Assert.True(Assert.Single(shared.LastDraft.Ideas!).PrintablePairRecorded);
         Assert.Null(Assert.Single(shared.LastDraft.Ideas!).StlPath);
         Assert.False(System.Text.Json.JsonSerializer.Serialize(shared).Contains(privateGoal));

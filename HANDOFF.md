@@ -1,3 +1,15 @@
+## 2026-12-09 -- Report cited host diversity in automation drafts
+
+- Core derives each idea's distinct host count from its admitted citation
+  indexes and saved HTTPS page URLs. Repeated passages and same-host
+  URLs contribute only one host; this is not independent publisher
+  confirmation or a verified trend. Desktop and the already
+  sharing-authorized Android view show the count without changing grants.
+- Linux Release: 211 goal research and plan tests passed with no failures
+  or skips. Both Android localization files passed XML and placeholder
+  checks. Android build, native Android/WinUI rendering, and a live
+  research run are NOT RUN.
+
 ## 2026-12-09 -- Allow a named offline voice for one storyboard scene
 
 - Normal Chat accepts an explicit installed narrator preset for a scene

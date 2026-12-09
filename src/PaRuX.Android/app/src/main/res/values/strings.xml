@@ -700,6 +700,8 @@
     <string name="research_schedule_design_model">Design model: %1$s</string>
     <string name="research_schedule_design_no_pair">No printable file was saved for this idea.</string>
     <string name="research_schedule_draft_uncertainty">Uncertainty: %1$s</string>
+    <string name="research_schedule_one_cited_site">Citations come from one site only.</string>
+    <string name="research_schedule_multiple_cited_hosts">Citations come from %1$d distinct site hosts; this does not verify a trend.</string>
     <string name="research_schedule_draft_quote">Source %1$d: “%2$s”</string>
     <string name="research_proposal_new">Propose a research automation</string>
     <string name="research_proposal_intro">An operator can send a proposal to the paired PC. Nothing runs until the PC owner approves and enables it. Keep private details out of the public query.</string>

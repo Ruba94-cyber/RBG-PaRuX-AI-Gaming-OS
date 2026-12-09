@@ -766,6 +766,11 @@ namespace PaRuX.Views
                     add(T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
                 }
                 else add(idea.Idea + "\n" + T("Uncertainty: ", "Incertezza: ") + idea.Uncertainty);
+                if (idea.CitedHostCount is int hostCount && hostCount is >= 1 and <= 4)
+                    add(hostCount == 1
+                        ? T("Citations come from one site only.", "Le citazioni provengono da un solo sito.")
+                        : T($"Citations come from {hostCount} distinct site hosts; this does not verify a trend.",
+                            $"Le citazioni provengono da {hostCount} host distinti; questo non conferma una tendenza."));
                 if (idea.StlPath is { } stl)
                     add(T("Printable STL (check it in your slicer first): ", "STL stampabile (controllalo prima nello slicer): ") + stl);
                 else if (printing)

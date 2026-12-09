@@ -66,7 +66,7 @@ data class ResearchDraftQuoteDto(val sourceIndex: Int, val quote: String)
 @Serializable
 data class ResearchDraftIdeaDto(
     val idea: String, val uncertainty: String, val evidenceIds: List<Int>,
-    val design: ResearchDesignObservationDto? = null, val printablePairRecorded: Boolean = false
+    val design: ResearchDesignObservationDto? = null, val printablePairRecorded: Boolean = false, val citedHostCount: Int? = null
 )
 
 @Serializable

@@ -695,6 +695,8 @@
     <string name="research_schedule_design_model">Modello per il progetto: %1$s</string>
     <string name="research_schedule_design_no_pair">Non è stato salvato un file stampabile per questa idea.</string>
     <string name="research_schedule_draft_uncertainty">Incertezza: %1$s</string>
+    <string name="research_schedule_one_cited_site">Le citazioni provengono da un solo sito.</string>
+    <string name="research_schedule_multiple_cited_hosts">Le citazioni provengono da %1$d host distinti; questo non conferma una tendenza.</string>
     <string name="research_schedule_draft_quote">Fonte %1$d: «%2$s»</string>
     <string name="research_proposal_new">Proponi una ricerca automatica</string>
     <string name="research_proposal_intro">Un operatore può inviare la proposta al PC associato. Non parte nulla finché il titolare del PC non la approva e attiva. Non inserire dati privati nella ricerca pubblica.</string>
