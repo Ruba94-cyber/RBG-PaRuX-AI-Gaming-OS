@@ -30,16 +30,24 @@ public sealed class NavigationLayoutReachabilityTests
 
     private static readonly string[] SimpleWorkspaces =
     {
-        "Navigation_Create_Item", "Navigation_Projects_Item", "Navigation_ModelHub_Item", "Navigation_Settings_Item"
+        "Navigation_Create_Item", "Navigation_Projects_Item", "Navigation_GameLibrary_Item",
+        "Navigation_ModelHub_Item", "Navigation_Settings_Item", "Navigation_Help_Item"
     };
 
     private static readonly string[] AdvancedWorkspaces =
     {
-        "Navigation_Create_Item", "Navigation_Projects_Item", "Navigation_ModelHub_Item",
-        "Navigation_ModelRouting_Item", "Navigation_Lifecycle_Item", "Navigation_Workflows_Item",
-        "Navigation_Tools_Item", "Navigation_Observability_Item", "Navigation_Updates_Item",
-        "Navigation_Runtime_Item", "Navigation_Settings_Item"
+        "Navigation_Create_Item", "Navigation_Projects_Item", "Navigation_GameLibrary_Item",
+        "Navigation_ModelHub_Item", "Navigation_ModelRouting_Item", "Navigation_Lifecycle_Item",
+        "Navigation_Workflows_Item", "Navigation_Tools_Item", "Navigation_Observability_Item",
+        "Navigation_Updates_Item", "Navigation_Runtime_Item", "Navigation_Settings_Item", "Navigation_Help_Item"
     };
+
+    private static readonly string[] CorporateWorkspaces =
+    {
+        "Navigation_DocumentSearch_Item", "Navigation_Settings_Item", "Navigation_Help_Item"
+    };
+
+    private const string ChatWorkspace = "Navigation_Chat_Item";
 
     public static IEnumerable<object[]> Sizes() => new[]
     {
@@ -69,7 +77,7 @@ public sealed class NavigationLayoutReachabilityTests
             app.ResizeMainWindow(width, height);
             CheckNativeDpi(app, expectedDpi, width, height, "after advanced resize");
             AssertAllReachable(app, AdvancedWorkspaces, "advanced/" + label, nativeInput);
-            AssertKeyboardTraversal(app, AdvancedWorkspaces, label, nativeInput);
+            AssertKeyboardTraversal(app, [ChatWorkspace, .. AdvancedWorkspaces], label, nativeInput);
             CheckNativeDpi(app, expectedDpi, width, height, "after keyboard traversal");
             if (expectedDpi is null) app.CaptureSnapshot("bic06-nav-" + label);
         }
@@ -101,6 +109,21 @@ public sealed class NavigationLayoutReachabilityTests
             if (expectedDpi is null) app.CaptureSnapshot("bic06-nav-reopened");
         }
         catch (Exception ex) { if (expectedDpi is null) app.CaptureFailure(testName, ex); throw; }
+    }
+
+    [Theory, MemberData(nameof(Sizes)), Trait("Category", "Regression"), Trait("Category", "Navigation"), Trait("Category", "Accessibility")]
+    public void Corporate_workspaces_are_reachable_in_the_same_window_matrix(string label, int width, int height)
+    {
+        uint? expectedDpi = NativeDpiAcceptance.GetExpectedDpi();
+        if (expectedDpi is null) _output.WriteLine("Native DPI acceptance NOT RUN: no expected scale configured.");
+        using var app = new UiTestApplication("Bic06_corporate_reachability_" + label,
+            extraEnvironment: new Dictionary<string, string> { ["PARUX_CORPORATE"] = "1" });
+        app.ResizeMainWindow(width, height);
+        UiWait.ById(app.MainWindow, "Chat_Prompt_TextBox", ControlType.Edit);
+        CheckNativeDpi(app, expectedDpi, width, height, "after Corporate resize");
+        AssertAllReachable(app, CorporateWorkspaces, "corporate/" + label, expectedDpi.HasValue);
+        AssertKeyboardTraversal(app, [ChatWorkspace, .. CorporateWorkspaces], "corporate/" + label, expectedDpi.HasValue);
+        CheckNativeDpi(app, expectedDpi, width, height, "after Corporate keyboard traversal");
     }
 
     // Requested HWND bounds are test-host coordinates, not the WinUI layout width in DIPs.
@@ -149,24 +172,8 @@ public sealed class NavigationLayoutReachabilityTests
             WaitUntilLayoutIsStable(item, id + " layout settled (" + context + ")");
             // Real mouse activation at the element's clickable point.
             app.MainWindow.SetForeground();
-            UiWait.InputUntil(() =>
-            {
-                try
-                {
-                    item.Click();
-                }
-                catch (System.ComponentModel.Win32Exception) when (!requireNativeInput)
-                {
-                    if (item.Patterns.SelectionItem.PatternOrDefault != null)
-                    {
-                        item.Patterns.SelectionItem.Pattern.Select();
-                    }
-                    else
-                    {
-                        item.Click(moveMouse: false);
-                    }
-                }
-            }, () => item.Patterns.SelectionItem.PatternOrDefault?.IsSelected == true,
+            UiWait.InputUntil(() => ClickWorkspace(item, requireNativeInput),
+                () => item.Patterns.SelectionItem.PatternOrDefault?.IsSelected == true,
                 id + " selected by mouse click (" + context + ")");
             UiWait.For(() =>
             {
@@ -175,13 +182,26 @@ public sealed class NavigationLayoutReachabilityTests
             }, "workspace content replaced Chat after clicking " + id + " (" + context + ")");
         }
 
-        bool originalPaneOpen = IsPaneOpen(app);
-        if (!IsVisible(app, "MainWindow_NewChat_Button")) SetNavigationPane(app, open: true);
+        AutomationElement home = UiWait.ById(app.MainWindow, ChatWorkspace, ControlType.ListItem);
+        home.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
+        UiWait.ForOnScreen(home, "Chat workspace");
+        WaitUntilLayoutIsStable(home, "Chat workspace layout settled");
         app.MainWindow.SetForeground();
-        new MainWindowPage(app.MainWindow).Click("MainWindow_NewChat_Button", ControlType.Button);
-        AutomationElement chat = UiWait.ById(app.MainWindow, "Chat_Prompt_TextBox", ControlType.Edit);
-        UiWait.For(() => !chat.Properties.IsOffscreen.ValueOrDefault, "Chat home restored (" + context + ")");
-        SetNavigationPane(app, originalPaneOpen);
+        UiWait.InputUntil(() => ClickWorkspace(home, requireNativeInput),
+            () => home.Patterns.SelectionItem.PatternOrDefault?.IsSelected == true &&
+                IsVisible(app, "Chat_Prompt_TextBox"), "Chat home restored (" + context + ")");
+    }
+
+    private static void ClickWorkspace(AutomationElement item, bool requireNativeInput)
+    {
+        try { item.Click(); }
+        catch (System.ComponentModel.Win32Exception) when (!requireNativeInput)
+        {
+            if (item.Patterns.SelectionItem.PatternOrDefault != null)
+                item.Patterns.SelectionItem.Pattern.Select();
+            else
+                item.Click(moveMouse: false);
+        }
     }
 
     // Pane open/close and scroll animations move items for a few frames; clicking a moving target is not a

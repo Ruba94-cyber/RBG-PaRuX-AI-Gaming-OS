@@ -1,3 +1,16 @@
+## 2026-12-09 -- Cover the shipping Both and Corporate navigation fixtures
+
+- The DPI reachability matrix now includes the previously omitted
+  Games and Help entries, returns through the Chat sidebar item, and
+  separately covers the Corporate Document Search sidebar with an
+  isolated data root. A managed contract compares the fixtures with
+  the shipping visibility policy and order. The Games check only
+  navigates to the workspace; it does not start Playnite or a game.
+- The full Windows-targeted test project compiled on Linux with zero
+  errors and three warnings in unchanged sources. 54 managed
+  navigation/plan checks passed without skips. All native scale
+  cells and separate Gaming-only/profile acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Use elapsed time for the routing GPU inventory
 
 - The routing inventory keeps its five-second cache but measures age

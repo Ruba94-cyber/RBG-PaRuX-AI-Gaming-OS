@@ -80,6 +80,23 @@ namespace PaRuX.Server.Tests
             Assert.False(WorkspaceNavigationOrder.CanOpenWorkspace("__games__", SetupProfile.AiOnly, false));
         }
 
+        [Theory]
+        [InlineData("SimpleWorkspaces", false, false)]
+        [InlineData("AdvancedWorkspaces", true, false)]
+        [InlineData("CorporateWorkspaces", false, true)]
+        public void Dpi_reachability_fixtures_cover_every_visible_workspace_in_order(string array, bool advanced, bool corporate)
+        {
+            string root = FindRepositoryRoot();
+            string test = File.ReadAllText(Path.Combine(root, "tests", "PaRuX.UITests", "Tests", "NavigationLayoutReachabilityTests.cs"));
+            Match list = Regex.Match(test, array + @"\s*=\s*\{(?<ids>[^}]*)\}");
+            Assert.True(list.Success);
+            var ids = Regex.Matches(list.Groups["ids"].Value, "Navigation_[A-Za-z]+_Item")
+                .Select(match => match.Value).ToArray();
+            Assert.Equal(WorkspaceNavigationOrder.GetOrderedAutomationIds(advanced, setupProfile: SetupProfile.Both, corporateMode: corporate)
+                .Where(id => id != WorkspaceNavigationOrder.ChatAutomationId), ids);
+            Assert.Contains("ChatWorkspace = \"" + WorkspaceNavigationOrder.ChatAutomationId + "\"", test);
+        }
+
         [Fact]
         public void CanonicalOrder_Equals_NavigationViewItem_Order_In_MainWindowXaml()
         {
