@@ -76,8 +76,9 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         if (!ManagedPythonRuntime.IsManagedVenv(VenvRoot)) return new SpeechEngineStatus { SttInstalled = false, TtsInstalled = false };
         try
         {
+            const string probe = "import importlib.util as u; print(u.find_spec('transformers') is not None); print(u.find_spec('kokoro') is not None)";
             (int exitCode, string stdout, _) = await RunCapturedAsync(VenvPython,
-                "-c \"import importlib.util as u; print(u.find_spec('parakeet_tdt') is not None or u.find_spec('nemo') is not None or u.find_spec('transformers') is not None); print(u.find_spec('kokoro') is not None)\"",
+                ["-I", "-X", "utf8", "-c", probe],
                 ct, TimeSpan.FromSeconds(20), admission: _admission, generation: _admission.Capture(), onlyLocalProbe: true);
             string[] lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             return new SpeechEngineStatus
@@ -85,6 +86,10 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
                 SttInstalled = exitCode == 0 && lines.Length > 0 && lines[0] == "True",
                 TtsInstalled = exitCode == 0 && lines.Length > 1 && lines[1] == "True"
             };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -341,8 +346,8 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     private async Task<JsonElement> RunTranscribeOneShotAsync(string audioPath, string language, CancellationToken ct, long generation)
     {
         (int exitCode, string stdout, string stderr) = await RunCapturedAsync(VenvPython,
-            "\"" + ScriptPath + "\" transcribe \"" + audioPath + "\" \"" + language + "\"", ct, TimeSpan.FromMinutes(3),
-            admission: _admission, generation: generation);
+            ["-I", "-X", "utf8", ScriptPath, "transcribe", audioPath, language], ct, TimeSpan.FromMinutes(3),
+            admission: _admission, generation: generation, onlyLocalProbe: true);
         if (exitCode != 0) throw new InvalidOperationException("Transcription failed: " + Trim(stderr.Length > 0 ? stderr : stdout));
         return ParseLastJsonObject(stdout);
     }
@@ -350,7 +355,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     private async Task<JsonElement> RunSynthesizeOneShotAsync(string textPath, string voice, string outputPath, CancellationToken ct, long generation)
     {
         (int exitCode, string stdout, string stderr) = await RunCapturedAsync(VenvPython,
-            "\"" + ScriptPath + "\" synthesize \"" + textPath + "\" \"" + voice + "\" \"" + outputPath + "\"", ct, TimeSpan.FromMinutes(3),
+            ["-I", "-X", "utf8", ScriptPath, "synthesize", textPath, voice, outputPath], ct, TimeSpan.FromMinutes(3),
             admission: _admission, generation: generation);
         if (exitCode != 0) throw new InvalidOperationException("Synthesis failed: " + Trim(stderr.Length > 0 ? stderr : stdout));
         return ParseLastJsonObject(stdout);
@@ -362,7 +367,8 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         {
             if (_disposed) throw new ObjectDisposedException(nameof(SpeechService));
             SpeechWarmWorker Create() => _workerFactory?.Invoke(mode)
-                ?? new SpeechWarmWorker(mode, VenvPython, ScriptPath, _admission, _gamingToken, internet: _internet);
+                ?? new SpeechWarmWorker(mode, VenvPython, ScriptPath, _admission, _gamingToken, internet: _internet,
+                    cacheOnlyInference: mode == "transcribe");
             return mode == "transcribe" ? _sttWorker ??= Create() : _ttsWorker ??= Create();
         }
     }
@@ -411,17 +417,11 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     }
 
     private async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
-        string fileName, string arguments, CancellationToken ct, TimeSpan timeout,
+        string fileName, IReadOnlyList<string> arguments, CancellationToken ct, TimeSpan timeout,
         string? workingDirectory = null, SpeechProcessAdmission? admission = null, long? generation = null,
         bool onlyLocalProbe = false)
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = fileName, Arguments = arguments,
-            RedirectStandardOutput = true, RedirectStandardError = true,
-            UseShellExecute = false, CreateNoWindow = true
-        };
-        if (workingDirectory != null) psi.WorkingDirectory = workingDirectory;
+        var psi = CreateSpeechStartInfo(fileName, arguments, workingDirectory);
         ManagedPythonRuntime.ApplyEnvironment(psi);
         var network = MediaModelChildEnvironment.Capture(_internet, onlyLocalProbe);
         MediaModelChildEnvironment.Apply(psi, network.CacheOnly);
@@ -480,6 +480,24 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         }
     }
 
+    internal static ProcessStartInfo CreateSpeechStartInfo(
+        string fileName, IReadOnlyList<string> arguments, string? workingDirectory)
+    {
+        var info = new ProcessStartInfo
+        {
+            FileName = fileName,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        if (workingDirectory != null) info.WorkingDirectory = workingDirectory;
+        foreach (string argument in arguments) info.ArgumentList.Add(argument);
+        return info;
+    }
+
     private static InvalidOperationException InternetWasDisabled() =>
         new("Internet access was switched off; the network-capable speech worker stopped.");
 
@@ -508,10 +526,44 @@ import contextlib, json, sys, time
 mode = sys.argv[1]
 
 
+_STT_REPO = 'nvidia/parakeet-tdt-0.6b-v3'
+_STT_COMPATIBILITY_REVISION = '541d1f99c6b0c3cd0b11a95167540bb8edefd82b'
+_STT_CACHE_FILES = {
+    'config.json': 1153,
+    'generation_config.json': 289,
+    'model.safetensors': 2508311120,
+    'processor_config.json': 392,
+    'tokenizer.json': 1159960,
+    'tokenizer_config.json': 290,
+}
+
+
 def load_stt():
+    # Keep the existing Transformers lane working with an exact local cache
+    # layout. This is not a discovery rule or a publisher integrity receipt.
+    # Inference never becomes an implicit model installer.
     with contextlib.redirect_stdout(sys.stderr):
+        from pathlib import Path
+        from huggingface_hub import snapshot_download
+        from huggingface_hub.errors import LocalEntryNotFoundError
+        try:
+            snapshot = Path(snapshot_download(repo_id=_STT_REPO,
+                            revision=_STT_COMPATIBILITY_REVISION,
+                            local_files_only=True, token=False,
+                            allow_patterns=list(_STT_CACHE_FILES)))
+            if not all((snapshot / name).is_file() and (snapshot / name).stat().st_size == length
+                       for name, length in _STT_CACHE_FILES.items()):
+                raise OSError('incomplete local speech snapshot')
+        except (LocalEntryNotFoundError, OSError):
+            raise RuntimeError('The compatible local speech-to-text model is unavailable. '
+                               'PaRuX does not download speech-to-text model files during inference.') from None
+
+        import torch
         from transformers import pipeline
-        return pipeline('automatic-speech-recognition', model='nvidia/parakeet-tdt-0.6b-v3', device=0)
+        device = 0 if torch.cuda.is_available() else -1
+        return pipeline('automatic-speech-recognition', model=str(snapshot), device=device,
+                        trust_remote_code=False, token=False,
+                        model_kwargs={'local_files_only': True, 'use_safetensors': True})
 
 
 def transcribe(asr, audio_path, language):

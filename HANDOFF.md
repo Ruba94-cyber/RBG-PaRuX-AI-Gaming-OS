@@ -1,3 +1,19 @@
+## 2026-12-09 -- Use only the existing local Parakeet compatibility snapshot
+
+- Resident and one-shot transcription require the exact existing Parakeet
+  cache layout and use local-files-only when opening it. Missing files
+  fail before model loading, not by implicitly downloading a model.
+  Layout checks are not a full integrity attestation. STT selects CPU
+  when CUDA is absent; the runtime probe names the dependency that the
+  actual path uses.
+- The one-shot launcher uses a structured argument vector and UTF-8 rather
+  than assembled command text. The installed speech process still observes
+  Gaming hard-off. The native NeMo-Speech.cpp / single Parakeet GGUF pair was
+  identified from publisher metadata only; it is not installed or enabled.
+- Two Python fixtures and 153 Release .NET tests passed. Six Windows-only
+  hard-off cases, genuine STT inference, CPU/CUDA timings, and audio
+  quality acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Check the pinned local depth inputs before 3D generation
 
 - Both depth paths use the exact existing Hub revision. The Text-to-3D

@@ -17,6 +17,7 @@ internal sealed class SpeechWarmWorker : IDisposable
     private readonly string _scriptPath;
     private readonly SpeechProcessAdmission _admission;
     private readonly InternetSettingsService _internet;
+    private readonly bool _cacheOnlyInference;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile Process? _process;
     private readonly StringBuilder _stderr = new();
@@ -27,7 +28,7 @@ internal sealed class SpeechWarmWorker : IDisposable
 
     public SpeechWarmWorker(string mode, string pythonPath, string scriptPath, SpeechProcessAdmission? admission = null,
         Func<CancellationToken>? gamingToken = null, Func<ProcessStartInfo>? startInfoForTests = null,
-        InternetSettingsService? internet = null)
+        InternetSettingsService? internet = null, bool cacheOnlyInference = false)
     {
         if (mode is not ("transcribe" or "synthesize"))
             throw new ArgumentOutOfRangeException(nameof(mode));
@@ -36,6 +37,7 @@ internal sealed class SpeechWarmWorker : IDisposable
         _scriptPath = scriptPath;
         _admission = admission ?? new SpeechProcessAdmission(() => false);
         _internet = internet ?? new InternetSettingsService();
+        _cacheOnlyInference = cacheOnlyInference;
         _gamingToken = gamingToken ?? (() => CancellationToken.None);
         _startInfoForTests = startInfoForTests;
     }
@@ -177,14 +179,19 @@ internal sealed class SpeechWarmWorker : IDisposable
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
                 WorkingDirectory = Path.GetDirectoryName(_scriptPath) ?? AppContext.BaseDirectory
             };
+            info.ArgumentList.Add("-I");
+            info.ArgumentList.Add("-X");
+            info.ArgumentList.Add("utf8");
             info.ArgumentList.Add(_scriptPath);
             info.ArgumentList.Add("worker-" + _mode);
             ManagedPythonRuntime.ApplyEnvironment(info);
         }
 
-        var network = MediaModelChildEnvironment.Capture(_internet);
+        var network = MediaModelChildEnvironment.Capture(_internet, onlyLocalProbe: _cacheOnlyInference);
         MediaModelChildEnvironment.Apply(info, network.CacheOnly);
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
         process.ErrorDataReceived += (_, args) => AppendStderr(args.Data);

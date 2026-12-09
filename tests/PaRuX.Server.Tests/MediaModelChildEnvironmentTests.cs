@@ -179,6 +179,57 @@ public sealed class MediaModelChildEnvironmentTests
         Assert.Equal(caller.Token, error.CancellationToken);
     }
 
+    [Fact]
+    public void One_shot_speech_values_preserve_exact_argument_boundaries()
+    {
+        string[] arguments = ["-I", "-X", "utf8", "runner with spaces.py", "transcribe",
+            "input audio.wav", "lingua \"preferita\""];
+        var info = SpeechService.CreateSpeechStartInfo("managed-python.exe", arguments, "fixture-work");
+        Assert.Empty(info.Arguments);
+        Assert.Equal(arguments, info.ArgumentList);
+        Assert.False(info.UseShellExecute);
+        Assert.Equal("utf-8", info.StandardOutputEncoding!.WebName);
+    }
+
+    [LinuxOwnedMediaFact]
+    public async Task An_explicit_cache_only_speech_worker_is_offline_and_survives_switch_off()
+    {
+        using IDisposable policy = ModelNetworkPolicy.OverrideForTests(false);
+        var directory = Directory.CreateTempSubdirectory("offline-asr-fixture-");
+        try
+        {
+            var internet = new InternetSettingsService(directory.FullName);
+            internet.SetEnabled(true);
+            using var worker = new SpeechWarmWorker("transcribe", "unused", "unused",
+                startInfoForTests: () =>
+                {
+                    var info = new ProcessStartInfo("/bin/sh")
+                    {
+                        UseShellExecute = false, RedirectStandardInput = true,
+                        RedirectStandardOutput = true, RedirectStandardError = true
+                    };
+                    info.ArgumentList.Add("-c");
+                    info.ArgumentList.Add("""
+                        printf '%s\n' '{"ready":true}';
+                        while IFS= read -r line; do
+                          printf '{"ok":true,"text":"%s:%s"}\n' "$HF_HUB_OFFLINE" "$TRANSFORMERS_OFFLINE";
+                        done
+                        """);
+                    return info;
+                }, internet: internet, cacheOnlyInference: true);
+
+            var first = await worker.ExecuteAsync(new { }, CancellationToken.None, TimeSpan.FromSeconds(4));
+            Assert.Equal("1:1", first.GetProperty("text").GetString());
+            int? pid = worker.ChildProcessId;
+            Assert.NotNull(pid);
+            internet.SetEnabled(false);
+            var second = await worker.ExecuteAsync(new { }, CancellationToken.None, TimeSpan.FromSeconds(4));
+            Assert.Equal("1:1", second.GetProperty("text").GetString());
+            Assert.Equal(pid, worker.ChildProcessId);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [LinuxOwnedMediaFact]
     public async Task Revocation_stops_only_the_exact_network_admitted_child()
     {
