@@ -7,8 +7,8 @@ namespace PaRuX.Server.Orchestration.Gaming;
 /// <summary>One registry value PaRuX may touch. Everything lives under HKEY_CURRENT_USER (no admin, no HKLM policy).</summary>
 internal sealed record GameBarValueId(string SubKey, string Name);
 
-/// <summary>What a registry value looks like right now. <see cref="Dword"/> is null when the value exists with another type.</summary>
-internal sealed record GameBarRegState(bool Exists, int? Dword)
+/// <summary>What a registry value looks like right now. <see cref="Dword"/> is null when the value exists with another type or the read failed.</summary>
+internal sealed record GameBarRegState(bool Exists, int? Dword, bool Readable = true)
 {
     public static readonly GameBarRegState Absent = new(false, null);
 }
@@ -26,7 +26,7 @@ internal enum GameBarPlanKind { Write, SkipAlreadyOff, SkipOtherType, SkipAlread
 /// <summary>A planned change: <see cref="Prior"/> is the exact previous state to put back (null = the value did not exist).</summary>
 internal sealed record GameBarPlanItem(GameBarValueId Id, GameBarPlanKind Kind, int? Prior);
 
-internal enum GameBarRestoreKind { Restore, LeaveUserChange, AlreadyGone }
+internal enum GameBarRestoreKind { Restore, LeaveUserChange, AlreadyGone, RetryUnreadable }
 
 internal sealed record GameBarRestorePlanItem(GameBarJournalValue Value, GameBarRestoreKind Kind);
 
@@ -40,7 +40,8 @@ internal sealed record GameBarJournal(bool Permanent, DateTime AppliedUtc, List<
 
 internal sealed record GameBarTargetStatus(string SubKey, string Name, bool Exists, int? Value);
 
-internal sealed record GameBarStatus(bool Applied, bool Permanent, IReadOnlyList<GameBarTargetStatus> Targets, string Message);
+internal sealed record GameBarStatus(bool Applied, bool Permanent, IReadOnlyList<GameBarTargetStatus> Targets, string Message,
+    bool RestorePointReadable, bool CurrentValuesMatch);
 
 internal enum GameBarOutcome { Ok, Refused, Failed }
 
@@ -82,7 +83,7 @@ internal static class GameBarSuppressionPolicy
         {
             if (alreadyJournaled.Any(j => j.Id == id)) { plan.Add(new(id, GameBarPlanKind.SkipAlreadyManaged, null)); continue; }
             GameBarRegState s = current(id);
-            if (s.Exists && s.Dword is null) plan.Add(new(id, GameBarPlanKind.SkipOtherType, null));
+            if (!s.Readable || (s.Exists && s.Dword is null)) plan.Add(new(id, GameBarPlanKind.SkipOtherType, null));
             else if (s.Exists && s.Dword == OffValue) plan.Add(new(id, GameBarPlanKind.SkipAlreadyOff, null));
             else plan.Add(new(id, GameBarPlanKind.Write, s.Exists ? s.Dword : null));
         }
@@ -95,7 +96,8 @@ internal static class GameBarSuppressionPolicy
         foreach (GameBarJournalValue v in values)
         {
             GameBarRegState s = current(v.Id);
-            if (s.Exists && s.Dword == OffValue)
+            if (!s.Readable) plan.Add(new(v, GameBarRestoreKind.RetryUnreadable));
+            else if (s.Exists && s.Dword == OffValue)
             {
                 // Still exactly what PaRuX wrote. If the owner's previous state was "0" nothing would have been journaled.
                 plan.Add(new(v, GameBarRestoreKind.Restore));
@@ -127,15 +129,20 @@ internal sealed class GameBarSuppressionService
     {
         lock (_gate)
         {
-            GameBarJournal? journal = Load(out _);
+            // GET status observes state only. Explicit recovery retains the
+            // existing damaged-journal quarantine behavior.
+            GameBarJournal? journal = Load(out bool corrupt, quarantineCorrupt: false);
             var targets = GameBarSuppressionPolicy.Targets.Select(t =>
             {
                 GameBarRegState s = SafeRead(t);
                 return new GameBarTargetStatus(t.SubKey, t.Name, s.Exists, s.Dword);
             }).ToArray();
-            string message = journal is null ? "The Xbox Game Bar block is not active."
-                : journal.Permanent ? "The Xbox Game Bar block is permanent until you restore it." : "The Xbox Game Bar block is active; it is restored when Console ends.";
-            return new GameBarStatus(journal is not null, journal?.Permanent == true, targets, message);
+            bool match = journal is not null && targets.All(t => t.Exists && t.Value == GameBarSuppressionPolicy.OffValue);
+            string message = corrupt ? "The Xbox Game Bar restore point could not be read."
+                : journal is null ? "PaRuX has not verified an active Xbox Game Bar block."
+                : match ? "The four per-user Windows settings match the recorded PaRuX block."
+                : "A restore point is recorded, but not all current settings could be confirmed.";
+            return new GameBarStatus(journal is not null, journal?.Permanent == true, targets, message, !corrupt, match);
         }
     }
 
@@ -170,9 +177,27 @@ internal sealed class GameBarSuppressionService
                     && SafeRead(w.Id) is { Exists: true, Dword: GameBarSuppressionPolicy.OffValue };
                 if (ok) { written.Add(w); continue; }
                 // Undo what this call changed, keep what an earlier call journaled.
-                foreach (GameBarPlanItem done in written.Append(w)) PutBack(new GameBarJournalValue(done.Id.SubKey, done.Id.Name, done.Prior));
+                var pending = new List<GameBarJournalValue>();
+                foreach (GameBarPlanItem done in written.Append(w))
+                {
+                    var value = new GameBarJournalValue(done.Id.SubKey, done.Id.Name, done.Prior);
+                    if (!PutBack(value)) pending.Add(value);
+                }
+                if (pending.Count != 0)
+                {
+                    // The write-ahead restore point already exists. Narrow it
+                    // to the preexisting and unconfirmed values when possible,
+                    // without upgrading a failed request to permanent.
+                    TrySave(merged with
+                    {
+                        Permanent = journal?.Permanent == true,
+                        Values = existing.Concat(pending).ToList()
+                    });
+                    return new(GameBarOutcome.Failed,
+                        "Windows did not accept the change and some prior settings are not yet confirmed; the restore point is kept.");
+                }
                 if (journal is null) DeleteJournal(); else TrySave(journal);
-                return new(GameBarOutcome.Failed, "Windows did not accept the change; the previous Xbox Game Bar settings were put back.");
+                return new(GameBarOutcome.Failed, "Windows did not accept the change; compensation completed without overwriting later settings.");
             }
             return new(GameBarOutcome.Ok, "Xbox Game Bar blocked for your user.");
         }
@@ -196,6 +221,11 @@ internal sealed class GameBarSuppressionService
             bool leftUserChoice = false;
             foreach (GameBarRestorePlanItem item in GameBarSuppressionPolicy.PlanRestore(journal.Values, SafeRead))
             {
+                if (item.Kind == GameBarRestoreKind.RetryUnreadable)
+                {
+                    failed.Add(item.Value);
+                    continue;
+                }
                 if (item.Kind == GameBarRestoreKind.LeaveUserChange) leftUserChoice = true;
                 if (item.Kind != GameBarRestoreKind.Restore) continue;
                 if (!PutBack(item.Value)) failed.Add(item.Value);
@@ -218,7 +248,9 @@ internal sealed class GameBarSuppressionService
     private bool PutBack(GameBarJournalValue v)
     {
         // Verify the value still reads what we wrote before undoing it, so a late rollback never clobbers a user change.
-        if (SafeRead(v.Id) is not { Exists: true, Dword: GameBarSuppressionPolicy.OffValue }) return true;
+        GameBarRegState current = SafeRead(v.Id);
+        if (!current.Readable) return false;
+        if (current is not { Exists: true, Dword: GameBarSuppressionPolicy.OffValue }) return true;
         bool ok = v.Prior is int prior
             ? SafeBool(() => { _registry.WriteDword(v.Id, prior); return true; })
             : SafeBool(() => { _registry.Delete(v.Id); return true; });
@@ -228,7 +260,7 @@ internal sealed class GameBarSuppressionService
     private GameBarRegState SafeRead(GameBarValueId id)
     {
         try { return _registry.Read(id); }
-        catch (Exception ex) when (IsRegistryFailure(ex)) { return new GameBarRegState(true, null); } // unreadable = treat as "not ours to touch"
+        catch (Exception ex) when (IsRegistryFailure(ex)) { return new GameBarRegState(true, null, Readable: false); } // unreadable: never write, never clear pending recovery
     }
 
     private static bool SafeBool(Func<bool> f)
@@ -239,7 +271,7 @@ internal sealed class GameBarSuppressionService
     private static bool IsRegistryFailure(Exception ex) =>
         ex is SecurityException or UnauthorizedAccessException or IOException or InvalidOperationException or ArgumentException;
 
-    private GameBarJournal? Load(out bool corrupt)
+    private GameBarJournal? Load(out bool corrupt, bool quarantineCorrupt = true)
     {
         corrupt = false;
         try
@@ -254,7 +286,8 @@ internal sealed class GameBarSuppressionService
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             corrupt = true;
-            try { File.Move(_journalPath, _journalPath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff"), overwrite: true); } catch { }
+            if (quarantineCorrupt)
+                try { File.Move(_journalPath, _journalPath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff"), overwrite: true); } catch { }
             return null;
         }
     }

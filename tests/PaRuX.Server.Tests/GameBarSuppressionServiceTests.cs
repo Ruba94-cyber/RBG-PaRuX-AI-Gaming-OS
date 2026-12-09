@@ -1,3 +1,5 @@
+using System.Text.Json;
+using PaRuX.Contracts;
 using PaRuX.Server.Orchestration.Gaming;
 using Xunit;
 
@@ -22,13 +24,17 @@ public sealed class GameBarSuppressionServiceTests : IDisposable
         public readonly Dictionary<GameBarValueId, GameBarRegState> Values = new();
         public readonly List<string> Calls = new();
         public bool RejectWrites;
+        public Func<GameBarValueId, int, bool>? RejectWrite;
+        public GameBarValueId? Unreadable;
 
-        public GameBarRegState Read(GameBarValueId id) => Values.TryGetValue(id, out var s) ? s : GameBarRegState.Absent;
+        public GameBarRegState Read(GameBarValueId id) => id == Unreadable
+            ? throw new UnauthorizedAccessException()
+            : Values.TryGetValue(id, out var s) ? s : GameBarRegState.Absent;
 
         public void WriteDword(GameBarValueId id, int value)
         {
             Calls.Add("set " + id.Name + "=" + value);
-            if (RejectWrites) throw new UnauthorizedAccessException();
+            if (RejectWrites || RejectWrite?.Invoke(id, value) == true) throw new UnauthorizedAccessException();
             Values[id] = new GameBarRegState(true, value);
         }
 
@@ -226,6 +232,109 @@ public sealed class GameBarSuppressionServiceTests : IDisposable
         Assert.Equal(1, reg.Values[Nexus].Dword);
         Assert.False(File.Exists(JournalPath));
     }
+
+    [Fact]
+    public void Failed_apply_keeps_only_pending_compensation_and_does_not_promote_a_failed_permanent_request()
+    {
+        var (svc, reg) = Make();
+        reg.RejectWrite = (id, value) => (id == Startup && value == 0) || (id == Nexus && value == 1);
+
+        var failed = svc.Apply(consent: true, permanent: true);
+
+        Assert.Equal(GameBarOutcome.Failed, failed.Outcome);
+        Assert.Equal(0, reg.Values[Nexus].Dword);
+        Assert.Equal(1, reg.Values[Dvr].Dword);
+        Assert.True(File.Exists(JournalPath));
+        var pending = JsonSerializer.Deserialize<GameBarJournal>(File.ReadAllText(JournalPath));
+        Assert.NotNull(pending);
+        Assert.False(pending!.Permanent);
+        Assert.Equal(Nexus, Assert.Single(pending.Values).Id);
+
+        reg.RejectWrite = null;
+        reg.Values[Dvr] = new GameBarRegState(true, 0); // Later user choice on a never-attempted value.
+        Assert.Equal(GameBarOutcome.Ok, new GameBarSuppressionService(reg, JournalPath).RecoverAfterCrash().Outcome);
+        Assert.Equal(1, reg.Values[Nexus].Dword);
+        Assert.Equal(0, reg.Values[Dvr].Dword);
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    [Fact]
+    public void Restore_keeps_unreadable_values_until_a_later_exact_read_allows_compensation()
+    {
+        var (svc, reg) = Make();
+        Assert.Equal(GameBarOutcome.Ok, svc.Apply(consent: true, permanent: false).Outcome);
+        reg.Unreadable = Nexus;
+        int previousWrites = reg.Calls.Count;
+
+        Assert.Equal(GameBarOutcome.Failed, svc.Restore().Outcome);
+
+        Assert.Equal(0, reg.Values[Nexus].Dword);
+        Assert.DoesNotContain(reg.Calls.Skip(previousWrites), c => c.Contains(Nexus.Name, StringComparison.Ordinal));
+        var pending = JsonSerializer.Deserialize<GameBarJournal>(File.ReadAllText(JournalPath));
+        Assert.NotNull(pending);
+        Assert.Equal(Nexus, Assert.Single(pending!.Values).Id);
+
+        reg.Unreadable = null;
+        Assert.Equal(GameBarOutcome.Ok, new GameBarSuppressionService(reg, JournalPath).RecoverAfterCrash().Outcome);
+        Assert.Equal(1, reg.Values[Nexus].Dword);
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    [Fact]
+    public void Status_distinguishes_the_recorded_block_from_all_current_values_matching()
+    {
+        var (svc, reg) = Make();
+        Assert.Equal(GameBarBlockReadback.NoVerifiedBlock, Readback(svc.Status()));
+        Assert.Empty(reg.Calls);
+        Assert.Equal(GameBarOutcome.Ok, svc.Apply(true, false).Outcome);
+        int writes = reg.Calls.Count;
+        var verified = svc.Status();
+        Assert.True(verified.Applied);
+        Assert.True(verified.CurrentValuesMatch);
+        Assert.Equal(GameBarBlockReadback.SettingsMatch, Readback(verified));
+
+        // A later owner change makes the status unverified but does not
+        // change the recorded restore point or cause another write.
+        byte[] receipt = File.ReadAllBytes(JournalPath);
+        reg.Values[Nexus] = new GameBarRegState(true, 1);
+        var changed = svc.Status();
+        Assert.True(changed.Applied);
+        Assert.False(changed.CurrentValuesMatch);
+        Assert.Equal(GameBarBlockReadback.SettingsMismatch, Readback(changed));
+        Assert.Equal(writes, reg.Calls.Count);
+        Assert.Equal(receipt, File.ReadAllBytes(JournalPath));
+    }
+
+    [Fact]
+    public void Reading_status_never_moves_a_damaged_restore_point_or_changes_settings()
+    {
+        var (svc, reg) = Make();
+        byte[] unreadable = "synthetic invalid journal"u8.ToArray();
+        File.WriteAllBytes(JournalPath, unreadable);
+
+        var state = svc.Status();
+
+        Assert.False(state.RestorePointReadable);
+        Assert.False(state.CurrentValuesMatch);
+        Assert.Equal(GameBarBlockReadback.RestorePointUnreadable, Readback(state));
+        Assert.Equal(unreadable, File.ReadAllBytes(JournalPath));
+        Assert.Empty(Directory.GetFiles(_dir, "*.corrupt-*"));
+        Assert.Empty(reg.Calls);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"applied":true,"restorePointReadable":true,"currentValuesMatch":"true"}""")]
+    [InlineData("""{"applied":false,"restorePointReadable":true,"currentValuesMatch":true}""")]
+    [InlineData("""{"applied":true,"Applied":false,"restorePointReadable":true,"currentValuesMatch":true}""")]
+    public void Older_malformed_or_contradictory_status_is_not_presented_as_live_settings(string status)
+    {
+        using JsonDocument document = JsonDocument.Parse(status);
+        Assert.Equal(GameBarBlockReadback.Unavailable, GameBarBlockReadbackPolicy.Read(document.RootElement));
+    }
+
+    private static GameBarBlockReadback Readback(GameBarStatus status) =>
+        GameBarBlockReadbackPolicy.Read(JsonSerializer.SerializeToElement(status, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
     [Fact]
     public void Corrupt_or_foreign_journal_is_set_aside_and_never_writes_outside_the_whitelist()

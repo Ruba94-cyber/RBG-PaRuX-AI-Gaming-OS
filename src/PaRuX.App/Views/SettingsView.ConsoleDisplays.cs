@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -21,6 +22,8 @@ public sealed partial class SettingsView
     private bool _syncingOwnedGameRouteSwitch;
     private bool _consoleTvSettingsInitialized;
     private int _consoleDisplayRefreshVersion;
+    private int _gameBarStatusVersion;
+    private readonly SemaphoreSlim _gameBarReadbackGate = new(1, 1);
 
     private void ConsoleRouteOwnedGamesSwitch_Toggled(object sender, RoutedEventArgs e)
     {
@@ -78,7 +81,7 @@ public sealed partial class SettingsView
         SettingsStore.Current.Save();
         GameBarPermanentSwitch.IsEnabled = GameBarBlockSwitch.IsOn;
         // Turning it off puts the previous values back right away, including a permanent block.
-        if (!GameBarBlockSwitch.IsOn) _ = PlayniteClient.Current.RestoreGameBarAsync(includePermanent: true);
+        _ = RefreshGameBarReadbackAsync(restore: !GameBarBlockSwitch.IsOn);
     }
 
     private void GameBarPermanentSwitch_Toggled(object sender, RoutedEventArgs e)
@@ -87,7 +90,46 @@ public sealed partial class SettingsView
         SettingsStore.Current.Data.GameBarBlockPermanent = GameBarPermanentSwitch.IsOn;
         SettingsStore.Current.Save();
         // Back to temporary: release a permanent block now (it is re-applied for the next Console session).
-        if (!GameBarPermanentSwitch.IsOn) _ = PlayniteClient.Current.RestoreGameBarAsync(includePermanent: true);
+        _ = RefreshGameBarReadbackAsync(restore: !GameBarPermanentSwitch.IsOn);
+    }
+
+    private async Task RefreshGameBarReadbackAsync(bool restore = false)
+    {
+        int version = ++_gameBarStatusVersion;
+        GameBarStatusText.Text = TvT("Checking the current Game Bar settings…", "Verifica delle impostazioni attuali della Game Bar…");
+        var state = GameBarBlockReadback.Unavailable;
+        await _gameBarReadbackGate.WaitAsync();
+        try
+        {
+            // Serialize observation after existing explicit toggle-off
+            // restores; a fresh GET must not race a previous restore.
+            // Ordinary refresh never reapplies or restores the block.
+            if (restore) await PlayniteClient.Current.RestoreGameBarAsync(includePermanent: true);
+            if (version != _gameBarStatusVersion) return;
+            var reply = await PlayniteClient.Current.GetGameBarAsync();
+            if (reply.Succeeded) state = GameBarBlockReadbackPolicy.Read(reply.Value);
+        }
+        catch (Exception)
+        {
+            // Do not display a stored preference as verified Windows state.
+        }
+        finally { _gameBarReadbackGate.Release(); }
+        if (version != _gameBarStatusVersion) return;
+        GameBarStatusText.Text = state switch
+        {
+            GameBarBlockReadback.SettingsMatch => TvT(
+                "All four Windows settings match the PaRuX block. The Guide button itself is not tested here.",
+                "Le quattro impostazioni di Windows corrispondono al blocco PaRuX. Qui non viene provato il pulsante Guide."),
+            GameBarBlockReadback.SettingsMismatch => TvT(
+                "PaRuX has a restore point, but could not confirm all of the current settings.",
+                "PaRuX ha un punto di ripristino, ma non ha potuto confermare tutte le impostazioni attuali."),
+            GameBarBlockReadback.RestorePointUnreadable => TvT(
+                "PaRuX could not read the restore point. The block is not verified.",
+                "PaRuX non ha potuto leggere il punto di ripristino. Il blocco non è verificato."),
+            GameBarBlockReadback.NoVerifiedBlock => TvT(
+                "PaRuX has not verified an active block.", "PaRuX non ha verificato un blocco attivo."),
+            _ => TvT("The current Game Bar settings could not be verified.", "Le impostazioni attuali della Game Bar non sono verificabili.")
+        };
     }
 
     private void ConsolePowerPlanCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -232,13 +274,14 @@ public sealed partial class SettingsView
             GameBarBlockSwitch.Header = TvT("Block the Xbox Game Bar", "Blocca la Xbox Game Bar");
             GameBarPermanentSwitch.Header = TvT("Keep the block after Console ends (permanent)", "Mantieni il blocco anche dopo la Console (permanente)");
             GameBarBlockExplanation.Text = TvT(
-                "While Console or Playnite Fullscreen is in use, the controller Guide/Xbox button no longer opens the Xbox Game Bar. PaRuX changes only four per-user Windows settings (no administrator rights), saves their previous values and puts them back when Console ends, on exit or after a crash; a value you change yourself meanwhile is left alone. The Win+G shortcut is not covered.",
-                "Mentre Console o Playnite a schermo intero è in uso, il pulsante Guide/Xbox del controller non apre più la Xbox Game Bar. PaRuX modifica solo quattro impostazioni di Windows per il tuo utente (nessun permesso di amministratore), salva i valori precedenti e li ripristina quando la Console termina, alla chiusura o dopo un arresto anomalo; un valore che cambi tu nel frattempo viene rispettato. La scorciatoia Win+G non è coperta.");
+                "When enabled during Console or Playnite Fullscreen, PaRuX requests a per-user block for the controller Guide/Xbox button. It changes four Windows settings without administrator rights and restores previous values when Console ends, on exit or after recovery, unless you keep the block. It respects later changes you make yourself. It does not cover Win+G.",
+                "Se attivo durante Console o Playnite a schermo intero, PaRuX richiede il blocco del pulsante Guide/Xbox per il tuo utente. Modifica quattro impostazioni di Windows senza permessi di amministratore e ripristina i valori alla fine di Console, alla chiusura o dopo il recupero, a meno che tu scelga di mantenere il blocco. Rispetta le tue modifiche successive. Non copre Win+G.");
             ConsoleStartWithoutTvCombo.SelectedIndex =
                 string.Equals(SettingsStore.Current.Data.StartupWithoutTv, "minimized", StringComparison.Ordinal) ? 1 : 0;
         }
         finally { _syncingOwnedGameRouteSwitch = false; }
         _consoleTvSettingsInitialized = true;
+        _ = RefreshGameBarReadbackAsync();
         _ = RefreshConsolePowerPlansAsync();
         int version = ++_consoleDisplayRefreshVersion;
         ConsoleDisplaysRefresh.IsEnabled = false;

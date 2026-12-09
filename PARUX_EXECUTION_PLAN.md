@@ -123,7 +123,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Streaming display transaction | Journaled resolution and refresh writes recheck the selected monitor and recorded previous mode across the driver test. A strict topology read refuses ambiguous aliases hidden by the read-only view. Recovery retains an unresolved journal instead of restoring over a different observed mode; it verifies the display even when the expected previous settings already appear present. Actual Windows drivers, monitor hot-plug during a streaming transition, and per-game transactional HDR/VRR remain NOT RUN or open; no Playnite or controller behavior changed |
 | Controller glyphs | Live controller diagnostics show readable names with face and directional marks only when a label was reported or measured; unknown controls keep raw indexes. Mapping and Playnite behavior are unchanged. Verify WinUI rendering and accessibility with Xbox-style, PlayStation and unknown raw devices on Windows |
 | Support apps | XOutput/pad bridge stop with Console only when `stopWithConsole` is set per app |
-| Xbox Game Bar | Only the opt-in HKCU block exists; Win+G itself is not blocked |
+| Xbox Game Bar | The opt-in HKCU block keeps a restore point when an attempted rollback is incomplete or a registry value cannot be read. Gaming Settings distinguishes a recorded restore point from observing all four settings at the requested values, without writing or moving the journal during a status read. Verify the actual Guide/Xbox control and session recovery on Windows; Win+G is not blocked. Playnite routing, TV and controller profiles are unchanged. |
 | Competitive backlog | The PARTIAL rows of the table below |
 
 ## 4. Not implemented (MISSING)

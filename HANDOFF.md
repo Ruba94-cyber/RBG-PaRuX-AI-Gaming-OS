@@ -1,3 +1,23 @@
+## 2026-12-09 -- Preserve incomplete Xbox Game Bar rollback and show current settings
+
+- This commit (base `92857183`) preserves the exact pending restore values
+  after a partial apply failure; a failed request does not promote a
+  recoverable block to permanent. An unreadable DWORD is not treated as an
+  observed owner change or as confirmed restoration. Exact retries leave
+  later owner changes and unrelated settings alone.
+- Owner status reads no longer move an unreadable journal or write
+  settings. The Gaming Settings status reads the four allowlisted values
+  and distinguishes an observed match, incomplete evidence, and no
+  recorded block. It orders refreshes after explicit restores and never
+  equates a registry observation with a real Guide/Win+G event.
+- 32 focused Release managed tests passed with no skips. The wider
+  Playnite, GamePad, controller, Game Bar and plan regression passed
+  683 with zero failures and five skipped (NOT RUN; includes native
+  XInput and actual Playnite probes). C# syntax and XAML XML checks also
+  passed; WinUI compilation, real HKCU, physical Guide behavior, and
+  Console/TV launch remain NOT RUN. No app, game, or window was opened.
+  Playnite routing, TV behavior and controller profiles were not changed.
+
 ## 2026-12-09 -- Bind optional Computer Use evidence to the persisted run
 
 - This commit (base `998999ad`) checks optional redacted run and action
