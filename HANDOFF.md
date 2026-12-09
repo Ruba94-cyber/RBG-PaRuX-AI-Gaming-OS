@@ -1,3 +1,31 @@
+## 2026-12-09 -- Export a separate video range without audio
+
+- This commit (base `757166b1`) adds an opt-in audio removal
+  choice to the bounded local MP4 range export. The exact
+  range and option are frozen before rendering. It reopens
+  the new file and requires zero reported embedded audio
+  tracks, matched duration, and the same byte and ownership
+  limits before keeping it. The original, preview and ordinary
+  export are unchanged.
+- Windows exposes a [video-only encoding profile](https://learn.microsoft.com/en-us/uwp/api/windows.media.mediaproperties.mediaencodingprofile.audio)
+  and [the embedded track list](https://learn.microsoft.com/en-us/uwp/api/windows.media.editing.mediaclip.embeddedaudiotracks).
+  97 focused Release managed tests passed, zero failed/skipped;
+  seven exact plan contracts passed. The two Desktop sources
+  passed syntax checks. Actual Windows rendering, codecs,
+  audio removal, default export and Gaming cancellation are NOT RUN.
+
+## 2026-12-09 -- Remeasure critical managed branch coverage on exact main
+
+- Clean `757166b1e324f8e01e77918a8407d8dd8b9062d3` built in
+  Release with zero errors and 491 warning emissions. Pinned
+  Coverlet 10.1.0 used the checked-in Linux managed six-type
+  scope: 2,975 passed, zero failed, 28 NOT RUN.
+- The unchanged 90% gate is **FAIL**: 4,118 / 4,765 critical
+  branches, 86.42%. Method-level counts matched, both assembly
+  hashes restored byte-for-byte, and XML SHA-256 was
+  `31f0bb1d1cfee5289d10999ab33190365bff93b60d12067fd98b4c457f571122`.
+  This diagnostic is not native Windows acceptance.
+
 ## 2026-12-09 -- Bind the measured shortlist to the Desktop-reviewed file pin
 
 - This commit (base `8fd4bb2e`) sends the exact publisher

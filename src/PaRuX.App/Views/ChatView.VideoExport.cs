@@ -16,8 +16,9 @@ namespace PaRuX.Views;
 public sealed partial class ChatView
 {
     private async Task ExportChatVideoClipAsync(Conversation owner, ChatAttachment? source, string selectedPath,
-        StorageFile input, ChatVideoRange selected)
+        StorageFile input, ChatVideoClipRequest request)
     {
+        ChatVideoRange selected = request.Range;
         ChatSession session = ChatSession.Current;
         bool CanSaveCopy() => !GamingManager.Current.IsActive && (source is null
             ? session.CanSavePickedMediaCopy(owner) : session.CanEditChatMedia(owner, source, selectedPath));
@@ -56,14 +57,15 @@ public sealed partial class ChatView
             composition.Clips.Add(clip);
 
             AppPaths.EnsureCreated();
-            StorageQuotaService.EnsureCapacity(256L * 1024 * 1024);
+            StorageQuotaService.EnsureCapacity(ChatVideoRangePolicy.MaximumClipBytes);
             var folder = await StorageFolder.GetFolderFromPathAsync(AppPaths.GeneratedVideosDir);
             output = await folder.CreateFileAsync("clip-" + Guid.NewGuid().ToString("N") + ".mp4", CreationCollisionOption.FailIfExists);
             cts.Token.ThrowIfCancellationRequested();
             var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.Auto);
             var video = profile.Video ?? throw new InvalidOperationException("The local MP4 encoder profile is unavailable.");
             video.Bitrate = video.Bitrate == 0 ? 12_000_000u : Math.Min(video.Bitrate, 12_000_000u);
-            if (profile.Audio is { } audio)
+            if (request.RemoveAudio) profile.Audio = null;
+            else if (profile.Audio is { } audio)
                 audio.Bitrate = audio.Bitrate == 0 ? 256_000u : Math.Min(audio.Bitrate, 256_000u);
             var render = composition.RenderToFileAsync(output, MediaTrimmingPreference.Precise, profile);
             using (cts.Token.Register(() =>
@@ -78,16 +80,19 @@ public sealed partial class ChatView
             cts.Token.ThrowIfCancellationRequested();
             var result = await MediaClip.CreateFromFileAsync(output);
             long bytes = new FileInfo(output.Path).Length;
-            if (bytes <= 0 || bytes > 256L * 1024 * 1024
-                || !ChatVideoRangePolicy.DurationMatches(selected, result.OriginalDuration))
-                throw new InvalidDataException("The encoded clip duration could not be verified against the selected range.");
+            int? audioTracks = request.RemoveAudio ? result.EmbeddedAudioTracks?.Count : null;
+            if (!ChatVideoRangePolicy.MatchesClipOutput(request, result.OriginalDuration, bytes, audioTracks))
+                throw new InvalidDataException("The encoded clip did not match the reviewed export settings.");
             cts.Token.ThrowIfCancellationRequested();
             var copy = new ChatAttachment
             {
                 FileName = output.Name, LocalPath = output.Path, MediaType = "video/mp4", SizeBytes = bytes
             };
-            string notice = T("Saved a separate clip from the selected interval. The original video is unchanged.",
-                "Ho salvato una clip separata dall’intervallo selezionato. Il video originale è invariato.");
+            string notice = request.RemoveAudio
+                ? T("Saved a separate clip with no audio tracks. The original video is unchanged.",
+                    "Ho salvato una clip separata senza tracce audio. Il video originale è invariato.")
+                : T("Saved a separate clip from the selected interval. The original video is unchanged.",
+                    "Ho salvato una clip separata dall’intervallo selezionato. Il video originale è invariato.");
             retained = CanSaveCopy() && (source is null
                 ? session.PublishPickedMediaCopy(owner, copy, notice)
                 : session.PublishLocalMediaCopy(owner, source, selectedPath, copy, notice, requireGamingIdle: true));

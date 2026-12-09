@@ -97,6 +97,27 @@ public sealed class ChatVideoRangePolicyTests
         Assert.True(selection.Value.HasEnded(TimeSpan.FromSeconds(3.75)));
     }
 
+    [Theory]
+    [InlineData(true, 0, true)]
+    [InlineData(true, 1, false)]
+    [InlineData(true, null, false)]
+    [InlineData(false, null, true)]
+    [InlineData(false, 1, true)]
+    public void Soundtrack_removal_requires_explicit_review_and_verified_absence_of_output_audio_tracks(
+        bool removeAudio, int? tracks, bool publish)
+    {
+        var range = new ChatVideoRange(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4));
+        var request = Assert.IsType<ChatVideoClipRequest>(ChatVideoRangePolicy.ResolveClipRequest(range, removeAudio));
+        Assert.Equal(range, request.Range);
+        Assert.Equal(removeAudio, request.RemoveAudio);
+        Assert.Equal(publish, ChatVideoRangePolicy.MatchesClipOutput(request, range.Length, 1_024, tracks));
+        Assert.False(ChatVideoRangePolicy.MatchesClipOutput(request, TimeSpan.FromSeconds(2), 1_024, tracks));
+        Assert.False(ChatVideoRangePolicy.MatchesClipOutput(request, range.Length, 0, tracks));
+        Assert.False(ChatVideoRangePolicy.MatchesClipOutput(request, range.Length, ChatVideoRangePolicy.MaximumClipBytes + 1, tracks));
+        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(null, removeAudio));
+        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(new ChatVideoRange(TimeSpan.Zero, TimeSpan.FromSeconds(121)), removeAudio));
+    }
+
     [Fact]
     public void Export_has_a_separate_budget_and_checks_the_actual_rendered_duration()
     {

@@ -114,15 +114,23 @@ public sealed partial class ChatView
             Grid.SetColumn(endColumn, 1);
             marks.Children.Add(startColumn);
             marks.Children.Add(endColumn);
+            var removeAudio = new CheckBox
+            {
+                Content = T("Remove audio from the clip copy", "Rimuovi l’audio dalla copia della clip"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(removeAudio, "Chat_VideoRange_RemoveAudio");
             var status = new TextBlock { Text = T("Opening local video…", "Apertura del video locale…"), TextWrapping = TextWrapping.Wrap };
             var content = new StackPanel { Spacing = 8 };
             content.Children.Add(video);
             content.Children.Add(toolbar);
             content.Children.Add(marks);
+            content.Children.Add(removeAudio);
             content.Children.Add(status);
 
             TimeSpan duration = TimeSpan.Zero;
             ChatVideoRange? playing = null;
+            ChatVideoClipRequest? clipToSave = null;
             ChatVideoFrameRequest? frameToSave = null;
             bool closed = false, release = false;
             int updatePending = 0;
@@ -136,6 +144,16 @@ public sealed partial class ChatView
                 IsSecondaryButtonEnabled = false, DefaultButton = ContentDialogButton.Close
             };
             AutomationProperties.SetAutomationId(dialog, "Chat_VideoRange_Dialog");
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                if (release || !canExportSource || GamingManager.Current.IsActive || !StillInChat() || !CanSaveCopy())
+                {
+                    args.Cancel = true;
+                    return;
+                }
+                clipToSave = ChatVideoRangePolicy.ResolveClipRequest(ReadRange(), removeAudio.IsChecked == true);
+                if (clipToSave is null) args.Cancel = true;
+            };
             dialog.SecondaryButtonClick += (_, args) =>
             {
                 if (release || !canExportSource || GamingManager.Current.IsActive || !StillInChat() || !CanSaveCopy())
@@ -189,7 +207,7 @@ public sealed partial class ChatView
                 duration = TimeSpan.Zero;
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
-                seekStart.IsEnabled = seekEnd.IsEnabled = false;
+                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
             });
@@ -228,9 +246,8 @@ public sealed partial class ChatView
                 Release();
             }
 
-            if (canExportSource && choice == ContentDialogResult.Primary && ReadRange() is { } reviewed
-                && ChatVideoRangePolicy.CanExport(reviewed) && !GamingManager.Current.IsActive
-                && CanSaveCopy())
+            if (canExportSource && choice == ContentDialogResult.Primary && clipToSave is { } reviewed
+                && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
                 await ExportChatVideoClipAsync(owner, attachment, selectedPath, file, reviewed);
             else if (canExportSource && choice == ContentDialogResult.Secondary && frameToSave is { } frame
                 && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
@@ -288,6 +305,7 @@ public sealed partial class ChatView
                 play.IsEnabled = selected.HasValue;
                 dialog.IsPrimaryButtonEnabled = canExportSource && selected is { } range && ChatVideoRangePolicy.CanExport(range)
                     && CanSaveCopy();
+                removeAudio.IsEnabled = dialog.IsPrimaryButtonEnabled;
                 status.Text = selected is { } valid
                     ? T("Selected duration: ", "Durata selezionata: ") + ChatVideoRangePolicy.FormatMark(valid.Length) + " s"
                         + (dialog.IsPrimaryButtonEnabled ? "" : T(" · Preview only", " · Solo anteprima"))
@@ -304,7 +322,7 @@ public sealed partial class ChatView
                 try { player.Source = null; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
-                seekStart.IsEnabled = seekEnd.IsEnabled = false;
+                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)
                     status.Text = T("Video preview stopped. Reopen it to continue.",

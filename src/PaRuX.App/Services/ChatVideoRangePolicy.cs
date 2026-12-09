@@ -10,12 +10,15 @@ internal readonly record struct ChatVideoRange(TimeSpan Start, TimeSpan End)
     internal bool HasEnded(TimeSpan current) => current >= End;
 }
 
+internal readonly record struct ChatVideoClipRequest(ChatVideoRange Range, bool RemoveAudio);
+
 internal readonly record struct ChatVideoFrameRequest(TimeSpan Position, TimeSpan Duration, int Width, int Height);
 
 internal static class ChatVideoRangePolicy
 {
     internal const int MaximumFrameDimension = 1920;
     internal const long MaximumFrameBytes = 16L * 1024 * 1024;
+    internal const long MaximumClipBytes = 256L * 1024 * 1024;
 
     internal static ChatVideoFrameRequest? ResolveFrame(TimeSpan duration, TimeSpan position, uint width, uint height)
     {
@@ -63,6 +66,13 @@ internal static class ChatVideoRangePolicy
     internal static bool CanExport(ChatVideoRange range) => range.Start >= TimeSpan.Zero
         && range.End > range.Start && range.End <= TimeSpan.FromHours(2)
         && range.Length >= TimeSpan.FromMilliseconds(300) && range.Length <= TimeSpan.FromMinutes(2);
+
+    internal static ChatVideoClipRequest? ResolveClipRequest(ChatVideoRange? range, bool removeAudio) =>
+        range is { } selected && CanExport(selected) ? new(selected, removeAudio) : null;
+
+    internal static bool MatchesClipOutput(ChatVideoClipRequest request, TimeSpan actualDuration, long bytes, int? audioTracks) =>
+        bytes is > 0 and <= MaximumClipBytes && DurationMatches(request.Range, actualDuration)
+        && (!request.RemoveAudio || audioTracks == 0);
 
     internal static bool DurationMatches(ChatVideoRange range, TimeSpan outputDuration) =>
         CanExport(range) && outputDuration > TimeSpan.Zero
