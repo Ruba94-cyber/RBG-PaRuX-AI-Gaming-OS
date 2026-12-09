@@ -2,13 +2,14 @@
 <#
 .SYNOPSIS
   Check encoded video size, average frame rate, decoded frame count and stream
-  duration against an independently recorded render plan.
+  duration against an independently recorded render plan. -RequireAudio also
+  checks one decoded audio stream and its encoded start and duration.
 .EXAMPLE
   pwsh -NoProfile -File tools/validation-runs/verify-video-output.ps1 -VideoPath ./candidate.mp4 -FfprobePath ./ffprobe.exe -Width 640 -Height 352 -Fps 16 -Frames 16
 .NOTES
   Use a trusted, locally installed ffprobe executable and a PaRuX-generated
   MP4. This read-only check neither starts PaRuX nor attests model identity,
-  GPU fit, per-frame cadence, visual quality or native acceptance.
+  GPU fit, per-frame cadence, speech identity, perceptual sync or native acceptance.
   Output is path-free JSON: 0 = PASS, 1 = FAIL, 2 = BLOCKED.
 #>
 [CmdletBinding()]
@@ -18,7 +19,8 @@ param(
     [Parameter(Mandatory)][ValidateRange(1, 8192)][int]$Width,
     [Parameter(Mandatory)][ValidateRange(1, 8192)][int]$Height,
     [Parameter(Mandatory)][ValidateRange(1, 60)][int]$Fps,
-    [Parameter(Mandatory)][ValidateRange(1, 4096)][int]$Frames
+    [Parameter(Mandatory)][ValidateRange(1, 4096)][int]$Frames,
+    [switch]$RequireAudio
 )
 
 Set-StrictMode -Version Latest
@@ -55,16 +57,28 @@ function Read-Rational($Value) {
     return @{ numerator = $numerator; denominator = $denominator }
 }
 
-function Invoke-VideoProbe([string]$Probe, [string]$InputFile) {
+function Read-BoundedTicks($Value) {
+    if ([string]$Value -cnotmatch '^-?[0-9]{1,14}$') { throw 'A bounded stream start is missing.' }
+    return [long]::Parse([string]$Value, $culture)
+}
+
+function Invoke-StreamProbe([string]$Probe, [string]$InputFile, [bool]$Audio) {
     $start = [Diagnostics.ProcessStartInfo]::new($Probe)
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
+    $streamKind = if ($Audio) { 'a' } else { 'v' }
+    $entries = if ($Audio) {
+        'stream=sample_rate,channels,nb_read_frames,start_pts,duration_ts,time_base'
+    } elseif ($RequireAudio) {
+        'stream=width,height,avg_frame_rate,nb_read_frames,start_pts,duration_ts,time_base:stream_disposition=attached_pic'
+    } else {
+        'stream=width,height,avg_frame_rate,nb_read_frames,duration_ts,time_base:stream_disposition=attached_pic'
+    }
     foreach ($argument in @('-v','error','-protocol_whitelist','file','-f','mov','-enable_drefs','0',
-        '-use_absolute_path','0','-threads','1','-select_streams','v','-count_frames','-show_entries',
-        'stream=width,height,avg_frame_rate,nb_read_frames,duration_ts,time_base:stream_disposition=attached_pic',
-        '-of','json','-i',$InputFile)) {
+        '-use_absolute_path','0','-threads','1','-select_streams',$streamKind,'-count_frames','-show_entries',
+        $entries,'-of','json','-i',$InputFile)) {
         $start.ArgumentList.Add($argument)
     }
     # The fields and decoded-frame count are documented at https://ffmpeg.org/ffprobe.html.
@@ -91,8 +105,8 @@ function Invoke-VideoProbe([string]$Probe, [string]$InputFile) {
 }
 
 $report = [ordered]@{
-    schemaVersion = 1
-    scope = 'encoded-video-only'
+    schemaVersion = if ($RequireAudio) { 2 } else { 1 }
+    scope = if ($RequireAudio) { 'encoded-video-and-audio' } else { 'encoded-video-only' }
     platform = if ($IsWindows) { 'windows' } else { 'non-windows' }
     status = 'BLOCKED'
     code = 'inputs_unavailable'
@@ -110,7 +124,7 @@ try {
     $stream = [IO.File]::Open($media.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     $hash = (Get-FileHash -InputStream $stream).Hash.ToLowerInvariant()
     $report.code = 'probe_unavailable_or_invalid'
-    $result = Invoke-VideoProbe $probe.FullName $media.FullName
+    $result = Invoke-StreamProbe $probe.FullName $media.FullName $false
     if ($result -isnot [System.Collections.IDictionary]) { throw 'Missing probe result.' }
     $report.code = 'unexpected_video_streams'
     $streams = $result['streams']
@@ -127,6 +141,51 @@ try {
     $timeBase = Read-Rational $observed['time_base']
     if ($ticks -gt 1000000000000000 -or $timeBase.numerator * $Fps * 2 -gt $timeBase.denominator) {
         throw 'The duration cannot be checked within half a frame.'
+    }
+
+    $audioEvidence = $null
+    if ($RequireAudio) {
+        $report.code = 'encoded_audio_probe_unavailable'
+        $audioResult = Invoke-StreamProbe $probe.FullName $media.FullName $true
+        if ($audioResult -isnot [System.Collections.IDictionary] -or $audioResult['streams'] -isnot [array]) {
+            throw 'Missing audio probe result.'
+        }
+        $audioStreams = $audioResult['streams']
+        $audioEvidence = [ordered]@{
+            streamCount = $audioStreams.Count
+            durationMatches = $false
+            startMatches = $false
+        }
+        if ($audioStreams.Count -eq 1) {
+            $audio = $audioStreams[0]
+            $sampleRate = Read-PositiveInteger $audio['sample_rate']
+            $channels = Read-PositiveInteger $audio['channels']
+            $audioFrames = Read-PositiveInteger $audio['nb_read_frames']
+            $audioTicks = Read-PositiveInteger $audio['duration_ts']
+            $audioBase = Read-Rational $audio['time_base']
+            if ($sampleRate -gt 192000 -or $channels -gt 8 -or $audioFrames -gt 10000000 -or
+                $audioTicks -gt 1000000000000000 -or $audioBase.numerator * $Fps * 2 -gt $audioBase.denominator -or
+                $audioBase.denominator -gt 1000000 -or $timeBase.denominator -gt 1000000) {
+                throw 'Audio metadata is outside the bounded check.'
+            }
+            $start = Read-BoundedTicks $observed['start_pts']
+            $audioStart = Read-BoundedTicks $audio['start_pts']
+            $audioEvidence.sampleRate = $sampleRate
+            $audioEvidence.channels = $channels
+            $audioEvidence.decodedFrames = $audioFrames
+            $audioEvidence.durationTicks = $audioTicks
+            $audioEvidence.timeBaseNumerator = $audioBase.numerator
+            $audioEvidence.timeBaseDenominator = $audioBase.denominator
+            $audioEvidence.startTicks = $audioStart
+            $audioEvidence.videoStartTicks = $start
+            # Exact rational clock arithmetic: compare within one planned video frame.
+            $audioDurationError = [Math]::Abs([decimal]$audioTicks * $audioBase.numerator * $Fps -
+                [decimal]$Frames * $audioBase.denominator)
+            $startError = [Math]::Abs([decimal]$audioStart * $audioBase.numerator * $timeBase.denominator -
+                [decimal]$start * $timeBase.numerator * $audioBase.denominator)
+            $audioEvidence.durationMatches = $audioDurationError -le [decimal]$audioBase.denominator
+            $audioEvidence.startMatches = $startError * $Fps -le ([decimal]$timeBase.denominator * $audioBase.denominator)
+        }
     }
 
     # A probe must refer to the unchanged bytes; Windows also denies writes and
@@ -149,6 +208,12 @@ try {
         frames = ($actualFrames -eq $Frames)
         averageRate = ($rate.numerator -eq ($Fps * $rate.denominator))
         duration = ($durationError -le ([decimal]$timeBase.numerator * $Fps))
+    }
+    if ($RequireAudio) {
+        $report.observed.audio = $audioEvidence
+        $report.checks.audioStream = $audioEvidence.streamCount -eq 1
+        $report.checks.audioDuration = $audioEvidence.durationMatches
+        $report.checks.audioStart = $audioEvidence.startMatches
     }
     if ($report.checks.Values -contains $false) {
         $report.status = 'FAIL'

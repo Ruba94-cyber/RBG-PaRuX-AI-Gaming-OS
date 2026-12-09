@@ -1,3 +1,19 @@
+## 2026-12-09 -- Check encoded audio as an explicit addition to video acceptance
+
+- This commit (base `3906c729`) adds opt-in `-RequireAudio` to the existing
+  read-only MP4 verifier. The default v1 video-only probe and report stay
+  unchanged. The v2 report requires one decoded audio stream and checks
+  stream start and duration against the planned video clock within one frame.
+  Both probes refer to the unchanged, hashed file and use bounded local decoding.
+- 12 real FFmpeg/ffprobe fixture checks passed (the seven video-only controls
+  plus aligned audio, missing audio, duplicate audio, short duration and
+  delayed start). The first private test invocation rejected the switch
+  argument; explicit argument-array construction fixed the harness and the
+  committed source was rerun. All seven plan-contract tests passed.
+- These generated fixtures contain test patterns and tones, not a Wan output
+  or real speech. The tool does not verify perceptual lip synchronization,
+  model provenance, native render completion or GPU fit. Those remain NOT RUN.
+
 ## 2026-12-09 -- Prepare a bounded offline Wan sound-to-video validation case
 
 - This commit (base `dee7098e`) adds a Windows-x64-only `--speech` mode to
