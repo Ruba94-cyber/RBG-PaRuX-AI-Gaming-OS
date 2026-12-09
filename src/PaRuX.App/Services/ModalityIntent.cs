@@ -1,12 +1,13 @@
 using System;
 using System.Linq;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
     /// <summary>
     /// App-side mirror of the Core's modality keyword rules (ModalityRouter / SmartRouterService.ContainsKeyword).
     /// The App cannot reference the server assembly, so the table is copied and a parity test over a shared
-    /// phrase table keeps both sides identical. Lower-cased, whole-word for short or multi-word keywords.
+    /// phrase table keeps both sides identical. Explicit tool requests use a shared matcher.
     /// </summary>
     public static class ModalityIntent
     {
@@ -26,8 +27,6 @@ namespace PaRuX.Services
             (AudioSpeak, new[] { "audio_speak", "text to speech", "text_to_speech", "read aloud", "read this aloud", "read it aloud",
                 "read out loud", "speak this", "voiceover", "voice over", "leggi ad alta voce", "leggimi", "sintesi vocale", "da testo a voce",
                 "pronuncia questo", "parla con voce" }),
-            (ToolUse, new[] { "tool_use", "tool use", "tool call", "tool calling", "function calling", "call the tool", "use the tool",
-                "use the tools", "usa lo strumento", "usa gli strumenti", "chiama lo strumento", "chiama la funzione", "usa il tool", "usa i tool" }),
         };
 
         /// <summary>Null means "not a modality task".</summary>
@@ -37,7 +36,7 @@ namespace PaRuX.Services
             string normalized = text.ToLowerInvariant().Replace('’', '\'');
             foreach ((string role, string[] words) in Table)
                 if (words.Any(k => ContainsKeyword(normalized, k))) return role;
-            return null;
+            return ExplicitToolIntentPolicy.MatchesNormalized(normalized) ? ToolUse : null;
         }
 
         public static bool IsComputerUse(string? text) => Classify(text) == ComputerUse;

@@ -18,7 +18,9 @@ public sealed class ModalityChatAppTests
         "tell me a joke about breakfast", "the transcript is fine", "a speakeasy bar", "write a script", "",
         "Don’t use my computer", "USE MY COMPUTER", "transcribed notes", "computer user guide", "toolkit usage",
         "click on the button and then transcribe", "tool use and read aloud", "voiceovers are fun", "leggimi, per favore",
-        "I want to transcribe. Then use the tools.", "speech to text please"
+        "I want to transcribe. Then use the tools.", "speech to text please",
+        "What is function calling?", "Can you use the tools?", "Non usare il tool.",
+        "Puoi per favore usare il tool?", "tool_use", "Usare il tool è utile?"
     }.Select(p => new object?[] { p });
 
     [Theory]

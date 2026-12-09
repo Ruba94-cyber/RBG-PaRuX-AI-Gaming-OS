@@ -1,3 +1,15 @@
+## 2026-12-09 -- Keep ordinary tool discussion in Chat
+
+- The Windows preview and Core share a tool-request matcher. Questions,
+  quoted phrases, and negative or incidental tool mentions do not alone
+  pin a specialist model or cause a tool-routing refusal. Clear English
+  and Italian requests still take their existing route. The change does
+  not grant tool execution or alter Computer Use, Gaming or MCP policy.
+- Linux Release: 185 modality, routing, admission and plan tests passed
+  with no failures or skips, including UI/Core classifier parity and the
+  production dispatcher test with synthetic facts. Native Chat and exact
+  tool-runtime evaluation remain NOT RUN.
+
 ## 2026-12-09 -- Keep path-only capability history out of model ranking
 
 - Automatic, worker and exact-lock scoring no longer consult the

@@ -185,6 +185,25 @@ public sealed class ModalityChatRoutingTests
         Assert.Contains("verified tool calling", Text(body2));
     }
 
+    [Theory]
+    [InlineData("How does function calling work?")]
+    [InlineData("Explain how to use the tool.")]
+    [InlineData("Come funziona il tool use?")]
+    [InlineData("Non usare il tool, spiegami la differenza.")]
+    public async Task Talking_about_tools_does_not_probe_models_pin_one_or_refuse_the_turn(string message)
+    {
+        var backend = new FakeBackend();
+        var (ctx, body) = Http();
+        ChatCompletionRequest request = Req(message);
+        var result = await ModalityChatGate.TryHandleAsync(request, backend, ctx.Response, default);
+
+        Assert.False(result.Handled);
+        Assert.Null(result.Route);
+        Assert.Null(request.ForcedModelRoute);
+        Assert.Empty(backend.Calls);
+        Assert.Empty(body.ToArray());
+    }
+
     [Fact]
     public async Task Ordinary_chat_manual_selection_and_continuations_are_never_rerouted()
     {

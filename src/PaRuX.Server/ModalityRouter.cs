@@ -71,8 +71,6 @@ public static class ModalityRouter
         (ModalityRoles.AudioSpeak, new[] { "audio_speak", "text to speech", "text_to_speech", "read aloud", "read this aloud", "read it aloud",
             "read out loud", "speak this", "voiceover", "voice over", "leggi ad alta voce", "leggimi", "sintesi vocale", "da testo a voce",
             "pronuncia questo", "parla con voce" }),
-        (ModalityRoles.ToolUse, new[] { "tool_use", "tool use", "tool call", "tool calling", "function calling", "call the tool", "use the tool",
-            "use the tools", "usa lo strumento", "usa gli strumenti", "chiama lo strumento", "chiama la funzione", "usa il tool", "usa i tool" }),
     };
 
     /// <summary>Whole-word classification (same rules as the text router); null means "not a modality task".</summary>
@@ -82,7 +80,7 @@ public static class ModalityRouter
         string normalized = text.ToLowerInvariant().Replace('’', '\'');
         foreach ((string role, string[] words) in Keywords)
             if (words.Any(k => SmartRouterService.ContainsKeyword(normalized, k))) return role;
-        return null;
+        return ExplicitToolIntentPolicy.MatchesNormalized(normalized) ? ModalityRoles.ToolUse : null;
     }
 
     /// <summary>Tool support counts as verified only with a measured tool_calling pass rate of at least one half.</summary>
