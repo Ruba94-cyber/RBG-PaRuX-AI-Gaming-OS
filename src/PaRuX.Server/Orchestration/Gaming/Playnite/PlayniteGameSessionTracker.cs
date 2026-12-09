@@ -242,9 +242,21 @@ internal sealed class PlayniteGameSessionTracker
             // A second plausible window is ambiguity, not permission to guess a game.
             foreach (TrackedProcess process in game)
             {
-                if (process.OwnedRoot != owner || !confirmed.Contains(process.Pid) ||
-                    Detail(process.Pid) is not { HasWindow: true, Path: { } path }) continue;
-                if (controllerCandidate is not null) { controllerCandidate = null; break; }
+                if (process.OwnedRoot != owner) continue;
+                // Unreadable tracked processes still belong to this session until
+                // exit is proved. Missing identity or image path does not prove
+                // that the remaining visible window is the only eligible one.
+                if (!confirmed.Contains(process.Pid) || Detail(process.Pid) is not { } detail)
+                {
+                    controllerCandidate = null;
+                    break;
+                }
+                if (!detail.HasWindow) continue;
+                if (controllerCandidate is not null || detail.Path is not { Length: > 0 } path)
+                {
+                    controllerCandidate = null;
+                    break;
+                }
                 controllerCandidate = process with { Path = path };
             }
         }

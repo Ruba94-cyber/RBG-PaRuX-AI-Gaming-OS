@@ -1,3 +1,17 @@
+## 2026-12-09 -- Do not guess a Playnite pad profile across an observation gap
+
+- This commit (base `916de506`) leaves controller adoption undecided when
+  a previously tracked process of the same owned Playnite root temporarily
+  lacks identity, or when an identified competing window lacks its path.
+  Missing evidence does not make another window unique. Session tracking,
+  existing restore ownership and store-mediated adoption rules are unchanged.
+- 629 focused Release managed tests passed, zero failed, five environment
+  cases skipped. Controlled Playnite session fixtures verify both process
+  orders: no selection during ambiguity, and adoption once actual absence
+  is observed. The plan contracts were included.
+- Native Windows Playnite, physical controller forwarding, game launch,
+  real-library/theme probes and restore are NOT RUN.
+
 ## 2026-12-09 -- Require actual transport completion for candidate measurements
 
 - This commit (base `73a1caf1`) retains the observed line delimiter in

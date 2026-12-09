@@ -168,6 +168,52 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         Assert.Equal(ManualGamePadSessionStates.Ended, pad.Ledger.Get(receipt.Identity)?.State);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_unreadable_owned_competitor_does_not_make_the_other_window_unique(bool competitorFirst)
+    {
+        string playnite = Path.Combine(_dir, "Playnite.FullscreenApp.exe");
+        string game = Path.Combine(_dir, "NativeGame.exe");
+        string other = Path.Combine(_dir, "OtherGame.exe");
+        File.WriteAllText(playnite, "fixture only; FakeHost never executes it");
+        var env = new FakeEnv();
+        env.Files.Add(playnite);
+        Assert.True(_settings.SetLocatedFolder(_dir));
+        var host = new FakeHost { FixtureStartUtc = FakeProcessWorld.T0 };
+        var launcher = new PlayniteLauncher(host, env, _ => true);
+        var locator = new PlayniteLocator(env);
+        Assert.True(launcher.Launch(locator.Detect(_dir), _settings.Get(), "console", null, explicitRequest: true).Ok);
+        var root = Assert.IsType<FakeHost.Proc>(host.Last);
+        var source = new FakeProcessWorld()
+            .Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite)
+            .Add(44, root.Id, "NativeGame.exe", competitorFirst ? 11 : 10, path: game)
+            .Add(45, root.Id, "OtherGame.exe", competitorFirst ? 10 : 11, path: other);
+        var pad = new PadFixture();
+        var service = new PlayniteSessionService(_settings, locator, launcher, source, _target,
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4)), () => _now, padTarget: pad, elapsedClock: () => _now - FakeProcessWorld.T0);
+
+        _now = FakeProcessWorld.T0.AddSeconds(11);
+        await service.TickAsync(default);
+        _now = FakeProcessWorld.T0.AddSeconds(15);
+        await service.TickAsync(default);
+        Assert.True(service.GameRunning);
+        Assert.Empty(pad.Registered);
+
+        source.UnreadablePid = 45;
+        _now = FakeProcessWorld.T0.AddSeconds(16);
+        await service.TickAsync(default);
+        Assert.True(service.GameRunning);
+        Assert.Null(service.GetControllerSession());
+        Assert.Empty(pad.Registered);
+
+        source.Remove(45);
+        _now = FakeProcessWorld.T0.AddSeconds(17);
+        await service.TickAsync(default);
+        Assert.Equal(game, Assert.Single(pad.Registered));
+        Assert.NotNull(service.GetControllerSession());
+    }
+
     private sealed class PadFixture : IPlaynitePadSessionTarget
     {
         internal readonly PaRuX.Server.Orchestration.Gaming.ManualGamePadSessionLedger Ledger = new();
