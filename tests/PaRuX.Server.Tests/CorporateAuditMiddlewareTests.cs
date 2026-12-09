@@ -47,6 +47,36 @@ public sealed class CorporateAuditMiddlewareTests
         Assert.Equal(0, ctx.Request.Body.Position);
     }
 
+    [Theory]
+    [InlineData("POST", "/api/v1/remote/config", "remote.policy.request", 403)]
+    [InlineData("POST", "/api/v1/remote/pair/start", "remote.pair.start.request", 409)]
+    [InlineData("DELETE", "/api/v1/remote/devices/{id}", "remote.device.revoke.request", 204)]
+    [InlineData("DELETE", "/api/v1/remote/devices", "remote.device.revoke_all.request", 200)]
+    [InlineData("POST", "/api/v1/desktop/integrations/{id}/connect", "desktop.integration.connect.request", 403)]
+    [InlineData("DELETE", "/api/v1/desktop/integrations/{id}", "desktop.integration.disconnect.request", 204)]
+    [InlineData("POST", "/api/v1/skills/{id}/permissions", "skills.permissions.request", 400)]
+    public async Task Access_changes_log_only_the_reviewed_route_and_outcome(
+        string method, string route, string action, int status)
+    {
+        var ctx = Context(method, route, "device:private-id");
+        ctx.Request.RouteValues["id"] = "private-resource";
+        var entries = new List<(string Action, string Actor, string Detail)>();
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return Task.CompletedTask;
+        }, (a, s, d) => entries.Add((a, s, d)));
+
+        var entry = Assert.Single(entries);
+        Assert.Equal("http." + action, entry.Action);
+        Assert.Equal(CorporateAuditMiddleware.Actor("device:private-id"), entry.Actor);
+        Assert.Equal((status < 300 ? "success" : status == 403 ? "denied" : "rejected") + " http=" + status,
+            entry.Detail);
+        Assert.DoesNotContain("private", entry.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", entry.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
     [Fact]
     public async Task Exception_and_cancellation_are_recorded_without_exception_message()
     {

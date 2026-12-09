@@ -1,3 +1,17 @@
+## 2026-12-09 -- Audit more Corporate access changes without payloads
+
+- Corporate HTTP auditing now covers seven reviewed actions for remote
+  settings, pairing start, device revocation, granting/removing local
+  connector access and skill permissions. It records only the template
+  action, pseudonymous actor and HTTP outcome. Existing semantic events
+  and authorization rules are unchanged; pairing codes, IDs, response
+  text and credentials are not copied into these entries.
+- An actual isolated Linux Core recorded a rejected synthetic device
+  revocation without the route ID or token; its owner integrity check
+  verified the stored chain. Native Corporate Windows, policy retention
+  and multi-user administration remain NOT RUN.
+- Linux Release: 74 audit, authorization and plan contract tests passed, zero failures or skips.
+
 ## 2026-12-09 -- Bind Android Goal Mode requests to the paired PC
 
 - Changing the paired client cancels the screen's own pending requests and
