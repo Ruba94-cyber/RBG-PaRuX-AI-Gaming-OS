@@ -444,6 +444,66 @@ public sealed class MediaDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task Refresh_persists_supported_safetensors_from_a_mixed_repository_before_the_file_budget()
+    {
+        var (svc, fake, store, _, _) = Make();
+        const string repo = "synthetic/z-image-turbo";
+        fake.SearchByTag["text-to-image"] = new() { Repo(repo, downloads: 100) };
+        fake.Trees[repo] = Enumerable.Range(1, MediaDiscoveryPolicy.MaxFilesPerRepo + 1)
+            .Select(i => new MediaRepoFile($"z_image_{i}_Q4_K_M.gguf", 12 * Gib, Sha('b'))).ToList();
+        fake.Trees[repo].Add(new MediaRepoFile("z_image_bf16.safetensors", 6 * Gib, Sha('c')));
+        fake.HeaderTensors[repo] = ZImageTensors;
+
+        Assert.Equal("ok", (await svc.RefreshAsync(force: true, default)).Outcome);
+        var candidate = Assert.Single(store.Load().Candidates);
+        Assert.Equal("z_image_bf16.safetensors", candidate.Path);
+        Assert.Equal("bf16", candidate.Precision);
+        Assert.Equal(Sha('c'), candidate.Sha256);
+        Assert.Equal(1, fake.HeaderCalls);
+    }
+
+    [Theory]
+    [InlineData("z_image_Q4_K_M.gguf", "q4_k_m")]
+    [InlineData("z_image_custom.gguf", "unknown")]
+    public async Task Explicit_live_search_never_invents_gguf_quantization(string file, string expectedPrecision)
+    {
+        var (svc, fake, store) = MakeLive(TimeSpan.FromSeconds(30));
+        const string repo = "synthetic/z-image-turbo";
+        fake.SearchByText = new() { Repo(repo, downloads: 100) };
+        fake.Trees[repo] = OneFile(file);
+
+        var result = await svc.SearchLiveDetailedAsync("z image", default);
+        Assert.Equal("ok", result.Status);
+        var candidate = Assert.Single(result.Candidates);
+        Assert.Equal(expectedPrecision, candidate.Precision);
+        Assert.Equal(0, fake.HeaderCalls);
+        Assert.Empty(store.Load().Candidates);
+    }
+
+    [Fact]
+    public async Task Live_search_keeps_mixed_results_without_losing_the_supported_catalogue_row()
+    {
+        var (svc, fake, store) = MakeLive(TimeSpan.FromSeconds(30));
+        const string repo = "synthetic/z-image-turbo";
+        fake.SearchByText = new() { Repo(repo, downloads: 100) };
+        fake.Trees[repo] = new()
+        {
+            new("z_image_Q4_K_M.gguf", 9 * Gib, Sha('b')),
+            new("z_image_bf16.safetensors", 6 * Gib, Sha('c'))
+        };
+        fake.HeaderTensors[repo] = ZImageTensors;
+
+        var result = await svc.SearchLiveDetailedAsync("z image", default);
+        Assert.Equal("ok", result.Status);
+        Assert.Equal(2, result.Candidates.Count);
+        Assert.Contains(result.Candidates, c => c.Path == "z_image_Q4_K_M.gguf");
+        var persisted = Assert.Single(store.Load().Candidates);
+        Assert.Equal("z_image_bf16.safetensors", persisted.Path);
+        Assert.Equal(Sha('c'), persisted.Sha256);
+        Assert.Equal(1, fake.HeaderCalls);
+    }
+
+    [Fact]
     public async Task Live_search_inspects_a_bounded_relevant_subset_in_parallel_and_reuses_the_answer_for_the_other_lane()
     {
         var (svc, fake, _) = MakeLive(TimeSpan.FromSeconds(30));

@@ -86,12 +86,13 @@ internal static class MediaDiscoveryPolicy
     /// <summary>Safetensors and GGUF diffusion checkpoint files worth inspecting: big enough to be a checkpoint, small enough
     /// to be usable, not a projector or shard.</summary>
     internal static IReadOnlyList<MediaRepoFile> SelectCheckpointFiles(
-        IEnumerable<MediaRepoFile> files, out string? skipReason, string? pipelineTag = null, bool allowPipelineGenericNames = false)
+        IEnumerable<MediaRepoFile> files, out string? skipReason, string? pipelineTag = null,
+        bool allowPipelineGenericNames = false, bool includeGguf = false)
     {
         skipReason = null;
         var all = files.Where(f =>
             (f.Path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
-             || f.Path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+             || (includeGguf && f.Path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)))
             && !Path.GetFileName(f.Path).StartsWith("mmproj", StringComparison.OrdinalIgnoreCase)).ToList();
         if (all.Count == 0) { skipReason = "no_safetensors_file"; return Array.Empty<MediaRepoFile>(); }
         // "model-00001-of-00005.safetensors" is one slice of a multi-file checkpoint: alone it is not a runnable model.

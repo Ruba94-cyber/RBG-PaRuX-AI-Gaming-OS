@@ -150,7 +150,12 @@ internal sealed class MediaDiscoveryService
         catch (OperationCanceledException) when (BudgetExpired()) { timedOut = true; }
 
         List<MediaDiscoveredCandidate> results = found.OrderByDescending(c => c.Downloads).ThenBy(c => c.Key, StringComparer.Ordinal).ToList();
-        if (results.Count > 0) await TryPersistLiveResultsAsync(results, now, ct).ConfigureAwait(false);
+        // The live search can surface GGUF name hints, but the persisted
+        // catalogue accepts only header-inspected safetensors (or reviewed
+        // dedicated assets). A GGUF hit must not discard the valid siblings.
+        MediaDiscoveredCandidate[] persistable = results.Where(c =>
+            c.Path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (persistable.Length > 0) await TryPersistLiveResultsAsync(persistable, now, ct).ConfigureAwait(false);
 
         int done = Volatile.Read(ref inspected);
         int failures = Volatile.Read(ref failed);
@@ -556,7 +561,11 @@ internal sealed class MediaDiscoveryService
             return (accepted, accepted.Count == 1 ? "accepted" : "rejected:no_reviewed_cutout_checkpoint");
         }
 
-        IReadOnlyList<MediaRepoFile> files = MediaDiscoveryPolicy.SelectCheckpointFiles(tree, out string? skip, pipelineTag, allowPipelineGenericNames);
+        // The persisted feed is a safetensors catalogue. GGUF name-hint
+        // candidates belong only in the explicit live search, and must not
+        // fill the feed's bounded inspection slots or prevent saving it.
+        IReadOnlyList<MediaRepoFile> files = MediaDiscoveryPolicy.SelectCheckpointFiles(
+            tree, out string? skip, pipelineTag, allowPipelineGenericNames, includeGguf: allowPipelineGenericNames);
         if (files.Count == 0) return (accepted, "rejected:" + (skip ?? "no_checkpoint_file"));
 
         string lastReason = "no_runnable_family";
@@ -572,8 +581,9 @@ internal sealed class MediaDiscoveryService
                 if (!ggufFamily.IsSupported) { lastReason = "family_not_supported:" + ggufFamily.Id; continue; }
                 string? ggufCap = MediaDiscoveryPolicy.ResolveCapability(ggufFamily, pipelineTag);
                 if (ggufCap is null) { lastReason = "family_does_not_run_" + pipelineTag; continue; }
-                string quant = PaRuX.Intelligence.GgufFileNaming.QuantizationOrUnknown(file.Path);
-                string precision = quant.Equals("unknown", StringComparison.OrdinalIgnoreCase) ? "q4_k_m" : quant.ToLowerInvariant();
+                // This is a label from the filename, not a header inspection.
+                // An absent label cannot establish a supported weight format.
+                string precision = PaRuX.Intelligence.GgufFileNaming.QuantizationOrUnknown(file.Path).ToLowerInvariant();
                 hits.Add((file, ggufFamily, ggufCap, precision, 0));
                 continue;
             }

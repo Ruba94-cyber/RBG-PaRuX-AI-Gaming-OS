@@ -1,3 +1,21 @@
+## 2026-12-09 -- Separate explicit media GGUF search from the saved catalogue
+
+- This commit (base `1052c9d8`) filters GGUF before the background
+  safetensors file cap; a mixed publisher tree can no longer consume
+  the persistent feed's file budget or poison its validated save.
+  Explicit search displays both formats, while saving compatible
+  safetensors siblings only. A missing GGUF quantization label stays
+  unknown instead of being assigned Q4_K_M.
+- Three reproducible regressions failed before the change, while the
+  declared-precision control passed. Afterward 177 managed discovery,
+  runtime-admission and release-plan cases passed; three live
+  opt-ins were excluded from that managed cohort. A separate public
+  metadata smoke passed: 50 publisher search rows, pinned file length
+  and SHA-256 metadata, and the bounded Z-Image NVFP4 header with 993
+  tensors. No complete weights were downloaded. Full live refresh,
+  keyword discovery, WinUI and media generation remain NOT RUN;
+  there is no new loader or install capability here.
+
 ## 2026-12-09 -- Bound local warm speech worker response frames
 
 - This commit (base `b3a8106d`) bounds resident transcribe/synthesize
