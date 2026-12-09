@@ -85,6 +85,8 @@ internal static class GoalResearchScheduleView
     {
         if (latest?.DraftResult is not { } result) return null;
         var draft = result.Draft;
+        string? localObjects = draft?.Ideas.Any(idea => idea.StlFile is not null) == true
+            ? ExistingObjectsDirectory(objectsFolder) : null;
         return new(latest.Run.RunId, result.Outcome switch
         {
             GoalResearchDraftOutcome.Ready => "ready",
@@ -94,14 +96,50 @@ internal static class GoalResearchScheduleView
         },
         draft?.Evidence.Select(quote => new GoalResearchDraftQuoteView(quote.SourceIndex, quote.Quote)).ToArray(),
         draft is null ? null : draft.Ideas.Select(idea => new GoalResearchDraftIdeaView(idea.Idea, idea.Uncertainty, idea.EvidenceIds,
-            objectsFolder is not null && idea.StlFile is { } file && File.Exists(Path.Combine(objectsFolder, file))
-                ? Path.Combine(objectsFolder, file) : null, objectsFolder is null ? null : idea.SocialPost,
+            AvailablePrintablePair(localObjects, idea.StlFile), objectsFolder is null ? null : idea.SocialPost,
             idea.Design is { } design ? design with { Route = ProjectRoute(design.Route, includePrivateRouteEvidence) } : null,
             PrintablePairRecorded: idea.StlFile is not null,
             CitedHostCount: CountCitedHosts(idea.EvidenceIds, draft.Evidence, latest.Result.Pages))).ToArray(),
         draft?.ExtractionModel, draft?.SynthesisModel, draft?.ExtractionUsedFallback ?? false,
         draft?.SynthesisUsedFallback ?? false, ProjectRoute(draft?.ExtractionRoute, includePrivateRouteEvidence),
         ProjectRoute(draft?.SynthesisRoute, includePrivateRouteEvidence), draft?.PrintableDesignRequested ?? false);
+    }
+
+    private static string? ExistingObjectsDirectory(string? folder)
+    {
+        if (folder is null) return null;
+        try
+        {
+            return GoalResearchApprovalStore.CheckDirectory(folder,
+                () => new InvalidOperationException("The private generated output folder could not be verified."))
+                ? folder : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static string? AvailablePrintablePair(string? folder, string? file)
+    {
+        if (folder is null || file is null || !GoalResearchObjects.IsFileName(file)) return null;
+        string stl = Path.Combine(folder, file);
+        try
+        {
+            return IsNonemptyOrdinaryFile(stl)
+                && IsNonemptyOrdinaryFile(Path.ChangeExtension(stl, ".png")) ? stl : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsNonemptyOrdinaryFile(string path)
+    {
+        var info = new FileInfo(path);
+        return info.Exists && (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0
+            && info.Length > 0;
     }
 
     private static GoalResearchStageRouteView? ProjectRoute(GoalResearchStageRouteView? route, bool includePrivateEvidence) =>

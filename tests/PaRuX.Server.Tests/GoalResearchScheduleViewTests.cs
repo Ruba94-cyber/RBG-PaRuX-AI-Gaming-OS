@@ -230,6 +230,8 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         var folder = Schedules.ObjectsDirectory(revision);
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "idea-1.stl"), "synthetic STL fixture");
+        string preview = Path.Combine(folder, "idea-1.png");
+        File.WriteAllText(preview, "synthetic preview fixture");
         Assert.True(run.TrySaveDraft(new([source], 1, 0, 0, 0), new(GoalResearchDraftOutcome.Ready, draft), default));
 
         Assert.True(Assert.Single(GoalResearchScheduleView.List(Approvals, Schedules)).LocalDraft);
@@ -243,6 +245,25 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.Equal(observed, Assert.Single(desk.OwnerDraft.LastDraft.Ideas!).Design);
         Assert.Equal(1, Assert.Single(desk.OwnerDraft.LastDraft.Ideas!).CitedHostCount);
         Assert.Equal(Path.Combine(folder, "idea-1.stl"), Assert.Single(desk.OwnerDraft.LastDraft.Ideas!).StlPath);
+
+        GoalResearchDraftIdeaView RefreshIdea() => Assert.Single(
+            GoalResearchScheduleView.Read(Approvals, Schedules, revision)!.OwnerDraft!.LastDraft!.Ideas!);
+        File.Delete(preview);
+        Assert.Null(RefreshIdea().StlPath);
+        Assert.True(RefreshIdea().PrintablePairRecorded);
+        Assert.Equal("Private generated idea.", RefreshIdea().Idea);
+        File.WriteAllText(preview, string.Empty);
+        Assert.Null(RefreshIdea().StlPath);
+        File.Delete(preview);
+        Directory.CreateDirectory(preview);
+        Assert.Null(RefreshIdea().StlPath);
+        Directory.Delete(preview);
+        File.WriteAllText(preview, "synthetic preview fixture restored");
+        Assert.Equal(Path.Combine(folder, "idea-1.stl"), RefreshIdea().StlPath);
+        File.Create(Path.Combine(folder, "idea-1.stl")).Dispose();
+        Assert.Null(RefreshIdea().StlPath);
+        File.WriteAllText(Path.Combine(folder, "idea-1.stl"), "synthetic STL fixture restored");
+        Assert.Equal(Path.Combine(folder, "idea-1.stl"), RefreshIdea().StlPath);
 
         var phone = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, true)!;
         string payload = System.Text.Json.JsonSerializer.Serialize(phone);

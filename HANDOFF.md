@@ -1,3 +1,15 @@
+## 2026-12-09 -- Check both printable files before showing the Desktop path
+
+- This commit (base `50469a25`) only displays the Desktop STL path
+  when the managed folder and both the STL and preview are present
+  as nonempty ordinary files. Removing either file leaves the idea,
+  citations and historical pair flag intact; restoring the pair
+  makes the path available again. Phone sharing and reported
+  routes are unchanged, and no new hash or model run is requested.
+- 106 focused Linux-managed research workflow and release-plan
+  tests passed with no failures or skips. Native WinUI/Android and
+  Windows filesystem acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Validate dedicated VRAM counter name memory
 
 - This commit (base `6f6146f8`) bounds PDH instance-name reads to
