@@ -7,7 +7,7 @@ public sealed class PlayniteTvConnectionGateTests
 {
     private const string Tv = "ABC1000-001122334455";
     private const string Other = "ABC1000-BB1122334455";
-    private static GamingDisplayModeDto Display(string id, string stable) => new(id, false, 0, 0, 1920, 1080, 60) { StableId = stable };
+    private static GamingDisplayModeDto Display(string id, string? stable) => new(id, false, 0, 0, 1920, 1080, 60) { StableId = stable };
     private static GamingDisplaySnapshotDto Snapshot(params GamingDisplayModeDto[] tvs) =>
         new(true, "", new[] { Display("desktop", "XYZ0123-000000000001") }.Concat(tvs).ToArray());
     private static ConsoleTvEntry[] Select(params string[] ids) => ids.Select(i =>
@@ -88,6 +88,44 @@ public sealed class PlayniteTvConnectionGateTests
 
         Assert.Null(gate.Observe(true, selected, Snapshot(), false));
         Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("weak-identity")]
+    public void Active_endpoint_without_a_strong_identity_cannot_rearm_the_selected_tv(string? unidentified)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        var stillActive = Snapshot(Display("tv", unidentified));
+        Assert.Null(gate.Observe(true, selected, connected, false));
+
+        Assert.Null(gate.Observe(true, selected, stillActive, false));
+        Assert.Null(gate.Observe(true, selected, stillActive, true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+    }
+
+    [Fact]
+    public void Unidentified_sample_breaks_absence_but_a_true_disconnect_can_still_rearm()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        var off = Snapshot(Display("different-endpoint", null));
+        Assert.Null(gate.Observe(true, selected, connected, false));
+
+        Assert.Null(gate.Observe(true, selected, off, false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("tv", null)), false));
+        Assert.Null(gate.Observe(true, selected, off, false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+
+        Assert.Null(gate.Observe(true, selected, off, false));
+        Assert.Null(gate.Observe(true, selected, off, false));
         Assert.Null(gate.Observe(true, selected, connected, true));
         Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
     }

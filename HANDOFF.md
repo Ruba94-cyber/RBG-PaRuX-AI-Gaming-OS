@@ -1,3 +1,17 @@
+## 2026-12-09 -- Do not re-arm Playnite when an active TV loses its identity
+
+- This commit (base `c2a9e51`) retains the selected TV's last-known
+  active display endpoint. A reading without its strong hardware identity
+  breaks the consecutive-absence check; restoring the same identity does
+  not admit a second launch. Two genuine absent observations still re-arm
+  the TV, even with an unrelated unidentified display.
+- The watcher and exact final validation still decide only on connection
+  evidence. Manual/startup Playnite and controller behavior are unchanged.
+- Three false launch admissions reproduced before the change. 186 targeted
+  Linux-managed tests passed (0 failures or skips); the native topology
+  test was excluded. Physical hot-plug, Playnite launch/placement and
+  controller sessions were NOT RUN.
+
 ## 2026-12-09 -- Publish Desktop token usage only after a completed stream
 
 - This commit (base `e0dd2fe`) reuses the bounded SSE reader in Desktop.

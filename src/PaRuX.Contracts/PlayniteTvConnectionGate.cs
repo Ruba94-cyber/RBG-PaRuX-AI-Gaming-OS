@@ -18,6 +18,7 @@ public sealed class PlayniteTvConnectionGate
     private HashSet<string>? _selection;
     private HashSet<string> _present = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _missingOnce = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _lastKnownEndpoints = new(StringComparer.OrdinalIgnoreCase);
     private PlayniteConnectedTvLaunchRequest? _candidate;
     private readonly StringComparer _ids = StringComparer.OrdinalIgnoreCase;
 
@@ -50,6 +51,7 @@ public sealed class PlayniteTvConnectionGate
     {
         _selection = null;
         _present.Clear();
+        _lastKnownEndpoints.Clear();
         ClearPending();
     }
 
@@ -101,6 +103,8 @@ public sealed class PlayniteTvConnectionGate
             return null;
         }
         var present = new HashSet<string>(selectedActive.Select(d => d.StableId!), _ids);
+        foreach (GamingDisplayModeDto display in selectedActive)
+            _lastKnownEndpoints[display.StableId!] = display.DisplayId;
         if (_selection == null)
         {
             _selection = selection;
@@ -115,8 +119,18 @@ public sealed class PlayniteTvConnectionGate
         _candidate = null;
         // A single missing display can be a transient topology re-enumeration (e.g. fullscreen
         // or a display mode change). Do not re-arm an already consumed TV on that observation.
-        var missing = _present.Where(id => !present.Contains(id)).ToHashSet(_ids);
-        _present.ExceptWith(missing.Where(id => _missingOnce.Contains(id)));
+        var unidentifiedEndpoints = active.Where(display => !IsStrongDisplayId(display.StableId))
+            .Select(display => display.DisplayId).ToHashSet(_ids);
+        // An active last-known endpoint without its hardware identity is not
+        // evidence of physical removal. It interrupts consecutive absences.
+        var missing = _present.Where(id => !present.Contains(id)
+            && !(_lastKnownEndpoints.TryGetValue(id, out string? endpoint) && unidentifiedEndpoints.Contains(endpoint)))
+            .ToHashSet(_ids);
+        foreach (string id in missing.Where(id => _missingOnce.Contains(id)))
+        {
+            _present.Remove(id);
+            _lastKnownEndpoints.Remove(id);
+        }
         _present.UnionWith(present);
         _missingOnce = missing;
 
