@@ -51,6 +51,26 @@ public sealed class CSharpCodeIntelligenceServiceTests
     }
 
     [Fact]
+    public void Cancelled_semantic_request_does_not_return_an_empty_graph()
+    {
+        var token = new CancellationToken(canceled: true);
+        Assert.Throws<OperationCanceledException>(() =>
+            CSharpCodeIntelligenceService.AnalyzeSources([], token));
+        Assert.Throws<OperationCanceledException>(() =>
+            CSharpCodeIntelligenceService.AnalyzeSources([("Demo.cs", "public class Demo {}")], token));
+    }
+
+    [Fact]
+    public void An_incomplete_using_keeps_the_available_symbols_and_diagnostics()
+    {
+        var graph = CSharpCodeIntelligenceService.AnalyzeSources(
+            [("OpenEditor.cs", "using ;\npublic class Draft { public void Record() { } }")]);
+        Assert.Contains(graph.Nodes, node => node.Name == "Record");
+        Assert.True(graph.ErrorDiagnosticCount > 0);
+        Assert.DoesNotContain(graph.Edges, edge => edge.Kind == CodeIntelligenceEdgeKind.Imports);
+    }
+
+    [Fact]
     public void Node_locations_are_grounded_in_source_lines()
     {
         var graph = CSharpCodeIntelligenceService.AnalyzeSources(new[]

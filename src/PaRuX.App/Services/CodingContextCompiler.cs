@@ -351,6 +351,7 @@ namespace PaRuX.Services
 
                 var service = new CSharpCodeIntelligenceService();
                 CSharpCodeIntelligenceGraph graph = await service.IndexRepositoryAsync(root, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
                 CodeGraphCache[root] = new CodeGraphCacheEntry(fingerprint, graph);
                 return graph;
             }

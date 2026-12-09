@@ -1,3 +1,16 @@
+## 2026-12-09 -- Keep Desktop C# semantic analysis cancellable
+
+- This commit (base `1fb4f86d`) threads cancellation through Roslyn parsing,
+  binding, graph deduplication and diagnostics and rechecks it before
+  caching a completed graph. A temporarily incomplete using clause
+  no longer has to be analyzed as a valid import. Available declarations
+  and diagnostics remain, and test-type convention links preserve their
+  existing first-match behavior with one name index instead of repeated scans.
+- 105 focused managed tests passed, with 9 optional or native
+  benchmarks not run in this slice. No performance number or typed
+  LSP coverage is asserted by these tests. The native Desktop editor
+  and cancellation under a real Windows workspace remain NOT RUN.
+
 ## 2026-12-09 -- Preserve bounded Unicode audit message fields
 
 - This commit (base `d9829a9a`) bounds the audit text sanitizer's output

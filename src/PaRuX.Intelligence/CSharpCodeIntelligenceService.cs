@@ -83,7 +83,7 @@ public sealed class CSharpCodeIntelligenceService
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-        return AnalyzeSources(sources);
+        return AnalyzeSources(sources, cancellationToken);
     }
 
     public static IReadOnlyList<string> EnumerateSourceFiles(string repositoryRoot) =>
@@ -163,8 +163,13 @@ public sealed class CSharpCodeIntelligenceService
     }
 
     public static CSharpCodeIntelligenceGraph AnalyzeSources(
-        IReadOnlyList<(string RelativePath, string Text)> sources)
+        IReadOnlyList<(string RelativePath, string Text)> sources) =>
+        AnalyzeSources(sources, CancellationToken.None);
+
+    public static CSharpCodeIntelligenceGraph AnalyzeSources(
+        IReadOnlyList<(string RelativePath, string Text)> sources, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var graph = new CSharpCodeIntelligenceGraph();
         if (sources.Count == 0) return graph;
 
@@ -172,7 +177,7 @@ public sealed class CSharpCodeIntelligenceService
             CSharpSyntaxTree.ParseText(
                 source.Text,
                 new CSharpParseOptions(LanguageVersion.Latest),
-                path: source.RelativePath)).ToList<SyntaxTree>();
+                path: source.RelativePath, cancellationToken: cancellationToken)).ToList<SyntaxTree>();
         CSharpCompilation compilation = CSharpCompilation.Create(
             "PaRuX.CodeIntelligence.Index",
             trees,
@@ -184,6 +189,7 @@ public sealed class CSharpCodeIntelligenceService
 
         foreach (SyntaxTree tree in trees)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string path = tree.FilePath.Replace('\\', '/');
             CodeIntelligenceNode fileNode = Node(
                 "file:" + path,
@@ -192,24 +198,25 @@ public sealed class CSharpCodeIntelligenceService
                 path,
                 path,
                 1,
-                Math.Max(1, tree.GetText().Lines.Count));
+                Math.Max(1, tree.GetText(cancellationToken).Lines.Count));
             graph.Nodes.Add(fileNode);
             fileNodes[path] = fileNode;
 
             SemanticModel model = compilation.GetSemanticModel(tree, ignoreAccessibility: true);
-            SyntaxNode root = tree.GetRoot();
+            SyntaxNode root = tree.GetRoot(cancellationToken);
             foreach (MemberDeclarationSyntax declaration in root.DescendantNodes().OfType<MemberDeclarationSyntax>())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 ISymbol? symbol = declaration switch
                 {
-                    BaseNamespaceDeclarationSyntax ns => model.GetDeclaredSymbol(ns),
-                    BaseTypeDeclarationSyntax type => model.GetDeclaredSymbol(type),
-                    DelegateDeclarationSyntax del => model.GetDeclaredSymbol(del),
-                    MethodDeclarationSyntax method => model.GetDeclaredSymbol(method),
-                    ConstructorDeclarationSyntax ctor => model.GetDeclaredSymbol(ctor),
-                    PropertyDeclarationSyntax property => model.GetDeclaredSymbol(property),
+                    BaseNamespaceDeclarationSyntax ns => model.GetDeclaredSymbol(ns, cancellationToken),
+                    BaseTypeDeclarationSyntax type => model.GetDeclaredSymbol(type, cancellationToken),
+                    DelegateDeclarationSyntax del => model.GetDeclaredSymbol(del, cancellationToken),
+                    MethodDeclarationSyntax method => model.GetDeclaredSymbol(method, cancellationToken),
+                    ConstructorDeclarationSyntax ctor => model.GetDeclaredSymbol(ctor, cancellationToken),
+                    PropertyDeclarationSyntax property => model.GetDeclaredSymbol(property, cancellationToken),
                     FieldDeclarationSyntax field => field.Declaration.Variables.Count == 1
-                        ? model.GetDeclaredSymbol(field.Declaration.Variables[0]) : null,
+                        ? model.GetDeclaredSymbol(field.Declaration.Variables[0], cancellationToken) : null,
                     _ => null
                 };
                 if (symbol == null || !IsSourceSymbol(symbol)) continue;
@@ -225,21 +232,25 @@ public sealed class CSharpCodeIntelligenceService
 
         foreach (SyntaxTree tree in trees)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string path = tree.FilePath.Replace('\\', '/');
             SemanticModel model = compilation.GetSemanticModel(tree, ignoreAccessibility: true);
-            SyntaxNode root = tree.GetRoot();
+            SyntaxNode root = tree.GetRoot(cancellationToken);
 
             foreach (UsingDirectiveSyntax usingDirective in root.DescendantNodes().OfType<UsingDirectiveSyntax>())
             {
-                ISymbol? imported = model.GetSymbolInfo(usingDirective.Name!).Symbol;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (usingDirective.Name is not { IsMissing: false } name) continue;
+                ISymbol? imported = model.GetSymbolInfo(name, cancellationToken).Symbol;
                 if (imported != null && bySymbol.TryGetValue(SymbolKey(imported), out CodeIntelligenceNode? target))
                     graph.Edges.Add(new CodeIntelligenceEdge(fileNodes[path].Id, target.Id, CodeIntelligenceEdgeKind.Imports));
             }
 
             foreach (InvocationExpressionSyntax invocation in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
-                IMethodSymbol? targetSymbol = model.GetSymbolInfo(invocation).Symbol as IMethodSymbol;
-                ISymbol? sourceSymbol = model.GetEnclosingSymbol(invocation.SpanStart);
+                cancellationToken.ThrowIfCancellationRequested();
+                IMethodSymbol? targetSymbol = model.GetSymbolInfo(invocation, cancellationToken).Symbol as IMethodSymbol;
+                ISymbol? sourceSymbol = model.GetEnclosingSymbol(invocation.SpanStart, cancellationToken);
                 CodeIntelligenceNode? source = FindContainingNode(sourceSymbol, bySymbol);
                 CodeIntelligenceNode? target = FindNode(targetSymbol, bySymbol);
                 if (source != null && target != null && source.Id != target.Id)
@@ -248,8 +259,9 @@ public sealed class CSharpCodeIntelligenceService
 
             foreach (IdentifierNameSyntax identifier in root.DescendantNodes().OfType<IdentifierNameSyntax>())
             {
-                ISymbol? targetSymbol = model.GetSymbolInfo(identifier).Symbol;
-                ISymbol? sourceSymbol = model.GetEnclosingSymbol(identifier.SpanStart);
+                cancellationToken.ThrowIfCancellationRequested();
+                ISymbol? targetSymbol = model.GetSymbolInfo(identifier, cancellationToken).Symbol;
+                ISymbol? sourceSymbol = model.GetEnclosingSymbol(identifier.SpanStart, cancellationToken);
                 CodeIntelligenceNode? source = FindContainingNode(sourceSymbol, bySymbol);
                 CodeIntelligenceNode? target = FindNode(targetSymbol, bySymbol);
                 if (source != null && target != null && source.Id != target.Id)
@@ -257,11 +269,22 @@ public sealed class CSharpCodeIntelligenceService
             }
         }
 
-        AddTestRelations(graph);
-        graph.Edges = graph.Edges.Distinct().ToList();
-        IEnumerable<Diagnostic> diagnostics = compilation.GetDiagnostics();
-        graph.ErrorDiagnosticCount = diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
-        graph.WarningDiagnosticCount = diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning);
+        AddTestRelations(graph, cancellationToken);
+        var seenEdges = new HashSet<CodeIntelligenceEdge>();
+        var edges = new List<CodeIntelligenceEdge>(graph.Edges.Count);
+        foreach (CodeIntelligenceEdge edge in graph.Edges)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (seenEdges.Add(edge)) edges.Add(edge);
+        }
+        graph.Edges = edges;
+        foreach (Diagnostic diagnostic in compilation.GetDiagnostics(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (diagnostic.Severity == DiagnosticSeverity.Error) graph.ErrorDiagnosticCount++;
+            else if (diagnostic.Severity == DiagnosticSeverity.Warning) graph.WarningDiagnosticCount++;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         return graph;
     }
 
@@ -349,20 +372,26 @@ public sealed class CSharpCodeIntelligenceService
         return Convert.ToHexString(hash.AsSpan(0, 12)).ToLowerInvariant();
     }
 
-    private static void AddTestRelations(CSharpCodeIntelligenceGraph graph)
+    private static void AddTestRelations(CSharpCodeIntelligenceGraph graph, CancellationToken cancellationToken)
     {
-        List<CodeIntelligenceNode> types = graph.Nodes.Where(node => node.Kind == CodeIntelligenceNodeKind.Type).ToList();
-        foreach (CodeIntelligenceNode test in types.Where(node =>
-            node.Name.EndsWith("Tests", StringComparison.OrdinalIgnoreCase)
-            || node.Name.EndsWith("Test", StringComparison.OrdinalIgnoreCase)))
+        var firstTypeByName = new Dictionary<string, CodeIntelligenceNode>(StringComparer.OrdinalIgnoreCase);
+        var tests = new List<CodeIntelligenceNode>();
+        foreach (CodeIntelligenceNode type in graph.Nodes)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (type.Kind != CodeIntelligenceNodeKind.Type) continue;
+            firstTypeByName.TryAdd(type.Name, type);
+            if (type.Name.EndsWith("Tests", StringComparison.OrdinalIgnoreCase)
+                || type.Name.EndsWith("Test", StringComparison.OrdinalIgnoreCase))
+                tests.Add(type);
+        }
+        foreach (CodeIntelligenceNode test in tests)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             string baseName = test.Name.EndsWith("Tests", StringComparison.OrdinalIgnoreCase)
                 ? test.Name[..^5]
                 : test.Name[..^4];
-            CodeIntelligenceNode? production = types.FirstOrDefault(node =>
-                !ReferenceEquals(node, test)
-                && string.Equals(node.Name, baseName, StringComparison.OrdinalIgnoreCase));
-            if (production != null)
+            if (firstTypeByName.TryGetValue(baseName, out CodeIntelligenceNode? production))
                 graph.Edges.Add(new CodeIntelligenceEdge(test.Id, production.Id, CodeIntelligenceEdgeKind.Tests, .85));
         }
     }
