@@ -1,3 +1,16 @@
+## 2026-12-09 -- Prepare Google Desktop consent for an exact local profile
+
+- The internal consent attempt binds a reviewed Desktop owner, profile,
+  configured publisher client and numeric loopback port. It uses a short
+  expiry, one-time S256 PKCE exchange inputs, and current Internet/owner
+  epochs. It asks for online identity and read-only Drive metadata only,
+  following the [Google Desktop flow](https://developers.google.com/identity/protocols/oauth2/native-app).
+- Linux Release: 92 connector and plan tests passed without failures or
+  skips, including wrong owner, concurrent consumption, expiry and
+  Internet off/on cases. No listener, browser, account, credentials,
+  token exchange or provider network call was used. Publisher setup,
+  response/identity validation and live Windows account linking remain open.
+
 ## 2026-12-09 -- Spend research slots on distinct leads
 
 - Recognized tracking-only variants of an exact URL share one lead slot.
