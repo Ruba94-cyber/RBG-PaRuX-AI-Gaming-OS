@@ -46,6 +46,43 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
     }
 
     [Theory]
+    [InlineData(0, 0)]
+    [InlineData(35, 55)]
+    public void Glb_comparison_preserves_relative_size_and_camera_when_switching_versions(float yaw, float pitch)
+    {
+        const int width = 240, height = 180;
+        byte[] source = BuildCubeGlb(), exact = source.ToArray();
+        byte[] proposed = LocalGlbOrientation.TransformCopy(source, 0, 0, 150);
+        var original = LocalGlbPreview.Read(source);
+        var revised = LocalGlbPreview.Read(proposed);
+        byte[] before = new byte[width * height * 4], after = new byte[before.Length], again = new byte[before.Length];
+        var pan = new Vector2(17, -9);
+        original.RenderComparisonInto(revised, before, width, height, yaw, pitch, 1, pan);
+        revised.RenderComparisonInto(original, after, width, height, yaw, pitch, 1, pan);
+        original.RenderComparisonInto(revised, again, width, height, yaw, pitch, 1, pan);
+        var oldBounds = HorizontalBounds(before);
+        var newBounds = HorizontalBounds(after);
+        Assert.InRange((newBounds.Right - newBounds.Left) / (float)(oldBounds.Right - oldBounds.Left), 1.44f, 1.56f);
+        Assert.InRange(Math.Abs((oldBounds.Left + oldBounds.Right) - (newBounds.Left + newBounds.Right)), 0, 2);
+        Assert.Equal(before, again);
+        Assert.Equal(exact, source);
+
+        static (int Left, int Right) HorizontalBounds(byte[] image)
+        {
+            int left = width, right = -1;
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                if (image[(y * width + x) * 4] == 28) continue;
+                left = Math.Min(left, x);
+                right = Math.Max(right, x);
+            }
+            Assert.True(right > left);
+            return (left, right);
+        }
+    }
+
+    [Theory]
     [InlineData("|\"uri\":\"https://invalid.example/model.bin\"", false)]
     [InlineData("|\"uri\":\"geometry.bin\"", false)]
     [InlineData("|\"uri\":\"data:application/octet-stream;base64,AAAA\"", false)]

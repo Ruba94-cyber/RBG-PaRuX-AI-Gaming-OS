@@ -16,7 +16,7 @@ namespace PaRuX.Services;
 internal static class LocalGlbPreviewPanel
 {
     internal static StackPanel Create(PrintableStlViewport scene, Func<string, string, string> translate,
-        string automationPrefix)
+        string automationPrefix, PrintableStlViewport? comparisonOriginal = null)
     {
         const int width = 420, height = 288;
         var bitmap = new WriteableBitmap(width, height);
@@ -39,6 +39,20 @@ internal static class LocalGlbPreviewPanel
         var result = new StackPanel { Spacing = 8, MaxWidth = width };
         result.Children.Add(viewport);
         result.Children.Add(buttons);
+        bool showOriginal = false;
+        if (comparisonOriginal != null)
+        {
+            var compare = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
+            {
+                Content = translate("Show original", "Mostra originale")
+            };
+            AutomationProperties.SetAutomationId(compare, automationPrefix + "_ShowOriginal");
+            AutomationProperties.SetHelpText(compare, translate("Compare the original and the proposed model at the same scale.",
+                "Confronta l’originale e la modifica alla stessa scala."));
+            compare.Checked += (_, _) => { showOriginal = true; Invalidate(); };
+            compare.Unchecked += (_, _) => { showOriginal = false; Invalidate(); };
+            result.Children.Add(compare);
+        }
         result.Children.Add(yaw); result.Children.Add(pitch); result.Children.Add(zoom);
         result.Children.Add(new TextBlock
         {
@@ -124,7 +138,13 @@ internal static class LocalGlbPreviewPanel
 
         void Draw()
         {
-            scene.RenderInto(frame, width, height, (float)yaw.Value, (float)pitch.Value, (float)zoom.Value, pan);
+            float cameraYaw = (float)yaw.Value, cameraPitch = (float)pitch.Value, cameraZoom = (float)zoom.Value;
+            if (comparisonOriginal == null)
+                scene.RenderInto(frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan);
+            else if (showOriginal)
+                comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan);
+            else
+                scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan);
             using Stream pixels = bitmap.PixelBuffer.AsStream();
             pixels.Write(frame, 0, frame.Length);
             bitmap.Invalidate();

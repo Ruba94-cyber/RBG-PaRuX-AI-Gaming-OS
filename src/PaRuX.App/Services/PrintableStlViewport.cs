@@ -173,6 +173,15 @@ internal sealed class PrintableStlViewport
         Math.Min(width, height) * 0.67f / _span * Math.Clamp(zoom, 0.65f, 2.5f);
 
     internal void RenderInto(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan = default)
+        => RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, _span);
+
+    // Keep scale identical whichever version is visible. The diagonal fits both centered
+    // models under arbitrary camera rotation with the same zoom and pan.
+    internal void RenderComparisonInto(PrintableStlViewport other, byte[] frame, int width, int height,
+        float yaw, float pitch, float zoom, Vector2 pan = default)
+        => RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, Math.Max(SizeMm.Length(), other.SizeMm.Length()));
+
+    private void RenderWithSpan(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan, float fitSpan)
     {
         if (width is < 32 or > 512 || height is < 32 or > 512)
             throw new ArgumentOutOfRangeException(nameof(width));
@@ -181,7 +190,7 @@ internal sealed class PrintableStlViewport
         if (!float.IsFinite(yaw) || !float.IsFinite(pitch) || !float.IsFinite(zoom))
             throw new ArgumentException("The camera values must be finite.");
         pan = ClampPan(width, height, pan);
-        float scale = Scale(width, height, zoom);
+        float scale = Math.Min(width, height) * 0.67f / fitSpan * Math.Clamp(zoom, 0.65f, 2.5f);
         const float radians = MathF.PI / 180;
         Matrix4x4 rotation = Matrix4x4.CreateRotationZ(yaw % 360 * radians)
             * Matrix4x4.CreateRotationX(Math.Clamp(pitch, -89, 89) * radians);

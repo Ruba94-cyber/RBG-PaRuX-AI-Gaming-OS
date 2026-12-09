@@ -1,3 +1,15 @@
+## 2026-12-09 -- Compare local GLB revisions at one camera scale
+
+- In normal Chat, a reviewed GLB transform now offers an original/proposed
+  toggle in the same viewport. Both versions use one fit scale and the
+  same camera, zoom and pan. Changing model settings removes the old
+  preview and revokes save; the original and the separate-copy rule stay
+  intact. No render service or upload was added.
+- Linux Release: 64 tests passed, zero failures or skips, including two
+  comparisons rasterizing actual GLB inputs, 3D API and STL regressions,
+  and the seven active-plan contracts. Native dialogs, touch and keyboard
+  interactions, and Windows export acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Score frozen bilingual offline ASR comparisons
 
 - The private scorer checks the pinned Italian and English audio, reference

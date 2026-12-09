@@ -56,7 +56,8 @@ public sealed partial class ChatView
         if (!StillHere()) return;
 
         var viewportHolder = new StackPanel();
-        viewportHolder.Children.Add(LocalGlbPreviewPanel.Create(original, T, "Chat_GLB_Local"));
+        var originalPanel = LocalGlbPreviewPanel.Create(original, T, "Chat_GLB_Local");
+        viewportHolder.Children.Add(originalPanel);
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(viewportHolder);
         bool editAvailable = source.Length <= LocalGlbOrientation.MaximumSourceBytes && session.CanSaveGlbCopy(owner);
@@ -77,7 +78,7 @@ public sealed partial class ChatView
             var scale = new Slider { Minimum = LocalGlbOrientation.MinimumScalePercent, Maximum = LocalGlbOrientation.MaximumScalePercent,
                 Value = 100, StepFrequency = 5, Header = ScaleLabel(100) };
             AutomationProperties.SetAutomationId(scale, "Chat_GLB_ModelScale_Percent");
-            var review = new Button { Content = T("Preview model change", "Anteprima modifica modello") };
+            var review = new Button { Content = T("Preview model change", "Anteprima modifica modello"), IsEnabled = false };
             AutomationProperties.SetAutomationId(yaw, "Chat_GLB_Orientation_Yaw");
             AutomationProperties.SetAutomationId(pitch, "Chat_GLB_Orientation_Pitch");
             AutomationProperties.SetAutomationId(review, "Chat_GLB_Orientation_Preview");
@@ -110,7 +111,7 @@ public sealed partial class ChatView
                     });
                     if (closed || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
                     viewportHolder.Children.Clear();
-                    viewportHolder.Children.Add(LocalGlbPreviewPanel.Create(scene, T, "Chat_GLB_Local"));
+                    viewportHolder.Children.Add(LocalGlbPreviewPanel.Create(scene, T, "Chat_GLB_Local", comparisonOriginal: original));
                     revised = newBytes;
                     dialog.IsPrimaryButtonEnabled = true;
                     var before = original.SizeMm;
@@ -127,15 +128,28 @@ public sealed partial class ChatView
                 finally
                 {
                     busy = false;
-                    if (!closed) review.IsEnabled = yaw.IsEnabled = pitch.IsEnabled = scale.IsEnabled = true;
+                    if (!closed)
+                    {
+                        yaw.IsEnabled = pitch.IsEnabled = scale.IsEnabled = true;
+                        review.IsEnabled = revised == null && HasChanges();
+                    }
                 }
             };
             string ScaleLabel(int percent) => T($"Model scale from origin: {percent}%", $"Scala del modello dall’origine: {percent}%");
+            bool HasChanges() => (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)scale.Value != 100;
             void Invalidate()
             {
+                if (revised != null)
+                {
+                    viewportHolder.Children.Clear();
+                    viewportHolder.Children.Add(originalPanel);
+                }
                 revised = null;
                 dialog.IsPrimaryButtonEnabled = false;
-                status.Text = T("Preview the model change before saving.", "Visualizza la modifica del modello prima di salvare.");
+                review.IsEnabled = !busy && HasChanges();
+                status.Text = HasChanges()
+                    ? T("Preview the model change before saving.", "Visualizza la modifica del modello prima di salvare.")
+                    : T("The original is unchanged.", "L’originale non è stato modificato.");
             }
         }
         ContentDialogResult choice;
