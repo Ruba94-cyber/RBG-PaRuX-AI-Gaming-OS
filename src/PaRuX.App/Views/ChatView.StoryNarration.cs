@@ -82,11 +82,6 @@ public sealed partial class ChatView
         _readAloudButton = button;
         _activeNarrationPlayback = marker;
         SetStoryNarrationButtonState(button, active: true);
-        if (!_readAloudWired)
-        {
-            _readAloudWired = true;
-            _wavPlayer.Ended += () => _dispatcher.TryEnqueue(StopReadAloud);
-        }
 
         try
         {
@@ -98,7 +93,7 @@ public sealed partial class ChatView
                 StopReadAloudIf(cts);
                 return;
             }
-            await _wavPlayer.PlayVerifiedAsync(exact, cts.Token);
+            await _wavPlayer.PlayVerifiedAsync(exact, cts.Token, ReadAloudCompletionFor(cts));
         }
         catch (OperationCanceledException) { StopReadAloudIf(cts); }
         catch (Exception)
@@ -106,8 +101,6 @@ public sealed partial class ChatView
             ShowTransientStatus(T("Could not verify or play this local WAV.", "Non è stato possibile verificare o riprodurre questo WAV locale."));
             StopReadAloudIf(cts);
         }
-        // After initialization Stop controls the in-memory player directly; the CTS was only needed for intake.
-        if (ReferenceEquals(_readAloudCts, cts)) _readAloudCts = null;
     }
 
     private static void SetStoryNarrationButtonState(Button button, bool active)

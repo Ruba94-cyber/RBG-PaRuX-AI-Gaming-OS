@@ -1,3 +1,15 @@
+## 2026-12-09 -- Keep audio completion with its initiating preview
+
+- Normal Chat Read Aloud and storyboard narration use an attempt-specific
+  native completion callback. Its queued UI work can stop only that
+  attempt, not another preview started since; cancelling buffered
+  playback now also stops Read Aloud's pending WAV initialization.
+- Linux Release: 179 focused and plan tests passed. The opt-in local
+  FFmpeg montage test initially skipped, then passed when enabled.
+  Four additional checks used the actual WavPlayer wrapper with inert
+  Windows audio stand-ins. Native WinUI/media playback, fast switching
+  and Gaming acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Bound throttled validation to assigned CPUs and clean source
 
 - Keep the batch runner within its inherited CPU mask, including sparse

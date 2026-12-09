@@ -147,7 +147,7 @@ namespace PaRuX.Services
 
         public Task PlayAsync(byte[] wav) => PlayVerifiedAsync(wav, CancellationToken.None);
 
-        internal async Task PlayVerifiedAsync(byte[] wav, CancellationToken ct)
+        internal async Task PlayVerifiedAsync(byte[] wav, CancellationToken ct, Action? endedForAttempt = null)
         {
             ct.ThrowIfCancellationRequested();
             Stop();
@@ -169,11 +169,19 @@ namespace PaRuX.Services
             var player = new MediaPlayer { Source = MediaSource.CreateFromStream(stream, "audio/wav") };
             _stream = stream;
             _player = player;
-            player.MediaEnded += (s, e) => { if (ReferenceEquals(_player, player)) { Stop(); Ended?.Invoke(); } };
+            void Complete()
+            {
+                if (!ReferenceEquals(_player, player)) return;
+                Stop();
+                endedForAttempt?.Invoke();
+                Ended?.Invoke();
+            }
+
+            player.MediaEnded += (s, e) => Complete();
             player.MediaFailed += (s, e) =>
             {
                 Log.Write("Read aloud playback failed: " + e.ErrorMessage);
-                if (ReferenceEquals(_player, player)) { Stop(); Ended?.Invoke(); }
+                Complete();
             };
             player.Play();
         }

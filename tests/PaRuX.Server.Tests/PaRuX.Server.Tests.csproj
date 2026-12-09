@@ -112,6 +112,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\DesktopChatWireHistory.cs" Link="Chat\DesktopChatWireHistory.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatCharacterReferencePolicy.cs" Link="Chat\ChatCharacterReferencePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\StoryNarrationWav.cs" Link="Chat\StoryNarrationWav.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ChatReadAloudCompletion.cs" Link="Chat\ChatReadAloudCompletion.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatRenderWindowPolicy.cs" Link="Chat\ChatRenderWindowPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatModelRouteInfo.cs" Link="Chat\ChatModelRouteInfo.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\PairedModelGrantResponsePolicy.cs" Link="ModelHub\PairedModelGrantResponsePolicy.cs" />

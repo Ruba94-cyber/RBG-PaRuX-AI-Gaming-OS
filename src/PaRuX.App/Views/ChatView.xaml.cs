@@ -2236,9 +2236,9 @@ namespace PaRuX.Views
         private bool _voiceStarting;
 
         private readonly WavPlayer _wavPlayer = new WavPlayer();
+        // Keep the exact attempt as the completion identity even after intake disposes its token source.
         private CancellationTokenSource? _readAloudCts;
         private Button? _readAloudButton;
-        private bool _readAloudWired;
 
         // Push-to-talk: press-and-hold on the microphone (or Ctrl+Space in the chat) records while held and transcribes on release;
         // a quick tap keeps the click-to-start / click-to-stop behaviour. The policy is PushToTalkGesture (unit-tested).
@@ -2730,15 +2730,10 @@ namespace PaRuX.Views
             string text = SpeechTextPreparer.Prepare(message.Content);
             if (text.Length == 0) { ShowTransientStatus(VoiceMessages.NothingToRead()); return; }
 
-            var cts = new CancellationTokenSource();
+            using var cts = new CancellationTokenSource();
             _readAloudCts = cts;
             _readAloudButton = button;
             SetReadAloudButtonState(button, active: true);
-            if (!_readAloudWired)
-            {
-                _readAloudWired = true;
-                _wavPlayer.Ended += () => _dispatcher.TryEnqueue(StopReadAloud);
-            }
 
             try
             {
@@ -2746,10 +2741,10 @@ namespace PaRuX.Views
                 if (!engine.TtsInstalled) { ShowTransientStatus(VoiceMessages.TtsNotInstalled()); StopReadAloudIf(cts); return; }
                 ShowTransientStatus(T("Preparing speech locally…", "Preparazione della voce in locale…"));
                 byte[] wav = await SpeechClient.Current.SynthesizeBytesAsync(text, null, cts.Token);
-                if (cts.IsCancellationRequested) return;
-                await _wavPlayer.PlayAsync(wav);
+                cts.Token.ThrowIfCancellationRequested();
+                await _wavPlayer.PlayVerifiedAsync(wav, cts.Token, ReadAloudCompletionFor(cts));
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) { StopReadAloudIf(cts); }
             catch (Exception ex)
             {
                 Log.Write("Read aloud failed: " + ex.GetType().Name + ": " + ex.Message);
@@ -2760,6 +2755,10 @@ namespace PaRuX.Views
                 StopReadAloudIf(cts);
             }
         }
+
+        private Action ReadAloudCompletionFor(CancellationTokenSource attempt) =>
+            ChatReadAloudCompletion.ForAttempt(attempt, () => _readAloudCts,
+                work => _dispatcher.TryEnqueue(() => work()), StopReadAloud);
 
         /// <summary>Resets the Read aloud state only if this attempt is still the current one.</summary>
         private void StopReadAloudIf(CancellationTokenSource cts)
