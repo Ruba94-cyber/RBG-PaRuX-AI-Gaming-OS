@@ -1,3 +1,22 @@
+## 2026-12-09 -- Seal the optional Python AST pack and worker exchange
+
+- This commit (base `43d81092`) adds the fixed app-relative Windows x64 pack
+  verifier and a bounded ordered process client. Seven exact members cover
+  the executable, runtime libraries, standard library, isolated import
+  configuration, parser worker and license. No workspace executable, PATH
+  lookup, shell, Python site imports, inherited environment or egress is
+  requested. This is package/transport trust, not an OS sandbox.
+- 84 managed checks passed; 0 skipped in the targeted Linux run.
+  A separate source-linked fixture passed eight assertions: the real
+  staged publisher bytes were accepted without running Windows code;
+  a same-length import-path change, an extra DLL and a linked path were
+  refused; the real CPython 3.12 worker returned expected AST declarations,
+  reported a bad source without losing the channel, accepted the next request
+  and exited cleanly on EOF. This is not a Windows pack execution test.
+- No parser is enabled by this slice. Windows 3.15 startup/process
+  containment, package publishing, index hookup and native acceptance remain
+  NOT RUN; ordinary index behavior is unchanged.
+
 ## 2026-12-09 -- Prepare a verified Windows Python parser pilot
 
 - This commit (base `e8e84794`) stages a private AMD64 compatibility
