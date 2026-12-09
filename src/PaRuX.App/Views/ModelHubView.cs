@@ -3578,26 +3578,32 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(dialog,
                 forPolicyConfiguration ? "ModelHub_CandidateUtilityScope_Dialog" : "ModelHub_CandidateEvaluationScope_Dialog");
-            bool reasoningDiagnosticSelected = false;
+            string? diagnosticProfile = null;
             if (!forPolicyConfiguration)
             {
-                var reasoning = new Button
-                {
-                    Content = StartItalian ? "Diagnostica ragionamento (8 casi)" : "Reasoning diagnostic (8 cases)"
-                };
-                AutomationProperties.SetAutomationId(reasoning, "ModelHub_CandidateEvaluationScope_ReasoningDiagnostic");
-                reasoning.Click += (_, _) => { reasoningDiagnosticSelected = true; dialog.Hide(); };
-                content.Children.Add(reasoning);
+                AddDiagnostic(StartItalian ? "Diagnostica ragionamento (8 casi)" : "Reasoning diagnostic (8 cases)",
+                    "ModelHub_CandidateEvaluationScope_ReasoningDiagnostic", CandidateEvaluationScope.ReasoningDiagnosticProfileId);
+                AddDiagnostic(StartItalian ? "Diagnostica coding (8 casi)" : "Coding diagnostic (8 cases)",
+                    "ModelHub_CandidateEvaluationScope_CodingDiagnostic", CandidateEvaluationScope.CodingDiagnosticProfileId);
                 content.Children.Add(new TextBlock
                 {
                     Text = StartItalian
-                        ? "Verifica logica, calcoli e uso dei dati forniti. Non misura la velocità e non promuove il modello."
-                        : "Checks logic, calculations and use of supplied facts. It measures no speed and does not promote the model.",
+                        ? "Le diagnostiche controllano la qualità delle risposte. Non eseguono il codice prodotto, non misurano la velocità e non promuovono il modello."
+                        : "Diagnostics check answer quality. They do not execute produced code, measure speed or promote the model.",
                     TextWrapping = TextWrapping.Wrap
                 });
             }
             ContentDialogResult result = await dialog.ShowAsync();
-            if (reasoningDiagnosticSelected) return CandidateEvaluationScope.ReasoningDiagnosticProfileId;
+            if (diagnosticProfile is not null) return diagnosticProfile;
+
+            void AddDiagnostic(string label, string automationId, string profileId)
+            {
+                var button = new Button { Content = label };
+                AutomationProperties.SetAutomationId(button, automationId);
+                button.Click += (_, _) => { diagnosticProfile = profileId; dialog.Hide(); };
+                content.Children.Add(button);
+            }
+
             return result switch
             {
                 ContentDialogResult.Primary => CandidateEvaluationScope.GeneralChatQualityProfileId,
@@ -4064,10 +4070,14 @@ namespace PaRuX.Views
                         + "; a separate General chat qualification profile covers standard × balanced text tasks. Neither an available profile nor this provisional fit establishes a recommendation, coding, tool-use or RAG quality.";
             }
 
-            if (CandidateEvaluationStatusText.IsReasoningDiagnostic(status))
-                return StartItalian
-                    ? "Ambito dell'evidenza: 8 prove mirate di ragionamento. Non dimostrano velocità, qualità generale o idoneità alla promozione."
-                    : "Evidence scope: 8 targeted reasoning checks. They do not establish speed, general quality, or promotion eligibility.";
+            if (CandidateEvaluationStatusText.IsSpecialistDiagnostic(status))
+                return status.Capability == CandidateEvaluationScope.CodingDiagnosticCapability
+                    ? (StartItalian
+                        ? "Ambito dell'evidenza: 8 prove di lettura e revisione del codice. Non eseguono il codice e non dimostrano velocità o idoneità alla promozione."
+                        : "Evidence scope: 8 code-reading and review checks. They do not execute code or establish speed or promotion eligibility.")
+                    : (StartItalian
+                        ? "Ambito dell'evidenza: 8 prove mirate di ragionamento. Non dimostrano velocità, qualità generale o idoneità alla promozione."
+                        : "Evidence scope: 8 targeted reasoning checks. They do not establish speed, general quality or promotion eligibility.");
 
             bool generalChatScope = status.Capability == CandidateEvaluationScope.GeneralChatCapability
                 && status.QualitySuiteId == CandidateEvaluationScope.GeneralChatSuiteId

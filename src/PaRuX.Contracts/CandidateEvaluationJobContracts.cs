@@ -48,6 +48,32 @@ public static class CandidateEvaluationScope
     public const string ReasoningDiagnosticSuiteId = "parux.chat.reasoning.diagnostic";
     public const string ReasoningDiagnosticProfileId = "parux.candidate-quality.reasoning-diagnostic";
     public const int ReasoningDiagnosticVersion = 1;
+
+    public const string CodingDiagnosticCapability = "chat.coding.diagnostic.v1";
+    public const string CodingDiagnosticSuiteId = "parux.chat.coding.diagnostic";
+    public const string CodingDiagnosticProfileId = "parux.candidate-quality.coding-diagnostic";
+    public const int CodingDiagnosticVersion = 1;
+
+    public static bool IsSpecialistDiagnosticCapability(string? capability) =>
+        capability is ReasoningDiagnosticCapability or CodingDiagnosticCapability;
+
+    public static bool IsSpecialistDiagnosticProfile(string? profileId) =>
+        profileId is ReasoningDiagnosticProfileId or CodingDiagnosticProfileId;
+
+    public static bool IsSpecialistDiagnosticSuite(string? suiteId) =>
+        suiteId is ReasoningDiagnosticSuiteId or CodingDiagnosticSuiteId;
+
+    public static bool IsExactSpecialistDiagnostic(string? capability, string? suiteId, int? suiteVersion,
+        string? profileId, int? profileVersion) => capability switch
+    {
+        ReasoningDiagnosticCapability => suiteId == ReasoningDiagnosticSuiteId
+            && suiteVersion == ReasoningDiagnosticVersion && profileId == ReasoningDiagnosticProfileId
+            && profileVersion == ReasoningDiagnosticVersion,
+        CodingDiagnosticCapability => suiteId == CodingDiagnosticSuiteId
+            && suiteVersion == CodingDiagnosticVersion && profileId == CodingDiagnosticProfileId
+            && profileVersion == CodingDiagnosticVersion,
+        _ => false
+    };
 }
 
 /// <summary>Safe control-plane summary. Generated text, model paths and raw evidence stay internal.</summary>

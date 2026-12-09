@@ -716,10 +716,12 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         Assert.Equal(new[] { CandidateEvaluationProfileCatalog.GeneralChat.QualityCases[1].Id }, result.QualityFailedCaseIds);
     }
 
-    [Fact]
-    public async Task Reasoning_quality_only_job_persists_without_speed_eligibility_or_promotion()
+    [Theory]
+    [InlineData(CandidateEvaluationScope.ReasoningDiagnosticProfileId)]
+    [InlineData(CandidateEvaluationScope.CodingDiagnosticProfileId)]
+    public async Task Specialist_job_persists_without_speed_eligibility_or_promotion(string profileId)
     {
-        var profile = CandidateEvaluationProfileCatalog.ReasoningDiagnostic;
+        Assert.True(CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(profileId, out var profile));
         var quality = new ProfiledFakeQuality(async (_, _, ct) =>
         {
             CandidateEvidenceIdentity identity = (await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", ct))!;
@@ -742,8 +744,7 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         });
         var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException("No speed stage"));
         using var jobs = Jobs(quality, performance);
-        string id = Assert.IsType<string>(jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None,
-            CandidateEvaluationScope.ReasoningDiagnosticProfileId).JobId);
+        string id = Assert.IsType<string>(jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None, profileId).JobId);
         CandidateEvaluationJobStatus result = await Terminal(jobs, id);
 
         Assert.Equal("Completed", result.Status);
@@ -764,6 +765,7 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
 
     [Theory]
     [InlineData("Completed", CandidateEvaluationScope.ReasoningDiagnosticCapability, false)]
+    [InlineData("Completed", CandidateEvaluationScope.CodingDiagnosticCapability, false)]
     [InlineData("Completed", CandidateGeneralChatQualitySuite.Capability, true)]
     [InlineData("Failed", CandidateGeneralChatQualitySuite.Capability, false)]
     [InlineData("Cancelled", CandidateGeneralChatQualitySuite.Capability, false)]

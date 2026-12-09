@@ -326,7 +326,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 errorCode = status == "Cancelled" ? "cancelled" : "quality_not_passed";
                 return;
             }
-            if (job.Capability == CandidateEvaluationScope.ReasoningDiagnosticCapability)
+            if (CandidateEvaluationScope.IsSpecialistDiagnosticCapability(job.Capability))
             {
                 // A diagnostic never creates a performance sample, eligibility, or promotion intent.
                 if (StopForPower()) return;

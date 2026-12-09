@@ -35,7 +35,7 @@ internal interface ITextQualityRuntime
     Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath, CancellationToken cancellationToken) =>
         Task.FromResult(new TextQualityRuntimeResolution(null, "actual_launch_unavailable"));
 
-    Task<TextQualityRuntimeResolution> ResolveForReasoningDiagnosticAsync(string modelPath,
+    Task<TextQualityRuntimeResolution> ResolveForDiagnosticAsync(string modelPath, string profileId,
         CancellationToken cancellationToken) =>
         Task.FromResult(new TextQualityRuntimeResolution(null, "actual_launch_unavailable"));
 }
@@ -244,7 +244,7 @@ internal sealed class CandidateTextQualityRunner : IProfiledCandidateTextQuality
         if (!profile.ActualLaunchScope)
             return (await _runtime.ResolveAsync(cancellationToken).ConfigureAwait(false), null);
         TextQualityRuntimeResolution resolution = await (profile.QualityOnly
-            ? _runtime.ResolveForReasoningDiagnosticAsync(modelPath, cancellationToken)
+            ? _runtime.ResolveForDiagnosticAsync(modelPath, profile.QualityProfileId, cancellationToken)
             : _runtime.ResolveForModelAsync(modelPath, cancellationToken)).ConfigureAwait(false);
         return (resolution.Spec, resolution.Refusal);
     }
@@ -356,9 +356,15 @@ internal sealed class LlamaCandidateTextQualityRuntime : ITextQualityRuntime
         CancellationToken cancellationToken) => ResolveExactAsync(modelPath, CandidateGeneralChatQualitySuite.RouteRole,
             CandidateGeneralChatQualitySuite.WorkloadFingerprint, cancellationToken);
 
-    public Task<TextQualityRuntimeResolution> ResolveForReasoningDiagnosticAsync(string modelPath,
-        CancellationToken cancellationToken) => ResolveExactAsync(modelPath, CandidateReasoningDiagnosticSuite.RouteRole,
-            CandidateReasoningDiagnosticSuite.WorkloadFingerprint, cancellationToken);
+    public Task<TextQualityRuntimeResolution> ResolveForDiagnosticAsync(string modelPath, string profileId,
+        CancellationToken cancellationToken) => profileId switch
+    {
+        CandidateEvaluationScope.ReasoningDiagnosticProfileId => ResolveExactAsync(modelPath,
+            CandidateReasoningDiagnosticSuite.RouteRole, CandidateReasoningDiagnosticSuite.WorkloadFingerprint, cancellationToken),
+        CandidateEvaluationScope.CodingDiagnosticProfileId => ResolveExactAsync(modelPath,
+            CandidateCodingDiagnosticSuite.RouteRole, CandidateCodingDiagnosticSuite.WorkloadFingerprint, cancellationToken),
+        _ => Task.FromResult(new TextQualityRuntimeResolution(null, "actual_launch_unavailable"))
+    };
 
     private async Task<TextQualityRuntimeResolution> ResolveExactAsync(string modelPath, string role,
         string workloadFingerprint, CancellationToken cancellationToken)

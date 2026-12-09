@@ -31,25 +31,29 @@ public sealed class CandidateEvaluationStatusTextTests
 
         Assert.Equal(string.Empty, text);
     }
-    [Fact]
-    public void Reasoning_diagnostic_is_not_reported_as_an_auto_launch()
+    [Theory]
+    [InlineData(CandidateEvaluationScope.ReasoningDiagnosticCapability, CandidateEvaluationScope.ReasoningDiagnosticSuiteId,
+        CandidateEvaluationScope.ReasoningDiagnosticProfileId, "Reasoning")]
+    [InlineData(CandidateEvaluationScope.CodingDiagnosticCapability, CandidateEvaluationScope.CodingDiagnosticSuiteId,
+        CandidateEvaluationScope.CodingDiagnosticProfileId, "Coding")]
+    public void Specialist_diagnostic_is_not_reported_as_an_auto_launch(string capability, string suite, string profile, string role)
     {
         var status = new CandidateEvaluationJobStatus
         {
-            Capability = CandidateEvaluationScope.ReasoningDiagnosticCapability,
-            QualitySuiteId = CandidateEvaluationScope.ReasoningDiagnosticSuiteId,
+            Capability = capability,
+            QualitySuiteId = suite,
             QualitySuiteVersion = CandidateEvaluationScope.ReasoningDiagnosticVersion,
-            QualityProfileId = CandidateEvaluationScope.ReasoningDiagnosticProfileId,
+            QualityProfileId = profile,
             QualityProfileVersion = CandidateEvaluationScope.ReasoningDiagnosticVersion,
             EvaluationLaunchFingerprint = "ld1:fixture"
         };
-        Assert.True(CandidateEvaluationStatusText.IsReasoningDiagnostic(status));
-        Assert.Contains("isolated Reasoning", CandidateEvaluationStatusText.FormatLaunch(status));
+        Assert.True(CandidateEvaluationStatusText.IsSpecialistDiagnostic(status));
+        Assert.Contains("isolated " + role, CandidateEvaluationStatusText.FormatLaunch(status));
         Assert.Contains("isolato", CandidateEvaluationStatusText.FormatLaunch(status, italian: true));
         Assert.DoesNotContain("AUTO", CandidateEvaluationStatusText.FormatLaunch(status));
 
         status.Eligibility = CandidateEligibilityOutcome.EligibleForFurtherReview;
-        Assert.False(CandidateEvaluationStatusText.IsReasoningDiagnostic(status));
+        Assert.False(CandidateEvaluationStatusText.IsSpecialistDiagnostic(status));
         Assert.Empty(CandidateEvaluationStatusText.FormatLaunch(status));
     }
 }

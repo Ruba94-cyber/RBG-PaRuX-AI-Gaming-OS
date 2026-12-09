@@ -1,3 +1,17 @@
+## 2026-12-09 — Check code-reading quality without executing generated code
+
+- A separate eight-case Coding diagnostic covers code tracing, language semantics,
+  review and test design across C#, Python, JavaScript and SQL. It uses the managed
+  exact-file Coding-role launch, does not execute answers and has no access to
+  speed qualification, utility ranking, routing authority or promotion.
+- The previous Reasoning suite and profile hashes are unchanged. Mixed identities
+  cannot claim a specialist result, and Model Hub labels both diagnostics without
+  calling either an AUTO launch.
+- Linux Release: 299 xUnit tests passed, including all 7 plan contracts.
+  The deferred LINQ, Python alias, SQL left join and JavaScript microtask examples
+  were also checked using their host runtimes. Native WinUI, a managed model's live
+  Coding and Reasoning scores, and tool-use diagnostics remain NOT RUN or open.
+
 ## 2026-12-09 — Add a local reasoning diagnostic without promotion authority
 
 - Model Hub offers a separate eight-case reasoning diagnostic for the exact managed

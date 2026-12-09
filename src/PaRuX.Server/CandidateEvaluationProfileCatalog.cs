@@ -69,7 +69,7 @@ internal sealed record CandidateEvaluationProfileDefinition(
         && evidence.SuiteVersion == QualitySuiteVersion && evidence.SuiteSha256 == QualitySuiteSha256;
 
     internal bool MatchesPerformance(CandidatePerformanceEvidence evidence) =>
-        evidence.Capability == (PerformanceCapability ?? Capability) && evidence.WorkloadId == PerformanceWorkloadId
+        !QualityOnly && evidence.Capability == (PerformanceCapability ?? Capability) && evidence.WorkloadId == PerformanceWorkloadId
         && evidence.WorkloadVersion == PerformanceWorkloadVersion
         && evidence.WorkloadSha256 == PerformanceWorkloadSha256
         && evidence.ExpectedRepetitions == PerformanceExpectedRepetitions;
@@ -181,6 +181,21 @@ internal static class CandidateEvaluationProfileCatalog
         QualityOnly = true
     };
 
+    internal static CandidateEvaluationProfileDefinition CodingDiagnostic { get; } = ReasoningDiagnostic with
+    {
+        Capability = CandidateEvaluationScope.CodingDiagnosticCapability,
+        QualitySuiteId = CandidateEvaluationScope.CodingDiagnosticSuiteId,
+        QualitySuiteVersion = CandidateEvaluationScope.CodingDiagnosticVersion,
+        QualitySuiteSha256 = CandidateCodingDiagnosticSuite.SuiteSha256,
+        QualityProfileId = CandidateEvaluationScope.CodingDiagnosticProfileId,
+        QualityProfileVersion = CandidateEvaluationScope.CodingDiagnosticVersion,
+        QualityProfileSha256 = CandidateCodingDiagnosticSuite.ProfileSha256,
+        QualityWorkloadFingerprint = CandidateCodingDiagnosticSuite.WorkloadFingerprint,
+        QualityCases = CandidateCodingDiagnosticSuite.Cases,
+        QualityExpectedCaseCount = CandidateCodingDiagnosticSuite.Cases.Count,
+        RouteRole = CandidateCodingDiagnosticSuite.RouteRole
+    };
+
     private static CandidateEvaluationProfileDefinition GeneralChatV1Historical { get; } = GeneralChat with
     {
         QualitySuiteVersion = 1,
@@ -214,6 +229,11 @@ internal static class CandidateEvaluationProfileCatalog
     internal static bool TryResolveStoredQualityEvidence(CandidateQualityEvidence evidence,
         out CandidateEvaluationProfileDefinition profile)
     {
+        if (CodingDiagnostic.MatchesQualitySuiteIdentity(evidence))
+        {
+            profile = CodingDiagnostic;
+            return true;
+        }
         if (ReasoningDiagnostic.MatchesQualitySuiteIdentity(evidence))
         {
             profile = ReasoningDiagnostic;
@@ -242,7 +262,8 @@ internal static class CandidateEvaluationProfileCatalog
     internal static bool TryResolveQualityEvidence(CandidateQualityEvidence evidence,
         out CandidateEvaluationProfileDefinition profile)
     {
-        profile = evidence.Capability == ReasoningDiagnostic.Capability ? ReasoningDiagnostic
+        profile = evidence.Capability == CodingDiagnostic.Capability ? CodingDiagnostic
+            : evidence.Capability == ReasoningDiagnostic.Capability ? ReasoningDiagnostic
             : evidence.Capability == GeneralChat.Capability ? GeneralChat : ChatInstructionFollowingSmoke;
         return evidence.Capability == profile.Capability
             && profile.MatchesQualitySuite(evidence)
@@ -252,7 +273,8 @@ internal static class CandidateEvaluationProfileCatalog
     internal static bool TryResolveQualityProfileId(string? profileId,
         out CandidateEvaluationProfileDefinition profile)
     {
-        profile = profileId == ReasoningDiagnostic.QualityProfileId ? ReasoningDiagnostic
+        profile = profileId == CodingDiagnostic.QualityProfileId ? CodingDiagnostic
+            : profileId == ReasoningDiagnostic.QualityProfileId ? ReasoningDiagnostic
             : profileId == GeneralChat.QualityProfileId ? GeneralChat : ChatInstructionFollowingSmoke;
         return profileId == profile.QualityProfileId;
     }

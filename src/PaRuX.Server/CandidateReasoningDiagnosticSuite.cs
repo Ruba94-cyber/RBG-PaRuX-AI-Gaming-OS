@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -8,8 +6,6 @@ namespace PaRuX.Server;
 internal static class CandidateReasoningDiagnosticSuite
 {
     internal const string RouteRole = "reasoning";
-    private const string SystemPrompt = "Solve the problem using only the supplied facts. Return only the short answer requested.";
-    private const int AnswerTokens = 48;
     internal static readonly IReadOnlyList<CandidateTextQualitySuite.Case> Cases = Array.AsReadOnly(new[]
     {
         Case("dependency-path", "Analyze this schedule. A takes 3 minutes, then B (5 minutes) and C (8 minutes) start together. D takes 4 minutes and must wait for both. When all work is complete, how many minutes have elapsed? Return only the integer.", "15", "planning"),
@@ -22,20 +18,12 @@ internal static class CandidateReasoningDiagnosticSuite
         Case("date-window", "Analyze ages measured in whole days at the same instant: alpha=29, beta=30, gamma=31. The policy includes observations no more than 30 days old. Return the two eligible labels in alphabetical order, joined by a single comma without spaces.", "alpha,beta", "grounding")
     });
 
-    internal static string ProfileSha256 { get; } = Hash(string.Join("\n", SystemPrompt,
-        "max-answer-tokens=48", "sampling=launch-defaults", "validation=ordinal-trim-v1", RouteRole,
-        CandidateRequestParity.Version, CandidateRequestParity.Describe(Cases.Select(item => item.Prompt))));
-
-    internal static string SuiteSha256 { get; } = Hash(string.Join("\n",
-        new[] { CandidateEvaluationScope.ReasoningDiagnosticCapability, CandidateEvaluationScope.ReasoningDiagnosticSuiteId, ProfileSha256 }
-            .Concat(Cases.Select(item => string.Join("|", item.Id, item.Category, item.Prompt, item.Expected)))));
-
+    internal static string ProfileSha256 { get; } = CandidateSpecialistDiagnosticIdentity.Profile(RouteRole, Cases);
+    internal static string SuiteSha256 { get; } = CandidateSpecialistDiagnosticIdentity.Suite(
+        CandidateEvaluationScope.ReasoningDiagnosticCapability, CandidateEvaluationScope.ReasoningDiagnosticSuiteId,
+        ProfileSha256, Cases);
     internal static string WorkloadFingerprint => "quality-workload-sha256:" + SuiteSha256;
 
     private static CandidateTextQualitySuite.Case Case(string id, string prompt, string expected, string category) =>
-        new(id, prompt, expected, Critical: true, Json: false, SystemPrompt: SystemPrompt,
-            MaxTokensOverride: AnswerTokens, Category: category, ProductionRequestParity: true);
-
-    private static string Hash(string value) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+        CandidateSpecialistDiagnosticIdentity.Case(id, prompt, expected, category);
 }

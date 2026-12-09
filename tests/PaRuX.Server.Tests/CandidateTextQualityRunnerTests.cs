@@ -234,27 +234,31 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Reasoning_diagnostic_uses_its_own_role_or_refuses_without_standard_fallback(bool roleAvailable)
+    [InlineData(CandidateEvaluationScope.ReasoningDiagnosticProfileId, "basket-rebate", true)]
+    [InlineData(CandidateEvaluationScope.ReasoningDiagnosticProfileId, "basket-rebate", false)]
+    [InlineData(CandidateEvaluationScope.CodingDiagnosticProfileId, "python-alias", true)]
+    [InlineData(CandidateEvaluationScope.CodingDiagnosticProfileId, "python-alias", false)]
+    public async Task Specialist_diagnostics_use_the_exact_profile_or_refuse_without_standard_fallback(
+        string profileId, string wrongCase, bool roleAvailable)
     {
+        Assert.True(CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(profileId, out var profile));
         var runtime = new FakeRuntime((item, _) => Task.FromResult(new TextQualityCompletion(
-            item.Id == "basket-rebate" ? "65.00" : item.Expected, "stop"))) { ReasoningAvailable = roleAvailable };
-        var run = await Runner(runtime).RunProfileAsync(_candidate.Key, "model.gguf",
-            CandidateEvaluationScope.ReasoningDiagnosticProfileId, CancellationToken.None);
+            item.Id == wrongCase ? "wrong" : item.Expected, "stop"))) { DiagnosticAvailable = roleAvailable };
+        var run = await Runner(runtime).RunProfileAsync(_candidate.Key, "model.gguf", profileId, CancellationToken.None);
 
         Assert.Equal(roleAvailable ? "Completed" : "Unavailable", run.Status);
         Assert.True(run.Committed);
         Assert.Equal(roleAvailable, runtime.Started);
-        Assert.Equal(roleAvailable ? 2 : 1, runtime.ReasoningResolutions);
+        Assert.All(runtime.DiagnosticProfiles, observed => Assert.Equal(profileId, observed));
+        Assert.Equal(roleAvailable ? 2 : 1, runtime.DiagnosticProfiles.Count);
         Assert.Equal(0, runtime.StandardResolutions);
         var saved = Assert.Single(_ledger.Load().Quality);
-        Assert.Equal(CandidateEvaluationScope.ReasoningDiagnosticCapability, saved.Capability);
-        Assert.Equal(CandidateReasoningDiagnosticSuite.SuiteSha256, saved.SuiteSha256);
-        Assert.Equal(CandidateReasoningDiagnosticSuite.Cases.Count, saved.ExpectedCaseCount);
+        Assert.Equal(profile.Capability, saved.Capability);
+        Assert.Equal(profile.QualitySuiteSha256, saved.SuiteSha256);
+        Assert.Equal(profile.QualityExpectedCaseCount, saved.ExpectedCaseCount);
         if (!roleAvailable) { Assert.Empty(saved.Cases); return; }
-        Assert.Equal(CandidateReasoningDiagnosticSuite.WorkloadFingerprint, saved.Environment!.WorkloadFingerprint);
-        Assert.Equal("basket-rebate", Assert.Single(saved.Cases.Where(item => item.Outcome != "pass")).CaseId);
+        Assert.Equal(profile.QualityWorkloadFingerprint, saved.Environment!.WorkloadFingerprint);
+        Assert.Equal(wrongCase, Assert.Single(saved.Cases.Where(item => item.Outcome != "pass")).CaseId);
         Assert.Equal(saved.ExpectedCaseCount - 1, saved.PassCount);
         Assert.False(CandidateEvaluationProfileCatalog.GeneralChat.MatchesQuality(saved));
     }
@@ -542,14 +546,14 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
         internal static readonly TextLaunchDescriptor FakeLaunch = TextLaunchDescriptor.Create("text-vulkan",
             new[] { "--model", "C:/m.gguf", "--ctx-size", "32768", "--jinja" }, null).Descriptor!;
 
-        public bool ReasoningAvailable { get; set; }
-        public int ReasoningResolutions { get; private set; }
+        public bool DiagnosticAvailable { get; set; }
+        public List<string> DiagnosticProfiles { get; } = new();
         public int StandardResolutions { get; private set; }
 
-        public Task<TextQualityRuntimeResolution> ResolveForReasoningDiagnosticAsync(string modelPath, CancellationToken _)
+        public Task<TextQualityRuntimeResolution> ResolveForDiagnosticAsync(string modelPath, string profileId, CancellationToken _)
         {
-            ReasoningResolutions++;
-            return ReasoningAvailable ? ResolveExactAsync(modelPath) : Task.FromResult(
+            DiagnosticProfiles.Add(profileId);
+            return DiagnosticAvailable ? ResolveExactAsync(modelPath) : Task.FromResult(
                 new TextQualityRuntimeResolution(null, "actual_launch_unavailable"));
         }
 

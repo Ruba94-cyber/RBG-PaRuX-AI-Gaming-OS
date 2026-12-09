@@ -167,14 +167,13 @@ internal sealed class CandidateEvaluationJobStore
     {
         bool anyScopeField = status.Capability is not null || status.QualitySuiteId is not null
             || status.QualitySuiteVersion.HasValue || status.PerformanceWorkloadId is not null
-            || status.PerformanceWorkloadVersion.HasValue;
+            || status.PerformanceWorkloadVersion.HasValue || status.QualityProfileId is not null
+            || status.QualityProfileVersion.HasValue;
         if (!anyScopeField) return true; // Legacy schema-v1 summaries did not record evidence scope.
 
-        if (status.Capability == CandidateEvaluationScope.ReasoningDiagnosticCapability)
-            return status.QualitySuiteId == CandidateEvaluationScope.ReasoningDiagnosticSuiteId
-                && status.QualitySuiteVersion == CandidateEvaluationScope.ReasoningDiagnosticVersion
-                && status.QualityProfileId == CandidateEvaluationScope.ReasoningDiagnosticProfileId
-                && status.QualityProfileVersion == CandidateEvaluationScope.ReasoningDiagnosticVersion
+        if (CandidateEvaluationScope.IsSpecialistDiagnosticCapability(status.Capability))
+            return CandidateEvaluationScope.IsExactSpecialistDiagnostic(status.Capability, status.QualitySuiteId,
+                    status.QualitySuiteVersion, status.QualityProfileId, status.QualityProfileVersion)
                 && status.Phase is "Quality" or "Done"
                 && status.PerformanceWorkloadId is null && status.PerformanceWorkloadVersion is null
                 && status.PerformanceStatus is null && status.Eligibility is null
@@ -182,8 +181,8 @@ internal sealed class CandidateEvaluationJobStore
                 && status.PromptTokensPerSecond is null && status.DecodeTokensPerSecond is null
                 && status.CompletionMilliseconds is null && status.TimeToFirstTokenMilliseconds is null
                 && status.CompletionLatencyIsLowerBound is null;
-        if (status.QualityProfileId == CandidateEvaluationScope.ReasoningDiagnosticProfileId
-            || status.QualitySuiteId == CandidateEvaluationScope.ReasoningDiagnosticSuiteId) return false;
+        if (CandidateEvaluationScope.IsSpecialistDiagnosticProfile(status.QualityProfileId)
+            || CandidateEvaluationScope.IsSpecialistDiagnosticSuite(status.QualitySuiteId)) return false;
 
         bool anyProfileField = status.QualityProfileId is not null || status.QualityProfileVersion.HasValue;
         return ValidScopeToken(status.Capability) && ValidScopeToken(status.QualitySuiteId)

@@ -71,12 +71,14 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         Assert.DoesNotContain("payload-1", ledger);
     }
 
-    [Fact]
-    public async Task Quality_only_reasoning_diagnostic_cannot_start_a_performance_run()
+    [Theory]
+    [InlineData(CandidateEvaluationScope.ReasoningDiagnosticProfileId)]
+    [InlineData(CandidateEvaluationScope.CodingDiagnosticProfileId)]
+    public async Task Quality_only_diagnostic_cannot_start_a_performance_run(string profileId)
     {
         var runtime = new FakeRuntime((_, _) => throw new InvalidOperationException("No performance call"));
         CandidateTextPerformanceRunResult run = await Runner(runtime).RunProfileAsync(_candidate.Key,
-            "model.gguf", CandidateEvaluationScope.ReasoningDiagnosticProfileId, CancellationToken.None);
+            "model.gguf", profileId, CancellationToken.None);
         Assert.Equal("Unavailable", run.Status);
         Assert.False(runtime.Started);
         Assert.Empty(_ledger.Load().Performance);
