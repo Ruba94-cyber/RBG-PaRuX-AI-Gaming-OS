@@ -144,6 +144,47 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         Assert.Throws<InvalidDataException>(() => parser.Complete(50));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Captured_compatible_done_is_accepted_only_after_a_real_line_delimiter(bool terminated)
+    {
+        string captured = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "performance-stream",
+            "qwen3-4b-q4km-b10549-stop.sse")).TrimEnd('\r', '\n');
+        using var source = new StringReader(captured + (terminated ? "\n" : string.Empty));
+        var lines = new PaRuX.Intelligence.BoundedSseLineReader(source);
+        var parser = new CandidatePerformanceStreamParser(CapturedAlias);
+        async Task<TextPerformanceCompletion> Read()
+        {
+            double elapsed = 0;
+            while (await lines.ReadFramedLineAsync(CancellationToken.None) is { } line)
+                parser.AcceptLine(line.Text, ++elapsed, line.IsTerminated);
+            return parser.Complete(elapsed + 1);
+        }
+
+        if (terminated) Assert.Equal(49, (await Read()).GeneratedTokens);
+        else Assert.Equal("stream_incomplete", PerformanceStreamException.CodeOf(await Assert.ThrowsAsync<InvalidDataException>(Read)));
+    }
+
+    [Fact]
+    public void Ambiguous_duplicate_timing_fields_do_not_certify_the_sample()
+    {
+        var parser = new CandidatePerformanceStreamParser("alias");
+        parser.AcceptLine("""data: {"timings":{"prompt_n":20,"prompt_n":21,"prompt_ms":20,"predicted_n":10,"predicted_ms":2}}""", 1);
+        Assert.ThrowsAny<System.Text.Json.JsonException>(() => parser.AcceptLine("", 1));
+    }
+
+    [Fact]
+    public void A_stop_sample_over_the_requested_bound_is_refused()
+    {
+        var parser = new CandidatePerformanceStreamParser("alias", 16);
+        parser.AcceptLine("""data: {"model":"alias","choices":[{"index":0,"delta":{"content":"visible"},"finish_reason":"stop"}],"timings":{"prompt_n":20,"prompt_ms":30,"predicted_n":17,"predicted_ms":200}}""", 12);
+        parser.AcceptLine("", 12);
+        parser.AcceptLine("data: [DONE]", 25);
+        Assert.Equal("stream_invalid", PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => parser.Complete(50))));
+    }
+
     [Fact]
     public void SseParserRejectsMalformedJsonAndMissingFinishReason()
     {

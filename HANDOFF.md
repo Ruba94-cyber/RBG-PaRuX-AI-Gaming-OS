@@ -1,3 +1,20 @@
+## 2026-12-09 -- Require actual transport completion for candidate measurements
+
+- This commit (base `73a1caf1`) retains the observed line delimiter in
+  the candidate performance reader. The supported runtime's final one-line
+  marker is accepted only with an actual terminator. Unterminated transport,
+  ambiguous repeated JSON fields and generation counts above the admitted
+  bound no longer qualify as performance evidence.
+- 186 focused Release managed tests passed, zero failed or skipped,
+  including the genuine captured Qwen framing and a one-byte truncation.
+- The production measurement method also completed a private Linux CPU
+  loopback smoke against the hash-verified b13099 runtime and SmolLM2
+  135M Q4_K_M: 39 prompt tokens and 96 generated tokens. A separate
+  multi-alias diagnostic refused the unexpected returned model identity
+  before the exact single-alias run. No score was stored or promoted.
+- Native Windows candidate cohort, evidence ledger/promotion and Windows
+  hardware ranking remain NOT RUN. AUTO was not enabled.
+
 ## 2026-12-09 -- Reduce offline 3D wireframe raster cost
 
 - This commit (base `1bc5b3ae`) fills each frame background in bulk and

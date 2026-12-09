@@ -41,8 +41,10 @@ internal sealed class CandidatePerformanceStreamParser
         _maxTokens = maxTokens;
     }
 
-    internal void AcceptLine(string line, double elapsedMilliseconds)
+    internal void AcceptLine(string line, double elapsedMilliseconds, bool isTerminated = true)
     {
+        if (!isTerminated)
+            throw PerformanceStreamException.Create("stream_incomplete", "Local performance stream ended inside a line.");
         if (_done)
         {
             if (line.Length == 0) return;
@@ -54,14 +56,18 @@ internal sealed class CandidatePerformanceStreamParser
         {
             string value = line[5..];
             if (value.StartsWith(' ')) value = value[1..];
+            // Supported llama.cpp builds may send the final marker on one
+            // terminated line without the second SSE separator. Never turn
+            // an unterminated transport fragment into a completion marker.
+            if (value == "[DONE]" && _data.Count == 0) { _done = true; return; }
             _data.Add(value);
         }
     }
 
     internal TextPerformanceCompletion Complete(double completionMilliseconds)
     {
-        if (_data.Count > 0) ProcessEvent(completionMilliseconds);
-        if (!_done || !_finished || !_sawModel || _firstVisibleMilliseconds is null
+        if (_data.Count > 0 || !_done || !_finished || !_sawModel || _firstVisibleMilliseconds is not double first
+            || !double.IsFinite(first) || first < 0
             || _promptTokens <= 0 || _generatedTokens <= 0
             || !Positive(_promptMilliseconds) || !Positive(_decodeMilliseconds)
             || !Positive(completionMilliseconds) || _firstVisibleMilliseconds > completionMilliseconds)
@@ -75,8 +81,10 @@ internal sealed class CandidatePerformanceStreamParser
             && (!_sawUsageCompletionTokens || _generatedTokens != _maxTokens))
             throw PerformanceStreamException.Create("length_not_at_bound",
                 "Performance stream ended by length before the exact token bound.");
+        if (_generatedTokens > _maxTokens)
+            throw PerformanceStreamException.Create("stream_invalid", "Performance stream exceeded its generation bound.");
         return new(_promptTokens, _promptMilliseconds, _generatedTokens, _decodeMilliseconds,
-            completionMilliseconds, _firstVisibleMilliseconds.Value, _finishReason);
+            completionMilliseconds, first, _finishReason);
     }
 
     private void ProcessEvent(double elapsedMilliseconds)
@@ -86,7 +94,8 @@ internal sealed class CandidatePerformanceStreamParser
         _data.Clear();
         if (payload == "[DONE]") { _done = true; return; }
         if (_sawUsageOnlyFrame) throw new InvalidDataException("Data followed the terminal usage frame.");
-        using JsonDocument doc = JsonDocument.Parse(payload);
+        using JsonDocument doc = JsonDocument.Parse(payload,
+            new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         JsonElement root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Invalid local performance stream event.");

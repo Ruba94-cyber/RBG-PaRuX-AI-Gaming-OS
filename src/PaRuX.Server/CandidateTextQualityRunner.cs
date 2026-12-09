@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -624,9 +625,10 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
         using var boundedStream = new BoundedReadStream(stream, MaximumPerformanceStreamBytes);
         using var reader = new StreamReader(boundedStream, Encoding.UTF8, false, 4096, leaveOpen: true);
         var parser = new CandidatePerformanceStreamParser(_alias, CandidateTextPerformanceWorkload.MaximumGeneratedTokens);
-        while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+        var frames = new BoundedSseLineReader(reader);
+        while (await frames.ReadFramedLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
         {
-            parser.AcceptLine(line, timer.Elapsed.TotalMilliseconds);
+            parser.AcceptLine(line.Text, timer.Elapsed.TotalMilliseconds, line.IsTerminated);
         }
         timer.Stop();
         return parser.Complete(timer.Elapsed.TotalMilliseconds);
