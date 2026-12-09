@@ -1,3 +1,15 @@
+## 2026-12-09 -- Distinguish matched Windows results from product breadth
+
+- This commit (base `068921b3`) adds per-competitor and per-area native
+  pair counts to the fixed-cohort coverage tool. Only two
+  evidence-backed PASS/FAIL results from the same applicable scenario
+  form a pair. Unknown, blocked or unrun outcomes remain unpaired;
+  justified exclusions still do not enter the overlap denominator.
+- A new fixture failed against the baseline. All 15 Python coverage
+  tests then passed. The canonical plan lists 29 planned scenarios;
+  this records no native comparison, result or winner. Actual matched
+  Windows competitor acceptance remains NOT RUN.
+
 ## 2026-12-09 -- Confirm the displayed Corporate role before editing it
 
 - This commit (base `9e8572d2`) makes the Desktop owner editor submit the

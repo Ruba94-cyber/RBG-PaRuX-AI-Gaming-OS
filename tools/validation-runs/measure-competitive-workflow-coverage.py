@@ -136,6 +136,16 @@ def counts(rows):
     }
 
 
+def paired_native_counts(pairs):
+    counts = {"bothPass": 0, "paruxPassPeerFail": 0, "paruxFailPeerPass": 0,
+              "bothFail": 0, "unpaired": 0}
+    outcomes = {("PASS", "PASS"): "bothPass", ("PASS", "FAIL"): "paruxPassPeerFail",
+                ("FAIL", "PASS"): "paruxFailPeerPass", ("FAIL", "FAIL"): "bothFail"}
+    for parux, peer in pairs:
+        counts[outcomes.get((parux, peer), "unpaired")] += 1
+    return counts
+
+
 def summarize(manifest, root):
     object_keys(manifest, ("schema", "providers", "runProfile", "scenarios"))
     if type(manifest["schema"]) is not int or manifest["schema"] != 1:
@@ -168,6 +178,9 @@ def summarize(manifest, root):
     scope = json.dumps((run_profile, sorted(versions.items()), sorted(cohort)),
                        ensure_ascii=True, separators=(",", ":")).encode("ascii")
     areas = sorted({area for area, _ in matrix.values()})
+    overlap = {p: [(area, cells) for area, cells in matrix.values()
+                   if cells[p][1] != "NOT APPLICABLE" and cells["parux"][1] != "NOT APPLICABLE"]
+               for p in providers if p != "parux"}
     return {
         "evidenceMeaning": "operator-recorded; receipt hashes checked; native environment not independently attested",
         "cohortSha256": hashlib.sha256(scope).hexdigest(),
@@ -178,9 +191,14 @@ def summarize(manifest, root):
             "byArea": {area: counts([cells[p] for seen, cells in matrix.values()
                                     if seen == area and cells[p][1] != "NOT APPLICABLE"]) for area in areas}
         } for p in providers},
-        "overlap": {p: {selected: counts([cells[selected] for _, cells in matrix.values()
-                                     if cells[p][1] != "NOT APPLICABLE" and cells["parux"][1] != "NOT APPLICABLE"])
-                         for selected in ("parux", p)} for p in providers if p != "parux"},
+        "overlap": {p: {selected: counts([cells[selected] for _, cells in rows])
+                         for selected in ("parux", p)} for p, rows in overlap.items()},
+        "pairedNative": {p: {
+            "total": paired_native_counts((cells["parux"][1], cells[p][1]) for _, cells in rows),
+            "byArea": {area: paired_native_counts((cells["parux"][1], cells[p][1])
+                                                  for seen, cells in rows if seen == area)
+                       for area in areas}
+        } for p, rows in overlap.items()},
     }
 
 

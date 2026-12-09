@@ -271,6 +271,9 @@ to record the fixed cohort before testing. Keep exact versions, the device/condi
 digests in the private manifest; on subsequent runs pass the original `--expected-cohort` SHA-256. The
 calculator separates each area's PaRuX coverage from common competitor scenarios, verifies local evidence
 hashes for implementation and execution claims, and keeps unknown or unrun entries in the denominator.
+The `pairedNative` section reports both-pass, both-fail and asymmetric PASS/FAIL counts only for the
+same applicable scenario with two evidence-backed native results. Missing, blocked and unrun pairs stay
+in the denominator as unpaired; results from different scenarios never become wins against each other.
 It does not run competitors, independently attest a native run, or infer a winner.
 
 | Reference | PaRuX baseline | Native acceptance still required |

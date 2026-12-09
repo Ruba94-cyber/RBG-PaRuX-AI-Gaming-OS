@@ -48,6 +48,29 @@ class CompetitiveCoverageTest(unittest.TestCase):
         self.assertEqual(2, b["overlap"]["reference"]["parux"]["applicable"])
         self.assertEqual(1, b["overlap"]["reference"]["reference"]["notRun"])
 
+    def test_paired_native_counts_require_both_results_from_the_same_scenario(self):
+        for index, (pa, peer) in enumerate((
+            ("PASS", "PASS"), ("PASS", "FAIL"), ("FAIL", "PASS"),
+            ("FAIL", "FAIL"), ("PASS", "BLOCKED"), ("NOT RUN", "PASS"),
+        )):
+            row = copy.deepcopy(self.manifest["scenarios"][0])
+            row["id"] = f"synthetic-pair-{index}"
+            row["results"] = {}
+            for provider, status in (("parux", pa), ("reference", peer)):
+                if status in {"PASS", "FAIL"}:
+                    row["results"][provider] = self.record() | {"native": status}
+                elif status == "BLOCKED":
+                    row["results"][provider] = {"implementation": "UNKNOWN", "native": status}
+            self.manifest["scenarios"].append(row)
+        before = self.report()
+        measured = before["pairedNative"]["reference"]
+        self.assertEqual({"bothPass": 1, "paruxPassPeerFail": 1, "paruxFailPeerPass": 1,
+                          "bothFail": 1, "unpaired": 4}, measured["total"])
+        self.assertEqual(3, measured["byArea"]["media"]["unpaired"])
+        self.assertEqual(1, measured["byArea"]["coding"]["unpaired"])
+        self.assertEqual(before["overlap"]["reference"]["parux"]["applicable"],
+                         sum(measured["total"].values()))
+
     def test_changing_acceptance_or_exclusion_changes_the_cohort(self):
         expected = self.report()["cohortSha256"]
         duplicate = copy.deepcopy(self.manifest)
