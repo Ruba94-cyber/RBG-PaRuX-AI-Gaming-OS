@@ -1,3 +1,18 @@
+## 2026-12-09 -- Recheck the desktop display restore state before applying a mode
+
+- This commit (base `368b96fb`) keeps the already-consented display
+  request independent from streaming. A successful driver test only
+  validates that a mode is supported; it does not prove the live state
+  is unchanged ([Windows driver API](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-changedisplaysettingsexw)).
+- Immediately before saving the restore point, Core rechecks the
+  entire previous mode, including the monitor position. A changed
+  refresh rate, moved display, or unavailable readback refuses
+  without creating a pending journal or writing a display mode.
+- 484 focused Release managed tests passed, zero failed, four opt-ins
+  NOT RUN. Native display driver, timing, monitor hot-plug and
+  Playnite acceptance remain NOT RUN; no game or display operation
+  ran on a physical workstation.
+
 ## 2026-12-09 -- Honor Internet permission in both desktop model-discovery routes
 
 - This commit (base `8fe60f97`) binds broad and exact-repository

@@ -143,6 +143,34 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
         Assert.Equal(1920, api.Now.Width);
     }
 
+    [Theory]
+    [InlineData("refresh")]
+    [InlineData("position")]
+    [InlineData("unavailable")]
+    public void Request_rechecks_the_exact_restore_state_after_the_driver_test(string change)
+    {
+        var api = new FakeApi();
+        using var service = Make(api);
+        api.OnTest = () =>
+        {
+            switch (change)
+            {
+                case "refresh": api.Now = api.Now with { RefreshRateHz = 75 }; break;
+                case "position": api.Now = api.Now with { X = 64 }; break;
+                case "unavailable": api.CurrentUnavailable = true; break;
+            }
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(() => service.Request(new(Monitor, 3840, 2160, 60)));
+
+        Assert.Contains("live display mode", error.Message, StringComparison.Ordinal);
+        Assert.Equal(new[] { "test" }, api.Log);
+        Assert.False(File.Exists(_record));
+        Assert.False(service.Status().Pending);
+        Assert.Equal(change == "refresh" ? 75 : 60, api.Now.RefreshRateHz);
+        Assert.Equal(change == "position" ? 64 : 0, api.Now.X);
+    }
+
     [Fact]
     public void Request_tests_then_applies_temporarily_and_records_a_restore_point()
     {

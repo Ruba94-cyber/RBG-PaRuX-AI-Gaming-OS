@@ -126,6 +126,15 @@ public sealed class GamingDisplayModeService : IDisposable
                 throw new InvalidOperationException(
                     "The display or its HDR/WCG state changed during validation; nothing was applied.");
 
+            // Topology can still name the same monitor after another app or
+            // Windows Display Settings selects a different mode or position.
+            // Do not journal an obsolete mode as the owner's restore point.
+            if (!HasExactCurrentMode(id, current))
+                throw new InvalidOperationException(
+                    "The live display mode changed or could not be verified during validation; nothing was applied.");
+            if (_gamingActive())
+                throw new InvalidOperationException("Leave Gaming before changing the display mode.");
+
             var record = new PendingRecord(id, current, _clock.GetUtcNow().UtcDateTime + _timeout);
             SaveRecord(record);
             if (!_api.ApplyTemporary(id, target))
