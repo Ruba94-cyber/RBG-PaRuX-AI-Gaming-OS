@@ -126,22 +126,25 @@ internal static class ChatCharacterReferencePolicy
     }
 
     private static readonly Regex NarrateSceneFollowUp = new(
-        @"^(?:narrate storyboard scene (?<number>-?[0-9]+)|narra la scena (?<number>-?[0-9]+) dello storyboard):(?<line>[\s\S]*)\z",
+        @"^(?:narrate storyboard scene (?<number>-?[0-9]+)(?: with voice (?<voice>[a-z0-9_-]{1,40}))?|narra la scena (?<number>-?[0-9]+) dello storyboard(?: con la voce (?<voice>[a-z0-9_-]{1,40}))?):(?<line>[\s\S]*)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static string? TryStoryboardNarrationFollowUp(string text)
     {
         bool english = text.StartsWith("narrate storyboard scene ", StringComparison.OrdinalIgnoreCase);
-        bool italian = text.StartsWith("narra la scena ", StringComparison.OrdinalIgnoreCase);
+        bool italian = text.StartsWith("narra la scena ", StringComparison.OrdinalIgnoreCase)
+            && text.Contains(" dello storyboard", StringComparison.OrdinalIgnoreCase);
         if (!english && !italian) return null;
-        if (text.Length > 2400)
-            return english || text.Contains(" dello storyboard:", StringComparison.OrdinalIgnoreCase) ? "invalid" : null;
+        if (text.Length > 2400) return "invalid";
         Match match = NarrateSceneFollowUp.Match(text);
-        if (!match.Success) return null;
+        if (!match.Success) return "invalid";
         string line = match.Groups["line"].Value.Trim();
-        return TrySceneNumber(match.Groups["number"].Value, out int scene)
-            && IsBoundedLine(line, MaximumNarrationTextLength)
-            ? FormattableString.Invariant($"narrate {scene} {line}") : "invalid";
+        if (!TrySceneNumber(match.Groups["number"].Value, out int scene)
+            || !IsBoundedLine(line, MaximumNarrationTextLength)) return "invalid";
+        string voice = match.Groups["voice"].Value;
+        return voice.Length == 0
+            ? FormattableString.Invariant($"narrate {scene} {line}")
+            : IsNarrationVoice(voice) ? FormattableString.Invariant($"narrate-voice {scene} {voice.ToLowerInvariant()} {line}") : "invalid";
     }
 
     private static readonly Regex RemoveSceneFollowUp = new(
@@ -299,7 +302,7 @@ internal static class ChatCharacterReferencePolicy
     {
         internal RemovedScene? UndoRemoval { get; init; }
     }
-    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0);
+    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null);
 
     internal static StoryCommand ParseStoryCommand(string input)
     {
@@ -322,6 +325,14 @@ internal static class ChatCharacterReferencePolicy
                 return new("move", string.Empty, source, destination);
             return new("invalid", string.Empty);
         }
+        if (command == "narrate-voice")
+        {
+            string[] narration = value.Split((char[]?)null, 3, StringSplitOptions.RemoveEmptyEntries);
+            if (narration.Length == 3 && TrySceneNumber(narration[0], out int scene)
+                && IsNarrationVoice(narration[1]) && IsBoundedLine(narration[2].Trim(), MaximumNarrationTextLength))
+                return new("narrate", narration[2].Trim(), scene, Voice: narration[1].ToLowerInvariant());
+            return new("invalid", string.Empty);
+        }
         if (command == "narrate")
         {
             string[] narration = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
@@ -334,6 +345,10 @@ internal static class ChatCharacterReferencePolicy
             return new(command, string.Empty, number);
         return new("invalid", string.Empty);
     }
+
+    // One local preset identifier, not a model path, URL, blend or install request.
+    private static bool IsNarrationVoice(string value) => value.Length is > 0 and <= 40
+        && char.IsAsciiLetter(value[0]) && value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-');
 
     private static bool TrySceneNumber(string value, out int number) =>
         int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out number)

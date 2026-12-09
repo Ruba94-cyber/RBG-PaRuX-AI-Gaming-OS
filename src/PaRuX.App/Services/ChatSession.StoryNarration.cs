@@ -26,7 +26,7 @@ public sealed partial class ChatSession
             StoryNarrationWav.ReadPickedAsync(selectedFilePath,
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), token));
 
-    private async Task GenerateStoryNarrationAsync(int scene, string text)
+    private async Task GenerateStoryNarrationAsync(int scene, string text, string? voice)
     {
         Conversation owner = Conversation;
         if (ChooseStoryNarrationTarget(scene) is not { } target || GamingManager.Current.IsActive
@@ -44,15 +44,15 @@ public sealed partial class ChatSession
         }
         await SaveStoryNarrationAsync(owner, target, generated: true, async token =>
         {
-            byte[] wave = await SpeechClient.Current.SynthesizeBytesAsync(text, voice: null, ct: token);
+            byte[] wave = await SpeechClient.Current.SynthesizeBytesAsync(text, voice, token);
             token.ThrowIfCancellationRequested();
             return StoryNarrationWav.Parse(wave);
-        });
+        }, voice);
     }
 
     private async Task SaveStoryNarrationAsync(Conversation owner,
         ChatCharacterReferencePolicy.NarrationTarget target, bool generated,
-        Func<CancellationToken, Task<StoryNarrationWav.Audio>> intake)
+        Func<CancellationToken, Task<StoryNarrationWav.Audio>> intake, string? voice = null)
     {
         bool StillOwnsScene() => ReferenceEquals(owner, Conversation)
             && ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
@@ -77,13 +77,13 @@ public sealed partial class ChatSession
             cts.Token.ThrowIfCancellationRequested();
             if (!StillOwnsScene()) return;
             string duration = audio.DurationSeconds.ToString("0.00", System.Globalization.CultureInfo.CurrentUICulture);
-            if (!PersistStoryNarrationMarker(owner, target, saved.Receipt,
-                generated
-                    ? T($"Offline narration generated ({duration} s). Play it here or say Export the storyboard with narration.",
-                        $"Narrazione generata offline ({duration} s). Ascoltala qui o scrivi Esporta lo storyboard con narrazione.")
-                    : T($"Local narration attached ({duration} s). Play it here or use /character story assemble-narrated to include it in the export.",
-                        $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui o includerla nel filmato con /character story assemble-narrated."),
-                generated))
+            string notice = generated
+                ? T($"Offline narration generated ({duration} s). Play it here or say Export the storyboard with narration.",
+                    $"Narrazione generata offline ({duration} s). Ascoltala qui o scrivi Esporta lo storyboard con narrazione.")
+                : T($"Local narration attached ({duration} s). Play it here or use /character story assemble-narrated to include it in the export.",
+                    $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui o includerla nel filmato con /character story assemble-narrated.");
+            if (voice != null) notice += T($" Voice preset: {voice}.", $" Preset voce: {voice}.");
+            if (!PersistStoryNarrationMarker(owner, target, saved.Receipt, notice, generated))
             {
                 RecordStoryNotice(T("The narration could not be linked to this scene. The new copy was not kept.",
                     "Non è stato possibile associare la narrazione a questa scena. La nuova copia non è stata conservata."), error: true);

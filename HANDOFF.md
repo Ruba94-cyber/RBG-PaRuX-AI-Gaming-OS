@@ -1,3 +1,16 @@
+## 2026-12-09 -- Allow a named offline voice for one storyboard scene
+
+- Normal Chat accepts an explicit installed narrator preset for a scene
+  in English or Italian. Only one bounded voice name is accepted; invalid
+  commands do not fall through. The existing local synthesis request uses
+  that preset, preserves the automatic default for other requests, and
+  never replaces an existing track or changes the scene's ownership.
+- Linux Release: 190 narration, character, voice, playback and plan
+  tests passed without failures or skips, including the opt-in real
+  FFmpeg montage fixture with synthetic media. The chosen preset and
+  unavailable-voice behavior still need native Kokoro/Windows acceptance.
+  No user recording or cloud synthesis was used.
+
 ## 2026-12-09 -- Require explicit fields in persisted role policy
 
 - Read only a bounded role file and require one explicit principal and

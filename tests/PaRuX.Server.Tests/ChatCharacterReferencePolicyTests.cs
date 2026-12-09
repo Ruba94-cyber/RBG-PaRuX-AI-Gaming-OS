@@ -969,6 +969,21 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     public void Dispose() => _root.Delete(recursive: true);
 
     [Theory]
+    [InlineData("Narrate storyboard scene 2 with voice IF_SARA: One line.", 2, "if_sara", "One line.")]
+    [InlineData("Narra la scena 3 dello storyboard con la voce im_nicola: Una riga: poi l’alba.", 3, "im_nicola", "Una riga: poi l’alba.")]
+    [InlineData("/character story narrate-voice 1 af_heart An ordinary line.", 1, "af_heart", "An ordinary line.")]
+    public void Story_narration_can_select_one_named_local_voice(string prompt, int scene, string voice, string text)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(prompt, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal("narrate", command.Operation);
+        Assert.Equal(scene, command.Number);
+        Assert.Equal(voice, command.Voice);
+        Assert.Equal(text, command.Text);
+    }
+
+    [Theory]
     [InlineData("Narrate storyboard scene 2: At dawn, the boat reached the shore.", 2, "At dawn, the boat reached the shore.")]
     [InlineData("Narra la scena 3 dello storyboard: Finalmente piovve.", 3, "Finalmente piovve.")]
     [InlineData("/character story narrate 1 The sun rose.", 1, "The sun rose.")]
@@ -983,6 +998,11 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Narrate storyboard scene 2 with voice ../if_sara: line.")]
+    [InlineData("Narrate storyboard scene 2 with voice if_sara,im_nicola: line.")]
+    [InlineData("Narra la scena 2 dello storyboard con la voce -local: line.")]
+    [InlineData("Narra la scena 2 dello storyboard con la voce if_sara:")]
+    [InlineData("Narrate storyboard scene 2 with voice if_sara: line one\nline two")]
     [InlineData("Narrate storyboard scene 0: One line.")]
     [InlineData("Narra la scena 13 dello storyboard: La nave partì.")]
     [InlineData("Narrate storyboard scene 2:")]
