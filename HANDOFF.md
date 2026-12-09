@@ -1,3 +1,14 @@
+## 2026-12-09 -- Identify private social drafts on the paired phone
+
+- This commit (base `cc56fc29`) adds an additive label to shared social
+  drafts: PaRuX did not publish them. Existing per-device draft sharing
+  still gates access, and the phone gets neither a separate structured
+  social payload nor any new permission or publishing action. Older Core
+  responses remain compatible.
+- 236 managed Goal Research and release-status tests and 7 Android
+  Goal Mode policy JVM tests passed. Physical pairing, rendered warning
+  and a real private automated draft on native Windows remain NOT RUN.
+
 ## 2026-12-09 -- Limit selective review to ordinary Git index metadata
 
 - This commit (base `436a747f`) requires a single well-formed regular-file

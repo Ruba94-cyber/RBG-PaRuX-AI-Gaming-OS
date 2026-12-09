@@ -47,6 +47,34 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
     }
 
     [Fact]
+    public void SharedPhoneReceivesDraftOnlyLabelWithoutStructuredSocialPayloadOrNewPermissions()
+    {
+        const string quote = "The museum tested lightweight replica mounts.";
+        var approval = Approvals.ApproveDraft(new(new("public design research", ["one.example.com"], 4), 60, true),
+            new(1, "Create a private post draft.", 2, OutputFormat: ApproveGoalResearchDraftRequest.SocialPostFormat), true);
+        string revision = approval.Revision;
+        string device = Guid.NewGuid().ToString("N");
+        Schedules.SetPhoneGrant(revision, device, default);
+        Schedules.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Schedules.TryClaim(revision, allowLocalDraft: true)!;
+        var source = new GoalResearchPage("https://one.example.com/article", "Source", quote, false, _clock.Now);
+        var post = new GoalResearchSocialPostView("Compare two mounts", "Try a small removable mount", "What would you test?");
+        var draft = new GoalResearchDraft([new(1, quote)],
+            [new($"{post.Hook}\n{post.Body}\n{post.CallToAction}", "Demand is unknown.", [1], SocialPost: post)],
+            "extract.gguf", "draft.gguf", false, false);
+        Assert.True(run.TrySaveDraft(new([source], 1, 0, 0, 0), new(GoalResearchDraftOutcome.Ready, draft), default));
+
+        Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, false)!.LastDraft);
+        Schedules.SetPhoneGrant(revision, device, default, shareDraft: true);
+        var mobile = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, false)!;
+        Assert.False(mobile.Overview.CanChangeSchedule);
+        Assert.True(mobile.LastDraft!.SocialDraftOnly);
+        Assert.Null(Assert.Single(mobile.LastDraft.Ideas!).SocialPost);
+        Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, Guid.NewGuid().ToString("N"), false));
+    }
+
+    [Fact]
     public void Pause_reports_active_collection_until_terminal_and_details_identify_saved_observation()
     {
         string revision = Approve();

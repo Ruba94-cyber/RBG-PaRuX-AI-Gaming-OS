@@ -9,6 +9,7 @@ import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchScopeApprovalDto
 import com.parux.android.core.network.ResearchSourceScopeDto
 import com.parux.android.core.network.SetMobileResearchScheduleDto
+import com.parux.android.core.network.ResearchSavedDraftDto
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -90,6 +91,13 @@ class ResearchSchedulePolicyTest {
         assertEquals("Observed", decoded.lastCollection?.result?.pages?.single()?.excerpt)
         assertEquals("2026-12-01", decoded.lastCollection?.result?.pages?.single()?.declaredPublication?.value)
         assertEquals("2026-12-05T13:01:00Z", decoded.lastCollection?.result?.pages?.single()?.retrievedUtc)
+    }
+
+    @Test fun socialDraftLabelIsAdditiveForOlderCoreVersions() {
+        val base = """{"runId":"fixture-run","outcome":"ready"}"""
+        assertFalse(Json.decodeFromString<ResearchSavedDraftDto>(base).socialDraftOnly)
+        val current = """{"runId":"fixture-run","outcome":"ready","socialDraftOnly":true}"""
+        assertTrue(Json.decodeFromString<ResearchSavedDraftDto>(current).socialDraftOnly)
     }
 
     @Test fun sharedDraftRequiresPermissionAndExactSavedSourceReceipt() {

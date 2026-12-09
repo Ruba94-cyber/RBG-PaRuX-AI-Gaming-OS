@@ -696,6 +696,7 @@
     <string name="research_schedule_draft_rejected">The draft was rejected because its citations could not be verified.</string>
     <string name="research_schedule_draft_extraction">Extraction model: %1$s</string>
     <string name="research_schedule_draft_synthesis">Draft model: %1$s</string>
+    <string name="research_schedule_social_draft_only">Social draft only. PaRuX did not publish it.</string>
     <string name="research_schedule_draft_fallback">(fallback)</string>
     <string name="research_schedule_design_template">Design: local template (no AI model).</string>
     <string name="research_schedule_design_model">Design model: %1$s</string>

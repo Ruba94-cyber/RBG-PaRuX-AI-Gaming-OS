@@ -78,7 +78,8 @@ public sealed record GoalResearchSavedDraft(Guid RunId, string Outcome, IReadOnl
     bool ExtractionUsedFallback = false, bool SynthesisUsedFallback = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchStageRouteView? ExtractionRoute = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchStageRouteView? SynthesisRoute = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PrintableDesignRequested = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PrintableDesignRequested = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SocialDraftOnly = false);
 public sealed record GoalResearchOwnerDraft(string PrivateGoal, int MaximumIdeas, GoalResearchSavedDraft? LastDraft,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OutputFormat = null);
 public sealed record GoalResearchScheduleDetails(GoalResearchScheduleOverview Overview,

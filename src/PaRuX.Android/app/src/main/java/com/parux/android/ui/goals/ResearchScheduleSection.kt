@@ -251,6 +251,8 @@ private fun SharedDraft(draft: ResearchSavedDraftDto) {
     }
     Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
     if (draft.outcome != "ready") return
+    if (draft.socialDraftOnly)
+        Text(stringResource(R.string.research_schedule_social_draft_only), style = MaterialTheme.typography.bodySmall)
     draft.extractionModel?.let {
         Text(stringResource(R.string.research_schedule_draft_extraction, it) +
             draftRouteText(draft.extractionRoute) +

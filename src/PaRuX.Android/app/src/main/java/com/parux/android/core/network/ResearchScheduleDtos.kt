@@ -102,7 +102,8 @@ data class ResearchSavedDraftDto(
     val synthesisUsedFallback: Boolean = false,
     val extractionRoute: ResearchStageRouteDto? = null,
     val synthesisRoute: ResearchStageRouteDto? = null,
-    val printableDesignRequested: Boolean = false
+    val printableDesignRequested: Boolean = false,
+    val socialDraftOnly: Boolean = false
 )
 
 @Serializable

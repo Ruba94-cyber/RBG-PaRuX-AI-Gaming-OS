@@ -102,7 +102,8 @@ internal static class GoalResearchScheduleView
             CitedHostCount: CountCitedHosts(idea.EvidenceIds, draft.Evidence, latest.Result.Pages))).ToArray(),
         draft?.ExtractionModel, draft?.SynthesisModel, draft?.ExtractionUsedFallback ?? false,
         draft?.SynthesisUsedFallback ?? false, ProjectRoute(draft?.ExtractionRoute, includePrivateRouteEvidence),
-        ProjectRoute(draft?.SynthesisRoute, includePrivateRouteEvidence), draft?.PrintableDesignRequested ?? false);
+        ProjectRoute(draft?.SynthesisRoute, includePrivateRouteEvidence), draft?.PrintableDesignRequested ?? false,
+        SocialDraftOnly: draft?.Ideas.Any(idea => idea.SocialPost is not null) == true);
     }
 
     private static string? ExistingObjectsDirectory(string? folder)

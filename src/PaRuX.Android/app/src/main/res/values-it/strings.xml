@@ -691,6 +691,7 @@
     <string name="research_schedule_draft_rejected">La bozza è stata scartata: non è stato possibile verificare le citazioni.</string>
     <string name="research_schedule_draft_extraction">Modello per l’estrazione: %1$s</string>
     <string name="research_schedule_draft_synthesis">Modello per la bozza: %1$s</string>
+    <string name="research_schedule_social_draft_only">Solo una bozza per i social. PaRuX non l’ha pubblicata.</string>
     <string name="research_schedule_draft_fallback">(riserva)</string>
     <string name="research_schedule_design_template">Progetto: modello geometrico locale (senza IA).</string>
     <string name="research_schedule_design_model">Modello per il progetto: %1$s</string>
