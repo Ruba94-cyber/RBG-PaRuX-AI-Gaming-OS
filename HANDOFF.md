@@ -1,3 +1,16 @@
+## 2026-12-09 -- Preserve repository results with older optional metadata
+
+- This commit (base `3643aa49`) reads history and symbol display fields
+  only from the expected JSON container and value types. A legacy record
+  with missing or incompatible provenance keeps its lexical identity,
+  without fabricated history weight or a failed repository search.
+- 80 focused Release managed tests passed, zero failed or skipped.
+  The extension covers ordinary non-object records, incompatible field
+  types and unavailable metadata, retaining the correctly scoped file
+  and symbol. The existing ranking path for valid records is preserved.
+- Native Windows code editor and real-repository acceptance remain
+  NOT RUN. This does not change the index schema or on-disk data.
+
 ## 2026-12-09 -- Avoid loading nonmatching repository search metadata
 
 - This commit (base `df817302`) applies the same exact lexical overlap

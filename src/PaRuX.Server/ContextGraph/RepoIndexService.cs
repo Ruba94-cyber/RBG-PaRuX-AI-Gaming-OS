@@ -1735,8 +1735,12 @@ public sealed class RepoIndexService
         try
         {
             using JsonDocument document = JsonDocument.Parse(metadataJson);
-            int commits = document.RootElement.TryGetProperty("gitCommitCount", out JsonElement count) && count.TryGetInt32(out int c) ? c : 0;
-            long last = document.RootElement.TryGetProperty("gitLastCommitUnix", out JsonElement timestamp) && timestamp.TryGetInt64(out long t) ? t : 0;
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return (0, 0);
+            int commits = root.TryGetProperty("gitCommitCount", out JsonElement count)
+                && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out int c) ? c : 0;
+            long last = root.TryGetProperty("gitLastCommitUnix", out JsonElement timestamp)
+                && timestamp.ValueKind == JsonValueKind.Number && timestamp.TryGetInt64(out long t) ? t : 0;
             return (Math.Max(0, commits), Math.Max(0, last));
         }
         catch (JsonException) { return (0, 0); }
@@ -1754,8 +1758,12 @@ public sealed class RepoIndexService
         try
         {
             using JsonDocument document = JsonDocument.Parse(metadataJson);
-            string? path = document.RootElement.TryGetProperty("relativePath", out JsonElement p) ? p.GetString() : null;
-            string? signature = document.RootElement.TryGetProperty("signature", out JsonElement s) ? s.GetString() : null;
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return (null, null);
+            string? path = root.TryGetProperty("relativePath", out JsonElement p)
+                && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+            string? signature = root.TryGetProperty("signature", out JsonElement s)
+                && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
             return (path, signature);
         }
         catch (JsonException) { return (null, null); }

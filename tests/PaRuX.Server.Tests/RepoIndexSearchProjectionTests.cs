@@ -6,6 +6,41 @@ namespace PaRuX.Server.Tests;
 
 public sealed class RepoIndexSearchProjectionTests
 {
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{")]
+    [InlineData("""{"gitCommitCount":"unknown","gitLastCommitUnix":0,"relativePath":17,"signature":false}""")]
+    [InlineData("""{"gitCommitCount":2,"gitLastCommitUnix":[],"signature":[] }""")]
+    public void Legacy_optional_metadata_does_not_remove_valid_lexical_results(string metadata)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-query-metadata-");
+        try
+        {
+            var graph = new ContextGraphStore(temp.FullName);
+            string root = temp.CreateSubdirectory("Project").FullName;
+            string prefix = RepoIndexService.RepoScope(root);
+            graph.CreateEntity(new CreateContextEntityRequest
+            {
+                EntityType = "file", Name = "Marker.cs", Source = prefix + "Marker.cs", MetadataJson = metadata
+            });
+            graph.CreateEntity(new CreateContextEntityRequest
+            {
+                EntityType = "symbol", Name = "MarkerRecord", Source = prefix + "Marker.cs", MetadataJson = metadata
+            });
+
+            var result = new RepoIndexService(graph).SearchContext(root, "marker");
+            Assert.Equal("Marker.cs", Assert.Single(result.RelevantFiles));
+            Assert.Equal("MarkerRecord", Assert.Single(result.RelevantSymbols));
+        }
+        finally
+        {
+            try { temp.Delete(recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
     [Fact]
     public void Slim_rows_match_the_legacy_source_scope_and_order_without_cross_project_results()
     {
