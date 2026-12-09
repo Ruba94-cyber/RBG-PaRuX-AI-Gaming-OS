@@ -75,6 +75,10 @@ public sealed class AgentTaskDto
     [JsonIgnore]
     public string? WorktreePath { get; set; }
 
+    /// <summary>Core-issued logical Computer Use attempt identifier, not a credential or grant.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ComputerUseRunId { get; set; }
+
     public string? ResultJson { get; set; }
     public string? Error { get; set; }
     public string? VerificationStatus { get; set; }
@@ -282,6 +286,9 @@ public sealed class UpdateAgentTaskStatusRequest
     public string? Stage { get; set; }
     public int? ProgressPercent { get; set; }
     public string? ResultJson { get; set; }
+    /// <summary>If supplied by the worker, only the matching current Computer Use attempt can update.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ExpectedComputerUseRunId { get; set; }
     public string? Error { get; set; }
     public string? VerificationStatus { get; set; }
     public bool? FinishConditionSatisfied { get; set; }

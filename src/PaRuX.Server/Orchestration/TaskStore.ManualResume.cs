@@ -22,6 +22,7 @@ public sealed partial class TaskStore
     stage = $stage,
     progress_percent = 0,
     result_json = CASE WHEN role COLLATE NOCASE = 'computer-use' THEN NULL ELSE result_json END,
+    computer_use_run_id = CASE WHEN role COLLATE NOCASE = 'computer-use' THEN $nextComputerUse ELSE computer_use_run_id END,
     error = NULL,
     verification_status = NULL,
     finish_condition_satisfied = NULL,
@@ -32,6 +33,7 @@ public sealed partial class TaskStore
 WHERE id = $id AND status = $expected;";
             command.Parameters.AddWithValue("$running", AgentTaskStatus.Running);
             command.Parameters.AddWithValue("$stage", stage);
+            command.Parameters.AddWithValue("$nextComputerUse", Guid.NewGuid().ToString("N"));
             command.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
             command.Parameters.AddWithValue("$id", id);
             command.Parameters.AddWithValue("$expected", expectedStatus);

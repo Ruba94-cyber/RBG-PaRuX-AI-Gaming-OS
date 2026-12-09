@@ -1,3 +1,21 @@
+## 2026-12-09 -- Verify Desktop Computer Use receipts against the current attempt
+
+- This commit (base `e23acd00`) issues an opaque logical run ID from
+  Core and stores it with the task. Resuming or starting verifier
+  repair rotates the ID in the same store write. Worker updates that
+  identify an earlier attempt do not overwrite the current one.
+- The Desktop signs and verifies its existing aggregate and
+  per-dispatch receipts against the exact current ID. Historical
+  records without Core-issued context are shown as unverified, and
+  legacy authorized status requests without context are still
+  compatible. Neither a receipt nor the ID authorizes actions,
+  reports independent effects or changes the actual goal verdict.
+- 109 focused Linux-managed orchestration/signature/plan tests passed.
+  Test keys were ephemeral and no real desktop input was produced.
+  Native Windows CNG and Settings remain NOT RUN. Direct Chat
+  receipts and unconditional Core-side signature enforcement
+  remain unimplemented.
+
 ## 2026-12-09 -- Check both printable files before showing the Desktop path
 
 - This commit (base `50469a25`) only displays the Desktop STL path

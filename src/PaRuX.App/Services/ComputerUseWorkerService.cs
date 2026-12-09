@@ -133,6 +133,7 @@ namespace PaRuX.Services
         {
             await AgentOrchestratorClient.Current.UpdateStatusAsync(task.Id, new UpdateAgentTaskStatusRequest
             {
+                ExpectedComputerUseRunId = task.ComputerUseRunId,
                 Status = AgentTaskStatus.Waiting,
                 Stage = ApprovalRequiredStage,
                 ProgressPercent = 1
@@ -151,6 +152,7 @@ namespace PaRuX.Services
             {
                 await AgentOrchestratorClient.Current.UpdateStatusAsync(task.Id, new UpdateAgentTaskStatusRequest
                 {
+                    ExpectedComputerUseRunId = task.ComputerUseRunId,
                     Status = AgentTaskStatus.Running,
                     Stage = "Desktop Computer Use worker claimed task",
                     ProgressPercent = 1
@@ -179,7 +181,7 @@ namespace PaRuX.Services
                 if (!string.IsNullOrWhiteSpace(task.RepairContext))
                     effectiveGoal += "\n\nINDEPENDENT VERIFIER REPAIR FEEDBACK:\n" + task.RepairContext.Trim();
 
-                Guid receiptRunId = Guid.NewGuid();
+                Guid receiptRunId = task.ComputerUseRunId ?? Guid.NewGuid();
                 var guiRunTrace = new ComputerUseGuiRunTrace();
                 ComputerUseAgentResult result = await ComputerUseAgentService.RunAsync(
                     effectiveGoal,
@@ -199,6 +201,7 @@ namespace PaRuX.Services
                     {
                         await AgentOrchestratorClient.Current.UpdateStatusAsync(task.Id, new UpdateAgentTaskStatusRequest
                         {
+                            ExpectedComputerUseRunId = task.ComputerUseRunId,
                             Status = AgentTaskStatus.Running,
                             Stage = ApprovalGrantedStage,
                             ProgressPercent = 1
@@ -243,6 +246,7 @@ namespace PaRuX.Services
                         }, JsonOptions);
                     await AgentOrchestratorClient.Current.UpdateStatusAsync(task.Id, new UpdateAgentTaskStatusRequest
                     {
+                        ExpectedComputerUseRunId = task.ComputerUseRunId,
                         Status = AgentTaskStatus.Cancelled,
                         Stage = "Computer Use stopped",
                         ResultJson = cancelledReceiptJson
@@ -274,6 +278,7 @@ namespace PaRuX.Services
                     await AgentOrchestratorClient.Current.UpdateStatusAsync(task.Id,
                         new UpdateAgentTaskStatusRequest
                         {
+                            ExpectedComputerUseRunId = task.ComputerUseRunId,
                             Status = AgentTaskStatus.Failed,
                             Stage = "Computer Use stopped before completion",
                             Error = result.Summary,
@@ -301,6 +306,7 @@ namespace PaRuX.Services
 
                 await AgentOrchestratorClient.Current.UpdateStatusAsync(task.Id, new UpdateAgentTaskStatusRequest
                 {
+                    ExpectedComputerUseRunId = task.ComputerUseRunId,
                     Status = AgentTaskStatus.Verifying,
                     Stage = "Awaiting verification",
                     ProgressPercent = 90,
@@ -313,6 +319,7 @@ namespace PaRuX.Services
                 {
                     await AgentOrchestratorClient.Current.UpdateStatusAsync(task.Id, new UpdateAgentTaskStatusRequest
                     {
+                        ExpectedComputerUseRunId = task.ComputerUseRunId,
                         Status = AgentTaskStatus.Cancelled,
                         Stage = "Computer Use stopped"
                     }, CancellationToken.None).ConfigureAwait(false);
@@ -328,6 +335,7 @@ namespace PaRuX.Services
                         "Desktop Computer Use worker failed: " + ex.Message, CancellationToken.None).ConfigureAwait(false);
                     await AgentOrchestratorClient.Current.UpdateStatusAsync(task.Id, new UpdateAgentTaskStatusRequest
                     {
+                        ExpectedComputerUseRunId = task.ComputerUseRunId,
                         Status = AgentTaskStatus.Failed,
                         Stage = "Computer Use failed",
                         Error = ex.Message

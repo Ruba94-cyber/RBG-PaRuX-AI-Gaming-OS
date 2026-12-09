@@ -40,7 +40,7 @@ internal static class ComputerUseRunAttestation
         Verify(trustedKey, taskId, resultJson, now, out _);
 
     internal static bool Verify(ECDsa trustedKey, string taskId, string resultJson, DateTimeOffset now,
-        out bool hasActionSet)
+        out bool hasActionSet, Guid? expectedRunId = null)
     {
         hasActionSet = false;
         if (trustedKey.KeySize != 256 || !CanonicalTaskId(taskId)
@@ -60,6 +60,7 @@ internal static class ComputerUseRunAttestation
                 || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int v) || v != Version
                 || !envelope.TryGetProperty("runId", out JsonElement run) || run.ValueKind != JsonValueKind.String
                 || run.GetString() is not { } runId || !CanonicalTaskId(runId)
+                || expectedRunId is Guid expected && !string.Equals(runId, expected.ToString("N"), StringComparison.Ordinal)
                 || !envelope.TryGetProperty("recordedUnixSeconds", out JsonElement recorded)
                 || recorded.ValueKind != JsonValueKind.Number || !recorded.TryGetInt64(out long seconds)
                 || seconds <= 0 || seconds > now.ToUnixTimeSeconds()
@@ -120,9 +121,10 @@ internal static class ComputerUseRunAttestation
 
     /// <summary>Return the verified attempt count only for an entire set bound to a verified run
     /// receipt. Missing historical proofs do not mean zero attempts or authorize completion.</summary>
-    internal static int? VerifyActions(ECDsa key, string taskId, string resultJson, DateTimeOffset now)
+    internal static int? VerifyActions(ECDsa key, string taskId, string resultJson, DateTimeOffset now,
+        Guid? expectedRunId = null)
     {
-        if (!Verify(key, taskId, resultJson, now)) return null;
+        if (!Verify(key, taskId, resultJson, now, out _, expectedRunId)) return null;
         try
         {
             using JsonDocument document = JsonDocument.Parse(resultJson);

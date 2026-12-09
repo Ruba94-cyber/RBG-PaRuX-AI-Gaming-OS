@@ -2371,9 +2371,11 @@ app.MapPost("/api/v1/orchestrator/tasks/{id}/status", (string id, UpdateAgentTas
     try
     {
         if (tasks.UpdateStatus(id, request)) return Results.NoContent();
-        return tasks.Get(id) is { } existing
-            ? Results.Conflict(new { error = "Task is " + existing.Status + "; a cancelled task cannot change status." })
-            : Results.NotFound(new { error = "Task not found" });
+        if (tasks.Get(id) is not { } existing)
+            return Results.NotFound(new { error = "Task not found" });
+        if (request.ExpectedComputerUseRunId is { } expected && expected != existing.ComputerUseRunId)
+            return Results.Conflict(new { error = "The Computer Use attempt changed." });
+        return Results.Conflict(new { error = "Task is " + existing.Status + "; the status update was not accepted." });
     }
     catch (InvalidDataException exception)
     {

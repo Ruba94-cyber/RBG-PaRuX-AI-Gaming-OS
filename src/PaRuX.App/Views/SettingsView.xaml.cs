@@ -6855,7 +6855,8 @@ namespace PaRuX.Views
                 string? receiptJson = task.ResultJson;
                 bool hasActionSet = false;
                 bool executorSignatureVerified = receiptJson is not null
-                    && WindowsComputerUseReceiptKey.TryVerify(task.Id, receiptJson, out hasActionSet);
+                    && task.ComputerUseRunId is Guid expectedRun
+                    && WindowsComputerUseReceiptKey.TryVerify(task.Id, expectedRun, receiptJson, out hasActionSet);
                 guiReceiptLine += executorSignatureVerified
                     ? T(" · Local executor signature verified (not goal proof)", " · Firma dell'esecutore locale verificata (non prova dell'esito)")
                     : T(" · Local executor signature unverified", " · Firma dell'esecutore locale non verificata");
@@ -6868,7 +6869,8 @@ namespace PaRuX.Views
                 ApplyCaptionStyle(evidenceLine);
                 stack.Children.Add(evidenceLine);
                 // Not on the polling path: verify the bounded set only when the owner asks.
-                if (executorSignatureVerified && hasActionSet && receiptJson is { } signedReceipt)
+                if (executorSignatureVerified && hasActionSet && receiptJson is { } signedReceipt
+                    && task.ComputerUseRunId is Guid signedRun)
                 {
                     var verifyActions = new Button
                     {
@@ -6879,7 +6881,7 @@ namespace PaRuX.Views
                     verifyActions.Click += async (s, e) =>
                     {
                         verifyActions.IsEnabled = false;
-                        int? verified = await Task.Run(() => WindowsComputerUseReceiptKey.TryVerifyActions(task.Id, signedReceipt));
+                        int? verified = await Task.Run(() => WindowsComputerUseReceiptKey.TryVerifyActions(task.Id, signedRun, signedReceipt));
                         actionEvidence.Text = verified is { } count
                             ? T("Attempt signatures verified: ", "Firme dei tentativi verificate: ") + count
                                 + T(" (not proof of effects)", " (non provano gli effetti)")

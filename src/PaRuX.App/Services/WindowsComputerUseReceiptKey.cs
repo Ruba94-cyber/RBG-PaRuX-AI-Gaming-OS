@@ -39,21 +39,21 @@ internal static class WindowsComputerUseReceiptKey
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
-    internal static bool TryVerify(string taskId, string resultJson, out bool hasActionSet)
+    internal static bool TryVerify(string taskId, Guid expectedRun, string resultJson, out bool hasActionSet)
     {
         (bool verified, bool hasActions) = VerifyWithExistingKey((false, false), verifier =>
         {
             bool valid = ComputerUseRunAttestation.Verify(verifier, taskId, resultJson, DateTimeOffset.UtcNow,
-                out bool present);
+                out bool present, expectedRun);
             return (valid, present);
         });
         hasActionSet = hasActions;
         return verified;
     }
 
-    internal static int? TryVerifyActions(string taskId, string resultJson) =>
+    internal static int? TryVerifyActions(string taskId, Guid expectedRun, string resultJson) =>
         VerifyWithExistingKey<int?>(null, verifier =>
-            ComputerUseRunAttestation.VerifyActions(verifier, taskId, resultJson, DateTimeOffset.UtcNow));
+            ComputerUseRunAttestation.VerifyActions(verifier, taskId, resultJson, DateTimeOffset.UtcNow, expectedRun));
 
     private static T VerifyWithExistingKey<T>(T unavailable, Func<ECDsa, T> verify)
     {

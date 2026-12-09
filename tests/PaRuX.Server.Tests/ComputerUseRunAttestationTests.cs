@@ -63,6 +63,26 @@ public sealed class ComputerUseRunAttestationTests
         Assert.Null(ComputerUseRunAttestation.VerifyActions(trusted, Guid.NewGuid().ToString("N"), json, Stamp));
     }
 
+    [Fact]
+    public void Valid_receipts_from_another_logical_attempt_do_not_verify_as_current()
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt receipt = ThreeAttempts(cancelled: false);
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt));
+        var actions = Assert.IsType<ComputerUseActionAttestation[]>(
+            ComputerUseRunAttestation.SignActions(signer, TaskId, run, receipt));
+        string json = ActionEnvelope(receipt, run, actions);
+
+        Assert.True(ComputerUseRunAttestation.Verify(signer, TaskId, json, Stamp, out bool present, RunId));
+        Assert.True(present);
+        Assert.Equal(3, ComputerUseRunAttestation.VerifyActions(signer, TaskId, json, Stamp, RunId));
+        Guid differentRun = Guid.NewGuid();
+        Assert.False(ComputerUseRunAttestation.Verify(signer, TaskId, json, Stamp, out bool staleSet, differentRun));
+        Assert.False(staleSet);
+        Assert.Null(ComputerUseRunAttestation.VerifyActions(signer, TaskId, json, Stamp, differentRun));
+    }
+
     [Theory]
     [InlineData("missing")]
     [InlineData("reordered")]

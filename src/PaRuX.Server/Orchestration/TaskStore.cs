@@ -14,6 +14,9 @@ namespace PaRuX.Server.Orchestration;
 public sealed partial class TaskStore
 {
     internal const string ProjectRepositoryProvisioningStage = "Project repository authority is being provisioned";
+    private const string ComputerUseRole = "computer-use";
+    private static bool IsComputerUseRole(string? role) =>
+        string.Equals(role, ComputerUseRole, StringComparison.OrdinalIgnoreCase);
     internal const int MaximumDelegatedContextCharacters = 24_000;
     internal const int MaximumContextRefs = 32;
     internal const int MaximumCapabilities = 32;
@@ -104,7 +107,8 @@ CREATE INDEX IF NOT EXISTS ix_agent_task_logs_task ON agent_task_logs(task_id, t
                 // Every INSERT supplies the value explicitly (new tasks default to ask), so this default is never used for new rows.
                 "ALTER TABLE agent_tasks ADD COLUMN coding_run_permission_mode TEXT NOT NULL DEFAULT 'bypass';",
                 "ALTER TABLE agent_tasks ADD COLUMN review_status_json TEXT;",
-                "ALTER TABLE agent_tasks ADD COLUMN declared_files_json TEXT;"
+                "ALTER TABLE agent_tasks ADD COLUMN declared_files_json TEXT;",
+                "ALTER TABLE agent_tasks ADD COLUMN computer_use_run_id TEXT;"
             })
             {
                 try
@@ -192,6 +196,7 @@ CREATE INDEX IF NOT EXISTS ix_agent_task_logs_task ON agent_task_logs(task_id, t
             ParentId = request.ParentId,
             Goal = request.Goal.Trim(),
             Role = request.Role,
+            ComputerUseRunId = IsComputerUseRole(request.Role) ? Guid.NewGuid() : null,
             Status = initialStatus,
             Stage = initialStage,
             ProgressPercent = 0,
@@ -237,8 +242,8 @@ CREATE INDEX IF NOT EXISTS ix_agent_task_logs_task ON agent_task_logs(task_id, t
             {
                 insert.Transaction = transaction;
                 insert.CommandText = @"INSERT INTO agent_tasks
-(id, parent_id, goal, role, status, stage, progress_percent, worktree_path, result_json, error, verification_status, created_utc, updated_utc, max_repair_attempts, repair_attempts_used, repair_context, created_by_automation_id, delegated_context, delegated_context_refs_json, granted_capabilities_json, finish_condition_json, finish_condition_satisfied, coding_run_permission_mode, declared_files_json)
-VALUES ($id, $parent, $goal, $role, $status, $stage, 0, NULL, NULL, NULL, NULL, $created, $updated, $maxRepair, 0, NULL, $createdByAutomation, $context, $contextRefs, $capabilities, $finishCondition, NULL, $codingRunPermissionMode, $declaredFiles);";
+(id, parent_id, goal, role, status, stage, progress_percent, worktree_path, result_json, error, verification_status, created_utc, updated_utc, max_repair_attempts, repair_attempts_used, repair_context, created_by_automation_id, delegated_context, delegated_context_refs_json, granted_capabilities_json, finish_condition_json, finish_condition_satisfied, coding_run_permission_mode, declared_files_json, computer_use_run_id)
+VALUES ($id, $parent, $goal, $role, $status, $stage, 0, NULL, NULL, NULL, NULL, $created, $updated, $maxRepair, 0, NULL, $createdByAutomation, $context, $contextRefs, $capabilities, $finishCondition, NULL, $codingRunPermissionMode, $declaredFiles, $computerUseRun);";
                 insert.Parameters.AddWithValue("$id", dto.Id);
                 insert.Parameters.AddWithValue("$parent", (object?)dto.ParentId ?? DBNull.Value);
                 insert.Parameters.AddWithValue("$goal", dto.Goal);
@@ -256,6 +261,7 @@ VALUES ($id, $parent, $goal, $role, $status, $stage, 0, NULL, NULL, NULL, NULL, 
                 insert.Parameters.AddWithValue("$codingRunPermissionMode", dto.CodingRunPermissionMode);
                 insert.Parameters.AddWithValue("$declaredFiles", dto.DeclaredFiles.Count == 0
                     ? DBNull.Value : JsonSerializer.Serialize(dto.DeclaredFiles, JsonOptions));
+                insert.Parameters.AddWithValue("$computerUseRun", (object?)dto.ComputerUseRunId?.ToString("N") ?? DBNull.Value);
                 insert.ExecuteNonQuery();
             }
 
@@ -833,6 +839,7 @@ WHERE id = $id AND status = $running AND execution_attempt_id = $attempt;";
     execution_owner_start_ticks = CASE WHEN $terminal = 1 THEN NULL ELSE execution_owner_start_ticks END,
     updated_utc = $updated
 WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
+  AND ($expectedComputerUse IS NULL OR (role COLLATE NOCASE = 'computer-use' AND computer_use_run_id = $expectedComputerUse))
   AND NOT (status = $waiting AND stage = $waitingStage AND $status = $running AND COALESCE($stage, '') <> $resumedStage);";
             // Cancelled is terminal (AgentTaskResumeService: "cancelled tasks are immutable"). Live
             // benchmark: a worker's per-step "running" stage update landed after an API cancel, the
@@ -846,6 +853,7 @@ WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
             command.Parameters.AddWithValue("$waitingStage", AgentUserQuestionService.WaitingStage);
             command.Parameters.AddWithValue("$running", AgentTaskStatus.Running);
             command.Parameters.AddWithValue("$resumedStage", AgentUserQuestionService.ResumedStage);
+            command.Parameters.AddWithValue("$expectedComputerUse", (object?)request.ExpectedComputerUseRunId?.ToString("N") ?? DBNull.Value);
             command.Parameters.AddWithValue("$status", request.Status);
             command.Parameters.AddWithValue("$stage", (object?)request.Stage ?? DBNull.Value);
             command.Parameters.AddWithValue("$progress", (object?)request.ProgressPercent ?? DBNull.Value);
@@ -871,6 +879,7 @@ WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
     stage = $stage,
     progress_percent = 0,
     result_json = CASE WHEN role COLLATE NOCASE = 'computer-use' THEN NULL ELSE result_json END,
+    computer_use_run_id = CASE WHEN role COLLATE NOCASE = 'computer-use' THEN $nextComputerUse ELSE computer_use_run_id END,
     verification_status = NULL,
     error = NULL,
     finish_condition_satisfied = NULL,
@@ -880,6 +889,7 @@ WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
 WHERE id = $id AND repair_attempts_used < max_repair_attempts AND status <> 'cancelled';";
             command.Parameters.AddWithValue("$running", AgentTaskStatus.Running);
             command.Parameters.AddWithValue("$stage", "Repairing after verification failure");
+            command.Parameters.AddWithValue("$nextComputerUse", Guid.NewGuid().ToString("N"));
             command.Parameters.AddWithValue("$context", repairContext);
             command.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
             command.Parameters.AddWithValue("$id", id);
@@ -906,10 +916,18 @@ WHERE id = $id AND repair_attempts_used < max_repair_attempts AND status <> 'can
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"UPDATE agent_tasks SET
     role = $role,
+    computer_use_run_id = CASE
+        WHEN $isComputerUse = 0 THEN NULL
+        WHEN role COLLATE NOCASE = 'computer-use' AND computer_use_run_id IS NOT NULL THEN computer_use_run_id
+        ELSE $nextComputerUse END,
+    result_json = CASE WHEN $isComputerUse = 1 AND COALESCE(role, '') COLLATE NOCASE <> 'computer-use'
+        THEN NULL ELSE result_json END,
     granted_capabilities_json = $capabilities,
     updated_utc = $updated
 WHERE id = $id;";
             command.Parameters.AddWithValue("$role", role);
+            command.Parameters.AddWithValue("$isComputerUse", IsComputerUseRole(role) ? 1 : 0);
+            command.Parameters.AddWithValue("$nextComputerUse", (object?)(IsComputerUseRole(role) ? Guid.NewGuid().ToString("N") : null) ?? DBNull.Value);
             command.Parameters.AddWithValue("$capabilities", JsonSerializer.Serialize(capabilities, JsonOptions));
             command.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
             command.Parameters.AddWithValue("$id", id);
@@ -1024,7 +1042,7 @@ VALUES ($id, $task, $ts, $message);";
     private static AgentTaskDto? GetInternal(SqliteConnection connection, string id)
     {
         using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = @"SELECT id, parent_id, goal, role, status, stage, progress_percent, worktree_path, result_json, error, verification_status, created_utc, updated_utc, max_repair_attempts, repair_attempts_used, repair_context, created_by_automation_id, delegated_context, delegated_context_refs_json, granted_capabilities_json, finish_condition_json, finish_condition_satisfied, coding_run_permission_mode, review_status_json, declared_files_json
+        command.CommandText = @"SELECT id, parent_id, goal, role, status, stage, progress_percent, worktree_path, result_json, error, verification_status, created_utc, updated_utc, max_repair_attempts, repair_attempts_used, repair_context, created_by_automation_id, delegated_context, delegated_context_refs_json, granted_capabilities_json, finish_condition_json, finish_condition_satisfied, coding_run_permission_mode, review_status_json, declared_files_json, computer_use_run_id
 FROM agent_tasks WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id);
         using SqliteDataReader reader = command.ExecuteReader();
@@ -1058,7 +1076,9 @@ FROM agent_tasks WHERE id = $id;";
                 ? CodingRunPermissionModes.Bypass
                 : CodingRunPermissionModes.NormalizeStored(reader.GetString(22)),
             ReviewStatusJson = reader.IsDBNull(23) ? null : reader.GetString(23),
-            DeclaredFiles = DeserializeList(reader, 24)
+            DeclaredFiles = DeserializeList(reader, 24),
+            ComputerUseRunId = !reader.IsDBNull(25) && Guid.TryParseExact(reader.GetString(25), "N", out Guid runId)
+                && runId != Guid.Empty ? runId : null
         };
         reader.Close();
 
