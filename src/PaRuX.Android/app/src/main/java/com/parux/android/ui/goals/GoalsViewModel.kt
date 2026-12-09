@@ -9,10 +9,17 @@ import com.parux.android.core.network.CreateGoalSpecificationRequestDto
 import com.parux.android.core.network.GoalModeTaskResponseDto
 import com.parux.android.core.network.GoalSpecificationVersionDto
 import com.parux.android.core.network.GoalVerificationRecordDto
+import com.parux.android.core.network.PaRuXHttpClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import retrofit2.HttpException
 
 data class GoalsUiState(
     val latestSpecification: GoalSpecificationVersionDto? = null,
@@ -27,8 +34,34 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
     internal val researchSchedules = ResearchScheduleController(container.client, { container.appContext.getString(it) }, viewModelScope)
     private val _state = MutableStateFlow(GoalsUiState())
     val state: StateFlow<GoalsUiState> = _state.asStateFlow()
+    private val pairing = GoalClientEpoch<PaRuXHttpClient.AuthenticatedClient>()
+    private var creation: Job? = null
+    private var verification: Job? = null
+
+    init {
+        viewModelScope.launch {
+            container.client.collect { client ->
+                if (pairing.adopt(client)) {
+                    creation?.cancel()
+                    verification?.cancel()
+                    _state.value = GoalsUiState()
+                }
+            }
+        }
+    }
+
+    private fun owns(owner: GoalClientEpoch.Lease<PaRuXHttpClient.AuthenticatedClient>): Boolean =
+        pairing.owns(owner, container.client.value) && container.ownsCurrentClient(owner.client)
+
+    private fun publishError(error: Exception, messageId: Int) {
+        val message = container.appContext.getString(messageId)
+        if ((error as? HttpException)?.code() in listOf(401, 403)) _state.value = GoalsUiState(error = message)
+        else _state.value = _state.value.copy(loading = false, error = message)
+    }
 
     fun createAndRun(goal: String, criteriaText: String, role: String) {
+        val owner = pairing.borrow(container.client.value) ?: return
+        if (_state.value.loading || !owns(owner)) return
         val normalizedGoal = goal.trim()
         val criteria = criteriaText.lineSequence()
             .map { it.trim().removePrefix("-").removePrefix("•").trim() }
@@ -44,18 +77,21 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
             _state.value = _state.value.copy(error = container.appContext.getString(R.string.goals_err_criteria))
             return
         }
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            _state.value = _state.value.copy(loading = true, error = null, message = null)
+        verification?.cancel()
+        _state.value = _state.value.copy(loading = true, error = null, message = null)
+        creation = viewModelScope.launch {
+            if (!owns(owner)) return@launch
             try {
-                val specification = client.api.createGoal(
+                val specification = owner.client.api.createGoal(
                     CreateGoalSpecificationRequestDto(
                         goal = normalizedGoal,
                         acceptanceCriteria = criteria,
                         changeReason = "created-from-android"
                     )
                 )
-                val task = client.api.createGoalTask(
+                currentCoroutineContext().ensureActive()
+                if (!owns(owner)) return@launch
+                val task = owner.client.api.createGoalTask(
                     CreateGoalModeTaskRequestDto(
                         goalId = specification.goalId,
                         goalVersion = specification.version,
@@ -63,6 +99,8 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
                         maxRepairAttempts = if (role == "coding") 2 else 1
                     )
                 )
+                currentCoroutineContext().ensureActive()
+                if (!owns(owner)) return@launch
                 _state.value = GoalsUiState(
                     latestSpecification = specification,
                     latestTask = task,
@@ -70,29 +108,38 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
                     message = container.appContext.getString(R.string.goals_created, specification.version)
                 )
                 refreshVerification()
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(
-                    loading = false,
-                    error = e.message ?: container.appContext.getString(R.string.goals_err_create)
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
+                if (owns(owner)) publishError(error, R.string.goals_err_create)
             }
         }
     }
 
     fun refreshVerification() {
         val taskId = _state.value.latestTask?.task?.id ?: return
-        val client = container.client.value ?: return
-        viewModelScope.launch {
+        val owner = pairing.borrow(container.client.value) ?: return
+        if (_state.value.loading || !owns(owner)) return
+        fun stillCurrent() = owns(owner) && _state.value.latestTask?.task?.id == taskId
+        verification?.cancel()
+        verification = viewModelScope.launch {
+            if (!stillCurrent()) return@launch
             try {
-                val detail = client.api.getGoalTaskDetail(taskId)
-                val records = client.api.getGoalVerificationRecords(taskId)
+                val detail = owner.client.api.getGoalTaskDetail(taskId)
+                currentCoroutineContext().ensureActive()
+                if (!stillCurrent()) return@launch
+                val records = owner.client.api.getGoalVerificationRecords(taskId)
+                currentCoroutineContext().ensureActive()
+                if (!stillCurrent()) return@launch
                 _state.value = _state.value.copy(
                     latestSpecification = detail.specification,
                     verificationRecords = records,
                     error = null
                 )
-            } catch (e: Exception) {
-                _state.value = _state.value.copy(error = e.message ?: container.appContext.getString(R.string.goals_err_refresh))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
+                if (stillCurrent()) publishError(error, R.string.goals_err_refresh)
             }
         }
     }

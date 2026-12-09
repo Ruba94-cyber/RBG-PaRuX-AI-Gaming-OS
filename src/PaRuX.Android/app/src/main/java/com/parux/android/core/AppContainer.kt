@@ -73,6 +73,11 @@ class AppContainer(context: Context) {
      * so a re-pair or forget-device is reflected everywhere at once. */
     val client: StateFlow<PaRuXHttpClient.AuthenticatedClient?> = _client.asStateFlow()
 
+    /** Check the persisted credential too, including a re-pair before its flow update arrives. */
+    internal fun ownsCurrentClient(candidate: PaRuXHttpClient.AuthenticatedClient): Boolean =
+        try { clientOwner.isCurrent(candidate) }
+        catch (_: RuntimeException) { false }
+
     fun refreshClient() {
         clientOwner.rebuild()
         probeRoute()

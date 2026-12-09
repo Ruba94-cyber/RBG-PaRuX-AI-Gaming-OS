@@ -1,3 +1,17 @@
+## 2026-12-09 -- Bind Android Goal Mode requests to the paired PC
+
+- Changing the paired client cancels the screen's own pending requests and
+  clears task and verification results. Creation and refresh recheck both
+  request identity and the persisted credential after awaits; rotating
+  credentials before the client flow updates cannot authorize a follow-up.
+  A current unauthorized/forbidden response clears private results.
+  An already submitted server action is not reported as undone.
+- Six Kotlin/JUnit tests passed. A source-linked JVM smoke with the actual
+  view model, coroutine runtime and controlled transport exercised delayed
+  creation, the credential-publication boundary, new-PC verification and
+  clearing after a 403. Seven release-plan contracts passed. App packaging,
+  Android lifecycle, physical pairing and revoke acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Count exact local embedding input IDs
 
 - The MiniLM inference path counts the same tokenizer IDs supplied to
