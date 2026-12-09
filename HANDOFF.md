@@ -1,3 +1,16 @@
+## 2026-12-09 -- Refuse ambiguous binary glTF geometry metadata
+
+- This commit (base `0f1ac97f`) rejects duplicate JSON members at
+  the geometry preview and converter boundaries as a conservative
+  local admission rule. Export also checks JSON/BIN order, uniqueness
+  and chunk alignment, consistent with the [glTF binary container](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#glb-file-format-specification).
+  Existing unknown extension chunks are still ignored by the converter.
+- 60 focused managed tests passed, with 0 optional checks not
+  selected. The fixtures include duplicate equal values, repeated
+  known chunks and an ordinary extension chunk. No source file was
+  modified. Native WinUI, rendered materials and file-picker acceptance
+  remain NOT RUN.
+
 ## 2026-12-09 -- Preview typed video marks directly in Chat
 
 - This commit (base `b171ebf3`) gives each supported local video mark

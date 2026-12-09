@@ -104,6 +104,64 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(revised));
     }
 
+    [Theory]
+    [InlineData("\"scene\":0")]
+    [InlineData("\"mode\":4")]
+    public void Viewport_and_export_refuse_duplicate_metadata_even_with_the_same_value(string member)
+    {
+        byte[] source = BuildCubeGlb();
+        int n = (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12));
+        string json = Encoding.UTF8.GetString(source, 20, n).TrimEnd();
+        string duplicate = json.Replace(member, member + "," + member, StringComparison.Ordinal);
+        Assert.NotEqual(json, duplicate);
+        byte[] metadata = Encoding.UTF8.GetBytes(duplicate.PadRight((duplicate.Length + 3) & ~3));
+        byte[] reordered = new byte[source.Length - n + metadata.Length];
+        source.AsSpan(0, 20).CopyTo(reordered);
+        BinaryPrimitives.WriteUInt32LittleEndian(reordered.AsSpan(8), (uint)reordered.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(reordered.AsSpan(12), (uint)metadata.Length);
+        metadata.CopyTo(reordered.AsSpan(20));
+        source.AsSpan(20 + n).CopyTo(reordered.AsSpan(20 + metadata.Length));
+
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(reordered));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(reordered));
+    }
+
+    [Theory]
+    [InlineData(GlbMeshConverter.ChunkTypeJson, false)]
+    [InlineData(GlbMeshConverter.ChunkTypeBin, false)]
+    [InlineData(0x46585445u, true)]
+    public void Export_refuses_duplicate_known_chunks_but_still_ignores_unknown_extensions(uint type, bool accept)
+    {
+        byte[] source = BuildCubeGlb();
+        byte[] extended = new byte[source.Length + 12];
+        source.CopyTo(extended, 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(extended.AsSpan(8), (uint)extended.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(extended.AsSpan(source.Length), 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(extended.AsSpan(source.Length + 4), type);
+        if (accept) Assert.Equal(GlbMeshConverter.ParseGlb(source).TriangleIndices,
+            GlbMeshConverter.ParseGlb(extended).TriangleIndices);
+        else Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(extended));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Export_refuses_out_of_order_bin_or_an_unaligned_extension(bool beforeBin)
+    {
+        byte[] source = BuildCubeGlb();
+        int insertion = beforeBin
+            ? 20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12))
+            : source.Length;
+        int extensionLength = beforeBin ? 4 : 3;
+        byte[] revised = new byte[source.Length + 8 + extensionLength];
+        source.AsSpan(0, insertion).CopyTo(revised);
+        BinaryPrimitives.WriteUInt32LittleEndian(revised.AsSpan(8), (uint)revised.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(revised.AsSpan(insertion), (uint)extensionLength);
+        BinaryPrimitives.WriteUInt32LittleEndian(revised.AsSpan(insertion + 4), 0x46585445u);
+        source.AsSpan(insertion).CopyTo(revised.AsSpan(insertion + 8 + extensionLength));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(revised));
+    }
+
     [Fact]
     public void Offline_viewport_refuses_wrong_envelope_and_oversized_input()
     {

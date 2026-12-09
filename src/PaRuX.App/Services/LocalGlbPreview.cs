@@ -37,7 +37,7 @@ internal static class LocalGlbPreview
             || Word(binHeader + 4) != GlbMeshConverter.ChunkTypeBin)
             throw Invalid();
 
-        using (JsonDocument doc = JsonDocument.Parse(bytes.AsMemory(20, (int)metadataLength), new JsonDocumentOptions { MaxDepth = 32 }))
+        using (JsonDocument doc = ReadMetadata(bytes.AsMemory(20, (int)metadataLength)))
         {
             JsonElement root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object
@@ -83,5 +83,11 @@ internal static class LocalGlbPreview
 
         uint Word(int offset) => BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset, 4));
         static InvalidDataException Invalid() => new("The file is not a supported self-contained GLB preview.");
+    }
+
+    private static JsonDocument ReadMetadata(ReadOnlyMemory<byte> bytes)
+    {
+        try { return JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false }); }
+        catch (JsonException ex) { throw new InvalidDataException("The GLB preview metadata is malformed or ambiguous.", ex); }
     }
 }

@@ -72,6 +72,7 @@ public static class GlbMeshConverter
         ReadOnlyMemory<byte> binChunk = default;
         bool hasJson = false;
         bool hasBin = false;
+        int chunkNumber = 0;
 
         while (offset < (int)declaredLength)
         {
@@ -80,6 +81,7 @@ public static class GlbMeshConverter
 
             uint chunkLength = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset, 4));
             uint chunkType = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset + 4, 4));
+            if ((chunkLength & 3) != 0) throw new InvalidDataException("GLB chunks must be aligned.");
             offset += 8;
 
             long chunkEnd = (long)offset + chunkLength;
@@ -95,13 +97,19 @@ public static class GlbMeshConverter
                 jsonChunk = bytes.AsMemory(offset, (int)chunkLength);
                 hasJson = true;
             }
-            else if (chunkType == ChunkTypeBin && !hasBin)
+            else if (chunkType == ChunkTypeBin)
             {
+                if (hasBin || chunkNumber != 1)
+                    throw new InvalidDataException("The optional GLB BIN chunk must occur once, immediately after JSON.");
                 binChunk = bytes.AsMemory(offset, (int)chunkLength);
                 hasBin = true;
             }
+            else if (chunkType == ChunkTypeJson)
+                throw new InvalidDataException("A GLB cannot contain more than one JSON chunk.");
+            // Unknown extension chunks remain ignorable after the mandatory metadata.
 
             offset = (int)chunkEnd;
+            chunkNumber++;
         }
 
         if (!hasJson)
@@ -110,11 +118,11 @@ public static class GlbMeshConverter
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(jsonChunk, new JsonDocumentOptions { MaxDepth = 64 });
+            doc = JsonDocument.Parse(jsonChunk, new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false });
         }
         catch (JsonException ex)
         {
-            throw new InvalidDataException("GLB JSON chunk is malformed: " + ex.Message);
+            throw new InvalidDataException("GLB JSON chunk is malformed or ambiguous.", ex);
         }
 
         using (doc)
