@@ -144,7 +144,7 @@ internal sealed class CharacterTrainerRuntime
             Directory.CreateDirectory(_root);
             progress?.Report("Downloading the training engine source...");
             string zip = Path.Combine(_root, "source.zip");
-            await VerifiedDownload.DownloadAsync(Http, ArchiveUrl, zip, ArchiveSha256, ArchiveBytes, ct).ConfigureAwait(false);
+            await VerifiedDownload.DownloadAsync(Http, ArchiveUrl, zip, ArchiveSha256, ArchiveBytes, ct, replaceExistingManagedFile: true).ConfigureAwait(false);
             string staging = Path.Combine(_root, "app.staging");
             if (Directory.Exists(staging)) Directory.Delete(staging, true);
             await SafeArchiveExtractor.ExtractAsync(zip, staging, ct, ownedRoot: _root).ConfigureAwait(false);

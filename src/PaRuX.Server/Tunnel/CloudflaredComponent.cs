@@ -105,6 +105,6 @@ internal class CloudflaredComponent
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("PaRuX-component-installer");
-        await VerifiedDownload.DownloadAsync(http, url, destination, sha256, size, ct).ConfigureAwait(false);
+        await VerifiedDownload.DownloadAsync(http, url, destination, sha256, size, ct, replaceExistingManagedFile: true).ConfigureAwait(false);
     }
 }

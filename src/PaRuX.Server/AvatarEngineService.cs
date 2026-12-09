@@ -169,6 +169,13 @@ public sealed class AvatarEngineService
     {
         if (!HasDefaultPhoto) throw new InvalidOperationException("No reference photo has been set for the local avatar engine yet.");
         if (!File.Exists(VenvPython)) throw new InvalidOperationException("The local avatar engine is not installed on this machine yet.");
+
+        // Keep verified checkpoint handles until inference exits. On Windows this permits the
+        // owned Python reader while denying writes and deletes through ordinary file sharing.
+        await using var whisper = await AvatarCheckpointRead.OpenVerifiedAsync(
+            Path.Combine(CheckpointsDir, "whisper", "tiny.pt"), WhisperTinyBytes, WhisperTinySha256, ct).ConfigureAwait(false);
+        await using var unet = await AvatarCheckpointRead.OpenVerifiedAsync(
+            Path.Combine(CheckpointsDir, "latentsync_unet.pt"), UnetBytes, UnetSha256, ct).ConfigureAwait(false);
         string ffmpeg = await ResolveManagedFfmpegAsync(ct).ConfigureAwait(false);
 
         SynthesizeResponse tts = await _speech.SynthesizeAsync(new SynthesizeRequest { Text = text, Voice = string.Empty }, ct);
@@ -197,7 +204,7 @@ public sealed class AvatarEngineService
                 + " --audio_path \"" + audioPath + "\""
                 + " --video_out_path \"" + outputVideoPath + "\"";
             (int exitCode, string stdout, string stderr) = await RunCapturedAsync(
-                VenvPython, args, ct, TimeSpan.FromMinutes(30), workingDirectory: RepoRoot);
+                VenvPython, args, ct, TimeSpan.FromMinutes(30), workingDirectory: RepoRoot, hubCacheOnly: true);
             if (exitCode != 0 || !File.Exists(outputVideoPath))
             {
                 string detail = Trim(stderr.Length > 0 ? stderr : stdout);
@@ -238,13 +245,19 @@ public sealed class AvatarEngineService
     private static async Task DownloadIfMissingAsync(
         string url, string destination, string sha256, long sizeBytes, CancellationToken ct)
     {
-        if (File.Exists(destination)) return;
+        if (File.Exists(destination))
+        {
+            await using var existing = await AvatarCheckpointRead.OpenVerifiedAsync(destination, sizeBytes, sha256, ct)
+                .ConfigureAwait(false);
+            return;
+        }
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(60) };
         await VerifiedDownload.DownloadAsync(http, url, destination, sha256, sizeBytes, ct).ConfigureAwait(false);
     }
 
     private async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
-        string fileName, string arguments, CancellationToken ct, TimeSpan timeout, string? workingDirectory = null)
+        string fileName, string arguments, CancellationToken ct, TimeSpan timeout, string? workingDirectory = null,
+        bool hubCacheOnly = false)
     {
         var psi = new ProcessStartInfo
         {
@@ -253,6 +266,7 @@ public sealed class AvatarEngineService
             UseShellExecute = false, CreateNoWindow = true
         };
         if (workingDirectory != null) psi.WorkingDirectory = workingDirectory;
+        if (hubCacheOnly) MediaModelChildEnvironment.Apply(psi, onlyLocalProbe: true);
         using var process = new Process { StartInfo = psi };
         using GamingChildLease gaming = GamingChildGate.StartOwned(process, ct, _scope);
         ChildProcessJob.Assign(process);

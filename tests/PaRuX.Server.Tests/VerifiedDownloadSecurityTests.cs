@@ -91,6 +91,80 @@ public sealed class VerifiedDownloadSecurityTests : IDisposable
         Assert.False(File.Exists(target + ".partial"));
     }
 
+    [Fact]
+    public async Task Verified_download_never_uses_or_cleans_up_another_transfers_legacy_stage()
+    {
+        string target = Path.Combine(_dir, "model.gguf");
+        string otherStage = target + ".partial";
+        await File.WriteAllTextAsync(otherStage, "unrelated staging bytes");
+        using var http = new HttpClient(new FakeHandler(Payload));
+        await VerifiedDownload.DownloadAsync(http, Url, target, Sha(Payload), Payload.Length, CancellationToken.None);
+        Assert.Equal(Payload, await File.ReadAllBytesAsync(target));
+        Assert.Equal("unrelated staging bytes", await File.ReadAllTextAsync(otherStage));
+        Assert.Equal(otherStage, Assert.Single(Directory.GetFiles(_dir, "*.partial")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_newly_occupied_destination_is_preserved_even_if_managed_replacement_was_requested(bool replace)
+    {
+        string target = Path.Combine(_dir, "model.gguf");
+        using var http = new HttpClient(new FakeHandler(Payload, () => File.WriteAllText(target, "new occupant")));
+        await Assert.ThrowsAsync<IOException>(() => VerifiedDownload.DownloadAsync(
+            http, Url, target, Sha(Payload), Payload.Length, CancellationToken.None, replace));
+        Assert.Equal("new occupant", await File.ReadAllTextAsync(target));
+        Assert.Empty(Directory.GetFiles(_dir, "*.partial"));
+    }
+
+    [Fact]
+    public async Task Existing_managed_file_is_replaced_only_after_explicit_opt_in()
+    {
+        string target = Path.Combine(_dir, "managed.zip");
+        await File.WriteAllTextAsync(target, "previous file");
+        int requests = 0;
+        using var http = new HttpClient(new FakeHandler(Payload, () => requests++));
+        await Assert.ThrowsAsync<IOException>(() => VerifiedDownload.DownloadAsync(
+            http, Url, target, Sha(Payload), Payload.Length, CancellationToken.None));
+        Assert.Equal(0, requests);
+        Assert.Equal("previous file", await File.ReadAllTextAsync(target));
+        await VerifiedDownload.DownloadAsync(http, Url, target, Sha(Payload), Payload.Length,
+            CancellationToken.None, replaceExistingManagedFile: true);
+        Assert.Equal(1, requests);
+        Assert.Equal(Payload, await File.ReadAllBytesAsync(target));
+        Assert.Empty(Directory.GetFiles(_dir, "*.partial"));
+    }
+
+    [Fact]
+    public async Task A_cancellation_after_the_verified_stream_is_read_does_not_publish()
+    {
+        string target = Path.Combine(_dir, "managed.zip");
+        using var cancelled = new CancellationTokenSource();
+        using var http = new HttpClient(new EndOfTransferHandler(Payload, cancelled.Cancel));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => VerifiedDownload.DownloadAsync(
+            http, Url, target, Sha(Payload), Payload.Length, cancelled.Token));
+        Assert.False(File.Exists(target));
+        Assert.Empty(Directory.GetFiles(_dir, "*.partial"));
+    }
+
+    private sealed class EndOfTransferHandler(byte[] payload, Action onDisposed) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new EndOfTransferStream(payload, onDisposed))
+            });
+    }
+
+    private sealed class EndOfTransferStream(byte[] payload, Action onDisposed) : MemoryStream(payload, writable: false)
+    {
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing) onDisposed();
+        }
+    }
+
     [Theory]
     [InlineData("tiny.pt", true)]
     [InlineData("model.PTH", true)]

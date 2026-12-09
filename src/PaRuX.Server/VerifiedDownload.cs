@@ -18,7 +18,8 @@ internal static class VerifiedDownload
             .Any(ext => fileName.EndsWith(ext, StringComparison.OrdinalIgnoreCase));
 
     internal static async Task DownloadAsync(
-        HttpClient http, string url, string destination, string? expectedSha256, long expectedBytes, CancellationToken ct)
+        HttpClient http, string url, string destination, string? expectedSha256, long expectedBytes, CancellationToken ct,
+        bool replaceExistingManagedFile = false)
     {
         if (!IsValidSha256(expectedSha256))
             throw new InvalidDataException("A managed download needs a pinned SHA-256; refusing to fetch " + Path.GetFileName(destination) + ".");
@@ -27,8 +28,15 @@ internal static class VerifiedDownload
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
             throw new InvalidDataException("A managed download must use HTTPS.");
 
-        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        string partial = destination + ".partial";
+        ct.ThrowIfCancellationRequested();
+        string fullDestination = Path.GetFullPath(destination);
+        bool alreadyExists = File.Exists(fullDestination);
+        if (alreadyExists && !replaceExistingManagedFile)
+            throw new IOException("The managed destination is already occupied.");
+        string directory = Path.GetDirectoryName(fullDestination)!;
+        Directory.CreateDirectory(directory);
+        string partial = Path.Combine(directory, ".parux-" + Guid.NewGuid().ToString("N") + ".partial");
+        bool ownsPartial = false;
         try
         {
             using HttpResponseMessage response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
@@ -39,8 +47,9 @@ internal static class VerifiedDownload
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long total = 0;
             await using (Stream source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-            await using (var target = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None))
+            await using (var target = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                ownsPartial = true;
                 byte[] buffer = new byte[1024 * 1024];
                 int read;
                 while ((read = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
@@ -58,11 +67,16 @@ internal static class VerifiedDownload
             if (!CryptographicOperations.FixedTimeEquals(
                     System.Text.Encoding.ASCII.GetBytes(actual), System.Text.Encoding.ASCII.GetBytes(expectedSha256!.ToLowerInvariant())))
                 throw new InvalidDataException("The download does not match its pinned SHA-256.");
-            File.Move(partial, destination, overwrite: true);
+            ct.ThrowIfCancellationRequested();
+            // The replacement opt-in is for an existing managed file, not any file that
+            // happens to occupy an empty destination while the transfer is running.
+            File.Move(partial, fullDestination, overwrite: replaceExistingManagedFile && alreadyExists);
+            ownsPartial = false;
         }
         finally
         {
-            try { if (File.Exists(partial)) File.Delete(partial); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            if (ownsPartial)
+                try { File.Delete(partial); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 }

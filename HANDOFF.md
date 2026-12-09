@@ -1,3 +1,17 @@
+## 2026-12-09 — Verify managed assets before publish and avatar checkpoint reuse
+
+- Each pinned download owns a unique sibling staging file, publishes only matching bytes while
+  not cancelled, and preserves a destination that was empty when the transfer started but is
+  now occupied. Existing managed updates require explicit call-site opt-in.
+- Avatar generation verifies the expected sizes and SHA-256 digests of the two pinned local
+  checkpoints before speech or inference, and keeps their read handles through inference.
+  Existing files that do not match are not changed. The LatentSync child uses offline Hub
+  flags; this is not a claim that every auxiliary dependency has a verified install route or
+  that the child has OS network confinement.
+- Linux Release: 208 xUnit tests passed, including 10 new file-admission and publish cases and
+  all 7 plan contracts, no failures or skips. Native Windows sharing, real multi-gigabyte hash
+  cost, avatar inference and other assets are NOT RUN. No runtime, tunnel or model was installed.
+
 ## 2026-12-09 — Keep malformed text and tool calls out of quality evidence
 
 - The text-only candidate runner refuses invalid UTF-8 anywhere in the envelope, malformed
