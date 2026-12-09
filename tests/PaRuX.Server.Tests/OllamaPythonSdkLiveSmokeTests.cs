@@ -38,19 +38,31 @@ public sealed class OllamaPythonSdkLiveSmokeTests(ITestOutputHelper output)
     [LiveSdkFact]
     public async Task PinnedPythonClientGeneratesAndClosesAnActiveStreamThroughTheRealLoopbackRoutes()
     {
-        Assert.True(int.TryParse(Environment.GetEnvironmentVariable(RuntimeTokenCounterLiveSmokeTests.PortVariable),
-            NumberStyles.None, CultureInfo.InvariantCulture, out int upstreamPort) && upstreamPort is >= 1024 and <= 65535);
         string python = Environment.GetEnvironmentVariable(PythonVariable)!;
         string wheel = Environment.GetEnvironmentVariable(WheelVariable)!;
         Assert.True(Path.IsPathFullyQualified(python) && File.Exists(python));
         Assert.True(Path.IsPathFullyQualified(wheel) && File.Exists(wheel));
-        string? probe = null;
+        string probe = FindTrackedTool("tools/validation-runs/verify-ollama-python-client.py");
+        await ExerciseExternalProbeAsync(python, address => ["-I", "-B", probe, "--host", address, "--wheel", wheel, "--live-chat"],
+            "ollama==0.6.5", ["list_models", "running_models", "show_completion_model", "buffered_chat",
+                "streamed_generate", "client_closes_active_stream"], output);
+    }
+
+    internal static string FindTrackedTool(string relativePath)
+    {
         for (DirectoryInfo? ancestor = new(AppContext.BaseDirectory); ancestor is not null; ancestor = ancestor.Parent)
         {
-            string path = Path.Combine(ancestor.FullName, "tools", "validation-runs", "verify-ollama-python-client.py");
-            if (File.Exists(path)) { probe = path; break; }
+            string path = Path.Combine(ancestor.FullName, relativePath);
+            if (File.Exists(path)) return path;
         }
-        Assert.NotNull(probe);
+        throw new InvalidOperationException("The tracked acceptance tool was not found.");
+    }
+
+    internal static async Task ExerciseExternalProbeAsync(string executable, Func<string, string[]> arguments,
+        string expectedSdk, string[] expectedChecks, ITestOutputHelper output)
+    {
+        Assert.True(int.TryParse(Environment.GetEnvironmentVariable(RuntimeTokenCounterLiveSmokeTests.PortVariable),
+            NumberStyles.None, CultureInfo.InvariantCulture, out int upstreamPort) && upstreamPort is >= 1024 and <= 65535);
         using var providerPort = LocalAiPaths.UseTextPortForTests(upstreamPort);
         using var upstream = new HttpClient(new SocketsHttpHandler
         {
@@ -84,6 +96,10 @@ public sealed class OllamaPythonSdkLiveSmokeTests(ITestOutputHelper output)
                 || authorization.Length != expected.Length
                 || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(authorization), expected))
             { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
+            // This isolated surface has no owner routes. The JavaScript probe
+            // also exercises that refusal; it is not production gateway authentication.
+            if (context.Request.Path.Value == "/api/v1/conversations")
+            { context.Response.StatusCode = StatusCodes.Status403Forbidden; return; }
             await next();
         });
         app.MapOllamaCompatibilityEndpoints();
@@ -100,7 +116,7 @@ public sealed class OllamaPythonSdkLiveSmokeTests(ITestOutputHelper output)
         using var refused = await anonymous.GetAsync(new Uri(host!, "/api/parux/capabilities"), budget.Token);
         Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
 
-        var childInfo = new ProcessStartInfo(python)
+        var childInfo = new ProcessStartInfo(executable)
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
         };
@@ -108,7 +124,7 @@ public sealed class OllamaPythonSdkLiveSmokeTests(ITestOutputHelper output)
         if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("SystemRoot") is { } systemRoot)
             childInfo.Environment["SystemRoot"] = systemRoot;
         childInfo.Environment["PARUX_OLLAMA_ACCEPTANCE_BEARER"] = token;
-        foreach (string value in new[] { "-I", "-B", probe!, "--host", address, "--wheel", wheel, "--live-chat" })
+        foreach (string value in arguments(address))
             childInfo.ArgumentList.Add(value);
         using Process child = Process.Start(childInfo) ?? throw new InvalidOperationException("A verified SDK fixture is required.");
         try
@@ -119,13 +135,13 @@ public sealed class OllamaPythonSdkLiveSmokeTests(ITestOutputHelper output)
             await stderr;
             using JsonDocument report = JsonDocument.Parse(await receipt);
             Assert.Equal(0, child.ExitCode);
-            Assert.Equal("ollama==0.6.5", report.RootElement.GetProperty("sdk").GetString());
+            Assert.Equal(expectedSdk, report.RootElement.GetProperty("sdk").GetString());
             var checks = report.RootElement.GetProperty("checks").EnumerateArray().ToArray();
-            Assert.Equal(new[] { "list_models", "running_models", "show_completion_model", "buffered_chat",
-                "streamed_generate", "client_closes_active_stream" },
-                checks.Select(check => check.GetProperty("check").GetString()));
-            Assert.All(checks, check => Assert.Equal("PASS", check.GetProperty("status").GetString()));
-            output.WriteLine("Pinned Ollama Python SDK: 6/6 checks with a real local llama-server.");
+            Assert.Equal(expectedChecks, checks.Select(check => check.GetProperty("check").GetString()));
+            // The checked probe prints only fixed cases; no upstream body or bearer is logged.
+            foreach (var check in checks)
+                Assert.Equal("PASS", check.GetProperty("status").GetString());
+            output.WriteLine($"Pinned {expectedSdk}: {checks.Length}/{expectedChecks.Length} checks with a real local llama-server.");
         }
         finally
         {

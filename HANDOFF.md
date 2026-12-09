@@ -1,3 +1,23 @@
+## 2026-12-09 -- Check real generation from the Ollama JavaScript SDK
+
+- This commit (base `b499df06`) repeats the authenticated localhost-only
+  CPU smoke with the pinned JavaScript client, using the same actual
+  compatibility endpoints and local model as the Python fixture.
+  Pick a trusted Node and a private copy of the exact tracked tool
+  directory populated by a pinned, reviewed npm install without scripts.
+  Set `PARUX_OLLAMA_SMOKE_NODE` and `PARUX_OLLAMA_SMOKE_JS_TOOL_DIR`
+  with the documented explicit llama fixture port/key, then run
+  `OllamaJavaScriptSdkLiveSmokeTests`. The test refuses changed verifier
+  and package metadata.
+- Node 24.24.0 and Ollama JavaScript 0.6.4 passed all eight observations,
+  including visible streamed generation through a real local llama
+  runtime and a client abort after visible nonterminal output. The
+  six Python observations also passed again on the same setup.
+  Fixture owner-route refusal does not establish production scope.
+- 127 adjacent managed cases passed, with 2 deliberate opt-in skips.
+  Windows managed ownership, actual upstream cancellation/release and
+  native clients remain NOT RUN.
+
 ## 2026-12-09 -- Exercise an external Ollama Python SDK over loopback
 
 - This commit (base `2e243f62`) adds an opt-in real socket test using
