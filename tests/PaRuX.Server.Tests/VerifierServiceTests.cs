@@ -1,8 +1,10 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using PaRuX.Server.ArtifactWorkspace;
 using PaRuX.Server.Orchestration;
+using PaRuX.Services;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -46,9 +48,10 @@ public sealed class VerifierServiceTests : IDisposable
         ILocalCompletionClient client,
         ArtifactStore artifacts,
         int verificationPasses = 1,
-        VisualContextV2Store? visualSnapshots = null) =>
+        VisualContextV2Store? visualSnapshots = null,
+        Func<string, Guid, string, int?, bool>? verifyComputerUseAttestation = null) =>
         new(store, client, artifacts, _ => Profile(verificationPasses),
-            visualSnapshots: visualSnapshots);
+            visualSnapshots: visualSnapshots, verifyComputerUseAttestation: verifyComputerUseAttestation);
 
     private static AgentTaskDto CreateVerifyingTask(
         TaskStore store,
@@ -117,7 +120,9 @@ public sealed class VerifierServiceTests : IDisposable
         var store = new TaskStore(_tempDir);
         var artifacts = new ArtifactStore(_tempDir);
         var client = new DelayedVerifierReply();
-        var verifier = NewVerifier(store, client, artifacts);
+        // This fixture isolates the concurrent snapshot fence. The real
+        // cryptographic primitive is exercised with ephemeral keys below.
+        var verifier = NewVerifier(store, client, artifacts, verifyComputerUseAttestation: (_, _, _, _) => true);
         AgentTaskDto task = store.Create(new CreateAgentTaskRequest
         {
             Goal = "Testa questa applicazione e verifica la sua interfaccia",
@@ -150,6 +155,74 @@ public sealed class VerifierServiceTests : IDisposable
         Assert.Empty(artifacts.List("agent-task-result"));
     }
 
+    [Theory]
+    [InlineData("trusted", true)]
+    [InlineData("wrong-key", false)]
+    [InlineData("unsigned", false)]
+    public async Task Current_computer_use_requires_an_independently_trusted_signature_before_model_review(string signerKind, bool admitted)
+    {
+        var store = new TaskStore(_tempDir);
+        var client = new FakeLocalCompletionClient();
+        var artifacts = new ArtifactStore(_tempDir);
+        client.EnqueueOk("PASS - synthetic independent goal review.");
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa unrelated = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa trusted = ECDsa.Create();
+        trusted.ImportSubjectPublicKeyInfo(signer.ExportSubjectPublicKeyInfo(), out _);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        int verificationCalls = 0;
+        var verifier = NewVerifier(store, client, artifacts, verifyComputerUseAttestation: (id, run, body, count) =>
+        {
+            verificationCalls++;
+            Assert.Equal(1, count);
+            return ComputerUseRunAttestation.VerifyAcceptedEnvelope(trusted, id, run, body, now, count);
+        });
+        AgentTaskDto task = store.Create(new CreateAgentTaskRequest { Goal = "Open Calculator.", Role = "computer-use" });
+        Guid runId = Assert.IsType<Guid>(task.ComputerUseRunId);
+        var trace = new ComputerUseGuiRunTrace();
+        trace.RecordActionAttempt();
+        trace.RecordActionDelivered();
+        ComputerUseGuiRunReceipt receipt = trace.Build(false, false, true, false, false, false, 0, 1);
+        ECDsa producer = signerKind == "wrong-key" ? unrelated : signer;
+        var signature = signerKind == "unsigned" ? null : ComputerUseRunAttestation.Sign(producer, task.Id, runId, now, receipt);
+        var actions = signature is null ? null : ComputerUseRunAttestation.SignActions(producer, task.Id, signature, receipt);
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Verifying,
+            ExpectedComputerUseRunId = runId,
+            ResultJson = JsonSerializer.Serialize(new
+            {
+                response = "Synthetic observation only",
+                guiRunReceipt = receipt,
+                guiRunAttestation = signature,
+                guiActionAttestations = actions,
+                goalReported = true,
+                guiTestProofRequired = false,
+                guiTestProofSatisfied = false,
+                guiFinalReadbackVerified = false,
+                uiAssertionsPassed = 0,
+                stepsTaken = 1
+            }, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        }));
+
+        await verifier.ReviewAsync(store.Get(task.Id)!, CancellationToken.None);
+
+        Assert.Equal(signerKind == "unsigned" ? 0 : 1, verificationCalls);
+        var reviewed = Assert.IsType<AgentTaskDto>(store.Get(task.Id));
+        if (admitted)
+        {
+            Assert.Single(client.Calls);
+            Assert.Equal(AgentTaskStatus.Completed, reviewed.Status);
+        }
+        else
+        {
+            Assert.Empty(client.Calls);
+            Assert.Empty(artifacts.List("agent-task-result"));
+            Assert.Equal(AgentTaskStatus.Failed, reviewed.Status);
+            Assert.Equal(0, reviewed.RepairAttemptsUsed);
+        }
+    }
+
     [Fact]
     public void The_final_store_compare_rejects_replaced_result_and_nonverifying_status()
     {
@@ -169,7 +242,13 @@ public sealed class VerifierServiceTests : IDisposable
         {
             Status = AgentTaskStatus.Verifying, ResultJson = evidence.ToLowerInvariant()
         }));
-        var completed = new UpdateAgentTaskStatusRequest { Status = AgentTaskStatus.Completed };
+        var completed = new UpdateAgentTaskStatusRequest { Status = AgentTaskStatus.Completed, VerificationStatus = "pass" };
+        Assert.False(store.UpdateStatus(task.Id, completed));
+        Assert.False(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Verifying,
+            VerificationStatus = "PASS"
+        }));
         Assert.False(store.UpdateComputerUseReview(stale, completed));
         AgentTaskDto fresh = store.Get(task.Id)!;
         Assert.True(store.UpdateComputerUseReview(fresh, completed));

@@ -55,6 +55,13 @@ internal static class WindowsComputerUseReceiptKey
         VerifyWithExistingKey<int?>(null, verifier =>
             ComputerUseRunAttestation.VerifyActions(verifier, taskId, resultJson, DateTimeOffset.UtcNow, expectedRun));
 
+    /// <summary>Verify an already structurally admitted envelope with the same existing local
+    /// key for its run summary and every supplied action. This does not independently observe OS effects.</summary>
+    internal static bool TryVerifyAcceptedEnvelope(string taskId, Guid expectedRun, string resultJson,
+        int? expectedActionCount) =>
+        VerifyWithExistingKey(false, verifier => ComputerUseRunAttestation.VerifyAcceptedEnvelope(
+            verifier, taskId, expectedRun, resultJson, DateTimeOffset.UtcNow, expectedActionCount));
+
     private static T VerifyWithExistingKey<T>(T unavailable, Func<ECDsa, T> verify)
     {
         if (!OperatingSystem.IsWindows()) return unavailable;

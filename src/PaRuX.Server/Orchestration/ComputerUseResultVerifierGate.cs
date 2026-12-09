@@ -14,7 +14,7 @@ namespace PaRuX.Server.Orchestration;
 internal static class ComputerUseResultVerifierGate
 {
     private const int MaxResultCharacters = 128_000;
-    internal sealed record Decision(bool Allowed, string Reason);
+    internal sealed record Decision(bool Allowed, string Reason, bool HasAttestation = false, int? ExpectedActionAttestations = null);
 
     internal static Decision Evaluate(string? role, string? originalGoal, string? resultJson, Guid? expectedRunId = null)
     {
@@ -107,11 +107,13 @@ internal static class ComputerUseResultVerifierGate
             if (!required && (workerSatisfied || workerReadback))
                 return Reject("Ordinary Computer Use result falsely claims GUI test evidence.");
 
-            if (!HasConsistentOptionalAttestations(root, receipt, expectedRunId, attempted))
+            if (!HasConsistentOptionalAttestations(root, receipt, expectedRunId, attempted,
+                    out bool hasAttestation, out int? actionCount))
                 return Reject("Computer Use attestation metadata is invalid or does not bind to the current run.");
 
             return new Decision(true,
-                "Bounded Computer Use execution receipt admitted for independent goal verification; no PASS implied.");
+                "Bounded Computer Use execution receipt admitted for independent goal verification; no PASS implied.",
+                hasAttestation, actionCount);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException or FormatException)
         {
@@ -122,12 +124,13 @@ internal static class ComputerUseResultVerifierGate
     }
 
     // This is a structural and ownership fence, not cryptographic verification.
-    // Unsigned legacy receipts retain the existing untrusted path until Core
-    // has a separately trusted signing key. Never treat provided fields as proof.
+    // When present, Core must also verify the exact admitted envelope using
+    // an independently opened local key. Never treat provided fields as proof.
     private static bool HasConsistentOptionalAttestations(JsonElement root, JsonElement receipt,
-        Guid? expectedRunId, int attempted)
+        Guid? expectedRunId, int attempted, out bool hasRun, out int? actionCount)
     {
-        bool hasRun = root.TryGetProperty("guiRunAttestation", out JsonElement run)
+        actionCount = null;
+        hasRun = root.TryGetProperty("guiRunAttestation", out JsonElement run)
             && run.ValueKind != JsonValueKind.Null;
         bool hasActions = root.TryGetProperty("guiActionAttestations", out JsonElement actions)
             && actions.ValueKind != JsonValueKind.Null;
@@ -159,6 +162,7 @@ internal static class ComputerUseResultVerifierGate
                 || !HasCanonicalSignatureShape(action))
                 return false;
         }
+        actionCount = attempted;
         return true;
     }
 

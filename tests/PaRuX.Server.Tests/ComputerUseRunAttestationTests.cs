@@ -166,6 +166,35 @@ public sealed class ComputerUseRunAttestationTests
     }
 
     [Fact]
+    public void Existing_trusted_key_must_authenticate_the_run_and_any_supplied_exact_action_set()
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa pinned = ECDsa.Create();
+        pinned.ImportSubjectPublicKeyInfo(signer.ExportSubjectPublicKeyInfo(), out _);
+        using ECDsa unrelated = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt receipt = ThreeAttempts(cancelled: false);
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt));
+        var actions = ComputerUseRunAttestation.SignActions(signer, TaskId, run, receipt)!;
+        string runOnly = ActionEnvelope(receipt, run, null);
+        string signed = ActionEnvelope(receipt, run, actions);
+
+        Assert.True(ComputerUseRunAttestation.VerifyAcceptedEnvelope(pinned, TaskId, RunId, runOnly, Stamp, null));
+        Assert.True(ComputerUseRunAttestation.VerifyAcceptedEnvelope(pinned, TaskId, RunId, signed, Stamp, 3));
+        Assert.False(ComputerUseRunAttestation.VerifyAcceptedEnvelope(pinned, TaskId, RunId, signed, Stamp, null));
+        Assert.False(ComputerUseRunAttestation.VerifyAcceptedEnvelope(pinned, TaskId, RunId, runOnly, Stamp, 3));
+        Assert.False(ComputerUseRunAttestation.VerifyAcceptedEnvelope(pinned, TaskId, RunId, signed, Stamp, 2));
+        Assert.False(ComputerUseRunAttestation.VerifyAcceptedEnvelope(pinned, TaskId, Guid.NewGuid(), signed, Stamp, 3));
+        Assert.False(ComputerUseRunAttestation.VerifyAcceptedEnvelope(unrelated, TaskId, RunId, signed, Stamp, 3));
+
+        var changed = JsonNode.Parse(signed)!.AsObject();
+        changed["guiActionAttestations"]!.AsArray()[0]!["signature"] =
+            Convert.ToBase64String(new byte[64]);
+        Assert.False(ComputerUseRunAttestation.VerifyAcceptedEnvelope(pinned, TaskId, RunId,
+            changed.ToJsonString(Wire), Stamp, 3));
+    }
+
+    [Fact]
     public void Valid_action_signatures_do_not_override_the_separate_core_completion_gate()
     {
         DateTimeOffset observed = DateTimeOffset.UtcNow.AddMinutes(-1);

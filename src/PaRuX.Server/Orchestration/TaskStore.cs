@@ -853,6 +853,8 @@ WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
   AND ($isComputerUseReview = 0 OR (status = $verifying AND role COLLATE NOCASE = 'computer-use'
        AND computer_use_run_id COLLATE BINARY IS $reviewRun
        AND result_json COLLATE BINARY IS $reviewResult))
+  AND ($isComputerUseReview = 1 OR COALESCE(role, '') COLLATE NOCASE <> 'computer-use'
+       OR ($status <> $completed AND LOWER(COALESCE($verification, '')) <> 'pass'))
   AND NOT (status = $waiting AND stage = $waitingStage AND $status = $running AND COALESCE($stage, '') <> $resumedStage);";
             // Cancelled is terminal (AgentTaskResumeService: "cancelled tasks are immutable"). Live
             // benchmark: a worker's per-step "running" stage update landed after an API cancel, the
@@ -869,6 +871,7 @@ WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
             command.Parameters.AddWithValue("$expectedComputerUse", (object?)request.ExpectedComputerUseRunId?.ToString("N") ?? DBNull.Value);
             command.Parameters.AddWithValue("$isComputerUseReview", reviewSnapshot is null ? 0 : 1);
             command.Parameters.AddWithValue("$verifying", AgentTaskStatus.Verifying);
+            command.Parameters.AddWithValue("$completed", AgentTaskStatus.Completed);
             command.Parameters.AddWithValue("$reviewRun", (object?)reviewSnapshot?.ComputerUseRunId?.ToString("N") ?? DBNull.Value);
             command.Parameters.AddWithValue("$reviewResult", (object?)reviewSnapshot?.ResultJson ?? DBNull.Value);
             command.Parameters.AddWithValue("$status", request.Status);

@@ -1,3 +1,23 @@
+## 2026-12-09 -- Authenticate current scheduled Computer Use receipts in Core
+
+- This commit (base `779b4779`) shares the existing wire codec, redacted
+  receipt DTO and Windows per-user key handling with Core without changing
+  the signing domain or serializer ordering. The existing-key verification
+  path cannot enroll a new key from a receipt. A scheduled result with a
+  current run ID must have a valid producer signature; a supplied per-action
+  signature set must authenticate against the exact run and receipt.
+- An ordinary status write cannot publish Computer Use completion or a PASS;
+  the verifier disposition still requires the retained run and exact result.
+  Wrong-key and missing signatures stop before model review and do not
+  produce a final artifact or start repair.
+- 652 focused managed Release tests passed, zero failed or skipped.
+  Portable tests use ephemeral signing and an independently retained public
+  key, cover the no-signature and wrong-key refusals, and verify complete
+  local sets without equating a signature with a successful user objective.
+- The actual Windows KSP/WinUI path, independent event-level observation,
+  and end-to-end direct Chat provenance remain NOT RUN or open. No Windows
+  key, application or external account was opened.
+
 ## 2026-12-09 -- Fence late Computer Use verdicts at the retained result
 
 - This commit (base `077f7a9b`) binds the verifier's terminal update to

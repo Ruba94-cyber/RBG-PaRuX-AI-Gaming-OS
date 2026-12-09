@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Server.ArtifactWorkspace;
+using PaRuX.Services;
 
 namespace PaRuX.Server.Orchestration;
 
@@ -52,6 +53,7 @@ public sealed class VerifierService
     private readonly Func<string?, ExecutionProfileStatus> _executionProfiles;
     private readonly GoalModeV2Store _goals;
     private readonly VisualContextV2Store _visualSnapshots;
+    private readonly Func<string, Guid, string, int?, bool> _verifyComputerUseAttestation;
     private readonly ConcurrentDictionary<string, byte> _inFlight = new();
 
     public VerifierService(TaskStore tasks, ILocalCompletionClient client, ArtifactStore artifacts)
@@ -65,7 +67,8 @@ public sealed class VerifierService
         ArtifactStore artifacts,
         Func<string?, ExecutionProfileStatus> executionProfiles,
         GoalModeV2Store? goals = null,
-        VisualContextV2Store? visualSnapshots = null)
+        VisualContextV2Store? visualSnapshots = null,
+        Func<string, Guid, string, int?, bool>? verifyComputerUseAttestation = null)
     {
         _tasks = tasks;
         _client = client;
@@ -73,6 +76,7 @@ public sealed class VerifierService
         _executionProfiles = executionProfiles ?? throw new ArgumentNullException(nameof(executionProfiles));
         _goals = goals ?? GoalModeV2Store.Current;
         _visualSnapshots = visualSnapshots ?? VisualContextV2Store.Current;
+        _verifyComputerUseAttestation = verifyComputerUseAttestation ?? WindowsComputerUseReceiptKey.TryVerifyAcceptedEnvelope;
     }
 
     public List<string> RunVerifierPass(CancellationToken cancellationToken)
@@ -143,9 +147,18 @@ public sealed class VerifierService
         // requirements enforced by the Windows worker.
         ComputerUseResultVerifierGate.Decision computerUseEvidence =
             ComputerUseResultVerifierGate.Evaluate(task.Role, task.Goal, task.ResultJson, task.ComputerUseRunId);
-        if (!computerUseEvidence.Allowed)
+        string? receiptRefusal = !computerUseEvidence.Allowed ? computerUseEvidence.Reason : null;
+        if (receiptRefusal is null && isComputerUse && task.ComputerUseRunId is Guid expected)
         {
-            string feedback = "Computer Use evidence rejected: " + computerUseEvidence.Reason;
+            if (!computerUseEvidence.HasAttestation)
+                receiptRefusal = "A Computer Use run bound to a current ID requires a signed local receipt.";
+            else if (task.ResultJson is null || !_verifyComputerUseAttestation(task.Id, expected, task.ResultJson,
+                         computerUseEvidence.ExpectedActionAttestations))
+                receiptRefusal = "The supplied Computer Use signature could not be verified using the existing local key.";
+        }
+        if (receiptRefusal is not null)
+        {
+            string feedback = "Computer Use evidence rejected: " + receiptRefusal;
             // Do not retry an uncertain desktop effect or let an old review
             // stop a replacement run that Core has assigned in the meantime.
             if (UpdateReviewStatus(new UpdateAgentTaskStatusRequest

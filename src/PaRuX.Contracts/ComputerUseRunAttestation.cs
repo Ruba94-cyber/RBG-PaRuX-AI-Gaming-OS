@@ -94,6 +94,18 @@ internal static class ComputerUseRunAttestation
         }
     }
 
+    /// <summary>Verify the exact envelope previously admitted by Core. The caller must pass
+    /// a trusted local key, not any key or identity embedded in the observation.</summary>
+    internal static bool VerifyAcceptedEnvelope(ECDsa trustedKey, string taskId, Guid expectedRun, string resultJson,
+        DateTimeOffset now, int? expectedActionCount)
+    {
+        if (expectedRun == Guid.Empty || expectedActionCount is <= 0 or > ComputerUseActionDeliveryPolicy.MaximumActionOrdinals)
+            return false;
+        return Verify(trustedKey, taskId, resultJson, now, out bool actionsPresent, expectedRun)
+            && actionsPresent == expectedActionCount.HasValue
+            && (expectedActionCount is null || VerifyActions(trustedKey, taskId, resultJson, now, expectedRun) == expectedActionCount);
+    }
+
     /// <summary>Sign ordered executor dispatch outcomes, not action content or OS effects.
     /// Binding the exact run receipt prevents reusing the action set after a cancelled re-sign.</summary>
     internal static ComputerUseActionAttestation[]? SignActions(ECDsa key, string taskId,
@@ -205,7 +217,7 @@ internal static class ComputerUseRunAttestation
         {
             "cancelled" => r.ReasonCode == "execution_cancelled",
             "incomplete" => r.ReasonCode == "no_valid_completion"
-                || (r.ReasonCode == ComputerUseGuiRunTrace.LocalLaunchDispatchReason
+                || (r.ReasonCode == ComputerUseGuiRunReceipt.LocalLaunchDispatchReason
                     && IsRedactedLocalLaunchDispatch(r)),
             "unverified" => r.ReasonCode is "assertion_count_conflict" or "missing_ui_assertion"
                 or "final_readback_unverified" or "stale_assertion" or "evidence_incomplete",
