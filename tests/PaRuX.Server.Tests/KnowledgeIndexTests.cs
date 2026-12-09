@@ -72,6 +72,43 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Empty(_index.ScanChunks(null, 0));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Corpus_scan_uses_one_surviving_duplicate_when_the_canonical_body_is_gone(bool replace)
+    {
+        const string body = "Twin calibration body marker.";
+        const string replacement = "Replacement baseline with different content.";
+        string original = W("primary.txt", body);
+        Assert.Equal(1, (await Index()).Indexed);
+
+        W("first-copy.txt", body);
+        Assert.Equal(1, (await Index()).Duplicates);
+        W("second-copy.txt", body);
+        Assert.Equal(1, (await Index()).Duplicates);
+        Assert.Equal("primary.txt", Assert.Single(_index.ScanChunks(["s1"], 10)).FileName);
+
+        string otherRoot = Directory.CreateDirectory(Path.Combine(_root, "other-corpus")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(otherRoot, "unselected.txt"), body);
+        await _index.IndexFolderAsync("other", otherRoot);
+
+        if (replace) W("primary.txt", replacement);
+        else File.Delete(original);
+        IndexProgress scan = await Index();
+        Assert.Equal(replace ? 1 : 0, scan.Indexed);
+        Assert.Equal(replace ? 0 : 1, scan.Removed);
+
+        var chosen = Assert.Single(_index.ScanChunks(["s1"], 1));
+        Assert.Equal("first-copy.txt", chosen.FileName);
+        Assert.Equal(body, chosen.Text);
+        var all = _index.ScanChunks(["s1"], 10);
+        Assert.Equal(replace ? 2 : 1, all.Count);
+        Assert.Single(all, hit => hit.Text == body);
+        Assert.DoesNotContain(all, hit => hit.FileName is "second-copy.txt" or "unselected.txt");
+        Assert.Equal(replace, all.Any(hit => hit.FileName == "primary.txt" && hit.Text == replacement));
+        Assert.Equal(2, _index.ScanChunks(null, 10).Count(hit => hit.Text == body));
+    }
+
     [Fact]
     public async Task Corpus_scan_preserves_a_real_heading_matching_the_synthetic_file_label()
     {

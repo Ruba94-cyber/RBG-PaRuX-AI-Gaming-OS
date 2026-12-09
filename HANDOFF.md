@@ -1,3 +1,18 @@
+## 2026-12-09 -- Keep one surviving indexed body in local corpus scans
+
+- This commit (base `f224b60d`) keeps an indexed copy
+  searchable in whole-corpus scans even after the preferred
+  body was removed or replaced. It selects one surviving
+  body of the exact digest in the same source, filters
+  duplicate content before the row limit, and respects
+  withheld content and source restrictions.
+- 63 focused Release managed tests passed, zero failed/skipped;
+  seven exact plan contract cases also passed. Two real
+  file and SQLite fixtures exercised removal, replacement,
+  multiple copies, a separate source and limit ordering.
+  No embeddings or real corporate documents were used.
+  Windows UI and production-scale performance are NOT RUN.
+
 ## 2026-12-09 -- Export a separate video range without audio
 
 - This commit (base `757166b1`) adds an opt-in audio removal

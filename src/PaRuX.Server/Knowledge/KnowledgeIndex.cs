@@ -1185,9 +1185,17 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND 
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
+            // duplicate_of names an earlier observation, not a permanent
+            // exclusion: its canonical file may have since been deleted,
+            // replaced, or withheld. Use one live body from the same source
+            // and digest, preferring a canonical body, before applying LIMIT.
             cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,k.archive_member_path
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id
-WHERE f.duplicate_of IS NULL AND k.ord>0"
+WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
+    SELECT 1 FROM kn_searchable_files prior
+    WHERE prior.source_id=f.source_id AND prior.hash=f.hash AND prior.id<>f.id
+      AND (prior.duplicate_of IS NULL OR prior.id<f.id)
+      AND EXISTS (SELECT 1 FROM kn_chunks prior_body WHERE prior_body.file_id=prior.id AND prior_body.ord>0)))"
                 + AppendSourceRestriction(cmd, sourceIds, "f") + " ORDER BY f.id,k.ord LIMIT $limit;";
             cmd.Parameters.AddWithValue("$limit", max);
             using SqliteDataReader r = cmd.ExecuteReader();
