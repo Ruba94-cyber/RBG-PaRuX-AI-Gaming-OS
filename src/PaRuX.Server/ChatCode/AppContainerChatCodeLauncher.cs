@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -36,6 +37,7 @@ internal sealed class AppContainerChatCodeLauncher : IChatCodeProcessLauncher
         IntPtr appContainerSid = IntPtr.Zero, attributes = IntPtr.Zero, capabilitiesPtr = IntPtr.Zero, handleList = IntPtr.Zero;
         IntPtr environment = IntPtr.Zero, job = IntPtr.Zero, outHandle = IntPtr.Zero, nulHandle = IntPtr.Zero;
         PROCESS_INFORMATION process = default;
+        bool attributesInitialized = false;
         bool resumed = false;
         string outputPath = Path.Combine(launch.WorkDirectory, "..", "output.log");
         outputPath = Path.GetFullPath(outputPath);
@@ -43,10 +45,16 @@ internal sealed class AppContainerChatCodeLauncher : IChatCodeProcessLauncher
         try
         {
             int hr = CreateAppContainerProfile(ProfileName, "PaRuX Chat Code", "PaRuX isolated chat code execution",
-                IntPtr.Zero, 0, out _);
-            if (hr < 0 && hr != unchecked((int)0x800700B7)) // ERROR_ALREADY_EXISTS
+                IntPtr.Zero, 0, out IntPtr createdSid);
+            if (hr >= 0)
+                appContainerSid = createdSid; // A new profile already returned the caller-owned SID.
+            else if (hr == unchecked((int)0x800700B7)) // ERROR_ALREADY_EXISTS
+            {
+                hr = DeriveAppContainerSidFromAppContainerName(ProfileName, out IntPtr existingSid);
+                if (hr >= 0) appContainerSid = existingSid;
+            }
+            else
                 return Failed("Windows refused to create the sandbox identity (0x" + hr.ToString("X8") + ").");
-            hr = DeriveAppContainerSidFromAppContainerName(ProfileName, out appContainerSid);
             if (hr < 0 || appContainerSid == IntPtr.Zero)
                 return Failed("Windows could not resolve the sandbox identity (0x" + hr.ToString("X8") + ").");
             var sid = new SecurityIdentifier(appContainerSid);
@@ -68,10 +76,13 @@ internal sealed class AppContainerChatCodeLauncher : IChatCodeProcessLauncher
             if (job == IntPtr.Zero) return Failed("The Job Object limits could not be applied.");
 
             IntPtr size = IntPtr.Zero;
-            InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref size);
+            bool querySucceeded = InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref size);
+            if (querySucceeded || Marshal.GetLastPInvokeError() != 122 /* ERROR_INSUFFICIENT_BUFFER */ || size.ToInt64() <= 0)
+                return Failed("The process attribute allocation could not be sized.");
             attributes = Marshal.AllocHGlobal(size);
             if (!InitializeProcThreadAttributeList(attributes, 2, 0, ref size))
                 return Failed("Process attributes could not be initialised.");
+            attributesInitialized = true;
 
             capabilitiesPtr = Marshal.AllocHGlobal(Marshal.SizeOf<SECURITY_CAPABILITIES>());
             Marshal.StructureToPtr(new SECURITY_CAPABILITIES { AppContainerSid = appContainerSid, Capabilities = IntPtr.Zero, CapabilityCount = 0 },
@@ -175,7 +186,11 @@ internal sealed class AppContainerChatCodeLauncher : IChatCodeProcessLauncher
             if (process.hProcess != IntPtr.Zero) CloseHandle(process.hProcess);
             if (outHandle != IntPtr.Zero && outHandle != new IntPtr(-1)) CloseHandle(outHandle);
             if (nulHandle != IntPtr.Zero && nulHandle != new IntPtr(-1)) CloseHandle(nulHandle);
-            if (attributes != IntPtr.Zero) { DeleteProcThreadAttributeList(attributes); Marshal.FreeHGlobal(attributes); }
+            if (attributes != IntPtr.Zero)
+            {
+                if (attributesInitialized) DeleteProcThreadAttributeList(attributes);
+                Marshal.FreeHGlobal(attributes);
+            }
             if (capabilitiesPtr != IntPtr.Zero) Marshal.FreeHGlobal(capabilitiesPtr);
             if (handleList != IntPtr.Zero) Marshal.FreeHGlobal(handleList);
             if (environment != IntPtr.Zero) Marshal.FreeHGlobal(environment);
@@ -189,6 +204,7 @@ internal sealed class AppContainerChatCodeLauncher : IChatCodeProcessLauncher
     // ------------------------------------------------------------------ access grants
 
     /// <summary>Gives the sandbox identity exactly: read on the interpreter folder, modify on the private run root, traverse on their parents.</summary>
+    [SupportedOSPlatform("windows")]
     private static string? EnsureAccess(SecurityIdentifier sid, ChatCodeLaunch launch)
     {
         try
@@ -210,6 +226,7 @@ internal sealed class AppContainerChatCodeLauncher : IChatCodeProcessLauncher
         }
     }
 
+    [SupportedOSPlatform("windows")]
     private static void GrantTree(string folder, SecurityIdentifier sid, FileSystemRights rights)
     {
         string key = folder.TrimEnd('\\') + "|" + rights;
@@ -229,6 +246,7 @@ internal sealed class AppContainerChatCodeLauncher : IChatCodeProcessLauncher
         GrantedFolders.Add(key);
     }
 
+    [SupportedOSPlatform("windows")]
     private static void GrantTraverse(string folder, SecurityIdentifier sid)
     {
         string key = folder.TrimEnd('\\') + "|traverse";
@@ -252,6 +270,7 @@ internal sealed class AppContainerChatCodeLauncher : IChatCodeProcessLauncher
     }
 
     /// <summary>Interpreters that load user32 need the window station and desktop to accept AppContainers (ALL APPLICATION PACKAGES).</summary>
+    [SupportedOSPlatform("windows")]
     private static void EnsureDesktopAccess()
     {
         if (Interlocked.CompareExchange(ref _desktopAccessGranted, 1, 0) != 0) return;
@@ -263,6 +282,7 @@ internal sealed class AppContainerChatCodeLauncher : IChatCodeProcessLauncher
         catch (Exception ex) when (ex is InvalidOperationException or SystemException) { }
     }
 
+    [SupportedOSPlatform("windows")]
     private static void GrantUserObject(IntPtr handle)
     {
         if (handle == IntPtr.Zero) return;

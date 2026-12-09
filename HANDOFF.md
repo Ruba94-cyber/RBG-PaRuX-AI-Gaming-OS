@@ -1,3 +1,21 @@
+## 2026-12-09 -- Track native Chat Code startup resources precisely
+
+- This commit (base `d072bf2f`) uses the SID supplied by successful
+  profile creation, deriving it only for an existing profile. It
+  frees the resulting owned SID once. The attribute sizing failure is
+  checked before allocation, and the native delete call is limited to
+  successfully initialized lists. See the [profile API contract](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-createappcontainerprofile)
+  and [attribute-list API contract](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-initializeprocthreadattributelist).
+- The Windows-only access helpers sit behind the existing platform
+  guard. The Release build emitted no CA1416 diagnostics in this
+  launcher, compared with 51 before the annotations; other platform
+  diagnostics remain. No capability, access grant, transport or
+  process execution policy changes.
+- 38 focused managed tests passed with no failures or skips,
+  including the non-Windows refusal before a run folder is created.
+  Native AppContainer launch, cleanup, ACL and OS-level containment
+  remain NOT RUN.
+
 ## 2026-12-09 -- Coalesce repeated local speech package status probes
 
 - This commit (base `d3d7d5b3`) shares one strict package-status
