@@ -341,9 +341,9 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         Directory.Move(old, added);
         var (_, timer) = Watch(watcher);
 
-        // Real directory metadata; deterministic event delivery.
-        if (rename) watcher.CaptureRenameCallbackForTests("source")(old, added);
-        else watcher.CaptureCreateCallbackForTests("source")(added);
+        // Exercise the directory notification channel, without OS timing races.
+        if (rename) watcher.CaptureDirectoryRenameCallbackForTests("source")(old, added);
+        else watcher.CaptureDirectoryChangeCallbackForTests("source")(added);
         _clock.Advance(100);
         timer.DeliverQueued();
         timer.DeliverQueued();
@@ -362,8 +362,49 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         File.WriteAllText(scratch, "Inert scratch file.");
         created(scratch);
         string internalDirectory = _root.CreateSubdirectory("app-data/cache").FullName;
-        created(internalDirectory);
+        watcher.CaptureDirectoryChangeCallbackForTests("source")(internalDirectory);
         rename(Path.Combine(folder, "old.tmp"), scratch);
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        Assert.Empty(_calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Missing_scratch_directory_can_reconcile_the_index_without_treating_scratch_files_as_folders(bool rename)
+    {
+        using var watcher = NewWatcher();
+        var (mixed, timer) = Watch(watcher);
+        string folder = Path.Combine(_root.FullName, "source-folder");
+        string gone = Path.Combine(folder, "archived.TmP");
+        Assert.False(Directory.Exists(gone));
+        int scheduled = timer.ScheduleCount;
+        mixed("archived.TmP");
+        Assert.Equal(scheduled, timer.ScheduleCount);
+        if (rename)
+            watcher.CaptureDirectoryRenameCallbackForTests("source")(gone,
+                Path.Combine(_root.FullName, "app-data", "~$handoff"));
+        else watcher.CaptureDirectoryChangeCallbackForTests("source")(gone);
+
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        timer.DeliverQueued();
+        Assert.Single(_calls);
+    }
+
+    [Fact]
+    public void Old_scratch_directory_callbacks_cannot_queue_work_for_a_replacement()
+    {
+        using var watcher = NewWatcher();
+        Watch(watcher);
+        var stale = watcher.CaptureDirectoryChangeCallbackForTests("source");
+        var (_, timer) = Watch(watcher, "replacement");
+        int scheduled = timer.ScheduleCount;
+        stale(Path.Combine(_root.FullName, "source-folder", "gone.tmp"));
+        watcher.CaptureDirectoryChangeCallbackForTests("source")(
+            Path.Combine(_root.FullName, "app-data", "internal.tmp"));
+        Assert.Equal(scheduled, timer.ScheduleCount);
         _clock.Advance(100);
         timer.DeliverQueued();
         Assert.Empty(_calls);

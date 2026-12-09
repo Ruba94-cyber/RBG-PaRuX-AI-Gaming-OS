@@ -1,3 +1,17 @@
+## 2026-12-09 -- Reconcile moved scratch-named document folders
+
+- Separate directory-name notifications from file notifications so folder
+  moves and deletions still schedule a debounced reindex after their old
+  paths disappear. Keep editor scratch-file notifications and app-data
+  writes out of the scan, and retain the same source ownership and
+  Gaming pause guards.
+- Linux Release: 67 watcher, retrieval and plan contract tests passed,
+  zero failures or skips. A real filesystem move of an indexed test
+  folder removes its document from SQLite search results without
+  deleting the moved file; editor temporary file creation and deletion
+  do not schedule a scan. Native Windows watcher, UI and storage
+  variants are NOT RUN.
+
 ## 2026-12-09 -- Reject unusable model evidence selections
 
 - Verified-speed and measured-shortlist, including Trending, share the

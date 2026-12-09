@@ -56,11 +56,38 @@ public sealed class KnowledgeWatchAndRetrievalTests : IDisposable
 
         File.WriteAllText(Path.Combine(folder, "sub", "scratch.tmp"), "x");
         File.WriteAllText(Path.Combine(folder, "~$lock.docx"), "x");
+        File.Delete(Path.Combine(folder, "sub", "scratch.tmp"));
+        File.Delete(Path.Combine(folder, "~$lock.docx"));
         await Task.Delay(700);
         lock (calls) Assert.Empty(calls);
 
         File.Delete(existing);
         Assert.True(await WaitFor(() => { lock (calls) return calls.Count == 1; }));
+    }
+
+    [Fact]
+    public async Task Moving_a_scratch_named_directory_outside_the_watched_tree_triggers_reconciliation()
+    {
+        string watched = Folder();
+        string moved = Path.Combine(watched, "notes.TMP");
+        Directory.CreateDirectory(moved);
+        File.WriteAllText(Path.Combine(moved, "keep.txt"), "A document about a saffron inspection fixture.");
+        using var index = new KnowledgeIndex(Path.Combine(_root, "scratch-watcher.db"));
+        await index.IndexFolderAsync("source", watched, null, null, default);
+        bool ContainsDocument() => index.Search("saffron", KnowledgeSearchMode.Lexical, 5, new[] { "source" }).Count > 0;
+        Assert.True(ContainsDocument());
+        var called = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new KnowledgeFolderWatcher(id =>
+        {
+            index.IndexFolderAsync(id, watched, null, null, default).GetAwaiter().GetResult();
+            called.TrySetResult(id);
+        }, () => false, TimeSpan.FromMilliseconds(150), dataRoot: Path.Combine(_root, "data"));
+        Assert.True(watcher.Watch("source", watched, consentBroad: true));
+        // A same-volume directory move does not delete the individual child files.
+        Directory.Move(moved, Path.Combine(_root, "outside.TMP"));
+        Assert.Equal("source", await called.Task.WaitAsync(TimeSpan.FromSeconds(8)));
+        Assert.False(ContainsDocument());
+        Assert.True(File.Exists(Path.Combine(_root, "outside.TMP", "keep.txt")));
     }
 
     [Fact]

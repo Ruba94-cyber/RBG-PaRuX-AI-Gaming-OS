@@ -129,6 +129,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     private sealed class Entry : IDisposable
     {
         public required FileSystemWatcher Watcher;
+        public FileSystemWatcher? DirectoryWatcher;
         public required string Folder;
         public ITimer? Debounce;
         public object? Pending;
@@ -139,7 +140,11 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         public void Dispose()
         {
             try { Watcher.Dispose(); }
-            finally { Debounce?.Dispose(); }
+            finally
+            {
+                try { DirectoryWatcher?.Dispose(); }
+                finally { Debounce?.Dispose(); }
+            }
         }
     }
 
@@ -216,23 +221,40 @@ public sealed class KnowledgeFolderWatcher : IDisposable
             var watcher = new FileSystemWatcher(full)
             {
                 IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
                 InternalBufferSize = 64 * 1024
             };
             var entry = new Entry { Watcher = watcher, Folder = full };
             try
             {
+                // A Deleted event exposes only a path: once a scratch-named folder is gone,
+                // Directory.Exists cannot distinguish it from an ignored scratch file. A small
+                // directory-name-only channel provides that distinction without a scan or inventory.
+                entry.DirectoryWatcher = new FileSystemWatcher(full)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.DirectoryName,
+                    InternalBufferSize = 4096
+                };
+                entry.DirectoryWatcher.Created += (_, e) => DirectoryChanged(sourceId, entry, e.FullPath);
+                entry.DirectoryWatcher.Deleted += (_, e) => DirectoryChanged(sourceId, entry, e.FullPath);
+                entry.DirectoryWatcher.Renamed += (_, e) => DirectoryRenamed(sourceId, entry, e.OldFullPath, e.FullPath);
+                entry.DirectoryWatcher.Error += (_, e) => WatchError(sourceId, entry, e.GetException());
                 entry.Debounce = _time.CreateTimer(_ => Fire(sourceId, entry), null,
                     Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
                 void Touch(object? s, FileSystemEventArgs e) => Changed(sourceId, entry, e.FullPath);
-                // A folder changed event only reports a descendant change, which already has an event.
-                watcher.Changed += (s, e) => { if (!Directory.Exists(e.FullPath)) Touch(s, e); };
-                watcher.Created += (s, e) => Created(sourceId, entry, e.FullPath);
+                // A directory last-write event can just mirror a descendant's event.
+                watcher.Changed += (_, e) =>
+                {
+                    if (IsRelevant(e.FullPath) && !Directory.Exists(e.FullPath)) ScheduleChange(sourceId, entry);
+                };
+                watcher.Created += Touch;
                 watcher.Deleted += Touch;
                 watcher.Renamed += (s, e) => Renamed(sourceId, entry, e.OldFullPath, e.FullPath);
                 watcher.Error += (s, e) => WatchError(sourceId, entry, e.GetException());
                 _entries.Add(sourceId, entry);
                 watcher.EnableRaisingEvents = true;
+                entry.DirectoryWatcher.EnableRaisingEvents = true;
                 return true;
             }
             catch
@@ -310,18 +332,8 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     {
         // Moving an indexed name into an ignored name is also a removal from the index.
         // Let either side schedule one scan, without making internal-to-internal renames visible.
-        if (IsRelevant(newPath) || IsRelevant(oldPath) || IsDirectoryOutsideDataRoot(newPath))
-            ScheduleChange(sourceId, entry);
+        if (IsRelevant(newPath) || IsRelevant(oldPath)) ScheduleChange(sourceId, entry);
     }
-
-    private void Created(string sourceId, Entry entry, string path)
-    {
-        if (IsRelevant(path) || IsDirectoryOutsideDataRoot(path)) ScheduleChange(sourceId, entry);
-    }
-
-    // Scratch naming filters apply to files, not folders that can contain indexable documents.
-    // Probe only metadata, and do not probe PaRuX's own data root.
-    private bool IsDirectoryOutsideDataRoot(string path) => !IsInsideDataRoot(path) && Directory.Exists(path);
 
     private void Changed(string sourceId, Entry entry, string path)
     {
@@ -332,8 +344,23 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     {
         // A watched parent of the data folder would otherwise re-index on PaRuX's own writes.
         if (IsInsideDataRoot(path)) return false;
+        return !IsScratchName(path);
+    }
+
+    private static bool IsScratchName(string path)
+    {
         string name = Path.GetFileName(path);
-        return !name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("~$", StringComparison.Ordinal);
+        return name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || name.StartsWith("~$", StringComparison.Ordinal);
+    }
+
+    private void DirectoryChanged(string sourceId, Entry entry, string path)
+    {
+        if (!IsInsideDataRoot(path)) ScheduleChange(sourceId, entry);
+    }
+
+    private void DirectoryRenamed(string sourceId, Entry entry, string oldPath, string newPath)
+    {
+        if (!IsInsideDataRoot(oldPath) || !IsInsideDataRoot(newPath)) ScheduleChange(sourceId, entry);
     }
 
     private void ScheduleChange(string sourceId, Entry entry)
@@ -364,7 +391,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         lock (_gate)
         {
             Entry entry = _entries[sourceId];
-            return path => Created(sourceId, entry, path);
+            return path => Changed(sourceId, entry, path);
         }
     }
 
@@ -374,6 +401,24 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         {
             Entry entry = _entries[sourceId];
             return (oldPath, newPath) => Renamed(sourceId, entry, oldPath, newPath);
+        }
+    }
+
+    internal Action<string> CaptureDirectoryChangeCallbackForTests(string sourceId)
+    {
+        lock (_gate)
+        {
+            Entry entry = _entries[sourceId];
+            return path => DirectoryChanged(sourceId, entry, path);
+        }
+    }
+
+    internal Action<string, string> CaptureDirectoryRenameCallbackForTests(string sourceId)
+    {
+        lock (_gate)
+        {
+            Entry entry = _entries[sourceId];
+            return (oldPath, newPath) => DirectoryRenamed(sourceId, entry, oldPath, newPath);
         }
     }
 
