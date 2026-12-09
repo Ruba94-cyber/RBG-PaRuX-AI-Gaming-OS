@@ -33,6 +33,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     private readonly Func<CancellationToken> _gamingToken;
     private readonly Func<string, SpeechWarmWorker>? _workerFactory;
     private readonly Func<bool> _engineInstalled;
+    private readonly SpeechPackageStatusProbe _packageStatus = new();
 
     public SpeechService()
     {
@@ -69,32 +70,17 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         _engineInstalled = () => true;
     }
 
-    public async Task<SpeechEngineStatus> GetStatusAsync(CancellationToken ct)
+    public Task<SpeechEngineStatus> GetStatusAsync(CancellationToken ct) =>
+        _packageStatus.ReadAsync(_admission, _engineInstalled, ProbePackagesAsync, ct);
+
+    private async Task<(int ExitCode, string Stdout)> ProbePackagesAsync(long generation, CancellationToken ct)
     {
-        if (_gamingActive())
-            return new SpeechEngineStatus { SttInstalled = false, TtsInstalled = false };
-        if (!ManagedPythonRuntime.IsManagedVenv(VenvRoot)) return new SpeechEngineStatus { SttInstalled = false, TtsInstalled = false };
-        try
-        {
-            const string probe = "import importlib.util as u; print(u.find_spec('transformers') is not None); print(u.find_spec('kokoro') is not None)";
-            (int exitCode, string stdout, _) = await RunCapturedAsync(VenvPython,
-                ["-I", "-X", "utf8", "-c", probe],
-                ct, TimeSpan.FromSeconds(20), admission: _admission, generation: _admission.Capture(), onlyLocalProbe: true);
-            string[] lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            return new SpeechEngineStatus
-            {
-                SttInstalled = exitCode == 0 && lines.Length > 0 && lines[0] == "True",
-                TtsInstalled = exitCode == 0 && lines.Length > 1 && lines[1] == "True"
-            };
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return new SpeechEngineStatus { SttInstalled = false, TtsInstalled = false };
-        }
+        const string probe = "import importlib.util as u; print(u.find_spec('transformers') is not None); print(u.find_spec('kokoro') is not None)";
+        (int exitCode, string stdout, _) = await RunCapturedAsync(VenvPython,
+            ["-I", "-X", "utf8", "-c", probe],
+            ct, TimeSpan.FromSeconds(20), admission: _admission, generation: generation, onlyLocalProbe: true)
+            .ConfigureAwait(false);
+        return (exitCode, stdout);
     }
 
     /// <summary>
@@ -120,6 +106,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         ct.ThrowIfCancellationRequested();
         if (!admission.IsCurrent)
             throw new InvalidOperationException("Internet access was switched off; speech runtime setup did not start.");
+        _packageStatus.BeginInstall();
         try
         {
             return await InstallPermittedAsync(admission, installation.Token).ConfigureAwait(false);
@@ -129,6 +116,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         {
             throw new InvalidOperationException("Internet access was switched off; speech runtime setup stopped.");
         }
+        finally { _packageStatus.EndInstall(); }
     }
 
     private async Task<string> InstallPermittedAsync(RuntimeDependencyInternetAdmission admission, CancellationToken ct)

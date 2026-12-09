@@ -1,3 +1,20 @@
+## 2026-12-09 -- Coalesce repeated local speech package status probes
+
+- This commit (base `d3d7d5b3`) shares one strict package-status
+  result for up to three elapsed seconds. It gives each caller a fresh
+  status object; failed, invalid or cancelled probe results never enter
+  the cache. An install or Gaming transition invalidates earlier work.
+  Package presence is not model/voice readiness, and no assets are fetched.
+- 30 focused Linux-managed probe, install, Gaming, cancellation
+  and release-plan tests passed with no failures. Six Windows-only
+  fixtures were skipped. The opt-in
+  `SpeechPackageProcessCountTests` uses an explicitly supplied local
+  interpreter (`PARUX_SPEECH_PACKAGE_PROBE_PYTHON`), not an AI model.
+  Three matching ten-read trials used ten real Python launches before
+  reuse versus one with reuse, with identical fixture results.
+- Real Windows package timing, native audio inference and VRAM behavior
+  remain NOT RUN.
+
 ## 2026-12-09 -- Use the earliest declared source for syndicated research excerpts
 
 - This commit (base `9284dee2`) preserves one exact retrieved source for
