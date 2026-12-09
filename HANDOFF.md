@@ -1,3 +1,17 @@
+## 2026-12-09 -- Deny Corporate role grants from undecodable policy text
+
+- This commit (base `62f222b1`) strictly decodes the bounded existing
+  role file without substituting invalid bytes into an identity. It
+  retains the supported UTF-8/16/32 BOM formats and unambiguous
+  case-insensitive fields. An undecodable JSON property or identity
+  now makes the policy unavailable rather than interrupting Core
+  construction. Remote principals remain blocked; the file is unchanged.
+- The previous build reproduced two failures. All 92 selected
+  Linux-managed store, Corporate audit and release-plan tests passed
+  with no failures or skips, including five cases for malformed input
+  and compatible encodings. Real Corporate Windows policy files,
+  endpoint use and managed-host acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Prepare a fresh local workspace for the fixed native ASR pilot
 
 - This commit (base `1fe1be6a`) adds a preparation-only command for the

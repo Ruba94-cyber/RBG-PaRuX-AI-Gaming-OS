@@ -207,6 +207,52 @@ public sealed class PrincipalRoleStoreTests : IDisposable
         Assert.Equal(corrupt, File.ReadAllText(FilePath));
     }
 
+    [Fact]
+    public void Malformed_policy_bytes_are_not_replaced_or_granted()
+    {
+        Directory.CreateDirectory(_dir);
+        byte[] before = """[{"principalId":"device:damaged-"""u8.ToArray();
+        byte[] after = "\",\"role\":\"viewer\"},{\"principalId\":\"device:valid\",\"role\":\"operator\"}]"u8.ToArray();
+        byte[] bytes = [.. before, 0xff, .. after];
+        File.WriteAllBytes(FilePath, bytes);
+
+        var store = new PrincipalRoleStore(FilePath);
+        Assert.False(store.PolicyStatus().StoreHealthy);
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf("device:valid"));
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf("device:unset"));
+        Assert.NotNull(store.SetAsDesktopOwner("device:valid", PrincipalRoles.Operator));
+        Assert.Equal(bytes, File.ReadAllBytes(FilePath));
+    }
+
+    [Theory]
+    [InlineData("""[{"principalId":"device:fixture","role":"viewer","\uD800":false}]""")]
+    [InlineData("""[{"principalId":"device:\uD800","role":"viewer"}]""")]
+    public void Undecodable_policy_strings_deny_without_a_policy_constructor_failure(string json)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath, json);
+
+        var store = new PrincipalRoleStore(FilePath);
+        Assert.False(store.PolicyStatus().StoreHealthy);
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf("device:fixture"));
+        Assert.Equal(json, File.ReadAllText(FilePath));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Valid_utf32_bom_remains_compatible(bool bigEndian)
+    {
+        Directory.CreateDirectory(_dir);
+        var encoding = new System.Text.UTF32Encoding(bigEndian, true, true);
+        File.WriteAllText(FilePath, """[{"principalId":"device:fixture","role":"viewer"}]""", encoding);
+
+        var store = new PrincipalRoleStore(FilePath, corporate: true);
+        Assert.True(store.PolicyStatus().StoreHealthy);
+        Assert.Equal(PrincipalRoles.Viewer, store.RoleOf("device:fixture"));
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf("device:unset"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

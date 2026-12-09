@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
 
@@ -10,6 +11,13 @@ public sealed class PrincipalRoleStore
     internal const int MaximumEntries = 500;
     private const long MaxFileBytes = 256 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
+    private static readonly Encoding StrictUtf8 = new UTF8Encoding(true, true);
+    // Test UTF-32 before UTF-16: the little-endian preambles share their first bytes.
+    private static readonly Encoding[] RecognizedPreambles =
+    [
+        new UTF32Encoding(false, true, true), new UTF32Encoding(true, true, true),
+        new UnicodeEncoding(false, true, true), new UnicodeEncoding(true, true, true), StrictUtf8
+    ];
     private readonly string _path;
     private readonly bool _corporate;
     private readonly InFlightRequestRegistry _inFlight;
@@ -45,10 +53,9 @@ public sealed class PrincipalRoleStore
             var bytes = new byte[(int)length];
             stream.ReadExactly(bytes);
             if (stream.ReadByte() != -1) throw new InvalidDataException("Role policy changed while it was read.");
-            // Preserve the BOM handling of the prior loader, but bound the bytes
-            // read from the filesystem before decoding them.
-            using var text = new StreamReader(new MemoryStream(bytes, writable: false), detectEncodingFromByteOrderMarks: true);
-            using JsonDocument doc = JsonDocument.Parse(text.ReadToEnd());
+            // Keep the accepted BOM encodings without turning malformed
+            // bytes into U+FFFD inside an identity or policy field.
+            using JsonDocument doc = JsonDocument.Parse(DecodePolicyText(bytes));
             if (doc.RootElement.ValueKind != JsonValueKind.Array
                 || doc.RootElement.GetArrayLength() > MaximumEntries)
                 throw new InvalidDataException("Invalid role policy rows.");
@@ -58,8 +65,16 @@ public sealed class PrincipalRoleStore
                     throw new InvalidDataException("Invalid role policy entry.");
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (JsonProperty field in item.EnumerateObject())
+                {
                     if (!names.Add(field.Name))
                         throw new InvalidDataException("Duplicate role policy property.");
+                    if (field.Name.Equals(nameof(PrincipalRoleEntry.PrincipalId), StringComparison.OrdinalIgnoreCase)
+                        || field.Name.Equals(nameof(PrincipalRoleEntry.Role), StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (field.Value.ValueKind != JsonValueKind.String || field.Value.GetString() is null)
+                            throw new InvalidDataException("Invalid role policy text field.");
+                    }
+                }
                 // No data migration or omitted field can imply a grant.
                 // PrincipalRoleEntry's wire default is not a policy decision.
                 if (!names.Contains(nameof(PrincipalRoleEntry.PrincipalId))
@@ -73,10 +88,19 @@ public sealed class PrincipalRoleStore
                 throw new InvalidDataException("Invalid or duplicate role policy entries.");
             _items = items;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+            or InvalidDataException or DecoderFallbackException or InvalidOperationException)
         {
             _healthy = false; // never silently upgrade a previously restricted principal
         }
+    }
+
+    private static string DecodePolicyText(ReadOnlySpan<byte> bytes)
+    {
+        foreach (Encoding encoding in RecognizedPreambles)
+            if (bytes.StartsWith(encoding.Preamble))
+                return encoding.GetString(bytes[encoding.Preamble.Length..]);
+        return StrictUtf8.GetString(bytes);
     }
 
     public static bool ValidPrincipal(string? id) =>
