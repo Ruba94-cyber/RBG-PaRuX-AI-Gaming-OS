@@ -1,3 +1,15 @@
+## 2026-12-09 -- Bind capability probes to the resident local launch
+
+- Capture the verified healthy single-model launch before and after each
+  probe. A process restart, route mismatch, Gaming activation, provider
+  failure or interruption cannot add a partial run to completed capability
+  summaries. A request without a role profiles the resident launch, not a
+  configured assignment. Existing path-only result history is not attested.
+- Linux Release: 105 capability, modality and plan tests passed, zero failed
+  or skipped; the new tests use isolated SQLite and controlled responses.
+  Native runtime switch, live quality and physical Windows acceptance
+  remain NOT RUN. No models were launched for these tests.
+
 ## 2026-12-09 -- Keep historical throughput out of automatic model selection
 
 - The routing and worker paths no longer scan or score with ordinary

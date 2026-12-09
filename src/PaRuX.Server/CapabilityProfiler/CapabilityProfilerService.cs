@@ -12,10 +12,8 @@ namespace PaRuX.Server.CapabilityProfiler;
 /// long_context_recall/math_reasoning, plus coding/debugging/multilingual/patch_generation added
 /// 2026-08-27 per the directive's broader probe-coverage requirement) - run sequentially against
 /// whichever model is CURRENTLY loaded and healthy in the text runtime. Reuses
-/// ILocalCompletionClient (the same seam AgentWorkerService/VerifierService/EvalRunnerService
-/// already depend on) rather than a second HTTP client, and RuntimeManagerService/AiProfileService
-/// for real active-model identity rather than assuming one - same discipline AutoLabService
-/// already established for "capture the REAL active model". Every probe here is pattern-checked,
+/// ILocalCompletionClient for completions and the verified single-model launch
+/// binding to identify the resident runtime instead of a configured assignment. Every probe here is pattern-checked,
 /// never executed - this profiler never runs model-generated code/patches, a deliberate security
 /// boundary (arbitrary model output is untrusted input, not something to eval() or apply()).
 ///
@@ -27,21 +25,54 @@ namespace PaRuX.Server.CapabilityProfiler;
 /// </summary>
 public sealed class CapabilityProfilerService
 {
+    internal sealed record ProfileTarget(string ModelPath, string? ActiveRole, string ProviderEndpoint, object LaunchGeneration);
+
     private readonly CapabilityProfilerStore _store;
     private readonly ILocalCompletionClient _client;
-    private readonly RuntimeManagerService _runtimeManager;
-    private readonly AiProfileService _profiles;
-    private readonly SmartRouterService _router;
+    private readonly Func<CancellationToken, Task<ProfileTarget?>> _captureTarget;
+    private readonly Func<string, CancellationToken, Task<RuntimeLoadResult>> _route;
 
     public CapabilityProfilerService(CapabilityProfilerStore store, ILocalCompletionClient client,
-        RuntimeManagerService runtimeManager, AiProfileService profiles, SmartRouterService router)
+        RuntimeManagerService runtimeManager, SmartRouterService router)
+        : this(store, client, token => CaptureManagedTargetAsync(runtimeManager, token),
+            async (role, token) =>
+            {
+                RouteDecisionDto routed = await router.ResolveAsync(new RouteRequest { Role = role }, token).ConfigureAwait(false);
+                return new RuntimeLoadResult { Success = routed.Success, ModelPath = routed.ModelPath, Role = routed.ResolvedRole };
+            })
+    {
+    }
+
+    internal CapabilityProfilerService(CapabilityProfilerStore store, ILocalCompletionClient client,
+        Func<CancellationToken, Task<ProfileTarget?>> captureTarget,
+        Func<string, CancellationToken, Task<RuntimeLoadResult>> route)
     {
         _store = store;
         _client = client;
-        _runtimeManager = runtimeManager;
-        _profiles = profiles;
-        _router = router;
+        _captureTarget = captureTarget;
+        _route = route;
     }
+
+    private static async Task<ProfileTarget?> CaptureManagedTargetAsync(RuntimeManagerService runtime, CancellationToken ct)
+    {
+        if (HotModelPoolCatalog.IsActive) return null;
+        TextLaunchBinding? launch = LocalAiProcessManager.GetVerifiedTextLaunchBinding();
+        if (launch?.Descriptor is not { } descriptor) return null;
+        string endpoint = LocalRuntimeService.CurrentManagedProviderEndpoint;
+        TextRuntimeResidency status = await runtime.GetTextResidencyAsync(ct).ConfigureAwait(false);
+        if (!status.Resident || !status.Healthy || status.GamingActive || HotModelPoolCatalog.IsActive
+            || status.ActiveModelPath is not { } path || !CandidateLaunchScope.SamePath(path, descriptor.ModelPath)
+            || endpoint != LocalRuntimeService.CurrentManagedProviderEndpoint
+            || !ReferenceEquals(launch, LocalAiProcessManager.GetVerifiedTextLaunchBinding()))
+            return null;
+
+        return new ProfileTarget(descriptor.ModelPath, status.ActiveRole, endpoint, launch);
+    }
+
+    private static bool SameTarget(ProfileTarget expected, ProfileTarget? current) =>
+        current is not null && ReferenceEquals(expected.LaunchGeneration, current.LaunchGeneration)
+        && string.Equals(expected.ProviderEndpoint, current.ProviderEndpoint, StringComparison.Ordinal)
+        && CandidateLaunchScope.SamePath(expected.ModelPath, current.ModelPath);
 
     /// <summary>Starts a profiling run. When <paramref name="requestedRole"/> is given, routes
     /// through SmartRouterService first (directive Phase 8 integration) so the caller doesn't
@@ -54,87 +85,64 @@ public sealed class CapabilityProfilerService
     /// fabricates results for a model that isn't there.</summary>
     public async Task<CapabilityProfileRunDto> StartRunAsync(string? requestedRole, CancellationToken ct)
     {
-        string? modelPath;
-        string? role;
-        if (!string.IsNullOrWhiteSpace(requestedRole))
-        {
-            RouteDecisionDto routed = await _router.ResolveAsync(new RouteRequest { Role = requestedRole }, ct);
-            modelPath = routed.Success ? routed.ModelPath : null;
-            role = routed.ResolvedRole;
-        }
-        else
-        {
-            RuntimeManagerStatus status = await _runtimeManager.GetStatusAsync(ct);
-            bool textRunning = status.Backends.Any(b => b.Backend.StartsWith("text-", StringComparison.Ordinal) && b.Running && b.Healthy);
-            modelPath = textRunning
-                ? (status.ActiveRole != null ? LocalAiPaths.GetRoleModelPathOrNull(status.ActiveRole) : await ResolveLegacyActiveModelPathAsync(ct))
-                : null;
-            role = status.ActiveRole;
-        }
+        RuntimeLoadResult? routed = !string.IsNullOrWhiteSpace(requestedRole)
+            ? await _route(requestedRole, ct).ConfigureAwait(false)
+            : null;
+        ProfileTarget? target = routed is { Success: false } ? null
+            : await _captureTarget(ct).ConfigureAwait(false);
+        if (routed is not null && (string.IsNullOrWhiteSpace(routed.ModelPath) || target is null
+            || !CandidateLaunchScope.SamePath(routed.ModelPath, target.ModelPath)))
+            target = null;
 
         var run = new CapabilityProfileRunDto
         {
             Id = Guid.NewGuid().ToString("N"),
-            ModelPath = modelPath ?? string.Empty,
-            Role = role,
-            Status = modelPath == null ? CapabilityProfileRunStatus.Error : CapabilityProfileRunStatus.Running,
+            ModelPath = target?.ModelPath ?? string.Empty,
+            Role = target?.ActiveRole ?? routed?.Role,
+            Status = target is null ? CapabilityProfileRunStatus.Error : CapabilityProfileRunStatus.Running,
             StartedUtc = DateTime.UtcNow,
-            Error = modelPath == null
-                ? (!string.IsNullOrWhiteSpace(requestedRole)
-                    ? "Could not route to role \"" + requestedRole + "\": no assignment or hardware/runtime failure. See GET /api/v1/router/decisions for details."
-                    : "No text model is currently loaded and healthy. Load one first via POST /api/v1/models/library/{fileName}/load or the Standard/Uncensored toggle.")
+            Error = target is null
+                ? "No healthy managed single-model launch could be verified for profiling. Load an eligible local text model first."
                 : null
         };
         _store.CreateRun(run);
-        if (modelPath == null) return run;
+        if (target is null) return run;
 
-        // Real bug caught by live testing: passing the endpoint's own request-scoped `ct` here
-        // stalls the run after exactly one probe with no error recorded - ASP.NET Core cancels
-        // HttpContext.RequestAborted shortly after the 202 response is sent, and that same token
-        // then cancels the second probe's HTTP call mid-flight; the resulting
-        // OperationCanceledException is deliberately excluded from RunProbesAsync's own catch
-        // (matching AgentWorkerService/VerifierService's convention of never swallowing
-        // cancellation) so it silently escapes the fire-and-forget task, leaving the run stuck at
-        // "running" forever. Fixed by using CancellationToken.None for the background execution,
-        // the exact same choice AutoLabService.CreateExperimentAsync/EvalRunnerService already
-        // make for their own fire-and-forget runs.
-        _ = RunProbesAsync(run.Id, CancellationToken.None);
+        // A 202 response closes the request token. The profiler owns a
+        // separate bounded lifetime for its diagnostic background work.
+        _ = RunProbesAsync(run.Id, target);
         return run;
     }
 
-    /// <summary>Falls back to the pre-existing Standard/Uncensored toggle's own identity
-    /// resolution (AiProfileService.GetStatusAsync + LocalAiPaths.StandardModel/UncensoredModel -
-    /// the exact same pattern AutoLabService.CreateExperimentAsync already uses) for a text
-    /// runtime that was started outside the new generalized-role tracking, e.g. via the legacy
-    /// Standard/Uncensored chat-header toggle rather than the Managed Model Library's Load action.</summary>
-    private async Task<string> ResolveLegacyActiveModelPathAsync(CancellationToken ct)
+    private async Task RunProbesAsync(string runId, ProfileTarget target)
     {
-        AiProfileStatus profile = await _profiles.GetStatusAsync(ct);
-        bool uncensored = string.Equals(profile.TextProfile, "UNCENSORED", StringComparison.OrdinalIgnoreCase);
-        return uncensored ? LocalAiPaths.UncensoredModel : LocalAiPaths.StandardModel;
-    }
-
-    private async Task RunProbesAsync(string runId, CancellationToken ct)
-    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromMinutes(6));
+        CancellationToken ct = budget.Token;
         try
         {
             foreach (Probe probe in BuildProbes())
             {
-                CompletionResult completion = await _client.CompleteAsync(probe.SystemPrompt, probe.UserPrompt, ct);
-                bool passed;
-                string detail;
-                string? rawOutput;
+                if (!SameTarget(target, await _captureTarget(ct).ConfigureAwait(false)))
+                {
+                    StopMixedProfile(runId);
+                    return;
+                }
+                CompletionResult completion = await _client.CompleteAsync(probe.SystemPrompt, probe.UserPrompt, ct).ConfigureAwait(false);
+                if (!SameTarget(target, await _captureTarget(ct).ConfigureAwait(false)))
+                {
+                    StopMixedProfile(runId);
+                    return;
+                }
                 if (!completion.Success)
                 {
-                    passed = false;
-                    detail = "The model call itself failed: " + (completion.Error ?? "unknown error");
-                    rawOutput = null;
+                    // Provider/transport failure tells us nothing about the
+                    // model's capability. Keep prior diagnostics, not a score.
+                    _store.UpdateRunStatus(runId, CapabilityProfileRunStatus.Error, DateTime.UtcNow,
+                        "The local model did not complete a probe; partial results are not used in capability summaries.");
+                    return;
                 }
-                else
-                {
-                    (passed, detail) = probe.Score(completion.Content ?? string.Empty);
-                    rawOutput = completion.Content;
-                }
+                (bool passed, string detail) = probe.Score(completion.Content ?? string.Empty);
+                string? rawOutput = completion.Content;
 
                 _store.AddResult(new CapabilityProbeResultDto
                 {
@@ -149,11 +157,20 @@ public sealed class CapabilityProfilerService
             }
             _store.UpdateRunStatus(runId, CapabilityProfileRunStatus.Completed, DateTime.UtcNow, null);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException)
+        {
+            _store.UpdateRunStatus(runId, CapabilityProfileRunStatus.Error, DateTime.UtcNow,
+                "Profiling was interrupted; partial results are not used in capability summaries.");
+        }
+        catch (Exception ex)
         {
             _store.UpdateRunStatus(runId, CapabilityProfileRunStatus.Error, DateTime.UtcNow, "Profiling run failed: " + ex.Message);
         }
     }
+
+    private void StopMixedProfile(string runId) =>
+        _store.UpdateRunStatus(runId, CapabilityProfileRunStatus.Error, DateTime.UtcNow,
+            "The managed text launch changed during profiling; partial results are not used in capability summaries.");
 
     public List<CapabilityProfileRunDto> ListRuns() => _store.ListRuns();
     public CapabilityProfileRunDto? GetRun(string id) => _store.GetRun(id);
