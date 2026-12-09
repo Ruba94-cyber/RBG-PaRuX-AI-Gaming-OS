@@ -1,3 +1,13 @@
+## 2026-12-09 -- Index TypeScript module suffixes in the V2 repository scan
+
+- This commit (base `8523745`) brings .mts and .cts into the V2 scan with
+  the existing textual projection; initial sync, exact-symbol lookups,
+  incremental content edits, rename and removal now track these files.
+- The previous build found zero of the two test modules. 81 targeted
+  Linux-managed regression tests passed (0 failures or skips). This
+  does not wire the standalone TypeScript AST worker into Core, and
+  native Windows index acceptance was NOT RUN.
+
 ## 2026-12-09 -- Add a bounded TypeScript syntax worker
 
 - This commit (base `3f93985`) adds an offline worker for .ts, .tsx,

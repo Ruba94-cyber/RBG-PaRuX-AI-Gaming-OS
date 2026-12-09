@@ -51,6 +51,40 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
     }
 
     [Fact]
+    public void Version_two_indexes_TypeScript_module_files_and_preserves_incremental_removal_and_rename()
+    {
+        const string esm = "src/entry.mts";
+        const string cjs = "src/compat.cts";
+        const string renamed = "src/adapter.mts";
+        Write(_repoOne, esm, "export function ModuleEntry(value: string) { return value; }");
+        Write(_repoOne, cjs, "export class CommonAdapter {}");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "modules", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "modules" }, VerifyAllHashes = true };
+
+        SemanticRepositorySyncResult initial = Assert.Single(service.Sync(request).Repositories);
+        Assert.True(initial.FullRebuild);
+        Assert.Equal(2, initial.IndexedFiles);
+        Assert.Contains(esm, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "ModuleEntry").MetadataJson);
+        Assert.Contains(cjs, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "CommonAdapter").MetadataJson);
+
+        Write(_repoOne, esm, "export function UpdatedEntry(value: string) { return value; }");
+        File.Move(Path.Combine(_repoOne, cjs), Path.Combine(_repoOne, renamed));
+        SemanticRepositorySyncResult edited = Assert.Single(service.Sync(request).Repositories);
+        Assert.False(edited.FullRebuild);
+        Assert.Equal(1, edited.AddedFiles);
+        Assert.Equal(1, edited.RemovedFiles);
+        Assert.Equal(1, edited.ChangedFiles);
+        Assert.Equal(2, edited.IndexedFiles);
+        Assert.DoesNotContain(graph.ListEntities("symbol"), symbol => symbol.Name == "ModuleEntry");
+        Assert.Contains(renamed, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "CommonAdapter").MetadataJson);
+        Assert.Contains(esm, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "UpdatedEntry").MetadataJson);
+        Assert.DoesNotContain(graph.ListEntities("file"), file => file.Name == cjs);
+    }
+
+    [Fact]
     public void Content_only_change_remains_incremental_when_hash_verification_detects_it()
     {
         Write(_repoOne, "src/Widget.cs", "public sealed class Widget\n{\n    public void OldName() {}\n}\n");

@@ -20,7 +20,7 @@ public sealed partial class SemanticIndexV2Service
     private static readonly Dictionary<(string Database, string Alias), PublicationScope> PublicationScopes = new();
     private static readonly HashSet<string> IndexableExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".cs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".java", ".kt", ".go", ".rb",
+        ".cs", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".java", ".kt", ".go", ".rb",
         ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".rs",
         ".qml", ".xaml", ".cmake",
         ".json", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".config",
