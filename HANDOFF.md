@@ -1,3 +1,26 @@
+## 2026-12-09 -- Establish a real Python AST workload for coding validation
+
+- This commit (base `50e3a6f1`) adds the offline validation worker
+  `tools/validation-runs/python-ast/worker.py`. It parses bounded
+  source text without importing or executing the analyzed project.
+  Class, function and import declarations retain typed spans.
+  Duplicate/malformed frames and syntax or resource limitations
+  are explicit; no paths or broken-source text are echoed.
+- Six CPython 3.12 tests passed. Two serial Linux runs parsed
+  50,000 synthetic documents each and checked
+  112,500 expected declaration rows per run in
+  3.9241/4.254 seconds on Python 3.12.16; identical corpus
+  SHA-256 `83255db9317c03da4eff823e927a2d88e21423991e52727f3d6df2e8f87b4495`, worker SHA-256
+  `eed005d5d37a61f9c127cf0f8c3496c620a9999968f72755f5e758f6d01bb1f0`. The command is
+  `python3.12 tools/validation-runs/python-ast/benchmark.py`.
+- This is Python parser/protocol time only, not a Core index
+  benchmark, mixed-language outcome or competitive comparison.
+  Core does not ship or select this worker. Windows acceptance
+  and package trust for a supported current interpreter remain
+  open. Do not package a legacy Python binary solely to match
+  this fixture's grammar. See [the Python AST API](https://docs.python.org/3.12/library/ast.html)
+  and [the publisher's 3.12 release notes](https://www.python.org/downloads/release/python-31216/).
+
 ## 2026-12-09 -- Keep raw developer-browser screenshots on the managed vision path
 
 - This commit (base `13ba9545`) removes the ordinary Chat route for
