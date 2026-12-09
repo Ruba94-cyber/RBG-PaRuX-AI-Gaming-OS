@@ -9,7 +9,8 @@ namespace PaRuX.Server.Tests;
 
 /// <summary>
 /// BIC-10 opt-in benchmark: a deterministic 50,000-file synthetic repository (C#, Python, TypeScript, Go,
-/// Java in equal parts). Set PARUX_BENCH_50K=1 to run it; the default suite reports it as skipped.
+/// Java in equal parts). PARUX_BENCH_50K=1 keeps that baseline; PARUX_BENCH_50K_JS=1 runs
+/// a separately named cohort that includes JavaScript AST plants. The default suite skips both.
 /// Numbers (initial index time, incremental sync time, retrieval precision@k on planted symbols, managed
 /// memory) are written to the test output only. The test asserts correctness of counts, not speed, so it
 /// can never turn a measurement into a claim.
@@ -22,6 +23,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
     private const int PlantedCount = 25;
     private const int TopK = 5;
     private static readonly string[] Extensions = { ".cs", ".py", ".ts", ".go", ".java" };
+    private static readonly string[] ExtensionsWithJavaScript = [.. Extensions, ".js"];
 
     private readonly ITestOutputHelper _output;
 
@@ -29,6 +31,13 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
     [BenchmarkOptInFact("PARUX_BENCH_50K")]
     public void Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers()
+        => RunCohort(Extensions, "legacy-mixed-v1");
+
+    [BenchmarkOptInFact("PARUX_BENCH_50K_JS")]
+    public void Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers()
+        => RunCohort(ExtensionsWithJavaScript, "js-ast-mixed-v1");
+
+    private void RunCohort(string[] extensions, string cohort)
     {
         string suffix = Guid.NewGuid().ToString("N");
         string stateDir = Path.Combine(Path.GetTempPath(), "parux-bench50k-state-" + suffix);
@@ -42,7 +51,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             for (int index = 0; index < FileCount; index++)
             {
                 string? symbol = PlantedSymbolFor(index);
-                string relative = RelativePath(index);
+                string relative = RelativePath(index, extensions);
                 WriteFile(repoDir, relative, index, version: 1, symbol);
                 if (symbol != null) planted[symbol] = relative.Replace('\\', '/');
             }
@@ -69,11 +78,11 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
             int edits = FileCount / 100; // 1% churn: edits, plus a few adds/removes
             for (int index = 1; index <= edits; index++)
-                WriteFile(repoDir, RelativePath(index * 7), index * 7, version: 2, PlantedSymbolFor(index * 7));
+                WriteFile(repoDir, RelativePath(index * 7, extensions), index * 7, version: 2, PlantedSymbolFor(index * 7));
             for (int index = 0; index < 50; index++)
-                File.Delete(Path.Combine(repoDir, RelativePath(FileCount - 1 - index * 3)));
+                File.Delete(Path.Combine(repoDir, RelativePath(FileCount - 1 - index * 3, extensions)));
             for (int index = 0; index < 50; index++)
-                WriteFile(repoDir, "added/Added" + index.ToString("D4") + Extensions[index % 5], FileCount + index, 1, null);
+                WriteFile(repoDir, "added/Added" + index.ToString("D4") + extensions[index % extensions.Length], FileCount + index, 1, null);
 
             clock.Restart();
             SemanticRepositorySyncResult incremental = service.Sync(new SemanticIndexSyncRequest
@@ -84,6 +93,9 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             long incrementalMs = clock.ElapsedMilliseconds;
             long managedRetainedIncremental = GC.GetTotalMemory(true);
             Assert.False(incremental.FullRebuild);
+            Assert.Equal(edits, incremental.ChangedFiles);
+            Assert.Equal(50, incremental.AddedFiles);
+            Assert.Equal(50, incremental.RemovedFiles);
 
             clock.Restart();
             SemanticRepositorySyncResult noop = service.Sync(new SemanticIndexSyncRequest
@@ -110,7 +122,17 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             }
             search.Stop();
 
-            _output.WriteLine($"BENCH50K files={FileCount} languages=cs,py,ts,go,java generationMs={generation.ElapsedMilliseconds}");
+            // The JS plants use escaped identifier spelling inside the class.
+            // Verify their real persisted symbol projection independently of ranking.
+            if (extensions.Contains(".js", StringComparer.Ordinal))
+            {
+                var javaScriptPlants = planted.Where(item => item.Value.EndsWith(".js", StringComparison.Ordinal)).ToArray();
+                Assert.NotEmpty(javaScriptPlants);
+                foreach ((string name, string file) in javaScriptPlants)
+                    Assert.Contains(graph.ListEntitiesBySource("symbol", RepoIndexService.RepoScope(repoDir) + file), symbol => symbol.Name == name);
+            }
+
+            _output.WriteLine($"BENCH50K files={FileCount} cohort={cohort} languages={string.Join(",", extensions.Select(e => e[1..]))} generationMs={generation.ElapsedMilliseconds}");
             _output.WriteLine($"BENCH50K initialIndexMs={initialMs} indexed={initial.IndexedFiles}");
             _output.WriteLine($"BENCH50K incrementalSyncMs={incrementalMs} added={incremental.AddedFiles} removed={incremental.RemovedFiles} changed={incremental.ChangedFiles}");
             _output.WriteLine($"BENCH50K noopSyncMs={noopMs} changed={noop.ChangedFiles}");
@@ -136,6 +158,24 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
         int planted = Enumerable.Range(0, FileCount).Count(i => PlantedSymbolFor(i) != null);
         Assert.Equal(PlantedCount, planted);
         Assert.Equal(PlantedSymbolFor(2_507), PlantedSymbolFor(2_507));
+    }
+
+    [Fact]
+    public void JavaScript_cohort_contains_all_languages_and_projects_escaped_plant_names()
+    {
+        Assert.Equal(ExtensionsWithJavaScript.Length, Enumerable.Range(0, 12)
+            .Select(i => Path.GetExtension(RelativePath(i, ExtensionsWithJavaScript))).Distinct().Count());
+        const string plant = "PlantedFixture";
+        string root = Path.Combine(Path.GetTempPath(), "parux-js-plant-" + Guid.NewGuid().ToString("N"));
+        const string relative = "fixture/plant.js";
+        try
+        {
+            WriteFile(root, relative, 5, 1, plant);
+            string[] lines = File.ReadAllLines(Path.Combine(root, relative));
+            Assert.Contains("\\u0050lantedFixture", string.Join('\n', lines));
+            Assert.Contains(RepoIndexService.ExtractSymbols(relative, lines), row => row.Name == plant);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
     [Fact]
@@ -181,12 +221,17 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
         }
     }
 
-    internal static string RelativePath(int index) =>
-        $"{Extensions[index % 5].TrimStart('.')}/pkg{index / 5 % 200:D3}/mod{index:D6}{Extensions[index % 5]}";
+    internal static string RelativePath(int index) => RelativePath(index, Extensions);
+
+    private static string RelativePath(int index, IReadOnlyList<string> extensions)
+    {
+        string extension = extensions[index % extensions.Count];
+        return $"{extension[1..]}/pkg{index / extensions.Count % 200:D3}/mod{index:D6}{extension}";
+    }
 
     internal static string? PlantedSymbolFor(int index)
     {
-        // Spread planted symbols across all languages: every 2,003rd file starting at 7 (coprime with 5 so all languages are covered) (25 total).
+        // Spread 25 plants across all languages. The stride is coprime to five and six.
         if (index % 2_003 != 7) return null;
         return "PlantedNeedle" + (index / 2_003).ToString("D2") + "Zq";
     }
@@ -205,6 +250,8 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                      + (needle.Length > 0 ? $"    def {needle}(self):\n        return 'x'\n" : string.Empty),
             ".ts" => $"export class {name} {{\n  version(): number {{ return {version}; }}\n"
                      + (needle.Length > 0 ? $"  {needle}(): string {{ return 'x'; }}\n" : string.Empty) + "}\n",
+            ".js" => $"export class {name} {{\n  version() {{ return {version}; }}\n"
+                     + (needle.Length > 0 ? $"  \\u0050{needle[1..]}() {{ return 'x'; }}\n" : string.Empty) + "}\n",
             ".go" => $"package pkg\n\ntype {name} struct{{}}\n\nfunc (m {name}) Version() int {{ return {version} }}\n"
                      + (needle.Length > 0 ? $"\nfunc (m {name}) {needle}() string {{ return \"x\" }}\n" : string.Empty),
             _ => $"package bench;\npublic class {name} {{\n  public int version() {{ return {version}; }}\n"

@@ -1,3 +1,17 @@
+## 2026-12-09 -- Measure a separate 50,000-file JavaScript AST cohort
+
+- The opt-in `PARUX_BENCH_50K_JS=1` variant adds ECMAScript to the
+  deterministic mixed corpus without changing the existing five-language
+  workload. It checks exact churn counts and verifies escaped JavaScript
+  identifiers in the persisted graph as well as recording retrieval.
+- Linux Release, 17 selected tests passed with no failures or skips.
+  In the six-language cohort: 50,000 indexed, 55.940 s initial index,
+  4.079 s first incremental (500 modified, 50 added, 50 removed),
+  0.301 s no-op, 25/25 planted results at top 1 and top 5, and
+  1,617,747,968 bytes peak whole-process working set. This is one
+  synthetic run, not a speed comparison across different corpora.
+  Native Windows, real repositories, embeddings and LSP remain NOT RUN.
+
 ## 2026-12-09 -- Distinguish speech packages from model verification
 
 - The setup API, Model Hub and Settings distinguish detected Python
