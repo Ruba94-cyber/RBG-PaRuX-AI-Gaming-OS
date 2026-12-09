@@ -144,6 +144,9 @@ public sealed class MicrosoftOAuthDesktopLoopbackTests : IDisposable
         Assert.Equal(binding.RedirectUri, query["redirect_uri"].ToString());
         Assert.Equal(binding.ClientId.ToString("D"), query["client_id"].ToString());
         Assert.Equal(MicrosoftOAuthTransactions.MailReadBasicScope, query["scope"].ToString());
+        Assert.Equal("select_account", query["prompt"].ToString());
+        Assert.False(query.ContainsKey("login_hint"));
+        Assert.False(query.ContainsKey("domain_hint"));
         Assert.Equal("S256", query["code_challenge_method"].ToString());
         Assert.False(query.ContainsKey("client_secret"));
         Assert.False(query.ContainsKey("code_verifier"));

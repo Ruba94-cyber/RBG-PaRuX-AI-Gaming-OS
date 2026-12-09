@@ -107,6 +107,9 @@ internal static class MicrosoftOAuthDesktopLoopback
             ["response_mode"] = "query",
             ["redirect_uri"] = binding.RedirectUri,
             ["scope"] = binding.Scope,
+            // A reviewed linking attempt is selecting an account, not silently
+            // accepting whichever session the system browser already holds.
+            ["prompt"] = "select_account",
             ["state"] = request.State,
             ["code_challenge"] = request.CodeChallenge,
             ["code_challenge_method"] = request.CodeChallengeMethod

@@ -1,3 +1,17 @@
+## 2026-12-09 -- Ask for explicit Microsoft account selection in the reviewed request
+
+- This commit (base `df00504d`) adds the documented account picker to the
+  internal Microsoft desktop authorization request. It sends no account or
+  domain hint, keeps the exact tenant/redirect, and does not broaden the
+  fixed Mail.ReadBasic permission. See the
+  [Microsoft authorization flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow).
+- 159 focused Release managed tests passed, zero failed or skipped.
+  Synthetic numeric-loopback tests exercise the generated request,
+  exact callback shape, unrelated owner/port refusals and revocation.
+- No system browser, provider login, user account or token was used.
+  Production account linking, registration and native verification
+  remain NOT RUN or unimplemented.
+
 ## 2026-12-09 -- Refuse malformed encoding in candidate measurements
 
 - This commit (base `8266de20`) shares the production byte reader with
