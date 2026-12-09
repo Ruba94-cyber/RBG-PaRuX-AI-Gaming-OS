@@ -1,3 +1,19 @@
+## 2026-12-09 -- Check scheduled printable output folders before work and cleanup
+
+- This commit (base `dcfdb43f`) reuses the schedule store's ordinary
+  ancestor-chain check before starting a printable design, around
+  writes and before managed cleanup. A store that cannot be
+  prepared still yields the text draft; no design provider is
+  called for it, and cleanup does not follow an observed redirected
+  directory. Existing non-overwrite pair semantics stay in place.
+- 150 focused Release managed tests passed with no failures or
+  skips. An ordinary missing hierarchy was prepared, and a file
+  in place of a directory preserved both the existing file and
+  draft text without calling the designer.
+- Native NTFS/reparse and adversarial race behavior were NOT RUN.
+  This is an observed-path guard, not a race-proof filesystem
+  lease or resumable artifact checkpoint.
+
 ## 2026-12-09 -- Make printable mesh generation cooperatively cancellable through export
 
 - This commit (base `801132fd`) checks the same token during field

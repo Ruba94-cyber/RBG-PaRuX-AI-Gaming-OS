@@ -67,7 +67,8 @@ internal static class GoalResearchObjects
             try
             {
                 ct.ThrowIfCancellationRequested();
-                Directory.CreateDirectory(folder);
+                if (!TryPrepareOutputFolder(folder))
+                    return new PreparedDraft(draft, folder, []);
                 for (int index = 0; index < ideas.Length; index++)
                 {
                     checkAdmission();
@@ -116,11 +117,40 @@ internal static class GoalResearchObjects
         }
     }
 
+    private const string InvalidOutputFolderMessage =
+        "The scheduled printable output folder or one of its parents is not an ordinary directory.";
+
+    private static InvalidOperationException InvalidOutputFolder() => new(InvalidOutputFolderMessage);
+
+    internal static bool TryPrepareOutputFolder(string folder)
+    {
+        if (!Path.IsPathFullyQualified(folder)) return false;
+        try
+        {
+            if (!GoalResearchApprovalStore.CheckDirectory(folder, InvalidOutputFolder))
+                Directory.CreateDirectory(folder);
+            return GoalResearchApprovalStore.CheckDirectory(folder, InvalidOutputFolder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasOrdinaryOutputFolder(string folder)
+    {
+        try { return GoalResearchApprovalStore.CheckDirectory(folder, InvalidOutputFolder); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        { return false; }
+    }
+
     private static void DiscardPairs(string folder, IReadOnlyList<string> owned)
     {
         foreach (string file in owned)
         {
+            if (!HasOrdinaryOutputFolder(folder)) return;
             DeleteOwned(Path.Combine(folder, file));
+            if (!HasOrdinaryOutputFolder(folder)) return;
             DeleteOwned(Path.Combine(folder, Path.ChangeExtension(file, ".png")));
         }
     }
@@ -129,6 +159,7 @@ internal static class GoalResearchObjects
     {
         if (!IsFileName(name)) throw new InvalidDataException("A plain generated STL file name is required.");
         ct.ThrowIfCancellationRequested();
+        if (!HasOrdinaryOutputFolder(folder)) throw new IOException(InvalidOutputFolderMessage);
         string stlPath = Path.Combine(folder, name);
         string previewPath = Path.Combine(folder, Path.ChangeExtension(name, ".png"));
         bool ownsStl = false, ownsPreview = false, bothWritten = false;
@@ -140,20 +171,22 @@ internal static class GoalResearchObjects
                 await file.WriteAsync(stl, ct).ConfigureAwait(false);
             }
             ct.ThrowIfCancellationRequested();
+            if (!HasOrdinaryOutputFolder(folder)) throw new IOException(InvalidOutputFolderMessage);
             await using (var file = new FileStream(previewPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 ownsPreview = true;
                 await file.WriteAsync(preview, ct).ConfigureAwait(false);
             }
             ct.ThrowIfCancellationRequested();
+            if (!HasOrdinaryOutputFolder(folder)) throw new IOException(InvalidOutputFolderMessage);
             bothWritten = true;
         }
         finally
         {
             if (!bothWritten)
             {
-                if (ownsStl) DeleteOwned(stlPath);
-                if (ownsPreview) DeleteOwned(previewPath);
+                if (ownsStl && HasOrdinaryOutputFolder(folder)) DeleteOwned(stlPath);
+                if (ownsPreview && HasOrdinaryOutputFolder(folder)) DeleteOwned(previewPath);
             }
         }
     }

@@ -138,6 +138,23 @@ public sealed class GoalResearchObjectsTests : IDisposable
     }
 
     [Fact]
+    public async Task Missing_or_invalid_folder_is_resolved_before_admitting_any_design()
+    {
+        Directory.CreateDirectory(_folder);
+        string ordinary = Path.Combine(_folder, "ordinary", "nested");
+        Assert.True(GoalResearchObjects.TryPrepareOutputFolder(ordinary));
+        Assert.True(Directory.Exists(ordinary));
+
+        string leaf = Path.Combine(_folder, "not-a-folder");
+        await File.WriteAllTextAsync(leaf, "ordinary synthetic fixture");
+        var draft = await AddAsync(Draft("tray"), Path.Combine(leaf, "nested"),
+            (_, _) => throw new InvalidOperationException("The design must not start."), () => { },
+            TimeSpan.FromMinutes(1), default);
+        Assert.Null(Assert.Single(draft.Ideas).StlFile);
+        Assert.Equal("ordinary synthetic fixture", await File.ReadAllTextAsync(leaf));
+    }
+
+    [Fact]
     public async Task A_preview_name_collision_preserves_the_other_file_and_removes_only_the_new_stl()
     {
         Directory.CreateDirectory(_folder);
