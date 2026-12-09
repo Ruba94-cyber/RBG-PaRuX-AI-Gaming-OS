@@ -155,6 +155,87 @@ public sealed class ArchiveWorkerAdmissionTests
         Assert.Empty(result.Records);
     }
 
+    [Theory]
+    [InlineData("io")]
+    [InlineData("operation")]
+    [InlineData("timeout")]
+    [InlineData("access")]
+    [InlineData("native")]
+    public async Task Valid_stdout_is_never_published_when_the_exit_transport_cannot_prove_completion(string why)
+    {
+        Exception fault = why switch
+        {
+            "io" => new IOException("Synthetic exit stream I/O."),
+            "operation" => new InvalidOperationException("Synthetic exit handle state."),
+            "timeout" => new TimeoutException("Synthetic exit wait timeout."),
+            "access" => new UnauthorizedAccessException("Synthetic handle denied."),
+            "native" => new System.ComponentModel.Win32Exception("Synthetic platform transport failure."),
+            _ => throw new ArgumentOutOfRangeException(nameof(why))
+        };
+        var admission = new ArchiveWorkerAdmission();
+        var rejected = new TestLease(await MakeOutput()) { Exit = _ => Task.FromException<int>(fault) };
+        var result = await admission.AdmitAsync(rejected.Id, rejected, default);
+
+        Assert.Equal(ArchiveWorkerAdmissionStatus.Discarded, result.Status);
+        Assert.Empty(result.Records);
+        Assert.Equal(1, rejected.ExitCalls);
+        Assert.True(Assert.Single(rejected.StopArgs));
+
+        // This was an observed terminal fault, not unknown cleanup. The
+        // next exact, independent lease should not remain quarantined.
+        var next = new TestLease(await MakeOutput());
+        Assert.Equal(ArchiveWorkerAdmissionStatus.Published,
+            (await admission.AdmitAsync(next.Id, next, default)).Status);
+        Assert.False(Assert.Single(next.StopArgs));
+    }
+
+    [Fact]
+    public async Task Read_write_transport_cannot_publish_even_when_it_contains_a_valid_response()
+    {
+        using Stream valid = await MakeOutput();
+        using var buffer = new MemoryStream();
+        await valid.CopyToAsync(buffer);
+        var lease = new TestLease(new MemoryStream(buffer.ToArray(), writable: true));
+        var result = await new ArchiveWorkerAdmission().AdmitAsync(lease.Id, lease, default);
+
+        Assert.Equal(ArchiveWorkerAdmissionStatus.Discarded, result.Status);
+        Assert.Empty(result.Records);
+        Assert.Equal(0, lease.ExitCalls);
+        Assert.True(Assert.Single(lease.StopArgs));
+    }
+
+    [Fact]
+    public async Task Synchronous_cleanup_refusal_keeps_the_gate_quarantined_after_a_clean_response_and_exit()
+    {
+        var admission = new ArchiveWorkerAdmission();
+        using Stream response = await MakeOutput();
+        var lease = new TestLease(response)
+        {
+            Cleanup = (_, _) => throw new UnauthorizedAccessException("Synthetic cleanup denied before a task could be returned.")
+        };
+        var result = await admission.AdmitAsync(lease.Id, lease, default);
+        Assert.Equal(ArchiveWorkerAdmissionStatus.Discarded, result.Status);
+        Assert.Empty(result.Records);
+        Assert.Equal(1, lease.ExitCalls);
+        Assert.False(Assert.Single(lease.StopArgs));
+
+        using Stream unused = await MakeOutput();
+        var next = new TestLease(unused);
+        Assert.Equal(ArchiveWorkerAdmissionStatus.Rejected, (await admission.AdmitAsync(next.Id, next, default)).Status);
+        Assert.Equal(0, next.OutputGets);
+        Assert.Empty(next.StopArgs);
+    }
+
+    [Fact]
+    public async Task Already_expired_cleanup_does_not_dispatch_a_stop()
+    {
+        using Stream unused = await MakeOutput();
+        var lease = new TestLease(unused);
+        Assert.False(await ArchiveWorkerAdmission.ConfirmCleanupAsync(lease, lease.Id, stop: true,
+            new CancellationToken(canceled: true)));
+        Assert.Empty(lease.StopArgs);
+    }
+
     private static async Task<Stream> MakeOutput(ArchiveWorkerStatus status = ArchiveWorkerStatus.Complete)
     {
         using var wire = new MemoryStream();
@@ -180,10 +261,15 @@ public sealed class ArchiveWorkerAdmissionTests
             return Exit(cancellationToken);
         }
 
-        public async Task StopAndDisposeAsync(bool stop, CancellationToken cancellationToken)
+        public Task StopAndDisposeAsync(bool stop, CancellationToken cancellationToken)
         {
             StopArgs.Add(stop);
-            await Cleanup(stop, cancellationToken);
+            return DisposeAfter(Cleanup(stop, cancellationToken));
+        }
+
+        private async Task DisposeAfter(Task cleanup)
+        {
+            await cleanup;
             stream.Dispose();
         }
     }

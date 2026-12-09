@@ -1,3 +1,16 @@
+## 2026-12-09 -- Exercise exact contained-worker transport failures
+
+- This test-only commit (base `b020b27c`) exercises terminal exit errors
+  after a valid response, a writable response stream, a synchronous cleanup
+  refusal, and an expired cleanup budget. Output is never published in
+  those cases; confirmed exact cleanup permits a new lease, but
+  unconfirmed cleanup keeps the gate quarantined.
+- 75 managed admission, protocol, supervisor and plan tests passed
+  without skips. Fixtures use inert pipes and synthetic errors.
+  No process was launched, and native contained-worker behavior remains
+  NOT RUN. Production behavior and the measured critical type scope are
+  unchanged.
+
 ## 2026-12-09 -- Restore reliable platform and parser coverage contracts
 
 - Exact Linux critical diagnostic on `56ea1ca5` recorded 4,098 / 4,755
