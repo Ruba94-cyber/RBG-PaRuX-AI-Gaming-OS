@@ -51,6 +51,30 @@ namespace PaRuX.Services
 
         private ChatClient() { }
 
+        internal async Task<string> InspectBrowserPngAsync(string png, string goal, CancellationToken ct)
+        {
+            if (png.Length > BrowserLocalVisionLimits.MaximumEncodedCharacters)
+                throw new LocalAiException("The screenshot exceeds the private browser inspection size limit.");
+            ServerBootstrap server = PaRuXServerController.Current.GetCurrentBootstrap();
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                server.Endpoint.TrimEnd('/') + "/api/v1/browser/devtools/inspect-local")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new BrowserLocalVisionRequest(png, goal),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web)), Encoding.UTF8, "application/json")
+            };
+            request.Headers.Add("X-PaRuX-Token", server.Token);
+            using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                throw new LocalAiException(response.StatusCode == System.Net.HttpStatusCode.NotFound
+                    ? "This PaRuX Core does not support private browser inspection. Update Core before trying again."
+                    : "Private browser inspection needs a running PaRuX-managed Standard vision model and a supported screenshot size.");
+            var answer = JsonSerializer.Deserialize<BrowserLocalVisionResponse>(
+                await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            return answer?.Observation is { Length: > 0 and <= BrowserLocalVisionLimits.MaximumObservationCharacters } text
+                ? text : throw new LocalAiException("The private browser inspector did not produce an observation.");
+        }
+
         public Task StreamAsync(
             IReadOnlyList<Models.ChatMessage> history,
             string systemPrompt,

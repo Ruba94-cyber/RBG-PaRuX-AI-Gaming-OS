@@ -1,3 +1,21 @@
+## 2026-12-09 -- Keep raw developer-browser screenshots on the managed vision path
+
+- This commit (base `13ba9545`) removes the ordinary Chat route for
+  browser screenshot pixels. The Desktop calls a dedicated
+  owner-only Core endpoint. It uses only an already-running
+  managed Standard vision peer on attested local loopback; no
+  configured provider, network fallback, auto-load or new disk
+  screenshot is involved. An older Core fails closed.
+- 292 focused Linux-managed payload, browser-owner, API route
+  and release-plan tests passed. The first broader route audit
+  found two pre-existing desktop-only routes missing reviewed
+  DENY entries (Playnite controller status and single-folder
+  knowledge search). Their decisions and refusal regressions
+  are now recorded without changing either route's authority.
+  Real Chromium capture, the
+  Windows vision runtime and OS-level browser egress confinement
+  were not run.
+
 ## 2026-12-09 -- Reuse bounded scratch memory for GPU counter samples
 
 - This commit (base `eba7780a`) reuses one owned allocation within

@@ -312,43 +312,29 @@ namespace PaRuX.Services
 
         public async Task<BrowserResult> InspectScreenshotAsync(string goal, CancellationToken ct)
         {
-            string path = string.Empty;
             try
             {
-                // Screenshots are page content: keep them under PaRuX's root, and sweep crash leftovers first.
-                path = BrowserScreenshotStore.PrepareNewPath(AppPaths.PaRuXRoot, DateTime.UtcNow, TimeSpan.FromHours(1));
+                string purpose = string.IsNullOrWhiteSpace(goal) ? "Describe visible UI, layout and errors." : goal.Trim();
+                if (purpose.Length > BrowserLocalVisionLimits.MaximumGoalCharacters)
+                    return new BrowserResult(false, string.Empty, "Use a shorter screenshot inspection request.");
+                // Remove only old, owned leftovers; new screenshots are not saved to disk.
+                BrowserScreenshotStore.SweepStale(BrowserScreenshotStore.DirectoryUnder(AppPaths.PaRuXRoot),
+                    DateTime.UtcNow, TimeSpan.FromHours(1));
                 bool internetEnabled = await InternetEnabledAsync(ct).ConfigureAwait(false);
                 await EnsureSessionAsync(internetEnabled, ct).ConfigureAwait(false);
                 BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(
                     internetEnabled, ct).ConfigureAwait(false);
                 if (redirectDenied != null) return redirectDenied;
                 JsonElement result = await SendCommandAsync("Page.captureScreenshot", new { format = "png", fromSurface = true }, ct).ConfigureAwait(false);
-                if (!result.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.String)
-                    return new BrowserResult(false, string.Empty, "CDP did not return screenshot data.");
-                await File.WriteAllBytesAsync(path, Convert.FromBase64String(data.GetString()!), ct).ConfigureAwait(false);
-
-                var history = new List<ChatMessage>
-                {
-                    new ChatMessage
-                    {
-                        Role = "user",
-                        Content = "Inspect this screenshot from PaRuX's isolated developer browser. Goal: "
-                            + (string.IsNullOrWhiteSpace(goal) ? "describe visible UI, layout errors and runtime error states" : goal.Trim())
-                            + ". Report only visible evidence; do not assume hidden state.",
-                        Attachments = { new ChatAttachment { FileName = "browser.png", LocalPath = path, MediaType = "image/png" } }
-                    }
-                };
-                var buffer = new StringBuilder();
-                await ChatClient.Current.StreamAsync(
-                    history,
-                    "You are PaRuX's browser UI verifier. Be precise about visible errors, layout, text, controls and state.",
-                    fragment => buffer.Append(fragment), ct).ConfigureAwait(false);
-                string observation = buffer.ToString().Trim();
-                return new BrowserResult(observation.Length > 0, observation,
-                    observation.Length == 0 ? "Vision model returned an empty browser-screenshot observation." : null);
+                if (!result.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.String
+                    || data.GetString() is not { Length: > 0 and <= BrowserLocalVisionLimits.MaximumEncodedCharacters } png)
+                    return new BrowserResult(false, string.Empty, "CDP did not return a bounded screenshot.");
+                string observation = await ChatClient.Current.InspectBrowserPngAsync(png, purpose, ct).ConfigureAwait(false);
+                return new BrowserResult(true, observation);
             }
-            catch (Exception ex) { return new BrowserResult(false, string.Empty, ex.Message); }
-            finally { try { if (File.Exists(path)) File.Delete(path); } catch { } }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (LocalAiException ex) { return new BrowserResult(false, string.Empty, ex.Message); }
+            catch (Exception) { return new BrowserResult(false, string.Empty, "Private browser inspection did not complete."); }
         }
 
         public async Task ResetAsync(CancellationToken ct)

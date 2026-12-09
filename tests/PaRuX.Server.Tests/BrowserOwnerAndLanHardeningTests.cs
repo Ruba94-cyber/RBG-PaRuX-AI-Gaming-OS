@@ -43,6 +43,17 @@ public sealed class BrowserOwnerAndLanHardeningTests : IClassFixture<ApiSecurity
         return (setCookie.Split(';')[0], body.CsrfToken!);
     }
 
+    [Fact]
+    public async Task Desktop_browser_inspection_rejects_bad_input_without_cache_or_fallback()
+    {
+        using HttpClient desktop = DesktopClient();
+        using var rejected = await desktop.PostAsJsonAsync("/api/v1/browser/devtools/inspect-local",
+            new BrowserLocalVisionRequest("not-a-png", "Describe the visible layout."));
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.True(rejected.Headers.CacheControl?.NoStore == true);
+        Assert.DoesNotContain("not-a-png", await rejected.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -109,6 +120,8 @@ public sealed class BrowserOwnerAndLanHardeningTests : IClassFixture<ApiSecurity
     [InlineData("GET", "/api/v1/ai/backends/remote-policy", null)]
     [InlineData("GET", "/api/v1/ai/backends/cloud-fallback", null)]
     [InlineData("GET", "/api/v1/remote/status", null)]
+    [InlineData("GET", "/api/v1/gaming/playnite/controller-session", null)]
+    [InlineData("GET", "/api/v1/knowledge/search-in-source?q=fixture&sourceId=fixture", null)]
     [InlineData("GET", "/api/v1/backup/export", null)]
     [InlineData("POST", "/api/v1/backup/import", null)]
     [InlineData("POST", "/api/v1/remote/config", "{}")]
@@ -205,6 +218,7 @@ public sealed class BrowserOwnerAndLanHardeningTests : IClassFixture<ApiSecurity
     [InlineData("POST", "/api/v1/skills/no-such-id/permissions", "{}")]
     [InlineData("POST", "/api/v1/skills/route", "{}")]
     [InlineData("POST", "/api/v1/orchestrator/tasks/no-such-id/status", "{\"status\":\"running\"}")]
+    [InlineData("POST", "/api/v1/browser/devtools/inspect-local", "{}")]
     [InlineData("POST", "/api/v1/orchestrator/tasks/no-such-id/logs", "{\"message\":\"m\"}")]
     [InlineData("POST", "/api/v1/orchestrator/tasks/no-such-id/worktree", "{\"worktreePath\":\"p\"}")]
     [InlineData("POST", "/api/v1/orchestrator/schedule", null)]

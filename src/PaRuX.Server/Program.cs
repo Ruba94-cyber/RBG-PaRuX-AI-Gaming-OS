@@ -1065,6 +1065,28 @@ app.MapPost("/api/v1/chat/completions", async (
     finally { proposals.CompleteTurn(workbookTurnId, completed); }
 });
 
+app.MapPost(BrowserLocalVisionService.Route, async (BrowserLocalVisionRequest request, HttpContext context,
+    RuntimeManagerService manager, LocalRuntimeService runtime, LocalAiProcessManager process, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    try
+    {
+        return Results.Ok(await new BrowserLocalVisionService(manager, runtime, process).InspectAsync(request, ct));
+    }
+    catch (InvalidDataException)
+    {
+        return Results.BadRequest(new { error = "The browser screenshot or inspection request was not accepted." });
+    }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+    {
+        return Results.Conflict(new { error = "Local browser inspection was paused or timed out." });
+    }
+    catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or IOException)
+    {
+        return Results.Conflict(new { error = "Local browser inspection needs a running PaRuX-managed Standard vision model." });
+    }
+}).RequireDesktopOwner();
+
 app.MapPost("/api/v1/runtime/actions", async (
     RuntimeActionRequest request,
     LocalRuntimeService runtime,

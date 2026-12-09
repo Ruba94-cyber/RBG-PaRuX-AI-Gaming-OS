@@ -185,6 +185,7 @@ DENY GET /api/v1/gaming/mods/drop-in
 DENY GET /api/v1/gaming/mods/skin-studio/drafts
 DENY GET /api/v1/gaming/mods/temporary
 DENY GET /api/v1/gaming/mods/temporary/previews
+DENY GET /api/v1/gaming/playnite/controller-session
 DENY GET /api/v1/gaming/playnite/install/plan
 DENY GET /api/v1/gaming/playnite/install/status
 DENY GET /api/v1/gaming/playnite/settings
@@ -221,6 +222,7 @@ DENY GET /api/v1/knowledge/reembed
 DENY GET /api/v1/knowledge/retrieval
 DENY GET /api/v1/knowledge/retrieval/plan
 DENY GET /api/v1/knowledge/search
+DENY GET /api/v1/knowledge/search-in-source
 DENY GET /api/v1/knowledge/settings
 DENY GET /api/v1/knowledge/sources/{id}/status
 DENY GET /api/v1/knowledge/watched
@@ -460,6 +462,7 @@ DENY POST /api/v1/avatar/engine/install
 DENY POST /api/v1/avatar/generate
 DENY POST /api/v1/avatar/photo
 DENY POST /api/v1/backup/import
+DENY POST /api/v1/browser/devtools/inspect-local
 DENY POST /api/v1/capabilities/runs
 DENY POST /api/v1/chat/code/approvals/{id}/approve
 DENY POST /api/v1/chat/code/approvals/{id}/deny
