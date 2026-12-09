@@ -101,6 +101,7 @@ public static class ContinuousSpeechV2Endpoints
             {
                 (string code, string message) = ex switch
                 {
+                    LocalSpeechAssetsUnavailableException => (OfflineKokoroWorkerPolicy.MissingAssetsCode, OfflineKokoroWorkerPolicy.MissingAssetsMessage),
                     TimeoutException => ("speech_timeout", "The local speech engine took too long. Try a shorter text or retry."),
                     SpeechUnavailableDuringGamingException => (UnavailableDuringGamingException.ErrorCode, "Gaming Mode interrupted local speech. Retry after leaving Gaming Mode."),
                     _ => ("speech_failed", "The local speech engine could not complete this request. Try again.")

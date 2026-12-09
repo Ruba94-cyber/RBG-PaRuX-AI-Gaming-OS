@@ -19,11 +19,7 @@ internal static class SpeechStreamingProtocol
         if (request.Text.Length > MaximumTextCharacters)
             throw new InvalidDataException($"text must be at most {MaximumTextCharacters:N0} characters for one streaming turn.");
 
-        string voice = SpeechVoiceSelector.Resolve(request.Voice, request.Text);
-        if (voice.Length > 80 || voice.Any(char.IsControl)
-            || voice.Any(ch => !(char.IsLetterOrDigit(ch) || ch is '_' or '-')))
-            throw new InvalidDataException("voice contains unsupported characters.");
-        return voice;
+        return SpeechVoiceSelector.ResolvePreset(request.Voice, request.Text, allowBlend: false);
     }
 
     internal static SpeechStreamFrame ParseWorkerFrame(
@@ -67,6 +63,10 @@ internal static class SpeechStreamingProtocol
                 && ttfaElement.TryGetInt64(out long ttfa) ? ttfa : 0,
             DurationSeconds = root.TryGetProperty("durationSeconds", out JsonElement durationElement)
                 && durationElement.TryGetDouble(out double duration) ? duration : 0,
+            ErrorCode = type == "error"
+                && root.TryGetProperty("errorCode", out JsonElement code) && code.ValueKind == JsonValueKind.String
+                && code.GetString() == OfflineKokoroWorkerPolicy.MissingAssetsCode
+                ? OfflineKokoroWorkerPolicy.MissingAssetsCode : null,
             Error = root.TryGetProperty("error", out JsonElement errorElement)
                 ? errorElement.GetString() : null
         };

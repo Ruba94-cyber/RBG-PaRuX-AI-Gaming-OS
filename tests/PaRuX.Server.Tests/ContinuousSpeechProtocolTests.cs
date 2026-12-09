@@ -111,4 +111,14 @@ public sealed class ContinuousSpeechProtocolTests
         Assert.Contains(@"SENTENCE_SPLIT = r""(?<=[.!?])\s+|\n+""", source, StringComparison.Ordinal);
         Assert.Contains("split_pattern=SENTENCE_SPLIT", source, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Worker_reports_only_the_known_local_assets_code_to_the_endpoint()
+    {
+        const string input = """{"id":"fixture","type":"error","sequence":1,"error":"test","errorCode":"speech_assets_missing"}""";
+        Assert.Equal(OfflineKokoroWorkerPolicy.MissingAssetsCode,
+            SpeechStreamingProtocol.ParseWorkerFrame(input, "fixture", 1).ErrorCode);
+        Assert.Null(SpeechStreamingProtocol.ParseWorkerFrame(
+            input.Replace("speech_assets_missing", "unknown_fixture_code"), "fixture", 1).ErrorCode);
+    }
 }

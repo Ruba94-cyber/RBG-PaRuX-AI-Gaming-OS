@@ -1,3 +1,16 @@
+## 2026-12-09 -- Keep speech synthesis presets local and bounded
+
+- Both synthesis interfaces now normalize named presets, not file paths.
+  The legacy one-shot route retains bounded blends of up to four preset
+  names, and the streaming route retains its single-preset contract.
+- Resident, one-shot and streaming synthesis use offline Hub mode. For
+  English, a missing installed phonemizer is reported before invoking
+  a library known to attempt a lazy package download. Streaming reports
+  a stable missing-assets error instead of sending raw worker details.
+- Five Python fixtures and 161 Linux Release tests passed. Six Windows
+  Gaming hard-off tests, real synthesis, native client/driver behavior
+  and packet capture remain NOT RUN.
+
 ## 2026-12-09 -- Use only the existing local Parakeet compatibility snapshot
 
 - Resident and one-shot transcription require the exact existing Parakeet

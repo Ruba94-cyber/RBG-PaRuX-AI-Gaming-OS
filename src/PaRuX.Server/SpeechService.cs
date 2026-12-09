@@ -273,16 +273,13 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     private async Task<SynthesizeResponse> SynthesizeCoreAsync(SynthesizeRequest request, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Text)) throw new InvalidDataException("text is required.");
+        string voice = SpeechVoiceSelector.ResolvePreset(request.Voice, request.Text, allowBlend: true);
         EnsureInferenceAllowed();
         long generation = _admission.Capture();
         PrepareScript();
 
         string outputPath = Path.Combine(Path.GetTempPath(), "parux-tts-" + Guid.NewGuid().ToString("N") + ".wav");
         string textArgPath = Path.Combine(Path.GetTempPath(), "parux-tts-text-" + Guid.NewGuid().ToString("N") + ".txt");
-        string voice = SpeechVoiceSelector.Resolve(request.Voice, request.Text);
-        if (voice.Length > 80 || voice.Contains('"') || voice.Any(char.IsControl))
-            throw new InvalidDataException("voice contains unsupported characters.");
-
         try
         {
             await File.WriteAllTextAsync(textArgPath, request.Text, ct);
@@ -356,7 +353,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     {
         (int exitCode, string stdout, string stderr) = await RunCapturedAsync(VenvPython,
             ["-I", "-X", "utf8", ScriptPath, "synthesize", textPath, voice, outputPath], ct, TimeSpan.FromMinutes(3),
-            admission: _admission, generation: generation);
+            admission: _admission, generation: generation, onlyLocalProbe: true);
         if (exitCode != 0) throw new InvalidOperationException("Synthesis failed: " + Trim(stderr.Length > 0 ? stderr : stdout));
         return ParseLastJsonObject(stdout);
     }
@@ -368,7 +365,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
             if (_disposed) throw new ObjectDisposedException(nameof(SpeechService));
             SpeechWarmWorker Create() => _workerFactory?.Invoke(mode)
                 ?? new SpeechWarmWorker(mode, VenvPython, ScriptPath, _admission, _gamingToken, internet: _internet,
-                    cacheOnlyInference: mode == "transcribe");
+                    cacheOnlyInference: true);
             return mode == "transcribe" ? _sttWorker ??= Create() : _ttsWorker ??= Create();
         }
     }
@@ -413,7 +410,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     private static void WriteScript()
     {
         Directory.CreateDirectory(RuntimeRoot);
-        File.WriteAllText(ScriptPath, ScriptSource);
+        File.WriteAllText(ScriptPath, OfflineKokoroWorkerPolicy.PythonSource + "\n" + ScriptSource);
     }
 
     private async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
@@ -587,14 +584,21 @@ def synthesize(KPipeline, sf, np, pipelines, text_path, voice, output_path):
     with open(text_path, encoding='utf-8') as f:
         text = f.read()
     lang_code = voice[0] if voice else 'a'
-    if lang_code not in pipelines:
-        with contextlib.redirect_stdout(sys.stderr):
-            pipelines[lang_code] = KPipeline(lang_code=lang_code)
-    start = time.monotonic()
     chunks = []
-    with contextlib.redirect_stdout(sys.stderr):
-        for _, _, audio in pipelines[lang_code](text, voice=voice):
-            chunks.append(audio)
+    try:
+        if lang_code not in pipelines:
+            with contextlib.redirect_stdout(sys.stderr):
+                require_local_kokoro_phonemizer(lang_code)
+                pipelines[lang_code] = KPipeline(lang_code=lang_code)
+        start = time.monotonic()
+        with contextlib.redirect_stdout(sys.stderr):
+            for _, _, audio in pipelines[lang_code](text, voice=voice):
+                chunks.append(audio)
+    except Exception as exc:
+        if not is_local_kokoro_asset_failure(exc):
+            raise
+        raise RuntimeError('The selected voice or its local dependencies are unavailable. '
+                           'No speech assets were downloaded.') from None
     full = np.concatenate(chunks) if chunks else np.zeros(0, dtype='float32')
     sf.write(output_path, full, 24000)
     # 'duration' is the audio length (SynthesizeResponse.DurationSeconds); generation time is separate.

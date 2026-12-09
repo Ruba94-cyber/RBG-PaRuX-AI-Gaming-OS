@@ -112,7 +112,11 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
                     }
 
                     if (frame.Type == "error")
+                    {
+                        if (frame.ErrorCode == OfflineKokoroWorkerPolicy.MissingAssetsCode)
+                            throw new LocalSpeechAssetsUnavailableException();
                         throw new InvalidOperationException(frame.Error ?? "Continuous speech worker failed.");
+                    }
 
                     if (frame.Type == "done")
                     {
@@ -165,7 +169,8 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
         KillCurrentProcess();
         ThrowIfUnavailable();
         Directory.CreateDirectory(RuntimeRoot);
-        await File.WriteAllTextAsync(ScriptPath, PythonScriptSource, new UTF8Encoding(false), cancellationToken)
+        await File.WriteAllTextAsync(ScriptPath, OfflineKokoroWorkerPolicy.PythonSource + "\n" + PythonScriptSource,
+            new UTF8Encoding(false), cancellationToken)
             .ConfigureAwait(false);
 
         var info = new ProcessStartInfo
@@ -178,9 +183,12 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        info.ArgumentList.Add("-I");
+        info.ArgumentList.Add("-X");
+        info.ArgumentList.Add("utf8");
         info.ArgumentList.Add(ScriptPath);
         ManagedPythonRuntime.ApplyEnvironment(info);
-        var network = MediaModelChildEnvironment.Capture(_internet);
+        var network = MediaModelChildEnvironment.Capture(_internet, onlyLocalProbe: true);
         MediaModelChildEnvironment.Apply(info, network.CacheOnly);
         info.Environment["TOKENIZERS_PARALLELISM"] = "false";
 
@@ -345,6 +353,7 @@ def pipeline_for(voice):
     lang_code = voice[0] if voice else "a"
     if lang_code not in pipelines:
         with contextlib.redirect_stdout(sys.stderr):
+            require_local_kokoro_phonemizer(lang_code)
             pipelines[lang_code] = KPipeline(lang_code=lang_code)
     return pipelines[lang_code]
 
@@ -422,11 +431,13 @@ for raw in sys.stdin:
             "ttfaMilliseconds": 0 if first_audio_at is None else round((first_audio_at - started) * 1000),
         })
     except Exception as exc:
+        missing = is_local_kokoro_asset_failure(exc)
         emit({
             "id": request_id,
             "type": "error",
             "sequence": sequence,
-            "error": str(exc)[:800],
+            "errorCode": "speech_assets_missing" if missing else None,
+            "error": "The selected local speech assets are unavailable." if missing else str(exc)[:800],
         })
 """;
 }

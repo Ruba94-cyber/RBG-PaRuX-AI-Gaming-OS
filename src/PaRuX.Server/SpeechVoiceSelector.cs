@@ -31,6 +31,20 @@ internal static class SpeechVoiceSelector
         return ForText(text ?? string.Empty);
     }
 
+    /// <summary>Speech requests select named presets, not files. The legacy one-shot route supports blends.</summary>
+    internal static string ResolvePreset(string? requestedVoice, string? text, bool allowBlend)
+    {
+        string voice = Resolve(requestedVoice, text);
+        if (voice.Length > 80)
+            throw new InvalidDataException("Choose a supported voice preset name.");
+        string[] names = voice.Split(',', StringSplitOptions.TrimEntries);
+        if (names.Length > (allowBlend ? 4 : 1)
+            || names.Any(name => name.Length == 0
+                || name.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('_' or '-'))))
+            throw new InvalidDataException("Choose a supported voice preset name.");
+        return string.Join(',', names);
+    }
+
     internal static string ForText(string text)
     {
         int kana = 0, han = 0, devanagari = 0;
