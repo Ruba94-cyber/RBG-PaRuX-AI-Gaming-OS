@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -57,7 +58,7 @@ test('refuses incomplete types, unsupported extensions and unrepresentable or ov
 
 test('command associates results with the exact request and rejects a missing final delimiter', () => {
     const input = JSON.stringify({ schema: 1, id: 21, extension: '.ts', source: 'export type Local = string;' }) +
-        '\n' + JSON.stringify({ schema: 2, id: 22, extension: '.ts', source: '' }) +
+        '\n' + JSON.stringify({ schema: 3, id: 22, extension: '.ts', source: '' }) +
         '\n' + JSON.stringify({ schema: 1, id: 23, extension: '.cts', source: 'type NotRead = string;' });
     const child = spawnSync(process.execPath, [file], { ...options, input });
     assert.equal(child.status, 2);
@@ -94,4 +95,18 @@ test('refuses a same-size modified compiler before evaluating it', async () => {
         assert.equal(child.stderr, '');
         assert.deepEqual(JSON.parse(child.stdout), { schema: 1, id: null, status: 'compiler_unavailable' });
     } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('current protocol binds successful declarations to the exact UTF-8 input', () => {
+    const source = 'export type Résumé = string;\r\n';
+    const input = JSON.stringify({ schema: 2, id: 31, extension: '.mts', source }) + '\n';
+    const child = spawnSync(process.execPath, [file], { ...options, input });
+    assert.equal(child.status, 0);
+    assert.equal(child.stderr, '');
+    const response = JSON.parse(child.stdout);
+    assert.equal(response.schema, 2);
+    assert.equal(response.id, 31);
+    assert.equal(response.status, 'ok');
+    assert.equal(response.sourceSha256, createHash('sha256').update(source, 'utf8').digest('hex'));
+    assert.equal(response.declarations[0].name, 'Résumé');
 });

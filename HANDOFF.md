@@ -1,3 +1,17 @@
+## 2026-12-09 -- Correlate bounded TypeScript declaration pipe replies
+
+- This commit (base `94cc97f`) adds a v2 worker exchange that echoes the
+  SHA-256 of the exact source text on successful replies. The managed
+  client bounds requests and responses, accepts one ordered request at
+  a time, validates field shape and declaration coordinates, and never
+  reuses a partially consumed or failed channel. The worker's original
+  diagnostic protocol remains available.
+- 57 targeted Linux-managed tests and seven actual Node tests passed.
+  A separate source-linked local process test checked two real compiler
+  replies and one typed refusal across C# to Node stdin/stdout.
+- Worker packaging, Core runtime activation/index publication, native
+  Windows and typed multi-language LSP acceptance were NOT RUN.
+
 ## 2026-12-09 -- Index TypeScript module suffixes in the V2 repository scan
 
 - This commit (base `8523745`) brings .mts and .cts into the V2 scan with

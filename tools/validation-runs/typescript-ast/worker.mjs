@@ -11,7 +11,8 @@ const compilerBytes = 9_144_216;
 const compilerSha256 = '569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39';
 const compilerFile = new URL('./node_modules/typescript/lib/typescript.js', import.meta.url);
 
-const schema = 1;
+const originalSchema = 1;
+const boundSchema = 2;
 const maxFrameBytes = 2 * 1024 * 1024;
 const maxCharacters = 256 * 1024;
 const maxDeclarations = 1024;
@@ -127,7 +128,7 @@ export async function makeExtractor() {
     };
 }
 
-async function reply(id, result) {
+async function reply(schema, id, result) {
     if (!process.stdout.write(JSON.stringify({ schema, id, ...result }) + '\n'))
         await once(process.stdout, 'drain');
 }
@@ -142,7 +143,7 @@ async function runWorker() {
             const newline = chunk.indexOf(10, start);
             const end = newline === -1 ? chunk.length : newline;
             if (end - start > frame.length - used) {
-                await reply(null, { status: 'frame_too_large' });
+                await reply(originalSchema, null, { status: 'frame_too_large' });
                 process.exitCode = 2;
                 return;
             }
@@ -155,14 +156,19 @@ async function runWorker() {
             let request;
             try { request = JSON.parse(decoder.decode(data)); } catch {}
             const id = Number.isSafeInteger(request?.id) && request.id >= 1 ? request.id : null;
-            if (id === null || request.schema !== schema || Object.keys(request).length !== 4)
-                await reply(id, { status: 'invalid_request' });
-            else
-                await reply(id, extract(request.source, request.extension));
+            const requestedSchema = request?.schema === boundSchema ? boundSchema : originalSchema;
+            if (id === null || request.schema !== requestedSchema || Object.keys(request).length !== 4)
+                await reply(requestedSchema, id, { status: 'invalid_request' });
+            else {
+                const result = extract(request.source, request.extension);
+                if (requestedSchema === boundSchema && result.status === 'ok')
+                    result.sourceSha256 = createHash('sha256').update(request.source, 'utf8').digest('hex');
+                await reply(requestedSchema, id, result);
+            }
         }
     }
     if (used !== 0) {
-        await reply(null, { status: 'truncated_frame' });
+        await reply(originalSchema, null, { status: 'truncated_frame' });
         process.exitCode = 2;
     }
 }
@@ -171,6 +177,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     try { await runWorker(); }
     catch {
         process.exitCode = 2;
-        await reply(null, { status: 'compiler_unavailable' });
+        await reply(originalSchema, null, { status: 'compiler_unavailable' });
     }
 }
