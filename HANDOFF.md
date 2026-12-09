@@ -1,3 +1,21 @@
+## 2026-12-09 -- Generate one storyboard scene narration from normal Chat
+
+- An exact English or Italian command reads the supplied line with the
+  installed local speech engine. It does not create an Artifact, install
+  assets, or send content to a cloud voice provider.
+- Store only canonical WAV under the current conversation and scene
+  revision. A prior narration must be detached before replacement.
+  Stop, Gaming and a changed scope do not attach late output. The new
+  track works with existing narrated export and the new normal-Chat
+  detach alias; the prior track file is not deleted.
+- The first regression run caught a duplicate export alias that relaxed
+  the existing pin check. The original pin requirement remains in force.
+  Linux Release: 210 storyboard, WAV, speech and plan regression tests
+  passed with zero failures or skips. Five supplementary source-linked
+  checks used synthetic PCM to exercise attachment, byte readback,
+  an existing track, a chat switch, Stop and failed-save cleanup.
+  Native WinUI, voice synthesis, playback and montage remain NOT RUN.
+
 ## 2026-12-09 -- Bind calibration timing to the current job's image
 
 - A calibration submits a unique SaveImage prefix per sample and accepts

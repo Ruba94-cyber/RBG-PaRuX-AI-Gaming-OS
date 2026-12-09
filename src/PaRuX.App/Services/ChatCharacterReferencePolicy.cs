@@ -31,6 +31,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string StoryNarrationClear = "story-narration-clear";
     internal const int MaximumScenes = 12;
     private const int MaximumSceneTextLength = 2300;
+    internal const int MaximumNarrationTextLength = 220;
     internal const int MaximumNewScenesPerRender = 3;
     internal const long MaximumBytes = 20L * 1024 * 1024;
 
@@ -71,6 +72,7 @@ internal static class ChatCharacterReferencePolicy
         // An explicitly addressed scene is never a generic media prompt. The storyboard handler
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
+        if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
@@ -95,6 +97,10 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:animate storyboard scene (?<number>-?[0-9]+)|anima la scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex DetachSceneNarrationFollowUp = new(
+        @"^(?:detach narration from storyboard scene (?<number>-?[0-9]+)|scollega la narrazione dalla scena (?<number>-?[0-9]+) dello storyboard)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static string? TryStoryboardMediaFollowUp(string text)
     {
         if (text.Length > 96) return null;
@@ -107,12 +113,35 @@ internal static class ChatCharacterReferencePolicy
         if (video.Success)
             return TrySceneNumber(video.Groups["number"].Value, out int videoScene)
                 ? FormattableString.Invariant($"video {videoScene}") : "invalid";
+        Match detach = DetachSceneNarrationFollowUp.Match(text);
+        if (detach.Success)
+            return TrySceneNumber(detach.Groups["number"].Value, out int narrationScene)
+                ? FormattableString.Invariant($"narration-clear {narrationScene}") : "invalid";
         return text.ToLowerInvariant() switch
         {
             "check the storyboard clips" or "controlla le clip dello storyboard" => "check",
             "export the storyboard without narration" or "esporta lo storyboard senza narrazione" => "assemble",
             _ => null
         };
+    }
+
+    private static readonly Regex NarrateSceneFollowUp = new(
+        @"^(?:narrate storyboard scene (?<number>-?[0-9]+)|narra la scena (?<number>-?[0-9]+) dello storyboard):(?<line>[\s\S]*)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? TryStoryboardNarrationFollowUp(string text)
+    {
+        bool english = text.StartsWith("narrate storyboard scene ", StringComparison.OrdinalIgnoreCase);
+        bool italian = text.StartsWith("narra la scena ", StringComparison.OrdinalIgnoreCase);
+        if (!english && !italian) return null;
+        if (text.Length > 2400)
+            return english || text.Contains(" dello storyboard:", StringComparison.OrdinalIgnoreCase) ? "invalid" : null;
+        Match match = NarrateSceneFollowUp.Match(text);
+        if (!match.Success) return null;
+        string line = match.Groups["line"].Value.Trim();
+        return TrySceneNumber(match.Groups["number"].Value, out int scene)
+            && IsBoundedLine(line, MaximumNarrationTextLength)
+            ? FormattableString.Invariant($"narrate {scene} {line}") : "invalid";
     }
 
     private static readonly Regex RemoveSceneFollowUp = new(
@@ -171,7 +200,7 @@ internal static class ChatCharacterReferencePolicy
                 or "ripristina l'ultima scena rimossa dallo storyboard" => "restore",
             "show the character storyboard" or "mostra lo storyboard del personaggio" => "show",
             "render the missing storyboard scenes" or "genera le scene mancanti dello storyboard" => "render",
-            "export the storyboard with narration" or "esporta lo storyboard con la narrazione" => "assemble-narrated",
+            "export the storyboard with narration" or "esporta lo storyboard con la narrazione" or "esporta lo storyboard con narrazione" => "assemble-narrated",
             _ => null
         };
     }
@@ -293,6 +322,14 @@ internal static class ChatCharacterReferencePolicy
                 return new("move", string.Empty, source, destination);
             return new("invalid", string.Empty);
         }
+        if (command == "narrate")
+        {
+            string[] narration = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+            if (narration.Length == 2 && TrySceneNumber(narration[0], out int scene)
+                && IsBoundedLine(narration[1].Trim(), MaximumNarrationTextLength))
+                return new("narrate", narration[1].Trim(), scene);
+            return new("invalid", string.Empty);
+        }
         if ((command is "image" or "video" or "narration" or "narration-clear" or "remove") && TrySceneNumber(value, out int number))
             return new(command, string.Empty, number);
         return new("invalid", string.Empty);
@@ -408,6 +445,10 @@ internal static class ChatCharacterReferencePolicy
         return board != null && board.ScopeId == target.ScopeId && System.Linq.Enumerable.Any(board.Scenes,
             scene => scene.Id == target.SceneId && scene.RevisionId == target.RevisionId);
     }
+
+    internal static bool MayWriteGeneratedNarration(Conversation chat, NarrationTarget target, bool gaming) =>
+        !gaming && MatchesNarrationTarget(chat, target) && !HasActiveStoryJobs(chat)
+        && ActiveNarration(chat, target) is null;
 
     internal static ChatMessage? ActiveNarration(Conversation chat, NarrationTarget target)
     {

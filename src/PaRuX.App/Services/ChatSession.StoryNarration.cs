@@ -20,32 +20,70 @@ public sealed partial class ChatSession
     }
 
     // Only the native file chooser calls this. The composer supplies a scene number, never a path.
-    internal async Task AttachStoryNarrationFromPickerAsync(Conversation owner,
-        ChatCharacterReferencePolicy.NarrationTarget target, string selectedFilePath)
+    internal Task AttachStoryNarrationFromPickerAsync(Conversation owner,
+        ChatCharacterReferencePolicy.NarrationTarget target, string selectedFilePath) =>
+        SaveStoryNarrationAsync(owner, target, generated: false, token =>
+            StoryNarrationWav.ReadPickedAsync(selectedFilePath,
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), token));
+
+    private async Task GenerateStoryNarrationAsync(int scene, string text)
     {
-        if (!ReferenceEquals(owner, Conversation) || IsBusy || _characterIntake
-            || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)) return;
+        Conversation owner = Conversation;
+        if (ChooseStoryNarrationTarget(scene) is not { } target || GamingManager.Current.IsActive
+            || ChatCharacterReferencePolicy.HasActiveStoryJobs(owner))
+        {
+            RecordStoryNotice(T("Choose an existing scene in this saved storyboard, outside Gaming Mode and after other scene work stops.",
+                "Scegli una scena esistente nello storyboard salvato, fuori dalla modalità Gaming e dopo la fine degli altri lavori sulle scene."), error: true);
+            return;
+        }
+        if (ChatCharacterReferencePolicy.ActiveNarration(owner, target) != null)
+        {
+            RecordStoryNotice(T("This scene already has narration. Say Detach narration from storyboard scene N before generating another track.",
+                "Questa scena ha già una narrazione. Scrivi Scollega la narrazione dalla scena N dello storyboard prima di generare un’altra traccia."), error: true);
+            return;
+        }
+        await SaveStoryNarrationAsync(owner, target, generated: true, async token =>
+        {
+            byte[] wave = await SpeechClient.Current.SynthesizeBytesAsync(text, voice: null, ct: token);
+            token.ThrowIfCancellationRequested();
+            return StoryNarrationWav.Parse(wave);
+        });
+    }
+
+    private async Task SaveStoryNarrationAsync(Conversation owner,
+        ChatCharacterReferencePolicy.NarrationTarget target, bool generated,
+        Func<CancellationToken, Task<StoryNarrationWav.Audio>> intake)
+    {
+        bool StillOwnsScene() => ReferenceEquals(owner, Conversation)
+            && ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
+            && (!generated || ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, GamingManager.Current.IsActive));
+        if (IsBusy || _characterIntake || !StillOwnsScene()) return;
         using var cts = new CancellationTokenSource();
         _cts = cts;
         IsBusy = true;
-        Status = T("Checking narration WAV locally…", "Verifica locale del WAV di narrazione…");
+        Status = generated ? T("Generating narration with the offline voice…", "Generazione della narrazione con la voce offline…")
+            : T("Checking narration WAV locally…", "Verifica locale del WAV di narrazione…");
         RaiseState();
         string? pendingPath = null;
         try
         {
-            var audio = await StoryNarrationWav.ReadPickedAsync(selectedFilePath,
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), cts.Token);
-            if (!ReferenceEquals(owner, Conversation) || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)) return;
+            var audio = await intake(cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            if (!StillOwnsScene()) return;
             StorageQuotaService.EnsureCapacity(audio.Bytes.LongLength);
             string directory = StoryNarrationWav.ScopedDirectory(StoryNarrationRoot, target);
             var saved = await StoryNarrationWav.SaveAsync(directory, audio, cts.Token);
             pendingPath = saved.FullPath;
             cts.Token.ThrowIfCancellationRequested();
-            if (!ReferenceEquals(owner, Conversation) || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)) return;
+            if (!StillOwnsScene()) return;
             string duration = audio.DurationSeconds.ToString("0.00", System.Globalization.CultureInfo.CurrentUICulture);
             if (!PersistStoryNarrationMarker(owner, target, saved.Receipt,
-                T($"Local narration attached ({duration} s). Play it here or use /character story assemble-narrated to include it in the export.",
-                    $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui o includerla nel filmato con /character story assemble-narrated.")))
+                generated
+                    ? T($"Offline narration generated ({duration} s). Play it here or say Export the storyboard with narration.",
+                        $"Narrazione generata offline ({duration} s). Ascoltala qui o scrivi Esporta lo storyboard con narrazione.")
+                    : T($"Local narration attached ({duration} s). Play it here or use /character story assemble-narrated to include it in the export.",
+                        $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui o includerla nel filmato con /character story assemble-narrated."),
+                generated))
             {
                 RecordStoryNotice(T("The narration could not be linked to this scene. The new copy was not kept.",
                     "Non è stato possibile associare la narrazione a questa scena. La nuova copia non è stata conservata."), error: true);
@@ -56,22 +94,31 @@ public sealed partial class ChatSession
         catch (OperationCanceledException)
         {
             if (ReferenceEquals(owner, Conversation))
-                RecordStoryNotice(T("Narration attachment stopped.", "Associazione della narrazione interrotta."));
+                RecordStoryNotice(generated
+                    ? T("Narration generation stopped.", "Generazione della narrazione interrotta.")
+                    : T("Narration attachment stopped.", "Associazione della narrazione interrotta."));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or NotSupportedException
-            or UnauthorizedAccessException or System.Security.SecurityException)
+            or UnauthorizedAccessException or System.Security.SecurityException or LocalAiException
+            or FormatException or System.Net.Http.HttpRequestException)
         {
             if (ReferenceEquals(owner, Conversation))
-                RecordStoryNotice(T("Choose a local WAV in your profile: 16-bit PCM, 1 or 2 channels, 16/24/44.1/48 kHz, at most 20 seconds.",
-                    "Scegli un WAV locale nel tuo profilo: PCM a 16 bit, 1 o 2 canali, 16/24/44,1/48 kHz, al massimo 20 secondi."), error: true);
+                RecordStoryNotice(generated
+                    ? T("Could not produce a local narration of at most 20 seconds. Check the offline voice is installed, or try a shorter line.",
+                        "Non è stato possibile generare una narrazione locale di massimo 20 secondi. Verifica che la voce offline sia installata o prova un testo più breve.")
+                    : T("Choose a local WAV in your profile: 16-bit PCM, 1 or 2 channels, 16/24/44.1/48 kHz, at most 20 seconds.",
+                        "Scegli un WAV locale nel tuo profilo: PCM a 16 bit, 1 o 2 canali, 16/24/44,1/48 kHz, al massimo 20 secondi."), error: true);
         }
         finally
         {
             if (pendingPath != null) { try { File.Delete(pendingPath); } catch { } }
-            if (ReferenceEquals(_cts, cts)) _cts = null;
-            IsBusy = false;
-            Status = null;
-            RaiseState();
+            if (ReferenceEquals(_cts, cts))
+            {
+                _cts = null;
+                IsBusy = false;
+                Status = null;
+                RaiseState();
+            }
         }
     }
 
@@ -140,7 +187,7 @@ public sealed partial class ChatSession
     }
 
     private bool PersistStoryNarrationMarker(Conversation owner, ChatCharacterReferencePolicy.NarrationTarget target,
-        StoryNarrationReceipt? receipt, string text)
+        StoryNarrationReceipt? receipt, string text, bool generated = false)
     {
         var marker = new ChatMessage
         {
@@ -154,7 +201,9 @@ public sealed partial class ChatSession
         };
         lock (_persistGate)
         {
-            if (!ReferenceEquals(owner, Conversation) || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)) return false;
+            if (!ReferenceEquals(owner, Conversation) || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
+                || (generated && !ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, GamingManager.Current.IsActive)))
+                return false;
             owner.Messages.Add(marker);
             bool saved = false;
             try { saved = HistoryStore.Save(owner); }

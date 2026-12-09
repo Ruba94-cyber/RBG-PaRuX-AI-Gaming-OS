@@ -967,4 +967,94 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
             Attachments = image == null ? [] : [image] };
 
     public void Dispose() => _root.Delete(recursive: true);
+
+    [Theory]
+    [InlineData("Narrate storyboard scene 2: At dawn, the boat reached the shore.", 2, "At dawn, the boat reached the shore.")]
+    [InlineData("Narra la scena 3 dello storyboard: Finalmente piovve.", 3, "Finalmente piovve.")]
+    [InlineData("/character story narrate 1 The sun rose.", 1, "The sun rose.")]
+    public void Explicit_local_narration_is_routed_to_one_scene_with_the_exact_script(string text, int scene, string script)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal("narrate", command.Operation);
+        Assert.Equal(scene, command.Number);
+        Assert.Equal(script, command.Text);
+    }
+
+    [Theory]
+    [InlineData("Narrate storyboard scene 0: One line.")]
+    [InlineData("Narra la scena 13 dello storyboard: La nave partì.")]
+    [InlineData("Narrate storyboard scene 2:")]
+    [InlineData("Narrate storyboard scene 2: line one\nline two")]
+    [InlineData("/character story narrate 2")]
+    public void Malformed_narration_does_not_fall_through_to_a_new_chat_or_media_job(string text)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+    }
+
+    [Fact]
+    public void Generated_narration_can_only_fill_an_empty_current_scene_in_the_same_saved_conversation()
+    {
+        Conversation chat = new();
+        chat.Messages.Add(Action(chat, "pin", CreateImage(), new string('A', 64)));
+        AddStoryRecord(chat, "story-start", "At sea");
+        string scene = AddStoryRecord(chat, "story-scene", "Boat | On the boat | Row").MessageId!;
+        var target = ChatCharacterReferencePolicy.MakeNarrationTarget(chat, 1)!;
+        Assert.True(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, target, gaming: false));
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, target, gaming: true));
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(ConversationBranching.Duplicate(chat), target, gaming: false));
+
+        ChatMessage attached = AddStoryRecord(chat, "story-narration", "attached", role: "assistant");
+        attached.CharacterStoryScopeId = target.ScopeId;
+        attached.CharacterStorySceneId = target.RevisionId;
+        attached.CharacterStoryNarration = new(Guid.NewGuid().ToString("N"), new string('A', 64), 46, 1, 16_000, 1);
+        Assert.Same(attached, ChatCharacterReferencePolicy.ActiveNarration(chat, target));
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, target, gaming: false));
+
+        AddStoryRecord(chat, "story-edit", "Boat | On the boat at night | Row").CharacterStorySceneId = scene;
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, target, gaming: false));
+        Assert.True(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(
+            chat, ChatCharacterReferencePolicy.MakeNarrationTarget(chat, 1)!, gaming: false));
+    }
+
+    [Fact]
+    public void Narration_limits_do_not_truncate_text_or_reinterpret_ordinary_discussion()
+    {
+        foreach (int length in new[] { 221, 2401 })
+        {
+            var route = ChatCharacterReferencePolicy.Parse("Narrate storyboard scene 2: " + new string('a', length), RouteKind.ChatNormal);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+            Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+        }
+        var discussion = ChatCharacterReferencePolicy.Parse("Can you suggest how to narrate storyboard scene 2?", RouteKind.ChatNormal);
+        Assert.Null(discussion.Action);
+        Assert.Equal("narration", ChatCharacterReferencePolicy.ParseStoryCommand("narration 2").Operation);
+    }
+
+    [Theory]
+    [InlineData("Export the storyboard with narration.")]
+    [InlineData("Esporta lo storyboard con narrazione.")]
+    public void Narrated_export_alias_never_requests_a_silent_montage(string text)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        Assert.Equal("assemble-narrated", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+        Assert.Null(ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: false).Action);
+    }
+
+    [Theory]
+    [InlineData("Detach narration from storyboard scene 2.")]
+    [InlineData("Scollega la narrazione dalla scena 2 dello storyboard.")]
+    public void Normal_chat_detach_selects_the_exact_scene_without_starting_synthesis(string text)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal("narration-clear", command.Operation);
+        Assert.Equal(2, command.Number);
+    }
+
 }
