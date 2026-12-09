@@ -1,3 +1,21 @@
+## 2026-12-09 -- Reduce per-candidate lexical work in repository search
+
+- This commit (base `7a87752`) counts the same distinct ASCII and
+  camel-case terms using spans and the exact existing goal tokens
+  rather than building token lists and sets for every indexed entity.
+  Ranking, history boosts, scope, and semantic embedding logic are
+  unchanged. Empty lexical queries without embeddings do not scan rows.
+- 65 targeted Linux-managed tests passed (including 10,000 seeded
+  old/new overlap comparisons) plus the opt-in actual 50,000-file
+  TypeScript benchmark. It found the same 25/25 top-1 and top-5
+  results. The 25-query phase measured 19.619 s versus the prior
+  22.601 s. Initial/incremental timings varied to 64.709/3.818 s
+  (no improvement claimed there). No-op was 0.276 s.
+- A separate isolated loop also matched all hit counts; isolated
+  tokenizer time and allocations are not whole-app evidence.
+  Native Windows, real repositories, and embedding-backed measured
+  comparisons were NOT RUN.
+
 ## 2026-12-09 -- Receive reviewed Microsoft callbacks on the exact loopback port
 
 - This commit (base `c4675f9`) adds an internal one-attempt receiver

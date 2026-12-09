@@ -1605,9 +1605,11 @@ public sealed class RepoIndexService
         MarkUsed(repoRoot);
         HashSet<string> goalTokens = Tokenize(goalText);
         float[]? goalEmbedding = _embeddings?.TryEmbed(goalText);
+        if (goalTokens.Count == 0 && goalEmbedding is null)
+            return new RepoContextPack { RelevantFiles = new List<string>(), RelevantSymbols = new List<string>() };
 
         List<string> files = _graph.ListEntitiesBySourcePrefix(EntityTypeFile, prefix)
-            .Select(entity => (Entity: entity, Lexical: Overlap(goalTokens, Tokenize(entity.Name))))
+            .Select(entity => (Entity: entity, Lexical: CountLexicalMatches(entity.Name, goalTokens)))
             .Where(item => item.Lexical > 0)
             .Select(item => (Path: item.Entity.Name, Score: item.Lexical + HistoryBoost(item.Entity.MetadataJson)))
             .OrderByDescending(item => item.Score)
@@ -1634,7 +1636,7 @@ public sealed class RepoIndexService
 
     private double ScoreSymbol(ContextEntityDto entity, HashSet<string> goalTokens, float[]? goalEmbedding)
     {
-        double keywordScore = Overlap(goalTokens, Tokenize(entity.Name));
+        double keywordScore = CountLexicalMatches(entity.Name, goalTokens);
         double relevance = keywordScore;
         if (goalEmbedding != null && entity.MetadataJson != null)
         {
@@ -1722,7 +1724,7 @@ public sealed class RepoIndexService
         }
         return words.Select(word => word.ToLowerInvariant())
             .Where(word => word.Length > 1 && !StopWords.Contains(word))
-            .ToHashSet();
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     private static IEnumerable<string> SplitCamelCase(string word)
@@ -1743,8 +1745,48 @@ public sealed class RepoIndexService
         return parts;
     }
 
-    private static int Overlap(HashSet<string> goalTokens, HashSet<string> candidateTokens) =>
-        goalTokens.Count(candidateTokens.Contains);
+    /// <summary>Same ASCII words, camel-case components, and distinct overlap as Tokenize,
+    /// without building token strings/sets for every indexed candidate on every query.</summary>
+    internal static int CountLexicalMatches(string text, HashSet<string> goalTokens)
+    {
+        if (goalTokens.Count == 0) return 0;
+        var lookup = goalTokens.GetAlternateLookup<ReadOnlySpan<char>>();
+        string? first = null;
+        HashSet<string>? additional = null;
+        ReadOnlySpan<char> content = text.AsSpan();
+        int at = 0;
+        while (at < content.Length)
+        {
+            while (at < content.Length && !IsAsciiWord(content[at])) at++;
+            if (at == content.Length) break;
+            int wordStart = at;
+            int partStart = at++;
+            while (at < content.Length && IsAsciiWord(content[at]))
+            {
+                if (IsAsciiUpper(content[at]) && !IsAsciiUpper(content[at - 1]))
+                {
+                    Record(content[partStart..at]);
+                    partStart = at;
+                }
+                at++;
+            }
+            Record(content[wordStart..at]);
+            if (partStart != wordStart) Record(content[partStart..at]);
+        }
+        return first is null ? 0 : 1 + (additional?.Count ?? 0);
+
+        void Record(ReadOnlySpan<char> candidate)
+        {
+            if (candidate.Length < 2 || !lookup.TryGetValue(candidate, out string? key)) return;
+            if (first is null) { first = key; return; }
+            // The alternate lookup returns the canonical value already in the goal set.
+            if (string.Equals(first, key, StringComparison.Ordinal)) return;
+            (additional ??= new HashSet<string>(StringComparer.Ordinal)).Add(key);
+        }
+
+        static bool IsAsciiUpper(char value) => value is >= 'A' and <= 'Z';
+        static bool IsAsciiWord(char value) => value is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9';
+    }
 
     private Dictionary<string, FileHistoryEvidence> ProbeGitHistory(string root)
     {
