@@ -72,6 +72,23 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Empty(_index.ScanChunks(null, 0));
     }
 
+    [Fact]
+    public async Task Corpus_scan_preserves_a_real_heading_matching_the_synthetic_file_label()
+    {
+        W("guide.md", "# file name\nFile: published baseline record.\n");
+        await Index();
+
+        var file = Assert.Single(_index.FindFiles("guide.md", new[] { "s1" }));
+        var scan = Assert.Single(_index.ScanChunks(new[] { "s1" }, 10));
+        Assert.Equal("file name", scan.Position.Heading);
+        Assert.Contains("File: published baseline record.", scan.Text);
+        Assert.DoesNotContain("File: guide.md", scan.Text);
+
+        var passage = Assert.Single(_index.GetPassages(file.Id));
+        Assert.Equal(scan.Text, passage.Text);
+        Assert.Equal(scan.Position, passage.Position);
+    }
+
     [Theory]
     [InlineData(13, true)] // SQLITE_FULL
     [InlineData(5, false)] // SQLITE_BUSY

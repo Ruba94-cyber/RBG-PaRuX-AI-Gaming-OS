@@ -1,3 +1,16 @@
+## 2026-12-09 -- Preserve real document headings in corpus scans
+
+- This commit (base `e62fdd3e`) excludes only the reserved synthetic
+  filename ordinal from corpus and passage results. A document-authored
+  heading is no longer treated as an internal marker. Both index insertion
+  paths already reserve that ordinal; there is no schema change or reindex.
+- The production Linux Core code indexed a synthetic Markdown file into
+  SQLite in an independent before/after check: zero corpus results before,
+  one exact passage after, without returning the synthetic filename row.
+- 184 focused Release managed tests passed, zero failed, three skipped.
+  The Windows archive cases and opt-in large source-registry comparison
+  were not run. Native Windows document UI and real-user data are NOT RUN.
+
 ## 2026-12-09 -- Reject incomplete HTTP transfers in the engine benchmark
 
 - This commit (base `d042db44`) consumes decoded HTTP chunks rather than

@@ -1129,7 +1129,9 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
         }
     }
 
-    /// <summary>The text of one indexed file as passages (overlapping chunks are merged back, the synthetic file-name chunk is left out).</summary>
+    /// <summary>The text of one indexed file as passages (overlapping chunks are merged back).</summary>
+    // The regular and staged PDF writers both reserve ordinal zero for the
+    // synthetic file-name chunk; a document heading is never an internal discriminator.
     public IReadOnlyList<IndexedPassage> GetPassages(long fileId)
     {
         EnsureSchema();
@@ -1139,7 +1141,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
             cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,k.archive_member_path
-FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f ORDER BY k.ord;";
+FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND k.ord>0 ORDER BY k.ord;";
             cmd.Parameters.AddWithValue("$f", fileId);
             using SqliteDataReader r = cmd.ExecuteReader();
             DocumentPosition? groupPos = null;
@@ -1154,7 +1156,6 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f ORDE
                 {
                     ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(7) ? null : r.GetString(7))
                 };
-                if (pos.Heading == "file name" && text.StartsWith("File: ", StringComparison.Ordinal)) continue;
                 bool continues = groupPos != null && SamePlace(groupPos, pos) && pos.CharOffset >= groupStart && pos.CharOffset <= groupStart + merged.Length;
                 if (!continues)
                 {
@@ -1186,7 +1187,7 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f ORDE
             using SqliteCommand cmd = c.CreateCommand();
             cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,k.archive_member_path
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id
-WHERE f.duplicate_of IS NULL AND (k.heading IS NULL OR k.heading <> 'file name')"
+WHERE f.duplicate_of IS NULL AND k.ord>0"
                 + AppendSourceRestriction(cmd, sourceIds, "f") + " ORDER BY f.id,k.ord LIMIT $limit;";
             cmd.Parameters.AddWithValue("$limit", max);
             using SqliteDataReader r = cmd.ExecuteReader();
