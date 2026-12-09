@@ -1,3 +1,18 @@
+## 2026-12-09 -- Reduce offline 3D wireframe raster cost
+
+- This commit (base `1bc5b3ae`) fills each frame background in bulk and
+  bounds line raster work to the visible sample interval, preserving the
+  original sample grid, rounding and pixels at the viewport boundary.
+- 96 focused Release managed tests passed, zero failed or skipped,
+  including an off-screen endpoint crossing and the release-plan contracts.
+- On the same Linux CPU, the original and updated rasterizers produced
+  120 byte-identical seeded frames. A warmed, alternating synthetic benchmark
+  with 1,200 triangles at 420×288 measured median batch averages of
+  4.104 to 3.720 ms/frame centered and 5.961 to 4.325 ms/frame panned.
+  These are raster-only results, not native app latency.
+- Native Windows WinUI input, rendering and large real STL/GLB assets
+  remain NOT RUN. This does not add textures or new editing operations.
+
 ## 2026-12-09 -- Withhold contradictory token reporting without discarding the answer
 
 - This commit (base `8e7dcea2`) reconciles explicit provider usage within one

@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
 using PaRuX.Server;
@@ -207,13 +208,9 @@ internal sealed class PrintableStlViewport
         const float radians = MathF.PI / 180;
         Matrix4x4 rotation = Matrix4x4.CreateRotationZ(yaw % 360 * radians)
             * Matrix4x4.CreateRotationX(Math.Clamp(pitch, -89, 89) * radians);
-        for (int i = 0; i < frame.Length; i += 4)
-        {
-            frame[i] = 28;
-            frame[i + 1] = 21;
-            frame[i + 2] = 16;
-            frame[i + 3] = 255;
-        }
+        const uint bgra = 0xff10151c;
+        MemoryMarshal.Cast<byte, uint>(frame.AsSpan()).Fill(
+            BitConverter.IsLittleEndian ? bgra : BinaryPrimitives.ReverseEndianness(bgra));
 
         for (int i = 0; i < _triangles.Length; i += 3)
         {
@@ -238,7 +235,20 @@ internal sealed class PrintableStlViewport
             float x = width * 0.5f + pan.X + from.X * scale, y = height * 0.5f + pan.Y - from.Y * scale;
             float dx = (to.X - from.X) * scale, dy = (from.Y - to.Y) * scale;
             int steps = Math.Clamp((int)MathF.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy))), 1, 1200);
-            for (int i = 0; i <= steps; i++)
+            int first = 0, last = steps;
+            if (x < 0 || x >= width || y < 0 || y >= height
+                || x + dx < 0 || x + dx >= width || y + dy < 0 || y + dy >= height)
+            {
+                double begin = 0, end = 1;
+                // Clip conservatively before rasterization, without changing
+                // the step grid, order, interpolation, or per-pixel rounding.
+                if (!IntersectViewport(x, dx, width, ref begin, ref end)
+                    || !IntersectViewport(y, dy, height, ref begin, ref end))
+                    return;
+                first = Math.Max(0, (int)Math.Floor(begin * steps) - 1);
+                last = Math.Min(steps, (int)Math.Ceiling(end * steps) + 1);
+            }
+            for (int i = first; i <= last; i++)
             {
                 float t = (float)i / steps;
                 int px = (int)MathF.Round(x + dx * t), py = (int)MathF.Round(y + dy * t);
@@ -249,5 +259,19 @@ internal sealed class PrintableStlViewport
                 frame[index + 2] = Math.Max(frame[index + 2], red);
             }
         }
+    }
+
+    private static bool IntersectViewport(float origin, float delta, int extent, ref double begin, ref double end)
+    {
+        // Screen coordinates are bounded by the fitted preview scale. A
+        // full-pixel guard is wider than half-pixel rounding and float error.
+        const double lower = -1;
+        double upper = extent;
+        if (delta == 0) return origin >= lower && origin <= upper;
+        double lo = (lower - origin) / delta, hi = (upper - origin) / delta;
+        if (lo > hi) (lo, hi) = (hi, lo);
+        begin = Math.Max(begin, lo);
+        end = Math.Min(end, hi);
+        return begin <= end;
     }
 }

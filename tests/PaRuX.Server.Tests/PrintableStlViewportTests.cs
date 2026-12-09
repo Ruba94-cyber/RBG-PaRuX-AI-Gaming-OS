@@ -14,6 +14,18 @@ public sealed class PrintableStlViewportTests
     }
 
     [Fact]
+    public void Clipping_keeps_a_wire_that_crosses_the_viewport_with_both_endpoints_outside()
+    {
+        const int edge = 64;
+        var scene = PrintableStlViewport.FromGlbMesh(
+            [new(-1, 0, 0), new(1, 0, 0), new(0, 0, -1)], [0, 1, 2]);
+        var frame = new byte[edge * edge * 4];
+        scene.RenderInto(frame, edge, edge, 0, 0, 2.5f, new Vector2(0, -24));
+        for (int x = 0; x < edge; x++)
+            Assert.True(frame[(35 * edge + x) * 4] > 28, $"Missing clipped crossing at x={x}");
+    }
+
+    [Fact]
     public void Actual_stl_renders_different_top_and_orbit_views_without_mutating_the_file()
     {
         PrintableMesh source = Mesh();
