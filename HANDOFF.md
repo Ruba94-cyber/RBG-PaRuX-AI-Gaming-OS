@@ -1,3 +1,14 @@
+## 2026-12-09 -- Check complete Windows DPI matrix receipts
+
+- This commit (base `b3db4d5b`) adds the local BIC-06 evidence
+  reviewer: it needs separate passing 100%, 125% and 150% TRX
+  reports, each with all eight owned-window cases at their
+  expected DPI, bounds and navigation phases. It emits only a
+  structured evidence summary and receipt hashes, not a release verdict.
+- Six synthetic PowerShell evidence tests passed. The tool does not
+  set display scaling, launch anything or attest what binary produced
+  a report. All 24 native WinUI cases remain NOT RUN.
+
 ## 2026-12-09 -- Bound and retire disconnected browser control streams
 
 - This commit (base `94f35046`) bounds complete CDP messages to 32 MiB,

@@ -1,0 +1,99 @@
+# Review three owner-recorded native FlaUI runs. Never changes the monitor or runs the app.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Scale100Trx,
+    [Parameter(Mandatory)][string]$Scale125Trx,
+    [Parameter(Mandatory)][string]$Scale150Trx
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
+
+$expectedCases = @{
+    Every_workspace_is_reachable_by_mouse_and_keyboard_at_each_window_size = @{
+        Bounds = @('560x560', '800x720', '1400x900')
+        Phases = @('after initial resize', 'after advanced resize', 'after keyboard traversal')
+    }
+    Collapsed_navigation_pane_keeps_every_workspace_reachable_and_can_be_reopened = @{
+        Bounds = @('420x480', '800x720')
+        Phases = @('after initial resize', 'after reopening pane')
+    }
+    Corporate_workspaces_are_reachable_in_the_same_window_matrix = @{
+        Bounds = @('560x560', '800x720', '1400x900')
+        Phases = @('after Corporate resize', 'after Corporate keyboard traversal')
+    }
+}
+$boundedTrxBytes = 2MB
+$numberOfCases = 8
+
+function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi) {
+    $file = Get-Item -LiteralPath $Path
+    if ($file.PSProvider.Name -cne 'FileSystem' -or $file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $file.Length -lt 1 -or $file.Length -gt $boundedTrxBytes) { throw 'Invalid bounded TRX input.' }
+    $digest = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $proof = Read-PaRuXTrxEvidence -Path $file.FullName -RequiredClasses @('NavigationLayoutReachabilityTests')
+    if ($proof.status -cne 'PASS' -or $proof.total -ne $numberOfCases -or $proof.passed -ne $numberOfCases -or
+        $proof.notExecuted -ne 0) { throw 'Expected exactly eight passing native DPI case rows.' }
+
+    $settings = [Xml.XmlReaderSettings]::new()
+    $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+    $settings.XmlResolver = $null
+    $settings.MaxCharactersInDocument = $boundedTrxBytes
+    $reader = [Xml.XmlReader]::Create($file.FullName, $settings)
+    try {
+        $doc = [Xml.XmlDocument]::new()
+        $doc.XmlResolver = $null
+        $doc.Load($reader)
+    } finally { $reader.Dispose() }
+    if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest) {
+        throw 'TRX evidence changed during review.'
+    }
+    $ns = [Xml.XmlNamespaceManager]::new($doc.NameTable)
+    $ns.AddNamespace('trx', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+    $records = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns)
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($row in $records) {
+        $test = $row.GetAttribute('testName')
+        if ($test -cnotmatch '^PaRuX\.UITests\.Tests\.NavigationLayoutReachabilityTests\.([A-Za-z_]+)\(') {
+            throw 'Unexpected result outside the selected native DPI cases.'
+        }
+        $method = $Matches[1]
+        if (-not $expectedCases.ContainsKey($method)) { throw 'Unknown native DPI method.' }
+        $case = $expectedCases[$method]
+        $outputs = $row.SelectNodes('trx:Output/trx:StdOut', $ns)
+        if ($outputs.Count -ne 1) { throw 'Native DPI window observations are absent.' }
+        $phaseRecords = [regex]::Matches($outputs[0].InnerText,
+            '(?m)^\s*(after [A-Za-z ]+): owned Per-Monitor V2 window; DPI=(\d{2,3}); test-host bounds=(\d{2,4}x\d{2,4})\s*$')
+        if ($phaseRecords.Count -ne $case.Phases.Count) { throw 'Incomplete native DPI window observations.' }
+        $bounds = $phaseRecords[0].Groups[3].Value
+        for ($i = 0; $i -lt $phaseRecords.Count; $i++) {
+            $entry = $phaseRecords[$i].Groups
+            if ($entry[1].Value -cne $case.Phases[$i] -or [int]$entry[2].Value -ne $ExpectedDpi -or
+                $entry[3].Value -cne $bounds -or $bounds -cnotin $case.Bounds) {
+                throw 'Native DPI case changed scale, phase or window dimensions.'
+            }
+        }
+        if (-not $seen.Add("$method/$bounds")) { throw 'Duplicate native DPI method and bounds case.' }
+    }
+
+    if ($seen.Count -ne $numberOfCases) { throw 'Native DPI case inventory is incomplete.' }
+    [pscustomobject]@{ scalePercent = $Scale; observedDpi = $ExpectedDpi; cases = $seen.Count; trxSha256 = $digest }
+}
+
+try {
+    $records = @(
+        Read-ScaleDpiEvidence -Path $Scale100Trx -Scale 100 -ExpectedDpi 96
+        Read-ScaleDpiEvidence -Path $Scale125Trx -Scale 125 -ExpectedDpi 120
+        Read-ScaleDpiEvidence -Path $Scale150Trx -Scale 150 -ExpectedDpi 144
+    )
+    [ordered]@{
+        schemaVersion = 1
+        status = 'EVIDENCE_COMPLETE'
+        scope = 'BIC-06 operator-recorded navigation tests only'
+        nativeExecutionIndependentlyAttested = $false
+        artifactSourceIndependentlyAttested = $false
+        scales = $records
+    } | ConvertTo-Json -Depth 4
+} catch {
+    throw 'The BIC-06 evidence is incomplete or inconsistent; no DPI matrix result was issued.'
+}

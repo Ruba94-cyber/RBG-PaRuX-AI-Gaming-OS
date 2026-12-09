@@ -1,0 +1,61 @@
+# Synthetic reports exercise receipt parsing only, never native DPI or UI.
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$checker = Join-Path $PSScriptRoot 'verify-native-dpi-evidence.ps1'
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('parux-dpi-fixture-' + [Guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($temp) | Out-Null
+$regular = @('560x560', '800x720', '1400x900')
+$cases = @(
+    @{ Method = 'Every_workspace_is_reachable_by_mouse_and_keyboard_at_each_window_size'
+        Bounds = $regular; Phases = @('after initial resize', 'after advanced resize', 'after keyboard traversal') },
+    @{ Method = 'Collapsed_navigation_pane_keeps_every_workspace_reachable_and_can_be_reopened'
+        Bounds = @('420x480', '800x720'); Phases = @('after initial resize', 'after reopening pane') },
+    @{ Method = 'Corporate_workspaces_are_reachable_in_the_same_window_matrix'
+        Bounds = $regular; Phases = @('after Corporate resize', 'after Corporate keyboard traversal') }
+)
+function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '') {
+    $rows = [Collections.Generic.List[string]]::new()
+    foreach ($case in $cases) {
+        foreach ($size in $case.Bounds) {
+            $test = 'PaRuX.UITests.Tests.NavigationLayoutReachabilityTests.' + $case.Method + '(synthetic)'
+            $body = ($case.Phases | ForEach-Object {
+                "  ${_}: owned Per-Monitor V2 window; DPI=$Dpi; test-host bounds=$size"
+            }) -join "`n"
+            if ($rows.Count -eq 1) {
+                switch ($Defect) {
+                    'wrong-scale' { $body = $body.Replace("DPI=$Dpi", 'DPI=96') }
+                    'mixed-bounds' {
+                        $lines = $body -split "`n"
+                        $lines[1] = $lines[1].Replace("$size", '1400x900')
+                        $body = $lines -join "`n"
+                    }
+                    'missing-phase' { $body = ($body -split "`n")[0] }
+                    'duplicate-case' { $body = $body.Replace("$size", '560x560') }
+                    'only-coordinates' { $body = $body.Replace('owned Per-Monitor V2 window; ', '') }
+                }
+            }
+            $rows.Add('<UnitTestResult testName="' + $test + '" outcome="Passed"><Output><StdOut>' + $body + '</StdOut></Output></UnitTestResult>')
+        }
+    }
+    $path = Join-Path $temp $Name
+    $xml = '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>' + ($rows -join '') +
+        '</Results><ResultSummary outcome="Completed"><Counters total="8" executed="8" passed="8" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="0"/></ResultSummary></TestRun>'
+    [IO.File]::WriteAllText($path, $xml)
+    return $path
+}
+try {
+    $a = New-Fixture '100.trx' 96
+    $b = New-Fixture '125.trx' 120
+    $c = New-Fixture '150.trx' 144
+    $proof = (& $checker $a $b $c) | ConvertFrom-Json
+    if ($proof.status -cne 'EVIDENCE_COMPLETE' -or $proof.nativeExecutionIndependentlyAttested -or
+        $proof.artifactSourceIndependentlyAttested -or $proof.scales.Count -ne 3 -or
+        ($proof.scales.cases | Measure-Object -Sum).Sum -ne 24) { throw 'Synthetic complete matrix was misreported.' }
+    foreach ($bad in @('wrong-scale', 'mixed-bounds', 'missing-phase', 'duplicate-case', 'only-coordinates')) {
+        $path = New-Fixture "$bad.trx" 120 $bad
+        $refused = $false
+        try { $null = & $checker $a $path $c } catch { $refused = $true }
+        if (-not $refused) { throw "Synthetic defect not rejected: $bad" }
+    }
+    Write-Host 'Six synthetic DPI matrix evidence tests passed; all native execution NOT RUN.'
+} finally { [IO.Directory]::Delete($temp, $true) }
