@@ -35,6 +35,80 @@ public sealed class PrincipalRoleStoreTests : IDisposable
     }
 
     [Fact]
+    public void Existing_browser_policy_keeps_its_role_without_returning_the_private_identifier()
+    {
+        const string privateIdentity = "web:synthetic-private-browser-identity";
+        Directory.CreateDirectory(_dir);
+        const string legacy = """[{"PrincipalId":"web:synthetic-private-browser-identity","Role":"viewer"}]""";
+        File.WriteAllText(FilePath, legacy);
+        var entries = new List<string>();
+        var store = new PrincipalRoleStore(FilePath, corporate: true,
+            recordAudit: (_, _, detail) => entries.Add(detail));
+
+        string handle = Assert.Single(store.List()).PrincipalId;
+        Assert.Matches("^web:sha256:[a-f0-9]{64}$", handle);
+        Assert.Equal(legacy, File.ReadAllText(FilePath)); // reads do not rewrite older files
+        Assert.Equal(PrincipalRoles.Viewer, store.RoleOf(privateIdentity));
+        Assert.Equal(PrincipalRoles.Viewer, store.RoleOf(handle));
+
+        Assert.Equal(200, RoleResult(new()
+        {
+            PrincipalId = handle, Role = PrincipalRoles.Operator, ExpectedCurrentRole = PrincipalRoles.Viewer
+        }, store, "desktop", IPAddress.Loopback));
+        Assert.Equal("target=" + CorporateAuditMiddleware.Actor(privateIdentity) + " from=viewer to=operator",
+            Assert.Single(entries));
+        string written = File.ReadAllText(FilePath);
+        Assert.DoesNotContain(privateIdentity, written, StringComparison.Ordinal);
+        Assert.Contains(handle, written, StringComparison.Ordinal);
+        Assert.Equal(PrincipalRoles.Operator, new PrincipalRoleStore(FilePath, corporate: true).RoleOf(privateIdentity));
+    }
+
+    [Fact]
+    public void Duplicate_legacy_and_pseudonymous_rows_are_not_treated_as_two_grants()
+    {
+        const string privateIdentity = "web:synthetic-private-browser-identity";
+        var first = new PrincipalRoleStore(FilePath);
+        Assert.Null(first.Set(privateIdentity, PrincipalRoles.Viewer));
+        string handle = Assert.Single(first.List()).PrincipalId;
+        var conflicting = System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            new PrincipalRoleEntry { PrincipalId = privateIdentity, Role = PrincipalRoles.Viewer },
+            new PrincipalRoleEntry { PrincipalId = handle, Role = PrincipalRoles.Blocked }
+        });
+        File.WriteAllText(FilePath, conflicting);
+        var reopened = new PrincipalRoleStore(FilePath);
+
+        Assert.False(reopened.PolicyStatus().StoreHealthy);
+        Assert.Equal(PrincipalRoles.Blocked, reopened.RoleOf(privateIdentity));
+        Assert.Equal(PrincipalRoles.Blocked, reopened.RoleOf(handle));
+        Assert.Equal(conflicting, File.ReadAllText(FilePath));
+    }
+
+    [Fact]
+    public async Task Changing_a_browser_role_by_handle_withdraws_previously_admitted_work()
+    {
+        const string privateIdentity = "web:synthetic-private-browser-identity";
+        var store = new PrincipalRoleStore(FilePath, corporate: true, inFlight: new InFlightRequestRegistry());
+        Assert.Null(store.SetAsDesktopOwner(privateIdentity, PrincipalRoles.Operator));
+        string handle = Assert.Single(store.List()).PrincipalId;
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Path = "/api/v1/health";
+        context.Items["PaRuXOwner"] = privateIdentity;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task running = PrincipalRoleStore.EnforceAsync(context, store, async admitted =>
+        {
+            entered.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, admitted.RequestAborted);
+        });
+
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(store.SetAsDesktopOwner(handle, PrincipalRoles.Blocked, PrincipalRoles.Operator));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf(privateIdentity));
+    }
+
+    [Fact]
     public void Owner_route_records_only_a_persisted_role_transition_with_a_pseudonymous_target()
     {
         const string target = "device:fixture-private-pair-id";
@@ -137,7 +211,9 @@ public sealed class PrincipalRoleStoreTests : IDisposable
         var context = new DefaultHttpContext();
         context.Connection.RemoteIpAddress = address;
         if (actor is not null) context.Items["PaRuXOwner"] = actor;
-        return Assert.IsAssignableFrom<IStatusCodeHttpResult>(ProductV2Endpoints.SetPrincipalRole(request, store, context)).StatusCode;
+        IResult result = ProductV2Endpoints.SetPrincipalRole(request, store, context);
+        Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
+        return Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode;
     }
 
     [Theory]

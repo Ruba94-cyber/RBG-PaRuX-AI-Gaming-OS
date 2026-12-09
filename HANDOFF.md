@@ -1,3 +1,21 @@
+## 2026-12-09 -- Use non-authentication handles in browser role policy
+
+- This commit (base `cbc30174`) separates browser policy handles
+  from the authentication identity returned to the local request scope.
+  Role readings and future successful saves use non-authentication
+  handles. Reads do not rewrite older files; valid legacy entries keep
+  their effective role and the same audit fingerprint. Aliases that
+  collapse to a duplicate deny the unreadable policy rather than grant
+  authority. Paired device IDs and role defaults are unchanged.
+- The owner role endpoints request no response caching, and an exact
+  downgrade by handle still cancels work admitted for that principal.
+  This change does not authenticate anyone, connect a real account or
+  modify browser login.
+- 159 managed policy, browser-access, audit and plan tests passed
+  without skips. Fixtures used synthetic identities only. Native
+  Corporate device/UI acceptance and old policy migration on the
+  authorized Windows data root remain NOT RUN.
+
 ## 2026-12-09 -- Use elapsed time for shared VRAM telemetry reuse
 
 - This commit (base `bc76e37a`) applies a monotonic age budget to

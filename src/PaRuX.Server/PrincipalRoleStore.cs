@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
@@ -10,6 +11,7 @@ public sealed class PrincipalRoleStore
 {
     internal const int MaximumEntries = 500;
     internal const string StaleRole = "The role changed. Review the refreshed role before trying again.";
+    internal const string WebHandlePrefix = "web:sha256:";
     private const long MaxFileBytes = 256 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(true, true);
@@ -84,9 +86,14 @@ public sealed class PrincipalRoleStore
             }
             var items = doc.RootElement.Deserialize<List<PrincipalRoleEntry>>(JsonOptions);
             if (items == null || items.Count > MaximumEntries ||
-                items.Any(e => e == null || !ValidPrincipal(e.PrincipalId) || !PrincipalRoles.IsValid(e.Role)) ||
-                items.Select(e => e.PrincipalId).Distinct(StringComparer.Ordinal).Count() != items.Count)
-                throw new InvalidDataException("Invalid or duplicate role policy entries.");
+                items.Any(e => e == null || !ValidPrincipal(e.PrincipalId) || !PrincipalRoles.IsValid(e.Role)))
+                throw new InvalidDataException("Invalid role policy entries.");
+            // Legacy policy files remain readable, but the owner list and
+            // every subsequent write use a non-authentication handle.
+            foreach (PrincipalRoleEntry item in items)
+                item.PrincipalId = PolicyKey(item.PrincipalId);
+            if (items.Select(e => e.PrincipalId).Distinct(StringComparer.Ordinal).Count() != items.Count)
+                throw new InvalidDataException("Duplicate role policy entries after normalizing browser handles.");
             _items = items;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
@@ -109,6 +116,19 @@ public sealed class PrincipalRoleStore
         && (id.StartsWith("device:", StringComparison.Ordinal) || id.StartsWith("web:", StringComparison.Ordinal))
         && id.IndexOf(':') < id.Length - 1;
 
+    internal static bool IsWebPolicyHandle(string principal) =>
+        principal.Length == WebHandlePrefix.Length + 64
+        && principal.StartsWith(WebHandlePrefix, StringComparison.Ordinal)
+        && principal.AsSpan(WebHandlePrefix.Length).IndexOfAnyExcept("0123456789abcdef") < 0;
+
+    private static string PolicyKey(string principal)
+    {
+        if (!principal.StartsWith("web:", StringComparison.Ordinal) || IsWebPolicyHandle(principal)) return principal;
+        // The entire typed principal is hashed, matching the existing audit
+        // fingerprint. Browser authentication itself is not changed.
+        return WebHandlePrefix + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(principal)));
+    }
+
     private string DefaultRole => _corporate ? PrincipalRoles.Blocked : PrincipalRoles.Operator;
 
     public PrincipalRolePolicyStatus PolicyStatus()
@@ -116,9 +136,12 @@ public sealed class PrincipalRoleStore
         lock (_gate) return new(_corporate, _healthy, _healthy ? DefaultRole : PrincipalRoles.Blocked);
     }
 
-    private string RoleOfLocked(string principalId) => !_healthy || !ValidPrincipal(principalId)
-        ? PrincipalRoles.Blocked
-        : _items.FirstOrDefault(e => e.PrincipalId == principalId)?.Role ?? DefaultRole;
+    private string RoleOfLocked(string principalId)
+    {
+        if (!_healthy || !ValidPrincipal(principalId)) return PrincipalRoles.Blocked;
+        string key = PolicyKey(principalId);
+        return _items.FirstOrDefault(e => e.PrincipalId == key)?.Role ?? DefaultRole;
+    }
 
     public string RoleOf(string principalId)
     {
@@ -144,20 +167,21 @@ public sealed class PrincipalRoleStore
         if (!PrincipalRoles.IsValid(role)) return "Role must be operator, viewer or blocked.";
         if (expectedCurrentRole is not null && !PrincipalRoles.IsValid(expectedCurrentRole))
             return "Expected role must be operator, viewer or blocked.";
+        string key = PolicyKey(principalId);
         string previous;
         lock (_gate)
         {
             if (!_healthy) return "Role policy is unreadable. Restore a valid policy file and restart Core before changing roles.";
-            previous = RoleOfLocked(principalId);
+            previous = RoleOfLocked(key);
             if (expectedCurrentRole is not null && expectedCurrentRole != previous) return StaleRole;
             if (previous == role) return null;
-            var next = _items.Where(e => e.PrincipalId != principalId).ToList();
+            var next = _items.Where(e => e.PrincipalId != key).ToList();
             // Always retain an explicit blocked role, including in Corporate,
             // so that moving the data root to Standard cannot remove a denial.
             if (role != DefaultRole || role == PrincipalRoles.Blocked)
             {
                 if (next.Count >= MaximumEntries) return "At most " + MaximumEntries + " role entries.";
-                next.Add(new PrincipalRoleEntry { PrincipalId = principalId, Role = role, GrantedUtc = DateTime.UtcNow });
+                next.Add(new PrincipalRoleEntry { PrincipalId = key, Role = role, GrantedUtc = DateTime.UtcNow });
             }
             if (!Persist(next)) return "The role could not be saved.";
         }
@@ -165,13 +189,13 @@ public sealed class PrincipalRoleStore
         // All requests admitted under the old role must observe withdrawal.
         // Never hold the role-store lock while invoking cancellation callbacks.
         if (Rank(role) < Rank(previous))
-            _inFlight.Cancel("principal-role:" + principalId);
+            _inFlight.Cancel("principal-role:" + key);
         if (desktopAuthorized)
         {
             // Previous and new roles are validated constants. The target is never a raw
             // device or browser ID. Legacy audit entries are left untouched.
             _recordAudit("role.set", "desktop",
-                "target=" + CorporateAuditMiddleware.Actor(principalId) + " from=" + previous + " to=" + role);
+                "target=" + CorporateAuditMiddleware.Actor(key) + " from=" + previous + " to=" + role);
         }
         return null;
     }
@@ -215,8 +239,9 @@ public sealed class PrincipalRoleStore
             return;
         }
 
-        using var lease = store._inFlight.Begin("principal-role:" + who, context.RequestAborted);
-        string role = store.RoleOf(who);
+        string key = PolicyKey(who);
+        using var lease = store._inFlight.Begin("principal-role:" + key, context.RequestAborted);
+        string role = store.RoleOf(key);
         bool allowed = store._corporate
             ? AllowsCorporate(role, context.Request.Method, context.Request.Path.Value ?? string.Empty)
             : Allows(role, context.Request.Method, context.Request.Path.Value ?? string.Empty);

@@ -107,6 +107,10 @@ internal static class CorporateAuditMiddleware
             : principal.StartsWith("web:", StringComparison.Ordinal) ? "web"
             : principal.StartsWith("apikey:", StringComparison.Ordinal) ? "apikey" : "unknown";
         if (kind == "unknown") return kind;
+        // A role-policy web handle already holds the digest of the same
+        // principal. Use that digest rather than creating a different actor.
+        if (PrincipalRoleStore.IsWebPolicyHandle(principal))
+            return "web:" + principal.Substring(PrincipalRoleStore.WebHandlePrefix.Length, 24);
         // Authentication has already established the principal. Store only a stable
         // pseudonymous fingerprint, not a credential or the raw session identifier.
         return kind + ":" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(principal)))[..24].ToLowerInvariant();

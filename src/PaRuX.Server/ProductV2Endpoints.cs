@@ -15,6 +15,7 @@ public static class ProductV2Endpoints
 {
     internal static IResult SetPrincipalRole(SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context)
     {
+        context.Response.Headers.CacheControl = "no-store";
         if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         string? error = roles.SetAsDesktopOwner(request.PrincipalId, request.Role, request.ExpectedCurrentRole);
@@ -152,8 +153,16 @@ public static class ProductV2Endpoints
             return result is null ? Results.NotFound() : Results.Ok(result);
         }).RequireDesktopOwner();
 
-        app.MapGet("/api/v2/roles", (PrincipalRoleStore roles) => Results.Ok(roles.List())).RequireDesktopOwner();
-        app.MapGet("/api/v2/roles/policy", (PrincipalRoleStore roles) => Results.Ok(roles.PolicyStatus())).RequireDesktopOwner();
+        app.MapGet("/api/v2/roles", (PrincipalRoleStore roles, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(roles.List());
+        }).RequireDesktopOwner();
+        app.MapGet("/api/v2/roles/policy", (PrincipalRoleStore roles, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(roles.PolicyStatus());
+        }).RequireDesktopOwner();
 
         app.MapPut("/api/v2/roles", (SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context) =>
             SetPrincipalRole(request, roles, context)).RequireDesktopOwner();
