@@ -1,3 +1,16 @@
+## 2026-12-09 -- Keep malformed browser response observations redacted
+
+- This commit (base `2a2eb8b1`) removes the raw protocol fallback for
+  browser response observations sent into agent context. The formatter
+  admits only a validated HTTP status, the existing sanitized URL
+  display and a bounded MIME token. Missing or undecodable responses
+  use a fixed unavailable message; no headers or body are rendered.
+- The 85 focused Linux-managed browser, admission and release-plan
+  tests passed with no failures or skips, including eight new response
+  cases. This does not change request admission, navigation, console
+  evidence or networking. Live Windows browser and OS-level egress
+  confinement remain NOT RUN.
+
 ## 2026-12-09 -- Sign bounded Computer Use dispatch attempts separately
 
 - This commit (base `4107d247`) adds an optional local worker signature

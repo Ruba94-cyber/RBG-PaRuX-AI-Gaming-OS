@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using System.Text.Json;
 
 namespace PaRuX.Services
 {
@@ -10,6 +12,51 @@ namespace PaRuX.Services
     /// </summary>
     public static class BrowserNetworkEvidencePolicy
     {
+        private const string Unavailable = "[network] (event parameters unavailable)";
+
+        /// <summary>Render the admitted response metadata only. Never fall back to raw
+        /// CDP data, since a malformed event can still contain credential-bearing headers.</summary>
+        internal static string RenderResponseEvent(JsonElement parameters)
+        {
+            if (parameters.ValueKind != JsonValueKind.Object
+                || !parameters.TryGetProperty("response", out JsonElement response)
+                || response.ValueKind != JsonValueKind.Object
+                || !response.TryGetProperty("url", out JsonElement url)
+                || url.ValueKind != JsonValueKind.String)
+                return Unavailable;
+
+            try
+            {
+                string status = response.TryGetProperty("status", out JsonElement rawStatus)
+                    && rawStatus.ValueKind == JsonValueKind.Number && rawStatus.TryGetDouble(out double code)
+                    && code is >= 100 and <= 599 && code == Math.Truncate(code)
+                    ? " " + ((int)code).ToString(CultureInfo.InvariantCulture) : string.Empty;
+                string? mime = response.TryGetProperty("mimeType", out JsonElement rawMime)
+                    && rawMime.ValueKind == JsonValueKind.String ? rawMime.GetString() : null;
+                return "[network" + status + "] " + DisplayUrl(url.GetString())
+                    + (SafeMime(mime) ? " (" + mime + ")" : string.Empty);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+            {
+                return Unavailable;
+            }
+        }
+
+        private static bool SafeMime(string? value)
+        {
+            if (value is not { Length: >= 3 and <= 127 }) return false;
+            int slash = value.IndexOf('/');
+            if (slash < 1 || slash == value.Length - 1) return false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                if (i == slash) continue;
+                if (value[i] is not (>= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9'
+                    or '!' or '#' or '$' or '&' or '^' or '_' or '.' or '+' or '-'))
+                    return false;
+            }
+            return true;
+        }
+
         public static string DisplayUrl(string? url)
         {
             if (string.IsNullOrWhiteSpace(url)) return "(unknown URL)";

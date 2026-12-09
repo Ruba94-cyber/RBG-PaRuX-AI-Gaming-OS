@@ -727,22 +727,8 @@ namespace PaRuX.Services
             catch { return "[console] " + SafeRaw(parameters); }
         }
 
-        private static string RenderNetworkEvent(JsonElement parameters)
-        {
-            if (parameters.ValueKind != JsonValueKind.Object)
-                return "[network] (event parameters unavailable)";
-            try
-            {
-                JsonElement response = parameters.GetProperty("response");
-                string url = response.TryGetProperty("url", out JsonElement u) ? u.GetString() ?? string.Empty : string.Empty;
-                double status = response.TryGetProperty("status", out JsonElement s) && s.TryGetDouble(out double code) ? code : 0;
-                string mime = response.TryGetProperty("mimeType", out JsonElement m) ? m.GetString() ?? string.Empty : string.Empty;
-                return "[network " + status.ToString("0") + "] "
-                    + BrowserNetworkEvidencePolicy.DisplayUrl(url)
-                    + (mime.Length == 0 ? string.Empty : " (" + mime + ")");
-            }
-            catch { return "[network] " + SafeRaw(parameters); }
-        }
+        private static string RenderNetworkEvent(JsonElement parameters) =>
+            BrowserNetworkEvidencePolicy.RenderResponseEvent(parameters);
 
         private static string SafeRaw(JsonElement value)
         {

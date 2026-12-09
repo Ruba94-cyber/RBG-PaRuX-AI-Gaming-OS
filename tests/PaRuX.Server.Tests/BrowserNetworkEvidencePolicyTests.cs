@@ -1,3 +1,4 @@
+using System.Text.Json;
 using PaRuX.Services;
 using Xunit;
 
@@ -26,6 +27,45 @@ public sealed class BrowserNetworkEvidencePolicyTests
     public void Nonweb_protocols_are_not_rendered_as_model_network_evidence(string url)
     {
         Assert.StartsWith("(", BrowserNetworkEvidencePolicy.DisplayUrl(url));
+    }
+
+    [Theory]
+    [InlineData("""{"headers":{"Authorization":"fixture-private-value"}}""")]
+    [InlineData("""{"response":[{"headers":{"Authorization":"fixture-private-value"}}]}""")]
+    [InlineData("""{"response":{"url":{"value":"fixture-private-value"}}}""")]
+    [InlineData("""{"response":{"url":"https://example.org/\uD800","headers":{"Authorization":"fixture-private-value"}}}""")]
+    public void Malformed_response_metadata_never_falls_back_to_the_raw_event(string json)
+    {
+        using JsonDocument document = JsonDocument.Parse(json);
+        string rendered = BrowserNetworkEvidencePolicy.RenderResponseEvent(document.RootElement);
+        Assert.Equal("[network] (event parameters unavailable)", rendered);
+        Assert.DoesNotContain("fixture-private-value", rendered);
+    }
+
+    [Fact]
+    public void Valid_network_evidence_retains_status_path_and_safe_mime_but_no_private_fields()
+    {
+        using JsonDocument document = JsonDocument.Parse("""
+        {"response":{"url":"https://user:pass@example.org/service?key=fixture-private-value#not-for-evidence",
+                      "status":204.0,"mimeType":"application/problem+json",
+                      "headers":{"Authorization":"fixture-private-value"},"payload":"private content"}}
+        """);
+        string rendered = BrowserNetworkEvidencePolicy.RenderResponseEvent(document.RootElement);
+        Assert.Equal("[network 204] https://example.org/service (application/problem+json)", rendered);
+    }
+
+    [Theory]
+    [InlineData("image/png; a=fixture-private-value")]
+    [InlineData("application/json/fixture-private-value")]
+    [InlineData("text/plain\r\nfixture-private-value")]
+    public void Malformed_mime_and_invalid_status_are_omitted_from_otherwise_valid_evidence(string mime)
+    {
+        using JsonDocument document = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            response = new { url = "https://example.org/service", status = 900, mimeType = mime }
+        }));
+        Assert.Equal("[network] https://example.org/service",
+            BrowserNetworkEvidencePolicy.RenderResponseEvent(document.RootElement));
     }
 
     [Fact]
