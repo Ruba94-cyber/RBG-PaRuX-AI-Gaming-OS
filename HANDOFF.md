@@ -1,3 +1,19 @@
+## 2026-12-09 -- Retract conflicting media discovery offers
+
+- This commit (base `5c11418c`) separates popularity from admission.
+  Conflicting publisher observations for the same repository are not
+  arbitrated by download totals. The periodic refresh withdraws reviewed
+  offers after a contradiction, explicit refusal or unverified revision,
+  including the dedicated matching cutout offer; it does not delete assets
+  or alter installed/USER_MANAGED registrations. Consistent later evidence
+  re-inspects the revision instead of reusing a metadata-only refusal.
+- 267 managed checks passed; 3 skipped. Six controlled provider
+  sequences cover conflicting gate, revision, licence and lane, a missing
+  revision and explicit disabled status, including preservation of
+  unrelated offers and recovery of the original revision.
+- No candidate download, load, promotion, automatic authority change or
+  native Windows catalogue run. Live eligibility and UI remain NOT RUN.
+
 ## 2026-12-09 -- Fence delegated Microsoft Inbox credentials to the exact request
 
 - This commit (base `12ffbf70`) limits the internal Inbox grant to the

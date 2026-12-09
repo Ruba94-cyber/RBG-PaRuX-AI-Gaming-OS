@@ -225,6 +225,7 @@ public sealed class MediaDiscoveryTests : IDisposable
     private sealed class FakeProvider : IMediaDiscoveryProvider
     {
         public Dictionary<string, List<MediaRepoSummary>> SearchByTag = new();
+        public Dictionary<(string Tag, string Sort), List<MediaRepoSummary>> SearchOverrides = new();
         public Dictionary<string, List<MediaRepoFile>> Trees = new();
         public Dictionary<string, string[]> HeaderTensors = new();
         public Dictionary<string, SafetensorsHeader> Headers = new();
@@ -246,6 +247,8 @@ public sealed class MediaDiscoveryTests : IDisposable
             if (SearchFailure is not null) throw SearchFailure;
             if (!string.IsNullOrEmpty(query.Search) && SearchByText is not null) return new MediaSearchPage(false, null, SearchByText);
             if (knownETag is not null && knownETag == ETag) { NotModifiedServed++; return new MediaSearchPage(true, knownETag, Array.Empty<MediaRepoSummary>()); }
+            if (SearchOverrides.TryGetValue((query.PipelineTag, query.Sort), out var overridden))
+                return new MediaSearchPage(false, ETag, overridden);
             List<MediaRepoSummary> repos = query.Sort == "downloads" && query.Filters.Length == 1 && SearchByTag.TryGetValue(query.PipelineTag, out var l) ? l : new();
             return new MediaSearchPage(false, ETag, repos);
         }
@@ -675,6 +678,60 @@ public sealed class MediaDiscoveryTests : IDisposable
         advance(MediaDiscoveryService.SuccessCooldown + TimeSpan.FromMinutes(1));
         await svc.RefreshAsync(false, default);
         Assert.Equal(Rev('9'), store.Load().Candidates.Single(c => c.RepoId == "good/z-image-fine").Revision);
+    }
+
+    [Theory]
+    [InlineData("gated-observation")]
+    [InlineData("different-revision")]
+    [InlineData("different-license")]
+    [InlineData("different-lane")]
+    [InlineData("unverified-revision")]
+    [InlineData("explicit-refusal")]
+    public async Task NewConflictingOrRefusedRepositoryEvidenceRetiresItsOldOffersAndRequiresReinspection(string change)
+    {
+        const string repository = "good/z-image-fine";
+        var (svc, fake, store, _, advance) = Make();
+        Seed(fake);
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+        Assert.Contains(store.Load().Candidates, candidate => candidate.RepoId == repository);
+
+        fake.ETag = "W/\"observations-changed\"";
+        var original = fake.SearchByTag["text-to-image"][0];
+        if (change == "explicit-refusal") original.Disabled = true;
+        else if (change == "unverified-revision") original.Sha = null;
+        else
+        {
+            var other = Repo(repository, 1, change == "different-license" ? "mit" : "apache-2.0",
+                change == "gated-observation" ? "manual" : "false", change == "different-revision" ? '9' : 'a');
+            other.PipelineTag = original.PipelineTag;
+            if (change == "different-lane") other.Tags.Add("uncensored");
+            fake.SearchOverrides[("text-to-image", "trendingScore")] = [other];
+        }
+        fake.TreeRepos.Clear();
+        advance(MediaDiscoveryService.SuccessCooldown + TimeSpan.FromMinutes(1));
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+
+        MediaDiscoveryCatalog filtered = store.Load();
+        Assert.DoesNotContain(filtered.Candidates, candidate => candidate.RepoId == repository);
+        Assert.Contains(filtered.Candidates, candidate => candidate.RepoId == "wild/Z-Image-Uncensored");
+        Assert.DoesNotContain(repository, fake.TreeRepos);
+        var observation = Assert.Single(filtered.Inspected, row => row.RepoId == repository);
+        Assert.Equal(change switch
+        {
+            "explicit-refusal" => "rejected:disabled",
+            "unverified-revision" => "rejected:unverified_repository_revision",
+            _ => "rejected:conflicting_repository_metadata"
+        }, observation.Outcome);
+        Assert.Empty(observation.Revision);
+
+        fake.SearchOverrides.Clear();
+        original.Disabled = false;
+        original.Sha = Rev('a');
+        fake.ETag = "W/\"consistent-again\"";
+        advance(MediaDiscoveryService.SuccessCooldown + TimeSpan.FromMinutes(1));
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+        Assert.Contains(repository, fake.TreeRepos);
+        Assert.Contains(store.Load().Candidates, candidate => candidate.RepoId == repository && candidate.Revision == Rev('a'));
     }
 
     [Fact]

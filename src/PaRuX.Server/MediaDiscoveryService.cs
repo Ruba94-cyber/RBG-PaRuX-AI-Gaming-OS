@@ -337,6 +337,7 @@ internal sealed class MediaDiscoveryService
     {
         // 1. Search: conditional requests, bounded pages, a small pause between calls.
         var found = new Dictionary<string, (MediaRepoSummary Repo, string Tag, bool Trending)>(StringComparer.OrdinalIgnoreCase);
+        var conflicting = new Dictionary<string, MediaRepoSummary>(StringComparer.OrdinalIgnoreCase);
         bool first = true;
         foreach (MediaSearchQuery query in Queries)
         {
@@ -354,10 +355,24 @@ internal sealed class MediaDiscoveryService
             }
             foreach (MediaRepoSummary repo in repos)
             {
+                if (conflicting.ContainsKey(repo.Id)) continue;
                 bool trending = query.Sort != "downloads";
-                if (!found.TryGetValue(repo.Id, out var existing)) found[repo.Id] = (repo, repo.PipelineTag ?? query.PipelineTag, trending);
-                else found[repo.Id] = (existing.Repo.Downloads >= repo.Downloads ? existing.Repo : repo, existing.Tag, existing.Trending || trending);
+                string tag = repo.PipelineTag ?? query.PipelineTag;
+                if (!found.TryGetValue(repo.Id, out var existing)) found[repo.Id] = (repo, tag, trending);
+                else if (!SameAdmissionObservation(existing.Repo, existing.Tag, repo, tag))
+                {
+                    // Popularity cannot settle a disagreement about what bytes or access were observed.
+                    found.Remove(repo.Id);
+                    conflicting[repo.Id] = repo;
+                }
+                else found[repo.Id] = (existing.Repo.Downloads >= repo.Downloads ? existing.Repo : repo, tag, existing.Trending || trending);
             }
+        }
+
+        foreach (MediaRepoSummary conflict in conflicting.Values)
+        {
+            counters.Rejected++;
+            RetractReviewedOffers(catalog, conflict, "conflicting_repository_metadata", now);
         }
 
         // 2. Choose whom to inspect: refusals cost nothing; the rest by downloads, plus a few trending ones.
@@ -366,8 +381,18 @@ internal sealed class MediaDiscoveryService
         foreach (var f in found.Values)
         {
             string? refusal = MediaDiscoveryPolicy.RepoRefusal(f.Repo);
-            if (refusal is not null) { counters.Rejected++; Remember(catalog, f.Repo, "rejected:" + refusal, now); continue; }
-            if (string.IsNullOrEmpty(f.Repo.Sha) || f.Repo.Sha.Length != 40) { counters.Rejected++; continue; }
+            if (refusal is not null)
+            {
+                counters.Rejected++;
+                RetractReviewedOffers(catalog, f.Repo, refusal, now);
+                continue;
+            }
+            if (ModelRevisionIdentity.Normalize(f.Repo.Sha) is null)
+            {
+                counters.Rejected++;
+                RetractReviewedOffers(catalog, f.Repo, "unverified_repository_revision", now);
+                continue;
+            }
             if (MediaDiscoveryPolicy.CapabilitiesForPipelineTag(f.Tag).Count == 0
                 || (f.Tag == CutoutDiscoveryOffer.Pipeline
                     && !string.Equals(f.Repo.Id, CutoutModel.Repository, StringComparison.OrdinalIgnoreCase)))
@@ -435,6 +460,31 @@ internal sealed class MediaDiscoveryService
             if (accepted.Count == 0) counters.Rejected++;
             Remember(catalog, repo, outcome, now);
         }
+    }
+
+    private static bool SameAdmissionObservation(MediaRepoSummary left, string leftTag, MediaRepoSummary right, string rightTag)
+        => string.Equals(left.Id, right.Id, StringComparison.Ordinal)
+            && string.Equals(left.Sha, right.Sha, StringComparison.OrdinalIgnoreCase)
+            && left.Private == right.Private && left.Disabled == right.Disabled
+            && string.Equals(left.Gated, right.Gated, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(left.License?.Trim(), right.License?.Trim(), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(left.LicenseName?.Trim(), right.LicenseName?.Trim(), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(leftTag, rightTag, StringComparison.OrdinalIgnoreCase)
+            && MediaLaneClassifier.Classify(left.Tags, null, left.Id).Lane
+                == MediaLaneClassifier.Classify(right.Tags, null, right.Id).Lane;
+
+    private static void RetractReviewedOffers(MediaDiscoveryCatalog catalog, MediaRepoSummary repo, string reason, DateTime now)
+    {
+        bool SameRepo(string candidate) => string.Equals(candidate, repo.Id, StringComparison.OrdinalIgnoreCase);
+        catalog.Candidates.RemoveAll(c => SameRepo(c.RepoId));
+        if (catalog.ReviewedCutout is { } cutout && SameRepo(cutout.RepoId)) catalog.ReviewedCutout = null;
+        // A metadata-only refusal is not an inspection of this revision. If it
+        // becomes eligible later, the same revision must be inspected again.
+        catalog.Inspected.RemoveAll(i => SameRepo(i.RepoId));
+        catalog.Inspected.Add(new MediaInspectedRepo
+        {
+            RepoId = repo.Id, Revision = string.Empty, InspectedUtc = now, Outcome = "rejected:" + reason
+        });
     }
 
     private static void Remember(MediaDiscoveryCatalog catalog, MediaRepoSummary repo, string outcome, DateTime now)
