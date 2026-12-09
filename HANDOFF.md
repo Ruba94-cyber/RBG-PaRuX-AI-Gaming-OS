@@ -1,3 +1,21 @@
+## 2026-12-09 -- Prepare a verified Windows Python parser pilot
+
+- This commit (base `e8e84794`) stages a private AMD64 compatibility
+  pilot using `tools/validation-runs/python-ast/prepare-windows-python-ast.py`.
+  Give it the exact [official Python 3.15.1 archive](https://www.python.org/downloads/release/python-3151/)
+  with `--archive <zip> --output <fresh-folder>`. It checks the
+  publisher SHA-256, native PE headers and reviewed parser worker,
+  then writes a narrow inventory and standard-library-only search path.
+  It does not install anything, start Python, enable Core, or bundle
+  third-party binaries in Git.
+- Five package fixtures and six CPython 3.12 worker tests passed.
+  The actual 13,729,922-byte official ZIP was verified and a
+  12,948,370-byte pilot
+  (before its small receipt) was prepared on Linux. Archive SHA-256
+  `352e232f25b5120508f11a6dfc1bd9076d3e70c30977d552a63338838c2ae8fb`, worker SHA-256 `895c2e98023d247a6dfb0bc7e6945c9bf33ccbd43d855d2c3df11a38e13bd614`.
+  Windows binary startup, source fixture execution on 3.15,
+  OS-level confinement and Core index wiring remain NOT RUN.
+
 ## 2026-12-09 -- Resolve only witnessed relative Python module targets
 
 - This commit (base `0689fde2`) shares one bounded relative Python

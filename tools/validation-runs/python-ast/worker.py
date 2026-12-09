@@ -102,7 +102,8 @@ def serve(input_stream, output_stream):
 
 
 if __name__ == "__main__":
-    if sys.version_info[:2] != (3, 12):
-        # The comparison must not mix language/parser versions.
+    if sys.version_info[:2] not in ((3, 12), (3, 15)):
+        # The fixture measures 3.12 separately. A verified Windows trial
+        # can use 3.15 and reports that parser minor in each successful reply.
         raise SystemExit(2)
     raise SystemExit(serve(sys.stdin.buffer, sys.stdout.buffer))
