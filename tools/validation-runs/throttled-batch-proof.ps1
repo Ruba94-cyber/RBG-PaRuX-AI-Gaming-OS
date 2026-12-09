@@ -52,7 +52,8 @@ function Read-PaRuXThrottledReport {
 }
 
 function Test-PaRuXThrottledCheckpoint {
-    param([string]$Marker, [string]$Report, [string]$Commit, $Batch)
+    param([string]$Marker, [string]$Report, [string]$Commit, $Batch, [ref]$Proof)
+    if ($null -ne $Proof) { $Proof.Value = $null }
     try {
         $item = Get-Item -LiteralPath $Marker -Force -ErrorAction Stop
         if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
@@ -62,7 +63,9 @@ function Test-PaRuXThrottledCheckpoint {
             $receipt.batch -cne $Batch.Name -or $receipt.expected -ne $Batch.Expected -or
             $receipt.sha256 -cnotmatch '^[A-F0-9]{64}$') { return $false }
         $actual = Read-PaRuXThrottledReport -Path $Report -Expected $Batch.Expected -RequiredMethods $Batch.Methods
-        return $null -ne $actual -and $actual.Digest -ceq $receipt.sha256
+        if ($null -eq $actual -or $actual.Digest -cne $receipt.sha256) { return $false }
+        if ($null -ne $Proof) { $Proof.Value = $actual }
+        return $true
     } catch { return $false }
 }
 
@@ -76,6 +79,18 @@ function Write-PaRuXThrottledCheckpoint {
         @{ version = 1; commit = $Commit; batch = $Batch.Name; expected = $Batch.Expected; sha256 = $Proof.Digest } |
             ConvertTo-Json -Compress | Set-Content -LiteralPath $temp -Encoding utf8
         [IO.File]::Move($temp, $Marker)
+    } finally {
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    }
+}
+
+
+function Write-PaRuXThrottledSummary {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Summary)
+    $temp = $Path + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        $Summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $temp -Encoding utf8
+        [IO.File]::Move($temp, $Path, $true)
     } finally {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }

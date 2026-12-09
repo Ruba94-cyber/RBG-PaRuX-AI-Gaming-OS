@@ -52,6 +52,26 @@ try {
     Set-Content -LiteralPath $report -Encoding utf8 -Value $data
     Write-PaRuXThrottledCheckpoint -Marker $marker -Commit $commit -Batch $batch -Proof $proof
     Check (Test-PaRuXThrottledCheckpoint -Marker $marker -Report $report -Commit $commit -Batch $batch) 'same exact report'
+    $reused = $null
+    Check (Test-PaRuXThrottledCheckpoint -Marker $marker -Report $report -Commit $commit -Batch $batch -Proof ([ref]$reused)) 'same exact report exposes counts'
+    Check ($reused.Passed -eq 1 -and $reused.Skipped -eq 1 -and $reused.Total -eq 2) 'resumed counts come from the report'
+
+    $summary = Join-Path $fixture 'throttled-summary.json'
+    $snapshot = [ordered]@{
+        status = 'IN_PROGRESS'; nativeHardwareAcceptance = 'NOT RUN'
+        batches = @([ordered]@{ name = 'A'; status = 'RUNNING'; passed = $null })
+    }
+    Write-PaRuXThrottledSummary -Path $summary -Summary $snapshot
+    $first = Get-Content -LiteralPath $summary -Raw | ConvertFrom-Json -AsHashtable
+    Check ($first.status -ceq 'IN_PROGRESS' -and $first.batches[0].status -ceq 'RUNNING') 'interrupted snapshot never reports a test pass'
+    $snapshot.status = 'PASS_WITH_SKIPS'
+    $snapshot.batches[0].status = 'PASS_WITH_SKIPS'
+    $snapshot.batches[0].passed = $reused.Passed
+    Write-PaRuXThrottledSummary -Path $summary -Summary $snapshot
+    $final = Get-Content -LiteralPath $summary -Raw | ConvertFrom-Json -AsHashtable
+    Check ($final.status -ceq 'PASS_WITH_SKIPS' -and $final.batches[0].passed -eq 1 -and $final.nativeHardwareAcceptance -ceq 'NOT RUN') 'atomic replacement keeps hardware state separate'
+    Check (@(Get-ChildItem -LiteralPath $fixture -Filter 'throttled-summary.json.*.tmp').Count -eq 0) 'no stranded report staging file'
+
     Check (-not (Test-PaRuXThrottledCheckpoint -Marker $marker -Report $report -Commit ('b' * 40) -Batch $batch)) 'different commit refused'
     Check (-not (Test-PaRuXThrottledCheckpoint -Marker $marker -Report $report -Commit $commit -Batch $batches[1])) 'different batch refused'
     Add-Content -LiteralPath $report -Value '<!-- harmless new bytes are still a different report -->'

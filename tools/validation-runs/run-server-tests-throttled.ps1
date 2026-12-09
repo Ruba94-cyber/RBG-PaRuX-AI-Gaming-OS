@@ -23,6 +23,37 @@ $source = Get-PaRuXThrottledSource -Repo $repo
 $out = Join-Path $repo (Get-PaRuXThrottleOutputPath -Source $source)
 New-Item -ItemType Directory -Force $out | Out-Null
 $log = Join-Path $out 'progress.log'
+$summaryPath = Join-Path $out 'throttled-summary.json'
+$runSummary = [ordered]@{
+    schemaVersion = 1; kind = 'server-throttled-diagnostic'; sourceCommit = $source.Commit; cleanSource = $source.Clean
+    startedUtc = [DateTime]::UtcNow.ToString('o'); updatedUtc = $null; completedUtc = $null
+    status = 'IN_PROGRESS'; stage = 'cpu-preflight'; batches = @()
+    nativeHardwareAcceptance = 'NOT RUN'
+}
+function Save-RunSummary([string]$Status, [string]$Stage) {
+    $now = [DateTime]::UtcNow.ToString('o')
+    $runSummary.status = $Status
+    $runSummary.stage = $Stage
+    $runSummary.updatedUtc = $now
+    $runSummary.completedUtc = if ($Status -ne 'IN_PROGRESS') { $now } else { $null }
+    Write-PaRuXThrottledSummary -Path $summaryPath -Summary $runSummary
+}
+function Assert-RunSource([string]$Stage) {
+    try { Assert-PaRuXThrottledSourceUnchanged -Repo $repo -Expected $source }
+    catch {
+        Save-RunSummary 'FAIL' $Stage
+        throw
+    }
+}
+function Set-BatchResult($Row, $Proof, [bool]$Reused) {
+    $Row.status = if ($Proof.Skipped -gt 0) { 'PASS_WITH_SKIPS' } else { 'PASS' }
+    $Row.reused = $Reused
+    $Row.passed = $Proof.Passed
+    $Row.skipped = $Proof.Skipped
+    $Row.total = $Proof.Total
+}
+Save-RunSummary 'IN_PROGRESS' 'cpu-preflight'
+Write-Host "[PaRuX local validation] Diagnostic summary: $summaryPath"
 function Write-Progressline([string]$text) { Add-Content -LiteralPath $log -Value ("{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $text) }
 function Test-FreeMemory {
     $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
@@ -33,27 +64,34 @@ function Test-FreeMemory {
 
 # Use only CPUs the current process is already allowed to run on. Keep
 # thread/build limits inside that budget, even when -Cores is one.
-$self = Get-Process -Id $PID
-$logical = [Environment]::ProcessorCount
-$cpu = Select-PaRuXThrottledCpuMask -AllowedMask ($self.ProcessorAffinity.ToInt64()) -Cores ([Math]::Min($Cores, $logical))
-$self.ProcessorAffinity = [IntPtr]$cpu.Mask
-$self.PriorityClass = 'BelowNormal'
+try {
+    $self = Get-Process -Id $PID
+    $logical = [Environment]::ProcessorCount
+    $cpu = Select-PaRuXThrottledCpuMask -AllowedMask ($self.ProcessorAffinity.ToInt64()) -Cores ([Math]::Min($Cores, $logical))
+    $self.ProcessorAffinity = [IntPtr]$cpu.Mask
+    $self.PriorityClass = 'BelowNormal'
+} catch {
+    Save-RunSummary 'FAIL' 'cpu-preflight'
+    throw
+}
 $use = $cpu.Count
 $threadsUsed = [Math]::Min($Threads, $use)
 $buildNodes = [Math]::Min(2, $use)
 $env:DOTNET_PROCESSOR_COUNT = "$use"
 Write-Progressline "START head=$($source.Commit) cores=$use/$logical threads=$threadsUsed pause=${PauseSeconds}s dirty=$(-not $source.Clean)"
-if (-not (Test-FreeMemory)) { exit 3 }
+if (-not (Test-FreeMemory)) { Save-RunSummary 'BLOCKED' 'build-memory'; exit 3 }
+Save-RunSummary 'IN_PROGRESS' 'build'
 
 dotnet build $project --nologo -v q "-m:$buildNodes" /p:UseSharedCompilation=false | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Progressline 'BUILD FAILED'; exit 1 }
-Assert-PaRuXThrottledSourceUnchanged -Repo $repo -Expected $source
+if ($LASTEXITCODE -ne 0) { Write-Progressline 'BUILD FAILED'; Save-RunSummary 'FAIL' 'build'; exit 1 }
+Assert-RunSource $runSummary.stage
 
 # Use VSTest's machine-readable FQNs, not localized display names or
 # a precomputed list of letters. A zero-match execution cannot earn a pass.
+Save-RunSummary 'IN_PROGRESS' 'discovery'
 $target = @(dotnet msbuild $project -nologo -getProperty:TargetPath)
 if ($LASTEXITCODE -ne 0 -or $target.Count -ne 1 -or -not [IO.Path]::IsPathFullyQualified($target[0]) -or
-    -not (Test-Path -LiteralPath $target[0] -PathType Leaf)) { throw 'Could not identify the built test assembly.' }
+    -not (Test-Path -LiteralPath $target[0] -PathType Leaf)) { Save-RunSummary 'FAIL' 'discovery'; throw 'Could not identify the built test assembly.' }
 $inventory = Join-Path $out ("discovery-" + [Guid]::NewGuid().ToString('N') + '.txt')
 try {
     dotnet vstest $target[0] /ListFullyQualifiedTests "/ListTestsTargetPath:$inventory" *> (Join-Path $out 'discovery.log')
@@ -64,10 +102,21 @@ try {
     $batches = @(Get-PaRuXThrottledBatches -Names $names)
     $distinct = ($batches | Measure-Object Expected -Sum).Sum
     Write-Progressline "DISCOVERED distinctMethods=$distinct nonEmptyBatches=$($batches.Count)"
+    $rows = @{}
+    $runSummary.batches = @(foreach ($batch in $batches) {
+        $row = [ordered]@{ name = $batch.Name; expectedMethods = $batch.Expected; status = 'NOT RUN'
+            reused = $false; passed = $null; skipped = $null; total = $null }
+        $rows[$batch.Name] = $row
+        $row
+    })
+    Save-RunSummary 'IN_PROGRESS' 'results'
+} catch {
+    Save-RunSummary 'FAIL' 'discovery'
+    throw
 } finally {
     if ([IO.File]::Exists($inventory)) { [IO.File]::Delete($inventory) }
 }
-Assert-PaRuXThrottledSourceUnchanged -Repo $repo -Expected $source
+Assert-RunSource $runSummary.stage
 
 $heartbeat = Start-ThreadJob -ArgumentList $log, (Join-Path $out 'current-batch.txt') -ScriptBlock {
     param($log, $current)
@@ -85,37 +134,50 @@ try {
     foreach ($batch in $batches) {
         $done = Join-Path $out "$($batch.Name).passed.json"
         $report = Join-Path $out "$($batch.Name).trx"
-        Assert-PaRuXThrottledSourceUnchanged -Repo $repo -Expected $source
+        $row = $rows[$batch.Name]
+        $reusedProof = $null
+        Assert-RunSource $runSummary.stage
         if ($source.Clean -and -not $Restart -and
-            (Test-PaRuXThrottledCheckpoint -Marker $done -Report $report -Commit $source.Commit -Batch $batch)) {
+            (Test-PaRuXThrottledCheckpoint -Marker $done -Report $report -Commit $source.Commit -Batch $batch -Proof ([ref]$reusedProof))) {
             Write-Progressline "BATCH $($batch.Name) reuse verified TRX"
+            Set-BatchResult $row $reusedProof $true
+            Save-RunSummary 'IN_PROGRESS' 'results'
             continue
         }
-        if (-not (Test-FreeMemory)) { exit 3 }
+        if (-not (Test-FreeMemory)) { Save-RunSummary 'BLOCKED' 'batch-memory'; exit 3 }
         foreach ($old in @($done, $report)) {
             if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old }
         }
         Set-Content -LiteralPath (Join-Path $out 'current-batch.txt') -Value $batch.Name
         Write-Progressline "BATCH $($batch.Name) begin"
+        $row.status = 'RUNNING'
+        Save-RunSummary 'IN_PROGRESS' 'results'
         $result = Join-Path $out "$($batch.Name).log"
         dotnet test $project --no-build --nologo --filter $batch.Filter --blame-hang-timeout 8m --results-directory $out `
             --logger "trx;LogFileName=$($batch.Name).trx" -- "xUnit.MaxParallelThreads=$threadsUsed" *> $result
         $code = $LASTEXITCODE
         $summary = (Select-String -LiteralPath $result -Pattern 'Superato!|Non superato!|Passed!|Failed!' | Select-Object -Last 1).Line
         Write-Progressline "BATCH $($batch.Name) exit=$code $summary"
-        Assert-PaRuXThrottledSourceUnchanged -Repo $repo -Expected $source
+        Assert-RunSource $runSummary.stage
         $proof = if ($code -eq 0) { Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods }
         if ($null -eq $proof) {
             $failed += $batch.Name
+            $row.status = 'FAIL'
             Write-Progressline "BATCH $($batch.Name) no passing TRX evidence"
         } else {
+            Set-BatchResult $row $proof $false
             Write-Progressline "BATCH $($batch.Name) verified passed=$($proof.Passed) skipped=$($proof.Skipped) total=$($proof.Total)"
             if ($source.Clean) {
                 Write-PaRuXThrottledCheckpoint -Marker $done -Commit $source.Commit -Batch $batch -Proof $proof
             }
         }
-        Start-Sleep -Seconds $PauseSeconds
+        Save-RunSummary 'IN_PROGRESS' 'results'
+        if ($batch.Name -ne $batches[-1].Name) { Start-Sleep -Seconds $PauseSeconds }
     }
+}
+catch {
+    Save-RunSummary 'FAIL' 'results'
+    throw
 }
 finally {
     Stop-Job $heartbeat -ErrorAction SilentlyContinue
@@ -123,4 +185,6 @@ finally {
     Remove-Item (Join-Path $out 'current-batch.txt') -ErrorAction SilentlyContinue
 }
 Write-Progressline "END failedBatches=$($failed -join ',')"
-if ($failed.Count) { exit 1 }
+if ($failed.Count) { Save-RunSummary 'FAIL' 'results'; exit 1 }
+$finalStatus = if (@($runSummary.batches | Where-Object { $_.status -eq 'PASS_WITH_SKIPS' }).Count -gt 0) { 'PASS_WITH_SKIPS' } else { 'PASS' }
+Save-RunSummary $finalStatus 'results'

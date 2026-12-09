@@ -1,3 +1,17 @@
+## 2026-12-09 -- Write an interruption-safe throttled test summary
+
+- The local throttled summary is replaced atomically after each stage
+  and batch. It distinguishes running, reused, passed, failed and not
+  run, with real TRX counts and hardware acceptance separate. A passing
+  result with skipped tests is explicitly labeled PASS_WITH_SKIPS. Sudden
+  interruption leaves the last written status, not an inferred pass.
+- Portable PowerShell fixtures for reports, reused counts, source scope
+  and atomic summary replacement passed; Linux refused native execution.
+  For the integrated managed changes, a separate Linux regression passed
+  1,193 tests with no failures or skips, including the opt-in synthetic
+  FFmpeg case. That was a selected suite, not full Windows validation.
+  Native throttled execution and real restart/recovery remain NOT RUN.
+
 ## 2026-12-09 -- Bind throttled test evidence to the exact discovered methods
 
 - A resumable batch must match the actual TRX result method definitions
