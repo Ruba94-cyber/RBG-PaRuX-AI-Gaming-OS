@@ -51,6 +51,9 @@ namespace PaRuX.Views
             public TextBlock? Provenance;
             /// <summary>Server-reported token usage of this reply (Advanced only). Collapsed when the server reported none.</summary>
             public TextBlock? Usage;
+            public TextBlock? LocalComputerUseReceipt;
+            public LocalChatComputerUseOutcome? DisplayedComputerUseReceipt;
+            public string? DisplayedComputerUseText;
             public Storyboard? ThinkingAnimation;
             public bool ErrorStyleApplied;
             public FrameworkElement? MediaPanel;
@@ -1072,6 +1075,23 @@ namespace PaRuX.Views
             bool streaming = message.IsStreaming;
             bool hasContent = !string.IsNullOrEmpty(message.Content);
 
+            if (visuals.LocalComputerUseReceipt is { } receiptLine)
+            {
+                if (streaming || message.LocalComputerUseReceipt == null)
+                {
+                    receiptLine.Visibility = Visibility.Collapsed;
+                }
+                else if (!ReferenceEquals(visuals.DisplayedComputerUseReceipt, message.LocalComputerUseReceipt)
+                    || !string.Equals(visuals.DisplayedComputerUseText, message.Content, StringComparison.Ordinal))
+                {
+                    visuals.DisplayedComputerUseReceipt = message.LocalComputerUseReceipt;
+                    visuals.DisplayedComputerUseText = message.Content;
+                    receiptLine.Text = ChatComputerUseReceipt.BuildLine(ChatSession.Current.Conversation.Id,
+                        message, message.LocalComputerUseReceipt) ?? string.Empty;
+                    receiptLine.Visibility = receiptLine.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                }
+            }
+
             if (visuals.Caret != null)
             {
                 bool showCaret = streaming && hasContent;
@@ -1244,6 +1264,12 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(usage, "Chat_Message_TokenUsage_Text");
                 visuals.Usage = usage;
                 column.Children.Add(usage);
+
+                var receipt = new TextBlock { Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+                if (usageStyle != null) receipt.Style = usageStyle;
+                AutomationProperties.SetAutomationId(receipt, "Chat_Message_LocalComputerUseReceipt_Text");
+                visuals.LocalComputerUseReceipt = receipt;
+                column.Children.Add(receipt);
 
                 var caret = new Border { Visibility = Visibility.Collapsed };
                 Style? caretStyle = LocalStyle("PaRuXStreamCaretStyle");
@@ -1582,6 +1608,7 @@ namespace PaRuX.Views
             {
                 // "Allow once": the card authorizes one run. Its first click consumes the approval, and the button stays
                 // disabled afterwards, so the same goal cannot be run again from this card.
+                Conversation approvalConversation = ChatSession.Current.Conversation;
                 bool spent = new ComputerUseApprovalState(message.ActionConsumed).Consumed;
                 var runAgent = new Button
                 {
@@ -1601,6 +1628,9 @@ namespace PaRuX.Views
                         return;
                     }
 
+                    if (!ReferenceEquals(approvalConversation, ChatSession.Current.Conversation)
+                        || !approvalConversation.Messages.Contains(message)) return;
+
                     // The approval is spent only once the run holds the shared mouse and keyboard and Gaming Mode is off. A refused
                     // attempt leaves the card usable and runs nothing. The spend is persisted before the run starts, so neither a
                     // second click nor a restart can replay it.
@@ -1617,9 +1647,12 @@ namespace PaRuX.Views
                         async gateLease =>
                         {
                             agentCts = new CancellationTokenSource();
+                            CancellationToken agentToken = agentCts.Token;
                             Guid computerUseRegistrationId = LocalAgentCancellationRegistry.Register(agentCts);
                             runAgent.Content = T("Stop", "Stop");
                             ChatMessage live = ChatSession.Current.AppendLiveAssistantMessage();
+                            ConversationBranching.EnsureMessageId(live);
+                            var trace = new ComputerUseGuiRunTrace();
                             var stepLog = new System.Text.StringBuilder();
                             ScrollToBottom(true);
                             try
@@ -1630,18 +1663,26 @@ namespace PaRuX.Views
                                     {
                                         _dispatcher.TryEnqueue(() =>
                                         {
+                                            if (!live.IsStreaming || !ReferenceEquals(approvalConversation, ChatSession.Current.Conversation))
+                                                return;
                                             if (stepLog.Length > 0) stepLog.Append('\n');
                                             stepLog.Append("- ").Append(line);
                                             live.Content = stepLog.ToString();
                                             ChatSession.Current.NotifyMessageUpdated(live);
                                         });
                                     },
-                                    agentCts.Token,
-                                    heldLease: gateLease);
+                                    agentToken,
+                                    heldLease: gateLease, originalGoal: message.ActionPayload, trace: trace);
 
                                 stepLog.Append("\n\n**").Append(result.Cancelled ? "Stopped" : result.GoalReported ? "Done" : "Stopped")
                                     .Append(":** ").Append(result.Summary);
                                 live.Content = stepLog.ToString();
+                                if (!result.NotStarted && ReferenceEquals(approvalConversation, ChatSession.Current.Conversation))
+                                    live.LocalComputerUseReceipt = ChatComputerUseReceipt.Capture(approvalConversation, live,
+                                        stopped => trace.Build(ComputerUseGuiTestEvidenceGate.IsGuiTestGoal(message.ActionPayload),
+                                            false, result.GoalReported, stopped, result.GuiTestProofSatisfied,
+                                            result.GuiFinalReadbackVerified, result.VerifiedUiAssertions, result.StepsTaken),
+                                        () => result.Cancelled || agentToken.IsCancellationRequested);
                             }
                             catch (Exception ex)
                             {
@@ -1653,8 +1694,12 @@ namespace PaRuX.Views
                             finally
                             {
                                 live.IsStreaming = false;
-                                ChatSession.Current.NotifyMessageUpdated(live);
-                                ChatSession.Current.Persist();
+                                if (ReferenceEquals(approvalConversation, ChatSession.Current.Conversation))
+                                {
+                                    ChatSession.Current.NotifyMessageUpdated(live);
+                                    ChatSession.Current.Persist();
+                                    HistoryStore.TrySaveLocalComputerUseReceipt(approvalConversation, live);
+                                }
                                 LocalAgentCancellationRegistry.Unregister(computerUseRegistrationId);
                                 agentCts.Dispose();
                                 agentCts = null;

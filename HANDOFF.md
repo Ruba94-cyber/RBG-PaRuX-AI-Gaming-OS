@@ -1,3 +1,23 @@
+## 2026-12-09 -- Record local signed outcomes for direct Chat Computer Use
+
+- This commit (base `c363994c`) applies to the direct Chat agent, including
+  its existing Allow once card. It binds the redacted worker outcome to
+  the original conversation, assistant message, finished text and attempt.
+  The original user goal, not a delegated handoff, selects the existing
+  GUI proof policy. It neither expands permission nor treats a signature
+  as a verified UI effect or goal PASS.
+- The receipt is kept in a device-local SQLite table, outside serialized
+  Chat documents, with exact committed-message admission and transactional
+  cleanup on conversation deletion. Incognito does not sign or save these
+  receipts. A missing or invalid local signature does not expose a claimed
+  verified outcome in Chat.
+- 792 managed checks passed; 0 skipped. Recent cases exercise real
+  SQLite storage/rollback, serialization exclusion, portable ephemeral
+  ECDSA verification against changed text, conversation and attempts, and
+  Incognito refusal. App sources parsed without syntax errors. Native
+  Windows App build/CNG/WinUI and a real Computer Use run were NOT RUN.
+  Bare application launches and independent effect receipts remain open.
+
 ## 2026-12-09 -- Preserve mirrored GLB face orientation on export
 
 - This commit (base `5b2878ff`) fixes local GLB conversion to OBJ, STL and

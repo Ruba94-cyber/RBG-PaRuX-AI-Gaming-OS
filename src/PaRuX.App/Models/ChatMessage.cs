@@ -6,6 +6,8 @@ namespace PaRuX.Models
 {
     public sealed record StoryNarrationReceipt(string AssetId, string Sha256, long SizeBytes, int Frames, int SampleRate, int Channels);
 
+    internal sealed record LocalChatComputerUseOutcome(Guid AttemptId, string ResultJson);
+
     public class ChatMessage
     {
         /// <summary>"user" | "assistant" | "system"</summary>
@@ -27,6 +29,10 @@ namespace PaRuX.Models
         /// <summary>Stable id assigned lazily (ConversationBranching.EnsureMessageId) so a branch can reference its fork point.
         /// Null in documents saved before branching existed.</summary>
         public string? MessageId { get; set; }
+
+        /// <summary>Device-local execution evidence stored outside the synchronized Chat document.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal LocalChatComputerUseOutcome? LocalComputerUseReceipt { get; set; }
 
         /// <summary>Chain-of-thought text from a reasoning model's reasoning_content stream
         /// (DeepReasoning route, --reasoning auto on the server). Empty for routes/models that

@@ -245,6 +245,8 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ComputerUseRunAttestation.cs" Link="ComputerUse\ComputerUseRunAttestation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\WindowsComputerUseReceiptKey.cs" Link="ComputerUse\WindowsComputerUseReceiptKey.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComputerUseGuiReceiptPresenter.cs" Link="ComputerUse\ComputerUseGuiReceiptPresenter.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ChatComputerUseReceipt.cs" Link="ComputerUse\ChatComputerUseReceipt.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\LocalChatComputerUseArchive.cs" Link="ComputerUse\LocalChatComputerUseArchive.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComputerUseAppSelectionPolicy.cs" Link="ComputerUse\ComputerUseAppSelectionPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComputerUseAppLaunchPolicy.cs" Link="ComputerUse\ComputerUseAppLaunchPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComputerUseRunningAppDiscovery.cs" Link="ComputerUse\ComputerUseRunningAppDiscovery.cs" />

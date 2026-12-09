@@ -1647,7 +1647,7 @@ namespace PaRuX.Services
             }
         }
 
-        private async Task RunPreauthorizedComputerAgentAsync(string? goal, bool taskConsent = false)
+        private async Task RunPreauthorizedComputerAgentAsync(string? goal, bool taskConsent = false, string? originalUserGoal = null)
         {
             var reply = new ChatMessage
             {
@@ -1655,7 +1655,9 @@ namespace PaRuX.Services
                 Content = string.Empty,
                 IsStreaming = true
             };
-            Conversation.Messages.Add(reply);
+            Conversation owner = Conversation;
+            ConversationBranching.EnsureMessageId(reply);
+            owner.Messages.Add(reply);
             MessageAdded?.Invoke(reply);
 
             var cts = new CancellationTokenSource();
@@ -1665,6 +1667,8 @@ namespace PaRuX.Services
             RaiseState();
             Guid cancellationRegistration = LocalAgentCancellationRegistry.Register(cts);
             var log = new System.Text.StringBuilder();
+            var trace = new ComputerUseGuiRunTrace();
+            string origin = originalUserGoal ?? (taskConsent ? string.Empty : goal) ?? string.Empty;
 
             try
             {
@@ -1683,7 +1687,8 @@ namespace PaRuX.Services
                     },
                     cts.Token,
                     // Full Computer Use is this run's authorization, so turning it off mid-run stops the run.
-                    persistentAuthorizationStillValid: taskConsent ? null : () => SettingsStore.Current.Data.ComputerUseFullAutomationEnabled).ConfigureAwait(false);
+                    persistentAuthorizationStillValid: taskConsent ? null : () => SettingsStore.Current.Data.ComputerUseFullAutomationEnabled,
+                    originalGoal: origin, trace: trace).ConfigureAwait(false);
 
                 if (result.Cancelled || cts.IsCancellationRequested)
                 {
@@ -1698,6 +1703,12 @@ namespace PaRuX.Services
                     reply.Content = log.ToString();
                     reply.IsError = !result.GoalReported;
                 }
+                if (!result.NotStarted && ReferenceEquals(owner, Conversation))
+                    reply.LocalComputerUseReceipt = ChatComputerUseReceipt.Capture(owner, reply,
+                        stopped => trace.Build(ComputerUseGuiTestEvidenceGate.IsGuiTestGoal(origin),
+                            false, result.GoalReported, stopped, result.GuiTestProofSatisfied,
+                            result.GuiFinalReadbackVerified, result.VerifiedUiAssertions, result.StepsTaken),
+                        () => result.Cancelled || cts.IsCancellationRequested);
             }
             catch (OperationCanceledException)
             {
@@ -1723,7 +1734,11 @@ namespace PaRuX.Services
                 try { cts.Dispose(); } catch { }
                 MessageUpdated?.Invoke(reply);
                 RaiseState();
-                Persist();
+                if (ReferenceEquals(owner, Conversation))
+                {
+                    PersistConversation(owner, localCheckpoint: false);
+                    HistoryStore.TrySaveLocalComputerUseReceipt(owner, reply);
+                }
             }
         }
 
@@ -2491,7 +2506,7 @@ namespace PaRuX.Services
             {
                 // Consent was given in this turn (the request carried ComputerUseConsent), so the run holds an explicit
                 // per-task approval. The agent itself still refuses when Gaming mode is active or the input gate is taken.
-                await RunPreauthorizedComputerAgentAsync(computerUseHandoffTask, taskConsent: true).ConfigureAwait(false);
+                await RunPreauthorizedComputerAgentAsync(computerUseHandoffTask, taskConsent: true, originalUserGoal: lastUserContent).ConfigureAwait(false);
             }
         }
     }

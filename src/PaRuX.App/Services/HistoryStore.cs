@@ -159,8 +159,8 @@ namespace PaRuX.Services
         {
             using (SqliteCommand command = connection.CreateCommand())
             {
-                command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'conversations';";
-                return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) > 0;
+                command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('conversations','local_chat_computer_use');";
+                return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 2;
             }
         }
 
@@ -185,6 +185,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
     ON conversations(updated_utc DESC);";
                     command.ExecuteNonQuery();
                 }
+                LocalChatComputerUseArchive.EnsureSchema(connection);
                 _initialized = true;
             }
         }
@@ -340,6 +341,18 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                         object? value = command.ExecuteScalar();
                         Conversation? result = value == null ? null : JsonSerializer.Deserialize<Conversation>((string)value);
                         result?.RecoverInterruptedText();
+                        if (result != null && !result.IsIncognito)
+                        {
+                            try
+                            {
+                                var receipts = LocalChatComputerUseArchive.ReadConversation(connection, id);
+                                foreach (ChatMessage message in AllMessages(result))
+                                    if (message.Role == "assistant" && message.MessageId is { } messageId
+                                        && receipts.TryGetValue(messageId, out var receipt))
+                                        message.LocalComputerUseReceipt = receipt;
+                            }
+                            catch (SqliteException) { Log.Write("Local Chat Computer Use receipts could not be loaded."); }
+                        }
                         return result;
                     }
                 }
@@ -665,6 +678,25 @@ ON CONFLICT(id) DO UPDATE SET
             return JsonSerializer.Deserialize<List<ChatMessage>>(json, JsonOpts) ?? new List<ChatMessage>();
         }
 
+        internal static void TrySaveLocalComputerUseReceipt(Conversation conversation, ChatMessage reply)
+        {
+            if (conversation.IsIncognito || reply.IsStreaming || reply.Role != "assistant" ||
+                reply.MessageId is not { } messageId || reply.LocalComputerUseReceipt is not { } receipt)
+                return;
+            try
+            {
+                lock (Gate)
+                {
+                    using SqliteConnection connection = Open();
+                    LocalChatComputerUseArchive.TryRecord(connection, null, conversation.Id, messageId, receipt);
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                Log.Write("Local Chat Computer Use receipt could not be saved.");
+            }
+        }
+
         public static void Delete(string id)
         {
             System.Threading.Interlocked.Increment(ref _writeVersion);
@@ -674,11 +706,15 @@ ON CONFLICT(id) DO UPDATE SET
                 lock (Gate)
                 {
                     using (SqliteConnection connection = Open())
+                    using (SqliteTransaction transaction = connection.BeginTransaction())
                     using (SqliteCommand command = connection.CreateCommand())
                     {
+                        LocalChatComputerUseArchive.DeleteConversation(connection, transaction, id);
+                        command.Transaction = transaction;
                         command.CommandText = "DELETE FROM conversations WHERE id = $id;";
                         command.Parameters.AddWithValue("$id", id);
                         command.ExecuteNonQuery();
+                        transaction.Commit();
                     }
                 }
             }
