@@ -1,3 +1,16 @@
+## 2026-12-09 -- Parse complete AST replies without copying an in-buffer frame
+
+- This commit (base `27d5849e`) lends a complete line in the existing
+  Python or TypeScript response buffer to the parser only until the
+  ordered request lease is released. The projected rows own their
+  data. Fragmented replies still use bounded storage; cancellation,
+  invalid framing and request correlation are unchanged.
+- 57 focused managed tests passed, with 0 optional cases not
+  selected. This included real local parser fixtures plus ordered,
+  fragmented and retained declaration checks. The mixed 50,000-file synthetic cohort again found 25/25 at top 1 and top 5; initial indexing measured 73.205 s in this run. No speedup is inferred from this sample.
+  Native Windows, installed production parser packs and real corpus
+  acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Sign redacted shell observations for direct Chat launches
 
 - This commit (base `c0eabbfa`) applies the existing device-local receipt

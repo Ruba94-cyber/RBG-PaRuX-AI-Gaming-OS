@@ -58,6 +58,21 @@ public sealed class PythonSyntaxProtocolTests
         Assert.Equal(written, input.Length);
     }
 
+    [Theory]
+    [InlineData(7)]
+    [InlineData(8192)]
+    public async Task Reused_input_buffer_does_not_change_returned_python_declarations(int chunkBytes)
+    {
+        const string frames = "{\"id\":1,\"status\":\"ok\",\"pythonMinor\":15,\"rows\":[{\"kind\":\"class\",\"name\":\"One\",\"scope\":\"\",\"line\":1,\"endLine\":1}]}\n"
+            + "{\"id\":2,\"status\":\"ok\",\"pythonMinor\":15,\"rows\":[{\"kind\":\"class\",\"name\":\"Two\",\"scope\":\"\",\"line\":1,\"endLine\":1}]}\n";
+        using var output = new ChunkedSyntaxMemoryStream(Encoding.UTF8.GetBytes(frames), chunkBytes);
+        var channel = new PythonSyntaxSession(Stream.Null, output, 15);
+        var one = await channel.ReadDeclarationsAsync("class One: pass", default);
+        var two = await channel.ReadDeclarationsAsync("class Two: pass", default);
+        Assert.Equal("One", Assert.Single(one.Declarations!).Name);
+        Assert.Equal("Two", Assert.Single(two.Declarations!).Name);
+    }
+
     [Fact]
     public void RejectsUnmappableSourceAndFramesThatCannotFitJsonEscaping()
     {
@@ -84,4 +99,10 @@ public sealed class PythonSyntaxProtocolTests
 
     private static PythonSyntaxProtocol.Reply Read(string frame) =>
         PythonSyntaxProtocol.ReadReply(2, "one\ntwo\nthree\nfour", Encoding.UTF8.GetBytes(frame), 15);
+}
+
+internal sealed class ChunkedSyntaxMemoryStream(byte[] bytes, int chunkBytes) : MemoryStream(bytes, writable: false)
+{
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+        base.ReadAsync(buffer[..Math.Min(chunkBytes, buffer.Length)], cancellationToken);
 }

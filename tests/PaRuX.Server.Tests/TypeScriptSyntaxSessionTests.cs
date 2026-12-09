@@ -38,6 +38,18 @@ public sealed class TypeScriptSyntaxSessionTests
         Assert.Equal(second, two.RootElement.GetProperty("source").GetString());
     }
 
+    [Fact]
+    public async Task A_fragmented_frame_keeps_its_delimiter_and_next_request()
+    {
+        const string first = "export type Foo = number;";
+        const string second = "export type Bar = string;";
+        using var output = new ChunkedSyntaxMemoryStream(
+            Encoding.UTF8.GetBytes(Success(1, first) + "\n" + Success(2, second) + "\n"), 7);
+        var client = new TypeScriptSyntaxSession(Stream.Null, output);
+        Assert.Equal("ok", (await client.ReadDeclarationsAsync(".ts", first, default)).Status);
+        Assert.Equal("ok", (await client.ReadDeclarationsAsync(".ts", second, default)).Status);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

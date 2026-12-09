@@ -47,7 +47,7 @@ internal sealed class PythonSyntaxSession(Stream requests, Stream responses, int
 
     private async ValueTask<ReadOnlyMemory<byte>> ReadFrameAsync(CancellationToken cancellationToken)
     {
-        var line = new ArrayBufferWriter<byte>();
+        ArrayBufferWriter<byte>? line = null;
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -61,8 +61,16 @@ internal sealed class PythonSyntaxSession(Stream requests, Stream responses, int
             int delimiter = Array.IndexOf(_buffer, (byte)'\n', _position, _available - _position);
             int end = delimiter < 0 ? _available : delimiter;
             int count = end - _position;
-            if (count > PythonSyntaxProtocol.MaximumFrameBytes - line.WrittenCount) throw InvalidChannel();
-            line.Write(_buffer.AsSpan(_position, count));
+            if (count > PythonSyntaxProtocol.MaximumFrameBytes - (line?.WrittenCount ?? 0)) throw InvalidChannel();
+            if (line is null && delimiter >= 0)
+            {
+                // The caller parses while holding the single-request lease.
+                // No subsequent read can overwrite this borrowed buffer yet.
+                ReadOnlyMemory<byte> complete = _buffer.AsMemory(_position, count);
+                _position = delimiter + 1;
+                return complete;
+            }
+            (line ??= new ArrayBufferWriter<byte>()).Write(_buffer.AsSpan(_position, count));
             _position = delimiter < 0 ? _available : delimiter + 1;
             if (delimiter >= 0) return line.WrittenMemory;
         }
