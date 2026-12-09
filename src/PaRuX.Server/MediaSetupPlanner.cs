@@ -291,10 +291,10 @@ internal static class MediaSetupPlanner
         MediaSelection selection = MediaSelectionEngine.Select(
             catalogue, CapabilityFor(type), "standard", hw, facts.InstalledCheckpoints, lastJobSeconds);
 
-        // A filename on disk alone does not satisfy beginner setup: it must
-        // be in the default lane and not exceed the known hardware limits.
+        // Beginner setup requires an automatic Standard choice within the
+        // hardware budget; merely installing an opt-in model is not readiness.
         MediaEvaluatedVariant? installed = selection.Ranked.Where(v =>
-            v.Variant.Lane == "standard" && v.Selectable && v.Installed && v.Eligible
+            v.Variant.Lane == "standard" && v.AutomaticCandidate && v.Installed && v.Eligible
             && !MediaCheckpointResolution.IsGguf(v.Variant.FileName))
             .OrderByDescending(v => MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, v.Variant.FileName))
             .FirstOrDefault();
@@ -318,11 +318,11 @@ internal static class MediaSetupPlanner
                 && seen != default && seen <= batch), "standard")?.Variant;
         }
         pick ??= selection.Ranked.FirstOrDefault(v =>
-            !v.Variant.IsDiscovered && v.Variant.Lane == "standard" && v.Selectable && v.Variant.ListingVerified && !v.Variant.Bundled
+            !v.Variant.IsDiscovered && v.Variant.Lane == "standard" && v.AutomaticCandidate && v.Variant.ListingVerified && !v.Variant.Bundled
             && v.Variant.DownloadUrl is not null && VerifiedDownload.IsValidSha256(v.Variant.Sha256));
         if (pick is null)
             return new(checkpointId, title, MediaSetupStepState.Blocked, 0,
-                "No supported image model fits this PC's memory (" + selection.Explanation + ").");
+                $"No Standard {type} model is eligible for guided setup. {selection.Explanation}");
 
         var chosen = pick.Variant;
         string? download = chosen.IsDiscovered

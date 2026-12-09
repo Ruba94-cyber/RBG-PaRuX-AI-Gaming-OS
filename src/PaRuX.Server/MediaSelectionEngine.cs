@@ -4,10 +4,13 @@ namespace PaRuX.Server;
 internal sealed record MediaEvaluatedVariant(
     MediaCatalogueFamily Family, MediaCatalogueVariant Variant, MediaFitResult Fit, bool Installed, bool Eligible, double? LastJobSeconds)
 {
-    /// <summary>Only a variant PaRuX can actually run, that is not too large, is ever auto-selectable.</summary>
+    /// <summary>Whether this variant can be reviewed and selected manually for this hardware.</summary>
     internal bool Selectable => Family.IsSupported
         && (!MediaCheckpointResolution.IsGguf(Variant.FileName) || ComfyGgufNodeService.VerifiedForGates())
         && Fit.Class != MediaFitClass.TooLarge;
+
+    /// <summary>Opt-in variants remain visible but are never implicit defaults or suggestions.</summary>
+    internal bool AutomaticCandidate => Selectable && Family.AutoSelect;
 }
 
 internal sealed record MediaSelection(
@@ -61,8 +64,8 @@ internal static class MediaSelectionEngine
     {
         int c = a.Selectable.CompareTo(b.Selectable) * -1;
         if (c != 0) return c;
-        // An opt-in family (catalogue "autoSelect": false, e.g. Wan 2.2 14B: one short text-only clip) never outranks a
-        // family that can run the capability's default job; it is still listed and runnable when chosen explicitly.
+        // Keep manual-only cards visible after the automatic candidates.
+        // Ranking them never grants eligibility for automatic selection.
         c = b.Family.AutoSelect.CompareTo(a.Family.AutoSelect);
         if (c != 0) return c;
         c = a.Fit.Rank.CompareTo(b.Fit.Rank);
@@ -104,7 +107,7 @@ internal static class MediaSelectionEngine
         var trace = new List<string>();
 
         MediaEvaluatedVariant? Best(string l, bool installedOnly) => all.FirstOrDefault(v =>
-            v.Variant.Lane == l && v.Selectable
+            v.Variant.Lane == l && v.AutomaticCandidate
             && (!v.Variant.IsDiscovered || v.Installed
                 || (!MediaDiscoveryPolicy.RequiresStandardSuggestionReview(v.Variant) && discoveredUsable
                     && (currentDiscoveryOffer?.Invoke(v.Variant) ?? true)))
@@ -148,7 +151,7 @@ internal static class MediaSelectionEngine
             ? "PaRuX cannot run this family yet: " + (v.Family.Reason ?? "workflow unavailable") + "."
             : v.Variant.IsDiscovered
                 ? "Discovered candidate; verify workflow compatibility."
-                : "PaRuX can run it.";
+                : v.Family.AutoSelect ? "PaRuX can run it." : "Requires explicit model selection.";
         if (v.Variant.Discovery is { } d)
             return $"{head}{v.Fit.Reason} Found on Hugging Face ({MediaDiscoveryCatalogue.N(d.Downloads)} downloads, {MediaDiscoveryCatalogue.N(d.Likes)} likes as published): {d.SourceLabel}, no tier claimed. {run}";
         return $"{head}{v.Fit.Reason} Declared tier {v.Variant.Tier} of 5 (declared, not measured). {run}";

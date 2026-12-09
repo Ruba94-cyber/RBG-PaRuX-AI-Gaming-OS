@@ -87,7 +87,7 @@ internal static class MediaDiscoveryRanking
 
     /// <summary>The best proposal for one capability and lane: discovered, runnable, fitting (not too large, fit known), not installed.</summary>
     internal static MediaEvaluatedVariant? BestProposed(IEnumerable<MediaEvaluatedVariant> evaluated, string lane) =>
-        evaluated.Where(v => v.Variant.IsDiscovered && v.Variant.Lane == lane && v.Selectable && !v.Installed
+        evaluated.Where(v => v.Variant.IsDiscovered && v.Variant.Lane == lane && v.AutomaticCandidate && !v.Installed
                 && !MediaDiscoveryPolicy.RequiresStandardSuggestionReview(v.Variant)
                 && v.Fit.Class is MediaFitClass.Fits or MediaFitClass.Offload)
             .OrderBy(v => v, Comparer<MediaEvaluatedVariant>.Create(Compare)).FirstOrDefault();
@@ -109,7 +109,7 @@ internal static class MediaDiscoveryProposals
                 sel.Ranked.Where(v => MediaDiscoveryCatalogue.IsCurrentOffer(v.Variant, batchObservedUtc)), lane);
             if (best is null || alreadyProposed.Contains(best.Variant.Id) || best.Variant.DownloadUrl is null) continue;
 
-            MediaEvaluatedVariant? current = sel.Ranked.Where(v => v.Installed && v.Selectable && v.Variant.Lane == lane)
+            MediaEvaluatedVariant? current = sel.Ranked.Where(v => v.Installed && v.AutomaticCandidate && v.Variant.Lane == lane)
                 .OrderBy(v => v, Comparer<MediaEvaluatedVariant>.Create(MediaSelectionEngine.Compare)).FirstOrDefault();
             // Popularity is not comparable with an installed model's tier, so a discovered model is only proposed when nothing
             // usable is installed in this lane or it fits this PC strictly better than what is installed.

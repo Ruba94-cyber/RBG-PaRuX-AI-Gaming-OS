@@ -24,7 +24,7 @@ internal static class MediaMaintenanceProposals
             if (best is null || best.Installed || alreadyProposed.Contains(best.Variant.Id)) continue;
             if (!best.Family.IsSupported || !best.Variant.ListingVerified || best.Variant.Bundled || best.Variant.DownloadUrl is null) continue;
 
-            MediaEvaluatedVariant? current = sel.Ranked.Where(v => v.Installed && v.Selectable).OrderBy(v => v, Comparer<MediaEvaluatedVariant>.Create(MediaSelectionEngine.Compare)).FirstOrDefault();
+            MediaEvaluatedVariant? current = sel.Ranked.Where(v => v.Installed && v.AutomaticCandidate).OrderBy(v => v, Comparer<MediaEvaluatedVariant>.Create(MediaSelectionEngine.Compare)).FirstOrDefault();
             string reason;
             if (current is null)
                 reason = $"Criterion: hardware fit. No installed {cap.Label.ToLowerInvariant()} model from the catalogue; {best.Variant.Title} is estimated to {Describe(best.Fit.Class)}.";

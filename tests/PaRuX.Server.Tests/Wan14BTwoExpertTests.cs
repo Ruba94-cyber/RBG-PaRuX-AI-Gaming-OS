@@ -342,4 +342,78 @@ public sealed class Wan14BTwoExpertTests
         Assert.Equal("wan2.2_ti2v_5B_fp16.safetensors",
             MediaSelectionEngine.Select(MediaCatalogue.Shipped, "video.generate", "standard", hw, both, _ => null).Automatic!.Variant.FileName);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Opt_in_video_cannot_be_chosen_by_automatic_job_routing_even_for_a_cinematic_prompt(bool normalInstalled)
+    {
+        const string regular = "wan2.2_ti2v_5B_fp16.safetensors";
+        var installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { HighNoise };
+        if (normalInstalled) installed.Add(regular);
+        MediaRouteResult result = MediaModelRouter.Route(MediaCatalogue.Shipped, "video.generate", "cinematic tracking shot",
+            MediaContentLanes.Standard, new MediaHardware(48 * Gib, 96 * Gib), installed, _ => null);
+
+        Assert.Equal(normalInstalled ? regular : null, result.ChosenFile);
+        Assert.Equal(normalInstalled ? "ok" : "no_installed_model", result.Code);
+        MediaRouteCandidate row = Assert.Single(result.Ranked, x => x.Evaluated.Variant.FileName == HighNoise);
+        Assert.Equal("requires explicit model selection", row.ExcludedBecause);
+        Assert.True(row.Evaluated.Selectable);
+    }
+
+    [Fact]
+    public void Opt_in_only_model_stays_visible_without_a_catalogue_recommendation_or_maintenance_proposal()
+    {
+        var hw = new MediaHardware(48 * Gib, 96 * Gib);
+        MediaCatalogue catalogue = OptInOnlyCatalogue();
+        var installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { HighNoise };
+        MediaSelection selection = MediaSelectionEngine.Select(catalogue, "video.generate", "standard", hw, installed, _ => null);
+
+        Assert.Null(selection.Automatic);
+        Assert.Null(selection.Recommended);
+        MediaEvaluatedVariant row = Assert.Single(selection.Ranked);
+        Assert.True(row.Installed);
+        Assert.True(row.Selectable);
+        Assert.True(row.Eligible);
+
+        MediaCatalogueCapabilityDto capability = Assert.Single(MediaCatalogueView.Build(
+            catalogue, hw, "fixture", "standard", installed, _ => null).Capabilities);
+        MediaCatalogueEntryDto card = Assert.Single(capability.Entries);
+        Assert.Equal("supported", card.Support);
+        Assert.True(card.Downloadable);
+        Assert.False(card.UsedAutomatically);
+        Assert.False(card.IsRecommended);
+        Assert.Contains("explicit", card.Reason, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Empty(MediaMaintenanceProposals.Propose(catalogue, hw, new HashSet<string>(), _ => _ => null, new HashSet<string>()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Opt_in_only_model_does_not_make_simple_setup_ready_or_create_a_setup_download(bool installed)
+    {
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (installed) files.Add(HighNoise);
+        var facts = new MediaSetupFacts(true, true, files, installed ? 0 : null)
+        {
+            CompanionCheckpointName = installed ? HighNoise : null
+        };
+        MediaSetupPlan plan = MediaSetupPlanner.Plan(OptInOnlyCatalogue(), new MediaHardware(48 * Gib, 96 * Gib),
+            facts, _ => null, type: "video");
+
+        Assert.False(plan.Ready);
+        var checkpoint = Assert.Single(plan.Steps, step => step.Id == "video-checkpoint");
+        Assert.Equal(MediaSetupStepState.Blocked, checkpoint.State);
+        Assert.Null(checkpoint.FileName);
+        Assert.Null(checkpoint.DownloadUrl);
+        Assert.Contains("video", checkpoint.Detail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static MediaCatalogue OptInOnlyCatalogue()
+    {
+        MediaCatalogue shipped = MediaCatalogue.Shipped;
+        return new MediaCatalogue(shipped.Version, new[] { shipped.CapabilityOf("video.generate")! },
+            new[] { Assert.Single(shipped.Families, f => f.Id == "wan2.2-t2v-14b") });
+    }
+
 }

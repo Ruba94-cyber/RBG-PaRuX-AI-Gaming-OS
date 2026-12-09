@@ -77,8 +77,8 @@ internal sealed record MediaRouteResult(
 
 /// <summary>
 /// Picks the media model for one request. Pure: capability, prompt, lane preference, installed files, hardware and catalogue in; the
-/// chosen variant, a short reason and a ranked trace out. Order among candidates that are in the lane, installed, runnable and not
-/// too large: fit class (fits, offload, unknown), then how many of the prompt's style hints the family declares as strengths, then
+/// chosen variant, a short reason and a ranked trace out. Order among candidates eligible for automatic use that are in the lane,
+/// installed, runnable and not too large: fit class (fits, offload, unknown), then how many of the prompt's style hints the family declares as strengths, then
 /// the catalogue's declared tier, then the faster last measured job, then smaller size, then id. Lane rules: Standard never uses an
 /// uncensored entry; Uncensored uses only uncensored entries and says so when none is installed (never a silent Standard); Automatic
 /// is Standard unless the prompt states explicit adult intent, then it prefers an installed uncensored entry.
@@ -181,6 +181,7 @@ internal static class MediaModelRouter
             else if (v.Fit.Class == MediaFitClass.TooLarge) why = "too large for this PC";
             else if (!v.Installed) why = "not installed";
             else if (!v.Eligible) why = "installed but not runnable (wrong family or missing companion files)";
+            else if (!v.Family.AutoSelect) why = "requires explicit model selection";
             rows.Add((v, matched, why));
         }
         var usable = rows.Where(r => r.Excluded is null).ToList();
@@ -234,7 +235,7 @@ internal static class MediaModelRouter
 
     private static string InstallHintFor(List<MediaEvaluatedVariant> all, string lane, string capability)
     {
-        var options = all.Where(v => v.Variant.Lane == lane && v.Selectable && !v.Installed && v.Variant.ListingVerified).ToList();
+        var options = all.Where(v => v.Variant.Lane == lane && v.AutomaticCandidate && !v.Installed && v.Variant.ListingVerified).ToList();
         options.Sort(MediaSelectionEngine.Compare);
         return options.FirstOrDefault() is { } best
             ? $"Install \"{best.Variant.Title}\" from the Model Hub to use this lane."

@@ -1,3 +1,18 @@
+## 2026-12-09 -- Keep opt-in media models out of automatic and guided choices
+
+- This commit (base `88d09f1`) treats the catalogue's `autoSelect: false`
+  as a decision boundary. An opt-in model remains visible for explicit
+  selection; style hints, a sole installed copy, or a favourable memory
+  estimate cannot make it a default. Explicit one-job and owner
+  activation rules are unchanged.
+- Guided Standard setup does not count an opt-in model as readiness or
+  propose its download. The catalogue and maintenance use the same
+  distinction; an eligible normal checkpoint can still be recommended.
+- Five failures reproduced on the previous build. 248 targeted managed
+  Release tests passed with no failures. Three opt-in live Hugging Face
+  tests and native Windows/paired selection and generation were NOT RUN.
+  No model transfer or AUTO authority change was made.
+
 ## 2026-12-09 -- Validate the video clock during restart and encoded output checks
 
 - This commit (base `092c6b0`) applies the same saved-family/FPS guard
