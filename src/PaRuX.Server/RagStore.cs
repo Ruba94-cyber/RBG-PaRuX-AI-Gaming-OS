@@ -252,14 +252,18 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
     }
 
     // Retrieval uses source identity only. Do not query per-folder document/chunk
-    // statistics or read folder paths when the caller needs an enabled-ID snapshot.
-    internal IReadOnlyList<string> ListEnabledSourceIds()
+    // statistics or read folder paths when the caller needs a source-ID snapshot.
+    internal IReadOnlyList<string> ListEnabledSourceIds() => ListSourceIds(enabledOnly: true);
+
+    internal IReadOnlyList<string> ListSourceIds(bool enabledOnly)
     {
         lock (Gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT id FROM rag_sources WHERE enabled <> 0 ORDER BY added_utc DESC;";
+            command.CommandText = enabledOnly
+                ? "SELECT id FROM rag_sources WHERE enabled <> 0 ORDER BY added_utc DESC;"
+                : "SELECT id FROM rag_sources ORDER BY added_utc DESC;";
             using SqliteDataReader reader = command.ExecuteReader();
             var ids = new List<string>();
             while (reader.Read()) ids.Add(reader.GetString(0));

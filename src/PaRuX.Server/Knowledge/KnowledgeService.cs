@@ -191,7 +191,9 @@ public sealed partial class KnowledgeJobService : IDisposable
             {
                 // One scoped, indexed SQLite EXISTS instead of two COUNT queries
                 // and a new connection for each folder in a large company corpus.
-                return Index.HasAnyIndexedChunks(_sources.ListSources().Select(s => s.Id).ToArray());
+                // Existence checks all registered sources; the separate retrieval gate still
+                // excludes disabled ones. Preserve this distinction without loading display statistics.
+                return Index.HasAnyIndexedChunks(_sources.ListSourceIds(enabledOnly: false));
             }
             catch (Exception) { return false; }
         }

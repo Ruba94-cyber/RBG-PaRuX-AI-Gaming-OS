@@ -19,6 +19,7 @@ public sealed class RagEnabledSourceLookupTests(ITestOutputHelper output) : IDis
         string second = rag.AddSource(Path.Combine(_root, "other-two")).Id;
         rag.SetSourceEnabled(first, false);
 
+        Assert.Equal(rag.ListSources().Select(x => x.Id).Order(), rag.ListSourceIds(enabledOnly: false).Order());
         Assert.Equal(rag.ListSources().Where(x => x.Enabled).Select(x => x.Id).Order(), rag.ListEnabledSourceIds().Order());
         Assert.False(rag.IsEnabledSource(first));
         Assert.False(rag.IsEnabledSource("missing"));

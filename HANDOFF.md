@@ -1,3 +1,13 @@
+## 2026-12-09 — Keep per-folder statistics out of index readiness
+
+- The existence probe reads only registered source IDs before querying the index. Registered
+  disabled sources still count for data presence, but cannot supply answers; removed sources
+  no longer count even if stale index rows remain. Management statistics are unchanged.
+- The first Linux run lost its ephemeral checkout during test startup and was invalid. A fresh
+  checkout rerun passed 62 Release xUnit tests, including 7 plan contracts and the new
+  disabled/removed source case, with zero failures or skips. Windows and end-to-end timings
+  remain NOT RUN.
+
 ## 2026-12-08 — Avoid per-folder statistics during retrieval scope checks
 
 - The retrieval scope reads enabled IDs directly. An explicitly scoped search uses primary-key

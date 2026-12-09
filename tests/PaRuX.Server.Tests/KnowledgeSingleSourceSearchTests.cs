@@ -39,6 +39,26 @@ public sealed class KnowledgeSingleSourceSearchTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Index_readiness_preserves_registered_disabled_sources_but_excludes_removed_sources()
+    {
+        var (rag, index, service, first, second) = await IndexTwoFoldersAsync();
+        using (service)
+        {
+            rag.SetSourceEnabled(first, false);
+            rag.SetSourceEnabled(second, false);
+            Assert.True(service.HasData);
+            Assert.Empty(service.EnabledSourceIds());
+            Assert.Null(service.SearchSingleSource(first, "PARUX_SCOPE_42", KnowledgeSearchMode.Exact, 10));
+
+            rag.RemoveSource(first);
+            rag.RemoveSource(second);
+            // The test deliberately leaves stale rows in the position-bearing index.
+            Assert.True(index.HasAnyIndexedChunks([first, second]));
+            Assert.False(service.HasData);
+        }
+    }
+
     private async Task<(RagStore Rag, KnowledgeIndex Index, KnowledgeJobService Service, string First, string Second)> IndexTwoFoldersAsync()
     {
         string firstPath = Path.Combine(_root, "first");
