@@ -663,8 +663,9 @@
     <string name="research_schedule_pause">Pause future runs</string>
     <string name="research_schedule_enabled">Schedule enabled</string>
     <string name="research_schedule_paused">Paused or not enabled</string>
-    <string name="research_schedule_running">Gathering sources on the PC</string>
-    <string name="research_schedule_paused_running">Future runs paused, collection still in progress</string>
+    <string name="research_schedule_waiting_to_resume">Waiting for the PC to resume</string>
+    <string name="research_schedule_running">Work in progress on the PC</string>
+    <string name="research_schedule_paused_running">Future runs paused, work still in progress</string>
     <string name="research_schedule_confirm">The PC will search only with the approved phrase, domains and frequency. No action is needed on the phone for each run.</string>
     <string name="research_schedule_close">Close</string>
     <string name="research_schedule_cadence">Every %1$d min · up to %2$d pages</string>

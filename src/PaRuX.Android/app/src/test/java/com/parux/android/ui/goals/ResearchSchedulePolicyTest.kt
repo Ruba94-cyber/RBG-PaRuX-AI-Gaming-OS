@@ -1,5 +1,6 @@
 package com.parux.android.ui.goals
 
+import com.parux.android.R
 import com.parux.android.core.network.MobileResearchDetailsDto
 import com.parux.android.core.network.ResearchDraftQuoteDto
 import com.parux.android.core.network.ResearchDraftIdeaDto
@@ -46,6 +47,24 @@ class ResearchSchedulePolicyTest {
         assertTrue(lease.canApply(pc, active, active, false))
         assertTrue(lease.canApply(pc, inactive, inactive, true))
     }
+    @Test fun waitingForThePcIsNotDisplayedAsRunningAndCanStillBeStopped() {
+        val pc = Any()
+        val lease = ResearchScheduleSession(pc)
+        val current = details(enabled = true)
+        val old = current.overview.schedule
+        val olderCore = Json.decodeFromString<ResearchScheduleOverviewDto>(Json.encodeToString(ResearchScheduleOverviewDto.serializer(), old))
+        assertFalse(olderCore.waitingToResume)
+        val waiting = old.copy(running = true, activeRunId = "active-claim", waitingToResume = true)
+        val decoded = Json.decodeFromString<ResearchScheduleOverviewDto>(Json.encodeToString(ResearchScheduleOverviewDto.serializer(), waiting))
+        assertTrue(decoded.waitingToResume)
+        assertEquals(R.string.research_schedule_waiting_to_resume, decoded.statusLabel())
+        assertEquals(R.string.research_schedule_paused, decoded.copy(enabled = false).statusLabel())
+        assertEquals(R.string.research_schedule_stop_requested, decoded.copy(stopRequested = true).statusLabel())
+        val pending = current.copy(overview = current.overview.copy(schedule = decoded))
+        assertTrue(lease.canStop(pc, pending, pending))
+        assertFalse(lease.canStop(Any(), pending, pending))
+    }
+
     @Test fun deserializesDesktopSharedEvidenceAndReadOnlyState() {
         val json = Json { ignoreUnknownKeys = true }
         val payload = """

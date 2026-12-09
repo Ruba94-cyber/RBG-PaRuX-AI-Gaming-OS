@@ -1,3 +1,17 @@
+## 2026-12-09 -- Show when a goal is waiting for the PC to resume
+
+- This commit (base `614f0e1`) persists an availability wait for the exact
+  approved claim. Desktop and the granted Android phone distinguish
+  waiting from active work. The exact Stop action remains available;
+  claiming or settling the run clears waiting. API responses add only
+  an optional flag, never the private checkpoint or new permissions.
+- 246 targeted Linux-managed tests passed (0 failures or skips),
+  including paired projection and mobile API regressions. Fifteen Kotlin
+  policy/controller/JVM tests passed; the Compose screen compiled in the
+  focused fixture and English/Italian resources were checked.
+- The Desktop source passed C# syntax parsing only. Native Windows UI,
+  the full Android APK and physical paired-phone behavior were NOT RUN.
+
 ## 2026-12-09 -- Resume an approved goal after Gaming or Core suspension
 
 - This commit (base `5686966`) parks work only after a complete private

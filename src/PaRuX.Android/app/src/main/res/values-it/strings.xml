@@ -658,8 +658,9 @@
     <string name="research_schedule_pause">Metti in pausa le prossime ricerche</string>
     <string name="research_schedule_enabled">Pianificazione attiva</string>
     <string name="research_schedule_paused">In pausa o non attiva</string>
-    <string name="research_schedule_running">Raccolta fonti in corso sul PC</string>
-    <string name="research_schedule_paused_running">Prossime ricerche in pausa, raccolta ancora in corso</string>
+    <string name="research_schedule_waiting_to_resume">In attesa che il PC possa riprendere</string>
+    <string name="research_schedule_running">Elaborazione in corso sul PC</string>
+    <string name="research_schedule_paused_running">Prossime esecuzioni in pausa, elaborazione ancora in corso</string>
     <string name="research_schedule_confirm">Il PC cercherà solo con la frase, i domini e la frequenza approvati. Non serve intervenire dal telefono a ogni esecuzione.</string>
     <string name="research_schedule_close">Chiudi</string>
     <string name="research_schedule_cadence">Ogni %1$d min · fino a %2$d pagine</string>

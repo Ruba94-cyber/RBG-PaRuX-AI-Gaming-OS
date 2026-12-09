@@ -18,7 +18,8 @@ data class ResearchScheduleOverviewDto(
     val activeRunId: String? = null,
     val stopRequested: Boolean = false,
     val lastSettledRunId: String? = null,
-    val localDraft: Boolean = false
+    val localDraft: Boolean = false,
+    val waitingToResume: Boolean = false
 )
 
 @Serializable

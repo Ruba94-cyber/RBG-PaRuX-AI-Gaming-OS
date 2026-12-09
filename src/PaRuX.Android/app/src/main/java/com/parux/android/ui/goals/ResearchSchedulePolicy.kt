@@ -1,5 +1,7 @@
 package com.parux.android.ui.goals
 
+import com.parux.android.R
+import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchSourceScopeDto
 import com.parux.android.core.network.SubmitResearchProposalDto
 import java.util.Locale
@@ -19,6 +21,16 @@ internal class ResearchScheduleSession(private val owner: Any) {
     fun canApply(current: Any?, reviewed: MobileResearchDetailsDto, selected: MobileResearchDetailsDto?, enable: Boolean): Boolean =
         isCurrent(current) && reviewed === selected && reviewed.overview.canChangeSchedule &&
             enable != reviewed.overview.schedule.enabled
+}
+
+internal fun ResearchScheduleOverviewDto.statusLabel(): Int = when {
+    stopRequested -> R.string.research_schedule_stop_requested
+    waitingToResume && enabled -> R.string.research_schedule_waiting_to_resume
+    waitingToResume -> R.string.research_schedule_paused
+    enabled && running -> R.string.research_schedule_running
+    running -> R.string.research_schedule_paused_running
+    enabled -> R.string.research_schedule_enabled
+    else -> R.string.research_schedule_paused
 }
 
 /** Never display draft data unless it is shared and cites the same saved collection. */

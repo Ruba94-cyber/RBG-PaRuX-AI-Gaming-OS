@@ -470,7 +470,9 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
             });
         await host.TickAsync(default);
         Assert.Equal(0, designs);
-        Assert.Equal(stopped ? null : prior, Schedules.Read(revision)!.ActiveRun);
+        var waiting = Schedules.Read(revision)!;
+        Assert.Equal(stopped ? null : prior, waiting.ActiveRun);
+        Assert.Equal(!stopped, waiting.ParkedForAvailability);
         _available = true;
         await host.TickAsync(default);
         var finished = Schedules.Read(revision)!;
@@ -498,6 +500,8 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         string interrupt, bool shouldResume)
     {
         string revision = ApproveDraft("Propose a 3D printable mount.");
+        string phone = Guid.NewGuid().ToString("N");
+        Schedules.SetPhoneGrant(revision, phone, default, shareDraft: true);
         _clock.Now = _clock.Now.AddHours(1);
         using var gaming = new CancellationTokenSource();
         using var internet = new CancellationTokenSource();
@@ -538,6 +542,7 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
                     else await gaming.CancelAsync();
                     ct.ThrowIfCancellationRequested();
                 }
+                Assert.False(Schedules.Read(revision)!.ParkedForAvailability);
                 return new PrintableModelResponse { StlBase64 = "c3Rs", PreviewPngBase64 = "cG5n" };
             });
 
@@ -546,6 +551,22 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Null(interrupted.LastCollection);
         Assert.Equal(shouldResume, interrupted.ActiveRun is not null);
         Assert.Equal(shouldResume, interrupted.StagedDraft is not null);
+        Assert.Equal(shouldResume, interrupted.ParkedForAvailability);
+        var owner = GoalResearchScheduleView.Read(Approvals, Schedules, revision)!;
+        var shared = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, phone, canChange: true)!;
+        Assert.Equal(shouldResume, owner.Overview.WaitingToResume);
+        Assert.Equal(shouldResume, shared.Overview.Schedule.WaitingToResume);
+        Assert.Equal(shouldResume, shared.Overview.Schedule.Running);
+        Assert.Equal(interrupted.ActiveRun?.RunId, shared.Overview.Schedule.ActiveRunId);
+        Assert.Null(shared.LastDraft);
+        var json = System.Text.Json.JsonSerializer.Serialize(shared,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        using var wire = System.Text.Json.JsonDocument.Parse(json);
+        var schedule = wire.RootElement.GetProperty("overview").GetProperty("schedule");
+        Assert.Equal(shouldResume, schedule.TryGetProperty("waitingToResume", out var waitingFlag));
+        if (shouldResume) Assert.True(waitingFlag.GetBoolean());
+        Assert.DoesNotContain("staged", json, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, Guid.NewGuid().ToString("N"), true));
         Assert.Equal(shouldResume ? null : GoalResearchRunOutcome.Interrupted, interrupted.LastOutcome);
         Assert.Equal(1, designCalls);
 
@@ -558,6 +579,7 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         var final = Schedules.Read(revision)!;
         Assert.Null(final.ActiveRun);
         Assert.Null(final.StagedDraft);
+        Assert.False(final.ParkedForAvailability);
         Assert.Equal(1, searchCalls);
         Assert.Equal(1, pageCalls);
         Assert.Equal(2, localCalls);

@@ -887,10 +887,16 @@ namespace PaRuX.Views
             return T("Publication date declared by source (unverified): ", "Data dichiarata dalla fonte (non verificata): ") + value;
         }
 
-        private static string ScheduleState(GoalResearchScheduleOverview overview) =>
-            overview.Enabled
-                ? (overview.Running ? T("Enabled, gathering sources", "Attiva, raccolta in corso") : T("Schedule enabled", "Pianificazione attiva"))
-                : (overview.Running ? T("Paused for future runs, collecting now", "In pausa per il futuro, raccolta in corso") : T("Schedule paused or not enabled", "Pianificazione in pausa o non attiva"));
+        private static string ScheduleState(GoalResearchScheduleOverview overview)
+        {
+            if (overview.StopRequested) return T("Stop requested", "Arresto richiesto");
+            if (overview.WaitingToResume)
+                return overview.Enabled ? T("Waiting for the PC to resume", "In attesa che il PC possa riprendere")
+                    : T("Schedule paused", "Pianificazione in pausa");
+            return overview.Enabled
+                ? (overview.Running ? T("Enabled, work in progress", "Attiva, elaborazione in corso") : T("Schedule enabled", "Pianificazione attiva"))
+                : (overview.Running ? T("Future runs paused, work still in progress", "In pausa per il futuro, elaborazione in corso") : T("Schedule paused or not enabled", "Pianificazione in pausa o non attiva"));
+        }
 
         private async Task RefreshAsync()
         {

@@ -18,7 +18,8 @@ internal sealed record GoalResearchScheduleState(
     [property: JsonRequired] GoalResearchRunOutcome? LastOutcome, GoalResearchCollectionReceipt? LastCollection = null, GoalResearchRunClaim? LastSettledRun = null,
     string? PairedDeviceId = null, Guid? StopRequestedRunId = null, bool ShareDraftWithPhone = false,
     GoalResearchCollectionReceipt? StagedCollection = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchDraftCheckpoint? StagedDraft = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchDraftCheckpoint? StagedDraft = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ParkedForAvailability = false);
 
 /// <summary>Private recurring schedule and claim journal. A live filesystem lease ties
 /// completion and orphan recovery to the exact run; this store does not dispatch work.</summary>
@@ -186,10 +187,16 @@ internal sealed class GoalResearchScheduleStore
                     {
                         // A complete, exact collection was already saved. No recovery path may
                         // repeat its public requests or execute a staged draft while unavailable.
-                        if (recoverOnly || !allowLocalDraft) return null;
-                        var draftRecipe = _approvals.ReadDraftRecipe(revision) ?? throw InvalidState();
                         if (state.StagedDraft is { } draftStage) VerifySourceBinding(draftStage, stage);
-                        if (due) Write(state with { NextDueUtc = now.AddMinutes(approval.IntervalMinutes) });
+                        if (recoverOnly || !allowLocalDraft)
+                        {
+                            if (!state.ParkedForAvailability) Write(state with { ParkedForAvailability = true });
+                            return null;
+                        }
+                        var draftRecipe = _approvals.ReadDraftRecipe(revision) ?? throw InvalidState();
+                        if (due || state.ParkedForAvailability)
+                            Write(state with { NextDueUtc = due ? now.AddMinutes(approval.IntervalMinutes) : state.NextDueUtc,
+                                ParkedForAvailability = false });
                         var resumed = new ClaimedGoalResearchRun(this, approval, state.ActiveRun, execution, draftRecipe,
                             stage.Result, state.StagedDraft?.Draft);
                         execution = null;
@@ -204,6 +211,7 @@ internal sealed class GoalResearchScheduleStore
                         StopRequestedRunId = null,
                         StagedCollection = null,
                         StagedDraft = null,
+                        ParkedForAvailability = false,
                         NextDueUtc = due ? now.AddMinutes(approval.IntervalMinutes) : state.NextDueUtc,
                     });
                     return null;
@@ -280,6 +288,15 @@ internal sealed class GoalResearchScheduleStore
             throw InvalidState();
     }
 
+    private bool TryParkForAvailability(GoalResearchRunClaim claim) =>
+        WithSchedule(claim.Revision, create: false, (_, state) =>
+        {
+            if (state?.ActiveRun != claim || !state.Enabled || state.StagedCollection is null
+                || state.StopRequestedRunId is not null) return false;
+            if (!state.ParkedForAvailability) Write(state with { ParkedForAvailability = true });
+            return true;
+        });
+
     private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome, GoalResearchBatchResult? result = null,
         CancellationToken ct = default) => TryComplete(claim, outcome, result, ct, null, out _);
 
@@ -315,7 +332,7 @@ internal sealed class GoalResearchScheduleStore
                     ? GoalResearchRunOutcome.Completed : GoalResearchRunOutcome.Failed;
             }
             Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim,
-                StopRequestedRunId = null, StagedCollection = null, StagedDraft = null }, ct);
+                StopRequestedRunId = null, StagedCollection = null, StagedDraft = null, ParkedForAvailability = false }, ct);
             if (draft?.Draft is not null) previous = state.LastCollection?.DraftResult?.Draft;
             return true;
         });
@@ -344,6 +361,12 @@ internal sealed class GoalResearchScheduleStore
             {
                 lock (_gate) return _execution is null || owner.MustStop(Claim);
             }
+        }
+
+        internal bool TryParkForAvailability()
+        {
+            lock (_gate)
+                return _execution is not null && owner.TryParkForAvailability(Claim);
         }
 
         internal bool TryComplete(GoalResearchRunOutcome outcome)
@@ -437,6 +460,7 @@ internal sealed class GoalResearchScheduleStore
             state.PairedDeviceId is not null && !IsDeviceId(state.PairedDeviceId) ||
             state.StopRequestedRunId is { } stopId && (stopId == Guid.Empty || stopId != state.ActiveRun?.RunId) ||
             state.LastOutcome is { } outcome && !Enum.IsDefined(outcome) ||
+            state.ParkedForAvailability && (state.ActiveRun is null || state.StagedCollection is null) ||
             state.ActiveRun is { } claim && (claim.Revision != revision || claim.RunId == Guid.Empty ||
                 claim.ClaimedUtc == default || state.LastOutcome is not null))
             throw InvalidState();

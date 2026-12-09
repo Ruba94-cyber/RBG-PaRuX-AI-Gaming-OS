@@ -208,7 +208,8 @@ internal sealed class GoalResearchHostedService : BackgroundService
             bool park = ex is OperationCanceledException && hasCheckpoint
                 && (hostStopping.IsCancellationRequested || gates.Gaming.IsCancellationRequested)
                 && !gates.Internet.IsCancellationRequested && !gates.Stop.IsCancellationRequested && !run.MustStop;
-            if (!park && !run.TryComplete(GoalResearchRunOutcome.Interrupted)) WarnState();
+            if (park && run.TryParkForAvailability()) return;
+            if (!run.TryComplete(GoalResearchRunOutcome.Interrupted)) WarnState();
         }
         catch (Exception ex) when (IsStateFailure(ex) || ex is HttpRequestException)
         {

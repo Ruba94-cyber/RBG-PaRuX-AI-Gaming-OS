@@ -48,7 +48,8 @@ public sealed record GoalResearchScopeApproval(string Revision, GoalResearchScop
 /// <summary>Owner-only schedule overview. A paused schedule may still have an in-flight collection.</summary>
 public sealed record GoalResearchScheduleOverview(GoalResearchScopeApproval Approval, bool Enabled,
     DateTimeOffset? NextDueUtc, bool Running, string? LastOutcome,
-    Guid? ActiveRunId = null, bool StopRequested = false, Guid? LastSettledRunId = null, bool LocalDraft = false);
+    Guid? ActiveRunId = null, bool StopRequested = false, Guid? LastSettledRunId = null, bool LocalDraft = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool WaitingToResume = false);
 
 /// <summary>Exact revision is taken from the route. An omitted Enabled value is not a pause.</summary>
 public sealed record SetGoalResearchScheduleRequest(bool? Enabled, bool ConfirmEnable);

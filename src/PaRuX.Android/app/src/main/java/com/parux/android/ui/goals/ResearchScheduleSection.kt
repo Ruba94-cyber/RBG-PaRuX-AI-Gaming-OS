@@ -287,13 +287,7 @@ private fun SharedDraft(draft: ResearchSavedDraftDto) {
 }
 
 @Composable
-private fun scheduleStatus(schedule: ResearchScheduleOverviewDto): String = stringResource(when {
-    schedule.stopRequested -> R.string.research_schedule_stop_requested
-    schedule.enabled && schedule.running -> R.string.research_schedule_running
-    schedule.running -> R.string.research_schedule_paused_running
-    schedule.enabled -> R.string.research_schedule_enabled
-    else -> R.string.research_schedule_paused
-})
+private fun scheduleStatus(schedule: ResearchScheduleOverviewDto): String = stringResource(schedule.statusLabel())
 
 private fun localTime(value: String): String = runCatching {
     OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault())

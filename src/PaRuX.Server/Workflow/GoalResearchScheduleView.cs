@@ -66,7 +66,8 @@ internal static class GoalResearchScheduleView
                 GoalResearchRunOutcome.Failed => "failed",
                 GoalResearchRunOutcome.Interrupted => "interrupted",
                 _ => null
-            }, state?.ActiveRun?.RunId, state?.StopRequestedRunId is not null, state?.LastSettledRun?.RunId, localDraft);
+            }, state?.ActiveRun?.RunId, state?.StopRequestedRunId is not null, state?.LastSettledRun?.RunId, localDraft,
+            WaitingToResume: state?.ParkedForAvailability == true);
 
     private static GoalResearchScheduleDetails Details(GoalResearchScopeApproval approval,
         GoalResearchScheduleState? state, GoalResearchDraftRecipe? recipe = null, string? objectsFolder = null)
