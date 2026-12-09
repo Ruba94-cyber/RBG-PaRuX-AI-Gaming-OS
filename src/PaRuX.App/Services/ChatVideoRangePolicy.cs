@@ -9,8 +9,32 @@ internal readonly record struct ChatVideoRange(TimeSpan Start, TimeSpan End)
     internal bool HasEnded(TimeSpan current) => current >= End;
 }
 
+internal readonly record struct ChatVideoFrameRequest(TimeSpan Position, TimeSpan Duration, int Width, int Height);
+
 internal static class ChatVideoRangePolicy
 {
+    internal const int MaximumFrameDimension = 1920;
+    internal const long MaximumFrameBytes = 16L * 1024 * 1024;
+
+    internal static ChatVideoFrameRequest? ResolveFrame(TimeSpan duration, TimeSpan position, uint width, uint height)
+    {
+        if (!SupportsDuration(duration) || position < TimeSpan.Zero || position >= duration || width == 0 || height == 0)
+            return null;
+        // Set only the longest side: the local extractor preserves the aspect ratio.
+        return width >= height
+            ? new(position, duration, (int)Math.Min(width, (uint)MaximumFrameDimension), 0)
+            : new(position, duration, 0, (int)Math.Min(height, (uint)MaximumFrameDimension));
+    }
+
+    internal static bool MatchesFrameTimeline(ChatVideoFrameRequest request, TimeSpan actualDuration) =>
+        SupportsDuration(request.Duration) && SupportsDuration(actualDuration)
+        && Math.Abs((actualDuration - request.Duration).TotalMilliseconds) <= 150
+        && request.Position >= TimeSpan.Zero && request.Position < request.Duration && request.Position < actualDuration
+        && ((request.Width is > 0 and <= MaximumFrameDimension && request.Height == 0)
+            || (request.Height is > 0 and <= MaximumFrameDimension && request.Width == 0));
+
+    internal static bool SupportsFrameOutput(uint width, uint height) =>
+        width is > 0 and <= MaximumFrameDimension && height is > 0 and <= MaximumFrameDimension;
     internal static bool IsOrdinaryWindowsMp4Path(string path) => path.Length >= 8
         && (path[0] is >= 'A' and <= 'Z' or >= 'a' and <= 'z') && path[1] == ':'
         && (path[2] is '\\' or '/') && path.IndexOf(':', 2) < 0

@@ -16,6 +16,40 @@ public sealed class ChatVideoRangePolicyTests
     public void Direct_preview_requires_an_ordinary_local_mp4_path(string path, bool admitted) =>
         Assert.Equal(admitted, ChatVideoRangePolicy.IsOrdinaryWindowsMp4Path(path));
 
+    [Theory]
+    [InlineData(3840, 2160, 1920, 0)]
+    [InlineData(1080, 1920, 0, 1920)]
+    [InlineData(720, 480, 720, 0)]
+    [InlineData(720, 720, 720, 0)]
+    public void Frame_capture_bounds_one_side_without_stretching_or_upscaling(
+        int width, int height, int requestedWidth, int requestedHeight)
+    {
+        var request = ChatVideoRangePolicy.ResolveFrame(TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(1253),
+            (uint)width, (uint)height);
+        Assert.Equal(new ChatVideoFrameRequest(TimeSpan.FromMilliseconds(1253), TimeSpan.FromSeconds(4),
+            requestedWidth, requestedHeight), request);
+    }
+
+    [Fact]
+    public void Frame_capture_refuses_an_invalid_position_or_changed_timeline_and_bounds_output()
+    {
+        TimeSpan duration = TimeSpan.FromSeconds(4);
+        Assert.Null(ChatVideoRangePolicy.ResolveFrame(duration, duration, 1920, 1080));
+        Assert.Null(ChatVideoRangePolicy.ResolveFrame(duration, TimeSpan.FromTicks(-1), 1920, 1080));
+        Assert.Null(ChatVideoRangePolicy.ResolveFrame(duration, TimeSpan.Zero, 0, 1080));
+        Assert.Null(ChatVideoRangePolicy.ResolveFrame(TimeSpan.FromHours(3), TimeSpan.Zero, 1920, 1080));
+
+        var mark = new ChatVideoFrameRequest(TimeSpan.FromMilliseconds(3950), duration, 1920, 0);
+        Assert.True(ChatVideoRangePolicy.MatchesFrameTimeline(mark, duration));
+        Assert.True(ChatVideoRangePolicy.MatchesFrameTimeline(mark, TimeSpan.FromMilliseconds(4100)));
+        Assert.False(ChatVideoRangePolicy.MatchesFrameTimeline(mark, TimeSpan.FromMilliseconds(3900)));
+        Assert.False(ChatVideoRangePolicy.MatchesFrameTimeline(mark, TimeSpan.FromMilliseconds(4200)));
+        Assert.False(ChatVideoRangePolicy.MatchesFrameTimeline(mark with { Height = 1080 }, duration));
+        Assert.True(ChatVideoRangePolicy.SupportsFrameOutput(1920, 1080));
+        Assert.False(ChatVideoRangePolicy.SupportsFrameOutput(1921, 1080));
+        Assert.False(ChatVideoRangePolicy.SupportsFrameOutput(0, 1080));
+    }
+
     [Fact]
     public void The_selection_ends_at_the_mark_and_uses_actual_duration()
     {

@@ -112,6 +112,7 @@ public sealed partial class ChatView
 
             TimeSpan duration = TimeSpan.Zero;
             ChatVideoRange? playing = null;
+            ChatVideoFrameRequest? frameToSave = null;
             bool closed = false, release = false;
             int updatePending = 0;
             var dialog = new ContentDialog
@@ -120,7 +121,25 @@ public sealed partial class ChatView
                 Content = new ScrollViewer { Content = content, MaxHeight = 490 },
                 PrimaryButtonText = T("Save clip copy", "Salva copia clip"),
                 IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
-                DefaultButton = ContentDialogButton.Close
+                SecondaryButtonText = T("Save current frame", "Salva fotogramma corrente"),
+                IsSecondaryButtonEnabled = false, DefaultButton = ContentDialogButton.Close
+            };
+            AutomationProperties.SetAutomationId(dialog, "Chat_VideoRange_Dialog");
+            dialog.SecondaryButtonClick += (_, args) =>
+            {
+                if (release || !canExportSource || GamingManager.Current.IsActive || !StillInChat() || !CanSaveCopy())
+                {
+                    args.Cancel = true;
+                    return;
+                }
+                playing = null;
+                frameToSave = CaptureFrameRequest();
+                if (frameToSave is null)
+                {
+                    args.Cancel = true;
+                    status.Text = T("Choose a video position before the end to save a frame.",
+                        "Scegli una posizione prima della fine del video per salvare un fotogramma.");
+                }
             };
             ContentDialogResult choice;
             first.Click += (_, _) => Mark(start: true);
@@ -141,10 +160,12 @@ public sealed partial class ChatView
                 duration = player.PlaybackSession.NaturalDuration;
                 bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
                 first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = supported;
+                dialog.IsSecondaryButtonEnabled = canExportSource && CanSaveCopy()
+                    && CaptureFrameRequest() is not null;
                 status.Text = supported
                     ? T("Mark the start and end in the player or type seconds (up to three decimals). The file is not changed.",
                         "Segna l’inizio e la fine nel video, oppure digita i secondi (fino a tre decimali). Il file non cambia.")
-                        + (canExportSource ? "" : T(" Preview only: the source exceeds the clip export limit.",
+                        + (canExportSource ? "" : T(" Preview only: the source exceeds the export limit.",
                             " Solo anteprima: il sorgente supera il limite per l’esportazione."))
                     : T("A bounded duration could not be verified.", "Non è stato possibile verificare una durata supportata.");
             });
@@ -154,7 +175,7 @@ public sealed partial class ChatView
                 duration = TimeSpan.Zero;
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
-                dialog.IsPrimaryButtonEnabled = false;
+                dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
             });
             player.PlaybackSession.PositionChanged += (_, _) =>
@@ -196,6 +217,13 @@ public sealed partial class ChatView
                 && ChatVideoRangePolicy.CanExport(reviewed) && !GamingManager.Current.IsActive
                 && CanSaveCopy())
                 await ExportChatVideoClipAsync(owner, attachment, selectedPath, file, reviewed);
+            else if (canExportSource && choice == ContentDialogResult.Secondary && frameToSave is { } frame
+                && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
+                await ExportChatVideoFrameAsync(owner, attachment, selectedPath, file, frame);
+
+            ChatVideoFrameRequest? CaptureFrameRequest() => ChatVideoRangePolicy.ResolveFrame(duration,
+                player.PlaybackSession.Position, player.PlaybackSession.NaturalVideoWidth,
+                player.PlaybackSession.NaturalVideoHeight);
 
             void Mark(bool start)
             {
@@ -235,7 +263,7 @@ public sealed partial class ChatView
                 try { player.Source = null; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
-                dialog.IsPrimaryButtonEnabled = false;
+                dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)
                     status.Text = T("Video preview stopped. Reopen it to continue.",
                         "Anteprima video interrotta. Riaprila per continuare.");

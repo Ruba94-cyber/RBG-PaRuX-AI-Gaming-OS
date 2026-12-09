@@ -1,3 +1,17 @@
+## 2026-12-09 -- Save a local video frame as a separate Chat image
+
+- The Windows MP4 review dialog now captures the reviewed playhead
+  position on an explicit Save current frame action. The existing source
+  lease covers extraction; the bounded local decoder preserves aspect
+  ratio and writes a separate PNG. It does not replace or attach the
+  original. Invalid positions and stale ownership refuse publication;
+  cancellation or Gaming entry prevents retaining the new file.
+- The extraction uses the Windows SDK's [nearest-frame operation](https://learn.microsoft.com/en-us/uwp/api/windows.media.editing.mediacomposition.getthumbnailasync).
+  211 focused Linux tests passed, with no failures or skips. The frame
+  source compiled against real Windows SDK references with inert app/UI
+  facades, with no warnings or errors. Native WinUI, rendered frame
+  identity, cancellation, and source immutability on NTFS remain NOT RUN.
+
 ## 2026-12-09 -- Select a numbered character reference in normal Chat
 
 - An exact English or Italian message such as “Use attachment 2 as
