@@ -690,6 +690,42 @@ public sealed class MediaJobRecoveryTests : IDisposable
         Assert.Null(status.Asset);
     }
 
+    [Theory]
+    [InlineData("wan2.2-14b", 24, false)]
+    [InlineData("unknown-video-family", 16, false)]
+    [InlineData("wan2.2-14b", 16, true)]
+    public async Task Finished_video_recovery_requires_a_consistent_journal_clock(
+        string familyId, int fps, bool expectedToRecover)
+    {
+        string videoDirectory = Path.Combine(OutputRoot, "LocalAI_videos");
+        Directory.CreateDirectory(videoDirectory);
+        string finalPath = Path.Combine(videoDirectory, "PaRuX_" + Guid.NewGuid().ToString("N") + "_final.mp4");
+        byte[] original = Encoding.ASCII.GetBytes("synthetic finished video");
+        File.WriteAllBytes(finalPath, original);
+        var record = Record("job-video-clock", "running", DateTime.UtcNow, type: "video");
+        record.VideoFinalPath = finalPath;
+        record.VideoFamilyId = familyId;
+        record.VideoRunId = Guid.NewGuid().ToString("N");
+        record.VideoPrompt = "test scene";
+        record.VideoRequestedFrames = fps;
+        record.VideoClips = new List<MediaVideoClipRecord> { new() { FrameCount = 25 } };
+        record.Fps = fps;
+        record.DurationSeconds = 1;
+        var store = new MediaJobStore(StateDir);
+        store.Save(() => new[] { record });
+        ComfyWorkflowRunner runner = NewRunner("http://127.0.0.1:9");
+        MediaJobService jobs = NewService(store, runner);
+
+        await jobs.RecoverAsync(runner, CancellationToken.None, TimeSpan.FromSeconds(5));
+
+        MediaJobStatus status = jobs.Get("job-video-clock")!;
+        Assert.Equal(expectedToRecover ? "completed" : "failed", status.Status);
+        Assert.Equal(expectedToRecover ? null : "media_recovery_output_failed", status.ErrorCode);
+        Assert.Equal(expectedToRecover ? (int?)16 : null, status.Asset?.Fps);
+        Assert.Equal(original, File.ReadAllBytes(finalPath));
+        Assert.Equal(status.Status, Assert.Single(store.Load()).Status);
+    }
+
     [Fact]
     public async Task An_oversized_recovered_video_is_referenced_by_path_and_survives_the_next_restart()
     {

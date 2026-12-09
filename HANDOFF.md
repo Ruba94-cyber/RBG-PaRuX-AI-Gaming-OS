@@ -1,3 +1,21 @@
+## 2026-12-09 -- Validate the video clock during restart and encoded output checks
+
+- This commit (base `092c6b0`) applies the same saved-family/FPS guard
+  when the final file already exists as when the worker still has clips
+  to resume. Two previously false completions now fail without altering
+  the original MP4; the valid 16 FPS case still completes. Older
+  final-file records without a saved family or clip plan retain their
+  existing recovery behavior.
+- The standalone read-only probe checks dimensions, decoded frame count,
+  average frame rate and duration against an independent render plan.
+  Its path-free JSON binds the checks to the file hash. It does not
+  attest the model, per-frame cadence, GPU performance or visual quality.
+- 106 targeted Linux-managed Release tests passed (0 failures or skips),
+  including plan contracts. Seven standalone checks passed with the
+  actual FFmpeg/ffprobe executables and synthetic MP4s, including wrong
+  size, rate, count and ambiguous stream structure. Native Windows
+  Comfy output, recovery and GPU acceptance were NOT RUN.
+
 ## 2026-12-09 -- Require native Windows AMD64 for full release asset verification
 
 - The full signed-asset verifier checks the same OS/process architecture

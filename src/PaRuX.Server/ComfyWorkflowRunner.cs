@@ -417,12 +417,7 @@ public sealed class ComfyWorkflowRunner
             || completedClipIndex < 0 || completedClipIndex >= intent.VideoClips.Count)
             throw new InvalidDataException("The saved video clip plan is incomplete.");
 
-        // An older intent may have recorded the caller's FPS instead of the native graph's.
-        // Never retime or report that recovered artifact under inconsistent metadata.
-        VideoFamilyContract contract = VideoFamilyContracts.ForFamilyId(intent.VideoFamilyId ?? VideoFamilyContracts.Wan.FamilyId)
-            ?? throw new InvalidDataException("The saved video job names a video family this build does not know.");
-        if (intent.Fps is < 1 or > 60 || contract.NativeFps > 0 && intent.Fps != contract.NativeFps)
-            throw new InvalidDataException("The saved video frame rate does not match the workflow's output rate.");
+        VideoFamilyContract contract = ValidateRecoveredVideoClock(intent);
 
         if (!string.IsNullOrWhiteSpace(intent.VideoFinalPath) && File.Exists(intent.VideoFinalPath))
             return ValidateRecoveredVideoFinalPath(intent.VideoFinalPath);
@@ -500,6 +495,17 @@ public sealed class ComfyWorkflowRunner
         {
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
+    }
+
+    internal static VideoFamilyContract ValidateRecoveredVideoClock(MediaJobRecord intent)
+    {
+        // An older intent may have recorded the caller's FPS instead of the native graph's.
+        // Never retime or report that recovered artifact under inconsistent metadata.
+        VideoFamilyContract contract = VideoFamilyContracts.ForFamilyId(intent.VideoFamilyId ?? VideoFamilyContracts.Wan.FamilyId)
+            ?? throw new InvalidDataException("The saved video job names a video family this build does not know.");
+        if (intent.Fps is < 1 or > 60 || contract.NativeFps > 0 && intent.Fps != contract.NativeFps)
+            throw new InvalidDataException("The saved video frame rate does not match the workflow's output rate.");
+        return contract;
     }
 
     // Persisted seeds are authoritative after a restart; older jobs did not store a per-clip seed.

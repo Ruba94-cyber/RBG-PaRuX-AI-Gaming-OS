@@ -1007,6 +1007,10 @@ public sealed class MediaJobService
             try
             {
                 recoveryToken.ThrowIfCancellationRequested();
+                // A finished file may already exist when its job is still marked running.
+                // Apply the same metadata gate as resumed clips without altering the file.
+                if (entry.Intent.VideoFamilyId != null || HasVideoPlan(entry.Intent))
+                    ComfyWorkflowRunner.ValidateRecoveredVideoClock(entry.Intent);
                 Complete(entry, CollectVideoOutput(entry, comfy.ValidateRecoveredVideoFinalPath(entry.Intent.VideoFinalPath)));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
