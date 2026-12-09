@@ -1,3 +1,30 @@
+## 2026-12-09 -- Check real llama-server tokenizer and rendered prompt counts
+
+- This commit (base `d155b060`) supplies an opt-in authenticated
+  numeric-loopback fixture test. Set `PARUX_LLAMA_SMOKE_PORT` and
+  `PARUX_LLAMA_SMOKE_KEY_FILE` for an explicitly started private
+  llama-server with alias `parux-fixture`, its Internet disabled and
+  a previously verified local model. Then run the
+  `RuntimeTokenCounterLiveSmokeTests` filter. The test never downloads
+  or starts a model, and does not probe any other destination.
+- A real private cloud CPU run used the official
+  [llama.cpp b13099 release](https://github.com/ggml-org/llama.cpp/releases/tag/b13099)
+  with the verified Apache-2.0
+  [SmolLM2 135M Instruct GGUF fixture](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/tree/09816acd5d99df7be770d85ea30822623dab342c).
+  Three token vectors counted **6, 16, 12** IDs; the planner's existing
+  eight-token allowance is separate. Real bounded generation reported
+  **25 input + 5 output = 30 total**; the rendered input diagnostic also
+  measured **25**. Verified archive SHA-256
+  `d828abdba8981fcc06b38001a682f7521c86580f0d9a5a246bb3853910654d90`;
+  model SHA-256
+  `2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d`.
+  These are token results, not a speed or quality benchmark.
+- One opt-in test passed against the real fixture; adjacent automated
+  regression: 211 passed and 1 skipped in its ordinary non-live run.
+  No server artifact, model bytes, keys or prompts from a user were committed.
+  Native Windows managed ownership, live MCP/tool rounds, other providers,
+  WinUI display and release validation remain NOT RUN.
+
 ## 2026-12-09 -- Fence developer browser discovery and control to the launch endpoint
 
 - This commit (base `974dbe99`) bounds the private
