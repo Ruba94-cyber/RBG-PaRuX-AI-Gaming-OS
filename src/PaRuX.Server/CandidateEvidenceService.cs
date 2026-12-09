@@ -1056,7 +1056,12 @@ internal sealed partial class CandidateEvidenceService
                     || !HasVerifiedPublisherPin(candidate) || !HasVerifiedPublisherPin(reference)
                     || CandidateUtilityProofDigest.Ledger(ledger) != CandidateUtilityProofDigest.Ledger(_ledger.Load()))
                     return comparison with { DecodeSpeed = null };
-                comparison = comparison with { DecodeSpeed = observation with { VerifiedUtc = _utcNow() } };
+                // Keep the entire observation interval ordered, even if a clock adjustment
+                // leaves both measurements earlier than the final (now reversed) time.
+                DateTimeOffset verified = _utcNow();
+                if (verified < observation.VerifiedUtc)
+                    return comparison with { DecodeSpeed = null };
+                comparison = comparison with { DecodeSpeed = observation with { VerifiedUtc = verified } };
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             { return comparison with { DecodeSpeed = null }; }

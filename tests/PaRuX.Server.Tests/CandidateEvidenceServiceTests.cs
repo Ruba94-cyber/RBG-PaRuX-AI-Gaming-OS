@@ -20,6 +20,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     private readonly CandidateEvidenceStore _store;
     private readonly CandidateEvidenceService _service;
     private DateTime _observationClock = Now;
+    private Func<DateTime>? _readObservationClock;
 
     public CandidateEvidenceServiceTests()
     {
@@ -39,7 +40,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         _catalog = new ModelDiscoveryCatalogStore(_state);
         _catalog.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { _candidate } });
         _store = new CandidateEvidenceStore(_state);
-        _service = new CandidateEvidenceService(_catalog, _store, _models, () => _observationClock);
+        _service = new CandidateEvidenceService(_catalog, _store, _models, () => _readObservationClock?.Invoke() ?? _observationClock);
         File.WriteAllText(Path.Combine(_models, "model.gguf"), "payload-1");
         WriteProvenance();
     }
@@ -488,14 +489,16 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, true, true, false, true)]
-    [InlineData(false, true, true, false, true)]
-    [InlineData(true, false, true, false, true)]
-    [InlineData(true, true, false, false, true)]
-    [InlineData(true, true, true, true, true)]
-    [InlineData(true, true, true, false, false)]
+    [InlineData(true, true, true, false, true, 0)]
+    [InlineData(false, true, true, false, true, 0)]
+    [InlineData(true, false, true, false, true, 0)]
+    [InlineData(true, true, false, false, true, 0)]
+    [InlineData(true, true, true, true, true, 0)]
+    [InlineData(true, true, true, false, false, 0)]
+    [InlineData(true, true, true, false, true, 2000)]
+    [InlineData(true, true, true, false, true, 1)]
     public async Task ActiveDecodeComparisonRequiresTwoPublisherPinsAndCurrentScope(
-        bool pinIncumbent, bool commonScope, bool expectedIncumbent, bool futureQuality, bool expectedIdentity)
+        bool pinIncumbent, bool commonScope, bool expectedIncumbent, bool futureQuality, bool expectedIdentity, int rollbackMilliseconds)
     {
         ModelDiscoveryCandidate activeCandidate = AddComparisonCandidate("org/active", "active.gguf");
         CandidateEvidenceIdentity challenger = (await Snapshot())!;
@@ -526,6 +529,10 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             _store.AddPerformance(sample);
         }
 
+        int clockReads = 0;
+        if (rollbackMilliseconds > 0)
+            _readObservationClock = () => ++clockReads == 1 ? Now : Now.AddMilliseconds(-rollbackMilliseconds);
+
         var source = new FakeActiveTextModelIdentitySource(Path.Combine(_models, "active.gguf"));
         CandidateUtilityComparisonResult result = await _service.CompareCandidateToActiveReferenceCandidateAsync(policy,
             challenger.CandidateKey, challenger.ManagedFileName, quality, performance,
@@ -533,7 +540,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             expectedDecodeReferencePath: Path.Combine(_models, expectedIncumbent ? "active.gguf" : "another.gguf"),
             expectedDecodeReference: expectedIdentity ? incumbent : challenger);
 
-        if (pinIncumbent && commonScope && expectedIncumbent && !futureQuality && expectedIdentity)
+        if (pinIncumbent && commonScope && expectedIncumbent && !futureQuality && expectedIdentity && rollbackMilliseconds == 0)
         {
             CandidateDecodeSpeedComparison observation = Assert.IsType<CandidateDecodeSpeedComparison>(result.DecodeSpeed);
             Assert.Equal("HigherCandidateMeasuredThroughput", observation.Order);
@@ -543,6 +550,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         }
         else
             Assert.Null(result.DecodeSpeed);
+        if (rollbackMilliseconds > 0) Assert.Equal(2, clockReads);
         if (!commonScope) Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
 
         void Pin(CandidateEvidenceIdentity identity)

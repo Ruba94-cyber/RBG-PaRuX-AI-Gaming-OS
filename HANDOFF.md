@@ -1,3 +1,15 @@
+## 2026-12-09 -- Withhold a paired speed hint after clock rollback
+
+- The final paired comparison no longer attaches decode throughput when
+  its verification timestamp predates the initial evidence observation.
+  This covers small clock adjustments even when both benchmarks still
+  look older than the final timestamp. Advisory output only: the
+  configured utility disposition, routing, and AUTO authority are unchanged.
+- Both rollback regressions failed on the baseline. The candidate evidence,
+  utility, trending shortlist, Model Discover policy and active-plan
+  contract regression passed 295 tests on Linux, with no failures or skips.
+  Native WinUI and reference-PC model comparison remain NOT RUN.
+
 ## 2026-12-09 -- Write an interruption-safe throttled test summary
 
 - The local throttled summary is replaced atomically after each stage
