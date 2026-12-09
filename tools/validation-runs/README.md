@@ -18,7 +18,7 @@ Environment: `PARUX_WORK` = a working folder containing `pylib` (pip --target in
 From a trusted Windows x64 development machine with the .NET 10 SDK pinned in `global.json` and Windows/WinUI build prerequisites installed, run:
 
 ```powershell
-powershell -File tools/validation-runs/verify-main-local.ps1 -FullSuite -SandboxSmoke
+pwsh -NoProfile -File tools/validation-runs/verify-main-local.ps1 -FullSuite -SandboxSmoke
 ```
 
 Use native x64 PowerShell on Windows AMD64. The runner uses [Windows process and native OS architecture](https://learn.microsoft.com/en-us/windows/win32/api/wow64apiset/nf-wow64apiset-iswow64process2), not environment variables; unverified architecture, ARM64 and WOW/emulated PowerShell are refused before a run receipt is created. This architecture check does not attest physical hardware or replace the separate native acceptance lanes.
@@ -26,8 +26,14 @@ Use native x64 PowerShell on Windows AMD64. The runner uses [Windows process and
 To include FlaUI UI automation, add `-UiSmoke` from a logged-in interactive desktop session. The default run compiles the actual Server test graph and WinUI desktop, then runs a focused regression subset. Test reports are saved under the Git-ignored `artifacts/local-validation/`; never commit, publish or upload customer logs. A failing native AppContainer test remains a failure rather than falling back to an unrestricted process. Real controller, actual Playnite game process, HDR/eGPU performance, clean Corporate PC and release packaging need separate physical acceptance. **Source consolidation on main is not a release certification.** GitHub Actions remain disabled.
 
 Each invocation writes to a new child directory under `-ResultsDirectory`.
-Keep the source checkout unchanged while it runs. The local `run-summary.json`
-records the Git commit, tracked-tree cleanliness, per-suite status, and TRX counters.
+Keep the source checkout unchanged while it runs. `-FullSuite` requires a clean
+checkout and delegates to `run-server-tests-throttled.ps1` in a separate PowerShell
+process using Release/x64; do not start a parallel validation. Its exact-commit
+batches retain their own TRX files and the wrapper copies the fresh
+`server-throttled-summary.json` into the run directory. Debug and Release/x64
+do not reuse each other's reports. The local `run-summary.json` records the
+Git commit, tracked-tree cleanliness and per-suite results. A full diagnostic
+with skipped rows is `PASS_WITH_SKIPS`, not an all-executed test pass.
 Treat an unknown or dirty source as diagnostic evidence only. A passing run means
 the **selected** suites passed; skipped tests remain visible in `notExecuted`
 and unselected suites are `NOT RUN`. A successful summary is accepted only

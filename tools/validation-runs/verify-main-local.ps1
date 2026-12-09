@@ -1,5 +1,5 @@
 # Local-only integrated PaRuX verification. No GitHub Actions, release, signing, or user-data cleanup.
-# Example: powershell -File tools/validation-runs/verify-main-local.ps1 -FullSuite -SandboxSmoke -ExactSourceCommit <full-sha>
+# Example: pwsh -File tools/validation-runs/verify-main-local.ps1 -FullSuite -SandboxSmoke -ExactSourceCommit <full-sha>
 [CmdletBinding()]
 param(
     [switch]$FullSuite,
@@ -168,10 +168,31 @@ try {
     }
 
     if ($FullSuite) {
-        Invoke-VerifiedSuite 'Full server xUnit suite' 'serverFull' 'server-full.trx' @(
-            'test', $serverTests, '-c', 'Release', '-p:Platform=x64', '--no-build', '--no-restore',
-            '--blame-hang', '--blame-hang-timeout', '4m'
-        )
+        $results.lastStage = 'Throttled full server diagnostic'
+        $proofName = 'server-throttled-summary.json'
+        $results.suites['serverFull'] = [ordered]@{ status = 'FAIL'; report = $proofName; counters = $null }
+        . (Join-Path $PSScriptRoot 'throttled-test-scope.ps1')
+        . (Join-Path $PSScriptRoot 'throttled-batch-proof.ps1')
+        $throttledSource = Get-PaRuXThrottledSource -Repo $root
+        if (-not $throttledSource.Clean -or $throttledSource.Commit -cne $results.sourceCommit) {
+            throw 'The throttled full suite requires an unchanged clean checkout.'
+        }
+        $pwsh = Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1
+        $notBefore = [DateTimeOffset]::UtcNow
+        # Run in a child PowerShell so affinity and low priority never persist in the caller.
+        & $pwsh.Source -NoLogo -NoProfile -File (Join-Path $PSScriptRoot 'run-server-tests-throttled.ps1') -Configuration Release
+        if ($LASTEXITCODE -ne 0) { throw "Throttled full server diagnostic failed or was blocked (exit $LASTEXITCODE)." }
+        Assert-PaRuXThrottledSourceUnchanged -Repo $root -Expected $throttledSource
+        $throttledRoot = Join-Path $root (Get-PaRuXThrottleOutputPath -Source $throttledSource -Configuration Release)
+        $reportFile = Get-Item -LiteralPath (Join-Path $throttledRoot 'throttled-summary.json') -ErrorAction Stop
+        if ($reportFile.PSIsContainer -or ($reportFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $reportFile.Length -lt 1 -or $reportFile.Length -gt 262144) { throw 'Invalid throttled summary file.' }
+        $summaryText = [IO.File]::ReadAllText($reportFile.FullName)
+        $proof = Read-PaRuXCompletedThrottleSummary -Text $summaryText -ExpectedCommit $throttledSource.Commit -NotBefore $notBefore
+        if ($null -eq $proof) { throw 'The child did not produce fresh, complete throttled diagnostic evidence for this commit.' }
+        [IO.File]::WriteAllText((Join-Path $ResultsDirectory $proofName), $summaryText)
+        $results.suites['serverFull'].status = $proof.status
+        $results.suites['serverFull'].counters = $proof
     }
 
     if ($UiSmoke) {
@@ -196,8 +217,8 @@ try {
         Assert-PaRuXCandidateSource -RepoRoot $root -ExpectedCommit $ExactSourceCommit
         $results.exactSourceVerified = $true
     }
-    $results.status = 'PASS'
-    Write-Host "[PaRuX local validation] Requested builds/tests completed successfully. Results: $ResultsDirectory" -ForegroundColor Green
+    $results.status = if ($FullSuite -and $results.suites['serverFull'].status -eq 'PASS_WITH_SKIPS') { 'PASS_WITH_SKIPS' } else { 'PASS' }
+    Write-Host "[PaRuX local validation] Requested builds/tests completed: $($results.status). Results: $ResultsDirectory" -ForegroundColor Green
     Write-Host '[PaRuX local validation] NOT COVERED: physical gamepad, actual Playnite/game processes, HDR/eGPU and package signing.'
     Write-Host '[PaRuX local validation] Gaming Return to AI native acceptance: NOT RUN. See GAMING-RETURN-TO-AI-ACCEPTANCE.md.'
 } catch {

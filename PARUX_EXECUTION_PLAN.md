@@ -230,6 +230,9 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
   workers, checks free RAM before building and each batch, and only reuses progress markers from the same
   full commit and a clean checkout, with a passing TRX and matching digest. Only nonempty batches
   from the compiled discovery snapshot are executed; its exact method inventory must match result definitions, with skips reported separately. A zero exit without evidence cannot advance progress.
+  The integrated `verify-main-local.ps1 -FullSuite` delegates the full server diagnostic to this
+  runner in an isolated Release/x64 child and requires a fresh, complete, exact-source summary.
+  Skips propagate to the integrated result; this is not physical acceptance.
   The local `throttled-summary.json` records active, completed, reused and not-run batches with separate
   counts and a hardware NOT RUN marker. Dirty runs are isolated diagnostics. The readiness dashboard accepts
   the local report with `--throttled-summary <throttled-summary.json>` and distinguishes fresh, reused, skipped,

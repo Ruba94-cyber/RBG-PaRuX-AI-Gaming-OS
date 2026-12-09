@@ -72,6 +72,47 @@ try {
     Check ($final.status -ceq 'PASS_WITH_SKIPS' -and $final.batches[0].passed -eq 1 -and $final.nativeHardwareAcceptance -ceq 'NOT RUN') 'atomic replacement keeps hardware state separate'
     Check (@(Get-ChildItem -LiteralPath $fixture -Filter 'throttled-summary.json.*.tmp').Count -eq 0) 'no stranded report staging file'
 
+    $now = [DateTimeOffset]::UtcNow
+    $fresh = [ordered]@{
+        schemaVersion = 1; kind = 'server-throttled-diagnostic'; sourceCommit = $commit; cleanSource = $true
+        startedUtc = $now.AddSeconds(-3).ToString('o'); completedUtc = $now.AddSeconds(-2).ToString('o')
+        updatedUtc = $now.AddSeconds(-2).ToString('o'); status = 'PASS_WITH_SKIPS'; stage = 'results'; nativeHardwareAcceptance = 'NOT RUN'
+        batches = @(
+            [ordered]@{ name = 'A'; expectedMethods = 2; status = 'PASS_WITH_SKIPS'; reused = $true; passed = 1; skipped = 1; total = 2 },
+            [ordered]@{ name = 'other-namespaces'; expectedMethods = 1; status = 'PASS'; reused = $false; passed = 3; skipped = 0; total = 3 }
+        )
+    }
+    function Read-FixtureAggregate {
+        Read-PaRuXCompletedThrottleSummary -Text ($fresh | ConvertTo-Json -Depth 6) -ExpectedCommit $commit -NotBefore $now.AddSeconds(-5)
+    }
+    $aggregate = Read-FixtureAggregate
+    Check ($null -ne $aggregate -and $aggregate.status -ceq 'PASS_WITH_SKIPS' -and
+        $aggregate.passed -eq 4 -and $aggregate.skipped -eq 1 -and $aggregate.total -eq 5 -and
+        $aggregate.distinctDiscoveredMethods -eq 3 -and $aggregate.reusedBatches -eq 1) 'exact fresh child summary aggregates distinctly'
+    Check ($null -eq (Read-PaRuXCompletedThrottleSummary -Text ($fresh | ConvertTo-Json -Depth 6) -ExpectedCommit ('b' * 40) -NotBefore $now.AddSeconds(-5))) 'wrong child SHA refused'
+    Check ($null -eq (Read-PaRuXCompletedThrottleSummary -Text ($fresh | ConvertTo-Json -Depth 6) -ExpectedCommit $commit -NotBefore $now)) 'stale child summary refused'
+    $fresh.cleanSource = $false
+    Check ($null -eq (Read-FixtureAggregate)) 'dirty child summary refused'
+    $fresh.cleanSource = $true
+    $fresh.batches[1].name = 'A'
+    Check ($null -eq (Read-FixtureAggregate)) 'duplicate summary batches refused'
+    $fresh.batches[1].name = 'other-namespaces'
+    $fresh.batches[1].passed = 2
+    Check ($null -eq (Read-FixtureAggregate)) 'contradictory summary counts refused'
+    $fresh.batches[1].passed = 3
+    $fresh.status = 'PASS'
+    Check ($null -eq (Read-FixtureAggregate)) 'aggregate cannot hide skipped tests'
+    $fresh.status = 'PASS_WITH_SKIPS'
+    $fresh.nativeHardwareAcceptance = 'PASS'
+    Check ($null -eq (Read-FixtureAggregate)) 'summary cannot claim hardware validation'
+    $fresh.nativeHardwareAcceptance = 'NOT RUN'
+    $fresh.batches[0].status = 'RUNNING'
+    Check ($null -eq (Read-FixtureAggregate)) 'a running batch cannot earn full-suite evidence'
+    $identity = [pscustomobject]@{ Commit = $commit; Clean = $true }
+    . (Join-Path $PSScriptRoot 'throttled-test-scope.ps1')
+    Check ((Get-PaRuXThrottleOutputPath -Source $identity -Configuration Release) -ceq
+        ".ai/artifacts/throttled-tests/$commit-release-x64") 'Release/x64 evidence stays separate from default configuration'
+
     Check (-not (Test-PaRuXThrottledCheckpoint -Marker $marker -Report $report -Commit ('b' * 40) -Batch $batch)) 'different commit refused'
     Check (-not (Test-PaRuXThrottledCheckpoint -Marker $marker -Report $report -Commit $commit -Batch $batches[1])) 'different batch refused'
     Add-Content -LiteralPath $report -Value '<!-- harmless new bytes are still a different report -->'

@@ -1,3 +1,13 @@
+## 2026-12-09 -- Run integrated full server validation through the throttled diagnostic
+
+- `verify-main-local.ps1 -FullSuite` now delegates to the existing CPU/RAM-limited
+  Windows runner in an isolated Release/x64 PowerShell process. Original Debug
+  checkpoints remain separate. The parent refuses a stale, incomplete or
+  wrong-source child report, preserves skip counts and cannot certify hardware.
+- Three PowerShell fixture scripts passed, covering native-gate refusal, CPU
+  limits and evidence validation. Seven managed plan-contract tests passed.
+  Windows child execution, real resource use and physical checks were NOT RUN.
+
 ## 2026-12-09 -- Center and ground a reviewed GLB copy without rewriting geometry
 
 - Chat offers an optional ground transform: after the requested

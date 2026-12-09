@@ -6,6 +6,7 @@ $helper = Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $invocations = @(
     @{ Path = (Join-Path $PSScriptRoot 'verify-main-local.ps1'); Args = @{ ResultsDirectory = 'unused' }; Before = '$root' },
+    @{ Path = (Join-Path $PSScriptRoot 'run-server-tests-throttled.ps1'); Args = @{ Configuration = 'Release' }; Before = '$repo' },
     @{ Path = (Join-Path $PSScriptRoot 'verify-corporate-package-local.ps1'); Args = @{}; Before = '$identity' },
     @{ Path = (Join-Path $repo 'scripts/test-msi.ps1'); Args = @{ CurrentMsi = 'unused.msi' }; Before = '$identity' }
 )
@@ -26,6 +27,12 @@ foreach ($runner in $invocations) {
     if ($commands.Count -ne 1 -or -not $boundary -or $commands[0].Extent.StartOffset -ge $boundary.Extent.StartOffset) {
         throw 'A native runner does not check the shared architecture guard before its native work.'
     }
+}
+
+$wrapper = [IO.File]::ReadAllText($invocations[0].Path)
+if (-not $wrapper.Contains("'run-server-tests-throttled.ps1') -Configuration Release") -or
+    -not $wrapper.Contains('Read-PaRuXCompletedThrottleSummary') -or $wrapper.Contains('server-full.trx')) {
+    throw 'The combined runner no longer delegates full server work to the checked Release/x64 throttle.'
 }
 
 $amd64 = 0x8664

@@ -95,3 +95,47 @@ function Write-PaRuXThrottledSummary {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }
 }
+
+# Aggregate only the freshly completed, exact-source child diagnostic. Individual
+# TRX files are checked by the throttled runner, not independently by this summary.
+function Read-PaRuXCompletedThrottleSummary {
+    param([Parameter(Mandatory)][string]$Text,
+        [Parameter(Mandatory)][string]$ExpectedCommit,
+        [Parameter(Mandatory)][DateTimeOffset]$NotBefore)
+    try {
+        if ($Text.Length -gt 262144 -or $ExpectedCommit -cnotmatch '^[0-9a-f]{40}$') { return $null }
+        $summary = ConvertFrom-Json -InputObject $Text -ErrorAction Stop
+        if ($summary.schemaVersion -ne 1 -or $summary.kind -cne 'server-throttled-diagnostic' -or
+            $summary.sourceCommit -cne $ExpectedCommit -or $summary.cleanSource -isnot [bool] -or -not $summary.cleanSource -or
+            $summary.stage -cne 'results' -or $summary.status -cnotin @('PASS', 'PASS_WITH_SKIPS') -or
+            $summary.nativeHardwareAcceptance -cne 'NOT RUN') { return $null }
+        if ($null -eq $summary.startedUtc -or $null -eq $summary.completedUtc -or $null -eq $summary.updatedUtc) { return $null }
+        $started = [DateTimeOffset]$summary.startedUtc
+        $completed = [DateTimeOffset]$summary.completedUtc
+        $updated = [DateTimeOffset]$summary.updatedUtc
+        if ($started -lt $NotBefore -or $completed -lt $started -or $updated -ne $completed -or
+            $completed -gt [DateTimeOffset]::UtcNow) { return $null }
+        $rows = @($summary.batches)
+        if ($rows.Count -lt 1 -or $rows.Count -gt 27) { return $null }
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        [long]$passed = 0; [long]$skipped = 0; [long]$total = 0; [long]$discovered = 0; [int]$reused = 0
+        foreach ($row in $rows) {
+            if ($row.name -cnotmatch '^([A-Z]|other-namespaces)$' -or -not $seen.Add($row.name) -or
+                $row.reused -isnot [bool]) { return $null }
+            foreach ($value in @($row.passed, $row.skipped, $row.total, $row.expectedMethods)) {
+                if (($value -isnot [int] -and $value -isnot [long]) -or $value -lt 0 -or $value -gt [int]::MaxValue) {
+                    return $null
+                }
+            }
+            $rowStatus = if ($row.skipped -gt 0) { 'PASS_WITH_SKIPS' } else { 'PASS' }
+            if ($row.expectedMethods -lt 1 -or $row.total -lt $row.expectedMethods -or
+                [long]$row.passed + [long]$row.skipped -ne $row.total -or $row.status -cne $rowStatus) { return $null }
+            $passed += $row.passed; $skipped += $row.skipped; $total += $row.total; $discovered += $row.expectedMethods
+            if ($row.reused) { $reused++ }
+        }
+        $status = if ($skipped -gt 0) { 'PASS_WITH_SKIPS' } else { 'PASS' }
+        if ($summary.status -cne $status) { return $null }
+        return [pscustomobject]@{ status = $status; passed = $passed; skipped = $skipped; total = $total
+            distinctDiscoveredMethods = $discovered; reusedBatches = $reused }
+    } catch { return $null }
+}

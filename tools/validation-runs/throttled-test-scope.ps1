@@ -11,8 +11,12 @@ function Get-PaRuXThrottledSource {
 }
 
 function Get-PaRuXThrottleOutputPath {
-    param([Parameter(Mandatory)]$Source)
-    if ($Source.Clean) { return ".ai/artifacts/throttled-tests/$($Source.Commit)" }
+    param([Parameter(Mandatory)]$Source, [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug')
+    if ($Source.Clean) {
+        # The prior default lane remains reusable as before; Release/x64 evidence has its own identity.
+        $suffix = if ($Configuration -eq 'Release') { '-release-x64' } else { '' }
+        return ".ai/artifacts/throttled-tests/$($Source.Commit)$suffix"
+    }
     return ".ai/artifacts/throttled-tests/diagnostic-$([Guid]::NewGuid().ToString('N'))"
 }
 

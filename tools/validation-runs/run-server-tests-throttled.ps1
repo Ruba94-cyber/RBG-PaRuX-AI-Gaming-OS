@@ -9,6 +9,7 @@ param(
     [ValidateRange(1, 16)][int]$Threads = 2,
     [ValidateRange(0, 600)][int]$PauseSeconds = 20,
     [ValidateRange(0.5, 64)][double]$MinFreeRamGiB = 4,
+    [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
     [switch]$Restart
 )
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,8 @@ Assert-PaRuXNativeWindowsAmd64
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $project = Join-Path $repo 'tests\PaRuX.Server.Tests\PaRuX.Server.Tests.csproj'
 $source = Get-PaRuXThrottledSource -Repo $repo
-$out = Join-Path $repo (Get-PaRuXThrottleOutputPath -Source $source)
+$out = Join-Path $repo (Get-PaRuXThrottleOutputPath -Source $source -Configuration $Configuration)
+$platformProperties = if ($Configuration -eq 'Release') { @('-p:Platform=x64') } else { @() }
 New-Item -ItemType Directory -Force $out | Out-Null
 $log = Join-Path $out 'progress.log'
 $summaryPath = Join-Path $out 'throttled-summary.json'
@@ -82,14 +84,14 @@ Write-Progressline "START head=$($source.Commit) cores=$use/$logical threads=$th
 if (-not (Test-FreeMemory)) { Save-RunSummary 'BLOCKED' 'build-memory'; exit 3 }
 Save-RunSummary 'IN_PROGRESS' 'build'
 
-dotnet build $project --nologo -v q "-m:$buildNodes" /p:UseSharedCompilation=false | Out-Null
+dotnet build $project -c $Configuration @platformProperties --nologo -v q "-m:$buildNodes" /p:UseSharedCompilation=false | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Progressline 'BUILD FAILED'; Save-RunSummary 'FAIL' 'build'; exit 1 }
 Assert-RunSource $runSummary.stage
 
 # Use VSTest's machine-readable FQNs, not localized display names or
 # a precomputed list of letters. A zero-match execution cannot earn a pass.
 Save-RunSummary 'IN_PROGRESS' 'discovery'
-$target = @(dotnet msbuild $project -nologo -getProperty:TargetPath)
+$target = @(dotnet msbuild $project -nologo "-p:Configuration=$Configuration" @platformProperties -getProperty:TargetPath)
 if ($LASTEXITCODE -ne 0 -or $target.Count -ne 1 -or -not [IO.Path]::IsPathFullyQualified($target[0]) -or
     -not (Test-Path -LiteralPath $target[0] -PathType Leaf)) { Save-RunSummary 'FAIL' 'discovery'; throw 'Could not identify the built test assembly.' }
 $inventory = Join-Path $out ("discovery-" + [Guid]::NewGuid().ToString('N') + '.txt')
@@ -153,7 +155,7 @@ try {
         $row.status = 'RUNNING'
         Save-RunSummary 'IN_PROGRESS' 'results'
         $result = Join-Path $out "$($batch.Name).log"
-        dotnet test $project --no-build --nologo --filter $batch.Filter --blame-hang-timeout 8m --results-directory $out `
+        dotnet test $project -c $Configuration @platformProperties --no-build --nologo --filter $batch.Filter --blame-hang-timeout 8m --results-directory $out `
             --logger "trx;LogFileName=$($batch.Name).trx" -- "xUnit.MaxParallelThreads=$threadsUsed" *> $result
         $code = $LASTEXITCODE
         $summary = (Select-String -LiteralPath $result -Pattern 'Superato!|Non superato!|Passed!|Failed!' | Select-Object -Last 1).Line
