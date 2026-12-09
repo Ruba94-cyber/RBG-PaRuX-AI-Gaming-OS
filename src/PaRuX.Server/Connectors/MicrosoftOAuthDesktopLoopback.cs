@@ -9,8 +9,31 @@ internal sealed class MicrosoftOAuthDesktopLoopbackResult(MicrosoftOAuthCallback
     internal MicrosoftOAuthCallbackAuthorization? TryTakeAuthorization(Guid verifiedOwnerSession,
         CancellationToken verifiedOwnerEpoch) => handoff?.TryTake(verifiedOwnerSession, verifiedOwnerEpoch);
 
+    internal ExchangeClaim? TryTakeExchange(MicrosoftOAuthTransactions.Binding expected,
+        CancellationToken verifiedOwnerEpoch) => handoff?.TryTakeExchange(expected, verifiedOwnerEpoch);
+
+    internal sealed record ExchangeClaim(MicrosoftOAuthCallbackAuthorization Authorization, ExchangeAuthority Authority)
+    {
+        public override string ToString() => "Microsoft OAuth exchange claim (redacted)";
+    }
+
+    internal sealed class ExchangeAuthority(InternetSettingsService internet, CancellationToken internetEpoch,
+        CancellationToken ownerEpoch, CancellationToken originalCaller, TimeProvider clock, long started)
+    {
+        internal InternetSettingsService Internet { get; } = internet;
+        internal CancellationToken InternetEpoch { get; } = internetEpoch;
+        internal CancellationToken OwnerEpoch { get; } = ownerEpoch;
+        internal CancellationToken OriginalCaller { get; } = originalCaller;
+        internal TimeProvider Clock { get; } = clock;
+        internal bool IsCurrent => ownerEpoch.CanBeCanceled && !ownerEpoch.IsCancellationRequested
+            && !originalCaller.IsCancellationRequested && !internetEpoch.IsCancellationRequested
+            && internet.SwitchOffToken == internetEpoch
+            && clock.GetElapsedTime(started) is var elapsed && elapsed >= TimeSpan.Zero
+            && elapsed < MicrosoftOAuthTransactions.Lifetime;
+    }
+
     internal sealed class Handoff(MicrosoftOAuthCallbackAuthorization authorization, Guid ownerSession,
-        CancellationToken ownerEpoch, CancellationToken internetEpoch, CancellationToken caller,
+        CancellationToken ownerEpoch, InternetSettingsService internet, CancellationToken internetEpoch, CancellationToken caller,
         TimeProvider clock, long started)
     {
         private MicrosoftOAuthCallbackAuthorization? _authorization = authorization;
@@ -21,6 +44,15 @@ internal sealed class MicrosoftOAuthDesktopLoopbackResult(MicrosoftOAuthCallback
             return !ownerEpoch.IsCancellationRequested && !internetEpoch.IsCancellationRequested
                 && !caller.IsCancellationRequested && elapsed >= TimeSpan.Zero
                 && elapsed < MicrosoftOAuthTransactions.Lifetime;
+        }
+
+        internal ExchangeClaim? TryTakeExchange(MicrosoftOAuthTransactions.Binding expected, CancellationToken epoch)
+        {
+            if (Volatile.Read(ref _authorization)?.Exchange.Binding != expected
+                || !MicrosoftOAuthTransactions.ValidBinding(expected))
+                return null;
+            return TryTake(expected.OwnerSessionId, epoch) is { } value
+                ? new(value, new(internet, internetEpoch, ownerEpoch, caller, clock, started)) : null;
         }
 
         internal MicrosoftOAuthCallbackAuthorization? TryTake(Guid requestedOwner, CancellationToken requestedEpoch)
@@ -129,7 +161,7 @@ internal static class MicrosoftOAuthDesktopLoopback
                 completion.TrySetResult(request.IsCancellationRequested
                     ? new(MicrosoftOAuthCallbackStatus.Cancelled)
                     : new(status, code is null ? null : new MicrosoftOAuthDesktopLoopbackResult.Handoff(
-                        code, verifiedOwnerSession, ownerEpoch, internetEpoch, caller, time, startedAt)));
+                        code, verifiedOwnerSession, ownerEpoch, internet, internetEpoch, caller, time, startedAt)));
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException)
             {

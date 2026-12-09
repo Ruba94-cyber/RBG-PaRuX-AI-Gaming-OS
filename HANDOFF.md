@@ -1,3 +1,21 @@
+## 2026-12-09 -- Bind internal Microsoft PKCE exchange to the reviewed callback
+
+- This commit (base `4c440d1a`) adds an internal native public-client
+  exchanger for the exact reviewed Microsoft tenant, publisher
+  client, loopback redirect, code and verifier. Redeem once
+  at the fixed tenant endpoint without a client secret,
+  redirects, retries or broadening the initial scope.
+- The original owner and Internet leases gate dispatch and
+  suppress a late result after revocation. Bounds and strict
+  field/scope validation check the response before exposing an
+  ephemeral opaque access observation. No Graph read, token
+  persistence, sign-in route or verified account is added.
+- 81 focused Release managed tests passed, zero failed/skipped;
+  seven exact plan contracts passed on repeat. The exchange
+  fixtures used synthetic responses only. Publisher app
+  registration, live Microsoft and native Desktop composition,
+  and independent account proof remain NOT RUN or unavailable.
+
 ## 2026-12-09 -- Bind AMD and Intel free VRAM to the selected DXGI adapter
 
 - This commit (base `59c1eb3d`) binds the selected dedicated
