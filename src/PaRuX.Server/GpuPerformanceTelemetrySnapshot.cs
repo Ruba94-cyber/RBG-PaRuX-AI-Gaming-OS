@@ -358,17 +358,21 @@ internal static class RuntimeGpuMemoryBudget
         RuntimeHardwareProfile hardware, GpuPerformanceTelemetrySnapshot snapshot, DateTime nowUtc)
     {
         uint vendorId = hardware.Vendor.ToLowerInvariant() switch { "amd" => 0x1002u, "intel" => 0x8086u, _ => 0u };
-        if (vendorId == 0 || string.IsNullOrWhiteSpace(hardware.AdapterName) || snapshot.AdapterMemory is null)
+        if (vendorId == 0 || string.IsNullOrWhiteSpace(hardware.AdapterName) || snapshot.AdapterMemory is null
+            || hardware.SelectedDxgiLuid is not long luid || luid == 0
+            || hardware.SelectedDxgiDeviceId is not uint deviceId)
             return null;
 
-        string selectedName = NormalizeName(hardware.AdapterName);
-        GpuAdapterMemorySample[] matches = snapshot.AdapterMemory.Where(sample =>
-            sample.VendorId == vendorId
-            && sample.DedicatedBytes == hardware.DedicatedVideoMemoryBytes
-            && string.Equals(NormalizeName(sample.Name), selectedName, StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (matches.Length != 1) return null; // ambiguous or absent: never guess between adapters
-
+        // The cached selection and live query can span a topology change. Another adapter
+        // with the same model and capacity is not a measurement of the selected adapter.
+        GpuAdapterMemorySample[] matches = snapshot.AdapterMemory.Where(sample => sample.Luid == luid).Take(2).ToArray();
+        if (matches.Length != 1) return null;
         GpuAdapterMemorySample selected = matches[0];
+        if (selected.VendorId != vendorId || selected.DeviceId != deviceId
+            || selected.DedicatedBytes != hardware.DedicatedVideoMemoryBytes
+            || !string.Equals(NormalizeName(selected.Name), NormalizeName(hardware.AdapterName), StringComparison.OrdinalIgnoreCase))
+            return null;
+
         TimeSpan age = nowUtc - selected.SampledUtc;
         if (age < TimeSpan.Zero || age > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
             || selected.BudgetBytes <= 0 || selected.CurrentUsageBytes < 0 || selected.DedicatedBytes <= 0

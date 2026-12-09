@@ -16,6 +16,10 @@ public sealed class GpuAdapterStatus
     public long SharedSystemMemoryBytes { get; set; }
     public bool IsSoftware { get; set; }
 
+    // Windows adapter LUID is boot-scoped; exclude it from API and durable fingerprints.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal long? DxgiLuid { get; init; }
+
     /// <summary>DXGI user-mode-driver version as a dotted quad (for example 32.0.15.6094), or null
     /// when the driver did not attest one. Never a path or machine identifier.</summary>
     public string? DriverVersion { get; set; }

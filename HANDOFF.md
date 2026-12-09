@@ -1,3 +1,20 @@
+## 2026-12-09 -- Bind AMD and Intel free VRAM to the selected DXGI adapter
+
+- This commit (base `59c1eb3d`) binds the selected dedicated
+  adapter to telemetry using its boot-scoped LUID, checked
+  against vendor, device, name and dedicated capacity. A
+  same-model replacement alone no longer supplies a reading
+  for the previous device, and an unrelated identical adapter
+  does not make a uniquely matching reading ambiguous.
+- Missing, ambiguous and contradictory readings stay unknown.
+  The LUID is only in memory (not API, persistence or model
+  fingerprint evidence). NVIDIA and shared-memory policy are
+  unchanged. Native acceptance now also checks exact identity.
+- 64 focused Release managed tests passed, zero failures and
+  one native DXGI test NOT RUN; seven exact plan contracts
+  passed on repeat. Windows DXGI/PDH under load, real AMD or
+  Intel counters and eGPU reconnect remain NOT RUN.
+
 ## 2026-12-09 -- Refuse unavailable Ollama embedding models without substitution
 
 - This commit (base `54042e87`) uses the same strict request

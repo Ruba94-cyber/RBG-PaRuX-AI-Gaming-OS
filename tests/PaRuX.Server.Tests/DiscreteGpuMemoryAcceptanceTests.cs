@@ -98,7 +98,10 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
             "BLOCKED: PDH did not report valid system-wide dedicated usage for the adapter's unique LUID.");
 
         var hardware = new RuntimeHardwareProfile(true, true, "text-vulkan", vendor, sample.Name,
-            sample.DedicatedBytes, 0, 0, false, "dxgi");
+            sample.DedicatedBytes, 0, 0, false, "dxgi")
+        {
+            SelectedDxgiLuid = target.DxgiLuid, SelectedDxgiDeviceId = target.DeviceId
+        };
         var snapshot = new GpuPerformanceTelemetrySnapshot(now, Array.Empty<GpuPerformanceTelemetryDto>(), samples);
         long? headroom = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, snapshot, now);
         Assert.True(headroom is >= 0 && headroom <= sample.DedicatedBytes && headroom <= sample.BudgetBytes,
@@ -107,7 +110,8 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
     }
 
     private static bool MatchesEligibleSample(GpuAdapterStatus target, GpuAdapterMemorySample sample) =>
-        sample.VendorId == target.VendorId && sample.DeviceId == target.DeviceId
+        sample.Luid != 0 && sample.Luid == target.DxgiLuid
+        && sample.VendorId == target.VendorId && sample.DeviceId == target.DeviceId
         && string.Equals(sample.Name, target.Name.TrimEnd('\0', ' '), StringComparison.Ordinal)
         && sample.DedicatedBytes == target.DedicatedVideoMemoryBytes;
 
@@ -117,7 +121,7 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
         const long dedicated = 8L * 1024 * 1024 * 1024;
         var target = new GpuAdapterStatus
         {
-            VendorId = 0x8086, DeviceId = 0x1234, Name = "Discrete fixture ",
+            VendorId = 0x8086, DeviceId = 0x1234, Name = "Discrete fixture ", DxgiLuid = 2,
             DedicatedVideoMemoryBytes = dedicated
         };
         var integrated = new GpuAdapterMemorySample(0x8086, 0x2345, "Integrated fixture", 0,
@@ -126,6 +130,7 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
             1, 0, DateTime.UnixEpoch, Luid: 2);
         Assert.False(MatchesEligibleSample(target, integrated));
         Assert.False(MatchesEligibleSample(target, matching with { DedicatedBytes = 0 }));
+        Assert.False(MatchesEligibleSample(target, matching with { Luid = 1 }));
         Assert.True(MatchesEligibleSample(target, matching));
     }
 

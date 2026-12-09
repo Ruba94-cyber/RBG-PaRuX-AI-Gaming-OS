@@ -22,7 +22,7 @@ public sealed class FreeVramTuningTests
     private static RuntimeHardwareProfile AmdDiscrete(long dedicated = 8 * Gib) => new(
         GpuPresent: true, AcceleratorEligible: true, Backend: "text-vulkan", Vendor: "amd", AdapterName: RadeonName,
         DedicatedVideoMemoryBytes: dedicated, SharedSystemMemoryLimitBytes: 0, SystemRamBytes: 32 * Gib,
-        SharedMemoryPrimary: false, InventorySource: "dxgi");
+        SharedMemoryPrimary: false, InventorySource: "dxgi") { SelectedDxgiLuid = 1, SelectedDxgiDeviceId = 0x7480 };
 
     private static RuntimeHardwareProfile Rtx() => new(
         GpuPresent: true, AcceleratorEligible: true, Backend: "text-cuda", Vendor: "nvidia", AdapterName: RtxName,
@@ -138,6 +138,19 @@ public sealed class FreeVramTuningTests
             adapters: () => new[] { AmdSample(DateTime.UtcNow, 3 * Gib) }));                              // no backend: not an accelerator
     }
 
+    [Fact]
+    public async Task Status_does_not_borrow_a_same_model_replacement_measurement()
+    {
+        RuntimeManagerStatus machine = Machine(32 * Gib);
+        GpuInventoryStatus inventory = Inventory(Adapter(RadeonName, 0x1002, 8 * Gib, 16 * Gib));
+        Assert.DoesNotContain("luid", System.Text.Json.JsonSerializer.Serialize(inventory), StringComparison.OrdinalIgnoreCase);
+
+        Assert.Null(await FreeMib(machine, inventory, adapters: () =>
+            new[] { AmdSample(DateTime.UtcNow, 3 * Gib) with { Luid = 2 } }));
+        Assert.Equal(5 * 1024, await FreeMib(machine, inventory, adapters: () =>
+            new[] { AmdSample(DateTime.UtcNow, 3 * Gib), AmdSample(DateTime.UtcNow, 0) with { Luid = 2 } }));
+    }
+
     // ---- Gaming transitions --------------------------------------------------------------------
 
     [Fact]
@@ -235,7 +248,8 @@ public sealed class FreeVramTuningTests
 
     private static GpuAdapterStatus Adapter(string name, uint vendorId, long dedicated, long shared) => new()
     {
-        Name = name, VendorId = vendorId, DedicatedVideoMemoryBytes = dedicated, SharedSystemMemoryBytes = shared
+        Name = name, VendorId = vendorId, DedicatedVideoMemoryBytes = dedicated, SharedSystemMemoryBytes = shared,
+        DxgiLuid = 1, DeviceId = 0x7480
     };
 
     private sealed class FakeAdapterSampler(Func<IReadOnlyList<GpuAdapterMemorySample>> sample) : IGpuAdapterMemorySampler

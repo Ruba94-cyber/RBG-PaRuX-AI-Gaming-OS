@@ -13,7 +13,8 @@ public sealed class DxgiAdapterMemoryBudgetTests
         string name = "AMD Radeon RX 9070", bool eligible = true, bool shared = false) => new(
         GpuPresent: true, AcceleratorEligible: eligible, Backend: "text-vulkan", Vendor: vendor,
         AdapterName: name, DedicatedVideoMemoryBytes: dedicated, SharedSystemMemoryLimitBytes: 0,
-        SystemRamBytes: 64 * Gib, SharedMemoryPrimary: shared, InventorySource: "dxgi");
+        SystemRamBytes: 64 * Gib, SharedMemoryPrimary: shared, InventorySource: "dxgi")
+        { SelectedDxgiLuid = 0x1234, SelectedDxgiDeviceId = 0x7550 };
 
     private static GpuAdapterMemorySample Sample(uint vendor = 0x1002, string name = "AMD Radeon RX 9070",
         long dedicated = 16 * Gib, long budget = 15 * Gib, long usage = 3 * Gib, DateTime? at = null,
@@ -113,6 +114,18 @@ public sealed class DxgiAdapterMemoryBudgetTests
     {
         Assert.Equal(6 * Gib, Free(Amd(8 * Gib, "intel", "Intel Arc B580"),
             Snap(Sample(0x8086, "Intel Arc B580", 8 * Gib, 8 * Gib, 2 * Gib))));
+    }
+
+    [Fact]
+    public void Non_nvidia_admission_requires_the_exact_selected_adapter()
+    {
+        GpuAdapterMemorySample sameModelReplacement = Sample(usage: 0) with { Luid = 0x4321 };
+        Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(Amd(), Snap(sameModelReplacement), Now));
+        Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(Amd() with { SelectedDxgiLuid = null }, Snap(Sample()), Now));
+        Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(Amd(), Snap(Sample() with { DeviceId = 0x3111 }), Now));
+        Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(Amd(),
+            Snap(Sample(), Sample() with { DeviceId = 0x3111 }), Now));
+        Assert.Equal(12 * Gib, Free(Amd(), Snap(sameModelReplacement, Sample())));
     }
 
     [Fact]

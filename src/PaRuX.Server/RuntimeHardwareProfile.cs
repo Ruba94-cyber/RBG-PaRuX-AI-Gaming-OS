@@ -20,6 +20,10 @@ public readonly record struct RuntimeHardwareProfile(
     bool SharedMemoryPrimary,
     string InventorySource)
 {
+    // In-memory identity from the same DXGI inventory row the backend policy chose.
+    internal long? SelectedDxgiLuid { get; init; }
+    internal uint? SelectedDxgiDeviceId { get; init; }
+
     public bool UsesSharedSystemMemoryAsPrimary => AcceleratorEligible && SharedMemoryPrimary;
 
     public long UsableSystemRamBytes => RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(SystemRamBytes);
@@ -157,7 +161,11 @@ public static class RuntimeHardwareProfileResolver
             SharedSystemMemoryLimitBytes: sharedLimit,
             SystemRamBytes: ram,
             SharedMemoryPrimary: sharedMemoryPrimary,
-            InventorySource: inventory.Source);
+            InventorySource: inventory.Source)
+        {
+            SelectedDxgiLuid = profileAdapter?.DxgiLuid,
+            SelectedDxgiDeviceId = profileAdapter?.DeviceId
+        };
     }
 
     internal static RuntimeHardwareProfile Resolve(
