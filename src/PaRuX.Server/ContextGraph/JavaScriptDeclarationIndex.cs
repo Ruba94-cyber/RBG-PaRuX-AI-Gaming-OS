@@ -54,6 +54,7 @@ internal static class JavaScriptDeclarationIndex
 
         var rows = new List<(string Name, string Signature, int LineNumber)>();
         var seen = new HashSet<(string Name, string Signature, int LineNumber)>();
+        var callableFields = new List<Identifier>();
         foreach (Statement statement in syntax.Body)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -76,6 +77,11 @@ internal static class JavaScriptDeclarationIndex
                         if (member is MethodDefinition { Computed: false, Key: Identifier method }
                             && method.Name != "constructor")
                             Add(method, "method");
+                        else if (callableFields.Count < MaxDeclarations &&
+                            member is PropertyDefinition { Computed: false, Key: Identifier field,
+                                Value: ArrowFunctionExpression or FunctionExpression } &&
+                            field.Name.Length <= MaxNameCharacters)
+                            callableFields.Add(field);
                         if (rows.Count == MaxDeclarations) break;
                     }
                     break;
@@ -90,6 +96,14 @@ internal static class JavaScriptDeclarationIndex
                     break;
             }
             if (rows.Count == MaxDeclarations) break;
+        }
+        // Preserve the previous declaration order and budget priority. An
+        // unchanged-source refresh must not displace already indexed symbols.
+        foreach (Identifier field in callableFields)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (rows.Count == MaxDeclarations) break;
+            Add(field, "callable field");
         }
         cancellationToken.ThrowIfCancellationRequested();
         return rows;

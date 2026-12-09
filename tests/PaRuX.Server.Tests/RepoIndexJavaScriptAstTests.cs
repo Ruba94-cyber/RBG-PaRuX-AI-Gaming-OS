@@ -53,6 +53,47 @@ public sealed class RepoIndexJavaScriptAstTests
         Assert.Equal(new[] { "open", "initialize", "visible" }, rows.Select(row => row.Name));
     }
 
+    [Theory]
+    [InlineData(".js")]
+    [InlineData(".mjs")]
+    [InlineData(".cjs")]
+    public void Reads_public_callable_fields_without_conflating_other_members(string extension)
+    {
+        var rows = RepoIndexService.ExtractSymbols("src/widget" + extension,
+        [
+            "class Widget {",
+            "    run =",
+            "      (value) => value;",
+            "    static restore = function () {};",
+            "    #hidden = () => true;",
+            "    [getName()] = () => false;",
+            "    ordinary = () => 1;",
+            "    ordinary() {}",
+            "    count = 2;",
+            "    callback = factory();",
+            "}"
+        ]);
+        Assert.Equal(new[]
+        {
+            ("Widget", "class Widget", 1),
+            ("ordinary", "method ordinary", 8),
+            ("run", "callable field run", 2),
+            ("restore", "callable field restore", 4),
+            ("ordinary", "callable field ordinary", 7)
+        }, rows);
+    }
+
+    [Fact]
+    public void Keeps_existing_declarations_at_the_budget_even_with_early_callable_fields()
+    {
+        string[] lines = ["class Widget { first = () => true; }",
+            .. Enumerable.Range(1, 1023).Select(n => $"function existing{n}() {{}}")];
+        var rows = RepoIndexService.ExtractSymbols("src/widget.mjs", lines);
+        Assert.Equal(1024, rows.Count);
+        Assert.Equal("existing1023", rows[^1].Name);
+        Assert.DoesNotContain(rows, row => row.Name == "first");
+    }
+
     [Fact]
     public void Keeps_incomplete_and_TypeScript_sources_on_the_existing_textual_path()
     {

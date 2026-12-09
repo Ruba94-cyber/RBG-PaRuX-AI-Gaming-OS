@@ -16,7 +16,7 @@ public sealed class RepoIndexStageAliasLanguageParityTests : IDisposable
         string repo = _temp.CreateSubdirectory("source").FullName;
         Dictionary<string, string> sources = new(StringComparer.Ordinal)
         {
-            ["mjs/measure.mjs"] = "export function MeasureMjs() { return 1; }\n",
+            ["mjs/measure.mjs"] = "export function MeasureMjs() { return 1; }\nexport class Panel {\n  refresh = () => 2;\n}\n",
             ["mjs/reader.mjs"] = "import { MeasureMjs } from './measure.mjs';\nexport function ReadMjs() { return MeasureMjs(); }\n",
             ["cjs/measure.cjs"] = "function MeasureCjs() { return 2; }\nmodule.exports = { MeasureCjs };\n",
             ["cjs/reader.cjs"] = "const { MeasureCjs } = require('./measure.cjs');\nfunction ReadCjs() { return MeasureCjs(); }\n",
@@ -79,6 +79,10 @@ public sealed class RepoIndexStageAliasLanguageParityTests : IDisposable
         // equality of two projections that might both omit declarations/topology.
         var byId = staged.Entities.ToDictionary(row => row.StageId, StringComparer.Ordinal);
         Expect(RepoIndexStageEvidence.EdgeKind.Contains, "mjs/measure.mjs", "MeasureMjs");
+        Expect(RepoIndexStageEvidence.EdgeKind.Contains, "mjs/measure.mjs", "refresh");
+        var field = Assert.Single(staged.Entities, row => row.Name == "refresh");
+        Assert.Contains("\"signature\":\"callable field refresh\"", field.MetadataJson);
+        Assert.Contains("\"line\":3", field.MetadataJson);
         Expect(RepoIndexStageEvidence.EdgeKind.Contains, "cjs/measure.cjs", "MeasureCjs");
         Expect(RepoIndexStageEvidence.EdgeKind.Contains, "mts/measure.mts", "MeasureMts");
         Expect(RepoIndexStageEvidence.EdgeKind.Contains, "cts/measure.cts", "MeasureCts");

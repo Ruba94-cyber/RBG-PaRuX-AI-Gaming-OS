@@ -488,6 +488,46 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
     }
 
     [Fact]
+    public void Older_JavaScript_epoch_appends_callable_fields_without_replacing_existing_symbols()
+    {
+        const string relative = "src/widget.mjs";
+        Write(_repoOne, relative, "export class Widget { keep() {} restore = () => true; }");
+        Write(_repoOne, "src/unrelated.py", "def untouched(): pass");
+        ContextGraphStore graph = new(_stateDir);
+        var index = new RepoIndexService(graph);
+        var service = new SemanticIndexV2Service(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "one", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "one" }, VerifyAllHashes = true };
+        service.Sync(request);
+
+        // Emulate a completed epoch-1 projection: it had the class/method,
+        // but no callable-field symbol for these same bytes.
+        string fileId = Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id;
+        string keptId = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "keep").Id;
+        string unrelatedId = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "untouched").Id;
+        Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "restore").Id));
+        ExecuteSemanticSql("UPDATE semantic_javascript_projection SET epoch=1 WHERE alias='one';");
+
+        var projected = new List<string>();
+        index.AfterFileProjectedForTest = projected.Add;
+        SemanticRepositorySyncResult refreshed = Assert.Single(service.Sync(request).Repositories);
+
+        Assert.False(refreshed.FullRebuild);
+        Assert.Equal(0, refreshed.ChangedFiles);
+        Assert.Equal(new[] { relative }, projected);
+        Assert.Equal(fileId, Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id);
+        Assert.Equal(keptId, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "keep").Id);
+        Assert.Equal(unrelatedId, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "untouched").Id);
+        Assert.Contains("callable field restore", Assert.Single(graph.ListEntities("symbol"),
+            item => item.Name == "restore").MetadataJson);
+        Assert.Equal(2L, ExecuteSemanticSql("SELECT epoch FROM semantic_javascript_projection WHERE alias='one';"));
+        projected.Clear();
+        service.Sync(request);
+        Assert.Empty(projected);
+        Assert.Single(graph.ListEntities("symbol"), item => item.Name == "restore");
+    }
+
+    [Fact]
     public void Changed_JavaScript_projection_keeps_an_unrelated_indexed_file_stable()
     {
         Write(_repoOne, "src/widget.mjs", "export class\n Widget { oldGauge() {} }");

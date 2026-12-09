@@ -234,6 +234,7 @@ namespace PaRuX.Views
                         Content = new TextBlock
                         {
                             TextWrapping = TextWrapping.Wrap,
+                            FontFamily = new FontFamily("Consolas"),
                             IsTextSelectionEnabled = true,
                             Text = GameUi.T(
                                 "One file: ", "Un solo file: ") + relativePath
@@ -244,6 +245,9 @@ namespace PaRuX.Views
                                 + "\nSHA-256 after:  " + candidate.CandidateSha256
                                 + "\n\n" + GameUi.T("All selected added (+) and removed (-) lines (unchanged context not shown):",
                                     "Tutte le righe aggiunte (+) e rimosse (-) nei blocchi selezionati (contesto invariato non mostrato):")
+                                + "\n" + GameUi.T(
+                                    @"Preview marks tabs as \t, trailing spaces as \s, escaped Unicode characters as \uXXXX / \UXXXXXXXX, and literal backslashes as \\. The file is not escaped.",
+                                    @"L'anteprima mostra le tabulazioni come \t, gli spazi a fine riga come \s, i caratteri Unicode resi visibili come \uXXXX / \UXXXXXXXX e le barre inverse letterali come \\. Il file non viene alterato da questa notazione.")
                                 + "\n" + selectedChanges
                                 + "\n\n" + GameUi.T(
                                     "This subset is different from the fully tested task. PaRuX will apply it as uncommitted local changes using a recovery journal. Re-run your tests afterward. No commit or push will happen.",

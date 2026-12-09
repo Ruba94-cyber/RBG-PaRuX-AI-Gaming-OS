@@ -202,7 +202,8 @@ namespace PaRuX.Services
         }
 
         /// <summary>Returns every added and removed line from the accepted blocks, or nothing.
-        /// Unchanged context and Git header labels are deliberately excluded.</summary>
+        /// Unchanged context and Git header labels are excluded; invisible whitespace
+        /// and literal backslashes are escaped only for display.</summary>
         public static string? FormatAcceptedChanges(
             IReadOnlyList<CodingReviewHunk> hunks, IReadOnlyList<CodingReviewChoice> choices)
         {
@@ -230,12 +231,43 @@ namespace PaRuX.Services
                     if (line.IsEmpty || line[0] is not (' ' or '+' or '-')) return null;
                     if (line[0] == ' ') continue;
                     if (line.Length >= maximumPreviewCharacters - body.Length) return null;
-                    foreach (char character in line)
+                    int trailingStart = line.Length;
+                    while (trailingStart > 1 && line[trailingStart - 1] == ' ') trailingStart--;
+                    body.Append('\n');
+                    for (int column = 0; column < line.Length; column++)
+                    {
+                        char character = line[column];
                         if ((char.IsControl(character) && character != '\t') ||
                             character is '\u061c' or '\u200e' or '\u200f' or >= '\u2028' and <= '\u202e'
                             or >= '\u2066' and <= '\u2069')
                             return null;
-                    body.Append('\n').Append(line);
+                        if (char.IsSurrogate(character))
+                        {
+                            if (column + 1 >= line.Length || !Rune.TryCreate(character, line[column + 1], out Rune rune))
+                                return null;
+                            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format || Rune.IsWhiteSpace(rune))
+                                body.Append('\\').Append('U').Append(rune.Value.ToString("X8", CultureInfo.InvariantCulture));
+                            else
+                                body.Append(character).Append(line[column + 1]);
+                            column++;
+                        }
+                        else switch (character)
+                        {
+                            case '\\': body.Append(@"\\"); break;
+                            case '\t': body.Append(@"\t"); break;
+                            case ' ' when column >= trailingStart: body.Append(@"\s"); break;
+                            default:
+                                if (character > 127 && (char.IsWhiteSpace(character)
+                                    || char.GetUnicodeCategory(character) == UnicodeCategory.Format))
+                                    body.Append(CultureInfo.InvariantCulture, $"\\u{(int)character:X4}");
+                                else
+                                    body.Append(character);
+                                break;
+                        }
+                        // The cap also applies after escaping; never show a truncated,
+                        // visually ambiguous approximation of the selected lines.
+                        if (body.Length >= maximumPreviewCharacters) return null;
+                    }
                     hasChange = true;
                 }
                 if (!hasChange || body.Length >= maximumPreviewCharacters) return null;

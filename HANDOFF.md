@@ -1,3 +1,22 @@
+## 2026-12-09 -- Complete callable-field indexing and visible exact coding review
+
+- This commit (base `4eee4e1c`) indexes ordinary callable
+  JavaScript class fields in .js/.mjs/.cjs as source declarations
+  without evaluating code. JavaScript projection epoch 2 refreshes
+  an unchanged file, keeps prior symbols and budget priority, and
+  gives staged and live paths the same rows.
+- The final selected-change review now distinguishes tabs,
+  trailing spaces, Unicode spacing and format characters including
+  supplementary code points, and literal backslashes. The view
+  explains the notation; an oversized escaped preview is refused
+  instead of being truncated. Applied bytes, recovery and approval
+  semantics are unchanged.
+- 100 focused Release managed tests passed, zero failed or skipped,
+  including plan contracts, projection migration, escaped review
+  and selective apply. The Desktop view was syntax-checked. Native
+  WinUI review, real-repository 50,000-file repeat and native Git
+  process-tree/recovery acceptance were NOT RUN for this commit.
+
 ## 2026-12-09 -- Resume completed printable outputs and move workflow steps directly
 
 - This commit (base `5d2e1bc8`) checkpoints each finished private

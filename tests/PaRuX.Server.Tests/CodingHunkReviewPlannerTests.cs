@@ -67,6 +67,28 @@ public sealed class CodingHunkReviewPlannerTests
             [new(hunks[0].Id, CodingHunkDecision.Reject), new(hunks[1].Id, CodingHunkDecision.Reject)]));
     }
 
+    [Fact]
+    public void Final_review_distinguishes_invisible_changes_from_literal_escape_text()
+    {
+        var hunk = CodingHunkReviewPlanner.Parse(Diff)[0] with
+        {
+            Text = "-\tfoo\\t  \n+ foo\u00A0\u200B\U000E0020\\s"
+        };
+        Assert.Equal("#1  @@ -1,2 +1,2 @@\n" +
+            @"-\tfoo\\t\s\s" + "\n" + @"+ foo\u00A0\u200B\U000E0020\\s" + "\n",
+            CodingHunkReviewPlanner.FormatAcceptedChanges([hunk], [new(hunk.Id, CodingHunkDecision.Accept)]));
+    }
+
+    [Fact]
+    public void Final_review_rejects_changes_that_only_exceed_the_cap_after_escaping()
+    {
+        var hunk = CodingHunkReviewPlanner.Parse(Diff)[0] with
+        {
+            Text = "-old\n+" + new string('\u00a0', 6_000)
+        };
+        Assert.Null(CodingHunkReviewPlanner.FormatAcceptedChanges([hunk], [new(hunk.Id, CodingHunkDecision.Accept)]));
+    }
+
     [Theory]
     [InlineData("\u202e")]
     [InlineData("\u001b")]
