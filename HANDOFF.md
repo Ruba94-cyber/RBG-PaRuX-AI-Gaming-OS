@@ -1,3 +1,15 @@
+## 2026-12-09 -- Check both parser epochs in the repository-index regression contract
+
+- Fixed the previously reported stale C#-only assertion without
+  changing production code. The revised contract checks the C# and
+  JavaScript epochs, excludes changed or pending files from append-only
+  refresh, and keeps the original exact scanned-hash checks on both
+  indexing paths. Existing language and topology checks remain.
+- 67 Linux-managed Release tests passed with no failures or skips,
+  including the entire September closeout contract, the parser and
+  incremental parity. Native editor, typed-language/LSP and real
+  corpus acceptance remain open.
+
 ## 2026-12-09 -- Withhold comparative rates on unreliable streamed usage
 
 - The reference-stream benchmark no longer silently converts strings

@@ -71,7 +71,13 @@ public sealed class SeptemberCloseoutHardeningContractTests
             normalizedSemantic, StringComparison.Ordinal);
         Assert.Contains("_index.ReindexVerifiedFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved, cancellationToken, ExpectedHash);",
             normalizedSemantic, StringComparison.Ordinal);
-        Assert.Contains("_index.AppendVerifiedDeclarations(root, csharpRefresh, cancellationToken, ExpectedHash);",
+        // The parser refresh covers C# and JavaScript. Changed or pending files
+        // still go through replacement; append-only refresh is only for stable bytes.
+        Assert.Contains("csharpProjectionCurrent && javaScriptProjectionCurrent ? Array.Empty<string>() : current",
+            normalizedSemantic, StringComparison.Ordinal);
+        Assert.Contains(".Where(pair => NeedsProjectionRefresh(pair.Key) && !pending.Contains(pair.Key) && !BytesChanged(pair))",
+            normalizedSemantic, StringComparison.Ordinal);
+        Assert.Contains("if (!full && declarationRefresh.Length > 0) _index.AppendVerifiedDeclarations(root, declarationRefresh, cancellationToken, ExpectedHash);",
             normalizedSemantic, StringComparison.Ordinal);
         // The legacy full-rebuild branch still projects current.Keys. The
         // incremental batch must not switch back to the unchecked overload.
