@@ -1,3 +1,16 @@
+## 2026-12-09 -- Exercise the Ollama JavaScript client against Core
+
+- Add a local acceptance probe using the locked official JavaScript SDK.
+  A direct loopback transport limits routes, methods, responses and time;
+  it never follows redirects or uses the system proxy. The default probe
+  neither runs inference nor mutates models.
+- Four Node fixture tests passed (including cancellation of an open
+  synthetic stream); six metadata, selector and scope checks passed
+  against an actual isolated Linux PaRuX Core. The test provider key was
+  revoked. All 130 managed compatibility and plan regression tests
+  passed with zero failures or skips. Real local generation, server-side cancellation drain and
+  native Windows remain NOT RUN. No application dependency changed.
+
 ## 2026-12-09 -- Reconcile moved scratch-named document folders
 
 - Separate directory-name notifications from file notifications so folder

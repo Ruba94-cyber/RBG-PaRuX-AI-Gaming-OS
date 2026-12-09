@@ -1,0 +1,8 @@
+{
+  "name": "parux-ollama-client-acceptance",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "dependencies": { "ollama": "0.6.4" }
+}
