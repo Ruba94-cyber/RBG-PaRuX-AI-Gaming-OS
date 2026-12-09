@@ -141,8 +141,20 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Contains("Chat_GLB_Orientation_Roll", view, StringComparison.Ordinal);
         Assert.Contains("roll.ValueChanged += (_, _) => Invalidate();", view, StringComparison.Ordinal);
         Assert.Contains("(int)roll.Value != r", view, StringComparison.Ordinal);
-        Assert.Contains("TransformCopy(source, y, p, percent, r)", view, StringComparison.Ordinal);
+        Assert.Contains("TransformCopy(source, y, p, percent, r, editToken)", view, StringComparison.Ordinal);
+        Assert.Contains("editLifetime.Cancel();", view, StringComparison.Ordinal);
         Assert.Contains("Verified bounds (X × Y × Z)", view, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Cancelled_glb_edit_leaves_the_source_and_does_not_produce_a_copy()
+    {
+        byte[] source = BuildCubeGlb(), original = source.ToArray();
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.Throws<OperationCanceledException>(() =>
+            LocalGlbOrientation.TransformCopy(source, 0, 0, 150, 90, cancelled.Token));
+        Assert.Equal(original, source);
     }
 
     [Theory]

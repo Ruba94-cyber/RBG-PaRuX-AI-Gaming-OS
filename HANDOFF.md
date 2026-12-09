@@ -1,3 +1,13 @@
+## 2026-12-09 -- Cancel model verification when a GLB preview closes
+
+- Closing the edit dialog stops queued model verification and cancels
+  the active geometry check at explicit checkpoints. The original
+  cannot change and no late geometry can enable saving. An already
+  reviewed copy can still be saved by the explicit save button.
+- 86 Linux-managed tests passed with no failures or skips, covering
+  cancellation, original-byte preservation and adjacent preview
+  behavior. Actual WinUI close/preview timing remains NOT RUN.
+
 ## 2026-12-09 -- Reconcile abandoned goal research locally when startup is offline
 
 - A first gated startup tick can settle an abandoned exact run under

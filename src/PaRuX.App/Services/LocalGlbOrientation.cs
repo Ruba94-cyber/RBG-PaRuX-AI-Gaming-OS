@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using PaRuX.Server;
 
 namespace PaRuX.Services;
@@ -20,8 +21,10 @@ internal static class LocalGlbOrientation
     internal static byte[] RotateCopy(byte[] source, int yawDegrees, int pitchDegrees) =>
         TransformCopy(source, yawDegrees, pitchDegrees, 100);
 
-    internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees, int scalePercent, int rollDegrees = 0)
+    internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees, int scalePercent,
+        int rollDegrees = 0, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (source.Length > MaximumSourceBytes || yawDegrees is < -180 or > 180 || rollDegrees is < -180 or > 180
             || pitchDegrees is < -90 or > 90 || scalePercent is < MinimumScalePercent or > MaximumScalePercent
             || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0 && scalePercent == 100))
@@ -29,6 +32,7 @@ internal static class LocalGlbOrientation
 
         // Establish the exact same self-contained boundary as interactive inspection.
         GlbMeshData original = LocalGlbPreview.ReadMesh(source);
+        cancellationToken.ThrowIfCancellationRequested();
         if (original.VertexCount is < 1 or > MaximumModelVertices) throw Invalid();
         int jsonLength = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12)));
         int binaryOffset = 20 + jsonLength;
@@ -67,17 +71,20 @@ internal static class LocalGlbOrientation
         output.AsSpan(20 + newJson.Length, paddedLength - newJson.Length).Fill((byte)' ');
         source.AsSpan(binaryOffset).CopyTo(output.AsSpan(20 + paddedLength));
 
+        cancellationToken.ThrowIfCancellationRequested();
         GlbMeshData revised = LocalGlbPreview.ReadMesh(output);
         if (revised.VertexCount != original.VertexCount || !revised.TriangleIndices.SequenceEqual(original.TriangleIndices))
             throw Invalid();
         bool changed = false;
         for (int i = 0; i < original.VertexCount; i++)
         {
+            if ((i & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
             Vector3 from = original.Positions[i], expected = Vector3.Transform(from * scale, rotation), to = revised.Positions[i];
             float tolerance = Math.Max(1e-6f, Math.Max(from.Length(), expected.Length()) * 2e-6f);
             if (Vector3.Distance(expected, to) > tolerance) throw Invalid();
             if (Vector3.Distance(from, to) > tolerance) changed = true;
         }
+        cancellationToken.ThrowIfCancellationRequested();
         if (!changed) throw Invalid();
         return output;
 

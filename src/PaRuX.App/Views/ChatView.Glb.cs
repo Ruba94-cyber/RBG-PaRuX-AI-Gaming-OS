@@ -70,6 +70,8 @@ public sealed partial class ChatView
             DefaultButton = ContentDialogButton.Close
         };
         byte[]? revised = null;
+        using var editLifetime = new System.Threading.CancellationTokenSource();
+        var editToken = editLifetime.Token;
         bool closed = false, busy = false;
         if (editAvailable)
         {
@@ -110,9 +112,10 @@ public sealed partial class ChatView
                 {
                     (byte[] newBytes, PrintableStlViewport scene) = await Task.Run(() =>
                     {
-                        byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent, r);
+                        byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent, r, editToken);
+                        editToken.ThrowIfCancellationRequested();
                         return (result, LocalGlbPreview.Read(result));
-                    });
+                    }, editToken);
                     if (closed || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
                     if ((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r || (int)scale.Value != percent)
                     {
@@ -129,6 +132,7 @@ public sealed partial class ChatView
                     status.Text = T("Verified bounds (X × Y × Z): ", "Ingombro verificato (X × Y × Z): ")
                         + dimensions + "\n" + T("Save a new copy in this chat.", "Salva una nuova copia in questa chat.");
                 }
+                catch (OperationCanceledException) when (editToken.IsCancellationRequested) { }
                 catch (Exception ex) when (GlbError(ex))
                 {
                     if (!closed) status.Text = T("This model change cannot be verified. No file was changed.",
@@ -163,7 +167,11 @@ public sealed partial class ChatView
         }
         ContentDialogResult choice;
         try { choice = await dialog.ShowAsync(); }
-        finally { closed = true; }
+        finally
+        {
+            closed = true;
+            editLifetime.Cancel();
+        }
         if (choice == ContentDialogResult.Primary && revised != null && StillHere())
             if (!await session.SaveTransformedGlbCopyAsync(owner, revised))
                 ShowTransientStatus(T("The copy was not added to this chat.", "La copia non è stata aggiunta a questa chat."));
