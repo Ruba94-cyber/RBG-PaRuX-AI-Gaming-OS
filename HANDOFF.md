@@ -1,3 +1,18 @@
+## 2026-12-09 -- Make printable mesh generation cooperatively cancellable through export
+
+- This commit (base `801132fd`) checks the same token during field
+  sampling, material coverage, grouping, simplification, final
+  bounds and STL serialization. Cancellation at each of the three
+  test-observed phase boundaries produces no mesh.
+- Nine matched managed builds across a solid box, a plate with a
+  through hole and two joined solids returned byte-identical STL
+  data with no cancellation. Timings varied; no speedup or native
+  latency claim is made.
+- 158 focused Release managed tests passed, zero failed or skipped,
+  including the real geometry, revision, preview, draft and plan
+  fixtures. Native Windows Stop/Gaming response and recovery of
+  interrupted or individually completed designs remain open.
+
 ## 2026-12-09 -- Propagate cancellation through generated STL previews
 
 - This commit (base `210850d1`) connects the active design token to

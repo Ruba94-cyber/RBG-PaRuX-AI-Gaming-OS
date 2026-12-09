@@ -57,9 +57,19 @@ internal static class PrintableStlBuilder
             MathF.Max((MathF.Sqrt(u * u + v * v) - 1) * radius, cap);
     }
 
+    internal enum BuildPhase { PartCoverage, Simplification, Serialization }
+
     /// <summary>The mesh, or a short reason why these parts do not make one printable object.</summary>
-    internal static (PrintableMesh? Mesh, string? Problem) Build(IReadOnlyList<PrintablePart> parts, CancellationToken ct = default, double heightScale = 1)
+    internal static (PrintableMesh? Mesh, string? Problem) Build(IReadOnlyList<PrintablePart> parts,
+        CancellationToken ct = default, double heightScale = 1) => BuildCore(parts, ct, heightScale, null);
+
+    internal static (PrintableMesh? Mesh, string? Problem) BuildForTests(IReadOnlyList<PrintablePart> parts,
+        CancellationToken ct, Action<BuildPhase> beforePhase) => BuildCore(parts, ct, 1, beforePhase);
+
+    private static (PrintableMesh? Mesh, string? Problem) BuildCore(IReadOnlyList<PrintablePart> parts,
+        CancellationToken ct, double heightScale, Action<BuildPhase>? beforePhase)
     {
+        ct.ThrowIfCancellationRequested();
         if (parts is not { Count: > 0 and <= MaximumParts }) return (null, "no parts");
         if (!Within(heightScale, 1, MaximumHeightScale)) return (null, "height scaling is outside the allowed range");
         var solids = new List<Solid>(parts.Count);
@@ -93,6 +103,8 @@ internal static class PrintableStlBuilder
         Parallel.For(0, nz, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, k =>
         {
             for (int j = 0; j < ny; j++)
+            {
+                ct.ThrowIfCancellationRequested();
                 for (int i = 0; i < nx; i++)
                 {
                     Vector3 p = origin + new Vector3(i, j, k) * step;
@@ -103,13 +115,18 @@ internal static class PrintableStlBuilder
                     bool edge = i == 0 || j == 0 || k == 0 || i == nx - 1 || j == ny - 1 || k == nz - 1;
                     field[i + nx * (j + ny * k)] = edge ? MathF.Max(d, step) : d;
                 }
+            }
         });
 
+        beforePhase?.Invoke(BuildPhase.PartCoverage);
+        ct.ThrowIfCancellationRequested();
         // A later shape that the cuts all but erase (a hook post inside its own slot) is a design mistake, not an object.
         for (int a = 1; a < adds.Length; a++)
         {
             long within = 0, left = 0;
             for (int k = 0; k < nz; k++)
+            {
+                ct.ThrowIfCancellationRequested();
                 for (int j = 0; j < ny; j++)
                     for (int i = 0; i < nx; i++)
                     {
@@ -118,6 +135,8 @@ internal static class PrintableStlBuilder
                         within++;
                         if (field[i + nx * (j + ny * k)] <= 0) left++;
                     }
+            }
+            ct.ThrowIfCancellationRequested();
             if (within > 0 && left < within / 10)
                 return (null, $"the cuts remove almost all of added shape number {parts.Where(x => x.Op == "add").Take(a + 1).Count()}");
         }
@@ -182,11 +201,15 @@ internal static class PrintableStlBuilder
                     if (triangles.Count > 3_000_000) return (null, "too detailed to mesh");
                 }
         }
-        return Finish(vertices, triangles, ct, (float)heightScale);
+        return Finish(vertices, triangles, ct, (float)heightScale, beforePhase);
     }
 
-    private static (PrintableMesh?, string?) Finish(List<Vector3> vertices, List<(int A, int B, int C)> triangles, CancellationToken ct, float heightScale)
+    private static (PrintableMesh?, string?) Finish(List<Vector3> vertices, List<(int A, int B, int C)> triangles,
+        CancellationToken ct, float heightScale, Action<BuildPhase>? beforePhase)
     {
+        ct.ThrowIfCancellationRequested();
+        int work = 0;
+        void CheckBatch() { if ((work++ & 1023) == 0) ct.ThrowIfCancellationRequested(); }
         if (triangles.Count == 0) return (null, "nothing is left after the cuts");
         var parent = Enumerable.Range(0, vertices.Count).ToArray();
         int Root(int v)
@@ -196,29 +219,47 @@ internal static class PrintableStlBuilder
         }
         foreach (var (a, b, c) in triangles)
         {
+            CheckBatch();
             parent[Root(b)] = Root(a);
             parent[Root(c)] = Root(a);
         }
         var volumes = new Dictionary<int, double>();
         foreach (var (a, b, c) in triangles)
         {
+            CheckBatch();
             int root = Root(a);
             volumes[root] = volumes.GetValueOrDefault(root)
                 + Vector3.Dot(vertices[a], Vector3.Cross(vertices[b], vertices[c])) / 6.0;
         }
         // Slivers a cubic millimetre or two big are grid noise; a second real body or a sealed cavity is not one object.
-        var bodies = volumes.Where(v => Math.Abs(v.Value) >= 5).ToList();
+        var bodies = new List<KeyValuePair<int, double>>();
+        foreach (var body in volumes)
+        {
+            CheckBatch();
+            if (Math.Abs(body.Value) >= 5) bodies.Add(body);
+        }
         if (bodies.Count == 0 || bodies.Max(v => v.Value) < 50) return (null, "too small to print");
         if (bodies.Count > 1) return (null, "it falls apart into separate pieces");
-        var kept = Simplify(vertices, triangles.Where(t => Root(t.A) == bodies[0].Key).ToList());
+        beforePhase?.Invoke(BuildPhase.Simplification);
+        ct.ThrowIfCancellationRequested();
+        var selected = new List<(int A, int B, int C)>();
+        foreach (var triangle in triangles)
+        {
+            CheckBatch();
+            if (Root(triangle.A) == bodies[0].Key) selected.Add(triangle);
+        }
+        var kept = Simplify(vertices, selected, ct);
 
         Vector3 min = new(float.MaxValue), max = new(float.MinValue);
         foreach (var (a, b, c) in kept)
+        {
+            CheckBatch();
             foreach (Vector3 v in new[] { vertices[a], vertices[b], vertices[c] })
             {
                 min = Vector3.Min(min, v);
                 max = Vector3.Max(max, v);
             }
+        }
         var shift = new Vector3((min.X + max.X) / 2, (min.Y + max.Y) / 2, min.Z);
         Vector3 size = max - min;
         size.Z *= heightScale;
@@ -230,6 +271,8 @@ internal static class PrintableStlBuilder
         if (PrintableStlTopology.Validate(vertices, kept, shift, ct, heightScale) is { } topologyProblem)
             return (null, topologyProblem);
 
+        beforePhase?.Invoke(BuildPhase.Serialization);
+        ct.ThrowIfCancellationRequested();
         double overhang = 0, bed = 0;
         using var output = new MemoryStream(84 + kept.Count * 50);
         using (var writer = new BinaryWriter(output))
@@ -238,6 +281,7 @@ internal static class PrintableStlBuilder
             writer.Write(kept.Count);
             foreach (var (a, b, c) in kept)
             {
+                CheckBatch();
                 Vector3 va = OutputPoint(vertices[a], shift, heightScale);
                 Vector3 vb = OutputPoint(vertices[b], shift, heightScale);
                 Vector3 vc = OutputPoint(vertices[c], shift, heightScale);
@@ -257,22 +301,34 @@ internal static class PrintableStlBuilder
                 writer.Write((ushort)0);
             }
         }
+        ct.ThrowIfCancellationRequested();
         if (bed < 20) return (null, "no flat face to stand on the bed");
         double volumeMm3 = bodies[0].Value * heightScale;
-        return (new PrintableMesh(output.ToArray(), Math.Round(size.X, 1), Math.Round(size.Y, 1), Math.Round(size.Z, 1),
+        byte[] stl = output.ToArray();
+        ct.ThrowIfCancellationRequested();
+        return (new PrintableMesh(stl, Math.Round(size.X, 1), Math.Round(size.Y, 1), Math.Round(size.Z, 1),
             Math.Round(volumeMm3 / 1000, 1), kept.Count, overhang > 100, volumeMm3, new Vector2(shift.X, shift.Y)), null);
     }
 
     // The grid gives hundreds of thousands of triangles, mostly on flat faces. Edges are collapsed while the surface moves
     // less than a twentieth of a millimetre; the shared-neighbour test keeps the mesh closed.
-    private static List<(int A, int B, int C)> Simplify(List<Vector3> vertices, List<(int A, int B, int C)> mesh)
+    private static List<(int A, int B, int C)> Simplify(List<Vector3> vertices,
+        List<(int A, int B, int C)> mesh, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         const double tolerance = 0.05 * 0.05;
-        var faces = mesh.Select(t => new[] { t.A, t.B, t.C }).ToArray();
+        var faces = new int[mesh.Count][];
+        for (int f = 0; f < faces.Length; f++)
+        {
+            if ((f & 1023) == 0) ct.ThrowIfCancellationRequested();
+            var item = mesh[f];
+            faces[f] = [item.A, item.B, item.C];
+        }
         var around = new List<int>?[vertices.Count];
         var quadric = new double[vertices.Count][];
         for (int f = 0; f < faces.Length; f++)
         {
+            if ((f & 1023) == 0) ct.ThrowIfCancellationRequested();
             int[] face = faces[f];
             Vector3 normal = Vector3.Cross(vertices[face[1]] - vertices[face[0]], vertices[face[2]] - vertices[face[0]]);
             normal = normal.LengthSquared() > 0 ? Vector3.Normalize(normal) : Vector3.Zero;
@@ -352,11 +408,21 @@ internal static class PrintableStlBuilder
         {
             int collapsed = 0;
             for (int f = 0; f < faces.Length; f++)
+            {
+                if ((f & 1023) == 0) ct.ThrowIfCancellationRequested();
                 for (int e = 0; e < 3 && faces[f].Length == 3; e++)
                     if (Collapse(faces[f][e], faces[f][(e + 1) % 3])) collapsed++;
+            }
             if (collapsed < faces.Length / 500) break;
         }
-        return faces.Where(face => face.Length == 3).Select(face => (face[0], face[1], face[2])).ToList();
+        var result = new List<(int A, int B, int C)>();
+        for (int f = 0; f < faces.Length; f++)
+        {
+            if ((f & 1023) == 0) ct.ThrowIfCancellationRequested();
+            int[] face = faces[f];
+            if (face.Length == 3) result.Add((face[0], face[1], face[2]));
+        }
+        return result;
     }
 
     /// <summary>Conservative proof for an explicitly located bore: one unrotated rectangular stock block
