@@ -95,9 +95,13 @@ class Handler(BaseHTTPRequestHandler):
             self.event({'choices': [{'delta': {'content': 'Answer '}}]})
             time.sleep(.10 if slower else .03)
             self.event({'choices': [{'delta': {'content': 'complete.'}}]})
+            completion = {'usage_string': '10', 'usage_budget': 17}.get(self.mode, 10)
+            reasoning = {'reasoning': 5, 'usage_fraction': 0.1, 'usage_impossible': 11}.get(self.mode, 0)
+            if self.mode in ('usage_conflict', 'usage_repeat'):
+                self.event({'choices': [], 'usage': {'completion_tokens': 11 if self.mode == 'usage_conflict' else 10,
+                    'completion_tokens_details': {'reasoning_tokens': 0}}})
             self.event({'choices': [{'delta': {}, 'finish_reason': 'stop'}], 'usage': {
-                'completion_tokens': 10, 'completion_tokens_details': {
-                    'reasoning_tokens': 5 if self.mode == 'reasoning' else 0}}})
+                'completion_tokens': completion, 'completion_tokens_details': {'reasoning_tokens': reasoning}}})
             self.wfile.write(b'data: [DONE]\n\n')
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
@@ -161,7 +165,8 @@ def write_parity_manifest(path, cases, mismatch=None):
     }), encoding='utf-8')
 try:
     with tempfile.TemporaryDirectory(prefix='parux-stream-test-') as directory:
-        for mode in ('plain', 'reasoning', 'stall', 'assert_smoke', 'assert_single', 'order', 'assert_pair', 'assert_pair_no_gain', 'assert_pair_no_gain_zero_tolerance', 'bootstrap_boundary', 'late_fail', 'parity_missing', 'parity_mismatch', 'artifact_hash_mismatch', 'runtime_mismatch', 'template_mismatch', 'context_mismatch', 'warmup_mismatch', 'fractional_context', 'string_parallel', 'missing_warmup', 'tolerance_too_high', 'parity_smoke', 'artifact_mutation', 'manifest_mutation'):
+        bad_usage = ('usage_string', 'usage_fraction', 'usage_impossible', 'usage_conflict', 'usage_budget')
+        for mode in ('plain', 'reasoning', *bad_usage, 'usage_repeat', 'stall', 'assert_smoke', 'assert_single', 'order', 'assert_pair', 'assert_pair_no_gain', 'assert_pair_no_gain_zero_tolerance', 'bootstrap_boundary', 'late_fail', 'parity_missing', 'parity_mismatch', 'artifact_hash_mismatch', 'runtime_mismatch', 'template_mismatch', 'context_mismatch', 'warmup_mismatch', 'fractional_context', 'string_parallel', 'missing_warmup', 'tolerance_too_high', 'parity_smoke', 'artifact_mutation', 'manifest_mutation'):
             if mode in ('assert_single', 'order', 'bootstrap_boundary', 'parity_smoke'):
                 Handler.mode = 'plain'
             elif mode == 'assert_pair':
@@ -376,10 +381,13 @@ try:
                 assert provider['runs'][0]['lastVisibleMs'] >= provider['runs'][0]['ttftMs'], provider
                 assert provider['medianLastVisibleMs'] >= provider['medianTtftMs'], provider
                 assert provider['p95LastVisibleMs'] >= provider['p95TtftMs'], provider
-                assert provider['medianCompletionTokensPerSecondEndToEnd'] is not None, provider
-                assert provider['exactTokenRateAvailableForAllRuns'] == (mode == 'plain'), provider
-                if mode == 'reasoning':
+                assert (provider['medianCompletionTokensPerSecondEndToEnd'] is None) == (mode in bad_usage), provider
+                assert provider['exactTokenRateAvailableForAllRuns'] == (mode in ('plain', 'usage_repeat')), provider
+                if mode in ('reasoning', *bad_usage):
                     assert provider['medianDecodeTokensPerSecond'] is None
+                if mode in bad_usage:
+                    assert not provider['allRunsComparable'], provider
+                    assert all('malformed or contradictory' in run['inconclusiveReason'] for run in provider['runs']), provider
             print('PASS', mode)
 
         Handler.mode = 'plain'

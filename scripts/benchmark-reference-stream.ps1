@@ -115,6 +115,7 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
     $completionTokens = $null
     $reasoningObserved = $false
     $reasoningTokens = $null
+    $usageConflict = $false
     $finishReason = $null
     $text = [System.Text.StringBuilder]::new()
 
@@ -143,11 +144,22 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
                         if ($data -eq '[DONE]') { break }
                         try { $chunk = $data | ConvertFrom-Json } catch { continue }
 
-                        if ((Has-Property $chunk 'usage') -and (Has-Property $chunk.usage 'completion_tokens') -and $null -ne $chunk.usage.completion_tokens) {
-                            $completionTokens = [int]$chunk.usage.completion_tokens
-                            if ((Has-Property $chunk.usage 'completion_tokens_details') -and
-                                (Has-Property $chunk.usage.completion_tokens_details 'reasoning_tokens')) {
-                                $reasoningTokens = $chunk.usage.completion_tokens_details.reasoning_tokens
+                        if (Has-Property $chunk 'usage') {
+                            $usage = $chunk.usage
+                            if (Has-Property $usage 'completion_tokens') {
+                                $reported = $usage.completion_tokens
+                                if (-not (Test-ExactStreamCounter $reported) -or $reported -gt $TokenLimit -or
+                                    ($null -ne $completionTokens -and $completionTokens -ne $reported)) {
+                                    $usageConflict = $true
+                                } else { $completionTokens = [int]$reported }
+                            }
+                            if ((Has-Property $usage 'completion_tokens_details') -and
+                                (Has-Property $usage.completion_tokens_details 'reasoning_tokens')) {
+                                $reported = $usage.completion_tokens_details.reasoning_tokens
+                                if (-not (Test-ExactStreamCounter $reported) -or
+                                    ($null -ne $reasoningTokens -and $reasoningTokens -ne $reported)) {
+                                    $usageConflict = $true
+                                } else { $reasoningTokens = [int]$reported }
                             }
                         }
                         if (-not (Has-Property $chunk 'choices') -or $null -eq $chunk.choices -or $chunk.choices.Count -eq 0) { continue }
@@ -178,7 +190,12 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
     if ($null -eq $firstMs -or $null -eq $lastVisibleMs) { throw 'No streamed visible content delta was observed.' }
     $decodeSeconds = [Math]::Max(0.001, ($clock.Elapsed.TotalMilliseconds - [double]$firstMs) / 1000.0)
     $inconclusiveReason = $null
-    if ([string]::IsNullOrWhiteSpace($finishReason)) {
+    if ($usageConflict -or ($null -ne $completionTokens -and $null -ne $reasoningTokens -and
+            $reasoningTokens -gt $completionTokens)) {
+        $completionTokens = $null
+        $reasoningTokens = $null
+        $inconclusiveReason = 'provider usage contains malformed or contradictory counters'
+    } elseif ([string]::IsNullOrWhiteSpace($finishReason)) {
         $inconclusiveReason = 'finish_reason was not observed'
     } elseif ($finishReason -eq 'length') {
         $inconclusiveReason = 'finish_reason=length; output was budget-truncated'
@@ -214,6 +231,11 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
         charsPerSecond = [Math]::Round(($text.Length / $decodeSeconds), 2)
         exactTokensPerSecond = if ($null -eq $exactRate) { $null } else { [Math]::Round($exactRate, 2) }
     }
+}
+
+function Test-ExactStreamCounter([object]$Value) {
+    return $null -ne $Value -and $Value.GetType().FullName -in @('System.Int32', 'System.Int64') -and
+        $Value -ge 0 -and $Value -le [int]::MaxValue
 }
 
 $parsed = @($Cases | ForEach-Object { Parse-Case $_ })
@@ -735,7 +757,7 @@ foreach ($name in $report.providers.Keys) {
     $null = $md.AppendLine("| $name | $($entry.model) | $($entry.firstRequestMs) | $($entry.medianTtftMs) | $($entry.p95TtftMs) | $($entry.medianLastVisibleMs) | $($entry.p95LastVisibleMs) | $($entry.medianOutputCharsPerSecond) | $($entry.medianCompletionTokensPerSecondEndToEnd) | $exactText | $comparableText |")
 }
 $null = $md.AppendLine()
-$null = $md.AppendLine("First request does not prove a cold model load, and this script does not independently unload or verify a provider's warm/cold cache state. TTFT is request-submit to the first non-empty visible content delta; last-visible is request-submit to the last non-empty visible content delta and is distinct from stream closure. p95 is smoke-only below 20 repeated samples; 20 is a minimum sample-count floor, not a statistical confidence guarantee, and AssertProvider requires at least 20 repetitions. Exact decode tok/s requires visible output, non-truncated finish_reason, exact usage, explicit reasoning_tokens=0 and no reasoning deltas; otherwise it is withheld as inconclusive. End-to-end token throughput includes all reported completion tokens. Quality must be assessed separately from the saved outputs; this report alone cannot prove superiority.")
+$null = $md.AppendLine("First request does not prove a cold model load, and this script does not independently unload or verify a provider's warm/cold cache state. TTFT is request-submit to the first non-empty visible content delta; last-visible is request-submit to the last non-empty visible content delta and is distinct from stream closure. p95 is smoke-only below 20 repeated samples; 20 is a minimum sample-count floor, not a statistical confidence guarantee, and AssertProvider requires at least 20 repetitions. The stream-derived decode rate uses provider-reported token totals, not individual token timestamps. It requires visible output, non-truncated finish_reason, consistent integer usage, explicit reasoning_tokens=0 and no reasoning deltas; otherwise it is withheld as inconclusive. End-to-end token throughput includes all valid reported completion tokens. Quality must be assessed separately from the saved outputs; this report alone cannot prove superiority.")
 $mdPath = Join-Path $OutputDirectory 'reference-stream-benchmark.md'
 $md.ToString() | Set-Content -Path $mdPath -Encoding UTF8
 

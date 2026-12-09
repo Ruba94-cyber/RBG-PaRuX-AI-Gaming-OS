@@ -1,3 +1,18 @@
+## 2026-12-09 -- Withhold comparative rates on unreliable streamed usage
+
+- The reference-stream benchmark no longer silently converts strings
+  or fractional usage to integer counts. Conflicting snapshots, counts
+  beyond the request budget and reasoning counts above completion
+  counts leave token rates inconclusive, without discarding visible
+  timing diagnostics. Identical repeated integer usage remains valid.
+  The report distinguishes provider totals from per-token timestamps.
+- All 33 reference-stream synthetic HTTP/SSE cases and four adjacent
+  capability-matrix tests passed. Real matched providers, quality and
+  Windows hardware performance remain NOT RUN. The wider September
+  contract run reported an unrelated pre-existing BIC-10 source
+  assertion still using the old C#-only refresh variable; both that
+  test and its target were unchanged in this benchmark slice.
+
 ## 2026-12-09 -- Do not share token counts for an unresolved provider generation
 
 - An unmanaged provider may change the tokenizer while keeping the
