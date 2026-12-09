@@ -299,6 +299,19 @@ namespace PaRuX.Services
         public Task<GamingCallResult<GameControllerProfileEnvelope>> GetGameControllerProfileAsync(string titleKey, CancellationToken ct = default) =>
             SendAsync<GameControllerProfileEnvelope>(HttpMethod.Get, "/api/v1/gaming/controller-profile/game/" + Uri.EscapeDataString(titleKey), null, ct);
 
+        internal async Task<GameControllerProfileEnvelope?> ObserveGameControllerProfileAsync(string titleKey, CancellationToken ct)
+        {
+            var bootstrap = await PaRuXServerController.Current.TryGetAuthenticatedRunningAsync(ct).ConfigureAwait(false);
+            if (bootstrap is null) return null;
+            using var request = new HttpRequestMessage(HttpMethod.Get, bootstrap.Endpoint.TrimEnd('/') +
+                "/api/v1/gaming/controller-profile/game/" + Uri.EscapeDataString(titleKey));
+            request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
+            using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            await response.Content.LoadIntoBufferAsync(4096, ct).ConfigureAwait(false);
+            return await response.Content.ReadFromJsonAsync<GameControllerProfileEnvelope>(JsonOptions, ct).ConfigureAwait(false);
+        }
+
         public Task<GamingCallResult<GameControllerProfileEnvelope>> SaveGameControllerProfileAsync(string titleKey, GamingControllerProfile profile, CancellationToken ct = default) =>
             SendAsync<GameControllerProfileEnvelope>(HttpMethod.Put, "/api/v1/gaming/controller-profile/game/" + Uri.EscapeDataString(titleKey), profile, ct);
 

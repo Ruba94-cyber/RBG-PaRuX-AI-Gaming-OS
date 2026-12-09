@@ -1,3 +1,22 @@
+## 2026-12-09 -- Select a matched game controller profile from Playnite
+
+- An owner-armed pad can reuse its saved profile for one verified native
+  game already present in the manual library. Admission requires an
+  exact process generation descended from the PaRuX-started Playnite,
+  an unambiguous window and executable, and the automatic Gaming yield
+  version. Store-mediated, shared executable, emulated and unknown
+  sessions do not switch mappings. End watches reuse the same receipt
+  fence as manual launches and do not infer exit from a missing snapshot.
+- The owner-only receipt route is no-store, and its watcher only observes
+  an already running Core while forwarding is armed. Neither the route
+  nor the watcher starts Playnite, a game, a controller driver or the
+  Core. The settings help distinguishes supported and manual cases.
+- An actual isolated Linux Core returned no receipt without a launch
+  and refused anonymous access. Game and device fixtures are managed
+  simulations; native Playnite, physical pad and WinUI remain NOT RUN.
+- Linux Release: 115 controller, Playnite, policy and plan-contract
+  tests passed, zero failures or skips.
+
 ## 2026-12-09 -- Audit more Corporate access changes without payloads
 
 - Corporate HTTP auditing now covers seven reviewed actions for remote

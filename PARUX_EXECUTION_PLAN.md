@@ -107,6 +107,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Corporate access and audit | Authenticated desktop role changes record a pseudonymous transition after a durable save. An explicit owner integrity review returns the bounded rows from the same observation, and ordinary refresh remains unverified. The authenticated HTTP audit records pairing administration, device revocation, local connector grants/revocation and skill permission outcomes. It does not record pairing codes, device identifiers, request data, or response text, and does not change authorizations. Multi-user administration and end-to-end Corporate audit/retention proof remain open |
 | Computer Use receipts (UAI-07) | Local historical executor run summaries can carry a signed redacted receipt. Native Windows key/worker acceptance, current-attempt replay binding, direct Chat and per-action receipts remain open |
 | App connectors (UAI-08…UAI-12, UAI-16, UAI-19) | Keep explicitly selected local files read-only by default and usable without sign-in. Optional delegated cloud access is off by default and separated per local profile. Owner-only local discovery/preview exists and local EML/MBOX preview selects inline message text without attachments. Microsoft inbox and Google selected-folder flows now compose internal per-profile consent, bounded read and disconnect. Microsoft callback validation is internal only; neither provider can link live accounts yet. |
+| Playnite per-game controller profile | Already-armed forwarding can adopt one uniquely matched saved native game when its window is confirmed in the exact PaRuX-started Playnite process tree and automatic AI yield owns that session. An authenticated receipt reuses the manual mapping lifecycle, restoring on disappearance of the exact process generation, not on lost telemetry. No driver starts, store-mediated launch inference or profile-file changes. Native Playnite, actual pad and restoration acceptance are NOT RUN |
 | Support apps | XOutput/pad bridge stop with Console only when `stopWithConsole` is set per app |
 | Xbox Game Bar | Only the opt-in HKCU block exists; Win+G itself is not blocked |
 | Competitive backlog | The PARTIAL rows of the table below |
@@ -122,7 +123,7 @@ The code exists and its automated tests pass; the real check needs the owner, ha
    users should not need their own app registrations. No personal configuration, client secrets, or
    pre-linked accounts ship. Corporate Strict stays offline; external writes and cross-app actions require
    separate explicit authorization. Live provider and multi-profile native validation remain NOT RUN.
-3. Gaming: per-game controller profile at launch, glyphs per controller type, runtime remap, transactional HDR/VRR.
+3. Gaming: per-game controller routing outside the proven Playnite/manual cases in section 3 (including unowned or store-mediated Playnite launches), glyphs per controller type, runtime remap, transactional HDR/VRR.
    Native library, store, emulator and torrent items are SUPERSEDED by the 2026-11-22 direction (Playnite optional).
 4. Platforms: Linux/macOS; a physical 2+ GPU training host.
 5. Abliteration of models: legal review first, no implementation before it.

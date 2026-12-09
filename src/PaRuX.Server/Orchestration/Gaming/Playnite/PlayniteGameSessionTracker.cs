@@ -11,14 +11,20 @@ internal sealed record ProcDetail(DateTime StartUtc, string? Path, bool HasWindo
 
 internal enum PlayniteTrackerEvent { None, Start, End }
 
-internal sealed record TrackedProcess(int Pid, DateTime StartUtc, string Name, string? Path);
+internal sealed record TrackedProcess(int Pid, DateTime StartUtc, string Name, string? Path)
+{
+    internal (int Pid, DateTime StartUtc)? OwnedRoot { get; init; }
+}
 
 internal sealed record PlayniteTrackerResult(
     PlayniteTrackerEvent Event,
     bool GameActive,
     bool PlayniteAlive,
     IReadOnlyList<TrackedProcess> Game,
-    TrackedProcess? Primary);
+    TrackedProcess? Primary)
+{
+    internal TrackedProcess? ControllerCandidate { get; init; }
+}
 
 /// <summary>
 /// The game-session signal as a pure state machine over process snapshots. It OBSERVES only: it holds no handle, never terminates,
@@ -82,7 +88,7 @@ internal sealed class PlayniteGameSessionTracker
 
     /// <param name="installFolder">When known, only Playnite executables from this folder count as Playnite.</param>
     public PlayniteTrackerResult Sample(IReadOnlyList<ProcEntry> table, DateTime nowUtc, Func<int, ProcDetail?> identify,
-        string? installFolder = null)
+        string? installFolder = null, (int Pid, DateTime StartUtc)? ownedPlaynite = null)
     {
         var byPid = new Dictionary<int, ProcEntry>();
         foreach (ProcEntry e in table) byPid[e.Pid] = e;
@@ -182,7 +188,19 @@ internal sealed class PlayniteGameSessionTracker
                         continue;
                     }
                 }
-                _tracked[e.Pid] = new TrackedProcess(e.Pid, d.StartUtc, name, d.Path);
+                // A store's child can hold the ordinary Gaming signal, but cannot select an
+                // owner-armed pad profile without proven ancestry under our actual Playnite instance.
+                (int Pid, DateTime StartUtc)? ownedRoot = null;
+                if (d.StartUtc >= knownParentStart)
+                {
+                    if (parentTracked && !LauncherNames.Contains(parentProc!.Name))
+                        ownedRoot = parentProc.OwnedRoot;
+                    else if (parentIsRoot && ownedPlaynite is { } own &&
+                        own == (e.ParentPid, knownParentStart) && installFolder is not null &&
+                        Detail(e.ParentPid)?.Path is { } parentPath && PlayniteLocator.IsInFolder(parentPath, installFolder))
+                        ownedRoot = own;
+                }
+                _tracked[e.Pid] = new TrackedProcess(e.Pid, d.StartUtc, name, d.Path) { OwnedRoot = ownedRoot };
                 confirmed.Add(e.Pid);
                 grew = true;
                 if (_tracked.Count >= MaxTracked) break;
@@ -217,7 +235,22 @@ internal sealed class PlayniteGameSessionTracker
             }
         }
 
-        return new PlayniteTrackerResult(ev, _active, roots.Count > 0, game, primary);
+        TrackedProcess? controllerCandidate = null;
+        if (_active && ownedPlaynite is { } owner)
+        {
+            // A second plausible window is ambiguity, not permission to guess a game.
+            foreach (TrackedProcess process in game)
+            {
+                if (process.OwnedRoot != owner || !confirmed.Contains(process.Pid) ||
+                    Detail(process.Pid) is not { HasWindow: true, Path: { } path }) continue;
+                if (controllerCandidate is not null) { controllerCandidate = null; break; }
+                controllerCandidate = process with { Path = path };
+            }
+        }
+        return new PlayniteTrackerResult(ev, _active, roots.Count > 0, game, primary)
+        {
+            ControllerCandidate = controllerCandidate
+        };
     }
 
     /// <summary>Keep the last known session; an observation gap cannot complete either debounce.</summary>

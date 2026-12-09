@@ -49,6 +49,10 @@ internal sealed class PlayniteSessionService : BackgroundService
     private readonly PlayniteGameSessionTracker _tracker;
     private readonly Func<DateTime> _clock;
     private readonly ILogger<PlayniteSessionService>? _logger;
+    private readonly IPlaynitePadSessionTarget? _padTarget;
+    private sealed record PadBinding(ManualGamePadSessionReceipt Receipt, TrackedProcess Process);
+    private PadBinding? _pad;
+    private (long Version, int Pid, DateTime StartUtc)? _padAttempt;
     private readonly object _gate = new();
 
     private PlayniteComponentDto? _component;
@@ -80,7 +84,7 @@ internal sealed class PlayniteSessionService : BackgroundService
 
     public PlayniteSessionService(PlayniteSettingsStore settings, PlayniteLocator locator, PlayniteLauncher launcher,
         IProcessSnapshotSource source, IPlayniteYieldTarget target, PlayniteGameSessionTracker? tracker = null,
-        Func<DateTime>? clock = null, ILogger<PlayniteSessionService>? logger = null)
+        Func<DateTime>? clock = null, ILogger<PlayniteSessionService>? logger = null, IPlaynitePadSessionTarget? padTarget = null)
     {
         _settings = settings;
         _locator = locator;
@@ -90,6 +94,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         _tracker = tracker ?? new PlayniteGameSessionTracker(Environment.ProcessId);
         _clock = clock ?? (() => DateTime.UtcNow);
         _logger = logger;
+        _padTarget = padTarget;
     }
 
     public PlayniteComponentDto Component(bool refresh = false)
@@ -129,6 +134,16 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
     }
 
+    internal ManualGamePadSessionReceipt? GetControllerSession()
+    {
+        long? authorizedVersion = _target.ActiveSessionVersion;
+        lock (_gate)
+            return !_snapshotUnavailable && !_lastTickFailed && _pad is { } current &&
+                authorizedVersion == current.Receipt.Identity.Version && _drivenVersion == authorizedVersion &&
+                _last?.ControllerCandidate is { } candidate && SameProcess(candidate, current.Process)
+                ? current.Receipt : null;
+    }
+
     /// <summary>True while a detected game is running, independently of automatic AI yield.</summary>
     public bool GameRunning { get { lock (_gate) return _last?.GameActive ?? false; } }
 
@@ -158,7 +173,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         PlayniteSettingsDto settings = _settings.Get();
         lock (_gate)
         {
-            bool driving = _drivenVersion.HasValue || _pendingYield || _pendingExit;
+            bool driving = _drivenVersion.HasValue || _pendingYield || _pendingExit || _pad is not null;
             var signals = new PlayniteWatchSignals(
                 IntegrationEnabled: !settings.Skipped,
                 PlayniteAlive: _last?.PlayniteAlive ?? false,
@@ -187,7 +202,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 if (_drivenVersion is null && !_pendingExit) _state = "disabled";
             }
             else if (_state == "disabled") _state = "idle";
-            driving = _drivenVersion.HasValue || _pendingYield || _pendingExit;
+            driving = _drivenVersion.HasValue || _pendingYield || _pendingExit || _pad is not null;
         }
 
         if (settings.Skipped && !driving)
@@ -218,7 +233,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 lock (_gate) _snapshotUnavailable = true;
                 return;
             }
-            result = _tracker.Sample(table, now, _source.Identify, component.Folder);
+            result = _tracker.Sample(table, now, _source.Identify, component.Folder, _launcher.OwnedIdentity);
         }
         lock (_gate) { _last = result; _snapshotUnavailable = false; }
 
@@ -233,6 +248,48 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
 
         await DriveAsync(result, now, ct).ConfigureAwait(false);
+        ObserveControllerSession(result, allowYield);
+    }
+
+    private static bool SameProcess(TrackedProcess left, TrackedProcess right) =>
+        left.Pid == right.Pid && left.StartUtc == right.StartUtc && left.OwnedRoot == right.OwnedRoot;
+
+    private void ObserveControllerSession(PlayniteTrackerResult result, bool allowYield)
+    {
+        if (_padTarget is null) return;
+        PadBinding? ended = null;
+        long? held;
+        lock (_gate)
+        {
+            // The tracker deliberately keeps an unreadable live process in Game. Only
+            // a complete snapshot that loses our exact generation can prove an exit.
+            if (_pad is { } current && !result.Game.Any(process => SameProcess(process, current.Process)))
+            {
+                ended = current;
+                _pad = null;
+            }
+            held = _pad is null && !_pendingExit && allowYield ? _drivenVersion : null;
+        }
+        if (ended is not null) _padTarget.Finish(ended.Receipt.Identity, confirmed: true);
+        if (held is not { } version || _target.ActiveSessionVersion != version ||
+            result.ControllerCandidate is not { Path: { } path } candidate) return;
+
+        var attempt = (version, candidate.Pid, candidate.StartUtc);
+        if (_padAttempt == attempt) return;
+        // Entering Gaming can await VRAM release. Do not select from a stale or reused PID.
+        ProcDetail? fresh = _source.Identify(candidate.Pid);
+        if (fresh is not { HasWindow: true } || fresh.StartUtc != candidate.StartUtc ||
+            !string.Equals(path, fresh.Path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
+            _launcher.OwnedIdentity != candidate.OwnedRoot || _target.ActiveSessionVersion != version) return;
+        _padAttempt = attempt;
+
+        ManualGamePadSessionReceipt? receipt = _padTarget.Register(version, path);
+        if (receipt is not null)
+        {
+            if (_target.ActiveSessionVersion != version)
+                _padTarget.Finish(receipt.Identity, confirmed: false);
+            else lock (_gate) { _pad = new PadBinding(receipt, candidate); }
+        }
     }
 
     private void OnGameStarted(DateTime now, bool allowYield)

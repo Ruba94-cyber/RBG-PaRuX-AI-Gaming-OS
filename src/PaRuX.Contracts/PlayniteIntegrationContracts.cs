@@ -48,6 +48,9 @@ public sealed class PlayniteSettingsDto
     public bool Skipped { get; set; }
 }
 
+/// <summary>Owner-only observation, never authority to start forwarding input.</summary>
+public sealed record PlayniteControllerSessionDto(ManualGamePadSessionReceipt? Session);
+
 public sealed class PlayniteSessionDto
 {
     /// <summary>"idle" | "game-detected" | "yielding" | "yielded" | "restoring" | "user-override" | "failed" | "disabled"</summary>

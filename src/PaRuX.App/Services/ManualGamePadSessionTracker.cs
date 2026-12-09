@@ -31,33 +31,36 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
         _wait = wait ?? (ct => Task.Delay(TimeSpan.FromSeconds(2), ct));
     }
 
-    internal async Task BeginAsync(ManualGamePadSessionReceipt receipt)
+    internal async Task<bool> BeginAsync(ManualGamePadSessionReceipt receipt, CancellationToken admission = default)
     {
         if (receipt.Identity is not { CoreEpoch: var epoch, GameId.Length: 32, Version: > 0 } identity ||
             epoch == Guid.Empty || !Guid.TryParseExact(identity.GameId, "N", out var id) || id == Guid.Empty ||
-            string.IsNullOrWhiteSpace(receipt.TitleKey) || receipt.TitleKey.Length > 256) return;
-        await _serial.WaitAsync().ConfigureAwait(false);
+            string.IsNullOrWhiteSpace(receipt.TitleKey) || receipt.TitleKey.Length > 256) return false;
+        await _serial.WaitAsync(admission).ConfigureAwait(false);
         try
         {
-            if (_disposed || !_armed()) return;
+            if (_disposed || !_armed()) return false;
+            if (_fence?.Active == identity) return true;
             // Verify the receipt against the currently authenticated, running
             // Core before even replacing a tracker from another lifetime.
-            var status = await ObserveAsync(identity, default).ConfigureAwait(false);
+            var status = await ObserveAsync(identity, admission).ConfigureAwait(false);
             if (status is not { State: ManualGamePadSessionStates.Active } || status.Identity != identity || !_armed())
-                return;
+                return false;
+            admission.ThrowIfCancellationRequested();
             if (_fence is null || _coreEpoch != epoch)
             {
                 _coreEpoch = epoch;
                 _fence = new ManualGamePadSessionFence(epoch);
             }
-            if (!_fence.TryStart(identity)) return;
+            if (!_fence.TryStart(identity)) return false;
             CancelLocked();
             try { await _apply(receipt).ConfigureAwait(false); }
             catch (Exception) { /* A callback can fail after a mapping applied; keep the exact exit watch. */ }
-            if (!_armed()) return;
+            if (!_armed()) return false;
             var watch = new CancellationTokenSource(TimeSpan.FromHours(24));
             _watch = watch;
             _watchTask = WatchAsync(identity, watch);
+            return true;
         }
         finally { _serial.Release(); }
     }

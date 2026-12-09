@@ -58,11 +58,12 @@ internal sealed class FakeHost : IPlayniteProcessHost
     public List<int> Focused = new();
     public Proc? Last;
     public bool ReturnNull;
+    public DateTime? FixtureStartUtc;
     public IOwnedPlayniteProcess? Start(string exePath, string workingDirectory, bool minimized)
     {
         Starts.Add((exePath, workingDirectory, minimized));
         if (ReturnNull) return null;
-        return Last = new Proc { Id = 4000 + Starts.Count };
+        return Last = new Proc { Id = 4000 + Starts.Count, StartUtc = FixtureStartUtc ?? DateTime.UtcNow };
     }
     public bool Focus(int pid) { Focused.Add(pid); return true; }
 }
@@ -116,6 +117,67 @@ public sealed class PlayniteSessionServiceTests : IDisposable
             _now = FakeProcessWorld.T0.AddSeconds(s);
             await _service.TickAsync(CancellationToken.None);
         }
+    }
+
+    [Fact]
+    public async Task Controller_receipt_uses_owned_live_game_and_ends_only_on_complete_exit_evidence()
+    {
+        string playnite = Path.Combine(_dir, "Playnite.FullscreenApp.exe");
+        string game = Path.Combine(_dir, "NativeGame.exe");
+        File.WriteAllText(playnite, "fixture only; FakeHost never executes it");
+        File.WriteAllText(game, "fixture only; FakeProcessWorld observes a synthetic process");
+        var env = new FakeEnv();
+        env.Files.Add(playnite);
+        Assert.True(_settings.SetLocatedFolder(_dir));
+        var host = new FakeHost { FixtureStartUtc = FakeProcessWorld.T0 };
+        var launcher = new PlayniteLauncher(host, env, _ => true);
+        var component = new PlayniteLocator(env).Detect(_dir);
+        Assert.True(launcher.Launch(component, _settings.Get(), "console", null, explicitRequest: true).Ok);
+        var root = Assert.IsType<FakeHost.Proc>(host.Last);
+        var source = new FakeProcessWorld()
+            .Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite)
+            .Add(44, root.Id, "NativeGame.exe", 10, path: game);
+        var pad = new PadFixture();
+        var service = new PlayniteSessionService(_settings, new PlayniteLocator(env), launcher, source, _target,
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4)), () => _now, padTarget: pad);
+
+        _now = FakeProcessWorld.T0.AddSeconds(10);
+        await service.TickAsync(default);
+        Assert.Null(service.GetControllerSession());
+        _now = FakeProcessWorld.T0.AddSeconds(14);
+        await service.TickAsync(default);
+        var receipt = Assert.IsType<ManualGamePadSessionReceipt>(service.GetControllerSession());
+        Assert.Equal(game, Assert.Single(pad.Registered));
+        Assert.Equal(receipt, service.GetControllerSession());
+
+        source.SnapshotUnavailable = true;
+        await service.TickAsync(default);
+        Assert.Null(service.GetControllerSession());
+        Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(receipt.Identity)?.State);
+        source.SnapshotUnavailable = false;
+        source.UnreadablePid = 44;
+        await service.TickAsync(default);
+        Assert.Null(service.GetControllerSession());
+        Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(receipt.Identity)?.State);
+
+        source.UnreadablePid = null;
+        source.Remove(44);
+        _now = FakeProcessWorld.T0.AddSeconds(15);
+        await service.TickAsync(default);
+        Assert.Null(service.GetControllerSession());
+        Assert.Equal(ManualGamePadSessionStates.Ended, pad.Ledger.Get(receipt.Identity)?.State);
+    }
+
+    private sealed class PadFixture : IPlaynitePadSessionTarget
+    {
+        internal readonly PaRuX.Server.Orchestration.Gaming.ManualGamePadSessionLedger Ledger = new();
+        internal readonly List<string> Registered = new();
+        public ManualGamePadSessionReceipt? Register(long version, string executablePath)
+        {
+            Registered.Add(executablePath);
+            return Ledger.TryRegister(version, Guid.NewGuid().ToString("N"), "nativegame");
+        }
+        public void Finish(ManualGamePadSessionIdentity identity, bool confirmed) => Ledger.Finish(identity, confirmed);
     }
 
     [Fact]

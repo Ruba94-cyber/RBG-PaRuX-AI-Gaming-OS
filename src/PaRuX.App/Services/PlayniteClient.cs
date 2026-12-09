@@ -30,6 +30,20 @@ namespace PaRuX.Services
         public Task<GamingCallResult<PlayniteStatusDto>> GetLiveStatusAsync(CancellationToken ct = default) =>
             SendAsync<PlayniteStatusDto>(HttpMethod.Get, Root + "/status?live=true", null, ct);
 
+        internal async Task<PlayniteControllerSessionDto?> ObserveControllerSessionAsync(CancellationToken ct)
+        {
+            // A passive controller watch must never start a stopped Core.
+            var bootstrap = await PaRuXServerController.Current.TryGetAuthenticatedRunningAsync(ct).ConfigureAwait(false);
+            if (bootstrap is null) return null;
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                bootstrap.Endpoint.TrimEnd('/') + Root + "/controller-session");
+            request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            await response.Content.LoadIntoBufferAsync(4096, ct).ConfigureAwait(false);
+            return await response.Content.ReadFromJsonAsync<PlayniteControllerSessionDto>(JsonOptions, ct).ConfigureAwait(false);
+        }
+
         public Task<GamingCallResult<PlayniteSettingsDto>> SaveSettingsAsync(PlayniteSettingsDto settings, CancellationToken ct = default) =>
             SendAsync<PlayniteSettingsDto>(HttpMethod.Put, Root + "/settings", settings, ct);
 

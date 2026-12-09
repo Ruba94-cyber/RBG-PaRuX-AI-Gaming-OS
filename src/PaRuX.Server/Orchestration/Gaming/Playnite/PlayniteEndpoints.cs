@@ -36,6 +36,7 @@ public static class PlayniteEndpoints
                 sp.GetRequiredService<GamingDisplayTopologyService>().Snapshot(), id, stable)));
         services.AddSingleton<IPlayniteYieldTarget>(sp => new OrchestratorYieldTarget(sp.GetRequiredService<WorkloadOrchestrator>()));
         services.AddSingleton(sp => new PlayniteInstaller(new HttpClient { Timeout = TimeSpan.FromMinutes(20) }));
+        services.AddSingleton<IPlaynitePadSessionTarget, PlaynitePadSessionTarget>();
         services.AddSingleton<PlayniteSessionService>();
         services.AddSingleton<PlayniteThemeStore>();
         services.AddSingleton(sp => new PlayniteThemeService(new HttpClient { Timeout = TimeSpan.FromMinutes(30) },
@@ -50,6 +51,13 @@ public static class PlayniteEndpoints
     public static void MapPlayniteEndpoints(this WebApplication app)
     {
         const string root = "/api/v1/gaming/playnite";
+
+        app.MapGet(root + "/controller-session", (PlayniteSessionService session, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(new PlayniteControllerSessionDto(session.GetControllerSession()));
+        }).RequireDesktopOwner();
+
 
         // ?live=true: the return watch needs a fresh "is Playnite still running" (the cached detection can be ~20 s old).
         app.MapGet(root + "/status", (PlayniteSessionService session, PlayniteSettingsStore settings, PlayniteInstaller installer, bool live = false) =>

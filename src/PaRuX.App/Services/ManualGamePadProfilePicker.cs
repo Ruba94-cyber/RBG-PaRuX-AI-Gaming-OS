@@ -8,8 +8,8 @@ namespace PaRuX.Services;
 public static class ManualGamePadProfilePicker
 {
     public static string Help(bool italian) => italian
-        ? "PaRuX cambia profilo automaticamente solo dopo un avvio verificato dalla libreria manuale, con ritorno automatico all’IA abilitato e inoltro del controller già attivato. Gli avvii tramite client degli store, Playnite o emulatore alternativo e le applicazioni non cambiano profilo automaticamente. Puoi comunque scegliere una voce prima di avviare l’inoltro manualmente."
-        : "PaRuX switches profiles automatically only after a verified launch from your manual games library, with automatic return to AI enabled and controller forwarding already turned on. Store-client handoffs, Playnite, alternate-emulator launches and applications do not switch profiles automatically. You can still choose an entry before starting forwarding yourself.";
+        ? "PaRuX può cambiare profilo solo con l’inoltro del controller già attivo: dopo un avvio verificato dalla libreria manuale con ritorno automatico all’IA, oppure con Playnite aperto da PaRuX se il gioco nativo corrisponde a una sola voce salvata e Playnite ha messo l’IA in pausa. Avvii tramite store, emulatori alternativi e applicazioni richiedono la selezione manuale."
+        : "PaRuX can switch profiles only with forwarding already on: after a verified launch from your manual library with automatic return to AI, or when PaRuX started Playnite, the native game matches one saved entry and Playnite has paused AI. Store-client handoffs, alternate emulators and applications still require manual selection.";
 
     public static string ChoiceLabel(ManualGameDto entry, bool italian)
     {

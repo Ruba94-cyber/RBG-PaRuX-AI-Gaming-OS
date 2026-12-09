@@ -21,6 +21,7 @@ internal sealed class VirtualPadActivationController
     private readonly object _gate = new();
     private bool _subscribed;
     private readonly ManualGamePadSessionTracker _manualPadSessions;
+    private CancellationTokenSource? _playniteWatch;
 
     public VirtualPadForwardingService Service { get; }
     public GamePadProfileStore Profiles { get; }
@@ -48,8 +49,9 @@ internal sealed class VirtualPadActivationController
     private async Task<GamingControllerProfile?> ResolveFeelAsync(string? gameId, CancellationToken ct)
     {
         if (gameId is null || !_titleKeys.TryGetValue(gameId, out string? titleKey)) return null;
-        var result = await GamingOrchestratorClient.Current.GetGameControllerProfileAsync(titleKey, ct).ConfigureAwait(false);
-        return result.Succeeded && result.Value is { Source: "game" } envelope ? envelope.Profile : null;
+        var result = await GamingOrchestratorClient.Current.ObserveGameControllerProfileAsync(titleKey, ct).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The selected game's controller profile is temporarily unavailable.");
+        return result.Source == "game" ? result.Profile : null;
     }
 
     public static (bool Present, string? Message) ProbeDriver() => ViGEmBusClient.ProbeDriver();
@@ -134,6 +136,8 @@ internal sealed class VirtualPadActivationController
             RawGameController.RawGameControllerAdded += OnAdded;
             RawGameController.RawGameControllerRemoved += OnRemoved;
             _subscribed = true;
+            _playniteWatch = new CancellationTokenSource();
+            _ = WatchPlayniteAsync(_playniteWatch);
         }
     }
 
@@ -145,6 +149,28 @@ internal sealed class VirtualPadActivationController
             RawGameController.RawGameControllerAdded -= OnAdded;
             RawGameController.RawGameControllerRemoved -= OnRemoved;
             _subscribed = false;
+            var previous = _playniteWatch;
+            _playniteWatch = null;
+            previous?.Cancel();
+        }
+    }
+
+    private async Task WatchPlayniteAsync(CancellationTokenSource watch)
+    {
+        try
+        {
+            await PlayniteArmedPadObserver.RunAsync(
+                () => Service.Status.Phase is VirtualPadPhase.Running or VirtualPadPhase.PausedRemoved,
+                async ct => (await PlayniteClient.Current.ObserveControllerSessionAsync(ct).ConfigureAwait(false))?.Session,
+                _manualPadSessions.BeginAsync, watch.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_playniteWatch, watch)) _playniteWatch = null;
+            }
+            watch.Dispose();
         }
     }
 
