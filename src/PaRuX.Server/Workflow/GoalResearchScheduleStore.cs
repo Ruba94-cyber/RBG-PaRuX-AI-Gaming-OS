@@ -147,9 +147,16 @@ internal sealed class GoalResearchScheduleStore
     }
 
     internal ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft = false) =>
+        TryClaim(revision, allowLocalDraft, recoverOnly: false);
+
+    // Offline startup may settle an exact abandoned claim, never claim a due slot.
+    internal void ReconcileInterruptedRun(string revision) =>
+        TryClaim(revision, allowLocalDraft: false, recoverOnly: true);
+
+    private ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft, bool recoverOnly) =>
         WithSchedule<ClaimedGoalResearchRun?>(revision, create: false, (approval, state) =>
         {
-            if (state is null) return null;
+            if (state is null || (recoverOnly && state.ActiveRun is null)) return null;
             var now = _clock.GetUtcNow();
             bool due = state.Enabled && state.NextDueUtc <= now;
             // Do not mistake a different approval purpose for a collection-only run,

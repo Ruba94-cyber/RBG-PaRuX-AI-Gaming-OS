@@ -1,3 +1,15 @@
+## 2026-12-09 -- Reconcile abandoned goal research locally when startup is offline
+
+- A first gated startup tick can settle an abandoned exact run under
+  its existing execution lease without reaching the public search,
+  page readers or model pipeline. The recovery path cannot claim a
+  ready slot, steal a live lease or replay the interrupted request.
+  Subsequent closed ticks do not repeat the disk scan.
+- 217 Linux-managed Release tests passed with no failures or skips,
+  including offline, Gaming and paused startup, live-lease refusal
+  and schedule isolation. Native Windows/Gaming/phone tests were
+  NOT RUN; this settles an orphan, not a resumption of unfinished work.
+
 ## 2026-12-09 -- Edit GLB model roll without changing the source
 
 - Chat now lets the user change Z-axis roll in addition to yaw, pitch

@@ -18,6 +18,9 @@ internal sealed class GoalResearchHostedService : BackgroundService
     private readonly GoalResearchDraftPipeline? _drafts;
     private readonly Func<string, CancellationToken, Task<PrintableModelResponse>>? _design;
     private readonly SemaphoreSlim _tick = new(1, 1);
+    // Accessed only by the serialized tick. Gaming or Internet-off startup
+    // permits one bounded local repair; subsequent closed ticks do no disk work.
+    private bool _initialRecoveryPending = true;
 
     public GoalResearchHostedService(GoalResearchScheduleStore schedules, LocalRuntimeService runtime, InternetSettingsService internet,
         AutomationEngine automations, WebSearchService web, SmartRouterService router, PrintableDesignService designer,
@@ -62,9 +65,16 @@ internal sealed class GoalResearchHostedService : BackgroundService
         if (!await _tick.WaitAsync(0, stoppingToken).ConfigureAwait(false)) return;
         try
         {
+            bool initial = _initialRecoveryPending;
+            _initialRecoveryPending = false;
             var gates = _capture();
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, gates.Gaming, gates.Internet, gates.Stop);
-            if (linked.IsCancellationRequested || !_available()) return;
+            if (linked.IsCancellationRequested || !_available())
+            {
+                if (initial && !stoppingToken.IsCancellationRequested)
+                    ReconcileOfflineStartup(stoppingToken);
+                return;
+            }
             var now = _clock.GetUtcNow();
             var candidates = new List<(string Revision, DateTimeOffset Due)>();
             foreach (var revision in _schedules.ListRevisions())
@@ -98,6 +108,16 @@ internal sealed class GoalResearchHostedService : BackgroundService
         }
         catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
         finally { _tick.Release(); }
+    }
+
+    private void ReconcileOfflineStartup(CancellationToken stoppingToken)
+    {
+        foreach (string revision in _schedules.ListRevisions())
+        {
+            if (stoppingToken.IsCancellationRequested) return;
+            try { _schedules.ReconcileInterruptedRun(revision); }
+            catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
+        }
     }
 
     private async Task RunAsync(GoalResearchScheduleStore.ClaimedGoalResearchRun run, CancellationTokenSource cancellation)

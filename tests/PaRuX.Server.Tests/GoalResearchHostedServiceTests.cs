@@ -86,6 +86,57 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     [Theory]
     [InlineData("gaming")]
     [InlineData("internet")]
+    [InlineData("stop")]
+    public async Task Offline_startup_settles_only_an_exact_orphan_without_replaying_work(string closed)
+    {
+        string abandoned = Approve(true), ready = Approve(true, "different scope");
+        DateTimeOffset initialDue = _clock.Now = _clock.Now.AddHours(1);
+        GoalResearchRunClaim prior;
+        using (var claim = Assert.IsType<GoalResearchScheduleStore.ClaimedGoalResearchRun>(Schedules.TryClaim(abandoned)))
+            prior = claim.Claim;
+        _clock.Now = _clock.Now.AddHours(2);
+        if (closed == "gaming") _gaming.Cancel();
+        if (closed == "internet") _internet.Cancel();
+        if (closed == "stop") _pause.IsPaused = true;
+
+        using var host = Host((_, _, _) => throw new Exception("Recovery must not start a search."),
+            (_, _) => throw new Exception("Recovery must not read a page."));
+        await host.TickAsync(default);
+        await host.TickAsync(default);
+
+        var settled = Schedules.Read(abandoned)!;
+        Assert.Null(settled.ActiveRun);
+        Assert.Equal(prior, settled.LastSettledRun);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, settled.LastOutcome);
+        Assert.Null(settled.LastCollection);
+        Assert.Equal(_clock.Now.AddHours(1), settled.NextDueUtc);
+        var untouched = Schedules.Read(ready)!;
+        Assert.Null(untouched.ActiveRun);
+        Assert.Null(untouched.LastOutcome);
+        Assert.Equal(initialDue, untouched.NextDueUtc);
+    }
+
+    [Fact]
+    public async Task Offline_startup_never_steals_a_live_research_lease()
+    {
+        var revision = Approve(true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var claim = Assert.IsType<GoalResearchScheduleStore.ClaimedGoalResearchRun>(Schedules.TryClaim(revision));
+        _internet.Cancel();
+        using var host = Host((_, _, _) => throw new Exception("Recovery must not start new work."));
+
+        await host.TickAsync(default);
+        Assert.Equal(claim.Claim, Schedules.Read(revision)!.ActiveRun);
+        Assert.Null(Schedules.Read(revision)!.LastOutcome);
+
+        claim.Dispose();
+        await host.TickAsync(default); // Closed gates do not trigger another disk sweep on every tick.
+        Assert.Equal(claim.Claim, Schedules.Read(revision)!.ActiveRun);
+    }
+
+    [Theory]
+    [InlineData("gaming")]
+    [InlineData("internet")]
     [InlineData("stop-and-resume")]
     [InlineData("late-content")]
     public async Task Inflight_shutdown_never_creates_a_successful_receipt(string signal)
