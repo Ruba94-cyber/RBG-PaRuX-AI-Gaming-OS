@@ -28,6 +28,8 @@ public sealed class SetPrincipalRoleRequest
 {
     public string PrincipalId { get; set; } = string.Empty;
     public string Role { get; set; } = string.Empty;
+    /// <summary>Optional role shown to the owner before the edit, including the default effective role.</summary>
+    public string? ExpectedCurrentRole { get; set; }
 }
 
 /// <summary>Effective policy metadata for the owner UI; never grants access.</summary>

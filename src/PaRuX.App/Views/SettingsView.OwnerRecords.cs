@@ -143,7 +143,7 @@ namespace PaRuX.Views
                         choice.IsEnabled = false;
                         try
                         {
-                            await OwnerRecordsClient.Current.SetRoleAsync(principal, role, CancellationToken.None);
+                            await OwnerRecordsClient.Current.SetRoleAsync(principal, role, current, CancellationToken.None);
                             current = role;
                             _rolesStatus!.Text = T("Saved.", "Salvato.");
                         }

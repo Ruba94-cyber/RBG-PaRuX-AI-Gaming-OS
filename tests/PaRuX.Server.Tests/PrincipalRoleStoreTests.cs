@@ -78,6 +78,48 @@ public sealed class PrincipalRoleStoreTests : IDisposable
     }
 
     [Fact]
+    public void Stale_desktop_role_edit_is_a_conflict_and_does_not_replace_the_new_policy()
+    {
+        var entries = new List<string>();
+        var store = new PrincipalRoleStore(FilePath, corporate: true,
+            recordAudit: (action, _, _) => entries.Add(action));
+        const string principal = "device:fixture-target";
+
+        Assert.Equal(200, RoleResult(new()
+        {
+            PrincipalId = principal, Role = PrincipalRoles.Viewer, ExpectedCurrentRole = PrincipalRoles.Blocked
+        }, store, "desktop", IPAddress.Loopback));
+        byte[] current = File.ReadAllBytes(FilePath);
+
+        var stale = new SetPrincipalRoleRequest
+        {
+            PrincipalId = principal, Role = PrincipalRoles.Operator, ExpectedCurrentRole = PrincipalRoles.Blocked
+        };
+        Assert.Equal(409, RoleResult(stale, store, "desktop", IPAddress.Loopback));
+        Assert.Equal(PrincipalRoles.Viewer, store.RoleOf(principal));
+        Assert.Equal(current, File.ReadAllBytes(FilePath));
+        Assert.Single(entries);
+
+        stale.ExpectedCurrentRole = PrincipalRoles.Viewer;
+        Assert.Equal(200, RoleResult(stale, store, "desktop", IPAddress.Loopback));
+        Assert.Equal(PrincipalRoles.Operator, store.RoleOf(principal));
+        Assert.Equal(2, entries.Count);
+    }
+
+    [Fact]
+    public void Invalid_precondition_does_not_grant_an_operator_role()
+    {
+        var store = new PrincipalRoleStore(FilePath, corporate: true);
+        var request = new SetPrincipalRoleRequest
+        {
+            PrincipalId = "device:new", Role = PrincipalRoles.Operator, ExpectedCurrentRole = "unknown"
+        };
+        Assert.Equal(400, RoleResult(request, store, "desktop", IPAddress.Loopback));
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf(request.PrincipalId));
+        Assert.False(File.Exists(FilePath));
+    }
+
+    [Fact]
     public void Persistence_failure_does_not_emit_a_semantic_event()
     {
         var entries = new List<string>();

@@ -35,8 +35,12 @@ namespace PaRuX.Services
         public Task<PrincipalRolePolicyStatus> GetRolePolicyAsync(CancellationToken ct) =>
             Get<PrincipalRolePolicyStatus>("/api/v2/roles/policy", ct);
         public Task<List<PrincipalRoleEntry>> ListRolesAsync(CancellationToken ct) => Get<List<PrincipalRoleEntry>>("/api/v2/roles", ct);
-        public Task<List<PrincipalRoleEntry>> SetRoleAsync(string principalId, string role, CancellationToken ct) =>
-            Send<List<PrincipalRoleEntry>>(HttpMethod.Put, "/api/v2/roles", new SetPrincipalRoleRequest { PrincipalId = principalId, Role = role }, ct);
+        public Task<List<PrincipalRoleEntry>> SetRoleAsync(string principalId, string role,
+            string expectedCurrentRole, CancellationToken ct) =>
+            Send<List<PrincipalRoleEntry>>(HttpMethod.Put, "/api/v2/roles", new SetPrincipalRoleRequest
+            {
+                PrincipalId = principalId, Role = role, ExpectedCurrentRole = expectedCurrentRole
+            }, ct);
         public Task<RemoteAccessStatus> RemoteStatusAsync(CancellationToken ct) => Get<RemoteAccessStatus>("/api/v1/remote/status", ct);
 
         public Task<XInputShimStatus> XInputShimStatusAsync(CancellationToken ct) => Get<XInputShimStatus>("/api/v1/gaming/xinput-shim", ct);

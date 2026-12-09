@@ -1,3 +1,15 @@
+## 2026-12-09 -- Confirm the displayed Corporate role before editing it
+
+- This commit (base `9e8572d2`) makes the Desktop owner editor submit the
+  effective role it displayed. Core compares that role inside the same
+  lock as persistence; a stale edit returns HTTP 409, is refreshed in
+  the editor and changes neither the role nor the transition audit.
+  Old clients without the condition remain owner-gated as before.
+- 94 focused Linux-managed role, Corporate authorization/audit and
+  release-plan tests passed with no failures or skips. Desktop wiring
+  was syntax-checked only. Native simultaneous WinUI edits, live grants
+  and managed-PC access validation remain NOT RUN.
+
 ## 2026-12-09 -- Let normal Chat render every scene of the current storyboard
 
 - This commit (base `5eda1b95`) adds the explicit normal Chat commands

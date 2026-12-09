@@ -9,6 +9,7 @@ namespace PaRuX.Server;
 public sealed class PrincipalRoleStore
 {
     internal const int MaximumEntries = 500;
+    internal const string StaleRole = "The role changed. Review the refreshed role before trying again.";
     private const long MaxFileBytes = 256 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(true, true);
@@ -134,18 +135,21 @@ public sealed class PrincipalRoleStore
     public string? Set(string principalId, string role) => SetCore(principalId, role, desktopAuthorized: false);
 
     // Called only after the authenticated desktop-loopback owner predicate passes.
-    internal string? SetAsDesktopOwner(string principalId, string role) =>
-        SetCore(principalId, role, desktopAuthorized: true);
+    internal string? SetAsDesktopOwner(string principalId, string role, string? expectedCurrentRole = null) =>
+        SetCore(principalId, role, desktopAuthorized: true, expectedCurrentRole: expectedCurrentRole);
 
-    private string? SetCore(string principalId, string role, bool desktopAuthorized)
+    private string? SetCore(string principalId, string role, bool desktopAuthorized, string? expectedCurrentRole = null)
     {
         if (!ValidPrincipal(principalId)) return "Roles apply to a paired device or browser session.";
         if (!PrincipalRoles.IsValid(role)) return "Role must be operator, viewer or blocked.";
+        if (expectedCurrentRole is not null && !PrincipalRoles.IsValid(expectedCurrentRole))
+            return "Expected role must be operator, viewer or blocked.";
         string previous;
         lock (_gate)
         {
             if (!_healthy) return "Role policy is unreadable. Restore a valid policy file and restart Core before changing roles.";
             previous = RoleOfLocked(principalId);
+            if (expectedCurrentRole is not null && expectedCurrentRole != previous) return StaleRole;
             if (previous == role) return null;
             var next = _items.Where(e => e.PrincipalId != principalId).ToList();
             // Always retain an explicit blocked role, including in Corporate,

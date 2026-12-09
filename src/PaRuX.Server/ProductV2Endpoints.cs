@@ -17,7 +17,9 @@ public static class ProductV2Endpoints
     {
         if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
-        string? error = roles.SetAsDesktopOwner(request.PrincipalId, request.Role);
+        string? error = roles.SetAsDesktopOwner(request.PrincipalId, request.Role, request.ExpectedCurrentRole);
+        if (error == PrincipalRoleStore.StaleRole)
+            return Results.Conflict(new { error, code = "role_changed" });
         return error is null ? Results.Ok(roles.List()) : Results.BadRequest(new { error });
     }
 
