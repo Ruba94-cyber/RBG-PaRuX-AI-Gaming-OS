@@ -1,3 +1,20 @@
+## 2026-12-09 -- Undo the last exact same-chat storyboard move
+
+- This commit (base `55ba3889`) adds a one-deep local undo
+  for the last canonical storyboard move. It uses the exact
+  owned board, scene and move event, and preserves the scene
+  revision, media and original history. Later valid edits
+  invalidate the undo; stale, replayed, unscoped and foreign
+  events cannot undo another move.
+- Active work or a matching saved render prevents undo.
+  The local marker is excluded from model context and does
+  not generate or delete media.
+- 214 focused Release managed tests passed, zero failed
+  or skipped, and all seven exact plan contracts passed.
+  Desktop ChatSession syntax was checked. Native WinUI,
+  media playback and local Chat persistence acceptance
+  remain NOT RUN.
+
 ## 2026-12-09 -- Make the internal Google Desktop callback handoff one-shot
 
 - This commit (base `76c08aa1`) binds the already-reviewed

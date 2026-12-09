@@ -666,15 +666,15 @@ namespace PaRuX.Services
                 if (IsBusy || _characterIntake) return;
                 var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
                 var resume = HistoryStore.ReadStoryRenderResume(Conversation);
-                var admission = ChatCharacterReferencePolicy.AdmitStoryboardClose(Conversation, board, pin, digest, resume);
-                if (admission != ChatCharacterReferencePolicy.StoryCloseAdmission.Allowed)
+                var admission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(Conversation, board, pin, digest, resume);
+                if (admission != ChatCharacterReferencePolicy.StoryboardChangeAdmission.Allowed)
                 {
                     RecordStoryNotice(admission switch
                     {
-                        ChatCharacterReferencePolicy.StoryCloseAdmission.Busy => T(
+                        ChatCharacterReferencePolicy.StoryboardChangeAdmission.Busy => T(
                             "Wait for the current storyboard job to finish before closing the board.",
                             "Attendi la fine del lavoro sullo storyboard prima di chiuderlo."),
-                        ChatCharacterReferencePolicy.StoryCloseAdmission.HasResume => T(
+                        ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume => T(
                             "This storyboard has a saved interrupted render. Resume it before closing the board.",
                             "Questo storyboard ha una generazione interrotta salvata. Riprendila prima di chiuderlo."),
                         _ => T("The active storyboard could not be confirmed; nothing was changed.",
@@ -788,6 +788,47 @@ namespace PaRuX.Services
                 RecordStoryNotice(string.Join("\n\n", lines));
                 return;
             }
+            if (command.Operation == "undo-move")
+            {
+                if (IsBusy || _characterIntake) return;
+                if (board.UndoMove is not { } move)
+                {
+                    RecordStoryNotice(T("There is no latest move to undo on this storyboard.",
+                        "Non c’è un ultimo spostamento da annullare in questo storyboard."), error: true);
+                    return;
+                }
+                var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
+                var resume = HistoryStore.ReadStoryRenderResume(Conversation);
+                var admission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(Conversation, board, pin, digest, resume);
+                if (admission != ChatCharacterReferencePolicy.StoryboardChangeAdmission.Allowed)
+                {
+                    RecordStoryNotice(admission switch
+                    {
+                        ChatCharacterReferencePolicy.StoryboardChangeAdmission.Busy => T(
+                            "Wait for the current storyboard job to finish before undoing the move.",
+                            "Attendi la fine del lavoro sullo storyboard prima di annullare lo spostamento."),
+                        ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume => T(
+                            "Resume this storyboard’s saved interrupted render before undoing the move.",
+                            "Riprendi la generazione interrotta salvata prima di annullare lo spostamento."),
+                        _ => T("The active storyboard could not be confirmed; nothing was changed.",
+                            "Impossibile confermare lo storyboard attivo; nessuna modifica è stata effettuata.")
+                    }, error: true);
+                    return;
+                }
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryUndoMove,
+                    T("Undo the last storyboard move", "Annulla l’ultimo spostamento dello storyboard"),
+                    storySceneId: move.Scene.Id, storyScopeId: board.ScopeId, storyMoveId: move.MoveId);
+                var restored = ChatCharacterReferencePolicy.ReadStoryboard(Conversation);
+                if (restored is null || restored.ScopeId != board.ScopeId || restored.UndoMove != null
+                    || restored.Scenes.Count != board.Scenes.Count || restored.Scenes[move.PreviousIndex] != move.Scene)
+                {
+                    RecordStoryNotice(T("The move could not be undone safely.", "Non è stato possibile annullare lo spostamento in sicurezza."), error: true);
+                    return;
+                }
+                RecordStoryNotice(T("Scene returned to its previous position. Its media is unchanged.",
+                    "Scena riportata nella posizione precedente. I suoi media non cambiano."));
+                return;
+            }
             if (command.Operation == "restore")
             {
                 if (ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))
@@ -874,7 +915,8 @@ namespace PaRuX.Services
                 AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryMove,
                     command.Destination.ToString(System.Globalization.CultureInfo.InvariantCulture), storySceneId: chosen.Id,
                     storyScopeId: board.ScopeId);
-                RecordStoryNotice(T("Scene moved. Existing media is unchanged.", "Scena spostata. I contenuti già generati non cambiano."));
+                RecordStoryNotice(T("Scene moved. Existing media is unchanged. Say Undo the last storyboard move before the next scene edit to reverse it.",
+                    "Scena spostata. I media non cambiano. Scrivi Annulla l’ultimo spostamento dello storyboard prima di modificare un’altra scena."));
                 return;
             }
             if (command.Operation == "remove")
@@ -1245,8 +1287,8 @@ namespace PaRuX.Services
         }
 
         private static string StoryHelp() => T(
-            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render for up to three missing scenes, or say Render the next storyboard scene for just one. Say Render all storyboard scenes to finish the current board in one interactive run without assembling a movie. After an interruption or restart, say Resume the storyboard render in the same saved chat to continue only the previously selected scenes. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV, or Narrate storyboard scene N: <text> for the offline voice. Add with voice if_sara before the colon to use that installed preset. Use /character story assemble-narrated to export with the attached tracks. Use /character story edit N with the same three scene fields or /character story move N M to change its position, or /character story remove N to remove it without deleting files. Say Restore the last removed storyboard scene before the next scene edit to undo the removal. In normal Chat, say Start a character storyboard: <title> to create a board when none is active. Then use Add storyboard scene: <title> | <still prompt> | <movement>, or say “Move storyboard scene 2 to position 1.” Use Edit storyboard scene 1: followed by the same three fields to revise a scene. Say Generate the image for storyboard scene 1, then Animate storyboard scene 1, or Export the storyboard without narration. Say Close the character storyboard to end the active board without deleting its files.",
-            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare fino a tre scene mancanti, oppure scrivi Genera la prossima scena dello storyboard per farne una sola. Scrivi Genera tutte le scene dello storyboard per completare lo storyboard corrente in un unico lavoro, senza montaggio. Dopo un’interruzione o un riavvio, scrivi Riprendi la generazione dello storyboard nella stessa chat salvata per continuare solo le scene già selezionate. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale, oppure Narra la scena N dello storyboard: <testo> (oppure aggiungi con la voce if_sara prima dei due punti per usare quel preset installato) per usare la voce offline installata. Usa /character story assemble-narrated per esportare con le tracce allegate. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena, oppure /character story remove N per rimuoverla senza cancellare i file. Scrivi Ripristina l’ultima scena rimossa dallo storyboard prima della prossima modifica per annullare la rimozione. Nella chat normale, usa Inizia uno storyboard del personaggio: <titolo> per creare uno storyboard quando non ce n’è uno attivo. Poi usa Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>, oppure “Sposta la scena 2 dello storyboard in posizione 1.” Per modificare una scena, usa Modifica la scena 1 dello storyboard: seguito dagli stessi tre campi. Scrivi Genera l’immagine per la scena 1 dello storyboard, poi Anima la scena 1 dello storyboard, oppure Esporta lo storyboard senza narrazione. Scrivi Chiudi lo storyboard del personaggio per terminare quello attivo senza cancellarne i file.");
+            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render for up to three missing scenes, or say Render the next storyboard scene for just one. Say Render all storyboard scenes to finish the current board in one interactive run without assembling a movie. After an interruption or restart, say Resume the storyboard render in the same saved chat to continue only the previously selected scenes. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV, or Narrate storyboard scene N: <text> for the offline voice. Add with voice if_sara before the colon to use that installed preset. Use /character story assemble-narrated to export with the attached tracks. Use /character story edit N with the same three scene fields or /character story move N M to change its position, or /character story remove N to remove it without deleting files. Say Restore the last removed storyboard scene before the next scene edit to undo the removal. In normal Chat, say Start a character storyboard: <title> to create a board when none is active. Then use Add storyboard scene: <title> | <still prompt> | <movement>, or say “Move storyboard scene 2 to position 1.” Say Undo the last storyboard move before making another scene change. Use Edit storyboard scene 1: followed by the same three fields to revise a scene. Say Generate the image for storyboard scene 1, then Animate storyboard scene 1, or Export the storyboard without narration. Say Close the character storyboard to end the active board without deleting its files.",
+            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare fino a tre scene mancanti, oppure scrivi Genera la prossima scena dello storyboard per farne una sola. Scrivi Genera tutte le scene dello storyboard per completare lo storyboard corrente in un unico lavoro, senza montaggio. Dopo un’interruzione o un riavvio, scrivi Riprendi la generazione dello storyboard nella stessa chat salvata per continuare solo le scene già selezionate. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale, oppure Narra la scena N dello storyboard: <testo> (oppure aggiungi con la voce if_sara prima dei due punti per usare quel preset installato) per usare la voce offline installata. Usa /character story assemble-narrated per esportare con le tracce allegate. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena, oppure /character story remove N per rimuoverla senza cancellare i file. Scrivi Ripristina l’ultima scena rimossa dallo storyboard prima della prossima modifica per annullare la rimozione. Nella chat normale, usa Inizia uno storyboard del personaggio: <titolo> per creare uno storyboard quando non ce n’è uno attivo. Poi usa Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>, oppure “Sposta la scena 2 dello storyboard in posizione 1.” Scrivi Annulla l’ultimo spostamento dello storyboard prima di un’altra modifica alle scene. Per modificare una scena, usa Modifica la scena 1 dello storyboard: seguito dagli stessi tre campi. Scrivi Genera l’immagine per la scena 1 dello storyboard, poi Anima la scena 1 dello storyboard, oppure Esporta lo storyboard senza narrazione. Scrivi Chiudi lo storyboard del personaggio per terminare quello attivo senza cancellarne i file.");
 
         private void RecordStoryNotice(string text, bool error = false)
         {
@@ -1357,7 +1399,7 @@ namespace PaRuX.Services
             Persist();
         }
 
-        private void AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false, string? storySceneId = null, string? storyScopeId = null, string? storyRemovalId = null)
+        private void AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false, string? storySceneId = null, string? storyScopeId = null, string? storyRemovalId = null, string? storyMoveId = null)
         {
             var message = new ChatMessage
             {
@@ -1367,11 +1409,13 @@ namespace PaRuX.Services
                 CharacterReferenceAction = action, CharacterReferenceOwnerId = Conversation.Id, CharacterReferenceDigest = digest,
                 CharacterStorySceneId = storySceneId,
                 CharacterStoryScopeId = storyScopeId,
-                CharacterStoryRemovalId = storyRemovalId
+                CharacterStoryRemovalId = storyRemovalId,
+                CharacterStoryMoveId = storyMoveId
             };
             if (action is ChatCharacterReferencePolicy.StoryStart or ChatCharacterReferencePolicy.StoryClose or ChatCharacterReferencePolicy.StoryScene
                 or ChatCharacterReferencePolicy.StoryEdit or ChatCharacterReferencePolicy.StoryRemove
-                or ChatCharacterReferencePolicy.StoryRestore)
+                or ChatCharacterReferencePolicy.StoryRestore or ChatCharacterReferencePolicy.StoryMove
+                or ChatCharacterReferencePolicy.StoryUndoMove)
                 ConversationBranching.EnsureMessageId(message);
             if (image != null) message.Attachments.Add(image);
             Conversation.Messages.Add(message);

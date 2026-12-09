@@ -809,19 +809,104 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
         var ticket = Assert.IsType<StoryRenderResumeTicket>(
             ChatCharacterReferencePolicy.SelectStoryRenderResume(chat, board, pin, digest, 1, nextOnly: true, Limit));
-        Assert.Equal(ChatCharacterReferencePolicy.StoryCloseAdmission.HasResume,
-            ChatCharacterReferencePolicy.AdmitStoryboardClose(chat, board, pin, digest, ticket));
-        Assert.Equal(ChatCharacterReferencePolicy.StoryCloseAdmission.Allowed,
-            ChatCharacterReferencePolicy.AdmitStoryboardClose(chat, board, pin, new string('B', 64), ticket));
+        Assert.Equal(ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume,
+            ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(chat, board, pin, digest, ticket));
+        Assert.Equal(ChatCharacterReferencePolicy.StoryboardChangeAdmission.Allowed,
+            ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(chat, board, pin, new string('B', 64), ticket));
 
         var active = Action(chat, "render", role: "assistant");
         active.CharacterStorySceneId = scene.MessageId;
         active.IsStreaming = true;
         chat.Messages.Add(active);
-        Assert.Equal(ChatCharacterReferencePolicy.StoryCloseAdmission.Busy,
-            ChatCharacterReferencePolicy.AdmitStoryboardClose(chat, board, pin, digest, ticket));
-        Assert.Equal(ChatCharacterReferencePolicy.StoryCloseAdmission.ChangedBoard,
-            ChatCharacterReferencePolicy.AdmitStoryboardClose(ConversationBranching.Duplicate(chat), board, pin, digest, ticket));
+        Assert.Equal(ChatCharacterReferencePolicy.StoryboardChangeAdmission.Busy,
+            ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(chat, board, pin, digest, ticket));
+        Assert.Equal(ChatCharacterReferencePolicy.StoryboardChangeAdmission.ChangedBoard,
+            ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(ConversationBranching.Duplicate(chat), board, pin, digest, ticket));
+    }
+
+    [Theory]
+    [InlineData("Undo the last storyboard move.", true)]
+    [InlineData("Annulla l’ultimo spostamento dello storyboard", true)]
+    [InlineData("Explain how to undo the last storyboard move", false)]
+    public void Undo_move_is_an_exact_local_story_command(string text, bool expected)
+    {
+        var turn = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal(expected ? ChatCharacterReferencePolicy.Story : null, turn.Action);
+        Assert.Null(ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal).Action);
+        if (expected) Assert.Equal("undo-move", ChatCharacterReferencePolicy.ParseStoryCommand(turn.Prompt).Operation);
+    }
+
+    [Fact]
+    public void Undo_move_after_reopening_restores_exact_order_and_preserves_the_scene_revision_and_media()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        string scope = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryStart, "Story").MessageId!;
+        string a = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "A | Dawn | Run").MessageId!;
+        string b = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "B | Noon | Walk").MessageId!;
+        string c = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "C | Dusk | Stop").MessageId!;
+        var revised = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryEdit, "A | Dawn on the pier | Run");
+        revised.CharacterStorySceneId = a;
+        revised.CharacterStoryScopeId = scope;
+        ChatAttachment image = CreateImage();
+        AddStoryRender(chat, pin, digest, revised.MessageId!, image, "retained-image");
+        var move = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryMove, "3");
+        move.CharacterStorySceneId = a;
+        move.CharacterStoryScopeId = scope;
+
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var moved = ChatCharacterReferencePolicy.ReadStoryboard(reopened)!;
+        Assert.Equal(new[] { b, c, a }, moved.Scenes.Select(scene => scene.Id));
+        Assert.Equal(move.MessageId, moved.UndoMove!.MoveId);
+        ChatMessage Undo(string targetedScope, string targetedMove)
+        {
+            var record = AddStoryRecord(reopened, ChatCharacterReferencePolicy.StoryUndoMove, "Undo the last storyboard move");
+            record.CharacterStoryScopeId = targetedScope;
+            record.CharacterStorySceneId = a;
+            record.CharacterStoryMoveId = targetedMove;
+            return record;
+        }
+        Undo(Guid.NewGuid().ToString("N"), move.MessageId!);
+        Undo(scope, Guid.NewGuid().ToString("N"));
+        Assert.Equal(new[] { b, c, a }, ChatCharacterReferencePolicy.ReadStoryboard(reopened)!.Scenes.Select(scene => scene.Id));
+        var undo = Undo(scope, move.MessageId!);
+        reopened.Messages.Add(move); // A replayed move receipt is not a new user operation.
+        var restored = ChatCharacterReferencePolicy.ReadStoryboard(reopened)!;
+        Assert.Equal(new[] { a, b, c }, restored.Scenes.Select(scene => scene.Id));
+        Assert.Null(restored.UndoMove);
+        Assert.Equal(revised.MessageId, restored.Scenes[0].RevisionId);
+        Assert.Contains(reopened.Messages.SelectMany(message => message.Attachments), item => item.LocalPath == image.LocalPath);
+        Assert.True(ChatCharacterReferencePolicy.IsLocalTurn(undo));
+        Assert.True(ChatCharacterReferencePolicy.IsStoryTurn(undo));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Later_edit_invalidates_pending_undo_and_legacy_unscoped_move_is_not_undoable(bool scoped)
+    {
+        Conversation chat = new();
+        chat.Messages.Add(Action(chat, "pin", CreateImage(), new string('A', 64)));
+        string scope = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryStart, "Story").MessageId!;
+        string a = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "A | Dawn | Run").MessageId!;
+        string b = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "B | Noon | Walk").MessageId!;
+        var move = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryMove, "2");
+        move.CharacterStorySceneId = a;
+        if (scoped) move.CharacterStoryScopeId = scope;
+        var moved = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        Assert.Equal(scoped, moved.UndoMove is not null);
+        Assert.Equal(new[] { b, a }, moved.Scenes.Select(scene => scene.Id));
+        var edit = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryEdit, "B | Sunset | Walk");
+        edit.CharacterStorySceneId = b;
+        edit.CharacterStoryScopeId = scope;
+        var undo = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryUndoMove, "Undo the last storyboard move");
+        undo.CharacterStoryScopeId = scope;
+        undo.CharacterStorySceneId = a;
+        undo.CharacterStoryMoveId = move.MessageId;
+        Assert.Null(ChatCharacterReferencePolicy.ReadStoryboard(chat)!.UndoMove);
+        Assert.Equal(new[] { b, a }, ChatCharacterReferencePolicy.ReadStoryboard(chat)!.Scenes.Select(scene => scene.Id));
     }
 
     [Fact]

@@ -31,6 +31,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string StoryScene = "story-scene";
     internal const string StoryEdit = "story-edit";
     internal const string StoryMove = "story-move";
+    internal const string StoryUndoMove = "story-undo-move";
     internal const string StoryRemove = "story-remove";
     internal const string StoryRestore = "story-restore";
     internal const string StorySummary = "story-summary";
@@ -267,6 +268,8 @@ internal static class ChatCharacterReferencePolicy
         {
             "restore the last removed storyboard scene" or "ripristina l’ultima scena rimossa dallo storyboard"
                 or "ripristina l'ultima scena rimossa dallo storyboard" => "restore",
+            "undo the last storyboard move" or "annulla l’ultimo spostamento dello storyboard"
+                or "annulla l'ultimo spostamento dello storyboard" => "undo-move",
             "show the character storyboard" or "mostra lo storyboard del personaggio" => "show",
             "close the character storyboard" or "chiudi lo storyboard del personaggio" => "close",
             "render the missing storyboard scenes" or "genera le scene mancanti dello storyboard" => "render",
@@ -281,10 +284,10 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or PinSet or UseSetReference or Clear or Edit or Notice or Render or Video or VideoRender
-            or StoryStart or StoryClose or StoryScene or StoryEdit or StoryMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
+            or StoryStart or StoryClose or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is StoryStart or StoryClose or StoryScene or StoryEdit or StoryMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
+        message.CharacterReferenceAction is StoryStart or StoryClose or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
@@ -365,9 +368,11 @@ internal static class ChatCharacterReferencePolicy
 
     internal sealed record Scene(string Id, string RevisionId, string Title, string Still, string Motion);
     internal sealed record RemovedScene(Scene Scene, int Index, string RemovalId);
+    internal sealed record MovedScene(Scene Scene, int PreviousIndex, int NewIndex, string MoveId);
     internal sealed record Storyboard(string Title, string? ScopeId, IReadOnlyList<Scene> Scenes)
     {
         internal RemovedScene? UndoRemoval { get; init; }
+        internal MovedScene? UndoMove { get; init; }
     }
     internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null);
 
@@ -379,7 +384,7 @@ internal static class ChatCharacterReferencePolicy
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
         if ((command is "show" or "close" or "check" or "assemble" or "assemble-narrated" or "runtime"
-            or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or "restore") && value.Length == 0)
+            or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or "restore" or "undo-move") && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
@@ -431,6 +436,7 @@ internal static class ChatCharacterReferencePolicy
         string? scopeId = null;
         var scenes = new List<Scene>();
         RemovedScene? removed = null;
+        MovedScene? moved = null;
         var ids = new HashSet<string>(StringComparer.Ordinal);
         for (int i = chat.Messages.IndexOf(pin) + 1; i < chat.Messages.Count; i++)
         {
@@ -443,6 +449,7 @@ internal static class ChatCharacterReferencePolicy
                 scenes.Clear();
                 ids.Clear();
                 removed = null;
+                moved = null;
             }
             if (title == null) continue;
             if (message.CharacterReferenceAction == StoryClose)
@@ -458,6 +465,7 @@ internal static class ChatCharacterReferencePolicy
                     scenes.Clear();
                     ids.Clear();
                     removed = null;
+                    moved = null;
                 }
                 continue;
             }
@@ -470,6 +478,7 @@ internal static class ChatCharacterReferencePolicy
                 {
                     scenes.Add(scene);
                     removed = null;
+                    moved = null;
                 }
             }
             if (message.CharacterReferenceAction == StoryRestore)
@@ -481,6 +490,21 @@ internal static class ChatCharacterReferencePolicy
                 {
                     scenes.Insert(removed.Index, removed.Scene);
                     removed = null;
+                    moved = null;
+                }
+                continue;
+            }
+            if (message.CharacterReferenceAction == StoryUndoMove)
+            {
+                if (moved != null && LocalStoryboardRenderArchive.IsCanonicalId(scopeId)
+                    && message.CharacterStoryScopeId == scopeId && message.CharacterStoryMoveId == moved.MoveId
+                    && message.CharacterStorySceneId == moved.Scene.Id && moved.NewIndex < scenes.Count
+                    && moved.PreviousIndex < scenes.Count && scenes[moved.NewIndex] == moved.Scene
+                    && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId) && ids.Add(message.MessageId!))
+                {
+                    scenes.RemoveAt(moved.NewIndex);
+                    scenes.Insert(moved.PreviousIndex, moved.Scene);
+                    moved = null;
                 }
                 continue;
             }
@@ -496,6 +520,7 @@ internal static class ChatCharacterReferencePolicy
                     if (identified && !ids.Add(message.MessageId!)) continue; // Ignore a replayed removal.
                     removed = identified ? new RemovedScene(scenes[index], index, message.MessageId!) : null;
                     scenes.RemoveAt(index);
+                    moved = null;
                 }
                 continue;
             }
@@ -507,9 +532,13 @@ internal static class ChatCharacterReferencePolicy
                 && TrySceneNumber(message.Content, out int destination)
                 && destination <= scenes.Count && destination != index + 1)
             {
+                bool identified = LocalStoryboardRenderArchive.IsCanonicalId(scopeId)
+                    && message.CharacterStoryScopeId == scopeId && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId);
+                if (identified && !ids.Add(message.MessageId!)) continue; // Ignore a replayed move.
                 scenes.RemoveAt(index);
                 scenes.Insert(destination - 1, current);
                 removed = null;
+                moved = identified ? new MovedScene(current, index, destination - 1, message.MessageId!) : null;
             }
             if (message.CharacterReferenceAction == StoryEdit
                 && (message.CharacterStoryScopeId == null || (scopeId != null && message.CharacterStoryScopeId == scopeId))
@@ -521,9 +550,10 @@ internal static class ChatCharacterReferencePolicy
                     || !string.Equals(current.Motion, edited.Motion, StringComparison.Ordinal);
                 scenes[index] = edited with { RevisionId = promptsChanged ? message.MessageId! : current.RevisionId };
                 removed = null;
+                moved = null;
             }
         }
-        return title == null ? null : new Storyboard(title, scopeId, scenes) { UndoRemoval = removed };
+        return title == null ? null : new Storyboard(title, scopeId, scenes) { UndoRemoval = removed, UndoMove = moved };
     }
 
     internal sealed record NarrationTarget(string ConversationId, string ScopeId, string SceneId, string RevisionId);
@@ -589,18 +619,18 @@ internal static class ChatCharacterReferencePolicy
         return board != null && !allowReplace ? StoryStartAdmission.ExistingBoard : StoryStartAdmission.Allowed;
     }
 
-    internal enum StoryCloseAdmission { Allowed, ChangedBoard, Busy, HasResume }
+    internal enum StoryboardChangeAdmission { Allowed, ChangedBoard, Busy, HasResume }
 
-    internal static StoryCloseAdmission AdmitStoryboardClose(Conversation chat, Storyboard board, ChatAttachment? pin,
+    internal static StoryboardChangeAdmission AdmitIdleStoryboardChange(Conversation chat, Storyboard board, ChatAttachment? pin,
         string? digest, StoryRenderResumeTicket? resume)
     {
         if (!LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId) || !MatchesRenderStoryboard(chat, board))
-            return StoryCloseAdmission.ChangedBoard;
-        if (HasActiveStoryJobs(chat)) return StoryCloseAdmission.Busy;
+            return StoryboardChangeAdmission.ChangedBoard;
+        if (HasActiveStoryJobs(chat)) return StoryboardChangeAdmission.Busy;
         if (resume is not null && pin is not null && digest is not null
             && MatchesStoryRenderResume(chat, board, pin, digest, resume))
-            return StoryCloseAdmission.HasResume;
-        return StoryCloseAdmission.Allowed;
+            return StoryboardChangeAdmission.HasResume;
+        return StoryboardChangeAdmission.Allowed;
     }
 
     // The existing command stays a small batch. Only the exact whole-board command

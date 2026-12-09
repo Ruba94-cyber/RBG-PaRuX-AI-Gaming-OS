@@ -65,6 +65,9 @@ namespace PaRuX.Models
         /// <summary>Exact local removal event targeted by an undo, not shown in the chat bubble.</summary>
         public string? CharacterStoryRemovalId { get; set; }
 
+        /// <summary>Exact local move event targeted by an undo, not shown in the chat bubble.</summary>
+        public string? CharacterStoryMoveId { get; set; }
+
         /// <summary>Opaque local story WAV evidence. The filename, source path and samples are not part of history.</summary>
         public StoryNarrationReceipt? CharacterStoryNarration { get; set; }
 
