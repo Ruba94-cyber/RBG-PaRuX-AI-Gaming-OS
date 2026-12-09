@@ -129,7 +129,7 @@ internal sealed class MicrosoftOAuthTransactions(TimeProvider? timeProvider = nu
         }
     }
 
-    private static bool ValidBinding(Binding binding)
+    internal static bool ValidBinding(Binding binding)
     {
         if (binding.OwnerSessionId == Guid.Empty || binding.ClientId == Guid.Empty || binding.TenantId == Guid.Empty ||
             !string.Equals(binding.Scope, MailReadBasicScope, StringComparison.Ordinal))

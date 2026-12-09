@@ -1,3 +1,23 @@
+## 2026-12-09 -- Receive reviewed Microsoft callbacks on the exact loopback port
+
+- This commit (base `c4675f9`) adds an internal one-attempt receiver
+  for a reviewed tenant, client, owner epoch and registered Microsoft
+  redirect. It binds only the exact IPv4 loopback port, exposes only
+  the PKCE authorization intent to its trusted caller, accepts one
+  exact code or denial, and closes on revocation. An occupied port
+  is refused without falling back to another address or port.
+- The bounded, no-access-log transport is shared with the Google
+  receiver. Google retains its own ephemeral endpoint and consent
+  and neither provider shares the other's state, scopes or secrets.
+- 114 targeted Linux-managed tests passed (0 failures/skips), including
+  real local sockets with synthetic Microsoft and Google responses,
+  default refusal, wrong inputs, exact closure and permission loss.
+  No browser or provider request was launched; no authorizations,
+  credentials, or account data were fetched or retained.
+- Real Windows, publisher registration, browser wiring, token
+  acquisition/provider verification and end-user linking remain
+  NOT RUN or not implemented.
+
 ## 2026-12-09 -- Measure real TypeScript syntax in the 50,000-file V2 index
 
 - This commit (base `2ab5854`) adds an opt-in
