@@ -153,16 +153,19 @@ internal static class MediaDiscoveryLive
 
     internal static bool IsCurrentDiscovery(
         (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) status, DateTime nowUtc) =>
-        status.Error is null && status.LastSuccess is { } last
-        && last <= nowUtc && nowUtc - last <= TimeSpan.FromHours(24);
+        status.Error is null && ObservedAtOrBefore(status.LastSuccess, nowUtc) is { } last
+        && nowUtc - last <= TimeSpan.FromHours(24);
+
+    private static DateTime? ObservedAtOrBefore(DateTime? observed, DateTime nowUtc) =>
+        nowUtc.Kind == DateTimeKind.Utc && observed is { Kind: DateTimeKind.Utc } date
+        && date != default && date <= nowUtc ? date : null;
 
     /// <summary>Read-only wording and date for the owner; never authorizes offers.</summary>
     internal static (string Status, DateTime? LastSuccess) DescribeSnapshot(
         (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) status,
         DateTime nowUtc, bool networkAllowed)
     {
-        DateTime? valid = status.LastSuccess is { Kind: DateTimeKind.Utc } last && last != default && last <= nowUtc
-            ? last : null;
+        DateTime? valid = ObservedAtOrBefore(status.LastSuccess, nowUtc);
         if (!networkAllowed) return (valid is null ? "offline_unavailable" : "offline_cached", valid);
         if (valid is null) return (status.Status == "never_refreshed" ? "never_refreshed" : "unavailable", null);
         return (status.Status == "ok" && !IsCurrentDiscovery(status, nowUtc) ? "stale_cached" : status.Status, valid);

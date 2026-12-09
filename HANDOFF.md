@@ -1,3 +1,15 @@
+## 2026-12-09 -- Require explicit UTC for guided media offer freshness
+
+- This commit (base `1c0c6878`) uses the same UTC observation
+  check for the visible discovery date and guided-offer
+  eligibility. Non-UTC, default or future saved timestamps do
+  not become fresh offers. The existing inclusive 24-hour
+  boundary and historical valid observations are preserved.
+- 186 focused Release managed tests and seven exact plan
+  contract cases passed, zero failed. Three live Hugging Face
+  opt-ins were not run in this suite. Native guided setup
+  remains NOT RUN. No model retrieval or activation ran.
+
 ## 2026-12-09 -- Parse a bounded discovery catalogue snapshot
 
 - This commit (base `3ab9f879`) reads the declared bytes of

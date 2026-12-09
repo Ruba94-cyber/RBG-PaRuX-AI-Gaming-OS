@@ -71,6 +71,30 @@ public sealed class MediaHubDiscoveryPresenterTests
     }
 
     [Theory]
+    [InlineData(DateTimeKind.Local)]
+    [InlineData(DateTimeKind.Unspecified)]
+    public void Ambiguous_media_cache_dates_cannot_authorize_guided_offers(DateTimeKind kind)
+    {
+        DateTime now = new(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
+        DateTime ambiguous = DateTime.SpecifyKind(now.AddMinutes(-1), kind);
+        var status = (ambiguous, now, (string?)null, "ok");
+        Assert.False(MediaDiscoveryLive.IsCurrentDiscovery(status, now));
+        Assert.False(MediaDiscoveryLive.IsDiscoveryUsable(status, now, () => true));
+        Assert.Equal(("unavailable", (DateTime?)null), MediaDiscoveryLive.DescribeSnapshot(status, now, true));
+    }
+
+    [Fact]
+    public void Media_offer_freshness_agrees_with_the_visible_boundary()
+    {
+        DateTime now = new(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
+        var fresh = (now.AddHours(-24), now, (string?)null, "ok");
+        Assert.True(MediaDiscoveryLive.IsCurrentDiscovery(fresh, now));
+        Assert.False(MediaDiscoveryLive.IsCurrentDiscovery(fresh, now.AddTicks(1)));
+        Assert.False(MediaDiscoveryLive.IsCurrentDiscovery(fresh, DateTime.SpecifyKind(now, DateTimeKind.Unspecified)));
+        Assert.Equal("stale_cached", MediaDiscoveryLive.DescribeSnapshot(fresh, now.AddTicks(1), true).Status);
+    }
+
+    [Theory]
     [InlineData(false, "offline_unavailable")]
     [InlineData(true, "unavailable")]
     public void A_failed_first_attempt_does_not_claim_there_is_a_saved_catalogue(bool networkAllowed, string expected)
