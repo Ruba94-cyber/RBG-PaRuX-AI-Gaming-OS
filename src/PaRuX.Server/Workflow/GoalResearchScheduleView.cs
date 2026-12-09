@@ -53,12 +53,12 @@ internal static class GoalResearchScheduleView
     {
         var details = Details(approval, state);
         bool share = state.ShareDraftWithPhone;
-        return new(new(Overview(approval, state, localDraft), canChange, share), details.LastCollection,
+        return new(new(Overview(approval, state, localDraft, includeCheckpoint: false), canChange, share), details.LastCollection,
             share ? ProjectDraft(state.LastCollection) : null);
     }
 
     private static GoalResearchScheduleOverview Overview(GoalResearchScopeApproval approval,
-        GoalResearchScheduleState? state, bool localDraft = false) =>
+        GoalResearchScheduleState? state, bool localDraft = false, bool includeCheckpoint = true) =>
         new(approval, state?.Enabled == true, state?.NextDueUtc, state?.ActiveRun is not null,
             state?.LastOutcome switch
             {
@@ -67,7 +67,17 @@ internal static class GoalResearchScheduleView
                 GoalResearchRunOutcome.Interrupted => "interrupted",
                 _ => null
             }, state?.ActiveRun?.RunId, state?.StopRequestedRunId is not null, state?.LastSettledRun?.RunId, localDraft,
-            WaitingToResume: state?.ParkedForAvailability == true);
+            WaitingToResume: state?.ParkedForAvailability == true,
+            LastCompletedCheckpoint: includeCheckpoint ? LastCheckpoint(state) : null);
+
+    private static string? LastCheckpoint(GoalResearchScheduleState? state)
+    {
+        if (state?.ActiveRun is not { } active) return null;
+        if (state.StagedDraft?.Run == active) return GoalResearchCheckpointNames.PrintableDraftSaved;
+        if (state.StagedExtraction?.Run == active) return GoalResearchCheckpointNames.EvidenceSelected;
+        if (state.StagedCollection?.Run == active) return GoalResearchCheckpointNames.SourcesSaved;
+        return null;
+    }
 
     private static GoalResearchScheduleDetails Details(GoalResearchScopeApproval approval,
         GoalResearchScheduleState? state, GoalResearchDraftRecipe? recipe = null, string? objectsFolder = null)

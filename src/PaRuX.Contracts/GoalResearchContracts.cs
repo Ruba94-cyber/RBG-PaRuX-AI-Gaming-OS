@@ -49,7 +49,16 @@ public sealed record GoalResearchScopeApproval(string Revision, GoalResearchScop
 public sealed record GoalResearchScheduleOverview(GoalResearchScopeApproval Approval, bool Enabled,
     DateTimeOffset? NextDueUtc, bool Running, string? LastOutcome,
     Guid? ActiveRunId = null, bool StopRequested = false, Guid? LastSettledRunId = null, bool LocalDraft = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool WaitingToResume = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool WaitingToResume = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastCompletedCheckpoint = null);
+
+/// <summary>Coarse Desktop-owner progress codes, not the private checkpoint contents or final run outcome.</summary>
+public static class GoalResearchCheckpointNames
+{
+    public const string SourcesSaved = "sources_saved";
+    public const string EvidenceSelected = "evidence_selected";
+    public const string PrintableDraftSaved = "printable_draft_saved";
+}
 
 /// <summary>Exact revision is taken from the route. An omitted Enabled value is not a pause.</summary>
 public sealed record SetGoalResearchScheduleRequest(bool? Enabled, bool ConfirmEnable);

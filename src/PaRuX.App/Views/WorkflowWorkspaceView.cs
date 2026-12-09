@@ -890,12 +890,20 @@ namespace PaRuX.Views
         private static string ScheduleState(GoalResearchScheduleOverview overview)
         {
             if (overview.StopRequested) return T("Stop requested", "Arresto richiesto");
-            if (overview.WaitingToResume)
-                return overview.Enabled ? T("Waiting for the PC to resume", "In attesa che il PC possa riprendere")
-                    : T("Schedule paused", "Pianificazione in pausa");
-            return overview.Enabled
-                ? (overview.Running ? T("Enabled, work in progress", "Attiva, elaborazione in corso") : T("Schedule enabled", "Pianificazione attiva"))
-                : (overview.Running ? T("Future runs paused, work still in progress", "In pausa per il futuro, elaborazione in corso") : T("Schedule paused or not enabled", "Pianificazione in pausa o non attiva"));
+            string state = overview.WaitingToResume
+                ? (overview.Enabled ? T("Waiting for the PC to resume", "In attesa che il PC possa riprendere")
+                    : T("Schedule paused", "Pianificazione in pausa"))
+                : overview.Enabled
+                    ? (overview.Running ? T("Enabled, work in progress", "Attiva, elaborazione in corso") : T("Schedule enabled", "Pianificazione attiva"))
+                    : (overview.Running ? T("Future runs paused, work still in progress", "In pausa per il futuro, elaborazione in corso") : T("Schedule paused or not enabled", "Pianificazione in pausa o non attiva"));
+            string? saved = overview.LastCompletedCheckpoint switch
+            {
+                GoalResearchCheckpointNames.SourcesSaved => T("Sources saved for this run", "Fonti salvate per questa esecuzione"),
+                GoalResearchCheckpointNames.EvidenceSelected => T("Evidence selected and saved", "Evidenze selezionate e salvate"),
+                GoalResearchCheckpointNames.PrintableDraftSaved => T("Design text saved; files not yet published", "Testo salvato; file non ancora disponibili"),
+                _ => null
+            };
+            return saved is null ? state : state + " • " + saved;
         }
 
         private async Task RefreshAsync()

@@ -95,6 +95,43 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
     }
 
     [Fact]
+    public void Owner_sees_saved_progress_for_the_active_run_without_sharing_checkpoint_data()
+    {
+        string revision = Approvals.ApproveDraft(new(new("public design research", ["one.example.com"], 4), 60, true),
+            new(1, "Propose a 3D printable desk stand.", 2), true).Revision;
+        string device = Guid.NewGuid().ToString("N");
+        Schedules.SetPhoneGrant(revision, device, default, shareDraft: true);
+        Schedules.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Schedules.TryClaim(revision, allowLocalDraft: true)!;
+        GoalResearchScheduleDetails Owner() => GoalResearchScheduleView.Read(Approvals, Schedules, revision)!;
+        Assert.True(Owner().Overview.Running);
+        Assert.Null(Owner().Overview.LastCompletedCheckpoint);
+
+        const string quote = "A compact stand was tested on a desk.";
+        var page = new GoalResearchPage("https://one.example.com/article", "Source", quote, false, _clock.Now,
+            new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"));
+        var batch = new GoalResearchBatchResult([page], 1, 0, 0, 0);
+        var draft = new GoalResearchDraft([new(1, quote)], [new("A compact stand.", "Dimensions not confirmed.", [1])],
+            "fixture.gguf", "fixture.gguf", false, false, PrintableDesignRequested: true);
+        Assert.True(run.TryStageCollection(batch));
+        Assert.Equal(GoalResearchCheckpointNames.SourcesSaved, Owner().Overview.LastCompletedCheckpoint);
+        Assert.True(run.TryStageExtraction(new(_clock.Now, draft.Evidence, draft.ExtractionModel, false, null)));
+        Assert.Equal(GoalResearchCheckpointNames.EvidenceSelected, Owner().Overview.LastCompletedCheckpoint);
+        Assert.True(run.TryStagePrintableDraft(draft, _clock.Now));
+        Assert.Equal(GoalResearchCheckpointNames.PrintableDraftSaved, Owner().Overview.LastCompletedCheckpoint);
+        Assert.Null(Owner().OwnerDraft!.LastDraft);
+
+        var phone = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, false)!;
+        Assert.True(phone.Overview.CanReadDraft);
+        Assert.Null(phone.Overview.Schedule.LastCompletedCheckpoint);
+        Assert.Null(phone.LastDraft);
+        Assert.True(run.TrySaveDraft(batch, new(GoalResearchDraftOutcome.Ready, draft), default));
+        Assert.Null(Owner().Overview.LastCompletedCheckpoint);
+        Assert.Equal("ready", Owner().OwnerDraft!.LastDraft!.Outcome);
+    }
+
+    [Fact]
     public async Task Schedule_routes_require_a_desktop_owner_and_only_exact_explicit_confirmation_can_activate()
     {
         string revision = Approve();

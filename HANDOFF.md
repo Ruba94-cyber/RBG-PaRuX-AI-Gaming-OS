@@ -1,3 +1,19 @@
+## 2026-12-09 -- Show saved Goal Mode progress to the Desktop owner
+
+- This commit (base `4da7f5b8`) shows the latest saved checkpoint
+  for the exact active run: sources, selected evidence or
+  printable draft text. Status does not claim that files are
+  available or disclose checkpoint text, paths or identifiers.
+  Stop and paused/resume labels keep their existing authority.
+- The label is omitted from paired phone projections even when a
+  saved draft is shared. Once the run settles, only the existing
+  final status remains. The same fixture verified the persisted
+  checkpoint transitions, privacy projection and final publication.
+- 115 focused Release managed tests passed, zero failed or skipped.
+  The bilingual WinUI label was syntax-checked only. Native Desktop
+  and phone workflows, Gaming/Stop, and individual artifact resume
+  remain open.
+
 ## 2026-12-09 -- Check scheduled printable output folders before work and cleanup
 
 - This commit (base `dcfdb43f`) reuses the schedule store's ordinary
