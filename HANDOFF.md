@@ -1,3 +1,20 @@
+## 2026-12-09 -- Fence paired Android schedule requests against saved credentials
+
+- This commit (base `35cd6286`) ties an Android schedule request
+  and its result to both the published paired client and the
+  exact persisted pairing. Forget or re-pair before publication
+  begins invalidates old requests and suppresses late replies.
+  The new owner is untouched. No API, permission or recall of
+  an already dispatched mutation is added.
+- 18 focused JVM cases passed with the real Kotlin schedule,
+  HTTP client, UI source and test policies in the isolated
+  host harness. Its first compile lacked the current network
+  source; adding that real source resolved the harness error.
+  No native credential implementation ran in that harness.
+  14 managed Core/plan cases and seven exact contract cases
+  passed, zero skips or failures. Physical Android pairing,
+  re-pair, pause and Stop are NOT RUN.
+
 ## 2026-12-09 -- Keep ambiguous calibration VRAM unknown
 
 - This commit (base `7690c579`) admits a diagnostic whole-adapter

@@ -52,7 +52,7 @@ class ResearchScheduleControllerTest {
             }
             val pcB = client("pc-b", b) { changesB++; details("revision-b", true) }
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pcA)
-            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope))
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
             state.open("revision-a")
             await { state.state.value.details != null }
@@ -75,6 +75,73 @@ class ResearchScheduleControllerTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun persistedPairingChangeBeforeFlowPublicationPreventsExactStop() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val ordinary = details("revision-a", true)
+            val entry = ordinary.copy(overview = ordinary.overview.copy(schedule =
+                ordinary.overview.schedule.copy(running = true, activeRunId = "active-claim")))
+            var stops = 0
+            val pc = client("same-address", entry, stop = {
+                stops++
+                StopMobileResearchRunReceiptDto("active-claim", "requested")
+            }) { error("Unexpected schedule change") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            var persisted: PaRuXHttpClient.AuthenticatedClient? = pc
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) {
+                it === persisted
+            }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === entry }
+
+            persisted = null // Forget persisted; the old client is still in the flow.
+            state.stopActiveRun(entry)
+            yield()
+            assertEquals(0, stops)
+            assertNull(state.state.value.details)
+            assertTrue(state.state.value.entries.isEmpty())
+            assertFalse(state.state.value.paired)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun receiptFromRevokedCredentialClearsOldResultsBeforeTheClientFlowChanges() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val entry = details("revision-a", true)
+            var pending: Continuation<MobileResearchDetailsDto>? = null
+            val pc = client("same-address", entry) { args ->
+                assertEquals(SetMobileResearchScheduleDto(false, false), args[1])
+                @Suppress("UNCHECKED_CAST")
+                pending = args.last() as Continuation<MobileResearchDetailsDto>
+                COROUTINE_SUSPENDED
+            }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            var persisted: PaRuXHttpClient.AuthenticatedClient? = pc
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) {
+                it === persisted
+            }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === entry }
+            state.setEnabled(entry, false)
+            await { pending != null }
+
+            val replacement = client("same-address", details("revision-b")) { error("Unexpected schedule change") }
+            persisted = replacement
+            pending!!.resume(details("revision-a", false))
+            await { !state.state.value.busy }
+            assertNull(state.state.value.details)
+            assertNull(state.state.value.message)
+            assertTrue(state.state.value.entries.isEmpty())
+
+            clients.value = replacement
+            await { state.state.value.entries.singleOrNull()?.schedule?.approval?.revision == "revision-b" }
+            assertTrue(state.state.value.paired)
+            assertNull(state.state.value.details)
+        } finally { scope.cancel() }
+    }
+
     @Test fun aFailedPutIsNotRetriedAndRequiresFreshStatus() = runBlocking {
         val scope = SupervisorJob(coroutineContext[Job])
         try {
@@ -82,7 +149,7 @@ class ResearchScheduleControllerTest {
             val entry = details("revision-a")
             val pc = client("pc-a", entry) { attempts++; throw IllegalStateException("before reply") }
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
-            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope))
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
             state.open("revision-a")
             await { state.state.value.details === entry }
@@ -112,7 +179,7 @@ class ResearchScheduleControllerTest {
                 StopMobileResearchRunReceiptDto("run-one", "requested")
             }) { error("Stop must not alter scheduling") }
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
-            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope))
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
             state.open("revision-a")
             await { state.state.value.details === active }
@@ -175,7 +242,7 @@ class ResearchScheduleControllerTest {
                 receipt(if (calls == 1) UUID.randomUUID().toString() else request.requestId)
             }) { error("Proposals must not change schedules") }
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
-            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope))
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
             val nonce = state.state.value.pcNonce
             state.submitProposal(nonce, proposal)
@@ -204,7 +271,7 @@ class ResearchScheduleControllerTest {
             }) { error("Unexpected update") }
             val pcB = client("same-address", details("revision-b")) { error("Unexpected update") }
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pcA)
-            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope))
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
             val oldNonce = state.state.value.pcNonce
             state.submitProposal(oldNonce, proposal)

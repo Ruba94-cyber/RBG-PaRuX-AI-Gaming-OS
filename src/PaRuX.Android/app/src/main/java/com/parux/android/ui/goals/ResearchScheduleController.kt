@@ -11,6 +11,8 @@ import com.parux.android.core.network.StopMobileResearchRunDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,7 +39,8 @@ internal data class ResearchScheduleUiState(
 internal class ResearchScheduleController(
     private val clients: StateFlow<PaRuXHttpClient.AuthenticatedClient?>,
     private val getString: (Int) -> String,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val ownsPersistedClient: (PaRuXHttpClient.AuthenticatedClient) -> Boolean
 ) {
     private val _state = MutableStateFlow(ResearchScheduleUiState())
     val state: StateFlow<ResearchScheduleUiState> = _state.asStateFlow()
@@ -130,7 +133,19 @@ internal class ResearchScheduleController(
     ) {
         val client = current ?: return
         val owner = session ?: return
-        if (_state.value.busy || !owner.isCurrent(clients.value)) return
+        fun stillCurrent(): Boolean =
+            session === owner && owner.isCurrent(clients.value) && ownsPersistedClient(client)
+
+        fun retireOldState() {
+            // If the collector already adopted a new owner, its state is not ours to clear.
+            if (session === owner) _state.value = ResearchScheduleUiState()
+        }
+
+        if (!stillCurrent()) {
+            retireOldState()
+            return
+        }
+        if (_state.value.busy) return
         _state.value = _state.value.copy(
             busy = true, message = null,
             pendingProposal = if (proposalCall) null else _state.value.pendingProposal,
@@ -138,14 +153,24 @@ internal class ResearchScheduleController(
         )
         active = scope.launch {
             try {
+                // The credential can be replaced before its flow publishes a different client.
+                if (!stillCurrent()) {
+                    retireOldState()
+                    return@launch
+                }
                 val result = block(client)
-                if (session === owner && owner.isCurrent(clients.value)) _state.value = result.copy(busy = false)
+                currentCoroutineContext().ensureActive()
+                if (stillCurrent()) _state.value = result.copy(busy = false)
+                else retireOldState()
             } catch (e: CancellationException) {
-                if (session === owner && owner.isCurrent(clients.value))
-                    _state.value = _state.value.copy(busy = false, details = null)
+                if (stillCurrent()) _state.value = _state.value.copy(busy = false, details = null)
+                else retireOldState()
                 throw e
             } catch (e: Exception) {
-                if (session !== owner || !owner.isCurrent(clients.value)) return@launch
+                if (!stillCurrent()) {
+                    retireOldState()
+                    return@launch
+                }
                 if (proposalCall) {
                     val id = when {
                         e is ResearchProposalRequiresLan -> R.string.research_proposal_lan
