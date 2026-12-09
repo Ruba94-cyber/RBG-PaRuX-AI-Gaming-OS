@@ -58,12 +58,54 @@ public sealed class DxgiAdapterMemoryBudgetTests
             ["luid_0x00000000_0x0000D2F1_phys_0"] = 7 * Gib,
             ["luid_0x00000000_0x0000AAAA_phys_0"] = 1 * Gib
         };
-        Assert.Equal(7 * Gib, PdhGpuAdapterMemory.TryMatchLuid(one, luid));
-        Assert.Null(PdhGpuAdapterMemory.TryMatchLuid(one, 0xBEEF)); // absent
+        Assert.Equal(7 * Gib, PdhMemoryCounterValues.TryMatchLuid(one, luid));
+        Assert.Null(PdhMemoryCounterValues.TryMatchLuid(one, 0xBEEF)); // absent
         one["luid_0x00000000_0x0000D2F1_phys_1"] = 2 * Gib;
-        Assert.Null(PdhGpuAdapterMemory.TryMatchLuid(one, luid)); // multi-phys: ambiguous
-        Assert.Equal(3 * Gib, PdhGpuAdapterMemory.TryMatchLuid(
+        Assert.Null(PdhMemoryCounterValues.TryMatchLuid(one, luid)); // multi-phys: ambiguous
+        Assert.Equal(3 * Gib, PdhMemoryCounterValues.TryMatchLuid(
             new Dictionary<string, long> { ["luid_0x00000001_0x00000002_phys_0"] = 3 * Gib }, (1L << 32) | 2));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("bad")]
+    [InlineData("0#1")]
+    [InlineData("4294967296")]
+    public void A_malformed_physical_instance_does_not_certify_adapter_memory(string suffix)
+    {
+        var row = new Dictionary<string, long> { ["luid_0x00000000_0x00000001_phys_" + suffix] = 15 };
+        Assert.Null(PdhMemoryCounterValues.TryMatchLuid(row, 1));
+    }
+
+    [Theory]
+    [InlineData(0u, 0L, 0L)]
+    [InlineData(1u, 67108864L, 67108864L)]
+    [InlineData(1u, -1L, -1L)]
+    [InlineData(0x800007d5u, 67108864L, -1L)]
+    public void Pdh_decode_keeps_valid_and_new_data_only(uint status, long bytes, long expected) =>
+        Assert.Equal(expected, PdhMemoryCounterValues.Decode(status, bytes));
+
+    [Theory]
+    [InlineData(4096u, 1024u, 16u, 24, true)]
+    [InlineData(4096u, 1024u, 64u, 24, false)]
+    [InlineData(4096u, 4097u, 16u, 24, false)]
+    [InlineData(10000u, 10000u, 257u, 24, false)]
+    [InlineData(4096u, 1024u, uint.MaxValue, 24, false)]
+    [InlineData(4096u, 1024u, 64u, 16, true)]
+    public void Pdh_read_neither_truncates_a_snapshot_nor_reads_beyond_its_record_area(
+        uint allocated, uint returnedBytes, uint items, int stride, bool expected) =>
+        Assert.Equal(expected, PdhMemoryCounterValues.IsCompleteArray(allocated, returnedBytes, items, stride));
+
+    [Fact]
+    public void Duplicate_exact_rows_are_ambiguous_even_when_one_value_is_unavailable()
+    {
+        const string first = "luid_0x00000000_0x00000001_phys_0";
+        const string second = "luid_0x00000000_0x00000002_phys_0";
+        KeyValuePair<string, long>[] raw = [new(first, 15), new(first.ToUpperInvariant(), -1), new(second, 0)];
+        Assert.Equal(PdhLuidMatch.Ambiguous, PdhMemoryCounterValues.Match(raw, 1, out _));
+        Assert.Null(PdhMemoryCounterValues.TryMatchLuid(raw, 1));
+        Assert.Equal(0L, PdhMemoryCounterValues.TryMatchLuid(raw, 2));
+        Assert.Equal(PdhLuidMatch.Invalid, PdhMemoryCounterValues.Match(new[] { raw[1] }, 1, out _));
     }
 
     [Fact]
@@ -199,10 +241,10 @@ public sealed class DxgiAdapterMemoryBudgetTests
     public void Pdh_match_distinguishes_absent_from_ambiguous()
     {
         var d = new Dictionary<string, long> { ["luid_0x00000000_0x00000001_phys_0"] = 1, ["luid_0x00000000_0x00000001_phys_1"] = 2 };
-        Assert.Equal(PdhLuidMatch.Ambiguous, PdhGpuAdapterMemory.Match(d, 1, out _));
-        Assert.Equal(PdhLuidMatch.Absent, PdhGpuAdapterMemory.Match(d, 2, out _));
+        Assert.Equal(PdhLuidMatch.Ambiguous, PdhMemoryCounterValues.Match(d, 1, out _));
+        Assert.Equal(PdhLuidMatch.Absent, PdhMemoryCounterValues.Match(d, 2, out _));
         d.Remove("luid_0x00000000_0x00000001_phys_1");
-        Assert.Equal(PdhLuidMatch.Found, PdhGpuAdapterMemory.Match(d, 1, out long v));
+        Assert.Equal(PdhLuidMatch.Found, PdhMemoryCounterValues.Match(d, 1, out long v));
         Assert.Equal(1, v);
     }
 

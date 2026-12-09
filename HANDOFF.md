@@ -1,3 +1,14 @@
+## 2026-12-09 -- Validate live PDH evidence before using dedicated VRAM
+
+- This commit (base `5cd63f5`) accepts both valid PDH counter statuses,
+  preserves duplicate instance rows, and verifies array completeness
+  before reading. An adapter with an invalid, ambiguous or malformed
+  physical-instance match reports unknown, not zero or guessed usage.
+- Four malformed instance names previously yielded a positive memory
+  count. Sixty-four targeted Linux-managed tests passed (0 failures).
+  The opt-in native DXGI sampling test was NOT RUN, as were live AMD/Intel,
+  physical eGPU disconnect and reference gaming measurements.
+
 ## 2026-12-09 -- Show when a goal is waiting for the PC to resume
 
 - This commit (base `614f0e1`) persists an availability wait for the exact

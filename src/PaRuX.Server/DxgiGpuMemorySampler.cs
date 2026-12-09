@@ -96,14 +96,14 @@ internal sealed class DxgiGpuMemorySampler : IGpuAdapterMemorySampler, IDisposab
             if (Marshal.IsComObject(factory)) Marshal.FinalReleaseComObject(factory);
         }
         if (result.Count == 0) return result;
-        IReadOnlyDictionary<string, long>? usage = _pdh.Read();
+        IReadOnlyList<KeyValuePair<string, long>>? usage = _pdh.Read();
         // New adapter since the persistent query was expanded: reopen once and retry.
         // Reopen only when an instance is ABSENT; an ambiguous match is not fixed by reopening.
-        if (usage is null || result.Any(r => PdhGpuAdapterMemory.Match(usage, r.Luid, out _) == PdhLuidMatch.Absent))
+        if (usage is null || result.Any(r => PdhMemoryCounterValues.Match(usage, r.Luid, out _) == PdhLuidMatch.Absent))
             usage = _pdh.Reset().Read();
         return result.Select(r => r with
         {
-            SystemDedicatedUsageBytes = usage is null ? null : PdhGpuAdapterMemory.TryMatchLuid(usage, r.Luid)
+            SystemDedicatedUsageBytes = usage is null ? null : PdhMemoryCounterValues.TryMatchLuid(usage, r.Luid)
         }).ToArray();
     }
 
@@ -191,7 +191,7 @@ internal sealed class PdhGpuAdapterMemory : IDisposable
     private bool _disposed;
 
     /// <summary>Reuses one query handle for the process lifetime; null on any failure.</summary>
-    internal IReadOnlyDictionary<string, long>? Read()
+    internal IReadOnlyList<KeyValuePair<string, long>>? Read()
     {
         IntPtr buffer = IntPtr.Zero;
         lock (_gate)
@@ -203,20 +203,23 @@ internal sealed class PdhGpuAdapterMemory : IDisposable
                 uint size = 0, count = 0;
                 if (PdhGetFormattedCounterArrayW(_counter, PdhFmtLarge, ref size, ref count, IntPtr.Zero) != PdhMoreData
                     || size == 0 || size > 4 * 1024 * 1024) return null;
-                buffer = Marshal.AllocHGlobal((int)size);
+                uint allocated = size;
+                buffer = Marshal.AllocHGlobal((int)allocated);
                 if (PdhGetFormattedCounterArrayW(_counter, PdhFmtLarge, ref size, ref count, buffer) != 0) return null;
                 int stride = IntPtr.Size == 8 ? 24 : 16;
+                if (!PdhMemoryCounterValues.IsCompleteArray(allocated, size, count, stride)) return null;
                 int valueOffset = IntPtr.Size == 8 ? 16 : 8;
-                var result = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < count && i < 256; i++)
+                var result = new List<KeyValuePair<string, long>>((int)count);
+                for (int i = 0; i < count; i++)
                 {
                     IntPtr item = buffer + i * stride;
                     string? name = Marshal.PtrToStringUni(Marshal.ReadIntPtr(item));
+                    if (string.IsNullOrEmpty(name)) continue;
                     uint status = (uint)Marshal.ReadInt32(item, IntPtr.Size);
-                    if (string.IsNullOrEmpty(name) || status != 0) continue; // PDH_CSTATUS_VALID_DATA only
                     long value = Marshal.ReadInt64(item, valueOffset);
-                    if (value < 0) continue;
-                    result[name] = value;
+                    // Keep all named rows, including duplicate or unusable readings.
+                    // Dropping one could turn an ambiguous LUID into a trusted value.
+                    result.Add(new(name, PdhMemoryCounterValues.Decode(status, value)));
                 }
                 return result;
             }
@@ -257,27 +260,6 @@ internal sealed class PdhGpuAdapterMemory : IDisposable
         _counter = IntPtr.Zero;
     }
 
-    /// <summary>Instance names look like "luid_0x00000000_0x0000D2F1_phys_0". Exactly one instance
-    /// for the LUID is required; none or several (multi-node/phys) is ambiguous and returns null.</summary>
-    internal static long? TryMatchLuid(IReadOnlyDictionary<string, long> byInstance, long luid) =>
-        Match(byInstance, luid, out long value) == PdhLuidMatch.Found ? value : null;
-
-    internal static PdhLuidMatch Match(IReadOnlyDictionary<string, long> byInstance, long luid, out long value)
-    {
-        value = 0;
-        uint high = (uint)((ulong)luid >> 32), low = (uint)((ulong)luid & 0xFFFFFFFF);
-        string prefix = $"luid_0x{high:X8}_0x{low:X8}_phys_";
-        bool found = false;
-        foreach (KeyValuePair<string, long> kv in byInstance)
-        {
-            if (!kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-            if (found) return PdhLuidMatch.Ambiguous;
-            found = true;
-            value = kv.Value;
-        }
-        return found ? PdhLuidMatch.Found : PdhLuidMatch.Absent;
-    }
-
     [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
     private static extern uint PdhOpenQueryW(string? source, IntPtr userData, out IntPtr query);
     [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
@@ -289,4 +271,54 @@ internal sealed class PdhGpuAdapterMemory : IDisposable
     [DllImport("pdh.dll")] private static extern uint PdhCloseQuery(IntPtr query);
 }
 
-internal enum PdhLuidMatch { Absent, Ambiguous, Found }
+internal enum PdhLuidMatch { Absent, Ambiguous, Invalid, Found }
+
+internal static class PdhMemoryCounterValues
+{
+    internal static bool IsCompleteArray(uint allocated, uint returnedBytes, uint items, int stride) =>
+        stride is 16 or 24 && returnedBytes > 0 && returnedBytes <= allocated && items <= 256
+        && (ulong)items * (uint)stride <= returnedBytes;
+
+    // PDH_CSTATUS_VALID_DATA (0) and PDH_CSTATUS_NEW_DATA (1) are both successful:
+    // https://learn.microsoft.com/windows/win32/perfctrs/checking-pdh-interface-return-values
+    internal static long Decode(uint status, long bytes) => status is 0 or 1 && bytes >= 0 ? bytes : -1;
+
+    /// <summary>Instance names look like "luid_0x00000000_0x0000D2F1_phys_0". Exactly one instance
+    /// for the LUID is required; none or several (multi-node/phys) is ambiguous and returns null.</summary>
+    internal static long? TryMatchLuid(IEnumerable<KeyValuePair<string, long>> byInstance, long luid) =>
+        Match(byInstance, luid, out long value) == PdhLuidMatch.Found ? value : null;
+
+    internal static PdhLuidMatch Match(IEnumerable<KeyValuePair<string, long>> byInstance, long luid, out long value)
+    {
+        value = 0;
+        uint high = (uint)((ulong)luid >> 32), low = (uint)((ulong)luid & 0xFFFFFFFF);
+        string prefix = $"luid_0x{high:X8}_0x{low:X8}_phys_";
+        PdhLuidMatch match = PdhLuidMatch.Absent;
+        foreach (KeyValuePair<string, long> entry in byInstance)
+        {
+            if (entry.Key is not { } name || !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (match != PdhLuidMatch.Absent)
+            {
+                value = 0;
+                return PdhLuidMatch.Ambiguous;
+            }
+            if (entry.Value < 0 || !PdhMemoryCounterValues.IsPhysicalIndex(name.AsSpan(prefix.Length)))
+                match = PdhLuidMatch.Invalid;
+            else
+            {
+                match = PdhLuidMatch.Found;
+                value = entry.Value;
+            }
+        }
+        return match;
+    }
+
+    internal static bool IsPhysicalIndex(ReadOnlySpan<char> tail)
+    {
+        if (tail.Length is < 1 or > 10) return false;
+        foreach (char digit in tail)
+            if (!char.IsAsciiDigit(digit)) return false;
+        return uint.TryParse(tail, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out _);
+    }
+}
