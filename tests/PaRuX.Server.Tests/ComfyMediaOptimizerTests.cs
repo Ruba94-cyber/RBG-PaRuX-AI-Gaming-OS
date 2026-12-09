@@ -220,6 +220,29 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         Assert.Equal("measured_locally", adopted.Provenance);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_equal_warm_time_keeps_the_earlier_candidate_without_using_diagnostic_vram(bool unknown)
+    {
+        FakeHarness h = Scripted((fixture, key) =>
+        {
+            fixture.Script[key("planned-fp16acc")] = (31, 8.2, 9000, 0.995, false);
+            if (unknown)
+                fixture.TransformRun = (route, run) => route == key("planned-fp8") ? run with { PeakVramBytes = null } : run;
+        });
+        var (optimizer, _, history) = Make(h);
+
+        ComfyOptimizationRecord result = await optimizer.RunAsync(false, default);
+
+        Assert.Equal("planned-fp16acc", result.ChosenId);
+        var other = Assert.Single(result.Candidates, row => row.Id == "planned-fp8");
+        Assert.Equal(unknown ? (long?)null : 8000L << 20, other.PeakVramBytes);
+        Assert.Equal(unknown ? (long?)null : 8000L << 20,
+            Assert.Single(history.List(), row => row.LaunchPlan.StartsWith("planned-fp8", StringComparison.Ordinal))
+                .PeakMemoryBytes);
+    }
+
     [Fact]
     public async Task Input_hashing_only_runs_by_request_and_is_saved_only_with_calibration()
     {

@@ -585,12 +585,13 @@ print(json.dumps(out))";
         info.Environment["PYTHONUTF8"] = "1";
 
         using var sampler = new VramSampler(_o.NvidiaSmi);
-        sampler.Start();
         Process? process = null;
         var log = new StringBuilder();
         try
         {
+            await sampler.StartAsync(ct).ConfigureAwait(false);
             await Task.Delay(700, ct).ConfigureAwait(false); // let the sampler read the idle baseline
+            sampler.MarkWorkloadStart();
             var startClock = Stopwatch.StartNew();
             process = Process.Start(info) ?? throw new InvalidOperationException("ComfyUI did not start.");
             ChildProcessJob.Assign(process);
@@ -619,7 +620,8 @@ print(json.dumps(out))";
                 // Cold is elapsed from process start through first output. Warm samples time only the individual jobs.
                 samples.Add(i == 0 ? sample with { Seconds = startClock.Elapsed.TotalSeconds } : sample);
             }
-            var result = new ComfyCandidateRun(samples, sampler.PeakAboveBaseline(), startup);
+            long? diagnosticVram = await sampler.FinishAsync(ct).ConfigureAwait(false);
+            var result = new ComfyCandidateRun(samples, diagnosticVram, startup);
             ComfyMediaOptimizer.ValidateSamples(result, warmRuns);
             if (expected is not null) EnsureCurrentTarget(expected);
             return result;
@@ -1014,41 +1016,80 @@ print(json.dumps({'identical': False, 'ssim': float(ssim.mean())}))";
 
     private static string Clip(string? v) { string t = (v ?? "").Replace('\n', ' ').Replace('\r', ' '); return t.Length <= 400 ? t : t[..400]; }
 
-    /// <summary>Polls <c>nvidia-smi</c> every 200 ms for used VRAM; peak is reported above the idle baseline seen before ComfyUI started.</summary>
-    private sealed class VramSampler : IDisposable
+    /// <summary>Optional whole-adapter diagnostic, not per-process VRAM. A complete
+    /// inventory is read once on each side of the continuous UUID-bearing stream.</summary>
+    private sealed class VramSampler(string exe) : IDisposable
     {
-        private readonly string _exe;
+        private const long MaximumSampleGapMs = 2000;
+        private readonly ComfyCalibrationVramObservation _observation = new();
+        private readonly object _gate = new();
         private Process? _p;
-        private long _baseline = -1, _peak;
-        private int _readings;
-        internal VramSampler(string exe) => _exe = exe;
+        private bool _workloadStarted;
+        private bool _finished;
+        private bool _streamBroken;
+        private long _lastSampleAt;
 
-        internal void Start()
+        internal async Task StartAsync(CancellationToken ct)
         {
-            var info = new ProcessStartInfo { FileName = _exe, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-            foreach (string a in new[] { "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-lms", "200" }) info.ArgumentList.Add(a);
+            string? snapshot = await ReadInventoryAsync(ct).ConfigureAwait(false);
+            if (!_observation.ObserveInventory(snapshot, final: false)) return;
+            var info = new ProcessStartInfo
+            {
+                FileName = exe, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+            };
+            foreach (string arg in (ComfyCalibrationVramObservation.QueryArguments + " --loop-ms=200").Split(' '))
+                info.ArgumentList.Add(arg);
             try
             {
                 _p = Process.Start(info);
                 if (_p is null) return;
                 _p.OutputDataReceived += (_, e) =>
                 {
-                    if (e.Data is null || !long.TryParse(e.Data.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long mib)) return;
-                    long bytes = mib * 1048576L;
-                    lock (this)
+                    lock (_gate)
                     {
-                        _readings++;
-                        if (_readings <= 2) _baseline = _baseline < 0 ? bytes : Math.Min(_baseline, bytes);
-                        else _peak = Math.Max(_peak, bytes);
+                        if (_finished) return;
+                        long now = Environment.TickCount64;
+                        if (e.Data is null || (_lastSampleAt != 0 && now - _lastSampleAt > MaximumSampleGapMs))
+                            _streamBroken = true;
+                        _lastSampleAt = now;
+                        _observation.AddSample(e.Data, _workloadStarted);
                     }
                 };
                 _p.BeginOutputReadLine();
             }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { _p = null; }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+            {
+                lock (_gate) _streamBroken = true;
+            }
         }
 
-        internal long PeakAboveBaseline() { lock (this) return Math.Max(0, _peak - Math.Max(0, _baseline)); }
-        internal void Stop() { Kill(_p); }
-        public void Dispose() { Kill(_p); _p?.Dispose(); }
+        internal void MarkWorkloadStart()
+        {
+            lock (_gate) _workloadStarted = true;
+        }
+
+        internal async Task<long?> FinishAsync(CancellationToken ct)
+        {
+            lock (_gate)
+            {
+                _finished = true;
+                if (_streamBroken || _lastSampleAt == 0 || Environment.TickCount64 - _lastSampleAt > MaximumSampleGapMs)
+                    return null;
+            }
+            Stop();
+            string? snapshot = await ReadInventoryAsync(ct).ConfigureAwait(false);
+            _observation.ObserveInventory(snapshot, final: true);
+            return _observation.PeakDeltaBytes;
+        }
+
+        private async Task<string?> ReadInventoryAsync(CancellationToken ct)
+        {
+            var query = await NvidiaSmiProbe.QueryAsync(NvidiaSmiProbe.RunProcessAsync, new[] { exe },
+                ComfyCalibrationVramObservation.QueryArguments, NvidiaSmiProbe.Timeout, ct).ConfigureAwait(false);
+            return query.Stdout;
+        }
+
+        internal void Stop() => Kill(_p);
+        public void Dispose() { Stop(); _p?.Dispose(); }
     }
 }

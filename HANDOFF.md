@@ -1,3 +1,19 @@
+## 2026-12-09 -- Keep ambiguous calibration VRAM unknown
+
+- This commit (base `7690c579`) admits a diagnostic whole-adapter
+  NVIDIA memory delta only when observations establish one stable
+  adapter across bounded complete inventories and the continuous
+  sampler. Multi-adapter, changed, incomplete and unsupported
+  observations remain unknown, distinct from a measured zero.
+  The identifier is not persisted or exported.
+- Equal warm timings keep the earlier candidate; the diagnostic
+  delta cannot break ties or identify the executing accelerator.
+  The complete inventory observations run outside timed samples.
+- 103 focused Release managed tests passed, zero failed/skipped;
+  seven exact plan contract cases passed separately. Actual
+  Windows nvidia-smi, benchmark overhead, and rendering GPU
+  attribution are NOT RUN.
+
 ## 2026-12-09 -- Attest the private Comfy calibration HTTP peer
 
 - This commit (base `5d5c16df`) binds the private calibration

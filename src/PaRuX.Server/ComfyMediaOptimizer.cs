@@ -21,7 +21,7 @@ internal sealed record ComfyEngineSnapshot(
 
 internal sealed record ComfyRunSample(long Seed, double Seconds, string ImagePath);
 /// <summary>One candidate's measured runs. Samples[0] is the cold run (process start + first load); the rest are warm.</summary>
-internal sealed record ComfyCandidateRun(IReadOnlyList<ComfyRunSample> Samples, long PeakVramBytes, double StartupSeconds);
+internal sealed record ComfyCandidateRun(IReadOnlyList<ComfyRunSample> Samples, long? PeakVramBytes, double StartupSeconds);
 internal sealed record ComfyImageComparison(bool PixelIdentical, double Ssim);
 internal sealed class ComfyCalibrationTargetChangedException() : InvalidOperationException(
     "The selected calibration model, companion or workflow changed. No tuning result was saved.") { }
@@ -387,7 +387,7 @@ internal sealed class ComfyMediaOptimizer
     {
         if (warmRuns < 0 || run.Samples.Count != (long)warmRuns + 1
             || !double.IsFinite(run.StartupSeconds) || run.StartupSeconds < 0
-            || run.PeakVramBytes < 0)
+            || run.PeakVramBytes is < 0)
             throw new InvalidOperationException("The run did not produce the complete calibration measurements.");
         for (int i = 0; i < run.Samples.Count; i++)
         {
@@ -700,8 +700,9 @@ internal sealed class ComfyMediaOptimizer
                 if (winPct < MinimumWinPercent) { c.Detail = $"warm {winPct:+0.0;-0.0}% vs default: below the {MinimumWinPercent:0.#}% noise margin"; continue; }
                 if (coldRegress > MaximumColdRegressionPercent) { c.Detail = $"warm {winPct:+0.0;-0.0}% but cold {coldRegress:+0.0;-0.0}% slower"; continue; }
                 c.Detail = $"warm {winPct:+0.0;-0.0}% vs default, cold {coldRegress:+0.0;-0.0}%";
-                if (best is null || c.WarmSeconds < best.WarmSeconds
-                    || (c.WarmSeconds == best.WarmSeconds && c.PeakVramBytes < best.PeakVramBytes)) best = c;
+                // Memory deltas describe observed whole-adapter inventory, not this
+                // job. Equal measured time keeps the earlier deterministic candidate.
+                if (best is null || c.WarmSeconds < best.WarmSeconds) best = c;
             }
             (string id0, string label0, ComfyLaunchPlan plan0) chosen = best is null
                 ? candidates[0] : candidates.First(c => c.Id == best.Id);
@@ -718,7 +719,7 @@ internal sealed class ComfyMediaOptimizer
                 best.Status = "ok";
                 record.Outcome = "improved";
                 record.Summary = $"{best.Label}: warm {baseline.WarmSeconds:0.00} -> {best.WarmSeconds:0.00} s, cold {baseline.ColdSeconds:0.00} -> {best.ColdSeconds:0.00} s, "
-                    + $"peak VRAM {Mb(baseline.PeakVramBytes)} -> {Mb(best.PeakVramBytes)}, image SSIM {best.MinSsim:0.0000}; measured locally.";
+                    + $"diagnostic adapter VRAM delta {Mb(baseline.PeakVramBytes)} -> {Mb(best.PeakVramBytes)}, image SSIM {best.MinSsim:0.0000}; measured locally.";
             }
             _harness.EnsureCurrentTarget(snap);
             record.InputReceipt = inputs?.Receipt;
