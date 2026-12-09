@@ -271,6 +271,8 @@ private fun SharedDraft(draft: ResearchSavedDraftDto) {
             else Text(stringResource(R.string.research_schedule_design_model, file) + draftRouteText(design.route) +
                 if (design.usedStandardFallback) " " + stringResource(R.string.research_schedule_draft_fallback) else "")
         }
+        if (draft.printableDesignRequested && !idea.printablePairRecorded)
+            Text(stringResource(R.string.research_schedule_design_no_pair))
         idea.evidenceIds.forEach { id ->
             evidence.getOrNull(id - 1)?.let { quote ->
                 Text(stringResource(R.string.research_schedule_draft_quote, quote.sourceIndex, quote.quote),

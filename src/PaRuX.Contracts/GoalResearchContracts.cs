@@ -59,7 +59,8 @@ public sealed record GoalResearchSavedCollection(Guid RunId, DateTimeOffset Save
 public sealed record GoalResearchSocialPostView(string Hook, string Body, string CallToAction);
 public sealed record GoalResearchDraftIdeaView(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds,
     string? StlPath = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchSocialPostView? SocialPost = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchDesignObservation? Design = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchDesignObservation? Design = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PrintablePairRecorded = false);
 /// <summary>Observed design provider for a successful pair, not a byte hash or performance measurement.</summary>
 public sealed record GoalResearchDesignObservation(string Kind, string? ModelFile = null,
     bool UsedStandardFallback = false, GoalResearchStageRouteView? Route = null);
@@ -71,7 +72,8 @@ public sealed record GoalResearchSavedDraft(Guid RunId, string Outcome, IReadOnl
     IReadOnlyList<GoalResearchDraftIdeaView>? Ideas = null, string? ExtractionModel = null, string? SynthesisModel = null,
     bool ExtractionUsedFallback = false, bool SynthesisUsedFallback = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchStageRouteView? ExtractionRoute = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchStageRouteView? SynthesisRoute = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchStageRouteView? SynthesisRoute = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PrintableDesignRequested = false);
 public sealed record GoalResearchOwnerDraft(string PrivateGoal, int MaximumIdeas, GoalResearchSavedDraft? LastDraft,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OutputFormat = null);
 public sealed record GoalResearchScheduleDetails(GoalResearchScheduleOverview Overview,

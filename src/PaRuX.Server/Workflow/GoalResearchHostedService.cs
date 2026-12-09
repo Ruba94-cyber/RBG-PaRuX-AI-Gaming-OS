@@ -124,12 +124,15 @@ internal sealed class GoalResearchHostedService : BackgroundService
             var draft = await _drafts!.RunAsync(recipe, result, _clock.GetUtcNow(), ct,
                 () => CheckAvailable(run, cancellation)).ConfigureAwait(false);
             CheckAvailable(run, cancellation);
-            if (!recipe.IsSocial && _design is not null && draft.Draft is { } body && GoalResearchObjects.Wanted(recipe.PrivateGoal))
+            bool printing = !recipe.IsSocial && GoalResearchObjects.Wanted(recipe.PrivateGoal);
+            if (printing && draft.Draft is { } body)
+                draft = draft with { Draft = body with { PrintableDesignRequested = true } };
+            if (printing && _design is not null && draft.Draft is { } printable)
             {
                 // Printable files take minutes each; running out of that time keeps the ideas and the files already made.
                 cancellation.CancelAfter(GoalResearchObjects.Budget + TimeSpan.FromMinutes(2));
                 string folder = _schedules.ObjectsDirectory(run.Approval.Revision);
-                var prepared = await GoalResearchObjects.PrepareAsync(body, folder, _design,
+                var prepared = await GoalResearchObjects.PrepareAsync(printable, folder, _design,
                     () => CheckAvailable(run, cancellation), GoalResearchObjects.Budget, ct).ConfigureAwait(false);
                 bool attemptedSave = false;
                 GoalResearchDraft? replaced;

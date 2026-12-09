@@ -66,7 +66,7 @@ data class ResearchDraftQuoteDto(val sourceIndex: Int, val quote: String)
 @Serializable
 data class ResearchDraftIdeaDto(
     val idea: String, val uncertainty: String, val evidenceIds: List<Int>,
-    val design: ResearchDesignObservationDto? = null
+    val design: ResearchDesignObservationDto? = null, val printablePairRecorded: Boolean = false
 )
 
 @Serializable
@@ -100,7 +100,8 @@ data class ResearchSavedDraftDto(
     val extractionUsedFallback: Boolean = false,
     val synthesisUsedFallback: Boolean = false,
     val extractionRoute: ResearchStageRouteDto? = null,
-    val synthesisRoute: ResearchStageRouteDto? = null
+    val synthesisRoute: ResearchStageRouteDto? = null,
+    val printableDesignRequested: Boolean = false
 )
 
 @Serializable

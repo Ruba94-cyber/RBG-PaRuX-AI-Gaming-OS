@@ -14,7 +14,8 @@ internal sealed record GoalResearchDraftIdea(string Idea, string Uncertainty, IR
 internal sealed record GoalResearchDraft(
     IReadOnlyList<GoalResearchDraftQuote> Evidence, IReadOnlyList<GoalResearchDraftIdea> Ideas,
     string ExtractionModel, string SynthesisModel, bool ExtractionUsedFallback, bool SynthesisUsedFallback,
-    GoalResearchStageRouteView? ExtractionRoute = null, GoalResearchStageRouteView? SynthesisRoute = null);
+    GoalResearchStageRouteView? ExtractionRoute = null, GoalResearchStageRouteView? SynthesisRoute = null,
+    bool PrintableDesignRequested = false);
 internal sealed record GoalResearchDraftResult(GoalResearchDraftOutcome Outcome, GoalResearchDraft? Draft = null);
 
 /// <summary>Produces suggestions for review, not verified claims. Source/model content is never executable.</summary>
@@ -133,7 +134,8 @@ internal sealed class GoalResearchDraftPipeline
     internal static bool IsValidDraftReceipt(GoalResearchDraft draft, GoalResearchDraftRecipe recipe,
         GoalResearchBatchResult sources)
     {
-        if (!ModelName(draft.ExtractionModel) || !ModelName(draft.SynthesisModel)
+        if (recipe.IsSocial && draft.PrintableDesignRequested
+            || !ModelName(draft.ExtractionModel) || !ModelName(draft.SynthesisModel)
             || !GoalResearchLocalStage.ValidStageRoute(draft.ExtractionRoute, GoalResearchStage.ExtractEvidence)
             || !GoalResearchLocalStage.ValidStageRoute(draft.SynthesisRoute, GoalResearchStage.SynthesizeDraft)
             || draft.Evidence is not { Count: > 0 and <= MaxEvidence }

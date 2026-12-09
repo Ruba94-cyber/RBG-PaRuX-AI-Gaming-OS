@@ -27,7 +27,15 @@ public sealed class GoalResearchObjectsTests : IDisposable
     [InlineData("Propose ten 3D-printable product ideas", true)]
     [InlineData("Idee da stampare in 3D", true)]
     [InlineData("Give me the STL of each idea", true)]
+    [InlineData("Proponi idee 3D stampabili per organizzare i cavi", true)]
     [InlineData("Summarise what is new about local AI models", false)]
+    [InlineData("Find animation fans talking about 3D scenes", false)]
+    [InlineData("Print the report about recent 3D animation", false)]
+    [InlineData("Trova spunti per storie 3D e video", false)]
+    [InlineData("Find 3D printing trends without generating files", false)]
+    [InlineData("For 3D printing ideas, text only and no STL", false)]
+    [InlineData("Cerca spunti per la stampa 3D senza generare file", false)]
+    [InlineData("Trova idee 3D stampabili, non creare STL", false)]
     public void Only_goals_about_3d_printing_get_files(string goal, bool wanted) =>
         Assert.Equal(wanted, GoalResearchObjects.Wanted(goal));
 

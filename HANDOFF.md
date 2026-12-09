@@ -1,3 +1,17 @@
+## 2026-12-09 — Keep text-only 3D research out of printable design
+
+- Printable asset generation needs explicit STL or 3D-printing intent. Supported
+  English and Italian text-only/no-file wording prevents it, while the researched
+  text draft still saves. Ordinary 3D animation and story research does not start
+  the longer printable worker.
+- Desktop and authorized paired Android can tell that printing was requested even
+  if no pair was saved. The phone receives only a receipt flag, never a disk path,
+  and an absent file is not silently reported as a successful design.
+- Linux Release: 322 xUnit tests passed (7 plan contracts), and the Kotlin/
+  Compose source-linked gate passed 12 JVM tests with both language resources.
+  WinUI parsed; native Windows, actual local runtime load and physical Android
+  remain NOT RUN.
+
 ## 2026-12-09 — Check which tool a local model chooses without executing it
 
 - Model Hub offers four bounded tool-selection and restraint cases on the exact

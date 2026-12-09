@@ -753,7 +753,7 @@ namespace PaRuX.Views
                 + FormatDraftRoute(draft.SynthesisRoute)
                 + (draft.SynthesisUsedFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty));
             // A printing draft names the ideas that got no STL, so a missing file is never silent.
-            bool printing = ideas.Any(idea => idea.StlPath is not null);
+            bool printing = draft.PrintableDesignRequested || ideas.Any(idea => idea.PrintablePairRecorded);
             foreach (var idea in ideas)
             {
                 if (idea.SocialPost is { } post)
@@ -769,8 +769,8 @@ namespace PaRuX.Views
                 if (idea.StlPath is { } stl)
                     add(T("Printable STL (check it in your slicer first): ", "STL stampabile (controllalo prima nello slicer): ") + stl);
                 else if (printing)
-                    add(T("No STL for this idea: the local model's design was not printable or did not finish in time.",
-                        "Nessun STL per questa idea: il progetto del modello locale non era stampabile o non è finito in tempo."));
+                    add(T("No printable file is available for this idea. The text is still available.",
+                        "Non è disponibile un file stampabile per questa idea. Il testo resta disponibile."));
                 if (idea.Design is { Kind: "reference_template" })
                     add(T("Design: local template (no AI model).", "Progetto: modello geometrico locale (senza IA)."));
                 else if (idea.Design is { Kind: "local_model", ModelFile: { } model } observed)

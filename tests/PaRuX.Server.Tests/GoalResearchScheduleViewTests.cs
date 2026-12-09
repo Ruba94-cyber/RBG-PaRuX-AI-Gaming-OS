@@ -242,6 +242,7 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.Equal("Private generated idea.", Assert.Single(shared.LastDraft.Ideas!).Idea);
         Assert.Equal(stageRoute, shared.LastDraft.SynthesisRoute);
         Assert.Equal(observed, Assert.Single(shared.LastDraft.Ideas!).Design);
+        Assert.True(Assert.Single(shared.LastDraft.Ideas!).PrintablePairRecorded);
         Assert.Null(Assert.Single(shared.LastDraft.Ideas!).StlPath);
         Assert.False(System.Text.Json.JsonSerializer.Serialize(shared).Contains(privateGoal));
         var replacement = Guid.NewGuid().ToString("N");

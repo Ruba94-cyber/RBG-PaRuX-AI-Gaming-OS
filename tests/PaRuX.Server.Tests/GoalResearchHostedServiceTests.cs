@@ -371,6 +371,49 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Text_only_3d_goal_saves_the_draft_without_running_the_printable_designer()
+    {
+        string revision = ApproveDraft("Find trends in 3D printing without generating files.");
+        _clock.Now = _clock.Now.AddHours(1);
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) =>
+            Task.FromResult<GoalResearchStageOutput?>(new(stage == GoalResearchStage.ExtractEvidence ? Evidence : Idea,
+                "fixture.gguf", "standard", false)));
+        using var host = Host((_, _, _) => Task.FromResult(Leads()),
+            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now,
+                new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"))),
+            drafts: pipeline, design: (_, _) => throw new InvalidOperationException("Text-only goal must not start design."));
+
+        await host.TickAsync(default);
+        var state = Schedules.Read(revision)!;
+        Assert.Equal(GoalResearchRunOutcome.Completed, state.LastOutcome);
+        var draft = state.LastCollection!.DraftResult!.Draft!;
+        Assert.False(draft.PrintableDesignRequested);
+        Assert.Null(Assert.Single(draft.Ideas).StlFile);
+        Assert.False(Directory.Exists(Schedules.ObjectsDirectory(revision)));
+    }
+
+    [Fact]
+    public async Task Printing_goal_keeps_text_and_the_missing_asset_fact_when_designer_is_unavailable()
+    {
+        string revision = ApproveDraft("Propose useful ideas for 3D printing.");
+        _clock.Now = _clock.Now.AddHours(1);
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) =>
+            Task.FromResult<GoalResearchStageOutput?>(new(stage == GoalResearchStage.ExtractEvidence ? Evidence : Idea,
+                "fixture.gguf", "standard", false)));
+        using var host = Host((_, _, _) => Task.FromResult(Leads()),
+            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now,
+                new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"))),
+            drafts: pipeline);
+        await host.TickAsync(default);
+        var desk = GoalResearchScheduleView.Read(Approvals, Schedules, revision)!.OwnerDraft!.LastDraft!;
+        Assert.Equal("ready", desk.Outcome);
+        Assert.True(desk.PrintableDesignRequested);
+        var idea = Assert.Single(desk.Ideas!);
+        Assert.Null(idea.StlPath);
+        Assert.False(idea.PrintablePairRecorded);
+    }
+
+    [Fact]
     public async Task Scheduled_draft_keeps_undated_source_receipt_but_does_not_invoke_local_model()
     {
         string revision = ApproveDraft();

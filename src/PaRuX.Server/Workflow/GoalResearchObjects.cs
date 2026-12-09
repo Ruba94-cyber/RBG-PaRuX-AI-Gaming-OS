@@ -8,12 +8,24 @@ internal static class GoalResearchObjects
 {
     internal static readonly TimeSpan Budget = TimeSpan.FromMinutes(40);
 
-    private static readonly Regex WantedRx = new(@"\b(?:stl|3[\s-]?d)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private const RegexOptions IntentMatching = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+    private static readonly Regex StlIntent = new(@"\bstl\b", IntentMatching);
+    private const string PrintTerm = @"(?:print(?:ed|ing|able|er|ers)?|stamp(?:a|are|ato|ata|ati|ate|abile|abili|ante|anti))";
+    private static readonly Regex ThreeDimensionalPrinting = new(
+        @"\b(?:3[\s-]?d[\s-]+(?:(?:models?|objects?)\s+for\s+)?" + PrintTerm
+        + "|" + PrintTerm + @"[\s-]+(?:in\s+)?3[\s-]?d)\b", IntentMatching);
+    private static readonly Regex NoFiles = new(
+        @"\b(?:without\s+(?:(?:generating|creating|making)\s+)?(?:(?:any|an?)\s+)?(?:files|stls?|artifacts)|"
+        + @"do\s+not\s+(?:generate|create|make)\s+(?:(?:any|an?)\s+)?(?:files|stls?|artifacts)|"
+        + @"(?:no\s+(?:stls?|files)|text[\s-]+only)|"
+        + @"senza\s+(?:(?:generare|creare)\s+)?(?:(?:un|uno)\s+)?(?:file|stl|allegati)|"
+        + @"non\s+(?:generare|creare)\s+(?:file|stl|allegati)|solo\s+testo)\b", IntentMatching);
     // Each run tags its files, so a run stopped half way never puts a new file under an older draft's idea.
     // Untagged names come from drafts saved before tagging.
     private static readonly Regex FileRx = new(@"^idea-\d{1,2}(?:-[0-9a-f]{8})?\.stl\z", RegexOptions.CultureInvariant);
 
-    internal static bool Wanted(string goal) => WantedRx.IsMatch(goal);
+    internal static bool Wanted(string goal) =>
+        !NoFiles.IsMatch(goal) && (StlIntent.IsMatch(goal) || ThreeDimensionalPrinting.IsMatch(goal));
 
     internal static bool IsFileName(string name) => FileRx.IsMatch(name);
 

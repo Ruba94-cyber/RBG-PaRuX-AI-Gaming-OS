@@ -90,9 +90,10 @@ class ResearchSchedulePolicyTest {
               }},
               "lastDraft":{"runId":"run","outcome":"ready","evidence":[{"sourceIndex":1,"quote":"Tested lightweight mounts on replicas."}],
                 "ideas":[{"idea":"Try a lightweight mount.","uncertainty":"Weight not reported.","evidenceIds":[1],
+                  "printablePairRecorded":true,
                   "design":{"kind":"local_model","modelFile":"design.gguf","usedStandardFallback":true,
                   "route":{"requestedRole":"coding","resolvedRole":"standard","runtimeBackend":"text-vulkan"}}}],
-                "extractionModel":"small.gguf","synthesisModel":"draft.gguf",
+                "extractionModel":"small.gguf","synthesisModel":"draft.gguf","printableDesignRequested":true,
                 "synthesisRoute":{"requestedRole":"reasoning","resolvedRole":"standard","runtimeBackend":"text-cuda"}}
             }
         """.trimIndent()
@@ -100,6 +101,8 @@ class ResearchSchedulePolicyTest {
         assertFalse(detail.overview.canChangeSchedule)
         val draft = detail.sharedDraft()!!
         assertEquals("Try a lightweight mount.", draft.ideas!!.single().idea)
+        assertTrue(draft.printableDesignRequested)
+        assertTrue(draft.ideas.single().printablePairRecorded)
         val design = draft.ideas.single().design!!
         assertEquals("design.gguf", design.modelFile)
         assertTrue(design.isDisplayable())
