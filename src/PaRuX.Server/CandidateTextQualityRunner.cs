@@ -622,13 +622,24 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
             cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) throw new IOException("Local performance runtime request failed.");
         await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadPerformanceResponseAsync(stream, _alias, timer, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<TextPerformanceCompletion> ReadPerformanceResponseAsync(Stream stream, string alias,
+        Stopwatch timer, CancellationToken cancellationToken)
+    {
         using var boundedStream = new BoundedReadStream(stream, MaximumPerformanceStreamBytes);
-        using var reader = new StreamReader(boundedStream, Encoding.UTF8, false, 4096, leaveOpen: true);
-        var parser = new CandidatePerformanceStreamParser(_alias, CandidateTextPerformanceWorkload.MaximumGeneratedTokens);
+        using var reader = new StreamReader(boundedStream, StrictCompletionUtf8, false, 4096, leaveOpen: true);
+        var parser = new CandidatePerformanceStreamParser(alias, CandidateTextPerformanceWorkload.MaximumGeneratedTokens);
         var frames = new BoundedSseLineReader(reader);
-        while (await frames.ReadFramedLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+        try
         {
-            parser.AcceptLine(line.Text, timer.Elapsed.TotalMilliseconds, line.IsTerminated);
+            while (await frames.ReadFramedLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+                parser.AcceptLine(line.Text, timer.Elapsed.TotalMilliseconds, line.IsTerminated);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw PerformanceStreamException.Create("stream_malformed", "Local performance stream is not valid UTF-8.");
         }
         timer.Stop();
         return parser.Complete(timer.Elapsed.TotalMilliseconds);

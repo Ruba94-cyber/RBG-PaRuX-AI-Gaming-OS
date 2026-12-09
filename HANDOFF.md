@@ -1,3 +1,18 @@
+## 2026-12-09 -- Refuse malformed encoding in candidate measurements
+
+- This commit (base `8266de20`) shares the production byte reader with
+  its transport tests and uses strict UTF-8 for candidate performance
+  frames. Replacement characters from invalid bytes cannot be counted
+  as valid measurement evidence. The bounded stream and terminal rules
+  are unchanged.
+- 188 focused Release managed tests passed, zero failed or skipped.
+  The byte-level fixture accepts a valid UTF-8 comment on a genuine
+  captured stream and refuses the malformed variant.
+- A separate actual single-alias b13099/SmolLM2 Q4_K_M Linux CPU smoke
+  passed through the same production method (39 input, 96 output tokens).
+  No score was stored and no candidate was promoted. Native Windows
+  cohort measurement and AUTO activation remain NOT RUN or disabled.
+
 ## 2026-12-09 -- Validate the buffered and streamed Kokoro waveform
 
 - This commit (base `e5cf7257`) shares one finite, mono floating-sample

@@ -166,6 +166,22 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         else Assert.Equal("stream_incomplete", PerformanceStreamException.CodeOf(await Assert.ThrowsAsync<InvalidDataException>(Read)));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_production_measurement_reader_does_not_repair_invalid_utf8(bool valid)
+    {
+        byte[] captured = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "performance-stream",
+            "qwen3-4b-q4km-b10549-stop.sse"));
+        byte[] comment = valid ? Encoding.UTF8.GetBytes(": café\n") : [(byte)':', (byte)' ', 0xc3, (byte)'\n'];
+        using var stream = new MemoryStream([.. comment, .. captured]);
+        Task<TextPerformanceCompletion> Read() => LlamaTextQualitySession.ReadPerformanceResponseAsync(
+            stream, CapturedAlias, System.Diagnostics.Stopwatch.StartNew(), CancellationToken.None);
+        if (valid) Assert.Equal(49, (await Read()).GeneratedTokens);
+        else Assert.Equal("stream_malformed",
+            PerformanceStreamException.CodeOf(await Assert.ThrowsAsync<InvalidDataException>(Read)));
+    }
+
     [Fact]
     public void Ambiguous_duplicate_timing_fields_do_not_certify_the_sample()
     {
