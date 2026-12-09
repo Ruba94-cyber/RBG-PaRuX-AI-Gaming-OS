@@ -17,12 +17,12 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
 - **Published:** `v5.0.0` (2026-12-08), tag on `24aaa1fe`: signed MSI, signed update manifest, signed APK, Windows SBOM.
   Every gate passed on that exact commit (numbers in HANDOFF.md); the release notes list every owner-only check as NOT
   RUN. Corporate Lite (3.5 GB ZIP) passed acceptance but is not a GitHub asset (over the 2 GB limit).
-- **Current managed diagnostic (not a Windows gate):** exact `1f2bb7dd`, same six-pattern critical scope:
-  4,101 / 4,751 branches (86.31%, below 90%), 2,959 passed, one failed, and 28 skipped (NOT RUN).
-  The failed profile contract expected a direct file copy; the corrected contract requires validated SQLite
-  staging before live-file quarantine and no-overwrite promotion. Broad rerun pending. The prior `998999ad`
-  diagnostic had 4,106 / 4,755 branches (86.35%). The native contained launcher remains the largest
-  uncovered block. Neither Linux result replaces Windows tests or release coverage.
+- **Current managed diagnostic (not a Windows gate):** exact `9d1ec5e3`, same six-pattern critical scope:
+  4,112 / 4,751 branches (86.55%, below 90%), 2,960 passed, zero failed, and 28 skipped (NOT RUN).
+  On `1f2bb7dd`, the same scope was 4,101 / 4,751 (86.31%) with one outdated profile assertion;
+  the rerun after the SQLite staging contract correction passes without removing tests. The native
+  contained archive launcher remains the largest uncovered block (146). Neither Linux run
+  replaces Windows tests or release coverage.
 
 - **Reference PC:** Windows 11 Home, RTX 5080 16 GB (USB4 eGPU) + Radeon 780M, 26 GB RAM, Stadia pad, Playnite.
   No Hyper-V/Sandbox, no Android phone or emulator attached.

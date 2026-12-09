@@ -1,3 +1,17 @@
+## 2026-12-09 -- Recheck the critical managed scope after history contract correction
+
+- Rerun on exact `9d1ec5e3`, same six-type filter: 2,960 passed, zero
+  failed, 28 skipped (NOT RUN). The prior raw-copy assertion no longer
+  fails; the SQLite staging contract remains checked.
+- Numeric branch gate is still FAIL: 4,112 / 4,751 (86.55%) against
+  the unchanged 90% threshold. The report SHA-256 is
+  `15a88af078e6b19063a9911a3e760e04d5bc14ddce2b19b4868ba38ef424017b`.
+  Method counts matched the report and the two instrumented assemblies
+  were restored byte-for-byte. This does not add native evidence.
+- The native contained archive launcher remains the largest uncovered
+  block; Windows UI, Office, installation and physical validation are
+  outside this diagnostic and remain NOT RUN.
+
 ## 2026-12-09 -- Verify staged history recovery in the profile contract
 
 - The six-pattern Linux-managed diagnostic on exact `1f2bb7dd` passed
