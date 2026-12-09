@@ -531,12 +531,15 @@ namespace PaRuX.Services
                         "Questa chat ha già un riferimento per il personaggio. Se vuoi sostituirlo, usa esplicitamente /character pin."), error: true);
                     return;
                 }
-                ChatAttachment? source = ChatCharacterReferencePolicy.SingleImage(input, CharacterImageLimit);
+                ChatAttachment? source = ChatCharacterReferencePolicy.SelectPinImage(prompt, input, CharacterImageLimit);
                 string? hash = source == null ? null : await CaptureCharacterImageAsync(source);
                 if (!ReferenceEquals(owner, Conversation) || IsBusy) return;
                 if (source == null || hash == null)
-                    RecordCharacterNotice(T("Attach exactly one supported local image to use as the character reference.",
-                        "Allega una sola immagine locale supportata da usare come riferimento del personaggio."), error: true);
+                    RecordCharacterNotice(ChatCharacterReferencePolicy.IsNumberedAttachmentPin(prompt)
+                        ? T("Choose the number of a supported local image in this message's attachments.",
+                            "Indica il numero di un’immagine locale supportata tra gli allegati di questo messaggio.")
+                        : T("Attach exactly one supported local image to use as the character reference.",
+                            "Allega una sola immagine locale supportata da usare come riferimento del personaggio."), error: true);
                 else
                     RecordCharacterPin(source, hash);
                 return;

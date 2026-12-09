@@ -1,3 +1,18 @@
+## 2026-12-09 -- Select a numbered character reference in normal Chat
+
+- An exact English or Italian message such as “Use attachment 2 as
+  the character reference” takes that position in the original outgoing
+  attachment list, without reordering it or falling back to an adjacent
+  image. Only the chosen supported local image enters the existing
+  byte-digest and same-chat pin path. Invalid selections refuse locally.
+- Like the existing plain-language pin, it cannot replace a current
+  reference or storyboard. Explicit slash-command replacement, ordinary
+  Chat questions, local media handling and story scope remain unchanged.
+- 188 selected Linux tests passed, including invalid numbers, non-image
+  positions, quoted examples, ownership, branching and the active plan
+  contract. Native WinUI, rendered identity continuity, and simultaneous
+  multiple-reference conditioning remain NOT RUN.
+
 ## 2026-12-09 -- Measure a separate 50,000-file JavaScript AST cohort
 
 - The opt-in `PARUX_BENCH_50K_JS=1` variant adds ECMAScript to the

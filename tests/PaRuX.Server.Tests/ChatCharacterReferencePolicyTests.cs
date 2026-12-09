@@ -384,6 +384,49 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Use attachment 3 as the character reference.")]
+    [InlineData("Usa l’allegato 3 come riferimento del personaggio")]
+    [InlineData("Usa l'allegato 3 come riferimento del personaggio.")]
+    public void Numbered_reference_uses_the_exact_attachment_in_message_order_and_does_not_replace_a_pin(string text)
+    {
+        Conversation chat = new();
+        ChatAttachment first = CreateImage();
+        ChatAttachment third = CreateImage();
+        var input = new[] { first, new ChatAttachment { MediaType = "application/pdf" }, third };
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Pin, route.Action);
+        Assert.True(ChatCharacterReferencePolicy.IsNumberedAttachmentPin(route.Prompt));
+        Assert.True(ChatCharacterReferencePolicy.MaySetReference(chat, route.Prompt));
+        Assert.Equal(third.LocalPath, ChatCharacterReferencePolicy.SelectPinImage(route.Prompt, input, Limit)?.LocalPath);
+        Assert.Null(ChatCharacterReferencePolicy.SelectPinImage(route.Prompt, input, 1));
+        chat.Messages.Add(Action(chat, "pin", first, new string('A', 64)));
+        Assert.False(ChatCharacterReferencePolicy.MaySetReference(chat, route.Prompt));
+        Assert.True(ChatCharacterReferencePolicy.MaySetReference(chat, string.Empty));
+    }
+
+    [Theory]
+    [InlineData("Use attachment 2 as the character reference")]
+    [InlineData("Use attachment 0 as the character reference")]
+    [InlineData("Use attachment -1 as the character reference")]
+    [InlineData("Use attachment 999999999999999999999 as the character reference")]
+    [InlineData("Use attachment 50 as the character reference")]
+    public void Invalid_or_non_image_numbered_reference_never_falls_back_to_another_attachment(string text)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ImageEdit);
+        Assert.Equal(ChatCharacterReferencePolicy.Pin, route.Action);
+        var input = new[] { CreateImage(), new ChatAttachment { MediaType = "application/pdf" }, CreateImage() };
+        Assert.Null(ChatCharacterReferencePolicy.SelectPinImage(route.Prompt, input, Limit));
+        Assert.Null(ChatCharacterReferencePolicy.SelectPinImage(route.Prompt, null, Limit));
+    }
+
+    [Theory]
+    [InlineData("Can I use attachment 2 as the character reference?")]
+    [InlineData("Use attachment 2 as the character reference?")]
+    [InlineData("'Use attachment 2 as the character reference'")]
+    public void Numbered_reference_questions_and_quoted_examples_do_not_dispatch(string text) =>
+        Assert.Null(ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal).Action);
+
+    [Theory]
     [InlineData("Remove scene 2 from the storyboard.", true)]
     [InlineData("Rimuovi la scena 2 dallo storyboard", true)]
     [InlineData("Remove scene 2 from the storyboard?", false)]

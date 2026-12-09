@@ -13,6 +13,7 @@ internal static class ChatCharacterReferencePolicy
 {
     internal const string Pin = "pin";
     internal const string FirstAttachedPin = "attached-reference";
+    private const string NumberedAttachmentPinPrefix = "attached-reference:";
     internal const string Clear = "clear";
     internal const string Edit = "edit";
     internal const string Notice = "notice";
@@ -69,6 +70,7 @@ internal static class ChatCharacterReferencePolicy
         // Whole-message aliases only. Quoted examples, questions and prose stay ordinary chat.
         // Do not infer an ambiguous storyboard operation in a chat that has no pinned character.
         if (IsExplicitAttachmentPin(trimmed)) return (Pin, FirstAttachedPin);
+        if (ParseNumberedAttachmentPin(trimmed) is { } numberedPin) return (Pin, numberedPin);
         // An explicitly addressed scene is never a generic media prompt. The storyboard handler
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
@@ -88,6 +90,26 @@ internal static class ChatCharacterReferencePolicy
         return text.Equals("use this image as the character reference", StringComparison.OrdinalIgnoreCase)
             || text.Equals("usa questa immagine come riferimento del personaggio", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static string? ParseNumberedAttachmentPin(string text)
+    {
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        const string enPrefix = "use attachment ", enSuffix = " as the character reference";
+        const string itPrefix = "usa l'allegato ", itCurlyPrefix = "usa l’allegato ",
+            itSuffix = " come riferimento del personaggio";
+        int start = text.StartsWith(enPrefix, StringComparison.OrdinalIgnoreCase) ? enPrefix.Length : 0;
+        string suffix = start > 0 ? enSuffix : itSuffix;
+        if (start == 0) start = PrefixLength(text, itPrefix, itCurlyPrefix);
+        if (start == 0 || !text.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return null;
+        int length = text.Length - start - suffix.Length;
+        if (length is < 1 or > 10 || !TryAttachmentIndex(text.AsSpan(start, length), out int number))
+            return NumberedAttachmentPinPrefix + "invalid";
+        return FormattableString.Invariant($"{NumberedAttachmentPinPrefix}{number}");
+    }
+
+    private static bool TryAttachmentIndex(ReadOnlySpan<char> value, out int number) =>
+        int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out number) && number > 0;
 
     private static readonly Regex ImageSceneFollowUp = new(
         @"^(?:generate the image for storyboard scene (?<number>-?[0-9]+)|genera l['’]immagine per la scena (?<number>-?[0-9]+) dello storyboard)$",
@@ -698,8 +720,20 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool HasPin(Conversation chat) => LastPin(chat) != null;
 
+    internal static bool IsNumberedAttachmentPin(string command) =>
+        command.StartsWith(NumberedAttachmentPinPrefix, StringComparison.Ordinal);
+
     internal static bool MaySetReference(Conversation chat, string command) =>
-        command != FirstAttachedPin || !HasPin(chat);
+        (command != FirstAttachedPin && !IsNumberedAttachmentPin(command)) || !HasPin(chat);
+
+    internal static ChatAttachment? SelectPinImage(string command, IReadOnlyList<ChatAttachment>? input, long limit)
+    {
+        if (!IsNumberedAttachmentPin(command)) return SingleImage(input, limit);
+        if (input is null || !TryAttachmentIndex(command.AsSpan(NumberedAttachmentPinPrefix.Length), out int number)
+            || number > input.Count) return null;
+        // Count the original display order, never re-number after filtering non-images.
+        return SingleImage([input[number - 1]], limit);
+    }
 
     internal static (ChatAttachment? Image, string? Digest) ChooseEditSource(
         Conversation chat, IReadOnlyList<ChatAttachment>? input, long limit)
