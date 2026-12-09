@@ -1,3 +1,20 @@
+## 2026-12-09 -- Check the pinned local depth inputs before 3D generation
+
+- Both depth paths use the exact existing Hub revision. The Text-to-3D
+  pipeline checks input identity before requesting its reference image.
+  Inference rechecks the three inputs while copying them into its own
+  disposable stage; the Python loader sees only those copies. No assets
+  are downloaded or changed in the user's cache. The cheap Settings
+  probe still reports file layout, not a byte verification.
+- Known Hub cache links are constrained to the configured cache; other
+  links, missing files, wrong bytes and sibling revisions refuse. The
+  worker requires the managed Python environment and receives an argument
+  vector rather than an assembled command string.
+- Eight Python fixture tests and 87 Linux Release tests passed, zero
+  failures or skips. Publisher metadata matched all three pins; no model
+  was downloaded. Native Windows cache behavior, depth inference, the
+  cost of checking/copying real weights and the 3D UI remain NOT RUN.
+
 ## 2026-12-09 -- Fail closed on bad local media readiness records
 
 - The Diffusers renderer and local image judge now use the same bounded,

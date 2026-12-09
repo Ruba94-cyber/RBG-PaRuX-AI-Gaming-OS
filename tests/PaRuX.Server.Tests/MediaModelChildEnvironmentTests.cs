@@ -72,6 +72,15 @@ public sealed class MediaModelChildEnvironmentTests
     }
 
     [Theory]
+    [InlineData("PARUX_DEPTH_VERIFIED:True", true)]
+    [InlineData("PARUX_DEPTH_VERIFIED:False", false)]
+    [InlineData("PARUX_DEPTH_VERIFIED:True\nPARUX_DEPTH_VERIFIED:False", false)]
+    [InlineData("PARUX_DEPTH_VERIFIED:True\nPARUX_DEPTH_VERIFIED:True", false)]
+    [InlineData("PARUX_DEPTH_CACHE:True", false)]
+    public void Depth_integrity_requires_one_unambiguous_identity_observation(string stdout, bool expected) =>
+        Assert.Equal(expected, ThreedService.HasVerifiedDepthStatus(stdout));
+
+    [Theory]
     [InlineData("PARUX_DEPTH_CACHE:True", true)]
     [InlineData("PARUX_DEPTH_CACHE:False", false)]
     [InlineData("PARUX_DEPTH_CACHE:True\nPARUX_DEPTH_CACHE:False", null)]
@@ -124,8 +133,7 @@ public sealed class MediaModelChildEnvironmentTests
             settings.SetEnabled(true);
             var service = new ThreedService(settings);
             var observation = await service.RunDepthCacheOnlyProcessAsync("/bin/sh",
-                "-c \"echo $HF_HUB_OFFLINE:$TRANSFORMERS_OFFLINE\"",
-                CancellationToken.None, TimeSpan.FromSeconds(5));
+                ["-c", "echo $HF_HUB_OFFLINE:$TRANSFORMERS_OFFLINE"], CancellationToken.None, TimeSpan.FromSeconds(5));
             Assert.Equal(0, observation.ExitCode);
             Assert.Equal("1:1", observation.Stdout.Trim());
             Assert.True(settings.GetEnabled());
@@ -137,12 +145,26 @@ public sealed class MediaModelChildEnvironmentTests
     }
 
     [LinuxOwnedMediaFact]
+    public async Task Threed_cache_only_runner_preserves_argument_boundaries_and_utf8_data()
+    {
+        string temporary = Path.Combine(Path.GetTempPath(), "depth-argv-fixture-" + Guid.NewGuid().ToString("N"));
+        var service = new ThreedService(new InternetSettingsService(temporary));
+        string[] values = ["fixture with spaces/immagine.png", "a quoted \"nome\"", "più alto", "-unchanged"];
+        string[] args = ["-c", "printf '%s\\n' \"$@\"", "fixture", .. values];
+        var observation = await service.RunDepthCacheOnlyProcessAsync(
+            "/bin/sh", args, CancellationToken.None, TimeSpan.FromSeconds(5));
+        Assert.Equal(0, observation.ExitCode);
+        Assert.Equal(values, observation.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.False(Directory.Exists(temporary));
+    }
+
+    [LinuxOwnedMediaFact]
     public async Task Threed_worker_deadline_is_not_reported_as_gaming_or_caller_cancellation()
     {
         string temporary = Path.Combine(Path.GetTempPath(), "parux-3d-deadline-test-" + Guid.NewGuid().ToString("N"));
         var service = new ThreedService(new InternetSettingsService(temporary));
         var error = await Assert.ThrowsAsync<TimeoutException>(() => service.RunCapturedAsync(
-            "/bin/sleep", "30", CancellationToken.None, TimeSpan.FromMilliseconds(100), onlyLocalProbe: true));
+            "/bin/sleep", ["30"], CancellationToken.None, TimeSpan.FromMilliseconds(100), onlyLocalProbe: true));
         Assert.Contains("did not finish in time", error.Message);
     }
 
@@ -153,7 +175,7 @@ public sealed class MediaModelChildEnvironmentTests
         var service = new ThreedService(new InternetSettingsService(temporary));
         using var caller = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RunCapturedAsync(
-            "/bin/sleep", "30", caller.Token, TimeSpan.FromSeconds(10), onlyLocalProbe: true));
+            "/bin/sleep", ["30"], caller.Token, TimeSpan.FromSeconds(10), onlyLocalProbe: true));
         Assert.Equal(caller.Token, error.CancellationToken);
     }
 

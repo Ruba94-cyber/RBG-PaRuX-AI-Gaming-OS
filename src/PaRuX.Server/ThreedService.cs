@@ -19,45 +19,171 @@ public sealed class ThreedService
 
     private static string VenvRoot => Path.Combine(RuntimeRoot, ".venv");
     private static string VenvPython => ManagedPythonRuntime.VenvPython(VenvRoot);
+    private static bool HasManagedRuntime => ManagedPythonRuntime.IsManagedVenv(VenvRoot) && File.Exists(VenvPython);
     private static string LastErrorPath => Path.Combine(RuntimeRoot, "last-install-error.txt");
 
     internal const int DepthCacheUnavailableExitCode = 18;
     internal const string DepthCacheUnavailableMessage =
-        "No compatible cached depth model could be loaded. Image-to-3D does not download model files automatically.";
+        "The exact cached depth model is missing, could not be verified, or could not be loaded. Image-to-3D does not download model files automatically.";
 
-    // Reuse a single existing snapshot for the legacy worker, without resolving or installing
-    // model files. The check is cache presence only, not a publisher-integrity attestation.
-    private const string DepthCacheProbeCode = @"
+    // Presence is cheap; the generation worker stages and verifies exact local
+    // inputs before it imports the ML runtime. No model files are downloaded.
+    private const string DepthCacheProbeCode = """
+import hashlib
+import os
 from pathlib import Path
-from huggingface_hub import snapshot_download
-from huggingface_hub.errors import LocalEntryNotFoundError
+import shutil
+import stat
+import tempfile
 
-def find_cached_depth_snapshot():
-    required = ('config.json', 'preprocessor_config.json', 'model.safetensors')
+_DEPTH_REVISION = '5426e4f0f36572d16453bbda7a8389317b1bef99'
+_DEPTH_REPO_DIRECTORY = 'models--depth-anything--Depth-Anything-V2-Small-hf'
+# Metadata Git blob identities are for bytes already present, never download authorization.
+_DEPTH_ASSETS = {
+    'config.json': (950, '9207d3a304e86517dab21638c559d8b3195d41b6', False),
+    'preprocessor_config.json': (775, 'a7822a90a0e91a14d50d1996953bac8f389a4377', False),
+    'model.safetensors': (99173660, '3152477ce0d8d6978d76b995120de97cb5b928701fd0f817769f59e249a16b70', True),
+}
+
+
+def _hex_component(value, length):
+    return len(value) == length and all(ch in '0123456789abcdef' for ch in value)
+
+
+def _depth_inputs(cache_root, assets=_DEPTH_ASSETS):
     try:
-        path = Path(snapshot_download(repo_id='depth-anything/Depth-Anything-V2-Small-hf',
-                                      local_files_only=True, token=False, allow_patterns=list(required)))
-        return path if all((path / name).is_file() and (path / name).stat().st_size > 0
-                           for name in required) else None
-    except (LocalEntryNotFoundError, OSError):
+        cache = Path(cache_root).resolve(strict=True)
+        repo = cache / _DEPTH_REPO_DIRECTORY
+        snapshot = repo / 'snapshots' / _DEPTH_REVISION
+        if not snapshot.is_dir() or snapshot.resolve(strict=True) != snapshot:
+            return None
+
+        inputs = {}
+        for file_name, (length, digest, _) in assets.items():
+            entry = snapshot / file_name
+            actual = entry.resolve(strict=True)
+            if actual != entry:
+                blobs = repo / 'blobs'
+                if not entry.is_symlink() or blobs.resolve(strict=True) != blobs:
+                    return None
+                declared_target = Path(os.path.abspath(entry.parent / os.readlink(entry)))
+                if declared_target != blobs / digest:
+                    return None
+                if actual != declared_target:
+                    # Recent Hub clients may deduplicate the repo blob into the
+                    # cache-wide shared blob store. An arbitrary external link
+                    # is not a cache input, even if its file size happens to fit.
+                    if not declared_target.is_symlink():
+                        return None
+                    shared = cache / 'blobs'
+                    if shared.resolve(strict=True) != shared:
+                        return None
+                    parts = actual.relative_to(shared).parts
+                    if (len(parts) != 2 or not _hex_component(parts[0], 2)
+                            or not _hex_component(parts[1], 64) or not parts[1].startswith(parts[0])):
+                        return None
+            info = actual.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size != length:
+                return None
+            inputs[file_name] = actual
+        return inputs
+    except (OSError, RuntimeError, ValueError):
         return None
-";
+
+
+def _read_checked_depth_input(source, length, digest, lfs, destination=None):
+    expected = hashlib.sha256() if lfs else hashlib.sha1(usedforsecurity=False)
+    if not lfs:
+        expected.update(f'blob {length}\0'.encode('ascii'))
+    flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    with os.fdopen(os.open(source, flags), 'rb') as original:
+        info = os.fstat(original.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size != length:
+            return False
+        remaining = length
+        while remaining:
+            chunk = original.read(min(128 * 1024, remaining))
+            if not chunk:
+                return False
+            expected.update(chunk)
+            if destination is not None:
+                destination.write(chunk)
+            remaining -= len(chunk)
+        return not original.read(1) and expected.hexdigest() == digest
+
+
+def _verify_depth_snapshot(cache_root, assets=_DEPTH_ASSETS):
+    inputs = _depth_inputs(cache_root, assets)
+    try:
+        return inputs is not None and all(
+            _read_checked_depth_input(inputs[name], length, digest, lfs)
+            for name, (length, digest, lfs) in assets.items()
+        )
+    except (OSError, ValueError):
+        return False
+
+
+def _stage_depth_snapshot(cache_root, work_root, assets=_DEPTH_ASSETS):
+    inputs = _depth_inputs(cache_root, assets)
+    if inputs is None:
+        return None
+
+    # PaRuX supplies its private per-run working directory. Load the verified
+    # copies, not a mutable user cache path which might change after checking.
+    staging = Path(tempfile.mkdtemp(prefix='depth-model-', dir=work_root))
+    complete = False
+    try:
+        for name, (length, digest, lfs) in assets.items():
+            with (staging / name).open('xb') as private:
+                if not _read_checked_depth_input(inputs[name], length, digest, lfs, private):
+                    return None
+        complete = True
+        return staging
+    except (OSError, ValueError):
+        return None
+    finally:
+        if not complete:
+            shutil.rmtree(staging, ignore_errors=True)
+""";
     private const string StatusSource = DepthCacheProbeCode + @"
 import torch, transformers, trimesh
+from huggingface_hub.constants import HF_HUB_CACHE
 print('PARUX_STATUS:' + torch.__version__)
 print('PARUX_CUDA:' + str(torch.cuda.is_available()))
-print('PARUX_DEPTH_CACHE:' + str(find_cached_depth_snapshot() is not None))
+print('PARUX_DEPTH_CACHE:' + str(_depth_inputs(HF_HUB_CACHE) is not None))
 ";
+
+    private const string DepthIntegritySource = DepthCacheProbeCode + @"
+from huggingface_hub.constants import HF_HUB_CACHE
+print('PARUX_DEPTH_VERIFIED:' + str(_verify_depth_snapshot(HF_HUB_CACHE)))
+";
+
+    internal async Task<bool> VerifyDepthInputsAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!HasManagedRuntime) return false;
+        (int exitCode, string stdout, _) = await RunDepthCacheOnlyProcessAsync(VenvPython,
+            ["-I", "-X", "utf8", "-c", DepthIntegritySource], ct, TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+        return exitCode == 0 && HasVerifiedDepthStatus(stdout);
+    }
+
+    internal static bool HasVerifiedDepthStatus(string stdout)
+    {
+        const string prefix = "PARUX_DEPTH_VERIFIED:";
+        string[] observations = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => line.StartsWith(prefix, StringComparison.Ordinal)).Take(2).ToArray();
+        return observations.Length == 1 && string.Equals(observations[0], prefix + "True", StringComparison.Ordinal);
+    }
 
     public async Task<ThreedEngineStatus> GetStatusAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         string? lastError = File.Exists(LastErrorPath) ? await File.ReadAllTextAsync(LastErrorPath, ct) : null;
-        if (!File.Exists(VenvPython)) return new ThreedEngineStatus { Installed = false, LastError = lastError };
+        if (!HasManagedRuntime) return new ThreedEngineStatus { Installed = false, LastError = lastError };
         try
         {
             (int exitCode, string stdout, _) = await RunDepthCacheOnlyProcessAsync(VenvPython,
-                "-c \"" + StatusSource + "\"", ct, TimeSpan.FromSeconds(60));
+                ["-I", "-X", "utf8", "-c", StatusSource], ct, TimeSpan.FromSeconds(60));
             return ParseDependencyProbe(exitCode, stdout, lastError);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -144,7 +270,7 @@ print('PARUX_DEPTH_CACHE:' + str(find_cached_depth_snapshot() is not None))
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
         ThreedImageSource source = ThreedImageSource.Read(request.SourceImageBase64);
-        if (!File.Exists(VenvPython)) throw new InvalidOperationException("The 3D Studio engine is not installed on this machine yet.");
+        if (!HasManagedRuntime) throw new InvalidOperationException("The PaRuX-managed 3D Studio runtime is unavailable.");
 
         DirectoryInfo work = Directory.CreateTempSubdirectory("parux-3d-");
         try
@@ -155,7 +281,8 @@ print('PARUX_DEPTH_CACHE:' + str(find_cached_depth_snapshot() is not None))
             await File.WriteAllBytesAsync(imagePath, source.Bytes, ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(scriptPath, ScriptSource, ct).ConfigureAwait(false);
             (int exitCode, string stdout, string stderr) = await RunDepthCacheOnlyProcessAsync(VenvPython,
-                "\"" + scriptPath + "\" \"" + imagePath + "\" \"" + outputPath + "\" " + request.Seed,
+                ["-I", "-X", "utf8", scriptPath, imagePath, outputPath,
+                    request.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture)],
                 ct, TimeSpan.FromMinutes(4));
             if (exitCode == DepthCacheUnavailableExitCode)
                 throw new InvalidOperationException(DepthCacheUnavailableMessage);
@@ -196,19 +323,20 @@ print('PARUX_DEPTH_CACHE:' + str(find_cached_depth_snapshot() is not None))
     }
 
     internal Task<(int ExitCode, string Stdout, string Stderr)> RunDepthCacheOnlyProcessAsync(
-        string fileName, string arguments, CancellationToken ct, TimeSpan timeout) =>
+        string fileName, IReadOnlyList<string> arguments, CancellationToken ct, TimeSpan timeout) =>
         RunCapturedAsync(fileName, arguments, ct, timeout, onlyLocalProbe: true);
 
     internal async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
-        string fileName, string arguments, CancellationToken ct, TimeSpan timeout,
+        string fileName, IReadOnlyList<string> arguments, CancellationToken ct, TimeSpan timeout,
         string? workingDirectory = null, Dictionary<string, string>? env = null, bool onlyLocalProbe = false)
     {
         var psi = new ProcessStartInfo
         {
-            FileName = fileName, Arguments = arguments,
+            FileName = fileName,
             RedirectStandardOutput = true, RedirectStandardError = true,
             UseShellExecute = false, CreateNoWindow = true
         };
+        foreach (string argument in arguments) psi.ArgumentList.Add(argument);
         if (workingDirectory != null) psi.WorkingDirectory = workingDirectory;
         if (env != null) foreach (KeyValuePair<string, string> kv in env) psi.Environment[kv.Key] = kv.Value;
         var scope = MediaModelChildEnvironment.Capture(_internet, onlyLocalProbe);
@@ -266,7 +394,12 @@ print('PARUX_DEPTH_CACHE:' + str(find_cached_depth_snapshot() is not None))
     private static readonly string ScriptSource = FormattableString.Invariant($@"
 import sys, json, time
 {DepthCacheProbeCode}
-snapshot = find_cached_depth_snapshot()
+from huggingface_hub.constants import HF_HUB_CACHE
+
+image_path = sys.argv[1]
+output_path = sys.argv[2]
+start = time.monotonic()
+snapshot = _stage_depth_snapshot(HF_HUB_CACHE, Path(output_path).parent)
 if snapshot is None:
     sys.exit({DepthCacheUnavailableExitCode})
 
@@ -276,10 +409,6 @@ import torch
 from transformers import AutoImageProcessor, AutoModelForDepthEstimation, DepthEstimationPipeline
 import trimesh
 
-image_path = sys.argv[1]
-output_path = sys.argv[2]
-
-start = time.monotonic()
 max_dim = {ThreedImageSource.RasterEdge}
 with Image.open(image_path, formats=('PNG', 'JPEG', 'WEBP', 'BMP')) as source:
     w, h = source.size

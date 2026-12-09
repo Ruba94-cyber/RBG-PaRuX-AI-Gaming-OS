@@ -15,6 +15,7 @@ public sealed record ThreedPipelineProgress(string Stage, int Percent, string Me
 public sealed class ThreedTextTo3dPipeline
 {
     private readonly Func<CancellationToken, Task<ThreedEngineStatus>> _getThreedStatus;
+    private readonly Func<CancellationToken, Task<bool>> _verifyDepthInputs;
     private readonly Func<MediaJobRequest, CancellationToken, Task<MediaAsset>> _generateImage;
     private readonly Func<ThreedGenerateRequest, CancellationToken, Task<ThreedGenerateResponse>> _generateMesh;
     private readonly Func<bool> _isGamingActive;
@@ -26,6 +27,7 @@ public sealed class ThreedTextTo3dPipeline
         LocalRuntimeService runtime)
         : this(
             threedService.GetStatusAsync,
+            threedService.VerifyDepthInputsAsync,
             (req, ct) => mediaGeneration.GenerateAsync(req, null, ct),
             threedService.GenerateAsync,
             () => runtime.GamingMode,
@@ -38,19 +40,23 @@ public sealed class ThreedTextTo3dPipeline
         Func<MediaJobRequest, CancellationToken, Task<MediaAsset>> generateImage,
         Func<ThreedGenerateRequest, CancellationToken, Task<ThreedGenerateResponse>> generateMesh,
         Func<bool> isGamingActive,
-        string outputDirectory)
-        : this(getThreedStatus, generateImage, generateMesh, isGamingActive, () => outputDirectory)
+        string outputDirectory,
+        Func<CancellationToken, Task<bool>>? verifyDepthInputs = null)
+        : this(getThreedStatus, verifyDepthInputs ?? (_ => Task.FromResult(true)),
+            generateImage, generateMesh, isGamingActive, () => outputDirectory)
     {
     }
 
     private ThreedTextTo3dPipeline(
         Func<CancellationToken, Task<ThreedEngineStatus>> getThreedStatus,
+        Func<CancellationToken, Task<bool>> verifyDepthInputs,
         Func<MediaJobRequest, CancellationToken, Task<MediaAsset>> generateImage,
         Func<ThreedGenerateRequest, CancellationToken, Task<ThreedGenerateResponse>> generateMesh,
         Func<bool> isGamingActive,
         Func<string> outputDirectoryProvider)
     {
         _getThreedStatus = getThreedStatus;
+        _verifyDepthInputs = verifyDepthInputs;
         _generateImage = generateImage;
         _generateMesh = generateMesh;
         _isGamingActive = isGamingActive;
@@ -83,6 +89,12 @@ public sealed class ThreedTextTo3dPipeline
         if (threedStatus.DepthCacheDetected != true)
             throw new InvalidOperationException(
                 "A compatible cached depth model could not be confirmed. No reference image or model download was started.");
+
+        EnsureNotGaming();
+        ct.ThrowIfCancellationRequested();
+        if (!await _verifyDepthInputs(ct).ConfigureAwait(false))
+            throw new InvalidOperationException(
+                "The local depth model did not match the pinned inputs. No reference image or model download was started.");
 
         EnsureNotGaming();
         ct.ThrowIfCancellationRequested();

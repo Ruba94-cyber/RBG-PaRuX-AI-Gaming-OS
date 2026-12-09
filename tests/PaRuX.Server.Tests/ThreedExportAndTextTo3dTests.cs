@@ -652,6 +652,23 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
     }
 
     [Fact]
+    public async Task Text_to_3d_never_spends_image_generation_when_local_depth_bytes_are_unverified()
+    {
+        int checks = 0;
+        var pipeline = new ThreedTextTo3dPipeline(
+            getThreedStatus: _ => Task.FromResult(new ThreedEngineStatus { Installed = true, DepthCacheDetected = true }),
+            generateImage: (_, _) => throw new Xunit.Sdk.XunitException("Image generation must not start."),
+            generateMesh: (_, _) => throw new Xunit.Sdk.XunitException("Mesh generation must not start."),
+            isGamingActive: () => false,
+            outputDirectory: _threedDir,
+            verifyDepthInputs: _ => { checks++; return Task.FromResult(false); });
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => pipeline.GenerateAsync(
+            new ThreedTextTo3dRequest { Prompt = "a local fixture" }, null, CancellationToken.None));
+        Assert.Contains("did not match the pinned inputs", error.Message);
+        Assert.Equal(1, checks);
+    }
+
+    [Fact]
     public async Task Text_to_3d_pipeline_fails_honestly_when_3d_engine_missing_or_gaming_active_or_cancelled()
     {
         bool imageCalled = false;
