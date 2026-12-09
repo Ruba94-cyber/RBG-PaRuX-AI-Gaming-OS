@@ -13,6 +13,34 @@ public sealed class PlayniteTvConnectionGateTests
     private static ConsoleTvEntry[] Select(params string[] ids) => ids.Select(i =>
         new ConsoleTvEntry { StableId = i, Name = "Fixture", Selected = true }).ToArray();
 
+    [Theory]
+    [InlineData(PlayniteTvProbeTrigger.ReadOnlyBaseline, true, false)]
+    [InlineData(PlayniteTvProbeTrigger.ReadOnlyBaseline, false, false)]
+    [InlineData(PlayniteTvProbeTrigger.ConnectionChanged, false, true)]
+    [InlineData(PlayniteTvProbeTrigger.Removal, true, true)]
+    [InlineData(PlayniteTvProbeTrigger.Removal, false, false)]
+    public void Burst_coalescing_keeps_only_live_connection_intent(
+        PlayniteTvProbeTrigger trigger, bool pending, bool expected) =>
+        Assert.Equal(expected, PlayniteTvConnectionGate.CoalesceLaunchIntent(trigger, pending));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Connection_then_removal_requires_the_selected_tv_on_both_observations(bool tvStillConnected)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        var selected = Select(Tv);
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        bool mayLaunch = PlayniteTvConnectionGate.CoalesceLaunchIntent(PlayniteTvProbeTrigger.ConnectionChanged, false);
+        var connected = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, connected, mayLaunch));
+        mayLaunch = PlayniteTvConnectionGate.CoalesceLaunchIntent(PlayniteTvProbeTrigger.Removal, mayLaunch);
+
+        var result = gate.Observe(true, selected, tvStillConnected ? connected : Snapshot(), mayLaunch);
+        Assert.Equal(tvStillConnected ? new PlayniteConnectedTvLaunchRequest("tv", Tv) : null, result);
+        if (tvStillConnected) Assert.Null(gate.Observe(true, selected, connected, mayLaunch));
+    }
+
     [Fact]
     public void Starts_once_only_after_two_matching_new_observations_and_rearms_after_disconnect()
     {

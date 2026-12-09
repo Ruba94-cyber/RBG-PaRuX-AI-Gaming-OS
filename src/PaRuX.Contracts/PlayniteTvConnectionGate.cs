@@ -1,5 +1,12 @@
 namespace PaRuX.Contracts;
 
+public enum PlayniteTvProbeTrigger
+{
+    ReadOnlyBaseline,
+    ConnectionChanged,
+    Removal
+}
+
 /// <summary>
 /// Read-only connection evidence. The first valid observation for a stable selection is a baseline,
 /// not a connection. Require two consecutive appearances of exactly one previously absent selected TV.
@@ -13,6 +20,12 @@ public sealed class PlayniteTvConnectionGate
     private HashSet<string> _missingOnce = new(StringComparer.OrdinalIgnoreCase);
     private PlayniteConnectedTvLaunchRequest? _candidate;
     private readonly StringComparer _ids = StringComparer.OrdinalIgnoreCase;
+
+    /// <summary>A removal in the same burst cannot consume an already pending connection
+    /// check. Watcher initialization and explicit post-handoff reads never inherit it.</summary>
+    public static bool CoalesceLaunchIntent(PlayniteTvProbeTrigger trigger, bool pendingConnection) =>
+        trigger == PlayniteTvProbeTrigger.ConnectionChanged
+        || (trigger == PlayniteTvProbeTrigger.Removal && pendingConnection);
 
     public static bool IsStrongDisplayId(string? id)
     {

@@ -1,3 +1,14 @@
+## 2026-12-09 -- Preserve a pending selected-TV check across display churn
+
+- A removal notification in the same burst no longer turns a pending
+  Playnite TV-connection probe into a read-only baseline. Removal alone
+  and startup baselining cannot arm a hot-plug launch. The same selected
+  TV still needs matching observations and the existing admission gates.
+- Linux Release: 148 focused Playnite, topology, controller and plan
+  tests passed without failures or skips. A supplemental managed harness
+  checked four selected-TV and read-only scenarios. No Playnite or game
+  ran. Native hot-plug, startup, placement and controller are NOT RUN.
+
 ## 2026-12-09 -- Keep inconsistent MCP token reports out of reply totals
 
 - Dedicated usage reports retain precedence over usage sent alongside

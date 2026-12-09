@@ -13,6 +13,7 @@ public sealed partial class MainWindow
     private readonly PlayniteTvConnectionGate _tvConnectionGate = new();
     private DisplayAreaWatcher? _tvConnectionWatcher;
     private CancellationTokenSource? _tvConnectionProbe;
+    private bool _tvProbeMayLaunch;
     private bool _tvConnectionObserverStarted;
     private bool _tvInitialEnumerationCompleted;
     private bool _tvAutomaticDispatchActive;
@@ -67,31 +68,35 @@ public sealed partial class MainWindow
         {
             if (_tvConnectionWatcher != sender) return;
             _tvInitialEnumerationCompleted = true;
-            QueuePlayniteTvProbe(allowLaunch: false);
+            QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ReadOnlyBaseline);
         });
 
     private void OnTvDisplayAdded(DisplayAreaWatcher sender, DisplayArea args) =>
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_tvConnectionWatcher == sender && _tvInitialEnumerationCompleted)
-                QueuePlayniteTvProbe(allowLaunch: true);
+                QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ConnectionChanged);
         });
 
     private void OnTvDisplayRemoved(DisplayAreaWatcher sender, DisplayArea args) =>
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_tvConnectionWatcher == sender && _tvInitialEnumerationCompleted)
-                QueuePlayniteTvProbe(allowLaunch: false);
+                QueuePlayniteTvProbe(PlayniteTvProbeTrigger.Removal);
         });
 
-    private void QueuePlayniteTvProbe(bool allowLaunch)
+    private void QueuePlayniteTvProbe(PlayniteTvProbeTrigger trigger)
     {
         // Fullscreen itself can raise another display-change event. Do not cancel
         // or duplicate an already admitted automatic start because of that event.
         if (_tvAutomaticDispatchActive) return;
-        _tvConnectionProbe?.Cancel();
+        var previous = _tvConnectionProbe;
+        bool allowLaunch = PlayniteTvConnectionGate.CoalesceLaunchIntent(trigger,
+            previous is { IsCancellationRequested: false } && _tvProbeMayLaunch);
         var ticket = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         _tvConnectionProbe = ticket;
+        _tvProbeMayLaunch = allowLaunch;
+        previous?.Cancel();
         _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch);
     }
 
@@ -133,14 +138,18 @@ public sealed partial class MainWindow
                 // Resample without launching to consume any topology changes caused by
                 // Playnite (or a new watcher armed while the launch was being acknowledged).
                 if (_tvConnectionWatcher != null && _tvInitialEnumerationCompleted && !App.IsShuttingDown)
-                    QueuePlayniteTvProbe(allowLaunch: false);
+                    QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ReadOnlyBaseline);
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Log.Write("Playnite TV connection check failed: " + ex.GetType().Name); }
         finally
         {
-            if (ReferenceEquals(_tvConnectionProbe, ticket)) _tvConnectionProbe = null;
+            if (ReferenceEquals(_tvConnectionProbe, ticket))
+            {
+                _tvConnectionProbe = null;
+                _tvProbeMayLaunch = false;
+            }
             ticket.Dispose();
         }
     }
@@ -172,6 +181,7 @@ public sealed partial class MainWindow
     {
         _tvConnectionProbe?.Cancel();
         _tvConnectionProbe = null;
+        _tvProbeMayLaunch = false;
         _tvInitialEnumerationCompleted = false;
         _tvConnectionSelectionKey = null;
         _tvConnectionGate.Reset();
