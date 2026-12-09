@@ -108,7 +108,7 @@ public sealed class SemanticIndexPythonProjectionTests : IDisposable
     {
         Write("model.py", "raise RuntimeError('must never be executed')\nclass Board:\n    async def Kelvin(self): pass\n");
         int starts = 0;
-        _service.PythonSourceForTests = _ => { starts++; return new LocalPythonFixture(); };
+        _service.PythonSourceForTests = _ => { starts++; return OpenVerifiedLocalPipe(); };
         _service.Sync(_request);
         Assert.Contains("async def Board.Kelvin", Symbol("Kelvin").MetadataJson);
         Assert.DoesNotContain(_graph.ListEntities("symbol"), symbol => symbol.Name == "Kelvin");
@@ -122,16 +122,25 @@ public sealed class SemanticIndexPythonProjectionTests : IDisposable
         Assert.Equal(2, starts);
     }
 
+    internal static IPythonDeclarationSource OpenVerifiedLocalPipe()
+    {
+        string? python = Environment.GetEnvironmentVariable("PARUX_PYTHON_AST_TEST_EXE");
+        string? worker = Environment.GetEnvironmentVariable("PARUX_PYTHON_AST_TEST_WORKER");
+        if (string.IsNullOrEmpty(python) || string.IsNullOrEmpty(worker)
+            || !Path.IsPathFullyQualified(python) || !Path.IsPathFullyQualified(worker))
+            throw new InvalidOperationException("Set both explicitly verified Python AST test tooling paths.");
+        return new LocalPythonFixture(python, worker);
+    }
+
     private sealed class LocalPythonFixture : IPythonDeclarationSource
     {
         private readonly Process _child;
         private readonly PythonSyntaxSession _session;
 
-        internal LocalPythonFixture()
+        internal LocalPythonFixture(string python, string worker)
         {
-            string python = Environment.GetEnvironmentVariable("PARUX_PYTHON_AST_TEST_EXE")!;
-            string worker = Environment.GetEnvironmentVariable("PARUX_PYTHON_AST_TEST_WORKER")!;
-            _child = Process.Start(PythonSyntaxProcess.CreateStartInfo(python, worker, Path.GetDirectoryName(worker)!))!;
+            _child = Process.Start(PythonSyntaxProcess.CreateStartInfo(python, worker, Path.GetDirectoryName(worker)!))
+                ?? throw new InvalidOperationException("Python parser fixture could not start.");
             _session = new PythonSyntaxSession(_child.StandardInput.BaseStream, _child.StandardOutput.BaseStream,
                 expectedMinor: OperatingSystem.IsWindows() ? 15 : 12);
         }

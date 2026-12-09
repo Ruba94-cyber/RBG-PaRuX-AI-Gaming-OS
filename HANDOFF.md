@@ -1,3 +1,25 @@
+## 2026-12-09 -- Measure real Python and TypeScript parser pipes in one mixed index
+
+- This commit (base `1f9afe26`) adds the explicit
+  `PARUX_BENCH_50K_MIXED_AST=1` cohort and reuses the already separate
+  reviewed Python and TypeScript binary/worker fixture paths. Real
+  pipe inputs are generated source, never executed. Unicode Python
+  plant names must be projected back in normalized form with an
+  attributed class/method signature; the other languages are
+  not claimed as typed by this fixture.
+- In the synthetic Linux run (CPython 3.12.16 and Node 24.24.0 with
+  the reviewed TypeScript 6.0.3 worker), the 50,000 files indexed in
+  74.068 s, followed by 5.969 s for 500 edits/50 adds/50
+  removals and 0.326 s for a zero-change sync. The 25 planted
+  queries took 13.139 s and matched 25/25 at top 1, 25/25 at top 5;
+  5 Python and 4 TypeScript plants passed their distinct checks.
+  Each worker started twice and neither started for the no-op.
+- 20 focused managed tests passed, with 3 alternative opt-ins not
+  selected. Peak .NET test process working set was 1638961152 bytes;
+  this excludes parser children and is not a competitive or native
+  release figure. Windows, actual packaged runtime start, LSP and a
+  real repository corpus remain NOT RUN.
+
 ## 2026-12-09 -- Refresh media admission independently of model bytes
 
 - This commit (base `1c4711f0`) withdraws a reviewed media offer when

@@ -12,6 +12,7 @@ namespace PaRuX.Server.Tests;
 /// Java in equal parts). PARUX_BENCH_50K=1 keeps that baseline; PARUX_BENCH_50K_JS=1 runs
 /// a separately named cohort that includes JavaScript AST plants. PARUX_BENCH_50K_TS=1
 /// runs the same six-language corpus with the actual opt-in TypeScript syntax worker.
+/// PARUX_BENCH_50K_MIXED_AST=1 enables both explicit TypeScript and Python fixture pipes.
 /// The default suite skips these resource-intensive measurements.
 /// Numbers (initial index time, incremental sync time, retrieval precision@k on planted symbols, managed
 /// memory) are written to the test output only. The test asserts correctness of counts, not speed, so it
@@ -43,7 +44,11 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
     public void Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers()
         => RunCohort(ExtensionsWithJavaScript, "ts-js-ast-mixed-v1", useTypeScript: true);
 
-    private void RunCohort(string[] extensions, string cohort, bool useTypeScript = false)
+    [BenchmarkOptInFact("PARUX_BENCH_50K_MIXED_AST")]
+    public void Fifty_thousand_file_mixed_Python_and_TypeScript_AST_index_sync_and_retrieval_numbers()
+        => RunCohort(ExtensionsWithJavaScript, "py-ts-js-ast-mixed-v1", useTypeScript: true, usePython: true);
+
+    private void RunCohort(string[] extensions, string cohort, bool useTypeScript = false, bool usePython = false)
     {
         string suffix = Guid.NewGuid().ToString("N");
         string stateDir = Path.Combine(Path.GetTempPath(), "parux-bench50k-state-" + suffix);
@@ -58,7 +63,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             {
                 string? symbol = PlantedSymbolFor(index);
                 string relative = RelativePath(index, extensions);
-                WriteFile(repoDir, relative, index, version: 1, symbol);
+                WriteFile(repoDir, relative, index, version: 1, symbol, normalizedPythonPlant: usePython);
                 if (symbol != null) planted[symbol] = relative.Replace('\\', '/');
             }
             generation.Stop();
@@ -66,12 +71,18 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
             var graph = new ContextGraphStore(stateDir);
             var service = new SemanticIndexV2Service(stateDir, new RepoIndexService(graph));
-            int workerStarts = 0;
+            int workerStarts = 0, pythonWorkerStarts = 0;
             if (useTypeScript)
                 service.TypeScriptSourceForTests = _ =>
                 {
                     workerStarts++;
                     return SemanticIndexTypeScriptProjectionTests.OpenVerifiedLocalPipe();
+                };
+            if (usePython)
+                service.PythonSourceForTests = _ =>
+                {
+                    pythonWorkerStarts++;
+                    return SemanticIndexPythonProjectionTests.OpenVerifiedLocalPipe();
                 };
             service.Register(new RegisterSemanticRepositoryRequest { Alias = "bench", RepositoryRoot = repoDir });
 
@@ -91,7 +102,8 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
             int edits = FileCount / 100; // 1% churn: edits, plus a few adds/removes
             for (int index = 1; index <= edits; index++)
-                WriteFile(repoDir, RelativePath(index * 7, extensions), index * 7, version: 2, PlantedSymbolFor(index * 7));
+                WriteFile(repoDir, RelativePath(index * 7, extensions), index * 7, version: 2,
+                    PlantedSymbolFor(index * 7), normalizedPythonPlant: usePython);
             for (int index = 0; index < 50; index++)
                 File.Delete(Path.Combine(repoDir, RelativePath(FileCount - 1 - index * 3, extensions)));
             for (int index = 0; index < 50; index++)
@@ -158,6 +170,23 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                 _output.WriteLine($"BENCH50K verifiedTypeScriptPlants={typeScriptPlants.Length} workerStarts={workerStarts}");
             }
 
+            if (usePython)
+            {
+                var pythonPlants = planted.Where(item => item.Value.EndsWith(".py", StringComparison.Ordinal)).ToArray();
+                Assert.NotEmpty(pythonPlants);
+                foreach ((string name, string file) in pythonPlants)
+                {
+                    var scoped = graph.ListEntitiesBySource("symbol", RepoIndexService.RepoScope(repoDir) + file);
+                    Assert.Contains(scoped, symbol => symbol.Name == name
+                        && symbol.MetadataJson?.Contains("async def Mod", StringComparison.Ordinal) == true);
+                    Assert.DoesNotContain(scoped, symbol => symbol.Name.StartsWith('Ｐ'));
+                }
+                Assert.Equal(2, pythonWorkerStarts); // Initial and changed passes, no worker for no-op.
+                Assert.Equal(0, noop.ChangedFiles);
+                Assert.Equal(planted.Count, hitsAtK);
+                _output.WriteLine($"BENCH50K verifiedPythonPlants={pythonPlants.Length} pythonWorkerStarts={pythonWorkerStarts}");
+            }
+
             _output.WriteLine($"BENCH50K files={FileCount} cohort={cohort} languages={string.Join(",", extensions.Select(e => e[1..]))} generationMs={generation.ElapsedMilliseconds}");
             _output.WriteLine($"BENCH50K initialIndexMs={initialMs} indexed={initial.IndexedFiles}");
             _output.WriteLine($"BENCH50K incrementalSyncMs={incrementalMs} added={incremental.AddedFiles} removed={incremental.RemovedFiles} changed={incremental.ChangedFiles}");
@@ -202,6 +231,22 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.Contains(RepoIndexService.ExtractSymbols(relative, lines), row => row.Name == plant);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void Mixed_AST_cohort_uses_an_explicit_Python_normalization_plant()
+    {
+        const string relative = "fixture/plant.py";
+        const string plant = "PlantedFixture";
+        DirectoryInfo root = Directory.CreateTempSubdirectory("parux-python-plant-");
+        try
+        {
+            WriteFile(root.FullName, relative, 1, 1, plant, normalizedPythonPlant: true);
+            string text = File.ReadAllText(Path.Combine(root.FullName, relative));
+            Assert.Contains("async def ＰlantedFixture", text);
+            Assert.DoesNotContain("def PlantedFixture", text);
+        }
+        finally { root.Delete(recursive: true); }
     }
 
     [Fact]
@@ -262,7 +307,8 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
         return "PlantedNeedle" + (index / 2_003).ToString("D2") + "Zq";
     }
 
-    internal static void WriteFile(string root, string relative, int index, int version, string? planted)
+    internal static void WriteFile(string root, string relative, int index, int version, string? planted,
+        bool normalizedPythonPlant = false)
     {
         string path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -273,7 +319,9 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             ".cs" => $"namespace Bench;\npublic sealed class {name}\n{{\n    public int Version() => {version};\n"
                      + (needle.Length > 0 ? $"    public string {needle}() => \"x\";\n" : string.Empty) + "}\n",
             ".py" => $"class {name}:\n    def version(self):\n        return {version}\n"
-                     + (needle.Length > 0 ? $"    def {needle}(self):\n        return 'x'\n" : string.Empty),
+                     + (needle.Length == 0 ? string.Empty : normalizedPythonPlant
+                         ? $"    async def Ｐ{needle[1..]}(self):\n        return 'x'\n"
+                         : $"    def {needle}(self):\n        return 'x'\n"),
             ".ts" => $"export class {name} {{\n  version(): number {{ return {version}; }}\n"
                      + (needle.Length > 0 ? $"  {needle}(): string {{ return 'x'; }}\n" : string.Empty) + "}\n",
             ".js" => $"export class {name} {{\n  version() {{ return {version}; }}\n"
