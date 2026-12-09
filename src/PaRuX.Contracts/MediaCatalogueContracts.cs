@@ -9,7 +9,7 @@ public sealed class MediaCatalogueResponse
     public List<MediaCatalogueCapabilityDto> Capabilities { get; set; } = new();
     /// <summary>Last successful Hugging Face discovery refresh (UTC), or null when discovery never succeeded on this PC.</summary>
     public DateTime? DiscoveryLastSuccessUtc { get; set; }
-    /// <summary>never_refreshed, ok, offline_cached or failed_cached: how current the discovered entries are.</summary>
+    /// <summary>never_refreshed, ok, refresh_required, newer_catalogue, offline_cached or failed_cached: how current the discovered entries are.</summary>
     public string DiscoveryStatus { get; set; } = "never_refreshed";
 }
 

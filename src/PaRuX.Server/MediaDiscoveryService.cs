@@ -281,6 +281,9 @@ internal sealed class MediaDiscoveryService
         try
         {
             MediaDiscoveryCatalog catalog = _store.Load();
+            if (catalog.AccessProofVersion > MediaDiscoveryCatalog.CurrentAccessProofVersion)
+                return Result("failed_cached", catalog, null,
+                    "A newer PaRuX version verified this catalogue. This version will not overwrite it.", "newer_access_proof");
             if (_isGamingActive?.Invoke() == true)
                 return Result("skipped_gaming", catalog, null, "AI is paused by Gaming mode; media discovery did not run.");
             if (ModelNetworkPolicy.IsOffline())
@@ -288,7 +291,9 @@ internal sealed class MediaDiscoveryService
             DateTime now = _utcNow();
             if (catalog.LastAttemptUtc is { } last && now - last < ManualMinimumInterval)
                 return Result("cooldown", catalog, null, "Media discovery ran moments ago; its list is current.");
-            if (!force && catalog.NextRefreshUtc is { } next && next > now)
+            bool needsAccessProof = catalog.LastSuccessUtc is not null && catalog.LastErrorCode is null
+                && !catalog.HasCurrentAccessProof;
+            if (!force && !needsAccessProof && catalog.NextRefreshUtc is { } next && next > now)
                 return Result("cooldown", catalog, null, "Media discovery is up to date; the next automatic check is later.");
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -306,6 +311,7 @@ internal sealed class MediaDiscoveryService
             catalog.LastAttemptUtc = now;
             if (error is null)
             {
+                catalog.AccessProofVersion = MediaDiscoveryCatalog.CurrentAccessProofVersion;
                 catalog.LastSuccessUtc = now;
                 catalog.LastErrorCode = null;
                 catalog.NextRefreshUtc = now + SuccessCooldown;

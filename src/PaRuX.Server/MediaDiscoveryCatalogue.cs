@@ -192,8 +192,13 @@ internal static class MediaDiscoveryLive
             try
             {
                 MediaDiscoveryCatalog file = store.Load();
+                string? error = file.LastErrorCode ?? (file.AccessProofVersion > MediaDiscoveryCatalog.CurrentAccessProofVersion
+                    ? "newer_access_proof" : file.LastSuccessUtc is not null && !file.HasCurrentAccessProof
+                        ? "access_proof_refresh_required" : null);
                 string status = file.LastSuccessUtc is null && file.LastAttemptUtc is null ? "never_refreshed"
-                    : file.LastErrorCode is null ? "ok" : file.LastErrorCode is "offline" or "timeout" ? "offline_cached" : "failed_cached";
+                    : error is null ? "ok" : error == "access_proof_refresh_required" ? "refresh_required"
+                    : error == "newer_access_proof" ? "newer_catalogue"
+                    : error is "offline" or "timeout" ? "offline_cached" : "failed_cached";
                 // Explicit live keyword search can persist newer rows without changing the last full
                 // refresh date. Retain them for review, but do not grant them that batch's offer status.
                 // Older writers could also persist partial rows during a failure; keep that fence.
@@ -210,7 +215,7 @@ internal static class MediaDiscoveryLive
                     file.ReviewedCutout = null;
                 }
                 value = new(MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, file, MediaCompanionRegistry.Shipped),
-                    (file.LastSuccessUtc, file.LastAttemptUtc, file.LastErrorCode, status),
+                    (file.LastSuccessUtc, file.LastAttemptUtc, error, status),
                     file.Candidates.Where(MusicDiscoveryOffer.IsEligible).OrderByDescending(c => c.LastSeenUtc)
                         .ThenBy(c => c.Key, StringComparer.Ordinal).FirstOrDefault(),
                     file.ReviewedCutout);

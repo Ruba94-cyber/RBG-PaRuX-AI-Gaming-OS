@@ -17,6 +17,18 @@ public sealed class MediaHubPresenterTests
             new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase), _ => null);
 
     [Fact]
+    public void OlderAccessProofIsShownAsRefreshRequiredNotAProviderFailure()
+    {
+        var catalogue = Catalogue();
+        catalogue.DiscoveryStatus = "refresh_required";
+        catalogue.DiscoveryLastSuccessUtc = DateTime.UnixEpoch;
+        string status = MediaHubPresenter.DiscoveryStatusLine(catalogue);
+        Assert.Contains("previous list", status, StringComparison.Ordinal);
+        Assert.Contains("Refresh from Hugging Face before downloading", status, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be read", status, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Qwen_image_is_downloadable_with_its_pinned_listing_and_is_the_best_fit_on_a_24_gb_card()
     {
         var model = MediaHubPresenter.Build(Catalogue(24), "standard");

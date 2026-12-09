@@ -1,3 +1,19 @@
+## 2026-12-09 -- Keep older media catalogue evidence historical until reverified
+
+- This commit (base `625abdd5`) separates a cached display from current
+  download/recommendation authority. The schema-compatible access proof
+  marker is written only after a fully successful typed refresh. An older
+  catalogue remains visible with its previous date and a refresh message,
+  but cannot grant a transfer. The ordinary scheduler can recheck it before
+  its prior success cooldown. A future proof revision is not overwritten
+  and prompts the user to update PaRuX.
+- 416 managed tests passed; 3 opt-in tests skipped. Exercised the
+  persisted witness, review-only display and inhibited transfer, refresh
+  recovery and future proof refusal with an unchanged cache. No installed
+  assets, model authority, credentials or releases changed.
+- Native Windows display/guided workflow and real candidate installation
+  remain NOT RUN.
+
 ## 2026-12-09 -- Deduplicate canonical short research excerpts
 
 - This commit (base `e184d138`) applies Unicode canonical composition and

@@ -60,7 +60,10 @@ internal sealed class MediaSearchCacheEntry
 
 internal sealed class MediaDiscoveryCatalog
 {
+    internal const int CurrentAccessProofVersion = 2;
     public int SchemaVersion { get; set; } = 1;
+    public int AccessProofVersion { get; set; }
+    internal bool HasCurrentAccessProof => AccessProofVersion == CurrentAccessProofVersion;
     public List<MediaDiscoveredCandidate> Candidates { get; set; } = new();
     // Optional side field, not a generic safetensors row: older builds can still read this cache.
     public MediaDiscoveredCandidate? ReviewedCutout { get; set; }

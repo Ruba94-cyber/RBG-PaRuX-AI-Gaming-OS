@@ -730,6 +730,60 @@ public sealed class MediaDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task LegacyUnprovenCatalogueRemainsVisibleButCannotRecommendTransfersUntilRefreshed()
+    {
+        var (svc, fake, store, _, advance) = Make();
+        Seed(fake);
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+        MediaDiscoveryCatalog legacy = store.Load();
+        Assert.Equal(MediaDiscoveryCatalog.CurrentAccessProofVersion, legacy.AccessProofVersion);
+        legacy.AccessProofVersion = 0;
+        legacy.SearchCache.Clear();
+        store.Save(legacy);
+
+        MediaDiscoveryLive.DirectoryOverride = _dir;
+        try
+        {
+            var read = MediaDiscoveryLive.ReadSnapshot();
+            Assert.Equal(legacy.LastSuccessUtc, read.Status.LastSuccess);
+            Assert.Equal("access_proof_refresh_required", read.Status.Error);
+            Assert.False(MediaDiscoveryLive.IsDiscoveryUsable(read.Status, Now, () => true));
+            Assert.Contains(read.Catalogue.Families.SelectMany(family => family.Variants),
+                variant => variant.IsDiscovered);
+            var view = MediaCatalogueView.Build(read.Catalogue, Hw(), "test", "standard",
+                new HashSet<string>(), _ => null, discoveredUsable: MediaDiscoveryLive.IsDiscoveryUsable(read.Status, Now, () => true),
+                batchObservedUtc: read.Status.LastSuccess);
+            Assert.All(view.Capabilities.SelectMany(capability => capability.Entries).Where(entry => entry.Discovered),
+                entry => Assert.False(entry.Downloadable || entry.IsBestProposed));
+        }
+        finally { MediaDiscoveryLive.DirectoryOverride = null; }
+
+        fake.ETag = "W/\"fresh-access-proof\"";
+        advance(TimeSpan.FromMinutes(10));
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+        Assert.True(store.Load().HasCurrentAccessProof);
+        MediaDiscoveryLive.DirectoryOverride = _dir;
+        try { Assert.Null(MediaDiscoveryLive.ReadSnapshot().Status.Error); }
+        finally { MediaDiscoveryLive.DirectoryOverride = null; }
+    }
+
+    [Fact]
+    public async Task FutureProofVersionIsNotOverwrittenByAnOlderRuntime()
+    {
+        var (svc, fake, store, _, _) = Make();
+        store.Save(new MediaDiscoveryCatalog
+        {
+            AccessProofVersion = MediaDiscoveryCatalog.CurrentAccessProofVersion + 1,
+            LastSuccessUtc = Now
+        });
+        string exact = File.ReadAllText(store.FilePath);
+        MediaDiscoveryRefreshResultDto result = await svc.RefreshAsync(true, default);
+        Assert.Equal("newer_access_proof", result.ErrorCode);
+        Assert.Equal(0, fake.SearchCalls);
+        Assert.Equal(exact, File.ReadAllText(store.FilePath));
+    }
+
+    [Fact]
     public async Task A_new_commit_is_inspected_again_and_replaces_the_pinned_revision()
     {
         var (svc, fake, store, _, advance) = Make();

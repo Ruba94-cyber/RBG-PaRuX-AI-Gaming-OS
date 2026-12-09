@@ -139,6 +139,8 @@ public static class MediaHubPresenter
         {
             "ok" => "Discovered models last refreshed " + when + ".",
             "offline_cached" => "Offline: showing the list from " + since + ". Nothing was changed.",
+            "refresh_required" => "Showing the previous list from " + since + ". Refresh from Hugging Face before downloading a discovered model.",
+            "newer_catalogue" => "The list from " + since + " was verified by a newer PaRuX version. Update PaRuX before downloading a discovered model.",
             "failed_cached" => "Hugging Face could not be read at the last attempt; showing the list from " + since + ".",
             _ => "Not refreshed yet on this PC. Discovery only lists models; it never downloads one."
         };
