@@ -316,6 +316,29 @@ public sealed class PlayniteLauncherTests
     }
 
     [Fact]
+    public void Connected_tv_does_not_launch_after_the_process_inventory_observes_departure()
+    {
+        var (_, host, env, component, dir) = Make();
+        try
+        {
+            bool connected = true;
+            int processSnapshots = 0;
+            env.OnProcessSnapshot = () =>
+            {
+                if (++processSnapshots == 2) connected = false;
+            };
+            var launcher = new PlayniteLauncher(host, env, _ => true, (_, _) => connected);
+            var result = launcher.LaunchForConnectedTv(component, new PlayniteSettingsDto(),
+                "display:fixture", "ABC1234-001122334455");
+            Assert.Equal(2, processSnapshots);
+            Assert.Equal("refused", result.Outcome);
+            Assert.Empty(host.Starts);
+            Assert.Empty(host.Focused);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
     public void Connected_tv_rechecks_cancellation_and_gaming_at_dispatch()
     {
         var (l, h, _, c, dir) = Make();

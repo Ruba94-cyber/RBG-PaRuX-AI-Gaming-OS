@@ -195,12 +195,14 @@ internal sealed class PlayniteLauncher
             {
                 if (requireConnectedDisplay)
                 {
-                    if (!ConsoleDisplaySelectionPolicy.ValidDisplayId(requestedDisplay)
-                        || !IsStrongDisplayId(stableDisplayId)
-                        || !_stableDisplayConnected(requestedDisplay!, stableDisplayId!))
+                    if (!ConsoleDisplaySelectionPolicy.ValidDisplayId(requestedDisplay) || !IsStrongDisplayId(stableDisplayId))
                         return Refused("The selected TV is not connected; no Playnite process was started.");
                     if (!_env.CanProvePlayniteIsAbsent())
                         return Refused("No safe new Playnite session could be started; nothing was changed.");
+                    // The process inventory may run long enough for a display change.
+                    // Check the exact connected target after that inventory, not before.
+                    if (!_stableDisplayConnected(requestedDisplay!, stableDisplayId!))
+                        return Refused("The selected TV is not connected; no Playnite process was started.");
                     if (canDispatch?.Invoke() == false)
                         return Refused("The automatic start is no longer available; nothing was changed.");
                 }

@@ -1,3 +1,17 @@
+## 2026-12-09 -- Refresh the exact TV observation after Playnite inventory
+
+- This commit (base `38275a57`) keeps the dedicated automatic hot-plug
+  path and its existing cancellation, Gaming and process-presence gates.
+  It checks the selected display identity after the process inventory,
+  so a TV departure during that check cannot reuse an earlier
+  connected observation before dispatch. Manual, app-start and saved
+  fallback paths are unchanged.
+- The synthetic host reproduces an old launch after the second process
+  inventory observes a disconnect and now confirms no start or focus.
+  97 focused managed tests passed and 0 optional tests were not run.
+  No installed Playnite, real TV, controller or game was started.
+  Native hot-plug, physical focus and Fullscreen placement are NOT RUN.
+
 ## 2026-12-09 -- Keep Desktop C# semantic analysis cancellable
 
 - This commit (base `1fb4f86d`) threads cancellation through Roslyn parsing,
