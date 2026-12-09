@@ -60,6 +60,20 @@ function collectDeclarations(ts, source, extension, declarationLimit, nameLimit)
         seen.add(key);
         declarations.push({ name: name.text, signature: kind + ' ' + name.text, lineNumber: line + 1, column: character + 1 });
     }
+    function addBinding(name, depth) {
+        if (exceeded) return;
+        if (depth > 16) { exceeded = true; return; }
+        if (ts.isIdentifier(name)) {
+            add(name, 'variable');
+        } else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+            for (const element of name.elements) {
+                if (exceeded) break;
+                // Index introduced identifiers, not property keys, omitted
+                // array slots, destructuring initializers, or parameter names.
+                if (ts.isBindingElement(element)) addBinding(element.name, depth + 1);
+            }
+        }
+    }
     function visit(node, depth) {
         if (exceeded) return;
         if (depth > 16) { exceeded = true; return; }
@@ -82,8 +96,12 @@ function collectDeclarations(ts, source, extension, declarationLimit, nameLimit)
             for (const declaration of node.declarationList.declarations) {
                 if (exceeded) break;
                 const init = declaration.initializer;
-                add(declaration.name, init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
-                    ? 'function' : 'variable');
+                if (ts.isIdentifier(declaration.name) && init &&
+                    (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
+                    add(declaration.name, 'function');
+                } else {
+                    addBinding(declaration.name, depth);
+                }
             }
         }
     }

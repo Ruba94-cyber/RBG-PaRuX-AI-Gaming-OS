@@ -1,3 +1,27 @@
+## 2026-12-09 -- Index local bindings introduced by TypeScript destructuring
+
+- This commit (base `c7661a2a`) projects destructured local identifiers,
+  including aliases, nested and rest bindings, without pretending
+  that field keys, parameter bindings or initializers are variables.
+  Existing source, depth and declaration bounds still apply.
+- The optional worker's package size and SHA-256 are refreshed together
+  with the TypeScript-only projection epoch. A verified replacement
+  pack can append the new symbol rows on unchanged source without
+  invalidating existing symbol identity or launching a second no-op worker.
+- The two new Node regressions failed with the older worker, then passed.
+  Nine Node tests, four offline pack preparation cases, seven asset-only
+  MSBuild publish cases and 56 managed checks passed without skips.
+  The managed suite uses the real local TypeScript pipe
+  for the old-epoch migration. The asset fixture did not run Windows PE,
+  build the full Windows app, or install anything.
+- One repeat of the unchanged mixed 50,000-file synthetic cohort
+  with both real local parsers found 25/25 at top 1 and top 5. Initial
+  indexing was 66.249 s, a 600-file change set took 3.710 s, and
+  the no-change pass took 0.380 s. This does not establish a speed
+  change or native Windows performance.
+  Native Windows pack/app execution, real corpus and full typed
+  LSP remain NOT RUN.
+
 ## 2026-12-09 -- Use non-authentication handles in browser role policy
 
 - This commit (base `cbc30174`) separates browser policy handles

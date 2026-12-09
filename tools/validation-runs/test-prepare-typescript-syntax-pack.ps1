@@ -14,7 +14,7 @@ try {
     $expected = @{
         'node.exe' = '48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e'
         'LICENSE' = '64baf6633cdbe45fcb8c0cabcb9c278b325b1ff1f828b51481d4e4e2b4c8c7c6'
-        'worker.mjs' = 'f913d68a75e377509e0a60fafa49d53ebc70dcceb57f4f8c09f110d6ad49bc59'
+        'worker.mjs' = '3e2df0d07c2cd245e89064dbde8496993e5cd516893af2d0644e4eec66be361b'
         'node_modules/typescript/LICENSE.txt' = 'a7d00bfd54525bc694b6e32f64c7ebcf5e6b7ae3657be5cc12767bce74654a47'
         'node_modules/typescript/ThirdPartyNoticeText.txt' = '1af3c68039c57e539422da82a4faada506ce6d0ea6f90e0b699d02dbcdb7a90c'
         'node_modules/typescript/lib/typescript.js' = '569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39'

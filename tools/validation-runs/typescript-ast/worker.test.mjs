@@ -38,6 +38,32 @@ test('reads actual typed TSX declarations without executing imports, statements 
     });
 });
 
+test('indexes declared bindings with exact locations and does not index property keys', () => {
+    const source = [
+        'export const { key: localValue, spread, nested: { child: renamed = 3 } } = values;',
+        'const [first, , [deep], ...rest] = tuple;',
+        'const direct = function () {};',
+        'function outside({ notIndexed }) {}',
+    ].join('\n');
+    const result = extract(source, '.ts');
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(result.declarations.map(row => row.signature), [
+        'variable localValue', 'variable spread', 'variable renamed',
+        'variable first', 'variable deep', 'variable rest', 'function direct', 'function outside',
+    ]);
+    for (const row of result.declarations) {
+        const line = source.split('\n')[row.lineNumber - 1];
+        assert.equal(line.slice(row.column - 1, row.column - 1 + row.name.length), row.name);
+    }
+});
+
+test('refuses binding patterns that exceed declaration or nesting budgets without returning a prefix', () => {
+    const entries = Array.from({ length: 1025 }, (_, i) => 'local' + i).join(', ');
+    assert.deepEqual(extract('const [' + entries + '] = tuple;', '.ts'), { status: 'declaration_limit' });
+    const nested = '['.repeat(18) + 'deep' + ']'.repeat(18);
+    assert.deepEqual(extract('const ' + nested + ' = tuple;', '.ts'), { status: 'declaration_limit' });
+});
+
 test('accepts all four declared TS extensions and preserves source locations', () => {
     for (const extension of ['.ts', '.tsx', '.mts', '.cts']) {
         const result = extract('\nexport type Payload = Readonly<string[]>;', extension);

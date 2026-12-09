@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 using PaRuX.Server.ContextGraph;
 using Xunit;
@@ -8,6 +9,7 @@ public sealed class SemanticIndexTypeScriptProjectionTests : IDisposable
 {
     private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("parux-ts-index-test-");
     private readonly string _repo;
+    private readonly string _state;
     private readonly ContextGraphStore _graph;
     private readonly SemanticIndexV2Service _service;
     private Action? _beforePublish;
@@ -16,9 +18,9 @@ public sealed class SemanticIndexTypeScriptProjectionTests : IDisposable
     public SemanticIndexTypeScriptProjectionTests()
     {
         _repo = _fixture.CreateSubdirectory("src").FullName;
-        string state = _fixture.CreateSubdirectory("state").FullName;
-        _graph = new ContextGraphStore(state);
-        _service = new SemanticIndexV2Service(state, new RepoIndexService(_graph))
+        _state = _fixture.CreateSubdirectory("state").FullName;
+        _graph = new ContextGraphStore(_state);
+        _service = new SemanticIndexV2Service(_state, new RepoIndexService(_graph))
         { BeforePublishForTests = () => _beforePublish?.Invoke() };
         _service.Register(new RegisterSemanticRepositoryRequest { Alias = "fixture", RepositoryRoot = _repo });
     }
@@ -117,6 +119,42 @@ public sealed class SemanticIndexTypeScriptProjectionTests : IDisposable
         Assert.DoesNotContain(_graph.ListEntities("symbol"), row => row.Name == "controlCaption");
         Assert.Contains("typescript-6.0.3", Assert.Single(_graph.ListEntities("symbol"),
             row => row.Name == "updatedCaption").MetadataJson);
+    }
+
+    [VerifiedLocalTypeScriptToolchain]
+    public void Upgraded_compiler_appends_bindings_from_an_unchanged_source_at_the_older_epoch()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        Write("model.mts", "export interface Packet { channel: string }\n" +
+            "export const { propertyKey: explicitLocal, nested: [firstLocal] } = payload;\n");
+        _service.TypeScriptSourceForTests = _ => new FixtureParser();
+        _service.Sync(_request, limit.Token);
+        Assert.DoesNotContain(_graph.ListEntities("symbol"), symbol => symbol.Name == "explicitLocal");
+        string stable = Assert.Single(_graph.ListEntities("symbol"), symbol => symbol.Name == "Packet").Id;
+
+        // A legacy witness covers the same manifest and exact file bytes,
+        // so only the optional declaration projection should be refreshed.
+        using (var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+            Path.Combine(_state, "semantic-index-v2.db"), SqliteOpenMode.ReadWrite)))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE semantic_typescript_projection SET epoch=1 WHERE alias='fixture';";
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+
+        int starts = 0;
+        _service.TypeScriptSourceForTests = _ => { starts++; return OpenVerifiedLocalPipe(); };
+        SemanticRepositorySyncResult refreshed = Assert.Single(_service.Sync(_request, limit.Token).Repositories);
+        Assert.False(refreshed.FullRebuild);
+        Assert.Equal(0, refreshed.ChangedFiles);
+        Assert.Equal(stable, Assert.Single(_graph.ListEntities("symbol"), symbol => symbol.Name == "Packet").Id);
+        var symbols = _graph.ListEntities("symbol");
+        Assert.Contains(symbols, symbol => symbol.Name == "explicitLocal");
+        Assert.Contains(symbols, symbol => symbol.Name == "firstLocal");
+        Assert.DoesNotContain(symbols, symbol => symbol.Name == "propertyKey");
+        _service.Sync(_request, limit.Token);
+        Assert.Equal(1, starts);
     }
 
     internal static ITypeScriptDeclarationSource OpenVerifiedLocalPipe()
