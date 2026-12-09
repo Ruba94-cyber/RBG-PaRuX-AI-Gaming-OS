@@ -263,6 +263,37 @@ features without counting them again. A new approved outcome enters the backlog 
 applicable denominator before it can enter the verified numerator. Do not rank competitors
 down for workflows outside their supported scope.
 
+### Initial Windows breadth cohort
+
+Use these outcome IDs when preparing the first private manifest. This is a fixed starting scope, not the
+whole product inventory and not a count of working features. All native outcomes below start as
+**NOT RUN**; vendor documentation establishes which tests to attempt, not a result or an exclusion.
+Include further mandatory outcomes from the active backlog before claiming full product coverage.
+Every scenario needs its own pinned input/fixture and acceptance conditions captured before execution.
+Run `python tools/validation-runs/measure-competitive-workflow-coverage.py --list-planned` to print
+the current scope and starter rows directly from this table. Empty results and null workload pins
+are intentional; fill the actual workload hashes, versions and run profile before freezing a manifest.
+
+| Outcome ID | Area | Plan | Comparable outcome |
+|---|---|---|---|
+| model-onboard | model-hub | BIC-16 | On the same detected device, discover an executable Standard candidate, explain the fit and verify the exact installation. Repeat with an unsuitable or unverifiable candidate; confirm refusal without an unintended transfer. |
+| model-compare | model-hub | BIC-16 | Repeat two exact local model/configuration runs on the same corpus. Require recorded quality and speed evidence for the recommendation and an intelligible no-winner outcome when it is insufficient. |
+| code-review-selective | coding | BIC-09 | Stage an identical multi-hunk change; approve one hunk and verify that the others and the original line endings are not silently changed. |
+| code-symbol-refresh | coding | BIC-10 | Find cross-file definitions in a fixed 50,000-file multilingual corpus, change a reference and verify incremental refresh without stale results. |
+| media-image-local | media | BIC-13 | From the same prompt, seed and output size, generate one local still image, preserve it, and record runtime, peak VRAM and quality separately. |
+| media-mask-local | media | BIC-13 | Apply the same mask to a user-selected image, verify unmasked pixels and the original file stay unchanged, then save an edited copy. |
+| media-character-story | media | BIC-13 | From the same character references, compose two scenes in one conversation, keep identity and scene order through local video export, and verify isolation on a fork. Review continuity blind; a successfully encoded clip alone is not a pass. |
+| media-print-revision | media | BIC-13 | Produce a valid dimensioned STL, then edit the existing artifact from a follow-up. Check manifold topology, requested millimetres and unchanged original bytes. |
+| rag-source-answer | documents | BIC-10 | Answer verified questions using the same fixed local corpus, open each correct source at its evidence, and abstain rather than citing irrelevant results on a held-out question. |
+| rag-incremental-source | documents | BIC-10 | Modify one watched local document and verify correct updated citations without leaking another workspace. Match the shared single-document outcome first; evaluate recursive folders and Gaming pause separately before claiming an advantage. |
+| training-recipe-review | training | BIC-13 | Prepare labeled rows from the same permitted local dataset, preview and save the exact data, then change a row after review and verify the stale approval cannot save it. |
+| training-export-reload | training | BIC-13 | Train on the same synthetic dataset and equivalent settings, evaluate unseen examples, export a compatible local artifact and reload it without a cloud account. |
+| automation-goal-draft | automation | PRX-AUTO-001…004 | Create a reusable goal that produces a private draft from the same permitted dated sources. Verify traceable evidence and per-step model selection, with no external publication. |
+| automation-stop-recover | automation | PRX-AUTO-003 | Stop an in-progress workflow and resume a separately interrupted run; verify completed work is not duplicated and authorization is still enforced. |
+| corporate-offline-start | corporate | BIC-15 | In the same clean standard-user Windows environment, use the agreed offline local runtime and open a synthetic document with no unapproved network traffic or administrative change. |
+| gaming-tv-controller | gaming | PRX-GAM | With separately authorized launch, confirm Playnite behavior both with TV connected at login and on hot-plug; navigate with a controller and verify session return without losing user settings. |
+| android-paired-control | android | PRX-AUTO-003 | From a physically paired authorized phone, review a private run, stop it and verify state; revoke pairing and confirm subsequent control is refused. |
+
 ## Windows performance acceptance
 
 - Compare the same Windows hardware, drivers, power/thermal conditions and workload. Keep exact

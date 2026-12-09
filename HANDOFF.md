@@ -1,3 +1,15 @@
+## 2026-12-09 -- Seed a comparable Windows workflow cohort
+
+- The canonical plan names 17 starter outcomes across nine areas. The
+  offline calculator reads them directly with `--list-planned`; it lists
+  the scope, not implementation claims or measurement results. Exact
+  versions, machine conditions and workload digests still need to be pinned
+  before the first comparison. Missing scenarios cannot silently be treated
+  as exclusions.
+- Thirteen Python tests and seven release-plan contracts passed, zero
+  failures or skips. The starter scope is intentionally unfrozen and every
+  native result is NOT RUN. No Windows benchmark or vendor ranking is claimed.
+
 ## 2026-12-09 -- Require reviewed bytes when saving training recipes
 
 - Both local owner recipe endpoints now refuse a save without a valid preview

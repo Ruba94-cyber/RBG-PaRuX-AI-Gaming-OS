@@ -148,5 +148,43 @@ class CompetitiveCoverageTest(unittest.TestCase):
         self.assertIn("Coverage not reported", err.getvalue())
 
 
+
+    def test_planned_cohort_lists_denominators_but_cannot_claim_a_result(self):
+        plan = module_path.resolve().parents[2] / "PARUX_EXECUTION_PLAN.md"
+        scope = mod.planned_scope(plan)
+        self.assertFalse(scope["frozen"])
+        self.assertEqual("NOT RUN", scope["initialNativeStatus"])
+        self.assertEqual(scope["scenarioCount"], sum(scope["scenarioCountByArea"].values()))
+        self.assertGreaterEqual(scope["scenarioCount"], 17)
+        self.assertTrue({"training", "gaming", "corporate", "android"}.issubset(scope["scenarioCountByArea"]))
+        self.assertTrue(all(not row["results"] and row["workloadSha256"] is None
+                            for row in scope["starterScenarios"]))
+        self.assertNotIn("coverage", scope)
+        self.manifest["scenarios"] = scope["starterScenarios"]
+        with self.assertRaises(ValueError):
+            self.report()
+
+    def test_planned_scope_refuses_duplicates_and_trailing_rows_after_a_gap(self):
+        header = "### Initial Windows breadth cohort\n| Outcome ID | Area | Plan | Comparable outcome |\n|---|---|---|---|\n"
+        row = "| feature-one | media | BIC-13 | Produce an exact image. |\n"
+        target = self.root / "plan.md"
+        for malformed in (header + row + row,
+                          header + row + "\n| feature-two | media | BIC-13 | Edit an image. |\n",
+                          header):
+            with self.subTest(malformed=malformed):
+                target.write_text(malformed, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    mod.planned_scope(target)
+
+    def test_listing_planned_scope_runs_without_a_manifest_or_evidence(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        out = StringIO()
+        with patch("sys.argv", ["coverage", "--list-planned"]), redirect_stdout(out):
+            self.assertEqual(0, mod.main())
+        self.assertEqual("initial Windows cohort only", json.loads(out.getvalue())["scope"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -184,12 +184,75 @@ def summarize(manifest, root):
     }
 
 
+def planned_scope(plan):
+    """Read the bounded catalog in the sole plan, never infer implementation or acceptance."""
+    with plan.open("rb") as stream:
+        raw = stream.read(MANIFEST_LIMIT + 1)
+    if len(raw) > MANIFEST_LIMIT:
+        raise ValueError("execution plan is too large")
+    lines = raw.decode("utf-8").splitlines()
+    heading = "### Initial Windows breadth cohort"
+    if lines.count(heading) != 1:
+        raise ValueError("expected one initial scope in the canonical plan")
+    header = "| Outcome ID | Area | Plan | Comparable outcome |"
+    section = []
+    for line in lines[lines.index(heading) + 1:]:
+        if line.startswith("#"):
+            break
+        section.append(line)
+    if section.count(header) != 1:
+        raise ValueError("expected one initial scenario table")
+    i = section.index(header)
+    if len(section) <= i + 2 or section[i + 1] != "|---|---|---|---|":
+        raise ValueError("missing scenario table rows")
+    scenarios, refs, areas = [], {}, {}
+    finished = False
+    for line in section[i + 2:]:
+        if not line.startswith("|"):
+            finished = True
+            continue
+        if finished:
+            raise ValueError("the initial scenario table must be contiguous")
+        if not line.endswith("|"):
+            raise ValueError("invalid scenario table row")
+        fields = [part.strip() for part in line[1:-1].split("|")]
+        if len(fields) != 4:
+            raise ValueError("invalid scenario table columns")
+        identifier, area, reference, acceptance = fields
+        identifier, area = token(identifier), token(area)
+        if identifier in refs or not reference or len(reference) > 80 or not acceptance or len(acceptance) > 500:
+            raise ValueError("duplicate scenario or invalid planned scope")
+        refs[identifier] = reference
+        areas[area] = areas.get(area, 0) + 1
+        scenarios.append({"id": identifier, "area": area, "acceptance": acceptance,
+                          "workloadSha256": None, "results": {}})
+    if not 1 <= len(scenarios) <= 512:
+        raise ValueError("invalid planned scenario count")
+    return {"scope": "initial Windows cohort only", "frozen": False, "initialNativeStatus": "NOT RUN",
+            "scenarioCount": len(scenarios), "scenarioCountByArea": dict(sorted(areas.items())),
+            "planReferences": refs, "starterScenarios": scenarios}
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", type=Path)
-    parser.add_argument("--evidence-root", type=Path, required=True)
+    parser.add_argument("manifest", type=Path, nargs="?")
+    parser.add_argument("--evidence-root", type=Path)
+    parser.add_argument("--list-planned", action="store_true", help="List unfrozen starter scenarios from the execution plan")
     parser.add_argument("--expected-cohort", help="Refuse to report if the predeclared cohort changed")
     args = parser.parse_args()
+    if args.list_planned:
+        if any(value is not None for value in (args.manifest, args.evidence_root, args.expected_cohort)):
+            parser.error("--list-planned cannot be combined with a result manifest or evidence options")
+        try:
+            plan = Path(__file__).resolve().parents[2] / "PARUX_EXECUTION_PLAN.md"
+            print(json.dumps(planned_scope(plan), indent=2))
+        except (OSError, ValueError):
+            print("Planned scope not reported: invalid canonical plan scenario table.", file=sys.stderr)
+            return 2
+        return 0
+    if args.manifest is None or args.evidence_root is None:
+        parser.error("a manifest and --evidence-root are required unless listing planned scenarios")
     try:
         root = args.evidence_root.resolve(strict=True)
         if not root.is_dir():
