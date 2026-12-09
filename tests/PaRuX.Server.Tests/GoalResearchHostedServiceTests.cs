@@ -116,6 +116,74 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Equal(initialDue, untouched.NextDueUtc);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restart_reuses_an_exact_saved_collection_without_network_unless_explicitly_stopped(bool stop)
+    {
+        string revision = ApproveDraft();
+        string deviceId = Guid.NewGuid().ToString("N");
+        Schedules.SetPhoneGrant(revision, deviceId, default, shareDraft: true);
+        _clock.Now = _clock.Now.AddHours(1);
+        var page = new GoalResearchPage("https://one.example.com/article", "Source", Passage, false, _clock.Now,
+            new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"));
+        GoalResearchRunClaim prior;
+        using (var claim = Assert.IsType<GoalResearchScheduleStore.ClaimedGoalResearchRun>(
+            Schedules.TryClaim(revision, allowLocalDraft: true)))
+        {
+            prior = claim.Claim;
+            Assert.True(claim.TryStageCollection(new([page], 1, 0, 0, 0)));
+            Assert.Throws<IOException>(() => Schedules.TryClaim(revision, allowLocalDraft: true));
+            if (stop) Assert.True(Schedules.RequestRunStop(revision, prior.RunId, null, default));
+        }
+        _clock.Now = _clock.Now.AddHours(2);
+        _available = false;
+        int localCalls = 0;
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) =>
+        {
+            localCalls++;
+            return Task.FromResult<GoalResearchStageOutput?>(
+                new(stage == GoalResearchStage.ExtractEvidence ? Evidence : Idea, "fixture.gguf", "standard", false));
+        });
+        using var host = Host((_, _, _) => throw new Exception("Recovery must not start a search."),
+            (_, _) => throw new Exception("Recovery must not read a page."), drafts: pipeline);
+        await host.TickAsync(default);
+        Assert.Equal(0, localCalls);
+        var waiting = Schedules.Read(revision)!;
+        Assert.Null(waiting.LastCollection);
+        Assert.Null(GoalResearchScheduleView.Read(Approvals, Schedules, revision)!.LastCollection);
+        var phone = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, deviceId, canChange: true)!;
+        Assert.Null(phone.LastCollection);
+        Assert.Null(phone.LastDraft);
+        if (!stop)
+        {
+            Assert.Equal(prior, waiting.ActiveRun);
+            Assert.Equal(page, Assert.Single(waiting.StagedCollection!.Result.Pages));
+        }
+        else
+        {
+            Assert.Null(waiting.ActiveRun);
+            Assert.Null(waiting.StagedCollection);
+            Assert.Equal(GoalResearchRunOutcome.Interrupted, waiting.LastOutcome);
+        }
+
+        _available = true;
+        await host.TickAsync(default);
+        await host.TickAsync(default);
+        var settled = Schedules.Read(revision)!;
+        Assert.Null(settled.ActiveRun);
+        Assert.Null(settled.StagedCollection);
+        Assert.Equal(prior, settled.LastSettledRun);
+        Assert.Equal(_clock.Now.AddHours(1), settled.NextDueUtc);
+        Assert.Equal(stop ? 0 : 2, localCalls);
+        if (stop) Assert.Null(settled.LastCollection);
+        else
+        {
+            Assert.Equal(GoalResearchRunOutcome.Completed, settled.LastOutcome);
+            Assert.Equal(page, Assert.Single(settled.LastCollection!.Result.Pages));
+        }
+    }
+
     [Fact]
     public async Task Offline_startup_never_steals_a_live_research_lease()
     {

@@ -1,3 +1,17 @@
+## 2026-12-09 -- Resume a local goal draft from its exact saved sources
+
+- Before local drafting, save one private and bounded checkpoint for the
+  exact approved revision and run. On restart a closed gate does not run
+  the draft; an available worker can resume only under the existing
+  execution lease, without repeating the search or page reads.
+- The checkpoint cannot replace a completed result, and is not included in
+  the owner or paired-phone result projection. Explicit Stop prevents
+  resumption; an unusable checkpoint or changed batch cannot become a saved result.
+- 220 targeted Linux-managed Release tests passed (0 failures or skips),
+  including no replay, Stop, projection isolation and exact batch refusal.
+  Native Windows interruption, paired Android, real inference and recovery
+  of partially generated model/design output were NOT RUN.
+
 ## 2026-12-09 -- Keep review-only media offers out of default Standard suggestions
 
 - Standard discovered offers with publisher licence metadata requiring

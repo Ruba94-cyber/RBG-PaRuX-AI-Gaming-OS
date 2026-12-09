@@ -52,6 +52,31 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
     }
 
     [Fact]
+    public void Staged_sources_cannot_be_replaced_or_rebound_to_another_result()
+    {
+        string revision = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
+            new(1, "Private draft goal", 3), true).Revision;
+        var store = Open();
+        store.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = store.TryClaim(revision, allowLocalDraft: true)!;
+        var original = new GoalResearchPage("https://one.example.com/article", "Source", "Observed paragraph", false, _clock.Now);
+        var result = new GoalResearchBatchResult([original], 1, 0, 0, 0);
+        var beforeClaim = result with { Pages = [original with { RetrievedUtc = _clock.Now.AddMinutes(-1) }] };
+        Assert.Throws<OperationCanceledException>(() => run.TryStageCollection(beforeClaim));
+        Assert.Null(store.Read(revision)!.StagedCollection);
+        Assert.True(run.TryStageCollection(result));
+
+        var changed = result with { Pages = [original with { Excerpt = "Different paragraph" }] };
+        Assert.False(run.TryStageCollection(changed));
+        Assert.Throws<InvalidOperationException>(() =>
+            run.TrySaveDraft(changed, new(GoalResearchDraftOutcome.NoEvidence), default));
+        Assert.Equal(original, Assert.Single(store.Read(revision)!.StagedCollection!.Result.Pages));
+        Assert.True(run.TrySaveDraft(result, new(GoalResearchDraftOutcome.NoEvidence), default));
+        Assert.Null(store.Read(revision)!.StagedCollection);
+    }
+
+    [Fact]
     public void First_due_time_is_inclusive_and_retrying_enable_does_not_defer_it()
     {
         var revision = Approve().Revision;

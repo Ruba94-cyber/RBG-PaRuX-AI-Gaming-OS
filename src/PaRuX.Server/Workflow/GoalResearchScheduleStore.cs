@@ -13,14 +13,15 @@ internal sealed record GoalResearchScheduleState(
     [property: JsonRequired] int Schema, [property: JsonRequired] string Revision, [property: JsonRequired] bool Enabled,
     [property: JsonRequired] DateTimeOffset? NextDueUtc, [property: JsonRequired] GoalResearchRunClaim? ActiveRun,
     [property: JsonRequired] GoalResearchRunOutcome? LastOutcome, GoalResearchCollectionReceipt? LastCollection = null, GoalResearchRunClaim? LastSettledRun = null,
-    string? PairedDeviceId = null, Guid? StopRequestedRunId = null, bool ShareDraftWithPhone = false);
+    string? PairedDeviceId = null, Guid? StopRequestedRunId = null, bool ShareDraftWithPhone = false,
+    GoalResearchCollectionReceipt? StagedCollection = null);
 
 /// <summary>Private recurring schedule and claim journal. A live filesystem lease ties
 /// completion and orphan recovery to the exact run; this store does not dispatch work.</summary>
 internal sealed class GoalResearchScheduleStore
 {
     private const int Schema = 1;
-    private const int MaximumStateBytes = 256 * 1024; // Bounded source excerpts and typed draft, including JSON escaping.
+    private const int MaximumStateBytes = 512 * 1024; // Bounded completed draft plus one private in-progress collection.
     private readonly GoalResearchApprovalStore _approvals;
     private readonly string _directory;
     private readonly TimeProvider _clock;
@@ -149,7 +150,7 @@ internal sealed class GoalResearchScheduleStore
     internal ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft = false) =>
         TryClaim(revision, allowLocalDraft, recoverOnly: false);
 
-    // Offline startup may settle an exact abandoned claim, never claim a due slot.
+    // Offline startup may settle an abandoned claim, never execute a due slot or a staged draft.
     internal void ReconcileInterruptedRun(string revision) =>
         TryClaim(revision, allowLocalDraft: false, recoverOnly: true);
 
@@ -176,14 +177,26 @@ internal sealed class GoalResearchScheduleStore
             {
                 if (state.ActiveRun is not null)
                 {
-                    // The previous run may have issued requests. Record interruption; do not
-                    // retry its slot or start a catch-up run on recovery.
+                    if (state.Enabled && state.StopRequestedRunId is null && state.StagedCollection is { } stage
+                        && stage.SavedUtc <= now)
+                    {
+                        // A complete, exact collection was already saved. No recovery path may
+                        // repeat its public requests or execute a staged draft while unavailable.
+                        if (recoverOnly || !allowLocalDraft) return null;
+                        var draftRecipe = _approvals.ReadDraftRecipe(revision) ?? throw InvalidState();
+                        if (due) Write(state with { NextDueUtc = now.AddMinutes(approval.IntervalMinutes) });
+                        var resumed = new ClaimedGoalResearchRun(this, approval, state.ActiveRun, execution, draftRecipe, stage.Result);
+                        execution = null;
+                        return resumed;
+                    }
+                    // Without a usable checkpoint, settle rather than reissuing any requests.
                     Write(state with
                     {
                         ActiveRun = null,
                         LastOutcome = GoalResearchRunOutcome.Interrupted,
                         LastSettledRun = state.ActiveRun,
                         StopRequestedRunId = null,
+                        StagedCollection = null,
                         NextDueUtc = due ? now.AddMinutes(approval.IntervalMinutes) : state.NextDueUtc,
                     });
                     return null;
@@ -196,6 +209,21 @@ internal sealed class GoalResearchScheduleStore
                 return run;
             }
             finally { execution?.Dispose(); }
+        });
+
+    private bool TryStageCollection(GoalResearchRunClaim claim, GoalResearchBatchResult result, CancellationToken ct) =>
+        WithSchedule(claim.Revision, create: false, (approval, state) =>
+        {
+            if (state?.ActiveRun != claim || state.StagedCollection is not null
+                || _approvals.ReadDraftRecipe(claim.Revision) is null) return false;
+            if (state.StopRequestedRunId == claim.RunId)
+                throw new OperationCanceledException("Stop was requested for this research run.");
+            GoalResearchBatchResult sources = VerifyResult(result, approval.Scope);
+            DateTimeOffset saved = _clock.GetUtcNow();
+            if (saved < claim.ClaimedUtc || sources.Pages.Any(page => page.RetrievedUtc < claim.ClaimedUtc || page.RetrievedUtc > saved))
+                throw new OperationCanceledException("The research collection has inconsistent timestamps.");
+            Write(state with { StagedCollection = new(claim, saved, sources) }, ct);
+            return true;
         });
 
     private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome, GoalResearchBatchResult? result = null,
@@ -219,6 +247,9 @@ internal sealed class GoalResearchScheduleStore
             if (result is not null)
             {
                 GoalResearchBatchResult sources = VerifyResult(result, approval.Scope);
+                if (state.StagedCollection is { } checkpoint
+                    && ((sources with { Pages = checkpoint.Result.Pages }) != checkpoint.Result
+                        || !sources.Pages.SequenceEqual(checkpoint.Result.Pages))) throw InvalidState();
                 VerifyDraftResult(draft, _approvals.ReadDraftRecipe(claim.Revision), sources);
                 DateTimeOffset savedUtc = _clock.GetUtcNow();
                 if (savedUtc < claim.ClaimedUtc)
@@ -227,7 +258,8 @@ internal sealed class GoalResearchScheduleStore
                 outcome = sources.Pages.Count > 0 && (draft is null || draft.Outcome == GoalResearchDraftOutcome.Ready)
                     ? GoalResearchRunOutcome.Completed : GoalResearchRunOutcome.Failed;
             }
-            Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim, StopRequestedRunId = null }, ct);
+            Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim,
+                StopRequestedRunId = null, StagedCollection = null }, ct);
             if (draft?.Draft is not null) previous = state.LastCollection?.DraftResult?.Draft;
             return true;
         });
@@ -238,7 +270,8 @@ internal sealed class GoalResearchScheduleStore
     /// <summary>Hold through all work and cleanup, then record the outcome. Disposing
     /// without an outcome makes the journal eligible for interrupted recovery.</summary>
     internal sealed class ClaimedGoalResearchRun(GoalResearchScheduleStore owner, GoalResearchScopeApproval approval,
-        GoalResearchRunClaim claim, FileStream execution, GoalResearchDraftRecipe? recipe) : IDisposable
+        GoalResearchRunClaim claim, FileStream execution, GoalResearchDraftRecipe? recipe,
+        GoalResearchBatchResult? recoveredCollection = null) : IDisposable
     {
         private FileStream? _execution = execution;
         private readonly object _gate = new();
@@ -246,6 +279,7 @@ internal sealed class GoalResearchScheduleStore
         internal GoalResearchScopeApproval Approval { get; } = approval;
         internal GoalResearchRunClaim Claim { get; } = claim;
         internal GoalResearchDraftRecipe? Recipe { get; } = recipe;
+        internal GoalResearchBatchResult? RecoveredCollection { get; } = recoveredCollection;
 
         internal bool MustStop
         {
@@ -259,6 +293,13 @@ internal sealed class GoalResearchScheduleStore
         {
             lock (_gate)
                 return _execution is not null && owner.TryComplete(Claim, outcome);
+        }
+
+        internal bool TryStageCollection(GoalResearchBatchResult result, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(result);
+            lock (_gate)
+                return _execution is not null && owner.TryStageCollection(Claim, result, ct);
         }
 
         internal bool TrySaveCollection(GoalResearchBatchResult result, CancellationToken ct = default)
@@ -337,6 +378,16 @@ internal sealed class GoalResearchScheduleStore
             throw InvalidState();
         if (state.ShareDraftWithPhone && (state.PairedDeviceId is null || _approvals.ReadDraftRecipe(revision) is null))
             throw InvalidState();
+        if (state.StagedCollection is { } stage)
+        {
+            if (state.ActiveRun is null || stage.Run != state.ActiveRun || stage.SavedUtc < state.ActiveRun.ClaimedUtc
+                || stage.DraftResult is not null || _approvals.ReadDraftRecipe(revision) is null)
+                throw InvalidState();
+            var stagedSources = VerifyResult(stage.Result, approval.Scope);
+            if (stagedSources.Pages.Any(page => page.RetrievedUtc < stage.Run.ClaimedUtc || page.RetrievedUtc > stage.SavedUtc))
+                throw InvalidState();
+            state = state with { StagedCollection = stage with { Result = stagedSources } };
+        }
         if (state.LastCollection is { } receipt)
         {
             if (receipt.Run is not { RunId: var id, ClaimedUtc: var start } || id == Guid.Empty || start == default

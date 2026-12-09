@@ -128,7 +128,7 @@ internal sealed class GoalResearchHostedService : BackgroundService
         try
         {
             CheckAvailable(run, cancellation);
-            var result = await GoalResearchBatch.RunApprovedAsync(run.Approval,
+            var result = run.RecoveredCollection ?? await GoalResearchBatch.RunApprovedAsync(run.Approval,
                 (query, count, token) => { CheckAvailable(run, cancellation); return _search(query, count, token); },
                 (request, token) => { CheckAvailable(run, cancellation); return _read(request, token); }, ct).ConfigureAwait(false);
             CheckAvailable(run, cancellation);
@@ -137,6 +137,13 @@ internal sealed class GoalResearchHostedService : BackgroundService
                 if (!run.TrySaveCollection(result, ct)) WarnState();
                 return;
             }
+
+            if (run.RecoveredCollection is null && !run.TryStageCollection(result, ct))
+            {
+                WarnState();
+                return;
+            }
+            CheckAvailable(run, cancellation);
 
             // Keep the exact claim and the same Stop/Gaming/Internet/host gates
             // while extending the budget for two bounded local steps.
