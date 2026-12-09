@@ -1,3 +1,25 @@
+## 2026-12-09 -- Use optional verified Python AST in V2 repository sync
+
+- This commit (base `f38b9f8c`) projects Python AST declarations during a
+  qualifying V2 sync with the fixed app-owned package. Package absence or
+  source refusal keeps textual indexing; a failed worker does not renew
+  the parser witness. First parser availability appends declarations without
+  replacing old IDs or authored relations; later source edits publish only
+  the admitted fingerprint. Unchanged sync does not relaunch the parser.
+- Native packaging is opt-in: after preparing the exact archive, a fresh
+  `win-x64` Core SDK publish may set
+  `-p:PaRuXPythonSyntaxPackDirectory=<prepared-folder>`. Seven exact inputs
+  and published hashes are checked; a different RID, altered input,
+  extra or altered output, or an unrequested retained pack is refused.
+  Seven checks passed in a separate real framework-dependent SDK fixture
+  on Linux; this did not install, execute or publish PaRuX on Windows.
+- 273 managed checks passed; 8 skipped in the targeted Linux run,
+  including real CPython 3.12 pipe-to-SQLite declaration projection and an
+  edited-file replacement with no worker for the subsequent no-op.
+  That fixture cannot attest the Windows process, real user repositories,
+  the Windows package or .NET/Windows behavior. Native
+  3.15 execution and broader typed LSP remain NOT RUN.
+
 ## 2026-12-09 -- Seal the optional Python AST pack and worker exchange
 
 - This commit (base `43d81092`) adds the fixed app-relative Windows x64 pack

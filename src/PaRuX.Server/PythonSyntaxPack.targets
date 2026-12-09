@@ -1,0 +1,58 @@
+<Project>
+  <!-- No default input. A packaging operator may opt in with a prepared, verified
+       Windows x64 pack. A Server publish never downloads or starts the toolchain. -->
+  <ItemGroup Condition="'$(PaRuXPythonSyntaxPackDirectory)' != '' and '$(RuntimeIdentifier)' == 'win-x64'">
+    <_PaRuXPythonSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXPythonSyntaxPackDirectory)))/LICENSE.txt"
+                            Link="python-syntax/LICENSE.txt"
+                            ExpectedHash="935cf13e19f8c31b497d20b05d73623431a226b230c3599bc30fa3348979bc68" />
+    <_PaRuXPythonSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXPythonSyntaxPackDirectory)))/python.exe"
+                            Link="python-syntax/python.exe"
+                            ExpectedHash="ea34f2b17bafae58479d70d99d55cb01df65400ded3a9465ba7f1c6637adf8bc" />
+    <_PaRuXPythonSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXPythonSyntaxPackDirectory)))/python315._pth"
+                            Link="python-syntax/python315._pth"
+                            ExpectedHash="bbb93469d0ede527c47ddd010932d2d037924b17cf6f92a37500ad70120ff581" />
+    <_PaRuXPythonSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXPythonSyntaxPackDirectory)))/python315.dll"
+                            Link="python-syntax/python315.dll"
+                            ExpectedHash="62507168f11f1a9bb6c6982322e0320477cf703a7382bdbe608a124a457126b1" />
+    <_PaRuXPythonSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXPythonSyntaxPackDirectory)))/python315.zip"
+                            Link="python-syntax/python315.zip"
+                            ExpectedHash="9f8f1c055fca8ddb32aa6d789866c11d4639be9cb0b3e4597a20a90ead580a91" />
+    <_PaRuXPythonSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXPythonSyntaxPackDirectory)))/vcruntime140.dll"
+                            Link="python-syntax/vcruntime140.dll"
+                            ExpectedHash="d1f4225df2cd877dbf130d5668a021dce3f94118455ff5ec952061c30afc9ce7" />
+    <_PaRuXPythonSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXPythonSyntaxPackDirectory)))/worker.py"
+                            Link="python-syntax/worker.py"
+                            ExpectedHash="895c2e98023d247a6dfb0bc7e6945c9bf33ccbd43d855d2c3df11a38e13bd614" />
+    <None Include="@(_PaRuXPythonSyntaxAsset)" CopyToPublishDirectory="Always" />
+  </ItemGroup>
+
+  <Target Name="VerifyPaRuXPythonSyntaxInput" BeforeTargets="PrepareForPublish"
+          Condition="'$(PaRuXPythonSyntaxPackDirectory)' != ''">
+    <Error Condition="'$(RuntimeIdentifier)' != 'win-x64'"
+           Text="The optional Python syntax pack requires a win-x64 publish." />
+    <Error Condition="'@(_PaRuXPythonSyntaxAsset->Count())' != '7'"
+           Text="The optional Python syntax pack is not an exact seven-file layout." />
+    <GetFileHash Files="@(_PaRuXPythonSyntaxAsset)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_PaRuXPythonVerifiedSyntaxInput" />
+    </GetFileHash>
+    <Error Condition="'%(_PaRuXPythonVerifiedSyntaxInput.FileHash)' != '%(_PaRuXPythonVerifiedSyntaxInput.ExpectedHash)'"
+           Text="The optional Python syntax pack has an input with an unverified SHA-256." />
+  </Target>
+
+  <Target Name="VerifyPaRuXPythonSyntaxOutput" AfterTargets="Publish">
+    <Error Condition="'$(PaRuXPythonSyntaxPackDirectory)' == '' and Exists('$(PublishDir)/python-syntax')"
+           Text="A leftover optional Python syntax pack is present. Use a fresh publish directory." />
+    <ItemGroup Condition="'$(PaRuXPythonSyntaxPackDirectory)' != ''">
+      <_PaRuXPublishedSyntaxAsset Include="@(_PaRuXPythonSyntaxAsset->'$(PublishDir)/%(Link)')" />
+      <_PaRuXObservedPublishedSyntaxAsset Include="$(PublishDir)/python-syntax/**/*" />
+    </ItemGroup>
+    <Error Condition="'$(PaRuXPythonSyntaxPackDirectory)' != '' and '@(_PaRuXObservedPublishedSyntaxAsset->Count())' != '7'"
+           Text="The published optional Python syntax pack contains an unexpected set of files." />
+    <GetFileHash Files="@(_PaRuXPublishedSyntaxAsset)" Algorithm="SHA256"
+                 Condition="'$(PaRuXPythonSyntaxPackDirectory)' != ''">
+      <Output TaskParameter="Items" ItemName="_PaRuXPythonVerifiedSyntaxOutput" />
+    </GetFileHash>
+    <Error Condition="'%(_PaRuXPythonVerifiedSyntaxOutput.FileHash)' != '%(_PaRuXPythonVerifiedSyntaxOutput.ExpectedHash)'"
+           Text="The optional Python syntax pack has a published file with an unverified SHA-256." />
+  </Target>
+</Project>

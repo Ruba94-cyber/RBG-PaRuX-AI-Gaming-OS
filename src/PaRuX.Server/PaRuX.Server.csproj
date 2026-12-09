@@ -18,6 +18,7 @@
     <RootNamespace>PaRuX.Server</RootNamespace>
   </PropertyGroup>
   <Import Project="TypeScriptSyntaxPack.targets" />
+  <Import Project="PythonSyntaxPack.targets" />
 
   <!-- The driverless XInput shim (scripts\build-xinput-shim.ps1) travels with the Core when it has been built. -->
   <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)..\..\artifacts\xinput-shim\x64\parux_xinput.dll')">

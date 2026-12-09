@@ -26,14 +26,16 @@ internal sealed class PythonSyntaxPack : IDisposable
 
     private PythonSyntaxPack(string root, List<FileStream> files) => (Root, _files) = (root, files);
 
+    private static string AppPackPath => Path.Combine(AppContext.BaseDirectory, RelativeDirectory);
+    private static bool SupportsAppPack => OperatingSystem.IsWindows() &&
+        System.Runtime.InteropServices.RuntimeInformation.OSArchitecture ==
+        System.Runtime.InteropServices.Architecture.X64;
+    internal static bool AppPackMayBePresent => SupportsAppPack && Directory.Exists(AppPackPath);
+
     internal static PythonSyntaxPack? TryOpenAppPack(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return OperatingSystem.IsWindows() &&
-            System.Runtime.InteropServices.RuntimeInformation.OSArchitecture ==
-                System.Runtime.InteropServices.Architecture.X64
-            ? TryOpenDirectory(Path.Combine(AppContext.BaseDirectory, RelativeDirectory), cancellationToken)
-            : null;
+        return SupportsAppPack ? TryOpenDirectory(AppPackPath, cancellationToken) : null;
     }
 
     // Internal verifier for known package locations. No endpoint or workspace can configure this path.
