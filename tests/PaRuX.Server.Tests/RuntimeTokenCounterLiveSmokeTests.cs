@@ -88,7 +88,7 @@ public sealed class RuntimeTokenCounterLiveSmokeTests(ITestOutputHelper output)
         output.WriteLine($"Exact rendered/input count: {prompt}; generated: {generated}; total: {total}.");
     }
 
-    private static string ReadFixtureKey()
+    internal static string ReadFixtureKey()
     {
         string? path = Environment.GetEnvironmentVariable(KeyFileVariable);
         Assert.True(path is not null && Path.IsPathFullyQualified(path), "Use a private fixture credential file.");

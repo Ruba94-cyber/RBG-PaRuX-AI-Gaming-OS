@@ -1,3 +1,18 @@
+## 2026-12-09 -- Check real generation through the Ollama chat transport
+
+- This commit (base `bfffb248`) exercises the actual Core Ollama chat
+  endpoints against the same directly authenticated localhost llama-server
+  fixture, with `local-default` also exposed as a test alias. The
+  in-process HTTP host selects the fixture explicitly; hardware routing
+  and managed-PID authority are not asserted by this diagnostic.
+- One opt-in test passed with real model output and coherent completion
+  frames. Both buffered and streamed responses reported 37 input tokens and 5 generated tokens.
+  The ordinary adjacent suite had 187 passes and 2 intentional
+  skips. The fixture never contacts an external provider.
+- Native Windows managed runtime admission, external Python/JS Ollama
+  SDK generation and downstream cancellation of an actual native run
+  remain NOT RUN.
+
 ## 2026-12-09 -- Check real llama-server tokenizer and rendered prompt counts
 
 - This commit (base `d155b060`) supplies an opt-in authenticated
