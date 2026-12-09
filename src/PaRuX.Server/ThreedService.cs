@@ -128,7 +128,7 @@ public sealed class ThreedService
             if (!File.Exists(outputPath)) throw new InvalidOperationException("The 3D engine produced no output file.");
 
             JsonElement result = ParseLastJsonObject(stdout);
-            byte[] bytes = await File.ReadAllBytesAsync(outputPath, ct);
+            byte[] bytes = await ThreedGeneratedGlb.ReadAsync(outputPath, ct).ConfigureAwait(false);
             return new ThreedGenerateResponse
             {
                 FileName = "model_" + Guid.NewGuid().ToString("N")[..8] + ".glb",

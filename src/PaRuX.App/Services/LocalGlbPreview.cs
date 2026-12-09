@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.Text.Json;
+using PaRuX.Contracts;
 using PaRuX.Server;
 
 namespace PaRuX.Services;
@@ -9,7 +10,7 @@ namespace PaRuX.Services;
 /// <summary>Geometry-only inspection of a bounded, self-contained binary glTF.</summary>
 internal static class LocalGlbPreview
 {
-    internal const int MaximumBytes = 16 * 1024 * 1024;
+    internal const int MaximumBytes = ThreedGenerateResponse.MaximumLocalGlbBytes;
     private const int MaximumJsonBytes = 512 * 1024;
     private const int MaximumArrayEntries = 8192;
     private const int MaximumAccessorEntries = 1_500_000;

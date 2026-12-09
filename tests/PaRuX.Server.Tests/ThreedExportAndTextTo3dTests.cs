@@ -152,6 +152,51 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
 
     // ---- Minimal valid GLB builder for deterministic unit tests ----
 
+    [Fact]
+    public async Task Built_in_worker_glb_requires_exact_self_contained_framing()
+    {
+        string path = Path.Combine(_threedDir, "worker.glb");
+        byte[] glb = BuildCubeGlb();
+        await File.WriteAllBytesAsync(path, glb);
+        Assert.Equal(glb, await ThreedGeneratedGlb.ReadAsync(path, CancellationToken.None));
+
+        await File.WriteAllBytesAsync(path, glb.Concat(new byte[] { 0 }).ToArray());
+        await Assert.ThrowsAsync<InvalidDataException>(() => ThreedGeneratedGlb.ReadAsync(path, CancellationToken.None));
+
+        await File.WriteAllBytesAsync(path, glb[..^4]);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ThreedGeneratedGlb.ReadAsync(path, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Built_in_worker_glb_rejects_external_resources_and_oversized_results()
+    {
+        string path = Path.Combine(_threedDir, "worker-resource.glb");
+        byte[] original = BuildCubeGlb();
+        int jsonLength = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(12));
+        string json = Encoding.UTF8.GetString(original.AsSpan(20, jsonLength)).TrimEnd();
+        int binHeader = 20 + jsonLength;
+        byte[] external = ReplaceJson(json.Insert(json.LastIndexOf('}'), ",\"images\":[{\"uri\":\"outside.png\"}]"));
+        await File.WriteAllBytesAsync(path, external);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ThreedGeneratedGlb.ReadAsync(path, CancellationToken.None));
+
+        using (var large = new FileStream(path, FileMode.Create, FileAccess.Write))
+            large.SetLength(ThreedGenerateResponse.MaximumLocalGlbBytes + 1);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ThreedGeneratedGlb.ReadAsync(path, CancellationToken.None));
+
+        byte[] ReplaceJson(string value)
+        {
+            int paddedLength = (Encoding.UTF8.GetByteCount(value) + 3) & ~3;
+            byte[] updated = new byte[20 + paddedLength + original.Length - binHeader];
+            original.AsSpan(0, 20).CopyTo(updated);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(updated.AsSpan(8), updated.Length);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(updated.AsSpan(12), paddedLength);
+            updated.AsSpan(20, paddedLength).Fill((byte)' ');
+            Encoding.UTF8.GetBytes(value).CopyTo(updated, 20);
+            original.AsSpan(binHeader).CopyTo(updated.AsSpan(20 + paddedLength));
+            return updated;
+        }
+    }
+
     private static byte[] BuildCubeGlb(bool includeNormals = true, bool useUint32Indices = false)
     {
         Vector3[] positions =

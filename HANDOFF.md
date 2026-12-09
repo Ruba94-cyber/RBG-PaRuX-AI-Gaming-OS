@@ -1,3 +1,14 @@
+## 2026-12-09 — Validate image-to-3D worker output before preview
+
+- The built-in worker must return a local GLB no larger than the app's 16 MiB limit, with an
+  exact GLB 2.0 envelope, one embedded buffer and no external buffer or image references.
+  Length limits, incomplete output and unexpected trailing bytes fail before preview encoding.
+  This is a framing check, not a manifold, geometry quality or printability claim.
+- Linux Release xUnit: 56 passed, no failures or skips, including two new worker output tests
+  and all 7 plan contracts. The compiled reader also accepted an unmodified 1,196-byte textured
+  GLB from the pinned Trimesh 5.2.1 exporter with synthetic inputs. No model weights were used;
+  native Windows inference, viewport, local-storage edge cases and output quality are NOT RUN.
+
 ## 2026-12-09 — Preview a local document dataset in Dataset Hub
 
 - Select a local PDF, DOCX or supported text file, review the first rows, and explicitly save

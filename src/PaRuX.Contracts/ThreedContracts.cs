@@ -31,6 +31,8 @@ public sealed class ThreedGenerateRequest
 
 public sealed class ThreedGenerateResponse
 {
+    public const int MaximumLocalGlbBytes = 16 * 1024 * 1024;
+
     public string FileName { get; set; } = string.Empty;
     /// <summary>"model/gltf-binary" for .glb.</summary>
     public string MediaType { get; set; } = "model/gltf-binary";
