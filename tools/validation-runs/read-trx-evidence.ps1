@@ -3,7 +3,8 @@ function Read-PaRuXTrxEvidence {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
         [string[]]$RequiredClasses = @(),
-        [string[]]$RequiredTests = @()
+        [string[]]$RequiredTests = @(),
+        [string[]]$RequiredMethods = @()
     )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
@@ -105,6 +106,45 @@ function Read-PaRuXTrxEvidence {
         if ($missing.Count -gt 0 -or $result.total -ne $RequiredTests.Count) {
             $result['status'] = 'FAIL'
         }
+    }
+    if ($RequiredMethods.Count -gt 0 -and $result.status -eq 'PASS') {
+        # Unlike display names, a method definition is stable across theory rows
+        # and localized/custom test labels. Use only definitions with actual
+        # result rows; declarations alone cannot stand for observed execution.
+        $expected = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($name in $RequiredMethods) {
+            if ([string]::IsNullOrWhiteSpace($name) -or -not $expected.Add($name)) {
+                throw 'Required discovered methods must be nonempty and unique.'
+            }
+        }
+        $definitionSections = $doc.SelectNodes('/trx:TestRun/trx:TestDefinitions', $ns)
+        if ($definitionSections.Count -ne 1) { throw 'TRX requires one method definitions section.' }
+        $definitions = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($definition in $doc.SelectNodes('/trx:TestRun/trx:TestDefinitions/trx:UnitTest', $ns)) {
+            $methods = $definition.SelectNodes('trx:TestMethod', $ns)
+            $id = $definition.GetAttribute('id')
+            if ($methods.Count -ne 1 -or [string]::IsNullOrWhiteSpace($id)) {
+                throw 'Invalid TRX method definition.'
+            }
+            $class = $methods[0].GetAttribute('className')
+            $method = $methods[0].GetAttribute('name')
+            if ([string]::IsNullOrWhiteSpace($class) -or [string]::IsNullOrWhiteSpace($method) -or
+                -not $definitions.TryAdd($id, "$class.$method")) {
+                throw 'Missing or ambiguous TRX method identity.'
+            }
+        }
+        $observed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($row in $resultRows) {
+            [string]$observedMethod = ''
+            if (-not $definitions.TryGetValue($row.GetAttribute('testId'), [ref]$observedMethod) -or
+                -not $expected.Contains($observedMethod)) {
+                throw 'Unexpected or undefined method in TRX results.'
+            }
+            [void]$observed.Add($observedMethod)
+        }
+        $result['requiredMethods'] = $expected.Count
+        $result['observedMethods'] = $observed.Count
+        if (-not $observed.SetEquals($expected)) { $result['status'] = 'FAIL' }
     }
     [pscustomobject]$result
 }

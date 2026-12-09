@@ -3,7 +3,10 @@ function Get-PaRuXThrottledBatches {
     param([Parameter(Mandatory)][string[]]$Names)
     if ($Names.Count -lt 1 -or $Names.Count -gt 150000) { throw 'Missing or oversized test discovery inventory.' }
     $prefixes = @([char[]](65..90) | ForEach-Object { "PaRuX.Server.Tests.$_" })
-    $counts = [int[]]::new($prefixes.Count + 1)
+    $methods = [object[]]::new($prefixes.Count + 1)
+    for ($i = 0; $i -lt $methods.Count; $i++) {
+        $methods[$i] = [Collections.Generic.List[string]]::new()
+    }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($name in $Names) {
         if ([string]::IsNullOrWhiteSpace($name) -or $name.Length -gt 1024 -or
@@ -19,27 +22,29 @@ function Get-PaRuXThrottledBatches {
             if ($slot -ne $prefixes.Count) { throw 'Ambiguous test method batch.' }
             $slot = $i
         }
-        $counts[$slot]++
+        $methods[$slot].Add($name)
     }
     for ($i = 0; $i -lt $prefixes.Count; $i++) {
-        if ($counts[$i] -gt 0) {
-            [pscustomobject]@{ Name = [string][char](65 + $i); Filter = "FullyQualifiedName~$($prefixes[$i])"; Expected = $counts[$i] }
+        if ($methods[$i].Count -gt 0) {
+            [pscustomobject]@{ Name = [string][char](65 + $i); Filter = "FullyQualifiedName~$($prefixes[$i])"; Expected = $methods[$i].Count; Methods = $methods[$i].ToArray() }
         }
     }
-    if ($counts[-1] -gt 0) {
+    if ($methods[-1].Count -gt 0) {
         $filter = ($prefixes | ForEach-Object { "FullyQualifiedName!~$_" }) -join '&'
-        [pscustomobject]@{ Name = 'other-namespaces'; Filter = $filter; Expected = $counts[-1] }
+        [pscustomobject]@{ Name = 'other-namespaces'; Filter = $filter; Expected = $methods[-1].Count; Methods = $methods[-1].ToArray() }
     }
 }
 
 function Read-PaRuXThrottledReport {
-    param([Parameter(Mandatory)][string]$Path, [ValidateRange(1, 150000)][int]$Expected)
+    param([Parameter(Mandatory)][string]$Path, [ValidateRange(1, 150000)][int]$Expected,
+        [Parameter(Mandatory)][string[]]$RequiredMethods)
     try {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
         if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
             $item.Length -lt 1 -or $item.Length -gt 128MB) { return $null }
         $before = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
-        $proof = Read-PaRuXTrxEvidence -Path $Path
+        if ($RequiredMethods.Count -ne $Expected) { return $null }
+        $proof = Read-PaRuXTrxEvidence -Path $Path -RequiredMethods $RequiredMethods
         $after = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
         if ($before -cne $after -or $proof.status -ne 'PASS' -or $proof.total -lt $Expected) { return $null }
         [pscustomobject]@{ Digest = $after; Total = $proof.total; Passed = $proof.passed; Skipped = $proof.notExecuted }
@@ -56,7 +61,7 @@ function Test-PaRuXThrottledCheckpoint {
         if ($receipt.Count -ne 5 -or $receipt.version -ne 1 -or $receipt.commit -cne $Commit -or
             $receipt.batch -cne $Batch.Name -or $receipt.expected -ne $Batch.Expected -or
             $receipt.sha256 -cnotmatch '^[A-F0-9]{64}$') { return $false }
-        $actual = Read-PaRuXThrottledReport -Path $Report -Expected $Batch.Expected
+        $actual = Read-PaRuXThrottledReport -Path $Report -Expected $Batch.Expected -RequiredMethods $Batch.Methods
         return $null -ne $actual -and $actual.Digest -ceq $receipt.sha256
     } catch { return $false }
 }

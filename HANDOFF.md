@@ -1,3 +1,16 @@
+## 2026-12-09 -- Bind throttled test evidence to the exact discovered methods
+
+- A resumable batch must match the actual TRX result method definitions
+  against every expected fully qualified method, including explicit
+  skips. Localized names and repeated theory rows cannot replace a
+  missing or substituted method. Resume still binds report bytes and
+  source commit; this remains a diagnostic, not Windows certification.
+- Portable PowerShell fixtures rejected same-count substitution and
+  definitions with no matching result. A real targeted Linux TRX
+  matched 16 distinct methods across 22 passing results. The compiled
+  inventory still formed 24 nonempty batches. Native Windows execution,
+  actual shutdown recovery and a broad suite remain NOT RUN.
+
 ## 2026-12-09 -- Recheck passing TRX before resuming throttled tests
 
 - Discover fully qualified methods from the built assembly using the

@@ -104,7 +104,7 @@ try {
         $summary = (Select-String -LiteralPath $result -Pattern 'Superato!|Non superato!|Passed!|Failed!' | Select-Object -Last 1).Line
         Write-Progressline "BATCH $($batch.Name) exit=$code $summary"
         Assert-PaRuXThrottledSourceUnchanged -Repo $repo -Expected $source
-        $proof = if ($code -eq 0) { Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected }
+        $proof = if ($code -eq 0) { Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods }
         if ($null -eq $proof) {
             $failed += $batch.Name
             Write-Progressline "BATCH $($batch.Name) no passing TRX evidence"

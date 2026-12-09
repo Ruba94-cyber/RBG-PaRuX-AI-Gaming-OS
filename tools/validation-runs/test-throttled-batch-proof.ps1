@@ -29,18 +29,27 @@ try {
     $data = @'
 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
   <Results>
-    <UnitTestResult outcome="Passed" testName="PaRuX.Server.Tests.Alpha.Case1" />
-    <UnitTestResult outcome="NotExecuted" testName="PaRuX.Server.Tests.Alpha.Case2" />
+    <UnitTestResult outcome="Passed" testName="Fixture label" testId="01" />
+    <UnitTestResult outcome="NotExecuted" testId="02" />
   </Results>
+  <TestDefinitions>
+    <UnitTest id="01"><TestMethod className="PaRuX.Server.Tests.Alpha" name="Case1" /></UnitTest>
+    <UnitTest id="02"><TestMethod className="PaRuX.Server.Tests.Alpha" name="Case2" /></UnitTest>
+  </TestDefinitions>
   <ResultSummary outcome="Completed">
     <Counters total="2" executed="1" passed="1" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="1" />
   </ResultSummary>
 </TestRun>
 '@
     Set-Content -LiteralPath $report -Encoding utf8 -Value $data
-    $proof = Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected
+    $proof = Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods
     Check ($null -ne $proof -and $proof.Passed -eq 1 -and $proof.Skipped -eq 1) 'passing TRX exposes skips separately'
-    Check ($null -eq (Read-PaRuXThrottledReport -Path $report -Expected 3)) 'incomplete result refused'
+    Check ($null -eq (Read-PaRuXThrottledReport -Path $report -Expected 3 -RequiredMethods ($batch.Methods + "Extra.Case"))) 'incomplete result refused'
+    Set-Content -LiteralPath $report -Encoding utf8 -Value ($data.Replace('name="Case2"', 'name="AnotherCase"'))
+    Check ($null -eq (Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods)) 'counts do not hide a substituted method'
+    Set-Content -LiteralPath $report -Encoding utf8 -Value ($data.Replace('testId="02"', 'testId="01"'))
+    Check ($null -eq (Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods)) 'definition without its result cannot count'
+    Set-Content -LiteralPath $report -Encoding utf8 -Value $data
     Write-PaRuXThrottledCheckpoint -Marker $marker -Commit $commit -Batch $batch -Proof $proof
     Check (Test-PaRuXThrottledCheckpoint -Marker $marker -Report $report -Commit $commit -Batch $batch) 'same exact report'
     Check (-not (Test-PaRuXThrottledCheckpoint -Marker $marker -Report $report -Commit ('b' * 40) -Batch $batch)) 'different commit refused'
@@ -50,7 +59,7 @@ try {
     Remove-Item -LiteralPath $report
     Check (-not (Test-PaRuXThrottledCheckpoint -Marker $marker -Report $report -Commit $commit -Batch $batch)) 'missing report refused'
     Set-Content -LiteralPath $report -Encoding utf8 -Value '<TestRun/>'
-    Check ($null -eq (Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected)) 'malformed report refused'
+    Check ($null -eq (Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods)) 'malformed report refused'
 } finally {
     Remove-Item -LiteralPath $fixture -Recurse -Force
 }
