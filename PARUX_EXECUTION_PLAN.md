@@ -322,6 +322,20 @@ The archive-only form leaves model verification NOT RUN. The checker inspects th
 header and bundled attribution without extraction. This is a fixed baseline for one comparison, not
 a default or discovery-list entry; installation, offline transcription, quality and latency remain NOT RUN.
 
+For the transcription quality comparison, prepare a private JSON manifest and run
+`python tools/validation-runs/score-offline-asr.py <manifest> --evidence-root <folder> --freeze`
+before scoring. Pin the run conditions as `conditionsSha256`. Each `baseline` and `candidate`
+has an `id`, `runtimeSha256`, `modelSha256` and `configSha256`. The latter hashes bind
+operator-maintained conditions and settings records; the scorer cannot attest the running process.
+Each `cases` row has an `id`, `language` (`it` or `en`), `audio` and human-reviewed `reference`
+(`{file, sha256}` relative to the evidence root), and `outputs` (initially null).
+After equivalent trials, fill `outputs.baseline` and `outputs.candidate` with
+`{status: "COMPLETE", transcript: {file, sha256}}` only for completed runs.
+Re-run with `--expected-cohort <frozen-sha>` instead of `--freeze`. An interrupted run, changed
+scope or missing transcript does not return a comparison; an empty completed output counts as omissions.
+The report gives word error rate per language and pooled by reference word count, but attests no native
+execution and measures no timing or memory. Keep recordings, references and transcripts private.
+
 ## Windows performance acceptance
 
 - Compare the same Windows hardware, drivers, power/thermal conditions and workload. Keep exact

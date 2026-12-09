@@ -1,3 +1,17 @@
+## 2026-12-09 -- Score frozen bilingual offline ASR comparisons
+
+- The private scorer checks the pinned Italian and English audio, reference
+  text and paired outputs. The pre-run fingerprint includes the exact
+  engine, configuration and conditions identifiers, excludes later output
+  evidence, and prevents mixing changed trials. It reports per-language
+  and pooled word error rates without exposing utterances.
+- Missing, incomplete or changed evidence yields no comparative score,
+  and empty completed output counts as omissions. The scorer does not
+  run speech engines or attest native execution; real transcription
+  accuracy, timing and memory remain NOT RUN.
+- Six scorer fixtures, 23 neighboring Python fixtures and seven
+  ActiveReleaseStatusContractTests passed on Linux.
+
 ## 2026-12-09 -- Check fixed native ASR pilot inputs without installing
 
 - This commit adds a read-only input gate for the selected Windows x64 CPU
