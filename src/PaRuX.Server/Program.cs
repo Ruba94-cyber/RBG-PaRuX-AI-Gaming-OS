@@ -3143,11 +3143,12 @@ app.MapPut("/api/v1/models/discovery/policy", (
     }
 }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(ModelDiscoveryPolicyStore.MaximumDocumentBytes));
 
-app.MapPost("/api/v1/models/discovery/refresh", async (ModelDiscoveryService discovery, CancellationToken ct) =>
+app.MapPost("/api/v1/models/discovery/refresh", async (
+    ModelDiscoveryService discovery, InternetSettingsService internet, CancellationToken ct) =>
 {
     try
     {
-        ModelDiscoveryRefreshResult result = await discovery.RefreshAsync(ct);
+        ModelDiscoveryRefreshResult result = await discovery.RefreshAsync(ct, internet.SwitchOffToken);
         return result.Outcome == "failed"
             ? Results.Json(result, statusCode: StatusCodes.Status503ServiceUnavailable)
             : result.Outcome == "cooldown"
@@ -3161,10 +3162,11 @@ app.MapPost("/api/v1/models/discovery/refresh", async (ModelDiscoveryService dis
 }).RequireDesktopOwner();
 
 app.MapPost("/api/v1/models/discovery/refresh-explicit", async (
-    HttpContext context, ModelDiscoveryService discovery, CancellationToken ct) =>
+    HttpContext context, ModelDiscoveryService discovery, InternetSettingsService internet, CancellationToken ct) =>
 {
     if (!IsLoopback(context) || context.Items["PaRuXOwner"] as string != "desktop")
         return Results.StatusCode(StatusCodes.Status403Forbidden);
+    CancellationToken internetEpoch = internet.SwitchOffToken;
     const int maxBodyBytes = 1024;
     if (context.Request.ContentLength > maxBodyBytes)
         return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
@@ -3201,7 +3203,7 @@ app.MapPost("/api/v1/models/discovery/refresh-explicit", async (
         return Results.BadRequest(new { error = "invalid_repository_ids" });
     try
     {
-        ModelDiscoveryRefreshResult result = await discovery.RefreshExplicitAsync(request, ct);
+        ModelDiscoveryRefreshResult result = await discovery.RefreshExplicitAsync(request, ct, internetEpoch);
         return result.Outcome == "failed"
             ? Results.Json(result, statusCode: StatusCodes.Status503ServiceUnavailable)
             : result.Outcome == "cooldown"

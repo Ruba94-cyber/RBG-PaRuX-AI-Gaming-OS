@@ -104,12 +104,14 @@ namespace PaRuX.Services
             using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
             if (response.StatusCode != System.Net.HttpStatusCode.OK
                 && response.StatusCode != System.Net.HttpStatusCode.TooManyRequests
-                && response.StatusCode != System.Net.HttpStatusCode.ServiceUnavailable)
+                && response.StatusCode != System.Net.HttpStatusCode.ServiceUnavailable
+                && response.StatusCode != System.Net.HttpStatusCode.Conflict)
                 throw new LocalAiException("Specific repository check was rejected (" +
                     (int)response.StatusCode + ").");
             ModelDiscoveryRefreshResult? result = await response.Content
                 .ReadFromJsonAsync<ModelDiscoveryRefreshResult>(cancellationToken: ct).ConfigureAwait(false);
-            if (result == null || result.Outcome is not ("refreshed" or "cooldown" or "failed"))
+            if (result == null || result.Outcome is not
+                ("refreshed" or "cooldown" or "failed" or "offline" or "cancelled_internet_off" or "refused"))
                 throw new LocalAiException("Core returned an invalid repository-check outcome.");
             return result;
         }

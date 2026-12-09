@@ -41,11 +41,12 @@ internal sealed class ModelDiscoveryService
         RefreshCoreAsync(null, cancellationToken, internetSwitchOffToken);
 
     internal Task<ModelDiscoveryRefreshResult> RefreshExplicitAsync(
-        ModelDiscoveryExplicitRefreshRequest request, CancellationToken cancellationToken)
+        ModelDiscoveryExplicitRefreshRequest request, CancellationToken cancellationToken,
+        CancellationToken internetSwitchOffToken = default)
     {
         if (request is null || !TryValidateExplicitRepositoryIds(request.RepositoryIds, out string[] ids))
             throw new ArgumentException("One or two distinct safe repository IDs are required.", nameof(request));
-        return RefreshCoreAsync(ids, cancellationToken, CancellationToken.None);
+        return RefreshCoreAsync(ids, cancellationToken, internetSwitchOffToken);
     }
 
     internal static bool TryValidateExplicitRepositoryIds(IReadOnlyList<string>? input, out string[] ids)
@@ -181,6 +182,8 @@ internal sealed class ModelDiscoveryService
                     LastSuccessUtc = now,
                     NextRefreshUtc = now + SuccessCooldown
                 };
+                cancellationToken.ThrowIfCancellationRequested();
+                if (internetSwitchOffToken.IsCancellationRequested) return CancelledByInternet(current);
                 _store.Save(updated);
                 return Result("refreshed", updated);
             }
@@ -201,6 +204,8 @@ internal sealed class ModelDiscoveryService
             catch (Exception ex) when (ex is ModelDiscoveryFetchException or OperationCanceledException
                 or HttpRequestException or InvalidDataException or IOException)
             {
+                if (internetSwitchOffToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                    return CancelledByInternet(current);
                 string code = ex is ModelDiscoveryFetchException failure ? failure.Code
                     : ex is OperationCanceledException ? "timeout" : ex is HttpRequestException ? "network_unavailable"
                     : "invalid_feed";

@@ -1723,6 +1723,12 @@ namespace PaRuX.Views
                             : "Public metadata checked. The catalog now shows " + result.CandidateCount
                                 + " unverified Candidate record(s). No download or evaluation started.");
                 }
+                else if (result.Outcome is "offline" or "cancelled_internet_off")
+                    _explicitDiscoveryStatus.Text = DiscoveryOfflineMessage;
+                else if (result.Outcome == "refused" && result.ReasonCode == "gaming_active")
+                    _explicitDiscoveryStatus.Text = StartItalian
+                        ? "Controllo in pausa durante il gioco. Le schede esistenti rimangono."
+                        : "Discovery paused during Gaming. Existing cards remain.";
                 else if (result.Outcome == "cooldown")
                     _explicitDiscoveryStatus.Text = StartItalian
                         ? "I metadati dei candidati sono stati controllati di recente. "
@@ -1773,6 +1779,10 @@ namespace PaRuX.Views
             return true;
         }
 
+        private static string DiscoveryOfflineMessage => StartItalian
+            ? "Internet disattivato. La ricerca non è stata aggiornata; il catalogo salvato rimane disponibile."
+            : "Internet is off. Discovery was not refreshed; the saved catalog is still available.";
+
         private static string StaleCatalogMessage => StartItalian
             ? "Impossibile aggiornare il catalogo dei candidati; visualizzazione dei dati precedenti."
             : "Candidate catalog could not be refreshed; showing earlier data.";
@@ -1803,6 +1813,7 @@ namespace PaRuX.Views
                     "cooldown" => StartItalian
                         ? "Il catalogo dei candidati è stato controllato di recente; nessuna nuova richiesta effettuata."
                         : "Candidate catalog was checked recently; no new request was made.",
+                    "offline" or "cancelled_internet_off" => DiscoveryOfflineMessage,
                     "failed" => (StartItalian ? "Aggiornamento dei metadati dei candidati non riuscito (" : "Candidate metadata refresh failed (")
                         + LimitDisplay(result.ErrorCode, 40)
                         + (StartItalian ? "). I dati del catalogo esistente rimangono disponibili; nessuna azione eseguita sui modelli." : "). Existing catalog data remains available; no model action was taken."),

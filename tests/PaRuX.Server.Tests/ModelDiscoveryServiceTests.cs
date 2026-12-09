@@ -1107,6 +1107,8 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
     {
         var store = new ModelDiscoveryCatalogStore(_directory);
         var provider = new ExplicitProvider(Candidate(1));
+        var internet = new InternetSettingsService(Path.Combine(_directory, "auth-fixture"));
+        internet.SetEnabled(true);
         using var baseFactory = new ApiSecurityTests.PaRuXFactory();
         using WebApplicationFactory<global::Program> factory = baseFactory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
@@ -1114,7 +1116,9 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
                 services.RemoveAll<ModelDiscoveryCatalogStore>();
                 services.RemoveAll<ModelDiscoveryService>();
                 services.RemoveAll<IModelDiscoveryProvider>();
+                services.RemoveAll<InternetSettingsService>();
                 services.AddSingleton(store);
+                services.AddSingleton(internet);
                 services.AddSingleton<IModelDiscoveryProvider>(provider);
                 services.AddSingleton(sp => new ModelDiscoveryService(provider, store, () => _start));
             }));
@@ -1163,6 +1167,69 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
             new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = new List<string> { "org/model-1" } })).StatusCode);
         Assert.Equal(1, provider.ExplicitCalls);
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", endpoint));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Desktop_discovery_obeys_the_captured_internet_permission(bool explicitRepository)
+    {
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        var internet = new InternetSettingsService(Path.Combine(_directory, "network-fixture"));
+        var previous = Candidate(1);
+        previous.FirstSeenUtc = _start.AddDays(-2);
+        previous.LastSeenUtc = _start.AddDays(-1);
+        store.Save(new ModelDiscoveryCatalog
+        {
+            Candidates = new List<ModelDiscoveryCandidate> { previous },
+            LastSuccessUtc = _start.AddDays(-1),
+            NextRefreshUtc = _start.AddMinutes(-10)
+        });
+        var provider = new DelayedMetadataProvider();
+        using var baseFactory = new ApiSecurityTests.PaRuXFactory();
+        using WebApplicationFactory<global::Program> factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ModelDiscoveryService>();
+                services.RemoveAll<InternetSettingsService>();
+                services.AddSingleton(internet);
+                services.AddSingleton(new ModelDiscoveryService(provider, store, () => _start));
+            }));
+        using HttpClient desktop = factory.CreateClient();
+        desktop.DefaultRequestHeaders.Add("X-PaRuX-Token", factory.Services.GetRequiredService<ServerState>().Token);
+        Task<HttpResponseMessage> Refresh(CancellationToken ct) => explicitRepository
+            ? desktop.PostAsJsonAsync("/api/v1/models/discovery/refresh-explicit",
+                new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = new List<string> { "org/model-1" } }, ct)
+            : desktop.PostAsJsonAsync("/api/v1/models/discovery/refresh", new { }, ct);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+
+        using var off = await Refresh(timeout.Token);
+        off.EnsureSuccessStatusCode();
+        Assert.Equal("cancelled_internet_off",
+            (await off.Content.ReadFromJsonAsync<ModelDiscoveryRefreshResult>(timeout.Token))!.Outcome);
+        Assert.False(provider.Entered.Task.IsCompleted);
+
+        internet.SetEnabled(true);
+        Task<HttpResponseMessage> pending = Refresh(timeout.Token);
+        try
+        {
+            CancellationToken providerToken = await provider.Entered.Task.WaitAsync(timeout.Token);
+            internet.SetEnabled(false);
+            internet.SetEnabled(true);
+            Assert.True(providerToken.IsCancellationRequested);
+            // A result that finishes after permission changed is still from the old period.
+            provider.Reply.TrySetResult(new[] { Candidate(2) });
+            using var stopped = await pending;
+            stopped.EnsureSuccessStatusCode();
+            var result = await stopped.Content.ReadFromJsonAsync<ModelDiscoveryRefreshResult>(timeout.Token);
+            Assert.Equal("cancelled_internet_off", result!.Outcome);
+            Assert.Null(result.ObservedUtc);
+            var retained = store.Load();
+            Assert.Equal(previous.Key, Assert.Single(retained.Candidates).Key);
+            Assert.Equal(_start.AddDays(-1), retained.LastSuccessUtc);
+            Assert.Equal(_start.AddMinutes(-10), retained.NextRefreshUtc);
+        }
+        finally { provider.Reply.TrySetResult(Array.Empty<ModelDiscoveryCandidate>()); }
     }
 
     [Fact]
@@ -1274,6 +1341,23 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
             ExplicitCalls++;
             return Task.FromResult<IReadOnlyList<ModelDiscoveryCandidate>>(candidates);
         }
+    }
+
+    private sealed class DelayedMetadataProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
+    {
+        internal TaskCompletionSource<CancellationToken> Entered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<IReadOnlyList<ModelDiscoveryCandidate>> Reply { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverAsync(CancellationToken ct)
+        {
+            Entered.TrySetResult(ct);
+            return Reply.Task;
+        }
+
+        public Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverExplicitAsync(
+            IReadOnlyList<string> repositoryIds, CancellationToken ct) => DiscoverAsync(ct);
     }
 
     private sealed class BlockingExplicitProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider

@@ -1,3 +1,19 @@
+## 2026-12-09 -- Honor Internet permission in both desktop model-discovery routes
+
+- This commit (base `8fe60f97`) binds broad and exact-repository
+  desktop text discovery to the current Internet permission. Off
+  blocks provider admission. Changing the permission cancels
+  in-flight fetches and discards a late result from the previous
+  permission window without changing catalog or retry data.
+- Both real in-process HTTP routes were exercised with an isolated
+  synthetic provider that later returned after cancellation. The
+  Model Hub reports that the saved catalog remains available. This
+  does not change download policy, model startup, or AUTO.
+- 432 focused Release managed tests passed, zero failed or skipped,
+  including authorization, maintenance, discovery, and the plan
+  contract. WinUI was syntax-checked only. Native Model Hub UI,
+  physical-network cancellation and fresh-cohort acceptance are NOT RUN.
+
 ## 2026-12-09 -- Keep unbound Computer Use history out of fresh verification
 
 - This commit (base `c307d707`) does not admit a pending historical
