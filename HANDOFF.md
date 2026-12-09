@@ -1,3 +1,18 @@
+## 2026-12-09 -- Fence developer browser discovery and control to the launch endpoint
+
+- This commit (base `974dbe99`) bounds the private
+  [CDP discovery document](https://chromedevtools.github.io/devtools-protocol/)
+  and accepts one initial blank page with the exact ID and launch port.
+  A localhost spelling is reconstructed as numeric IPv4; discovery and
+  [WebSocket handshake](https://learn.microsoft.com/dotnet/api/system.net.websockets.clientwebsocket.connectasync)
+  use direct transports without redirects, proxies, cookies or credentials.
+  Rejected startup attempts use the existing protected shutdown path.
+- 691 managed checks passed; 2 skipped. Added bounded metadata and
+  endpoint-selection cases plus a real inert loopback HTTP redirect
+  refusal. The app code was parsed; no Edge/Chrome launch, native
+  WebSocket/CDP workflow, PID attestation or OS-level egress enforcement
+  was verified. Those remain NOT RUN or open.
+
 ## 2026-12-09 -- Keep older media catalogue evidence historical until reverified
 
 - This commit (base `625abdd5`) separates a cached display from current

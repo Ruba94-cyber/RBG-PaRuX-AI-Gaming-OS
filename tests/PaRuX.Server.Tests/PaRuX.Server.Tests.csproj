@@ -275,6 +275,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserDevToolsNavigationResultPolicy.cs" Link="ComputerUse\BrowserDevToolsNavigationResultPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserNetworkEvidencePolicy.cs" Link="ComputerUse\BrowserNetworkEvidencePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserCdpMessageBuffer.cs" Link="ComputerUse\BrowserCdpMessageBuffer.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\BrowserCdpLoopbackEndpoint.cs" Link="ComputerUse\BrowserCdpLoopbackEndpoint.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserDomActionScriptBuilder.cs" Link="ComputerUse\BrowserDomActionScriptBuilder.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserDomActionResultPolicy.cs" Link="ComputerUse\BrowserDomActionResultPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserDomAssertionPolicy.cs" Link="ComputerUse\BrowserDomAssertionPolicy.cs" />

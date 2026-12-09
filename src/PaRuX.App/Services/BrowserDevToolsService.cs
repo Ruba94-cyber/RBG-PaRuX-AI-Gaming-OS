@@ -37,7 +37,8 @@ namespace PaRuX.Services
         private const int MaximumEvaluationCharacters = 20_000;
         // How often a browser launched with Internet ON checks whether the switch has gone OFF.
         private static readonly TimeSpan InternetSwitchPollInterval = TimeSpan.FromSeconds(1);
-        private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+        private static readonly HttpClient Http = BrowserCdpLoopbackEndpoint.CreateDiscoveryClient();
+        private static readonly HttpMessageInvoker WebSocketTransport = new(BrowserCdpLoopbackEndpoint.CreateDirectHandler());
         private static readonly JsonElement EmptyObject = CreateEmptyObject();
         private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
         private readonly SemaphoreSlim _sendGate = new(1, 1);
@@ -407,7 +408,15 @@ namespace PaRuX.Services
                 Uri websocket = await WaitForPageWebSocketAsync(_port, ct).ConfigureAwait(false);
                 _socket = new ClientWebSocket();
                 _readerCts = new CancellationTokenSource();
-                await _socket.ConnectAsync(websocket, ct).ConfigureAwait(false);
+                using (var handshake = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    handshake.CancelAfter(TimeSpan.FromSeconds(6));
+                    try { await _socket.ConnectAsync(websocket, WebSocketTransport, handshake.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        throw new TimeoutException("The private developer browser did not accept its local control connection.");
+                    }
+                }
                 _readerTask = ReadLoopAsync(_socket, _readerCts.Token);
 
                 // The page-level Fetch guard does not automatically cover
@@ -449,6 +458,16 @@ namespace PaRuX.Services
                 // A browser launched while Internet is ON has no egress sink. Watch the switch, and close the browser
                 // when it goes OFF, so its WebSocket and WebRTC connections do not outlive the switch.
                 if (internetEnabled) StartInternetSwitchWatch();
+            }
+            catch
+            {
+                // Refused metadata or incomplete interception must not leave a
+                // browser running. Keep the existing exit-proof rule on cleanup.
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                try { await StopCoreAsync(cleanup.Token).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                { Log.Write("Developer browser startup cleanup incomplete: " + ex.GetType().Name); }
+                throw;
             }
             finally { _lifecycleGate.Release(); }
         }
@@ -857,27 +876,26 @@ namespace PaRuX.Services
 
         private static async Task<Uri> WaitForPageWebSocketAsync(int port, CancellationToken ct)
         {
-            string baseUrl = "http://127.0.0.1:" + port;
-            Exception? last = null;
-            for (int attempt = 0; attempt < 50; attempt++)
+            Uri discovery = BrowserCdpLoopbackEndpoint.ListUri(port);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            while (!timeout.IsCancellationRequested)
             {
-                ct.ThrowIfCancellationRequested();
                 try
                 {
-                    string json = await Http.GetStringAsync(baseUrl + "/json/list", ct).ConfigureAwait(false);
-                    using JsonDocument doc = JsonDocument.Parse(json);
-                    foreach (JsonElement item in doc.RootElement.EnumerateArray())
-                    {
-                        if (item.TryGetProperty("type", out JsonElement type) && type.GetString() == "page"
-                            && item.TryGetProperty("webSocketDebuggerUrl", out JsonElement ws)
-                            && Uri.TryCreate(ws.GetString(), UriKind.Absolute, out Uri? uri))
-                            return uri;
-                    }
+                    byte[] body = await Http.GetByteArrayAsync(discovery, timeout.Token).ConfigureAwait(false);
+                    if (BrowserCdpLoopbackEndpoint.ReadSinglePage(body, port) is { } page)
+                        return page;
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException) { last = ex; }
-                await Task.Delay(200, ct).ConfigureAwait(false);
+                catch (HttpRequestException) { }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+
+                if (timeout.IsCancellationRequested) break;
+                try { await Task.Delay(200, timeout.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { break; }
             }
-            throw new TimeoutException("Dedicated developer browser did not expose a CDP page in time. " + last?.Message);
+            ct.ThrowIfCancellationRequested();
+            throw new TimeoutException("The private developer browser did not expose one valid local page.");
         }
 
         private static readonly TimeSpan BrowserExitTimeout = TimeSpan.FromSeconds(8);
