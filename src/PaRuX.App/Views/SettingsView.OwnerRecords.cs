@@ -101,6 +101,11 @@ namespace PaRuX.Views
             return section;
         }
 
+        private string DescribePairedDeviceRoles(PairedDeviceRoleSummary? summary) => summary is null
+            ? T("Paired-device role summary unavailable.", "Riepilogo dei ruoli dei dispositivi abbinati non disponibile.")
+            : T($"Paired devices by role: Operator {summary.Operator}, Viewer {summary.Viewer}, Blocked {summary.Blocked}, expired pairing {summary.Expired}. This is not a connection check.",
+                $"Dispositivi abbinati per ruolo: Operator {summary.Operator}, Viewer {summary.Viewer}, Bloccati {summary.Blocked}, abbinamento scaduto {summary.Expired}. Non è una verifica della connessione.");
+
         private async Task RefreshRolesAsync()
         {
             if (_rolesList == null || _rolesStatus == null) return;
@@ -117,6 +122,14 @@ namespace PaRuX.Views
                         ? T("Corporate: remote principals are blocked until explicitly authorized. Viewer can read basic status only.",
                             "Corporate: accessi remoti bloccati fino ad autorizzazione esplicita. Viewer può leggere solo lo stato di base.")
                         : T("Standard: existing device permissions remain the default.", "Standard: i permessi esistenti dei dispositivi restano predefiniti.");
+                TextBlock? inventory = null;
+                int inventoryRefresh = 0;
+                if (policy.Corporate)
+                {
+                    inventory = Line(DescribePairedDeviceRoles(policy.PairedDeviceRoles), 0.8);
+                    AutomationProperties.SetAutomationId(inventory, "Settings_Roles_Inventory");
+                    _rolesList.Children.Add(inventory);
+                }
                 if (remote.Devices.Count == 0) _rolesList.Children.Add(Line(T("No paired devices.", "Nessun dispositivo abbinato."), 0.7));
                 foreach (PairedDeviceInfo device in remote.Devices)
                 {
@@ -146,6 +159,21 @@ namespace PaRuX.Views
                             await OwnerRecordsClient.Current.SetRoleAsync(principal, role, current, CancellationToken.None);
                             current = role;
                             _rolesStatus!.Text = T("Saved.", "Salvato.");
+                            if (inventory is not null)
+                            {
+                                int refresh = ++inventoryRefresh;
+                                inventory.Text = T("Refreshing paired-device roles…", "Aggiornamento ruoli dei dispositivi abbinati…");
+                                try
+                                {
+                                    PrincipalRolePolicyStatus updated = await OwnerRecordsClient.Current.GetRolePolicyAsync(CancellationToken.None);
+                                    if (refresh == inventoryRefresh)
+                                        inventory.Text = DescribePairedDeviceRoles(updated.PairedDeviceRoles);
+                                }
+                                catch
+                                {
+                                    if (refresh == inventoryRefresh) inventory.Text = DescribePairedDeviceRoles(null);
+                                }
+                            }
                         }
                         catch (Exception ex)
                         {

@@ -1,3 +1,21 @@
+## 2026-12-09 -- Stream verified Corporate audit and summarize paired roles
+
+- This commit (base `974823a9`) verifies the full local audit
+  chain in one streaming pass, keeps only the requested tail,
+  and checks the saved checkpoint at its exact sequence. A
+  modified old row or an unreadable row outside the returned
+  tail still blocks verified review.
+- Corporate Desktop owners can read identifier-free counts for
+  paired Operator, Viewer, Blocked, and expired devices. An
+  incomplete inventory yields unavailable, not zeros. No
+  credentials, device identifiers, permission changes or
+  reachability claims are included. No per-person account or
+  independently anchored audit is claimed.
+- 148 focused Release managed tests passed, zero failed/skipped;
+  seven plan contract cases also passed in an exact-filter
+  repeat. Desktop view syntax was checked. Native Corporate UI,
+  real device inventory and independent anchoring are NOT RUN.
+
 ## 2026-12-09 -- Retain the selected video model and zoom an STL at the pointer
 
 - This commit (base `98cc3fd2`) uses the journaled explicit

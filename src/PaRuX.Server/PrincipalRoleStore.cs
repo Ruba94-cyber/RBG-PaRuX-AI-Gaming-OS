@@ -138,6 +138,34 @@ public sealed class PrincipalRoleStore
         lock (_gate) return new(_corporate, _healthy, _healthy ? DefaultRole : PrincipalRoles.Blocked);
     }
 
+    internal PrincipalRolePolicyStatus PolicyStatusForPairedDevices(RemoteAccessService remote)
+    {
+        if (!_corporate) return PolicyStatus();
+        // Do not take the remote inventory lock inside the role store lock.
+        var devices = remote.CapturePairedDeviceRoles(MaximumEntries);
+        lock (_gate)
+        {
+            var status = new PrincipalRolePolicyStatus(_corporate, _healthy, _healthy ? DefaultRole : PrincipalRoles.Blocked);
+            if (devices is null || devices.Any(device => !ValidPrincipal("device:" + device.Id))
+                || devices.Select(device => device.Id).Distinct(StringComparer.Ordinal).Count() != devices.Count)
+                return status;
+
+            int operators = 0, viewers = 0, blocked = 0, expired = 0;
+            foreach (var device in devices)
+            {
+                if (device.Expired) expired++;
+                else
+                    switch (RoleOfLocked("device:" + device.Id))
+                    {
+                        case PrincipalRoles.Operator: operators++; break;
+                        case PrincipalRoles.Viewer: viewers++; break;
+                        default: blocked++; break;
+                    }
+            }
+            return status with { PairedDeviceRoles = new(operators, viewers, blocked, expired) };
+        }
+    }
+
     private string RoleOfLocked(string principalId)
     {
         if (!_healthy || !ValidPrincipal(principalId)) return PrincipalRoles.Blocked;

@@ -136,6 +136,18 @@ public sealed class RemoteAccessService
             X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.Exportable);
     }
 
+    // Capture only the fields needed to calculate effective role counts; do not probe
+    // the network or certificate, refresh device activity, or write the registry.
+    internal IReadOnlyList<(string Id, bool Expired)>? CapturePairedDeviceRoles(int maximumDevices)
+    {
+        lock (_gate)
+        {
+            if (_unreadableReason is not null || _document.Devices.Count > maximumDevices) return null;
+            DateTime now = _utcNow();
+            return _document.Devices.Select(device => (device.Id, IsExpired(device, now))).ToArray();
+        }
+    }
+
     public RemoteAccessStatus GetStatus(bool restartRequired = false)
     {
         lock (_gate)

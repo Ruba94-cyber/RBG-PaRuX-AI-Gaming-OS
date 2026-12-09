@@ -13,6 +13,13 @@ namespace PaRuX.Server;
 /// </summary>
 public static class ProductV2Endpoints
 {
+    internal static IResult ReadPrincipalRolePolicy(PrincipalRoleStore roles, RemoteAccessService remote, HttpContext context)
+    {
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(roles.PolicyStatusForPairedDevices(remote));
+    }
+
     internal static IResult SetPrincipalRole(SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
@@ -158,11 +165,8 @@ public static class ProductV2Endpoints
             context.Response.Headers.CacheControl = "no-store";
             return Results.Ok(roles.List());
         }).RequireDesktopOwner();
-        app.MapGet("/api/v2/roles/policy", (PrincipalRoleStore roles, HttpContext context) =>
-        {
-            context.Response.Headers.CacheControl = "no-store";
-            return Results.Ok(roles.PolicyStatus());
-        }).RequireDesktopOwner();
+        app.MapGet("/api/v2/roles/policy", (PrincipalRoleStore roles, RemoteAccessService remote, HttpContext context) =>
+            ReadPrincipalRolePolicy(roles, remote, context)).RequireDesktopOwner();
 
         app.MapPut("/api/v2/roles", (SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context) =>
             SetPrincipalRole(request, roles, context)).RequireDesktopOwner();

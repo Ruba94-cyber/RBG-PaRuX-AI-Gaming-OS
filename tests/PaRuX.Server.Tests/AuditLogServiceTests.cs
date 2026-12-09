@@ -112,6 +112,35 @@ public sealed class AuditLogServiceTests : IDisposable
         Assert.Single(log.Recent(10));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Reviewed_tail_never_hides_early_invalid_rows(bool malformed)
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("first", "old fixture");
+        log.Append("second", "new fixture");
+        AuditEntry latest = log.Append("third", "latest fixture");
+        string[] records = File.ReadAllLines(FilePath);
+        if (malformed)
+            File.WriteAllLines(FilePath, new[] { "{ malformed" }.Concat(records));
+        else
+        {
+            records[0] = records[0].Replace("old fixture", "changed fixture", StringComparison.Ordinal);
+            File.WriteAllLines(FilePath, records);
+        }
+
+        Assert.Equal(latest.Hash, Assert.Single(log.Recent(1)).Hash);
+        AuditReviewedSnapshot reviewed = log.ReviewRecent(1);
+        Assert.False(reviewed.Verification.Intact);
+        Assert.Equal(3, reviewed.Verification.Entries);
+        if (malformed)
+            Assert.Contains("cannot be read", reviewed.Verification.Message, StringComparison.Ordinal);
+        else
+            Assert.Equal(1, reviewed.Verification.FirstBrokenSequence);
+        Assert.Empty(reviewed.Recent);
+    }
+
     [Fact]
     public void Editing_a_line_is_detected_at_that_entry()
     {

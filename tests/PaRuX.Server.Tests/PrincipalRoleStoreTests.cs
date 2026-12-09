@@ -278,6 +278,87 @@ public sealed class PrincipalRoleStoreTests : IDisposable
         Assert.Empty(entries);
     }
 
+    [Theory]
+    [InlineData("healthy")]
+    [InlineData("role-store-unreadable")]
+    [InlineData("registry-unreadable")]
+    [InlineData("registry-oversized")]
+    [InlineData("duplicate-device")]
+    [InlineData("standard")]
+    public void Owner_policy_read_returns_only_complete_bounded_effective_pairing_counts(string scenario)
+    {
+        Directory.CreateDirectory(_dir);
+        string registry = Path.Combine(_dir, "remote-access.json");
+        DateTime now = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        object Fixture(string id, DateTime createdUtc) => new
+        {
+            id, name = "private fixture display name", tokenHash = "private fixture digest", createdUtc
+        };
+        object[] devices = scenario switch
+        {
+            "registry-oversized" => Enumerable.Range(0, PrincipalRoleStore.MaximumEntries + 1)
+                .Select(i => Fixture("fixture-" + i, now)).ToArray(),
+            "duplicate-device" => [Fixture("duplicate", now), Fixture("duplicate", now)],
+            _ => [Fixture("fixture-operator", now), Fixture("fixture-viewer", now), Fixture("fixture-unassigned", now),
+                Fixture("fixture-expired", now.AddDays(-3650))]
+        };
+        string registryData = scenario == "registry-unreadable" ? "invalid"
+            : System.Text.Json.JsonSerializer.Serialize(new { devices });
+        File.WriteAllText(registry, registryData);
+        const string rolesJson = """
+            [
+                {"principalId":"device:fixture-operator","role":"operator"},
+                {"principalId":"device:fixture-viewer","role":"viewer"},
+                {"principalId":"device:fixture-expired","role":"operator"},
+                {"principalId":"device:fixture-unpaired","role":"viewer"}
+            ]
+            """;
+        string roleData = scenario == "role-store-unreadable" ? "invalid" : rolesJson;
+        File.WriteAllText(FilePath, roleData);
+        var remote = new RemoteAccessService(registry, () => now,
+            _ => throw new InvalidOperationException("Cannot probe a network address."),
+            () => throw new InvalidOperationException("Cannot load a certificate."));
+        var roles = new PrincipalRoleStore(FilePath, corporate: scenario != "standard");
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Loopback;
+        context.Items["PaRuXOwner"] = "desktop";
+
+        IResult result = ProductV2Endpoints.ReadPrincipalRolePolicy(roles, remote, context);
+        Assert.Equal(200, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
+        var status = Assert.IsType<PrincipalRolePolicyStatus>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
+        Assert.Equal(scenario != "standard", status.Corporate);
+        Assert.Equal(scenario != "role-store-unreadable", status.StoreHealthy);
+        Assert.Equal(scenario switch
+        {
+            "healthy" => new PairedDeviceRoleSummary(1, 1, 1, 1),
+            "role-store-unreadable" => new PairedDeviceRoleSummary(0, 0, 3, 1),
+            _ => null
+        }, status.PairedDeviceRoles);
+        Assert.Equal(registryData, File.ReadAllText(registry));
+        Assert.Equal(roleData, File.ReadAllText(FilePath));
+        string wire = System.Text.Json.JsonSerializer.Serialize(status);
+        Assert.DoesNotContain("fixture", wire, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("device:fixture", true)]
+    [InlineData("web:fixture", true)]
+    [InlineData("apikey:fixture", true)]
+    [InlineData("desktop", false)]
+    [InlineData(null, true)]
+    public void Policy_inventory_refuses_clients_without_desktop_owner_authority(string? principal, bool loopback)
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = loopback ? IPAddress.Loopback : IPAddress.Parse("192.168.1.101");
+        if (principal is not null) context.Items["PaRuXOwner"] = principal;
+        var remote = new RemoteAccessService(Path.Combine(_dir, "remote-access.json"));
+        var roles = new PrincipalRoleStore(FilePath, corporate: true);
+        IResult result = ProductV2Endpoints.ReadPrincipalRolePolicy(roles, remote, context);
+        Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.False(Directory.Exists(_dir));
+    }
+
     private static int? RoleResult(SetPrincipalRoleRequest request, PrincipalRoleStore store, string? actor, IPAddress address)
     {
         var context = new DefaultHttpContext();

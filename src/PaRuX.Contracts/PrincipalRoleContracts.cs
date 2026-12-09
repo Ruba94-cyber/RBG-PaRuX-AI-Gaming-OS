@@ -33,4 +33,11 @@ public sealed class SetPrincipalRoleRequest
 }
 
 /// <summary>Effective policy metadata for the owner UI; never grants access.</summary>
-public sealed record PrincipalRolePolicyStatus(bool Corporate, bool StoreHealthy, string DefaultRole);
+public sealed record PrincipalRolePolicyStatus(bool Corporate, bool StoreHealthy, string DefaultRole)
+{
+    /// <summary>Null when not Corporate, or when the device inventory could not be reviewed completely.</summary>
+    public PairedDeviceRoleSummary? PairedDeviceRoles { get; init; }
+}
+
+/// <summary>Aggregate recorded-pairing status. This is not a connection or end-user account check.</summary>
+public sealed record PairedDeviceRoleSummary(int Operator, int Viewer, int Blocked, int Expired);

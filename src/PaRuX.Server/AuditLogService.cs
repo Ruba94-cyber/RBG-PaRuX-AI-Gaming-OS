@@ -48,11 +48,9 @@ public sealed class AuditLogService
         AuditEntry entry;
         lock (Gate)
         {
-            IReadOnlyList<AuditEntry> existing = ReadAll(out int unreadable);
-            AuditVerification verification = Check(existing, unreadable, out _);
+            AuditVerification verification = Scan(0, out AuditEntry? last, out _);
             if (!verification.Intact) throw new InvalidDataException("Audit log integrity check failed; original evidence preserved.");
 
-            AuditEntry? last = existing.Count > 0 ? existing[^1] : null;
             entry = new AuditEntry
             {
                 Sequence = checked((last?.Sequence ?? 0) + 1),
@@ -167,10 +165,9 @@ public sealed class AuditLogService
                 ? Interlocked.Read(ref _observedWriteFailures) : 0;
             try
             {
-                IReadOnlyList<AuditEntry> entries = ReadAll(out int unreadable);
-                AuditVerification check = Check(entries, unreadable, out _);
+                AuditVerification check = Scan(take, out _, out IReadOnlyList<AuditEntry> rows);
                 check.ObservedWriteFailures = failedWrites;
-                return new(check, take != 0 && check.Intact ? entries.Reverse().Take(take).ToArray() : Array.Empty<AuditEntry>());
+                return new(check, rows);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or DecoderFallbackException)
             {
@@ -183,34 +180,75 @@ public sealed class AuditLogService
         }
     }
 
-    private AuditVerification Check(IReadOnlyList<AuditEntry> all, int unreadable, out Head? head)
+    // Keep only the requested tail plus the immediately preceding hash, while checking all
+    // records and comparing the checkpoint at its exact sequence (not just against the tail).
+    private AuditVerification Scan(int take, out AuditEntry? last, out IReadOnlyList<AuditEntry> rows)
     {
-        head = null;
-        string previous = string.Empty;
-        long expected = 1;
-        foreach (AuditEntry entry in all)
+        last = null;
+        rows = Array.Empty<AuditEntry>();
+        Head? head = null;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? deferredHeadFailure = null;
+        try { head = ReadHead(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or JsonException or DecoderFallbackException)
         {
-            if (entry.Sequence != expected || entry.PreviousHash != previous || entry.Hash != ComputeHash(entry))
-                return new AuditVerification
-                {
-                    Intact = false, Entries = all.Count, FirstBrokenSequence = expected,
-                    Message = "The audit log was changed at entry " + expected + ".",
-                };
-            previous = entry.Hash;
-            expected++;
+            // Match legacy error precedence: a broken or unreadable chain is reported first.
+            deferredHeadFailure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
         }
+        Queue<AuditEntry>? recent = take > 0 ? new(take) : null;
+        string? hashAtCheckpoint = null;
+        long? firstBroken = null;
+        int entries = 0, unreadable = 0;
+        foreach (AuditEntry? entry in ReadEntries())
+        {
+            if (entry is null)
+            {
+                unreadable++;
+                continue;
+            }
+            entries++;
+            if (firstBroken is null && (entry.Sequence != entries
+                || entry.PreviousHash != (last?.Hash ?? string.Empty) || entry.Hash != ComputeHash(entry)))
+                firstBroken = entries;
+            if (entries == head?.Sequence)
+                hashAtCheckpoint = entry.Hash;
+            last = entry;
+            if (recent is not null)
+            {
+                if (recent.Count == take) recent.Dequeue();
+                recent.Enqueue(entry);
+            }
+        }
+        if (firstBroken is { } broken)
+            return new AuditVerification
+            {
+                Intact = false, Entries = entries, FirstBrokenSequence = broken,
+                Message = "The audit log was changed at entry " + broken + ".",
+            };
         if (unreadable > 0)
-            return new AuditVerification { Intact = false, Entries = all.Count, Message = unreadable + " line(s) of the audit log cannot be read." };
-        head = ReadHead();
-        if (head != null && (head.Sequence > all.Count || all[(int)head.Sequence - 1].Hash != head.Hash))
-            return new AuditVerification { Intact = false, Entries = all.Count,
-                FirstBrokenSequence = Math.Min(head.Sequence, (long)all.Count + 1),
+            return new AuditVerification { Intact = false, Entries = entries, Message = unreadable + " line(s) of the audit log cannot be read." };
+        deferredHeadFailure?.Throw();
+        if (head != ReadHead())
+            return new AuditVerification
+            {
+                Intact = false, Entries = entries,
+                Message = "The local audit checkpoint changed during this observation. Review again.",
+            };
+        if (head != null && hashAtCheckpoint != head.Hash)
+            return new AuditVerification { Intact = false, Entries = entries,
+                FirstBrokenSequence = Math.Min(head.Sequence, (long)entries + 1),
                 Message = "The audit log is shorter than, or disagrees with, its saved checkpoint." };
-        bool checkpointed = head != null && head.Sequence == all.Count;
+        if (recent is not null)
+        {
+            AuditEntry[] ordered = recent.ToArray();
+            Array.Reverse(ordered);
+            rows = ordered;
+        }
+        bool checkpointed = head != null && head.Sequence == entries;
         return new AuditVerification
         {
-            Intact = true, Entries = all.Count, Checkpointed = checkpointed,
-            Message = all.Count == 0 ? "The audit log is empty."
+            Intact = true, Entries = entries, Checkpointed = checkpointed,
+            Message = entries == 0 ? "The audit log is empty."
                 : checkpointed ? "The audit log is intact and matches its local checkpoint."
                 : "The audit chain is intact, but its latest entries have no matching saved checkpoint."
         };
@@ -320,18 +358,6 @@ public sealed class AuditLogService
 
     private static bool IsStoredField(string? value) =>
         value is { Length: <= MaximumFieldLength } && !value.Any(char.IsControl);
-
-    private IReadOnlyList<AuditEntry> ReadAll(out int unreadable)
-    {
-        unreadable = 0;
-        var list = new List<AuditEntry>();
-        foreach (AuditEntry? entry in ReadEntries())
-        {
-            if (entry is null) unreadable++;
-            else list.Add(entry);
-        }
-        return list;
-    }
 
     // Null marks a non-blank malformed row; full verification still counts it.
     private IEnumerable<AuditEntry?> ReadEntries()
