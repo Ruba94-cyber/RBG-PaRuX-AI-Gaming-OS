@@ -1,3 +1,14 @@
+## 2026-12-09 -- Serialize cooperating full server validations before work starts
+
+- The Windows full server diagnostic takes a machine-wide nonblocking lease
+  across checkouts and configurations before building or creating evidence.
+  It cannot serialize unrelated applications or guarantee termination of a
+  previous runner's orphan processes.
+- The portable cross-process fixture passed both concurrent refusal and
+  reacquisition after release. The architecture and evidence fixtures and
+  seven plan-contract tests passed. Windows global scope and native workload
+  remain NOT RUN.
+
 ## 2026-12-09 -- Run integrated full server validation through the throttled diagnostic
 
 - `verify-main-local.ps1 -FullSuite` now delegates to the existing CPU/RAM-limited

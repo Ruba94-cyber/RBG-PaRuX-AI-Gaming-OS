@@ -29,6 +29,13 @@ foreach ($runner in $invocations) {
     }
 }
 
+$throttled = [IO.File]::ReadAllText($invocations[1].Path)
+$gateCall = $throttled.IndexOf("Enter-PaRuXThrottledRun -Name 'Global\PaRuX.ServerThrottled.Validation.v1'", [StringComparison]::Ordinal)
+if ($gateCall -lt 0 -or $gateCall -gt $throttled.IndexOf('New-Item', [StringComparison]::Ordinal) -or
+    -not $throttled.Contains('try { $runGate.ReleaseMutex() }')) {
+    throw 'The full diagnostic must take its cross-checkout lease before evidence or native work.'
+}
+
 $wrapper = [IO.File]::ReadAllText($invocations[0].Path)
 if (-not $wrapper.Contains("'run-server-tests-throttled.ps1') -Configuration Release") -or
     -not $wrapper.Contains('Read-PaRuXCompletedThrottleSummary') -or $wrapper.Contains('server-full.trx')) {

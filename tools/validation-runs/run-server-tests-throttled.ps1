@@ -18,6 +18,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'throttled-batch-proof.ps1')
 . (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
 Assert-PaRuXNativeWindowsAmd64
+# All configurations and checkouts in this Windows instance share one slot.
+$runGate = Enter-PaRuXThrottledRun -Name 'Global\PaRuX.ServerThrottled.Validation.v1'
+try {
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $project = Join-Path $repo 'tests\PaRuX.Server.Tests\PaRuX.Server.Tests.csproj'
 $source = Get-PaRuXThrottledSource -Repo $repo
@@ -190,3 +193,7 @@ Write-Progressline "END failedBatches=$($failed -join ',')"
 if ($failed.Count) { Save-RunSummary 'FAIL' 'results'; exit 1 }
 $finalStatus = if (@($runSummary.batches | Where-Object { $_.status -eq 'PASS_WITH_SKIPS' }).Count -gt 0) { 'PASS_WITH_SKIPS' } else { 'PASS' }
 Save-RunSummary $finalStatus 'results'
+} finally {
+    try { $runGate.ReleaseMutex() }
+    finally { $runGate.Dispose() }
+}

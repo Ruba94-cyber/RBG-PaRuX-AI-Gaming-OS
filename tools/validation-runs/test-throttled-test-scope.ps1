@@ -53,3 +53,34 @@ try {
     Remove-Item -LiteralPath $fixture -Recurse -Force
 }
 'PASS: constrained CPU masks and exact/diagnostic source scope.'
+
+# Use a unique fixture name: a real diagnostic on the same host is not involved.
+$name = 'PaRuX-Throttle-Fixture-' + [Guid]::NewGuid().ToString('N')
+$helper = Join-Path $PSScriptRoot 'throttled-test-scope.ps1'
+$pwsh = (Get-Process -Id $PID).Path
+$escapedHelper = $helper.Replace("'", "''")
+$probe = @'
+. '__HELPER__'
+try {
+    $testLease = Enter-PaRuXThrottledRun -Name '__NAME__'
+    $testLease.ReleaseMutex()
+    $testLease.Dispose()
+    exit 0
+} catch {
+    if ($_.Exception.Message -like '*Another throttled full server run is active*') { exit 3 }
+    exit 1
+}
+'@
+# Use EncodedCommand so nested quoting is not platform-dependent.
+$probe = $probe.Replace('__NAME__', $name).Replace('__HELPER__', $escapedHelper)
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
+$gate = Enter-PaRuXThrottledRun -Name $name
+try {
+    & $pwsh -NoLogo -NoProfile -EncodedCommand $encoded
+    Assert-Equal 3 $LASTEXITCODE 'concurrent process is refused promptly'
+} finally {
+    try { $gate.ReleaseMutex() } finally { $gate.Dispose() }
+}
+& $pwsh -NoLogo -NoProfile -EncodedCommand $encoded
+Assert-Equal 0 $LASTEXITCODE 'next process can acquire after release'
+'PASS: cross-process throttled run lease.'

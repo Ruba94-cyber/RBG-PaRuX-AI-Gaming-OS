@@ -43,3 +43,24 @@ function Select-PaRuXThrottledCpuMask {
     if ($count -eq 0) { throw 'No eligible logical processors are available.' }
     [pscustomobject]@{ Mask = $mask; Count = $count }
 }
+
+# A nonblocking process-spanning lease serializes cooperating full server runs.
+function Enter-PaRuXThrottledRun {
+    param([Parameter(Mandatory)][string]$Name)
+    $gate = [Threading.Mutex]::new($false, $Name)
+    $ownsGate = $false
+    try {
+        try {
+            $ownsGate = $gate.WaitOne(0)
+        } catch [Threading.AbandonedMutexException] {
+            # WaitOne transfers an abandoned mutex to its caller. Do not retain it:
+            # the previous execution might have left child processes alive.
+            $gate.ReleaseMutex()
+            throw 'The prior full server runner disappeared. Check for remaining build or test processes before retrying.'
+        }
+        if (-not $ownsGate) { throw 'Another throttled full server run is active. Wait for it before retrying.' }
+        return $gate
+    } finally {
+        if (-not $ownsGate) { $gate.Dispose() }
+    }
+}
