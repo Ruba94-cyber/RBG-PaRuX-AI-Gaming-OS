@@ -231,6 +231,52 @@ public class CSharpCodeIntelligenceGraphCharacterizationTests
     }
 
     [Fact]
+    public async Task Cancelled_inventory_does_not_scan_an_empty_repository()
+    {
+        DirectoryInfo selected = Directory.CreateTempSubdirectory("parux-csharp-cancelled-");
+        try
+        {
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            Assert.Throws<OperationCanceledException>(() =>
+                CSharpCodeIntelligenceService.EnumerateSourceFiles(selected.FullName, cancelled.Token));
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                new CSharpCodeIntelligenceService().IndexRepositoryAsync(selected.FullName, cancelled.Token));
+        }
+        finally { selected.Delete(recursive: true); }
+    }
+
+    [LinuxFixtureFact]
+    public async Task Local_code_inventory_and_graph_only_use_ordinary_files_in_the_selected_tree()
+    {
+        DirectoryInfo fixture = Directory.CreateTempSubdirectory("parux-csharp-ordinary-");
+        try
+        {
+            string root = fixture.CreateSubdirectory("selected").FullName;
+            string outside = fixture.CreateSubdirectory("separate").FullName;
+            Directory.CreateDirectory(Path.Combine(outside, "child"));
+            string ownSource = Path.Combine(root, "Inside.cs");
+            string fixtureSource = Path.Combine(outside, "child", "Separate.cs");
+            await File.WriteAllTextAsync(ownSource, "public class Inside { }");
+            await File.WriteAllTextAsync(fixtureSource, "public class Separate { }");
+            Directory.CreateSymbolicLink(Path.Combine(root, "ReferenceFolder"), outside);
+            File.CreateSymbolicLink(Path.Combine(root, "ReferenceFile.cs"), fixtureSource);
+            string rootAlias = Path.Combine(fixture.FullName, "selected-alias");
+            Directory.CreateSymbolicLink(rootAlias, root);
+
+            Assert.Equal(ownSource, Assert.Single(CSharpCodeIntelligenceService.EnumerateSourceFiles(root)));
+            Assert.Empty(CSharpCodeIntelligenceService.EnumerateSourceFiles(rootAlias));
+            Assert.Empty(CSharpCodeIntelligenceService.EnumerateSourceFiles(Path.Combine(root, "ReferenceFolder", "child")));
+
+            var service = new CSharpCodeIntelligenceService();
+            var graph = await service.IndexRepositoryAsync(root, CancellationToken.None);
+            Assert.Equal("Inside", Assert.Single(graph.Nodes, node => node.Kind == CodeIntelligenceNodeKind.Type).Name);
+            Assert.Empty((await service.IndexRepositoryAsync(rootAlias, CancellationToken.None)).Nodes);
+        }
+        finally { fixture.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task Index_repository_async_throws_for_missing_root()
     {
         CSharpCodeIntelligenceService service = new();

@@ -69,12 +69,15 @@ public sealed class CSharpCodeIntelligenceService
 
         string root = Path.GetFullPath(repositoryRoot);
         List<(string RelativePath, string Text)> sources = new();
-        foreach (string file in EnumerateSourceFiles(root))
+        foreach (string file in EnumerateSourceFiles(root, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
             string relative = Path.GetRelativePath(root, file).Replace('\\', '/');
             try
             {
+                // Check the ordinary path again just before opening. This rejects static
+                // redirects and replacements observed between discovery and the read.
+                if (!HasOrdinaryFilePath(file)) continue;
                 sources.Add((relative, await File.ReadAllTextAsync(file, cancellationToken).ConfigureAwait(false)));
             }
             catch (IOException) { }
@@ -83,44 +86,80 @@ public sealed class CSharpCodeIntelligenceService
         return AnalyzeSources(sources);
     }
 
-    public static IReadOnlyList<string> EnumerateSourceFiles(string repositoryRoot)
+    public static IReadOnlyList<string> EnumerateSourceFiles(string repositoryRoot) =>
+        EnumerateSourceFiles(repositoryRoot, CancellationToken.None);
+
+    public static IReadOnlyList<string> EnumerateSourceFiles(
+        string repositoryRoot, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(repositoryRoot) || !Directory.Exists(repositoryRoot))
             return Array.Empty<string>();
         string root = Path.GetFullPath(repositoryRoot);
-        try
+        if (!HasOrdinaryDirectoryChain(root)) return Array.Empty<string>();
+
+        // Prune noise and links before descending, rather than recursing first and
+        // applying a post-hoc filter. Do not follow junctions out of the selected
+        // inventory or read linked source as ordinary repository evidence.
+        var options = new EnumerationOptions
         {
-            // AllDirectories + a post-hoc noise filter still walks every bin/obj/.git/node_modules
-            // directory before throwing its files away - on a real solution with several projects'
-            // build output present (thousands of DLL/resource files) that walk alone measured tens
-            // of seconds. Pruning NoiseDirectories from the stack before descending means the walk
-            // never enters them at all.
-            var results = new List<string>();
-            var stack = new Stack<string>();
-            stack.Push(root);
-            while (stack.Count > 0)
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true,
+            MatchType = MatchType.Simple,
+            MatchCasing = MatchCasing.PlatformDefault
+        };
+        var results = new List<string>();
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.TryPop(out string? directory))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
             {
-                string dir = stack.Pop();
-                IEnumerable<string> subdirs;
-                try { subdirs = Directory.EnumerateDirectories(dir); }
-                catch (IOException) { continue; }
-                catch (UnauthorizedAccessException) { continue; }
-                foreach (string sub in subdirs)
+                if (!HasOrdinaryDirectoryChain(directory)) continue;
+                foreach (string sub in Directory.EnumerateDirectories(directory, "*", options))
                 {
-                    if (!NoiseDirectories.Contains(Path.GetFileName(sub))) stack.Push(sub);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!NoiseDirectories.Contains(Path.GetFileName(sub))) pending.Push(sub);
                 }
 
-                IEnumerable<string> files;
-                try { files = Directory.EnumerateFiles(dir, "*.cs"); }
-                catch (IOException) { continue; }
-                catch (UnauthorizedAccessException) { continue; }
-                results.AddRange(files);
+                foreach (string file in Directory.EnumerateFiles(directory, "*.cs", options))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    results.Add(file);
+                }
             }
-            results.Sort(StringComparer.OrdinalIgnoreCase);
-            return results;
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
-        catch (IOException) { return Array.Empty<string>(); }
-        catch (UnauthorizedAccessException) { return Array.Empty<string>(); }
+        cancellationToken.ThrowIfCancellationRequested();
+        results.Sort(StringComparer.OrdinalIgnoreCase);
+        cancellationToken.ThrowIfCancellationRequested();
+        return results;
+    }
+
+    private static bool HasOrdinaryFilePath(string file)
+    {
+        var attributes = File.GetAttributes(file);
+        return (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0
+            && HasOrdinaryDirectoryChain(Path.GetDirectoryName(file)!);
+    }
+
+    private static bool HasOrdinaryDirectoryChain(string directory)
+    {
+        try
+        {
+            for (DirectoryInfo? current = new(directory); current != null; current = current.Parent)
+            {
+                var attributes = current.Attributes;
+                if (attributes == (FileAttributes)(-1)
+                    || (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    return false;
+            }
+            return true;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     public static CSharpCodeIntelligenceGraph AnalyzeSources(

@@ -1,3 +1,19 @@
+## 2026-12-09 -- Keep desktop Roslyn inventory inside ordinary paths
+
+- The desktop C# code graph prunes redirected folders and linked source
+  entries before descending; it screens the ordinary path again before
+  opening a file. Cancellation stops during discovery, including an
+  empty selected repository. This is path screening, not an operating
+  system sandbox or a guarantee against concurrent path replacement.
+- Linux Release: 61 tests passed, zero failures or skips, including
+  actual symbolic-link fixtures, cancellation, graph/index regressions
+  and plan contracts. Native NTFS junction acceptance is NOT RUN.
+- Enumeration-only Linux microbenchmark: ten alternating warm pairs
+  gave identical ordinary-file inventories. Median time on 3,536 files
+  was 6.96 ms baseline vs 9.58 ms with screening; on 50,000 generated
+  C# files, 93.08 vs 94.17 ms. This is not a semantic-index or Windows
+  speed claim. Cross-language AST/LSP and native 50k acceptance remain open.
+
 ## 2026-12-09 -- Compare local GLB revisions at one camera scale
 
 - In normal Chat, a reviewed GLB transform now offers an original/proposed

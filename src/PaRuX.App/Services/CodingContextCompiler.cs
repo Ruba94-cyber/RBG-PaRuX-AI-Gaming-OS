@@ -334,7 +334,7 @@ namespace PaRuX.Services
             string root,
             CancellationToken cancellationToken)
         {
-            IReadOnlyList<string> files = CSharpCodeIntelligenceService.EnumerateSourceFiles(root);
+            IReadOnlyList<string> files = CSharpCodeIntelligenceService.EnumerateSourceFiles(root, cancellationToken);
             if (files.Count == 0) return null;
             string fingerprint = BuildCodeGraphFingerprint(root, files, cancellationToken);
             if (CodeGraphCache.TryGetValue(root, out CodeGraphCacheEntry? cached)
