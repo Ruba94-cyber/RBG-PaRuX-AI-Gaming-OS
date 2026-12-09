@@ -1,3 +1,17 @@
+## 2026-12-09 -- Check free-form design model eligibility before automatic routing
+
+- Free-form printable design now applies its existing local model-size
+  floor before automatic selection, including standard-role fallback.
+  A scoped request does not reuse an unconstrained memo or
+  recommendation. When no eligible file exists, it reports the size
+  refusal without starting the default weights. Explicit overrides
+  and final runtime, file and geometry checks remain in force.
+- 287 Linux-managed Release tests passed with no failures or skips,
+  including a mixed eligibility pool and an isolated routing request
+  that refused undersized models without a swap. Size is a product
+  heuristic, not verified quality. Real model output, quality and
+  native WinUI remain NOT RUN.
+
 ## 2026-12-09 -- Cover the shipping Both and Corporate navigation fixtures
 
 - The DPI reachability matrix now includes the previously omitted

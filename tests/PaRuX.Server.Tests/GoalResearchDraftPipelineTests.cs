@@ -9,6 +9,28 @@ public sealed class GoalResearchDraftPipelineTests
     private const string Passage = "The museum tested lightweight replica mounts.";
     private const string ValidEvidence = "[1]";
     private const string ValidIdea = """[{"idea":"Try a lightweight mount.","uncertainty":"The report does not measure popularity.","evidence":[1]}]""";
+    [Fact]
+    public void Printable_design_automatic_pool_excludes_unknown_and_undersized_files_before_ranking()
+    {
+        long floor = GoalResearchLocalStage.MinimumDesignModelBytes;
+        static CandidateEvidenceDto Item(string file, long size, double? score = null) => new()
+        {
+            FilePath = Path.Combine("fixtures", file), FileName = file, IsCurrentAssignment = false,
+            SizeBytes = size, IntelligenceScore = score
+        };
+        CandidateEvidenceDto[] pool =
+        [
+            Item("unknown.gguf", 0),
+            Item("preferred-by-ranker.gguf", floor - 1, 100),
+            Item("at-floor.gguf", floor, 2),
+            Item("larger.gguf", floor + 1, 10),
+        ];
+        Assert.Equal(new[] { "at-floor.gguf", "larger.gguf" },
+            SmartRouterService.FilterAutomaticStageCandidates(pool, floor).Select(c => c.FileName));
+        Assert.Same(pool, SmartRouterService.FilterAutomaticStageCandidates(pool, 0));
+        Assert.Empty(SmartRouterService.FilterAutomaticStageCandidates(pool, floor + 2));
+    }
+
     private static readonly GoalResearchDraftRecipe Recipe = new(1, "Develop museum display ideas.", 1);
     private static readonly DateTimeOffset Retrieval = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
     private static readonly GoalResearchDeclaredPublication Recent = new("2026-12-01", "date");

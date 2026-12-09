@@ -421,8 +421,17 @@ public sealed class SmartRouterService : IRoleRouter
         catch { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
     }
 
-    public async Task<RouteDecisionDto> ResolveAsync(RouteRequest request, CancellationToken ct)
+    public Task<RouteDecisionDto> ResolveAsync(RouteRequest request, CancellationToken ct) =>
+        ResolveAsync(request, ct, minimumAutomaticCandidateBytes: 0);
+
+    internal const string NoCandidateForStageSize = "no_candidate_for_stage_size";
+
+    // Internal local worker constraint, not part of RouteRequest or the public route API.
+    // It does not relax a Force/Prefer decision or a final runtime admission check.
+    internal async Task<RouteDecisionDto> ResolveAsync(RouteRequest request, CancellationToken ct,
+        long minimumAutomaticCandidateBytes)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(minimumAutomaticCandidateBytes);
         var stopwatch = Stopwatch.StartNew();
         ChatPhaseTrace.Current?.Mark("r.begin");
         string inferredMode = !string.IsNullOrWhiteSpace(request.Role) ? RouteMode.Manual : RouteMode.Auto;
@@ -462,7 +471,8 @@ public sealed class SmartRouterService : IRoleRouter
         string? memoRecommendationSkip = null;
         RuntimeLoadResult? memoReuse = null;
         long memoStamp = 0;
-        if (mode == RouteMode.Auto && string.IsNullOrWhiteSpace(request.Role) && !exactForced && !scopedPrefer
+        if (mode == RouteMode.Auto && minimumAutomaticCandidateBytes == 0
+            && string.IsNullOrWhiteSpace(request.Role) && !exactForced && !scopedPrefer
             && normalizedTextRole != null && autoProfile != AutoIntelligenceProfile.Custom && !CorporateMode.IsActive)
         {
             memoKey = new RouteMemoKey(mode, requestedRole, normalizedTextRole, autoProfile, requiredIntelligence ?? 0,
@@ -505,6 +515,9 @@ public sealed class SmartRouterService : IRoleRouter
         string? recommendationSkip = null;
         string? escalationNote = null;
         bool recommendedApplied = false;
+        bool noCandidateForStageSize = false;
+        Action? markStageSizeRefusal = minimumAutomaticCandidateBytes > 0
+            ? () => noCandidateForStageSize = true : null;
         bool scopedPreferApplied = false;
         string? scopedPreferenceFallbackReason = null;
         if (memoHit is not null)
@@ -526,7 +539,8 @@ public sealed class SmartRouterService : IRoleRouter
             RuntimeLoadResult? recommended = null;
             // Corporate AUTO must never bypass the same live CPU admission ranking with
             // a performance-recommendation whose evidence could predate this RAM sample.
-            if (!CorporateMode.IsActive && _recommendation is not null && mode == RouteMode.Auto && string.IsNullOrWhiteSpace(request.Role)
+            if (minimumAutomaticCandidateBytes == 0 && !CorporateMode.IsActive && _recommendation is not null
+                && mode == RouteMode.Auto && string.IsNullOrWhiteSpace(request.Role)
                 && normalizedTextRole == "standard" && autoProfile == AutoIntelligenceProfile.Balanced)
             {
                 (RecommendedRoute? route, string? skip) = await _recommendation.ConsultAsync(ct).ConfigureAwait(false);
@@ -564,7 +578,8 @@ public sealed class SmartRouterService : IRoleRouter
             return recommended ?? await SelectAndLoadAsync(
                 requestedRole, normalizedTextRole, requestedRole, candidates, mode,
                 request.PromptText ?? request.TaskType, autoProfile, autoTuning, ct,
-                evidence => selectedEvidence = evidence, note => escalationNote = note);
+                evidence => selectedEvidence = evidence, note => escalationNote = note,
+                minimumAutomaticCandidateBytes, markStageSizeRefusal);
         }
 
         // Per-capability Automatic / Prefer / Force (stored). Explicit locks, scoped overrides and manual roles win.
@@ -729,13 +744,15 @@ public sealed class SmartRouterService : IRoleRouter
                 scopedPreferenceFallbackReason is not null, result.Success, wasTextRoleRequest, result.Role))
         {
             fellBack = true;
+            noCandidateForStageSize = false;
             List<CandidateEvidenceDto> standardCandidates =
                 await GetCandidateEvidenceAsync("standard", managedLibraryExpanded, ct, allowRetrievalReclaim: true);
             candidatesConsidered += standardCandidates.Count;
             result = await SelectAndLoadAsync(
                 "standard", "standard", requestedRole, standardCandidates, mode,
                 request.PromptText ?? request.TaskType, autoProfile, autoTuning, ct,
-                evidence => selectedEvidence = evidence, note => escalationNote = note);
+                evidence => selectedEvidence = evidence, note => escalationNote = note,
+                minimumAutomaticCandidateBytes, markStageSizeRefusal);
         }
 
         if (selectedEvidence == null && result.ModelPath != null)
@@ -802,8 +819,9 @@ public sealed class SmartRouterService : IRoleRouter
             SelectedBenchmarkTokensPerSecond = selectedEvidence?.BenchmarkTokensPerSecond,
             SelectedBenchmarkIsHistorical = selectedEvidence?.BenchmarkIsHistorical == true,
             SelectionReason = selectionReason,
-            FailureReasonCode = !result.Success && scopedForce
-                ? ClassifyCapabilityPreferenceReason(result.Message) ?? "safety"
+            FailureReasonCode = result.Success ? null
+                : noCandidateForStageSize ? NoCandidateForStageSize
+                : scopedForce ? ClassifyCapabilityPreferenceReason(result.Message) ?? "safety"
                 : null
         };
         if (scopedPreferenceFallbackReason is { } reason)
@@ -944,9 +962,22 @@ public sealed class SmartRouterService : IRoleRouter
         AutoRoutingTuningDto? autoTuning,
         CancellationToken ct,
         Action<CandidateEvidenceDto?> capture,
-        Action<string?>? explainEscalation = null)
+        Action<string?>? explainEscalation = null,
+        long minimumAutomaticCandidateBytes = 0,
+        Action? noteMissingStageCandidate = null)
     {
         bool automaticMode = CandidatePoolRanker.IsAutomaticallyRanked(mode);
+        bool requireQualifiedCandidate = automaticMode && normalizedTextRole is not null && minimumAutomaticCandidateBytes > 0;
+        if (requireQualifiedCandidate)
+        {
+            candidates = FilterAutomaticStageCandidates(candidates, minimumAutomaticCandidateBytes);
+            if (candidates.Count == 0)
+            {
+                capture(null);
+                noteMissingStageCandidate?.Invoke();
+                return Failure(normalizedTextRole!, "No installed model meets the stage's current size requirement; no model was started.");
+            }
+        }
         IReadOnlyList<CandidateEvidenceDto>? corporateAllCandidates = null;
         if (automaticMode && normalizedTextRole != null && CorporateMode.IsActive && mode == RouteMode.Auto)
         {
@@ -997,8 +1028,14 @@ public sealed class SmartRouterService : IRoleRouter
         }
 
         capture(null);
+        if (requireQualifiedCandidate)
+            return Failure(normalizedTextRole!, "No qualified candidate could be selected; the default model was not started.");
         return await _runtimeManager.EnsureRoleLoadedAsync(roleToLoad, ct);
     }
+
+    internal static IReadOnlyList<CandidateEvidenceDto> FilterAutomaticStageCandidates(
+        IReadOnlyList<CandidateEvidenceDto> candidates, long minimumBytes) =>
+        minimumBytes == 0 ? candidates : candidates.Where(candidate => candidate.SizeBytes >= minimumBytes).ToArray();
 
     /// <summary>
     /// Corporate AUTO already excludes a model the live memory plan refuses. When that excluded model is the package default and

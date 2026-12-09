@@ -31,6 +31,32 @@ public sealed class CapabilityRoutingPreferenceTests : IDisposable
     }
 
     [Fact]
+    public async Task Constrained_automatic_design_does_not_start_an_undersized_role_default()
+    {
+        using IDisposable isolatedRoot = LocalAiPaths.UseRootForTests(Path.Combine(_root, "stage-size-root"));
+        using IDisposable modelDirectory = ModelDownloadService.UseModelsDirectoryForTests(_models);
+        string state = Path.Combine(_root, "stage-size-state");
+        Directory.CreateDirectory(state);
+        string small = Path.Combine(_models, "fixture-small.gguf");
+        await File.WriteAllTextAsync(small, "not a launched model");
+        LocalAiPaths.AddCandidate("coding", small);
+        LocalAiPaths.AddCandidate("standard", small);
+        var benchmarks = new ModelBenchmarkService(new ModelBenchmarkStore(state), new NeverRunBenchmark());
+        var router = new SmartRouterService(new RuntimeManagerService(new LocalAiProcessManager()), benchmarks,
+            new PaRuX.Server.CapabilityProfiler.CapabilityProfilerStore(state)) { CapabilityModeRoot = state };
+        var route = await router.ResolveAsync(new RouteRequest
+        {
+            Mode = RouteMode.Auto, TaskType = "coding", AutoProfile = AutoIntelligenceProfile.MaxIntelligence,
+        }, CancellationToken.None, minimumAutomaticCandidateBytes: 1024);
+
+        Assert.False(route.Success);
+        Assert.False(route.Swapped);
+        Assert.Null(route.ModelPath);
+        Assert.Equal(SmartRouterService.NoCandidateForStageSize, route.FailureReasonCode);
+        Assert.Contains("no model was started", route.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Exact_managed_model_lock_skips_candidate_evidence_and_never_falls_back()
     {
         using IDisposable isolatedRoot = LocalAiPaths.UseRootForTests(Path.Combine(_root, "exact-lock-root"));

@@ -12,7 +12,7 @@ internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject
 /// <summary>Local text inference for a single research step. No tools, provider fallback or public requests.</summary>
 internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRuntimeService runtime)
 {
-    /// <summary>A model smaller than this does not design usable objects; it is not asked.</summary>
+    /// <summary>Current model-size floor for open-ended design; passing it does not prove quality.</summary>
     internal const long MinimumDesignModelBytes = 9L * 1000 * 1000 * 1000;
 
     internal Task<GoalResearchStageOutput?> RunAsync(GoalResearchStage stage, string goal,
@@ -40,8 +40,12 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             token.ThrowIfCancellationRequested();
             // The router may need an exclusive transition. Acquire the shared inference
             // lease afterwards, then verify the exact routed file still serves this process.
-            RouteDecisionDto route = await router.ResolveAsync(BuildRoute(stage, goal), token).ConfigureAwait(false);
-            if (!route.Success || !CanRun() || runtime.UsesExternalProvider) return null;
+            RouteDecisionDto route = await router.ResolveAsync(BuildRoute(stage, goal), token,
+                minimumAutomaticCandidateBytes: minimumModelBytes).ConfigureAwait(false);
+            if (!CanRun() || runtime.UsesExternalProvider) return null;
+            if (!route.Success)
+                return minimumModelBytes > 0 && route.FailureReasonCode == SmartRouterService.NoCandidateForStageSize
+                    ? new(string.Empty, string.Empty, route.ResolvedRole, route.FellBackToStandard) : null;
             if (minimumModelBytes > 0 && !string.IsNullOrWhiteSpace(route.ModelPath) && File.Exists(route.ModelPath)
                 && new FileInfo(route.ModelPath).Length < minimumModelBytes)
                 return new(string.Empty, Path.GetFileName(route.ModelPath), route.ResolvedRole, route.FellBackToStandard);
