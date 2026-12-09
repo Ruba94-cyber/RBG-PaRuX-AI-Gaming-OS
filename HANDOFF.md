@@ -1,3 +1,14 @@
+## 2026-12-09 -- Limit selective review to ordinary Git index metadata
+
+- This commit (base `436a747f`) requires a single well-formed regular-file
+  Git index row when present and rejects duplicate original file headers.
+  Ambiguous or nonordinary metadata takes the existing full-file review
+  path rather than allowing selective application.
+- All 75 targeted managed review and release-status tests passed. A
+  separate ordinary Linux Git fixture emitted a matching index row;
+  Windows WinUI preview, Git process ownership and native apply/recovery
+  remain NOT RUN.
+
 ## 2026-12-09 -- Check real generation through the Ollama chat transport
 
 - This commit (base `bfffb248`) exercises the actual Core Ollama chat

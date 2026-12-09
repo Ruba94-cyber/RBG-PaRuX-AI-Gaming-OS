@@ -11,6 +11,29 @@ public sealed class CodingHunkReviewPlannerTests
         "@@ -1,2 +1,2 @@\n one\n-old\n+new\n" +
         "@@ -5 +5 @@\n-before\n+after\n";
 
+    [Theory]
+    [InlineData("100644")]
+    [InlineData("100755")]
+    public void Ordinary_text_index_modes_are_reviewable(string mode)
+    {
+        string diff = "diff --git a/file.txt b/file.txt\nindex 1234abcd..5678abcd " + mode
+            + "\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new";
+        Assert.Single(CodingHunkReviewPlanner.Parse(diff));
+    }
+
+    [Theory]
+    [InlineData("index 1234abcd..5678abcd 120000")]
+    [InlineData("index 1234abcd..5678abcd 160000")]
+    [InlineData("index 1234abcd..5678abcd")]
+    [InlineData("index 1234abcd..5678abcd 100644 extra")]
+    [InlineData("index 1234abcd..5678abcd 100644\nindex 1234abcd..5678abcd 100644")]
+    public void Nonordinary_or_ambiguous_index_records_require_full_file_review(string metadata)
+    {
+        string diff = "diff --git a/file.txt b/file.txt\n" + metadata
+            + "\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new";
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(diff));
+    }
+
     [Fact]
     public void Final_review_contains_every_selected_changed_line_including_late_blocks()
     {

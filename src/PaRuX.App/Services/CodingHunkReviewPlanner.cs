@@ -31,6 +31,9 @@ namespace PaRuX.Services
         private static readonly Regex Header = new(
             @"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        private static readonly Regex OrdinaryIndex = new(
+            @"\Aindex [a-f0-9]{4,64}\.\.[a-f0-9]{4,64} (?:100644|100755)\z",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
         private const int MaximumReviewHunks = 500;
 
         public static IReadOnlyList<CodingReviewHunk> Parse(string? unifiedDiff)
@@ -46,6 +49,7 @@ namespace PaRuX.Services
             var expectedPath = string.Empty;
             bool insideDiff = false;
             bool priorDiffHasHunk = false;
+            bool indexSeen = false;
             for (int i = 0; i < lines.Length; i++)
             {
                 string line = lines[i];
@@ -54,6 +58,7 @@ namespace PaRuX.Services
                     if (insideDiff && !priorDiffHasHunk)
                         throw new FormatException("A changed file has no reviewable text hunks.");
                     priorDiffHasHunk = false;
+                    indexSeen = false;
                     path = string.Empty;
                     oldPath = string.Empty;
                     expectedPath = string.Empty; // Never carry identity into the next file.
@@ -76,7 +81,7 @@ namespace PaRuX.Services
                 {
                     string candidate = line.Substring(6);
                     if (!insideDiff || !string.Equals(candidate, expectedPath, StringComparison.Ordinal)
-                        || path.Length > 0)
+                        || oldPath.Length > 0 || path.Length > 0)
                         throw new FormatException("Unexpected or mismatched original Git file header.");
                     oldPath = candidate;
                     continue;
@@ -105,9 +110,14 @@ namespace PaRuX.Services
                 // A safe per-hunk preview supports only ordinary Git text metadata.
                 // Unknown lines (mode changes, submodules, extra headers) must not be
                 // silently ignored while some other hunk is considered reviewable.
-                if (line.StartsWith("index ", StringComparison.Ordinal)
-                    && insideDiff && oldPath.Length == 0 && path.Length == 0)
+                if (line.StartsWith("index ", StringComparison.Ordinal))
+                {
+                    if (!insideDiff || indexSeen || oldPath.Length > 0 || path.Length > 0
+                        || !OrdinaryIndex.IsMatch(line))
+                        throw new FormatException("Only a single ordinary-file Git index record is supported.");
+                    indexSeen = true;
                     continue;
+                }
                 if (line.Length == 0) continue; // Final split separator / blank diff line.
                 if (!line.StartsWith("@@ ", StringComparison.Ordinal))
                     throw new FormatException("Unsupported Git diff metadata; review the entire file.");
