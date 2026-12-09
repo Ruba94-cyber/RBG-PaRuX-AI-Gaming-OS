@@ -51,11 +51,21 @@ try {
     if ($proof.status -cne 'EVIDENCE_COMPLETE' -or $proof.nativeExecutionIndependentlyAttested -or
         $proof.artifactSourceIndependentlyAttested -or $proof.scales.Count -ne 3 -or
         ($proof.scales.cases | Measure-Object -Sum).Sum -ne 24) { throw 'Synthetic complete matrix was misreported.' }
+    for ($i = 0; $i -lt 3; $i++) {
+        $observed = (Get-FileHash -LiteralPath (@($a, $b, $c)[$i]) -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($proof.scales[$i].trxSha256 -cne $observed) { throw 'Recorded proof hash is not the input snapshot.' }
+    }
     foreach ($bad in @('wrong-scale', 'mixed-bounds', 'missing-phase', 'duplicate-case', 'only-coordinates')) {
         $path = New-Fixture "$bad.trx" 120 $bad
         $refused = $false
         try { $null = & $checker $a $path $c } catch { $refused = $true }
         if (-not $refused) { throw "Synthetic defect not rejected: $bad" }
     }
-    Write-Host 'Six synthetic DPI matrix evidence tests passed; all native execution NOT RUN.'
+    $tooLarge = Join-Path $temp 'too-large.trx'
+    $stream = [IO.File]::Create($tooLarge)
+    try { $stream.SetLength(2MB + 1) } finally { $stream.Dispose() }
+    $refused = $false
+    try { $null = & $checker $a $tooLarge $c } catch { $refused = $true }
+    if (-not $refused) { throw 'Oversized evidence was not rejected.' }
+    Write-Host 'Seven synthetic DPI matrix evidence tests passed; all native execution NOT RUN.'
 } finally { [IO.Directory]::Delete($temp, $true) }

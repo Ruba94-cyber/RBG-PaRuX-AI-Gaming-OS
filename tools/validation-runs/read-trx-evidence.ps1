@@ -23,6 +23,21 @@ function Read-PaRuXTrxEvidence {
         $reader.Dispose()
     }
 
+    Read-PaRuXTrxEvidenceDocument -Document $doc -RequiredClasses $RequiredClasses `
+        -RequiredTests $RequiredTests -RequiredMethods $RequiredMethods
+}
+
+# Allows a caller that already parsed its bounded input to validate the
+# counters and rows from that exact snapshot, not a second file observation.
+function Read-PaRuXTrxEvidenceDocument {
+    param(
+        [Parameter(Mandatory = $true)][System.Xml.XmlDocument]$Document,
+        [string[]]$RequiredClasses = @(),
+        [string[]]$RequiredTests = @(),
+        [string[]]$RequiredMethods = @()
+    )
+    $doc = $Document
+    if ($null -ne $doc.DocumentType) { throw 'TRX document type definitions are prohibited.' }
     $ns = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
     $ns.AddNamespace('trx', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
     $summaries = $doc.SelectNodes('/trx:TestRun/trx:ResultSummary', $ns)

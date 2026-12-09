@@ -1,3 +1,18 @@
+## 2026-12-09 -- Bind native DPI evidence review to one bounded report snapshot
+
+- This commit (base `40cfc009`) reads each operator-supplied report
+  once from an opened read stream, up to 2 MiB, rejecting incomplete
+  reads. Its counters, scale/window phases and recorded SHA-256 all
+  describe the same byte snapshot. The existing general TRX reader
+  continues to use the same row/counter checks.
+- Seven synthetic DPI fixtures passed, including oversize refusal
+  and exact digest checks for all three accepted reports. General
+  TRX, throttled batch proof and constraint/lease fixtures passed;
+  the active plan contract passed 7/7.
+- The reviewer still does not attest the artifact, hardware, scale
+  change or execution. All 24 native WinUI cases are still NOT RUN
+  for the current plan acceptance.
+
 ## 2026-12-09 -- Withhold external token usage when the stream cannot substantiate it
 
 - This commit (base `12b782d8`) keeps valid streamed text and normal

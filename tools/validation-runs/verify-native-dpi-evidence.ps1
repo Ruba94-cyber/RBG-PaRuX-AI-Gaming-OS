@@ -30,24 +30,41 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi) {
     $file = Get-Item -LiteralPath $Path
     if ($file.PSProvider.Name -cne 'FileSystem' -or $file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $file.Length -lt 1 -or $file.Length -gt $boundedTrxBytes) { throw 'Invalid bounded TRX input.' }
-    $digest = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    $proof = Read-PaRuXTrxEvidence -Path $file.FullName -RequiredClasses @('NavigationLayoutReachabilityTests')
-    if ($proof.status -cne 'PASS' -or $proof.total -ne $numberOfCases -or $proof.passed -ne $numberOfCases -or
-        $proof.notExecuted -ne 0) { throw 'Expected exactly eight passing native DPI case rows.' }
+    # Take one byte-bounded snapshot under a read lease. The result
+    # counters, phase observations and digest all refer to these bytes.
+    $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $length = $stream.Length
+        if ($length -lt 1 -or $length -gt $boundedTrxBytes) { throw 'Invalid bounded TRX snapshot.' }
+        $bytes = [byte[]]::new([int]$length)
+        for ($offset = 0; $offset -lt $bytes.Length; $offset += $read) {
+            $read = $stream.Read($bytes, $offset, $bytes.Length - $offset)
+            if ($read -le 0) { throw 'TRX evidence ended while reading.' }
+        }
+        if ($stream.ReadByte() -ne -1) { throw 'TRX evidence changed while reading.' }
+    } finally { $stream.Dispose() }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
 
     $settings = [Xml.XmlReaderSettings]::new()
     $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
     $settings.XmlResolver = $null
     $settings.MaxCharactersInDocument = $boundedTrxBytes
-    $reader = [Xml.XmlReader]::Create($file.FullName, $settings)
+    $buffer = [IO.MemoryStream]::new($bytes, $false)
     try {
-        $doc = [Xml.XmlDocument]::new()
-        $doc.XmlResolver = $null
-        $doc.Load($reader)
-    } finally { $reader.Dispose() }
-    if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest) {
-        throw 'TRX evidence changed during review.'
-    }
+        $reader = [Xml.XmlReader]::Create($buffer, $settings)
+        try {
+            $doc = [Xml.XmlDocument]::new()
+            $doc.XmlResolver = $null
+            $doc.Load($reader)
+        } finally { $reader.Dispose() }
+    } finally { $buffer.Dispose() }
+
+    $proof = Read-PaRuXTrxEvidenceDocument -Document $doc -RequiredClasses @('NavigationLayoutReachabilityTests')
+    if ($proof.status -cne 'PASS' -or $proof.total -ne $numberOfCases -or $proof.passed -ne $numberOfCases -or
+        $proof.notExecuted -ne 0) { throw 'Expected exactly eight passing native DPI case rows.' }
+
     $ns = [Xml.XmlNamespaceManager]::new($doc.NameTable)
     $ns.AddNamespace('trx', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
     $records = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns)
