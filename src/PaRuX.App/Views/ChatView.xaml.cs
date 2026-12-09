@@ -3231,7 +3231,7 @@ namespace PaRuX.Views
 
         private void Stop_Click(object sender, RoutedEventArgs e)
         {
-            ChatSession.Current.Cancel();
+            ChatSession.Current.Cancel(forgetStoryResume: true);
         }
 
         // ------------------------------------------------------------------

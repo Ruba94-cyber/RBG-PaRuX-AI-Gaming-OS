@@ -159,8 +159,8 @@ namespace PaRuX.Services
         {
             using (SqliteCommand command = connection.CreateCommand())
             {
-                command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('conversations','local_chat_computer_use');";
-                return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 2;
+                command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('conversations','local_chat_computer_use','local_story_render_resume');";
+                return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 3;
             }
         }
 
@@ -186,6 +186,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                     command.ExecuteNonQuery();
                 }
                 LocalChatComputerUseArchive.EnsureSchema(connection);
+                LocalStoryboardRenderArchive.EnsureSchema(connection);
                 _initialized = true;
             }
         }
@@ -697,6 +698,61 @@ ON CONFLICT(id) DO UPDATE SET
             }
         }
 
+        internal static StoryRenderResumeTicket? ReadStoryRenderResume(Conversation conversation)
+        {
+            if (conversation.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(conversation.Id)) return null;
+            try
+            {
+                lock (Gate)
+                {
+                    using SqliteConnection connection = Open();
+                    return LocalStoryboardRenderArchive.Read(connection, conversation.Id);
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                Log.Write("The local storyboard resume selection could not be read.");
+                return null;
+            }
+        }
+
+        internal static bool SaveStoryRenderResume(Conversation conversation, StoryRenderResumeTicket ticket)
+        {
+            if (conversation.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(conversation.Id)
+                || !LocalStoryboardRenderArchive.IsValid(ticket)) return false;
+            try
+            {
+                lock (Gate)
+                {
+                    using SqliteConnection connection = Open();
+                    return LocalStoryboardRenderArchive.Save(connection, conversation.Id, ticket);
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                Log.Write("The local storyboard resume selection could not be saved.");
+                return false;
+            }
+        }
+
+        internal static void ClearStoryRenderResume(Conversation conversation, string attemptId)
+        {
+            if (conversation.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(conversation.Id)
+                || !LocalStoryboardRenderArchive.IsCanonicalId(attemptId)) return;
+            try
+            {
+                lock (Gate)
+                {
+                    using SqliteConnection connection = Open();
+                    LocalStoryboardRenderArchive.RemoveExact(connection, conversation.Id, attemptId);
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                Log.Write("The local storyboard resume selection could not be cleared.");
+            }
+        }
+
         public static void Delete(string id)
         {
             System.Threading.Interlocked.Increment(ref _writeVersion);
@@ -710,6 +766,7 @@ ON CONFLICT(id) DO UPDATE SET
                     using (SqliteCommand command = connection.CreateCommand())
                     {
                         LocalChatComputerUseArchive.DeleteConversation(connection, transaction, id);
+                        LocalStoryboardRenderArchive.DeleteConversation(connection, transaction, id);
                         command.Transaction = transaction;
                         command.CommandText = "DELETE FROM conversations WHERE id = $id;";
                         command.Parameters.AddWithValue("$id", id);

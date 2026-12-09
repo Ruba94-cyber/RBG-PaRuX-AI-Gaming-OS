@@ -21,7 +21,7 @@ namespace PaRuX.Views
             cancel.Click += (s, e) =>
             {
                 if (ChatSession.Current.IsMediaReattached(message)) ChatSession.Current.CancelMediaJob(message);
-                else ChatSession.Current.Cancel();
+                else ChatSession.Current.Cancel(forgetStoryResume: true);
                 cancel.IsEnabled = false;
             };
 

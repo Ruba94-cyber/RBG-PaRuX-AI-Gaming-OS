@@ -1,3 +1,23 @@
+## 2026-12-09 -- Resume only the saved storyboard scene selection in the same chat
+
+- This commit (base `8da09bc9`) adds a device-local, bounded SQLite resume
+  selection separate from synced Chat documents. It binds the current chat,
+  pinned image identity and digest, exact ordered scene revisions and prompts,
+  and the already-selected revisions. Incognito does not read or write it.
+- `/character story resume` or the bilingual ordinary-Chat request resumes
+  only that selected set. It rechecks preserved clips and Core receipts, never
+  replaces an uncertain attempt, and refuses edited or reordered plans. No
+  work starts on app launch, chat reopen or Gaming exit; an explicit Stop
+  removes the exact active ticket without deleting clips or drafts.
+- The initial focused sweep passed 271 with one optional synthetic montage
+  omitted. After adding exact prompt-change refusal and the same-chat resume
+  hint, the final Release sweep passed 272 with zero skips, including local
+  SQLite ownership, normal-Chat routing, the existing FFmpeg synthetic
+  narration montage and all plan contracts. Eight managed source files parsed.
+- Native WinUI, a physical Windows crash/reopen, real model generation,
+  and server-owned unattended story orchestration remain NOT RUN or open.
+  A local database backup rollback is not evidence that a Core job did not run.
+
 ## 2026-12-09 -- Check encoded audio as an explicit addition to video acceptance
 
 - This commit (base `3906c729`) adds opt-in `-RequireAudio` to the existing

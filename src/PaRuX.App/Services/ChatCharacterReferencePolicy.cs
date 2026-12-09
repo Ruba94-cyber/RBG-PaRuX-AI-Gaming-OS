@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,6 +41,7 @@ internal static class ChatCharacterReferencePolicy
     internal const int MaximumNewScenesPerRender = 3;
     internal const string RenderWholeBoard = "render-all";
     internal const string RenderNextScene = "render-next";
+    internal const string ResumeStoryboard = "resume";
     internal const long MaximumBytes = 20L * 1024 * 1024;
 
     private static readonly Regex SameCharacter = new(
@@ -181,6 +183,7 @@ internal static class ChatCharacterReferencePolicy
         {
             "render all storyboard scenes" or "genera tutte le scene dello storyboard" => RenderWholeBoard,
             "render the next storyboard scene" or "genera la prossima scena dello storyboard" => RenderNextScene,
+            "resume the storyboard render" or "riprendi la generazione dello storyboard" => ResumeStoryboard,
             "check the storyboard clips" or "controlla le clip dello storyboard" => "check",
             "export the storyboard without narration" or "esporta lo storyboard senza narrazione" => "assemble",
             _ => null
@@ -374,7 +377,7 @@ internal static class ChatCharacterReferencePolicy
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
         if ((command is "show" or "check" or "assemble" or "assemble-narrated" or "runtime"
-            or "render" or RenderWholeBoard or RenderNextScene or "restore") && value.Length == 0)
+            or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or "restore") && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
@@ -575,6 +578,56 @@ internal static class ChatCharacterReferencePolicy
 
     internal enum SceneRenderStage { Image, Video, Verify, Busy, Ambiguous }
 
+    private static string? StoryRenderScopeFingerprint(Conversation chat, Storyboard board, ChatAttachment pin, string digest)
+    {
+        if (chat.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(chat.Id)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(pin.Id) || !IsDigest(digest)
+            || !MatchesRenderStoryboard(chat, board) || board.Scenes.Count is < 1 or > MaximumScenes
+            || board.Scenes.Any(scene => !LocalStoryboardRenderArchive.IsCanonicalId(scene.Id)
+                || !LocalStoryboardRenderArchive.IsCanonicalId(scene.RevisionId)))
+            return null;
+        // The script does not retain titles, prompts, device paths or source
+        // bytes. This digest binds the exact pinned reference and ordered prompts.
+        var payload = new
+        {
+            Version = 1, Chat = chat.Id, board.ScopeId, Pin = pin.Id, PinSha256 = digest,
+            Scenes = board.Scenes.Select(scene => new { scene.Id, scene.RevisionId, scene.Still, scene.Motion }).ToArray()
+        };
+        return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(payload)));
+    }
+
+    internal static StoryRenderResumeTicket? SelectStoryRenderResume(Conversation chat, Storyboard board,
+        ChatAttachment pin, string digest, int limit, bool nextOnly, long imageLimit)
+    {
+        string? scope = StoryRenderScopeFingerprint(chat, board, pin, digest);
+        if (scope is null || limit is < 1 or > MaximumScenes || (nextOnly && limit != 1)) return null;
+        var allowed = new List<string>(limit);
+        foreach (var scene in board.Scenes)
+        {
+            var stage = NextSceneRenderStage(chat, board, scene, imageLimit);
+            if (stage is SceneRenderStage.Busy or SceneRenderStage.Ambiguous) break;
+            if (stage == SceneRenderStage.Verify) continue;
+            allowed.Add(scene.RevisionId);
+            if (allowed.Count == limit) break;
+        }
+        var ticket = new StoryRenderResumeTicket(Guid.NewGuid().ToString("N"), scope, allowed.ToArray(), nextOnly);
+        return LocalStoryboardRenderArchive.IsValid(ticket) ? ticket : null;
+    }
+
+    internal static bool MatchesStoryRenderResume(Conversation chat, Storyboard board, ChatAttachment pin,
+        string digest, StoryRenderResumeTicket ticket)
+    {
+        if (!LocalStoryboardRenderArchive.IsValid(ticket)
+            || !string.Equals(ticket.BoardSha256, StoryRenderScopeFingerprint(chat, board, pin, digest),
+                StringComparison.Ordinal))
+            return false;
+        int next = 0;
+        foreach (var scene in board.Scenes)
+            if (scene.RevisionId == ticket.AllowedRevisions[next] && ++next == ticket.AllowedRevisions.Length)
+                return true;
+        return false;
+    }
+
     internal static bool MatchesRenderStoryboard(Conversation chat, Storyboard before)
     {
         Storyboard? current = ReadStoryboard(chat);
@@ -582,7 +635,9 @@ internal static class ChatCharacterReferencePolicy
             || current.ScopeId != before.ScopeId || current.Scenes.Count != before.Scenes.Count)
             return false;
         for (int i = 0; i < before.Scenes.Count; i++)
-            if (current.Scenes[i].Id != before.Scenes[i].Id || current.Scenes[i].RevisionId != before.Scenes[i].RevisionId)
+            if (current.Scenes[i].Id != before.Scenes[i].Id || current.Scenes[i].RevisionId != before.Scenes[i].RevisionId
+                || !string.Equals(current.Scenes[i].Still, before.Scenes[i].Still, StringComparison.Ordinal)
+                || !string.Equals(current.Scenes[i].Motion, before.Scenes[i].Motion, StringComparison.Ordinal))
                 return false;
         return true;
     }

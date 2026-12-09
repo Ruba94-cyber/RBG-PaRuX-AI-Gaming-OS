@@ -1,0 +1,113 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace PaRuX.Services;
+
+internal sealed record StoryRenderResumeTicket(string AttemptId, string BoardSha256,
+    string[] AllowedRevisions, bool NextOnly);
+
+/// <summary>Device-local resume selection, never an execution grant or a synced chat field.</summary>
+internal static class LocalStoryboardRenderArchive
+{
+    private const int MaximumSelectionJson = 520;
+    internal const int MaximumRevisions = 12;
+
+    internal static void EnsureSchema(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS local_story_render_resume (
+                conversation_id TEXT NOT NULL PRIMARY KEY CHECK(length(conversation_id)=32),
+                attempt_id TEXT NOT NULL CHECK(length(attempt_id)=32),
+                board_sha256 TEXT NOT NULL CHECK(length(board_sha256)=64),
+                selected_revisions_json TEXT NOT NULL CHECK(length(selected_revisions_json) BETWEEN 1 AND 520),
+                next_only INTEGER NOT NULL CHECK(next_only IN (0,1)),
+                FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+            );
+            """;
+        command.ExecuteNonQuery();
+    }
+
+    internal static bool IsCanonicalId(string? value) =>
+        Guid.TryParseExact(value, "N", out Guid id) && id != Guid.Empty && value == id.ToString("N");
+
+    internal static bool IsValid(StoryRenderResumeTicket? ticket)
+    {
+        if (ticket is null || !IsCanonicalId(ticket.AttemptId)
+            || ticket.BoardSha256 is not { Length: 64 } digest
+            || ticket.AllowedRevisions is not { Length: >= 1 and <= MaximumRevisions } allowed
+            || (ticket.NextOnly && allowed.Length != 1))
+            return false;
+        foreach (char ch in digest)
+            if (ch is not (>= '0' and <= '9' or >= 'a' and <= 'f')) return false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string revision in allowed)
+            if (!IsCanonicalId(revision) || !seen.Add(revision)) return false;
+        return true;
+    }
+
+    internal static bool Save(SqliteConnection connection, string conversationId, StoryRenderResumeTicket ticket)
+    {
+        if (!IsCanonicalId(conversationId) || !IsValid(ticket)) return false;
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO local_story_render_resume(conversation_id,attempt_id,board_sha256,selected_revisions_json,next_only)
+            SELECT $chat,$attempt,$digest,$revisions,$next
+            WHERE EXISTS(SELECT 1 FROM conversations WHERE id=$chat)
+            ON CONFLICT(conversation_id) DO UPDATE SET
+                attempt_id=excluded.attempt_id, board_sha256=excluded.board_sha256,
+                selected_revisions_json=excluded.selected_revisions_json, next_only=excluded.next_only;
+            """;
+        command.Parameters.AddWithValue("$chat", conversationId);
+        command.Parameters.AddWithValue("$attempt", ticket.AttemptId);
+        command.Parameters.AddWithValue("$digest", ticket.BoardSha256);
+        command.Parameters.AddWithValue("$revisions", JsonSerializer.Serialize(ticket.AllowedRevisions));
+        command.Parameters.AddWithValue("$next", ticket.NextOnly ? 1 : 0);
+        return command.ExecuteNonQuery() == 1;
+    }
+
+    internal static StoryRenderResumeTicket? Read(SqliteConnection connection, string conversationId)
+    {
+        if (!IsCanonicalId(conversationId)) return null;
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT attempt_id,board_sha256,selected_revisions_json,next_only
+            FROM local_story_render_resume WHERE conversation_id=$chat
+            AND typeof(attempt_id)='text' AND typeof(board_sha256)='text'
+            AND typeof(selected_revisions_json)='text' AND typeof(next_only)='integer'
+            AND length(selected_revisions_json) BETWEEN 1 AND $max AND next_only IN (0,1);
+            """;
+        command.Parameters.AddWithValue("$chat", conversationId);
+        command.Parameters.AddWithValue("$max", MaximumSelectionJson);
+        using var row = command.ExecuteReader();
+        if (!row.Read()) return null;
+        try
+        {
+            var ticket = new StoryRenderResumeTicket(row.GetString(0), row.GetString(1),
+                JsonSerializer.Deserialize<string[]>(row.GetString(2)) ?? Array.Empty<string>(), row.GetInt64(3) == 1);
+            return IsValid(ticket) ? ticket : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    internal static bool RemoveExact(SqliteConnection connection, string conversationId, string attemptId)
+    {
+        if (!IsCanonicalId(conversationId) || !IsCanonicalId(attemptId)) return false;
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM local_story_render_resume WHERE conversation_id=$chat AND attempt_id=$attempt;";
+        command.Parameters.AddWithValue("$chat", conversationId);
+        command.Parameters.AddWithValue("$attempt", attemptId);
+        return command.ExecuteNonQuery() == 1;
+    }
+
+    internal static void DeleteConversation(SqliteConnection connection, SqliteTransaction transaction, string conversationId)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM local_story_render_resume WHERE conversation_id=$chat;";
+        command.Parameters.AddWithValue("$chat", conversationId);
+        command.ExecuteNonQuery();
+    }
+}

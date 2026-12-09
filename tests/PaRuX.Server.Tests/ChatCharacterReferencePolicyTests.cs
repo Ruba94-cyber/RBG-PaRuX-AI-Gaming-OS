@@ -1074,6 +1074,56 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Fact]
+    public void Explicit_resume_binds_the_original_bounded_choice_to_same_chat_pin_and_render_inputs()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        AddStoryRecord(chat, "story-start", "The lighthouse");
+        string pier = AddStoryRecord(chat, "story-scene", "Pier | On the pier | Run").MessageId!;
+        string boat = AddStoryRecord(chat, "story-scene", "Boat | On the boat | Row").MessageId!;
+        AddStoryRecord(chat, "story-scene", "Rescue | On the beach | Wave");
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        var ticket = Assert.IsType<StoryRenderResumeTicket>(
+            ChatCharacterReferencePolicy.SelectStoryRenderResume(chat, board, pin, digest, 2, nextOnly: false, Limit));
+        Assert.Equal(new[] { pier, boat }, ticket.AllowedRevisions);
+        Conversation reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var sameBoard = ChatCharacterReferencePolicy.ReadStoryboard(reopened)!;
+        Assert.True(ChatCharacterReferencePolicy.MatchesStoryRenderResume(reopened, sameBoard, pin, digest, ticket));
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryRenderResume(reopened, sameBoard, CreateImage(), digest, ticket));
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryRenderResume(reopened, sameBoard, pin, new string('B', 64), ticket));
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryRenderResume(reopened, sameBoard, pin, digest,
+            ticket with { AllowedRevisions = [boat, pier] }));
+        ChatMessage retained = Assert.Single(reopened.Messages, message => message.MessageId == pier);
+        string previous = retained.Content;
+        retained.Content = "Pier | On the pier | Changed motion";
+        Assert.False(ChatCharacterReferencePolicy.MatchesRenderStoryboard(reopened, sameBoard));
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryRenderResume(reopened, sameBoard, pin, digest, ticket));
+        retained.Content = previous;
+        reopened.IsIncognito = true;
+        Assert.Null(ChatCharacterReferencePolicy.SelectStoryRenderResume(reopened, sameBoard, pin, digest, 1, nextOnly: true, Limit));
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryRenderResume(reopened, sameBoard, pin, digest, ticket));
+        var revision = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryEdit, "Pier | In dense fog | Stop");
+        revision.CharacterStorySceneId = pier;
+        revision.CharacterStoryScopeId = board.ScopeId;
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryRenderResume(chat,
+            ChatCharacterReferencePolicy.ReadStoryboard(chat)!, pin, digest, ticket));
+    }
+
+    [Theory]
+    [InlineData("Resume the storyboard render.")]
+    [InlineData("Riprendi la generazione dello storyboard.")]
+    [InlineData("/character story resume")]
+    public void Explicit_resume_in_normal_chat_is_a_local_story_command(string text)
+    {
+        var parsed = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, parsed.Action);
+        Assert.Equal(ChatCharacterReferencePolicy.ResumeStoryboard,
+            ChatCharacterReferencePolicy.ParseStoryCommand(parsed.Prompt).Operation);
+    }
+
+    [Fact]
     public void Batch_snapshot_is_invalidated_by_repin_or_edited_revision_or_order()
     {
         Conversation chat = new();
