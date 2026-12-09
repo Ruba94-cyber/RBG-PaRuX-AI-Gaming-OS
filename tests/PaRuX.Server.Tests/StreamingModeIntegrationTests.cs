@@ -32,9 +32,11 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         public readonly List<string> Calls = new();
         public Func<DisplayJournalEntry?>? AtApply; // observes the journal at the moment of the change
         public string? LastAppliedDisplay;
-        public DisplayModeEntry? Current(string displayId) => Now;
+        public Action? AtRead;
+        public DisplayModeEntry? Current(string displayId) { AtRead?.Invoke(); return Now; }
         public IReadOnlyList<DisplayModeEntry> Supported(string displayId) => Modes;
-        public bool Test(string displayId, DisplayModeEntry mode) { Calls.Add("test"); return !RejectTest; }
+        public Action? AtTest;
+        public bool Test(string displayId, DisplayModeEntry mode) { Calls.Add("test"); AtTest?.Invoke(); return !RejectTest; }
         public bool ApplyTemporary(string displayId, DisplayModeEntry mode)
         {
             Calls.Add("apply");
@@ -171,6 +173,76 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         Assert.Equal("on", states["D1"]);
         Assert.Equal(new[] { "D1:on", "D2:off" }, writes);
         Assert.Empty(journal.Pending());
+    }
+
+    [Theory]
+    [InlineData(false, "3840x2160")]
+    [InlineData(true, "120")]
+    public void Journaled_streaming_mode_never_applies_after_the_display_alias_moves(bool refreshRate, string requested)
+    {
+        DisplayChangeKind kind = refreshRate ? DisplayChangeKind.RefreshRate : DisplayChangeKind.Resolution;
+        string stable = "tvA";
+        var api = new FakeModeApi { AtTest = () => stable = "tvB" };
+        var controller = new WindowsStreamingDisplayController(api, new GamingDisplayTopologyService(() =>
+            [new GamingDisplayModeDto("D1", true, 0, 0, 1920, 1080, 60) { StableId = stable }]));
+        var entry = new DisplayJournalEntry("e", kind, "D1", "1920,1080,60,32,0,0", requested,
+            DateTime.UtcNow, StreamingModeService.JournalOwner, "tvA");
+
+        Assert.False(controller.ApplyJournaled(entry));
+        Assert.Contains("test", api.Calls);
+        Assert.DoesNotContain("apply", api.Calls);
+        Assert.Equal(RestoreOutcome.Failed, controller.Restore(entry));
+        Assert.DoesNotContain("apply", api.Calls);
+    }
+
+    [Fact]
+    public void Journaled_streaming_refuses_an_alias_conflict_hidden_by_read_only_normalization()
+    {
+        var topology = new GamingDisplayTopologyService(() =>
+        [
+            new GamingDisplayModeDto("D1", true, 0, 0, 1920, 1080, 60) { StableId = "tvA" },
+            new GamingDisplayModeDto("d1", false, 0, 0, 1920, 1080, 60) { StableId = "tvB" }
+        ]);
+        Assert.Single(topology.Snapshot().Displays);
+        var api = new FakeModeApi();
+        var controller = new WindowsStreamingDisplayController(api, topology);
+        var entry = new DisplayJournalEntry("e", DisplayChangeKind.Resolution, "D1",
+            "1920,1080,60,32,0,0", "3840x2160", DateTime.UtcNow, StreamingModeService.JournalOwner, "tvA");
+
+        Assert.False(controller.ApplyJournaled(entry));
+        Assert.False(controller.ApplyJournaled(entry with { StableId = null }));
+        Assert.Equal(RestoreOutcome.Failed, controller.Restore(entry));
+        Assert.Empty(api.Calls);
+    }
+
+    [Fact]
+    public void Streaming_restore_does_not_retire_a_journal_on_another_monitors_matching_mode()
+    {
+        string stable = "tvA";
+        var api = new FakeModeApi { AtRead = () => stable = "tvB" };
+        var controller = new WindowsStreamingDisplayController(api, new GamingDisplayTopologyService(() =>
+            [new GamingDisplayModeDto("D1", true, 0, 0, 1920, 1080, 60) { StableId = stable }]));
+        var entry = new DisplayJournalEntry("e", DisplayChangeKind.Resolution, "D1",
+            "1920,1080,60,32,0,0", "3840x2160", DateTime.UtcNow, StreamingModeService.JournalOwner, "tvA");
+
+        Assert.Equal(RestoreOutcome.Failed, controller.Restore(entry));
+        Assert.DoesNotContain("apply", api.Calls);
+    }
+
+    [Fact]
+    public void Journaled_streaming_mode_does_not_apply_or_restore_over_an_unrelated_change()
+    {
+        var changed = new DisplayModeEntry(2560, 1440, 60, 32, 0, 0);
+        var api = new FakeModeApi();
+        api.AtTest = () => api.Now = changed;
+        var controller = new WindowsStreamingDisplayController(api, Topology("D1"));
+        var entry = new DisplayJournalEntry("e", DisplayChangeKind.Resolution, "D1",
+            "1920,1080,60,32,0,0", "3840x2160", DateTime.UtcNow, StreamingModeService.JournalOwner);
+
+        Assert.False(controller.ApplyJournaled(entry));
+        Assert.Equal(RestoreOutcome.Failed, controller.Restore(entry));
+        Assert.Equal(changed, api.Now);
+        Assert.DoesNotContain("apply", api.Calls);
     }
 
     [Fact]

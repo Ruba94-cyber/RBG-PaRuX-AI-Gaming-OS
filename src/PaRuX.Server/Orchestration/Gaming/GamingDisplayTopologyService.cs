@@ -26,13 +26,22 @@ public sealed class GamingDisplayTopologyService
     internal GamingDisplayTopologyService(Func<IReadOnlyList<GamingDisplayModeDto>> read) =>
         _read = read ?? throw new ArgumentNullException(nameof(read));
 
-    public GamingDisplaySnapshotDto Snapshot()
+    public GamingDisplaySnapshotDto Snapshot() => ReadSnapshot(requireUniqueAliases: false);
+
+    internal GamingDisplaySnapshotDto SnapshotForMutation() => ReadSnapshot(requireUniqueAliases: true);
+
+    private GamingDisplaySnapshotDto ReadSnapshot(bool requireUniqueAliases)
     {
         if (_requiresWindows && !OperatingSystem.IsWindows())
             return new(false, "Display topology requires a Windows desktop.", Array.Empty<GamingDisplayModeDto>());
         try
         {
-            var modes = NormalizeModes(_read());
+            IReadOnlyList<GamingDisplayModeDto> readings = _read();
+            if (requireUniqueAliases && (readings.Count > MaxMonitors ||
+                readings.Any(row => !ValidMode(row)) || readings.GroupBy(row => row.DisplayId, StringComparer.OrdinalIgnoreCase)
+                    .Any(group => group.Count() != 1)))
+                return new(false, "Display topology is ambiguous; no setting can be changed.", Array.Empty<GamingDisplayModeDto>());
+            var modes = NormalizeModes(readings);
             return modes.Length == 0
                 ? new(false, "Windows did not expose an active desktop monitor.", Array.Empty<GamingDisplayModeDto>())
                 : new(true, "Current topology with read-only HDR/WCG state where Windows reports it. VRR and pending display changes are not verified.", modes);
@@ -203,7 +212,9 @@ public sealed class GamingDisplayTopologyService
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero,
             (IntPtr handle, IntPtr hdc, ref Rect bounds, IntPtr context) =>
             {
-                if (result.Count >= MaxMonitors) return false;
+                // Keep one extra observation so the strict mutation snapshot can
+                // detect a truncated inventory. The read-only view keeps its old cap.
+                if (result.Count > MaxMonitors) return false;
                 var info = new MonitorInfoEx { Size = (uint)Marshal.SizeOf<MonitorInfoEx>() };
                 if (!GetMonitorInfo(handle, ref info) || string.IsNullOrEmpty(info.Device))
                     return true;

@@ -1,3 +1,18 @@
+## 2026-12-09 -- Fence streaming display writes and recovery by current topology
+
+- Temporary journaled resolution and refresh changes now verify the
+  previous mode and the selected monitor again after the driver test.
+  Mutation snapshots reject ambiguous aliases and excess inventory
+  before the normalized read-only view can hide them. Recovery refuses
+  to overwrite a different observed mode and does not clear a journal
+  based on matching pixels read from a reused display name.
+- The initial pass exposed a matching-mode alias readback regression.
+  The final clean compile passed 154 Linux-managed tests with no
+  failures or skips, including alias movement, ambiguous aliases,
+  changed modes, HDR policy, journal recovery and Playnite TV gates.
+  No real display, Windows driver, Playnite or game was exercised;
+  native behavior and transactional per-game HDR/VRR remain open.
+
 ## 2026-12-09 -- Keep incompatible flat-library assets out of text AUTO
 
 - Implicit augmentation of the text candidate pool excludes filenames
