@@ -372,6 +372,89 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Restore the last removed storyboard scene.", true)]
+    [InlineData("Ripristina l’ultima scena rimossa dallo storyboard", true)]
+    [InlineData("Restore the last removed storyboard scene?", false)]
+    [InlineData("Do not restore the last removed storyboard scene.", false)]
+    public void Normal_chat_restore_requires_an_exact_scoped_command(string text, bool accepted)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal(accepted ? ChatCharacterReferencePolicy.Story : null, route.Action);
+        Assert.Null(ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal).Action);
+        if (accepted)
+            Assert.Equal("restore", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand("restore 2").Operation);
+    }
+
+    [Fact]
+    public void Restoring_a_removed_scene_preserves_exact_revision_and_position_after_reopen()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        var board = AddStoryRecord(chat, "story-start", "The lighthouse");
+        string pier = AddStoryRecord(chat, "story-scene", "Pier | At dawn | Run to the boat").MessageId!;
+        string boat = AddStoryRecord(chat, "story-scene", "Boat | On the boat | Row away").MessageId!;
+        var edit = Scoped("story-edit", "Pier | At dusk | Step onto the boat", pier);
+        string revision = edit.MessageId!;
+        var image = CreateImage();
+        AddStoryRender(chat, pin, digest, revision, image, "revised-pier");
+        var removal = Scoped(ChatCharacterReferencePolicy.StoryRemove, "remove", pier);
+        Assert.Equal(boat, Assert.Single(ChatCharacterReferencePolicy.ReadStoryboard(chat)!.Scenes).Id);
+        Assert.Equal(removal.MessageId, ChatCharacterReferencePolicy.ReadStoryboard(chat)!.UndoRemoval!.RemovalId);
+
+        var stale = Scoped(ChatCharacterReferencePolicy.StoryRestore, "Restore the last removed storyboard scene", pier);
+        stale.CharacterStoryRemovalId = Guid.NewGuid().ToString("N");
+        Assert.Equal(boat, Assert.Single(ChatCharacterReferencePolicy.ReadStoryboard(chat)!.Scenes).Id);
+        stale.CharacterStoryRemovalId = removal.MessageId!;
+        stale.CharacterStoryScopeId = Guid.NewGuid().ToString("N");
+        Assert.Equal(boat, Assert.Single(ChatCharacterReferencePolicy.ReadStoryboard(chat)!.Scenes).Id);
+
+        var restored = Scoped(ChatCharacterReferencePolicy.StoryRestore, "Restore the last removed storyboard scene", pier);
+        restored.CharacterStoryRemovalId = removal.MessageId!;
+        chat.Messages.Add(removal); // Replayed removal cannot undo the restore.
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var actual = ChatCharacterReferencePolicy.ReadStoryboard(reopened)!;
+        Assert.Equal(new[] { pier, boat }, actual.Scenes.Select(x => x.Id).ToArray());
+        Assert.Equal(revision, actual.Scenes[0].RevisionId);
+        Assert.Null(actual.UndoRemoval);
+        Assert.Contains(reopened.Messages, message => message.Attachments.Any(a => a.Id == image.Id));
+        Assert.True(ChatCharacterReferencePolicy.IsLocalTurn(restored));
+        Assert.Empty(DesktopChatWireHistory.Select(chat.Messages, continueFinalMessage: false));
+        Assert.DoesNotContain(ConversationBranching.Duplicate(chat).Messages, ChatCharacterReferencePolicy.IsStoryTurn);
+
+        ChatMessage Scoped(string action, string content, string scene)
+        {
+            var message = AddStoryRecord(chat, action, content);
+            message.CharacterStoryScopeId = board.MessageId;
+            message.CharacterStorySceneId = scene;
+            return message;
+        }
+    }
+
+    [Fact]
+    public void An_intervening_scene_change_drops_the_undo_without_mutating_the_removed_scene()
+    {
+        Conversation chat = new();
+        chat.Messages.Add(Action(chat, "pin", CreateImage(), new string('A', 64)));
+        var board = AddStoryRecord(chat, "story-start", "Forest");
+        string removedScene = AddStoryRecord(chat, "story-scene", "Old | Trees | Walk").MessageId!;
+        var removal = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryRemove, "remove");
+        removal.CharacterStoryScopeId = board.MessageId;
+        removal.CharacterStorySceneId = removedScene;
+        Assert.NotNull(ChatCharacterReferencePolicy.ReadStoryboard(chat)!.UndoRemoval);
+        string current = AddStoryRecord(chat, "story-scene", "New | Glade | Sit").MessageId!;
+        var restore = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryRestore, "Restore the last removed storyboard scene");
+        restore.CharacterStoryRemovalId = removal.MessageId!;
+        restore.CharacterStoryScopeId = board.MessageId;
+        restore.CharacterStorySceneId = removedScene;
+        var actual = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        Assert.Equal(current, Assert.Single(actual.Scenes).Id);
+        Assert.Null(actual.UndoRemoval);
+    }
+
+    [Theory]
     [InlineData("Edit storyboard scene 2: Pier | At dusk on the pier | Run to the boat.", true)]
     [InlineData("Modifica la scena 2 dello storyboard: Pier | At dusk on the pier | Run to the boat.", true)]
     [InlineData("How do I edit storyboard scene 2: Pier | At dusk | Run?", false)]

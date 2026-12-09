@@ -50,6 +50,9 @@ namespace PaRuX.Models
         /// <summary>Opaque Core storyboard scope for desktop-owned scene video jobs.</summary>
         public string? CharacterStoryScopeId { get; set; }
 
+        /// <summary>Exact local removal event targeted by an undo, not shown in the chat bubble.</summary>
+        public string? CharacterStoryRemovalId { get; set; }
+
         /// <summary>Opaque local story WAV evidence. The filename, source path and samples are not part of history.</summary>
         public StoryNarrationReceipt? CharacterStoryNarration { get; set; }
 

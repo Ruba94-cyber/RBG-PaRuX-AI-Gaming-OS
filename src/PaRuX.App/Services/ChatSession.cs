@@ -714,6 +714,34 @@ namespace PaRuX.Services
                 RecordStoryNotice(string.Join("\n\n", lines));
                 return;
             }
+            if (command.Operation == "restore")
+            {
+                if (ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))
+                {
+                    RecordStoryNotice(T("Wait for the current storyboard job to finish before restoring a scene.",
+                        "Attendi la fine del lavoro sullo storyboard prima di ripristinare una scena."), error: true);
+                    return;
+                }
+                if (board.UndoRemoval is not { } entry || !Guid.TryParseExact(board.ScopeId, "N", out _))
+                {
+                    RecordStoryNotice(T("There is no scene removal to undo on this storyboard.",
+                        "Non c’è una rimozione da annullare in questo storyboard."), error: true);
+                    return;
+                }
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryRestore,
+                    T("Restore the last removed storyboard scene", "Ripristina l’ultima scena rimossa dallo storyboard"),
+                    storySceneId: entry.Scene.Id, storyScopeId: board.ScopeId, storyRemovalId: entry.RemovalId);
+                var restored = ChatCharacterReferencePolicy.ReadStoryboard(Conversation);
+                if (restored == null || restored.ScopeId != board.ScopeId || restored.Scenes.Count != board.Scenes.Count + 1
+                    || restored.Scenes[entry.Index] != entry.Scene)
+                {
+                    RecordStoryNotice(T("The scene could not be restored safely.", "Non è stato possibile ripristinare la scena in sicurezza."), error: true);
+                    return;
+                }
+                RecordStoryNotice(T("Scene restored to its original position. Its previous media is unchanged.",
+                    "Scena ripristinata nella posizione originale. I suoi media non sono cambiati."));
+                return;
+            }
             if (command.Number < 1 || command.Number > board.Scenes.Count)
             {
                 RecordStoryNotice(T("That scene number does not exist in this storyboard.",
@@ -791,8 +819,8 @@ namespace PaRuX.Services
                 }
                 AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryRemove, "remove",
                     storySceneId: chosen.Id, storyScopeId: board.ScopeId);
-                RecordStoryNotice(T("Scene removed from this storyboard. Its generated files were kept.",
-                    "Scena rimossa da questo storyboard. I file già generati sono stati conservati."));
+                RecordStoryNotice(T("Scene removed. Its files were kept. To undo before the next scene edit, say Restore the last removed storyboard scene.",
+                    "Scena rimossa. I file sono stati conservati. Per annullare prima di un’altra modifica, scrivi Ripristina l’ultima scena rimossa dallo storyboard."));
                 return;
             }
             if (command.Operation == "image")
@@ -1110,8 +1138,8 @@ namespace PaRuX.Services
         }
 
         private static string StoryHelp() => T(
-            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render to fill missing scenes sequentially in PaRuX-managed storage, up to three per run. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV or /character story assemble-narrated to export with the attached tracks. Use /character story edit N with the same three scene fields or /character story move N M to change its position, or /character story remove N to remove it without deleting files. In normal Chat, say Start a character storyboard: <title> to create the first board. Then use Add storyboard scene: <title> | <still prompt> | <movement>, or say “Move storyboard scene 2 to position 1.” Use Edit storyboard scene 1: followed by the same three fields to revise a scene. A new storyboard replaces the active one.",
-            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare in sequenza le scene mancanti nelle cartelle gestite da PaRuX, fino a tre per volta. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale oppure /character story assemble-narrated per esportare con le tracce allegate. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena, oppure /character story remove N per rimuoverla senza cancellare i file. Nella chat normale, usa Inizia uno storyboard del personaggio: <titolo> per creare il primo. Poi usa Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>, oppure “Sposta la scena 2 dello storyboard in posizione 1.” Per modificare una scena, usa Modifica la scena 1 dello storyboard: seguito dagli stessi tre campi. Un nuovo storyboard sostituisce quello attivo.");
+            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render to fill missing scenes sequentially in PaRuX-managed storage, up to three per run. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV or /character story assemble-narrated to export with the attached tracks. Use /character story edit N with the same three scene fields or /character story move N M to change its position, or /character story remove N to remove it without deleting files. Say Restore the last removed storyboard scene before the next scene edit to undo the removal. In normal Chat, say Start a character storyboard: <title> to create the first board. Then use Add storyboard scene: <title> | <still prompt> | <movement>, or say “Move storyboard scene 2 to position 1.” Use Edit storyboard scene 1: followed by the same three fields to revise a scene. A new storyboard replaces the active one.",
+            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare in sequenza le scene mancanti nelle cartelle gestite da PaRuX, fino a tre per volta. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale oppure /character story assemble-narrated per esportare con le tracce allegate. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena, oppure /character story remove N per rimuoverla senza cancellare i file. Scrivi Ripristina l’ultima scena rimossa dallo storyboard prima della prossima modifica per annullare la rimozione. Nella chat normale, usa Inizia uno storyboard del personaggio: <titolo> per creare il primo. Poi usa Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>, oppure “Sposta la scena 2 dello storyboard in posizione 1.” Per modificare una scena, usa Modifica la scena 1 dello storyboard: seguito dagli stessi tre campi. Un nuovo storyboard sostituisce quello attivo.");
 
         private void RecordStoryNotice(string text, bool error = false)
         {
@@ -1146,7 +1174,7 @@ namespace PaRuX.Services
             Persist();
         }
 
-        private void AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false, string? storySceneId = null, string? storyScopeId = null)
+        private void AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false, string? storySceneId = null, string? storyScopeId = null, string? storyRemovalId = null)
         {
             var message = new ChatMessage
             {
@@ -1155,9 +1183,12 @@ namespace PaRuX.Services
                     : action == ChatCharacterReferencePolicy.Video ? RouterService.Label(RouteKind.Video) : null,
                 CharacterReferenceAction = action, CharacterReferenceOwnerId = Conversation.Id, CharacterReferenceDigest = digest,
                 CharacterStorySceneId = storySceneId,
-                CharacterStoryScopeId = storyScopeId
+                CharacterStoryScopeId = storyScopeId,
+                CharacterStoryRemovalId = storyRemovalId
             };
-            if (action is ChatCharacterReferencePolicy.StoryStart or ChatCharacterReferencePolicy.StoryScene or ChatCharacterReferencePolicy.StoryEdit)
+            if (action is ChatCharacterReferencePolicy.StoryStart or ChatCharacterReferencePolicy.StoryScene
+                or ChatCharacterReferencePolicy.StoryEdit or ChatCharacterReferencePolicy.StoryRemove
+                or ChatCharacterReferencePolicy.StoryRestore)
                 ConversationBranching.EnsureMessageId(message);
             if (image != null) message.Attachments.Add(image);
             Conversation.Messages.Add(message);

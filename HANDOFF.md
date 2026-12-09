@@ -1,3 +1,13 @@
+## 2026-12-09 — Undo the most recent storyboard scene removal
+
+- Normal Chat and `/character story restore` can undo the most recent removal before another
+  scene edit. The record binds the same conversation, storyboard, scene and exact removal event;
+  it restores the prior revision in the original slot without generating or copying media.
+  Replacement, forks, later edits, replayed removals and an active render do not permit stale undo.
+- Linux Release xUnit: 153 passed, no failures or skips, including four language/routing cases,
+  two local replay/continuity cases, the opted-in synthetic FFmpeg/ffprobe montage and all 7
+  plan contracts. Native WinUI undo, reopened media playback and GPU render remain NOT RUN.
+
 ## 2026-12-09 — Validate image-to-3D worker output before preview
 
 - The built-in worker must return a local GLB no larger than the app's 16 MiB limit, with an
