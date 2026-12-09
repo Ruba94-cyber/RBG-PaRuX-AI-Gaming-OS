@@ -8,6 +8,7 @@ $invocations = @(
     @{ Path = (Join-Path $PSScriptRoot 'verify-main-local.ps1'); Args = @{ ResultsDirectory = 'unused' }; Before = '$root' },
     @{ Path = (Join-Path $PSScriptRoot 'run-server-tests-throttled.ps1'); Args = @{ Configuration = 'Release' }; Before = '$repo' },
     @{ Path = (Join-Path $PSScriptRoot 'verify-corporate-package-local.ps1'); Args = @{}; Before = '$identity' },
+    @{ Path = (Join-Path $repo 'scripts/verify-release-assets.ps1'); Args = @{ Version = '0.0.0' }; Before = '$installerDirectoryOverridden' },
     @{ Path = (Join-Path $repo 'scripts/test-msi.ps1'); Args = @{ CurrentMsi = 'unused.msi' }; Before = '$identity' }
 )
 foreach ($runner in $invocations) {

@@ -56,6 +56,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+# An extraction performed through an emulated host is not native package proof.
+. (Join-Path $root 'tools/validation-runs/require-native-windows-amd64.ps1')
+Assert-PaRuXNativeWindowsAmd64
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must be canonical major.minor.patch." }
 $parts = $Version.Split('.')

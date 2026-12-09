@@ -1,3 +1,13 @@
+## 2026-12-09 -- Require native Windows AMD64 for full release asset verification
+
+- The full signed-asset verifier checks the same OS/process architecture
+  gate as the local package validators before reading candidate artifacts
+  or starting administrative MSI extraction. Portable split-asset and
+  pre-signing tooling remain separate.
+- The previous script failed the early architecture contract. Three portable
+  PowerShell suites and seven managed plan contracts now pass. Native MSI
+  extraction, signature acceptance and release publication were NOT RUN.
+
 ## 2026-12-09 -- Reject ambiguous provider token frames before displaying counts
 
 - The shared Desktop parser refuses duplicate or undecodable usage fields,
