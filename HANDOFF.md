@@ -1,3 +1,14 @@
+## 2026-12-09 — Describe the actual 3D output and dependency probe
+
+- Create states that the managed image route makes an open textured depth relief, not a closed
+  printable object. Settings reports dependency detection and CUDA visibility without claiming
+  that model assets or actual inference were verified. Removed the obsolete TRELLIS dependency
+  description; no package, download or admission behavior changed.
+- Four locked-NumPy Python tests passed, including an explicit boundary-edge check for the open
+  relief. 46 prebuilt Linux Release regression tests passed (7 plan contracts), no failures or
+  skips. Three changed C# files parsed clean. Native Settings/Create copy, inference and verified
+  managed depth model acquisition remain NOT RUN or open, as tracked in the canonical plan.
+
 ## 2026-12-09 — Use local storyboard operations directly from normal Chat
 
 - An exact English or Italian message can pin the first explicitly attached reference, without

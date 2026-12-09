@@ -5455,7 +5455,7 @@ namespace PaRuX.Views
         private string? _trainingJsonlPath;
 
         // ------------------------------------------------------------------
-        // 3D Studio (TRELLIS image-to-3D - see ThreedClient/ThreedService)
+        // 3D Studio (local depth-relief pipeline; see ThreedClient and ThreedService)
         // ------------------------------------------------------------------
 
         private string? _threedSourceImagePath;
@@ -5470,15 +5470,17 @@ namespace PaRuX.Views
                 ThreedEngineStatus status = await ThreedClient.Current.GetStatusAsync(CancellationToken.None);
                 if (status.Installed)
                 {
-                    ThreedEngineStatusText.Text = T("Engine installed", "Motore installato") + (string.IsNullOrEmpty(status.TorchVersion) ? string.Empty : T(" · torch ", " · torch ") + status.TorchVersion)
-                        + (status.CudaVerified ? T(" · CUDA verified", " · CUDA verificato") : T(" · CUDA not verified", " · CUDA non verificato"));
+                    ThreedEngineStatusText.Text = T("3D dependencies detected", "Dipendenze 3D rilevate")
+                        + (string.IsNullOrEmpty(status.TorchVersion) ? string.Empty : " · torch " + status.TorchVersion)
+                        + (status.CudaVerified ? T(" · CUDA available", " · CUDA disponibile") : T(" · CPU fallback", " · Esecuzione su CPU"))
+                        + T(" · Depth model not checked", " · Modello di profondità non verificato");
                     ThreedInstallButton.Visibility = Visibility.Collapsed;
                     ThreedGenerateButton.IsEnabled = _threedSourceImagePath != null;
                 }
                 else
                 {
                     ThreedEngineStatusText.Text = string.IsNullOrEmpty(status.LastError)
-                        ? T("3D engine not installed yet. TRELLIS needs custom CUDA extensions - install can genuinely fail on this machine.", "Motore 3D non ancora installato. TRELLIS richiede estensioni CUDA personalizzate: l'installazione può davvero fallire su questa macchina.")
+                        ? T("3D dependencies not detected. Install the managed depth-relief runtime; it can also run on CPU.", "Dipendenze 3D non rilevate. Installa il runtime gestito per i rilievi; può funzionare anche su CPU.")
                         : T("Last install attempt failed: ", "Ultimo tentativo di installazione non riuscito: ") + status.LastError;
                     ThreedInstallButton.Visibility = Visibility.Visible;
                 }

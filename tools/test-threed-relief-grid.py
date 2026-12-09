@@ -79,6 +79,14 @@ class GridTest(unittest.TestCase):
         self.assertTrue(np.all(vertices[:, 2] == 0))
         self.assertEqual(faces[:2].tolist(), [[0, 1, 12], [1, 13, 12]])
 
+    def test_depth_relief_is_an_open_surface_not_a_closed_printable_solid(self):
+        height, width = 8, 6
+        _, _, faces = worker_grid(synthetic_depth((height, width)))
+        edges = np.sort(np.concatenate((faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [0, 2]])), axis=1)
+        _, adjacency = np.unique(edges, axis=0, return_counts=True)
+        self.assertEqual(int(np.count_nonzero(adjacency == 1)), 2 * (width + height) - 4)
+        self.assertTrue(np.all(adjacency <= 2))
+
     def test_wrong_depth_shape_and_invalid_values_are_refused(self):
         with self.assertRaisesRegex(ValueError, "does not match"):
             worker_grid(synthetic_depth((3, 5)), width=6)

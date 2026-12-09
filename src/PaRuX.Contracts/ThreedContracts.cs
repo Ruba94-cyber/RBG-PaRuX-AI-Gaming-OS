@@ -1,16 +1,15 @@
 namespace PaRuX.Contracts;
 
-// ---- 3D Studio: image-to-3D (and text->image->3D) via a managed Python venv
-// ---- outside the repo (%LOCALAPPDATA%\PaRuX\ai-runtimes\3d-studio\), the same
-// ---- arm's-length pattern as Speech/Training Lab. Unlike those two, this engine
-// ---- needs custom CUDA extensions (kaolin, spconv, nvdiffrast) pinned to specific
-// ---- torch/CUDA/Python combinations - a real, disclosed reliability risk this
-// ---- service is honest about via ThreedEngineStatus rather than assuming success. ----
+// 3D Studio produces a depth relief mesh from one image. Text-to-3D first generates
+// a local reference image. The managed Python worker supports CUDA when available and
+// CPU otherwise; the status probe checks dependencies, not model files or inference.
 
 public sealed class ThreedEngineStatus
 {
+    /// <summary>True when the dependency import probe succeeds; not proof of model readiness.</summary>
     public bool Installed { get; set; }
     public string? TorchVersion { get; set; }
+    /// <summary>Torch reports a CUDA device. The probe does not run depth inference.</summary>
     public bool CudaVerified { get; set; }
     /// <summary>Set when a prior install attempt failed, so the UI can show the real reason
     /// instead of a generic "not installed" - these pipelines are known to be dependency-fragile.</summary>

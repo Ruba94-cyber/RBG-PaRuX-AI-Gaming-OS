@@ -478,7 +478,7 @@ namespace PaRuX.Views
             var panel = new StackPanel { Spacing = 8 };
             panel.Children.Add(new TextBlock
             {
-                Text = T("Uses the managed local 3D engine. Text → 3D runs a two-stage local pipeline (reference image → 3D GLB mesh) and respects Gaming hard-off and model consent.", "Usa il motore 3D locale gestito. Testo → 3D esegue una pipeline locale a due stadi (immagine di riferimento → mesh 3D GLB) e rispetta Gaming hard-off e consenso modelli."),
+                Text = T("Creates a textured depth relief from one image, not a closed object. Text → 3D first generates a local reference image. Use Printable Models for a closed STL.", "Crea un rilievo con texture da una sola immagine, non un oggetto chiuso. Testo → 3D genera prima un’immagine di riferimento locale. Per un STL chiuso usa Modelli stampabili."),
                 TextWrapping = TextWrapping.Wrap,
                 Opacity = 0.72
             });
