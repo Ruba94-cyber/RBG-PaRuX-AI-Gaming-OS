@@ -56,7 +56,7 @@ class SdkProbeTests(unittest.TestCase):
             seen.append(f"{request.method} {request.url.path}")
             match request.url.path:
                 case "/api/tags" | "/api/ps":
-                    return httpx.Response(200, json={"models": []})
+                    return httpx.Response(200, json={"models": [{"name": "parux-main", "model": "parux-main"}]})
                 case "/api/show":
                     self.assertEqual({"model":"parux-main"}, json.loads(request.content))
                     return httpx.Response(200, json={"model_info": {}, "capabilities": ["completion"]})

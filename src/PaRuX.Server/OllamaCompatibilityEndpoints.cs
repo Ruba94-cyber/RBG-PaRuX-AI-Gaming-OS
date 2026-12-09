@@ -44,11 +44,14 @@ public static class OllamaCompatibilityEndpoints
         {
             string? body = await ReadBodyAsync(request, httpResponse, ct);
             if (body == null) return Results.Empty;
-            if (!string.IsNullOrWhiteSpace(body) && !IsJsonObject(body))
-                return Results.BadRequest(new { error = "request body must be a JSON object", parux_ollama_compatibility = CompatibilitySchemaVersion });
-            string name = ReadString(body, "name") ?? ReadString(body, "model") ?? string.Empty;
+            if (!TryReadShowModel(body, out string name))
+                return Results.BadRequest(new
+                {
+                    error = "a single non-empty model selector is required",
+                    parux_ollama_compatibility = CompatibilitySchemaVersion
+                });
             LocalApiServerService.LocalApiModel? model = localApi.GetModel(name);
-            if (model == null && name.Length > 0)
+            if (model == null)
                 return Results.NotFound(new { error = "model '" + name + "' not found" });
 
             return Results.Ok(new
@@ -88,19 +91,7 @@ public static class OllamaCompatibilityEndpoints
             {
                 foreach (HotModelPoolCatalog.Entry entry in HotModelPoolCatalog.GetActiveEntries())
                 {
-                    string name = Path.GetFileNameWithoutExtension(entry.ModelPath);
-                    long size = 0L;
-                    try { if (File.Exists(entry.ModelPath)) size = new FileInfo(entry.ModelPath).Length; } catch { }
-                    models.Add(new
-                    {
-                        name = entry.Alias,
-                        model = name,
-                        size = size,
-                        digest = entry.Alias,
-                        details = new { parent_model = string.Empty, format = "gguf", family = "parux", families = new[] { "parux" }, parameter_size = string.Empty, quantization_level = string.Empty },
-                        expires_at = DateTime.UtcNow.AddMinutes(45).ToString("o"),
-                        size_vram = entry.EstimatedResidentBytes
-                    });
+                    models.Add(DescribeRunningModel(entry.Alias, entry.ModelPath));
                 }
             }
             else
@@ -109,19 +100,7 @@ public static class OllamaCompatibilityEndpoints
                 try { if (File.Exists(LocalAiPaths.ActiveModelPathFile)) activePath = File.ReadAllText(LocalAiPaths.ActiveModelPathFile).Trim(); } catch { }
                 if (!string.IsNullOrWhiteSpace(activePath) && File.Exists(activePath))
                 {
-                    long size = 0L;
-                    try { size = new FileInfo(activePath).Length; } catch { }
-                    string name = Path.GetFileNameWithoutExtension(activePath);
-                    models.Add(new
-                    {
-                        name = "local-default",
-                        model = name,
-                        size = size,
-                        digest = name,
-                        details = new { parent_model = string.Empty, format = "gguf", family = "parux", families = new[] { "parux" }, parameter_size = string.Empty, quantization_level = string.Empty },
-                        expires_at = DateTime.UtcNow.AddMinutes(45).ToString("o"),
-                        size_vram = HotModelPoolCatalog.EstimateResidentBytes(activePath)
-                    });
+                    models.Add(DescribeRunningModel("local-default", activePath));
                 }
             }
             return Results.Ok(new { models });
@@ -1134,6 +1113,23 @@ public static class OllamaCompatibilityEndpoints
         catch (JsonException) { return string.Empty; }
     }
 
+    internal static IReadOnlyDictionary<string, object> DescribeRunningModel(string alias, string modelPath)
+    {
+        // The catalog selects a route, not a content hash, expiration lease or measured
+        // per-model VRAM value. Ollama clients can represent those optional fields as unknown.
+        var metadata = new Dictionary<string, object>
+        {
+            ["name"] = alias,
+            ["model"] = Path.GetFileNameWithoutExtension(modelPath),
+            ["details"] = new { family = "parux" }
+        };
+        try { metadata["size"] = new FileInfo(modelPath).Length; }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (ArgumentException) { }
+        return metadata;
+    }
+
     private static object BuildTags(object listing)
     {
         string serialized = JsonSerializer.Serialize(listing, JsonOptions);
@@ -1151,10 +1147,7 @@ public static class OllamaCompatibilityEndpoints
                 {
                     name = id,
                     model = id,
-                    modified_at = DateTime.UtcNow.ToString("o"),
-                    size = 0L,
-                    digest = string.Empty,
-                    details = new { family = "parux", format = "gguf", parameter_size = string.Empty }
+                    details = new { family = "parux" }
                 });
             }
         }
@@ -1174,6 +1167,43 @@ public static class OllamaCompatibilityEndpoints
     /// <summary>Ollama's own error shape is {"error":"message"}; the provider's OpenAI-shaped body is reduced to its message.</summary>
     private static string OllamaErrorJson(string upstreamBody) =>
         new JsonObject { ["error"] = ExtractErrorMessage(upstreamBody) }.ToJsonString();
+
+    private static bool TryReadShowModel(string body, out string model)
+    {
+        model = string.Empty;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+            string? current = null, legacy = null;
+            foreach (JsonProperty property in document.RootElement.EnumerateObject())
+            {
+                if (property.Name is not ("model" or "name")) continue;
+                if (property.Value.ValueKind != JsonValueKind.String
+                    || property.Value.GetString() is not { Length: > 0 and <= 256 } value
+                    || string.IsNullOrWhiteSpace(value)
+                    || !string.Equals(value, value.Trim(), StringComparison.Ordinal)
+                    || value.Any(char.IsControl))
+                    return false;
+                if (property.Name == "model")
+                {
+                    if (current != null) return false;
+                    current = value;
+                }
+                else
+                {
+                    if (legacy != null) return false;
+                    legacy = value;
+                }
+            }
+            if (current == null && legacy == null
+                || current != null && legacy != null && !string.Equals(current, legacy, StringComparison.OrdinalIgnoreCase))
+                return false;
+            model = (current ?? legacy)!;
+            return true;
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException) { return false; }
+    }
 
     private static bool IsJsonObject(string body)
     {

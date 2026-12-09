@@ -1,3 +1,19 @@
+## 2026-12-09 -- Report only known Ollama inventory metadata
+
+- Reject missing, malformed, repeated or conflicting model selectors
+  before `show` looks up a route; keep the legacy name field and explicit
+  404 for an unknown model. Catalogs no longer present logical aliases
+  as hashes, pretend an alias was just modified, or invent an expiry or
+  measured VRAM. Keep actual file size when known for a local process row.
+- The [pinned Ollama SDK schema](https://raw.githubusercontent.com/ollama/ollama-python/v0.6.5/ollama/_types.py)
+  permits those optional fields to be absent. Its verified wheel passed
+  four fixture tests and six checks against an actual isolated Linux Core
+  in Corporate mode: tags, ps, show, malformed/unknown model errors and
+  provider-only credential isolation. No local model was executed.
+- Linux Release: 130 .NET tests passed, zero failures or skips, including
+  real HTTP routes, compatibility error/cancellation fixtures and plan
+  contracts. Native Windows SDK inference and other clients remain NOT RUN.
+
 ## 2026-12-09 -- Keep desktop Roslyn inventory inside ordinary paths
 
 - The desktop C# code graph prunes redirected folders and linked source

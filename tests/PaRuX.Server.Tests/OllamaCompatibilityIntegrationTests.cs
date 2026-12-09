@@ -45,11 +45,14 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.Equal(JsonValueKind.Array, models.ValueKind);
     }
 
-    [Fact]
-    public async Task Show_endpoint_includes_required_sdk_metadata_without_inventing_alias_parameters()
+    [Theory]
+    [InlineData("{\"model\":\"parux-main\"}")]
+    [InlineData("{\"name\":\"parux-main\"}")]
+    [InlineData("{\"name\":\"PARUX-MAIN\",\"model\":\"parux-main\"}")]
+    public async Task Show_endpoint_includes_required_sdk_metadata_without_inventing_alias_parameters(string selector)
     {
         using HttpClient client = CreateAuthenticatedClient(_factory);
-        using HttpResponseMessage response = await client.PostAsync("/api/show", JsonBody("{\"model\":\"parux-main\"}"));
+        using HttpResponseMessage response = await client.PostAsync("/api/show", JsonBody(selector));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         JsonElement info = payload.RootElement.GetProperty("model_info");
@@ -59,6 +62,55 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.True(payload.RootElement.TryGetProperty("capabilities", out JsonElement capabilities));
         Assert.Equal(JsonValueKind.Array, capabilities.ValueKind);
         Assert.Contains(capabilities.EnumerateArray(), c => c.GetString() == "completion");
+    }
+
+    [Fact]
+    public async Task Unknown_well_formed_selector_is_not_advertised_as_a_supported_model()
+    {
+        using HttpClient client = CreateAuthenticatedClient(_factory);
+        using var response = await client.PostAsync("/api/show", JsonBody("{\"model\":\"parux-test-absent-model\"}"));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Tags_does_not_invent_inventory_timestamps_digests_or_sizes_for_logical_routes()
+    {
+        using HttpClient client = CreateAuthenticatedClient(_factory);
+        using var response = await client.GetAsync("/api/tags");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var tags = document.RootElement.GetProperty("models").EnumerateArray().ToArray();
+        Assert.Contains(tags, model => model.GetProperty("name").GetString() == "parux-main");
+        Assert.All(tags, model =>
+        {
+            Assert.Equal(model.GetProperty("name").GetString(), model.GetProperty("model").GetString());
+            Assert.False(model.TryGetProperty("modified_at", out _));
+            Assert.False(model.TryGetProperty("digest", out _));
+            Assert.False(model.TryGetProperty("size", out _));
+            Assert.False(model.GetProperty("details").TryGetProperty("format", out _));
+        });
+    }
+
+    [Fact]
+    public void Process_row_keeps_actual_file_size_but_not_synthetic_expiry_digest_or_vram()
+    {
+        var fixture = Directory.CreateTempSubdirectory("parux-ps-row-");
+        try
+        {
+            string modelPath = Path.Combine(fixture.FullName, "fixture.gguf");
+            File.WriteAllBytes(modelPath, new byte[7]);
+            var row = OllamaCompatibilityEndpoints.DescribeRunningModel("local-default", modelPath);
+            Assert.Equal("local-default", row["name"]);
+            Assert.Equal("fixture", row["model"]);
+            Assert.Equal(7L, row["size"]);
+            Assert.DoesNotContain("digest", row.Keys);
+            Assert.DoesNotContain("expires_at", row.Keys);
+            Assert.DoesNotContain("size_vram", row.Keys);
+            Assert.DoesNotContain(fixture.FullName, JsonSerializer.Serialize(row), StringComparison.OrdinalIgnoreCase);
+            File.Delete(modelPath);
+            Assert.DoesNotContain("size", OllamaCompatibilityEndpoints.DescribeRunningModel("local-default", modelPath).Keys);
+        }
+        finally { fixture.Delete(true); }
     }
 
     [Fact]
@@ -87,6 +139,14 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     [InlineData("/api/generate", "[]")]
     [InlineData("/api/generate", "\"text\"")]
     [InlineData("/api/show", "[]")]
+    [InlineData("/api/show", "")]
+    [InlineData("/api/show", "{}")]
+    [InlineData("/api/show", "{\"model\":null}")]
+    [InlineData("/api/show", "{\"model\":\"\\uD800\"}")]
+    [InlineData("/api/show", "{\"model\":5,\"name\":\"parux-main\"}")]
+    [InlineData("/api/show", "{\"model\":\"   \"}")]
+    [InlineData("/api/show", "{\"model\":\"parux-main\",\"name\":\"another-model\"}")]
+    [InlineData("/api/show", "{\"model\":\"parux-main\",\"model\":\"parux-main\"}")]
     [InlineData("/api/show", "{\"model\": ")]
     [InlineData("/api/embed", "[]")]
     [InlineData("/api/embed", "{\"model\":5,\"input\":\"x\"}")]
