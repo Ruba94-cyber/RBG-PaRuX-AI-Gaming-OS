@@ -168,12 +168,39 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     [InlineData("/api/embed", "{\"model\":\"\",\"input\":\"x\"}")]
     [InlineData("/api/embeddings", "[]")]
     [InlineData("/api/embeddings", "null")]
+    [InlineData("/api/embed", "{\"input\":\"x\"}")]
+    [InlineData("/api/embed", "{\"model\":null,\"input\":\"x\"}")]
+    [InlineData("/api/embed", "{\"model\":\"embeddinggemma\",\"model\":\"parux-embedding\",\"input\":\"x\"}")]
+    [InlineData("/api/embeddings", "{\"prompt\":\"x\"}")]
+    [InlineData("/api/embeddings", "{\"model\":\"parux-embedding\",\"prompt\":5}")]
+    [InlineData("/api/embeddings", "{\"model\":\"embeddinggemma\",\"model\":\"parux-embedding\",\"prompt\":\"x\"}")]
     public async Task Malformed_request_bodies_are_rejected_with_400_never_500(string route, string body)
     {
         int callsBefore = _rejected.ProviderCalls;
         using HttpResponseMessage response = await _rejected.PostAsync(route, body);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
+    }
+
+    [Theory]
+    [InlineData("/api/embed", "input")]
+    [InlineData("/api/embeddings", "prompt")]
+    public async Task Ollama_embedding_routes_return_404_instead_of_substituting_another_model(
+        string route, string textField)
+    {
+        int callsBefore = _rejected.ProviderCalls;
+        string body = JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["model"] = "embeddinggemma",
+            [textField] = "Why is the sky blue?"
+        });
+        using HttpResponseMessage response = await _rejected.PostAsync(route, body);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Contains("parux-embedding", payload.RootElement.GetProperty("error").GetString());
+        Assert.False(payload.RootElement.TryGetProperty("embedding", out _));
+        Assert.False(payload.RootElement.TryGetProperty("embeddings", out _));
         Assert.Equal(callsBefore, _rejected.ProviderCalls);
     }
 

@@ -77,10 +77,24 @@ public sealed class EmbeddingPackNativeFixtureTests : IDisposable
         var ollama = Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IValueHttpResult>(
             OllamaCompatibilityEndpoints.HandleEmbed(input, service));
         using var payload = System.Text.Json.JsonSerializer.SerializeToDocument(ollama.Value);
+        Assert.Equal(LocalApiEmbeddingsService.ModelId, payload.RootElement.GetProperty("model").GetString());
         Assert.Equal(7, payload.RootElement.GetProperty("prompt_eval_count").GetInt32());
         Assert.Equal(2, payload.RootElement.GetProperty("embeddings").GetArrayLength());
         Assert.False(payload.RootElement.TryGetProperty("total_duration", out _));
         Assert.False(payload.RootElement.TryGetProperty("load_duration", out _));
+
+        string legacyRequest = """{"model":"parux-embedding","prompt":"query"}""";
+        var legacy = Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IValueHttpResult>(
+            OllamaCompatibilityEndpoints.HandleEmbeddings(legacyRequest, service));
+        using var legacyPayload = System.Text.Json.JsonSerializer.SerializeToDocument(legacy.Value);
+        Assert.True(legacyPayload.RootElement.GetProperty("embedding").GetArrayLength() > 0);
+
+        foreach (var rejected in new[]
+        {
+            OllamaCompatibilityEndpoints.HandleEmbed(input.Replace("parux-embedding", "embeddinggemma"), service),
+            OllamaCompatibilityEndpoints.HandleEmbeddings(legacyRequest.Replace("parux-embedding", "embeddinggemma"), service)
+        })
+            Assert.Equal(404, Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IStatusCodeHttpResult>(rejected).StatusCode);
     }
 
     private EmbeddingService CreateService(byte[] flat, byte[] staged, out string runtimeRoot,

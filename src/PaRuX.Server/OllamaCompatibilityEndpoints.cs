@@ -254,82 +254,67 @@ public static class OllamaCompatibilityEndpoints
     /// (truncate, options, keep_alive, dimensions, unknown names) would change the result or
     /// residency, so a non-null value is rejected instead of silently ignored.
     /// </summary>
-    internal static IResult? RejectUnsupportedEmbeddingFields(string body)
+    private static IResult? ReadEmbeddingRequest(string body, bool legacy, out JsonNode? input)
     {
-        if (string.IsNullOrWhiteSpace(body)) return null;
-        JsonObject? root;
-        try { root = JsonNode.Parse(body) as JsonObject; }
-        catch (JsonException) { return null; }
-        if (root == null) return null;
-        foreach ((string name, JsonNode? value) in root)
-        {
-            if (value == null || EmbeddingFields.Contains(name)) continue;
-            string guidance = name switch
-            {
-                "keep_alive" => "PaRuX owns model residency",
-                "truncate" => "PaRuX does not alter input truncation per request",
-                "dimensions" => "the embedding dimension is fixed by the local embedding model",
-                "options" => "embedding runtime options are not configurable per request",
-                _ => "this field is not supported"
-            };
-            return Results.BadRequest(new
-            {
-                error = Unsupported("embedding request field '" + name + "'", guidance).Message,
-                parux_ollama_compatibility = CompatibilitySchemaVersion
-            });
-        }
-        return null;
-    }
-
-    private static IResult HandleEmbeddings(string body, LocalApiEmbeddingsService embeddingsApi)
-    {
-        if (RejectUnsupportedEmbeddingFields(body) is IResult rejected) return rejected;
-        string? prompt;
+        input = null;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-                return Results.BadRequest(new { error = "request body must be a JSON object", parux_ollama_compatibility = CompatibilitySchemaVersion });
-            JsonElement root = document.RootElement;
-            if (root.TryGetProperty("prompt", out JsonElement promptElement))
+            JsonObject root = ReadCompletionRequest(body);
+            foreach ((string name, JsonNode? value) in root)
             {
-                prompt = promptElement.ValueKind == JsonValueKind.String
-                    ? promptElement.GetString()
-                    : promptElement.ToString();
-            }
-            else if (root.TryGetProperty("input", out JsonElement inputElement))
-            {
-                prompt = inputElement.ValueKind == JsonValueKind.String
-                    ? inputElement.GetString()
-                    : inputElement.ToString();
-            }
-            else
-            {
-                return Results.BadRequest(new
+                if (value == null || EmbeddingFields.Contains(name)) continue;
+                string guidance = name switch
                 {
-                    error = "prompt is required",
+                    "keep_alive" => "PaRuX owns model residency",
+                    "truncate" => "PaRuX does not alter input truncation per request",
+                    "dimensions" => "the embedding dimension is fixed by the local embedding model",
+                    "options" => "embedding runtime options are not configurable per request",
+                    _ => "this field is not supported"
+                };
+                return InvalidEmbeddingRequest(Unsupported("embedding request field '" + name + "'", guidance).Message);
+            }
+
+            if (legacy && root.TryGetPropertyValue("prompt", out JsonNode? prompt))
+                input = prompt;
+            else
+                root.TryGetPropertyValue("input", out input);
+            if (input == null) return InvalidEmbeddingRequest(legacy ? "prompt is required" : "input is required");
+            if (legacy && (input is not JsonValue text || !text.TryGetValue(out string? promptText)
+                || string.IsNullOrWhiteSpace(promptText)))
+                return InvalidEmbeddingRequest("prompt must be a non-empty string");
+
+            // A vector cannot be relabeled as if it came from the client's requested model.
+            // The compatibility routes currently serve only this explicitly discoverable alias.
+            string model = RequireString(root, "model");
+            if (!string.Equals(model, LocalApiEmbeddingsService.ModelId, StringComparison.Ordinal))
+                return Results.NotFound(new
+                {
+                    error = "requested embedding model not found; use '" + LocalApiEmbeddingsService.ModelId + "'",
                     parux_ollama_compatibility = CompatibilitySchemaVersion
                 });
-            }
+            return null;
         }
-        catch (JsonException)
+        catch (OllamaCompatibilityException exception) { return InvalidEmbeddingRequest(exception.Message); }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException)
         {
-            return Results.BadRequest(new { error = "invalid request body" });
+            return InvalidEmbeddingRequest("invalid request body");
         }
+    }
 
-        if (string.IsNullOrWhiteSpace(prompt))
-        {
-            return Results.BadRequest(new
-            {
-                error = "prompt cannot be empty",
-                parux_ollama_compatibility = CompatibilitySchemaVersion
-            });
-        }
+    private static IResult InvalidEmbeddingRequest(string message) => Results.BadRequest(new
+    {
+        error = message,
+        parux_ollama_compatibility = CompatibilitySchemaVersion
+    });
+
+    internal static IResult HandleEmbeddings(string body, LocalApiEmbeddingsService embeddingsApi)
+    {
+        if (ReadEmbeddingRequest(body, legacy: true, out JsonNode? input) is IResult rejected) return rejected;
 
         var openAiRequest = new JsonObject
         {
             ["model"] = LocalApiEmbeddingsService.ModelId,
-            ["input"] = prompt
+            ["input"] = input!.DeepClone()
         };
 
         LocalApiCompletionResult result = embeddingsApi.CreateEmbeddings(openAiRequest.ToJsonString());
@@ -363,37 +348,12 @@ public static class OllamaCompatibilityEndpoints
 
     internal static IResult HandleEmbed(string body, LocalApiEmbeddingsService embeddingsApi)
     {
-        if (RejectUnsupportedEmbeddingFields(body) is IResult rejected) return rejected;
-        string? model = null;
-        JsonNode? inputNode;
-        try
-        {
-            JsonNode? parsed = JsonNode.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-            if (parsed is not JsonObject obj)
-                return Results.BadRequest(new { error = "invalid request body" });
-
-            if (obj["model"] is JsonNode modelNode
-                && (modelNode is not JsonValue modelValue || !modelValue.TryGetValue(out model) || string.IsNullOrWhiteSpace(model)))
-                return Results.BadRequest(new { error = "model must be a non-empty string", parux_ollama_compatibility = CompatibilitySchemaVersion });
-            model ??= "parux-embedding";
-            if (!obj.TryGetPropertyValue("input", out inputNode) || inputNode == null)
-            {
-                return Results.BadRequest(new
-                {
-                    error = "input is required",
-                    parux_ollama_compatibility = CompatibilitySchemaVersion
-                });
-            }
-        }
-        catch (JsonException)
-        {
-            return Results.BadRequest(new { error = "invalid request body" });
-        }
+        if (ReadEmbeddingRequest(body, legacy: false, out JsonNode? input) is IResult rejected) return rejected;
 
         var openAiRequest = new JsonObject
         {
             ["model"] = LocalApiEmbeddingsService.ModelId,
-            ["input"] = inputNode.DeepClone()
+            ["input"] = input!.DeepClone()
         };
 
         LocalApiCompletionResult result = embeddingsApi.CreateEmbeddings(openAiRequest.ToJsonString());
@@ -431,7 +391,7 @@ public static class OllamaCompatibilityEndpoints
 
             return Results.Ok(new
             {
-                model = string.IsNullOrWhiteSpace(model) ? LocalApiEmbeddingsService.ModelId : model,
+                model = LocalApiEmbeddingsService.ModelId,
                 embeddings = embeddingsList,
                 prompt_eval_count = promptTokens
             });

@@ -1,3 +1,19 @@
+## 2026-12-09 -- Refuse unavailable Ollama embedding models without substitution
+
+- This commit (base `54042e87`) uses the same strict request
+  parser for the current and legacy Ollama embedding routes.
+  An unknown model name returns the compatibility not-found
+  response before embedding. Duplicate or malformed selectors
+  are refused; successful results name only the actual local
+  producer. Request authentication and the local embedding
+  engine remain unchanged.
+- 113 focused Release managed tests passed, zero failed/skipped,
+  including authenticated HTTP, installed synthetic engine and
+  unknown-model cases. A separate semantic and API-key set
+  passed all 39 cases, and the seven exact plan contracts
+  passed on repeat. Live Ollama SDK/GUI and native Windows
+  engine acceptance are NOT RUN.
+
 ## 2026-12-09 -- Preserve manual pad re-arm across a fast reconnect
 
 - This commit (base `e5083ae7`) queues a matching Added event
