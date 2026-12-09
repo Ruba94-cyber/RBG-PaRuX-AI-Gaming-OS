@@ -99,7 +99,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
         string qualityProfileId, CancellationToken cancellationToken)
     {
         if (!CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(qualityProfileId,
-                out CandidateEvaluationProfileDefinition profile))
+                out CandidateEvaluationProfileDefinition profile) || profile.QualityOnly)
             return new("Unavailable", false, null);
         string? launchRefusal = null;
         TextLaunchDescriptor? launch = null;

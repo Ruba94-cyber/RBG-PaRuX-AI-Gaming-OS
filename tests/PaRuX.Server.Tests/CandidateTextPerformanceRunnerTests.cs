@@ -72,6 +72,17 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task Quality_only_reasoning_diagnostic_cannot_start_a_performance_run()
+    {
+        var runtime = new FakeRuntime((_, _) => throw new InvalidOperationException("No performance call"));
+        CandidateTextPerformanceRunResult run = await Runner(runtime).RunProfileAsync(_candidate.Key,
+            "model.gguf", CandidateEvaluationScope.ReasoningDiagnosticProfileId, CancellationToken.None);
+        Assert.Equal("Unavailable", run.Status);
+        Assert.False(runtime.Started);
+        Assert.Empty(_ledger.Load().Performance);
+    }
+
+    [Fact]
     public async Task LicenseDriftDuringRuntimeResolutionPreventsPerformanceRuntimeStart()
     {
         var runtime = new FakeRuntime((_, _) => Task.FromResult(Valid()))

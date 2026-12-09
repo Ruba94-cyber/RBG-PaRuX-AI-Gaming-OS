@@ -3578,7 +3578,26 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(dialog,
                 forPolicyConfiguration ? "ModelHub_CandidateUtilityScope_Dialog" : "ModelHub_CandidateEvaluationScope_Dialog");
+            bool reasoningDiagnosticSelected = false;
+            if (!forPolicyConfiguration)
+            {
+                var reasoning = new Button
+                {
+                    Content = StartItalian ? "Diagnostica ragionamento (8 casi)" : "Reasoning diagnostic (8 cases)"
+                };
+                AutomationProperties.SetAutomationId(reasoning, "ModelHub_CandidateEvaluationScope_ReasoningDiagnostic");
+                reasoning.Click += (_, _) => { reasoningDiagnosticSelected = true; dialog.Hide(); };
+                content.Children.Add(reasoning);
+                content.Children.Add(new TextBlock
+                {
+                    Text = StartItalian
+                        ? "Verifica logica, calcoli e uso dei dati forniti. Non misura la velocità e non promuove il modello."
+                        : "Checks logic, calculations and use of supplied facts. It measures no speed and does not promote the model.",
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
             ContentDialogResult result = await dialog.ShowAsync();
+            if (reasoningDiagnosticSelected) return CandidateEvaluationScope.ReasoningDiagnosticProfileId;
             return result switch
             {
                 ContentDialogResult.Primary => CandidateEvaluationScope.GeneralChatQualityProfileId,
@@ -3935,7 +3954,7 @@ namespace PaRuX.Views
             if (status.QualityPassCount.HasValue && status.QualityExpectedCount.HasValue)
                 result += (StartItalian ? " · controlli di qualità " : " · quality checks ") + status.QualityPassCount.Value + "/" + status.QualityExpectedCount.Value;
             result += CandidateEvaluationStatusText.FormatMetrics(status);
-            result += CandidateEvaluationStatusText.FormatLaunch(status);
+            result += CandidateEvaluationStatusText.FormatLaunch(status, StartItalian);
             result += CandidateEvaluationStatusText.FormatFailedChecks(status);
             if (status.Eligibility == "EligibleForFurtherReview")
                 result += StartItalian ? " · idoneo solo per ulteriore revisione, non è una raccomandazione" : " · eligible for further review only, not a recommendation";
@@ -4044,6 +4063,11 @@ namespace PaRuX.Views
                         + CandidateEvaluationScope.ChatInstructionFollowingCapability
                         + "; a separate General chat qualification profile covers standard × balanced text tasks. Neither an available profile nor this provisional fit establishes a recommendation, coding, tool-use or RAG quality.";
             }
+
+            if (CandidateEvaluationStatusText.IsReasoningDiagnostic(status))
+                return StartItalian
+                    ? "Ambito dell'evidenza: 8 prove mirate di ragionamento. Non dimostrano velocità, qualità generale o idoneità alla promozione."
+                    : "Evidence scope: 8 targeted reasoning checks. They do not establish speed, general quality, or promotion eligibility.";
 
             bool generalChatScope = status.Capability == CandidateEvaluationScope.GeneralChatCapability
                 && status.QualitySuiteId == CandidateEvaluationScope.GeneralChatSuiteId

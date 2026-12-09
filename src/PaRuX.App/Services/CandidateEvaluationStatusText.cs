@@ -25,9 +25,30 @@ internal static class CandidateEvaluationStatusText
     internal static string FormatFailedChecks(CandidateEvaluationJobStatus status) =>
         status.QualityFailedCaseIds is { Count: > 0 } ids ? " · failed checks: " + string.Join(", ", ids) : string.Empty;
 
-    /// <summary>Plain launch-scope line: actual AUTO launch identity, or why evidence has no AUTO scope.</summary>
-    internal static string FormatLaunch(CandidateEvaluationJobStatus status)
+    internal static bool IsReasoningDiagnostic(CandidateEvaluationJobStatus status) =>
+        status.Capability == CandidateEvaluationScope.ReasoningDiagnosticCapability
+        && status.QualitySuiteId == CandidateEvaluationScope.ReasoningDiagnosticSuiteId
+        && status.QualitySuiteVersion == CandidateEvaluationScope.ReasoningDiagnosticVersion
+        && status.QualityProfileId == CandidateEvaluationScope.ReasoningDiagnosticProfileId
+        && status.QualityProfileVersion == CandidateEvaluationScope.ReasoningDiagnosticVersion
+        && status.PerformanceWorkloadId is null && status.PerformanceWorkloadVersion is null
+        && status.Eligibility is null;
+
+    /// <summary>Plain launch scope, keeping a diagnostic separate from an AUTO qualification.</summary>
+    internal static string FormatLaunch(CandidateEvaluationJobStatus status, bool italian = false)
     {
+        if (status.Capability == CandidateEvaluationScope.ReasoningDiagnosticCapability
+            || status.QualityProfileId == CandidateEvaluationScope.ReasoningDiagnosticProfileId)
+        {
+            if (!IsReasoningDiagnostic(status)) return string.Empty;
+            if (!string.IsNullOrEmpty(status.EvaluationLaunchRefusal))
+                return (italian ? " · avvio diagnostico rifiutato: " : " · diagnostic launch refused: ")
+                    + CandidateReasonText.Explain(status.EvaluationLaunchRefusal);
+            return string.IsNullOrEmpty(status.EvaluationLaunchFingerprint) ? string.Empty
+                : italian ? " · avvio isolato del runtime di ragionamento"
+                    : " · isolated Reasoning runtime launch";
+        }
+
         if (!string.IsNullOrEmpty(status.EvaluationLaunchRefusal))
             return " · not measured under the actual AUTO launch: " + CandidateReasonText.Explain(status.EvaluationLaunchRefusal);
         if (string.IsNullOrEmpty(status.EvaluationLaunchFingerprint)) return string.Empty;

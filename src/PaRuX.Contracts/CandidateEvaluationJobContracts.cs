@@ -42,6 +42,12 @@ public static class CandidateEvaluationScope
     public const int GeneralChatMinimumReliabilityBasisPoints = 9500;
     public const int GeneralChatMinimumFreshProcessRuns = 5;
     public const int GeneralChatMinimumPassesPerCategory = 5;
+
+    // Quality-only diagnostic; not usable by any utility or recommendation policy.
+    public const string ReasoningDiagnosticCapability = "chat.reasoning.diagnostic.v1";
+    public const string ReasoningDiagnosticSuiteId = "parux.chat.reasoning.diagnostic";
+    public const string ReasoningDiagnosticProfileId = "parux.candidate-quality.reasoning-diagnostic";
+    public const int ReasoningDiagnosticVersion = 1;
 }
 
 /// <summary>Safe control-plane summary. Generated text, model paths and raw evidence stay internal.</summary>

@@ -716,7 +716,54 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         Assert.Equal(new[] { CandidateEvaluationProfileCatalog.GeneralChat.QualityCases[1].Id }, result.QualityFailedCaseIds);
     }
 
+    [Fact]
+    public async Task Reasoning_quality_only_job_persists_without_speed_eligibility_or_promotion()
+    {
+        var profile = CandidateEvaluationProfileCatalog.ReasoningDiagnostic;
+        var quality = new ProfiledFakeQuality(async (_, _, ct) =>
+        {
+            CandidateEvidenceIdentity identity = (await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", ct))!;
+            CandidateQualityEvidence record = CandidateEvidenceServiceTests.GeneralChatQuality(identity);
+            record.Capability = profile.Capability;
+            record.SuiteId = profile.QualitySuiteId;
+            record.SuiteVersion = profile.QualitySuiteVersion;
+            record.SuiteSha256 = profile.QualitySuiteSha256;
+            record.QualityProfileId = profile.QualityProfileId;
+            record.QualityProfileVersion = profile.QualityProfileVersion;
+            record.QualityProfileSha256 = profile.QualityProfileSha256;
+            record.Environment!.WorkloadFingerprint = profile.QualityWorkloadFingerprint;
+            record.ExpectedCaseCount = record.PassCount = profile.QualityExpectedCaseCount;
+            record.Cases = profile.QualityCases.Select(item => new CandidateQualityCaseResult
+            {
+                CaseId = item.Id, Critical = item.Critical, Outcome = "pass", FinishReason = "stop"
+            }).ToList();
+            bool committed = await _evidence.TryCommitQualityAsync(record, ct);
+            return new("Completed", committed, record, record.InvocationId);
+        });
+        var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException("No speed stage"));
+        using var jobs = Jobs(quality, performance);
+        string id = Assert.IsType<string>(jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None,
+            CandidateEvaluationScope.ReasoningDiagnosticProfileId).JobId);
+        CandidateEvaluationJobStatus result = await Terminal(jobs, id);
+
+        Assert.Equal("Completed", result.Status);
+        Assert.Equal("Done", result.Phase);
+        Assert.Equal(profile.QualityExpectedCaseCount, result.QualityPassCount);
+        Assert.Null(result.PerformanceWorkloadId);
+        Assert.Null(result.PerformanceStatus);
+        Assert.Null(result.Eligibility);
+        Assert.Equal(0, performance.Calls);
+        Assert.False(CandidateEvaluationProfileCatalog.TryResolveCapability(profile.Capability, out _));
+        Assert.Contains(_jobStore.Load(), saved => saved.JobId == id && saved.QualityProfileId == profile.QualityProfileId);
+        Assert.Throws<InvalidDataException>(() =>
+        {
+            result.Eligibility = CandidateEligibilityOutcome.EligibleForFurtherReview;
+            CandidateEvaluationJobStore.Validate(result);
+        });
+    }
+
     [Theory]
+    [InlineData("Completed", CandidateEvaluationScope.ReasoningDiagnosticCapability, false)]
     [InlineData("Completed", CandidateGeneralChatQualitySuite.Capability, true)]
     [InlineData("Failed", CandidateGeneralChatQualitySuite.Capability, false)]
     [InlineData("Cancelled", CandidateGeneralChatQualitySuite.Capability, false)]

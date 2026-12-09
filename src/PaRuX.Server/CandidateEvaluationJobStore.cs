@@ -170,6 +170,21 @@ internal sealed class CandidateEvaluationJobStore
             || status.PerformanceWorkloadVersion.HasValue;
         if (!anyScopeField) return true; // Legacy schema-v1 summaries did not record evidence scope.
 
+        if (status.Capability == CandidateEvaluationScope.ReasoningDiagnosticCapability)
+            return status.QualitySuiteId == CandidateEvaluationScope.ReasoningDiagnosticSuiteId
+                && status.QualitySuiteVersion == CandidateEvaluationScope.ReasoningDiagnosticVersion
+                && status.QualityProfileId == CandidateEvaluationScope.ReasoningDiagnosticProfileId
+                && status.QualityProfileVersion == CandidateEvaluationScope.ReasoningDiagnosticVersion
+                && status.Phase is "Quality" or "Done"
+                && status.PerformanceWorkloadId is null && status.PerformanceWorkloadVersion is null
+                && status.PerformanceStatus is null && status.Eligibility is null
+                && status.Repetitions is null && status.GeneratedTokenCount is null
+                && status.PromptTokensPerSecond is null && status.DecodeTokensPerSecond is null
+                && status.CompletionMilliseconds is null && status.TimeToFirstTokenMilliseconds is null
+                && status.CompletionLatencyIsLowerBound is null;
+        if (status.QualityProfileId == CandidateEvaluationScope.ReasoningDiagnosticProfileId
+            || status.QualitySuiteId == CandidateEvaluationScope.ReasoningDiagnosticSuiteId) return false;
+
         bool anyProfileField = status.QualityProfileId is not null || status.QualityProfileVersion.HasValue;
         return ValidScopeToken(status.Capability) && ValidScopeToken(status.QualitySuiteId)
             && status.QualitySuiteVersion is > 0 and <= 100000

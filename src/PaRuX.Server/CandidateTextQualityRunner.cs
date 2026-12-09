@@ -34,6 +34,10 @@ internal interface ITextQualityRuntime
     /// that cannot plan it refuses; evidence is then never produced under an approximation.</summary>
     Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath, CancellationToken cancellationToken) =>
         Task.FromResult(new TextQualityRuntimeResolution(null, "actual_launch_unavailable"));
+
+    Task<TextQualityRuntimeResolution> ResolveForReasoningDiagnosticAsync(string modelPath,
+        CancellationToken cancellationToken) =>
+        Task.FromResult(new TextQualityRuntimeResolution(null, "actual_launch_unavailable"));
 }
 
 internal sealed record CandidateTextQualityRunResult(string Status, bool Committed,
@@ -118,7 +122,7 @@ internal sealed class CandidateTextQualityRunner : IProfiledCandidateTextQuality
         };
         using var runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         runCts.CancelAfter(profile.Capability == CandidateGeneralChatQualitySuite.Capability
-            ? TimeSpan.FromMinutes(30) : TimeSpan.FromMinutes(4));
+            ? TimeSpan.FromMinutes(30) : profile.QualityOnly ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(4));
         using var monitorCts = new CancellationTokenSource();
         Task monitor = MonitorGamingAsync(runCts, monitorCts.Token);
         try
@@ -239,8 +243,9 @@ internal sealed class CandidateTextQualityRunner : IProfiledCandidateTextQuality
     {
         if (!profile.ActualLaunchScope)
             return (await _runtime.ResolveAsync(cancellationToken).ConfigureAwait(false), null);
-        TextQualityRuntimeResolution resolution = await _runtime.ResolveForModelAsync(modelPath, cancellationToken)
-            .ConfigureAwait(false);
+        TextQualityRuntimeResolution resolution = await (profile.QualityOnly
+            ? _runtime.ResolveForReasoningDiagnosticAsync(modelPath, cancellationToken)
+            : _runtime.ResolveForModelAsync(modelPath, cancellationToken)).ConfigureAwait(false);
         return (resolution.Spec, resolution.Refusal);
     }
 
@@ -347,14 +352,20 @@ internal sealed class LlamaCandidateTextQualityRuntime : ITextQualityRuntime
 
     public LlamaCandidateTextQualityRuntime(LocalAiProcessManager planner) => _planner = planner;
 
-    public async Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath,
-        CancellationToken cancellationToken)
+    public Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath,
+        CancellationToken cancellationToken) => ResolveExactAsync(modelPath, CandidateGeneralChatQualitySuite.RouteRole,
+            CandidateGeneralChatQualitySuite.WorkloadFingerprint, cancellationToken);
+
+    public Task<TextQualityRuntimeResolution> ResolveForReasoningDiagnosticAsync(string modelPath,
+        CancellationToken cancellationToken) => ResolveExactAsync(modelPath, CandidateReasoningDiagnosticSuite.RouteRole,
+            CandidateReasoningDiagnosticSuite.WorkloadFingerprint, cancellationToken);
+
+    private async Task<TextQualityRuntimeResolution> ResolveExactAsync(string modelPath, string role,
+        string workloadFingerprint, CancellationToken cancellationToken)
     {
         if (_planner is null) return new(null, "actual_launch_unavailable");
-        // Same planner, label and prefix as the exact standard-role Candidate load.
         LocalAiProcessManager.FreshExactTextLaunchPlan plan = await _planner.PlanFreshExactTextLaunchDetailsAsync(
-            modelPath, RuntimeManagerService.RoleDisplayLabel(CandidateGeneralChatQualitySuite.RouteRole),
-            cancellationToken).ConfigureAwait(false);
+            modelPath, RuntimeManagerService.RoleDisplayLabel(role), cancellationToken).ConfigureAwait(false);
         if (plan.Descriptor.Descriptor is not { } descriptor || plan.Executable is null)
             return new(null, "launch_descriptor_" + (plan.Descriptor.Reason ?? "unavailable"));
         // The backend in the descriptor must be the one the executable path actually belongs to.
@@ -369,7 +380,7 @@ internal sealed class LlamaCandidateTextQualityRuntime : ITextQualityRuntime
             RuntimeFingerprint = host.RuntimeFingerprint,
             BinaryFingerprint = host.BinaryFingerprint,
             ConfigurationFingerprint = descriptor.Fingerprint,
-            WorkloadFingerprint = CandidateGeneralChatQualitySuite.WorkloadFingerprint
+            WorkloadFingerprint = workloadFingerprint
         }, new EvaluationLaunch(SessionArguments(plan.Arguments), plan.EnvironmentOverrides, descriptor, modelPath)), null);
     }
 

@@ -177,7 +177,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             var cancellation = new CancellationTokenSource();
             long deadlineStarted = Stopwatch.GetTimestamp();
             TimeSpan deadline = profile.Capability == CandidateGeneralChatQualitySuite.Capability
-                ? TimeSpan.FromMinutes(45) : TimeSpan.FromMinutes(11);
+                ? TimeSpan.FromMinutes(45) : profile.QualityOnly ? TimeSpan.FromMinutes(12) : TimeSpan.FromMinutes(11);
             var job = new Job
             {
                 Id = Guid.NewGuid().ToString("N"), CandidateKey = candidateKey,
@@ -187,8 +187,8 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 QualitySuiteVersion = profile.QualitySuiteVersion,
                 QualityProfileId = profile.QualityProfileId,
                 QualityProfileVersion = profile.QualityProfileVersion,
-                PerformanceWorkloadId = profile.PerformanceWorkloadId,
-                PerformanceWorkloadVersion = profile.PerformanceWorkloadVersion
+                PerformanceWorkloadId = profile.QualityOnly ? null : profile.PerformanceWorkloadId,
+                PerformanceWorkloadVersion = profile.QualityOnly ? null : profile.PerformanceWorkloadVersion
             };
             _jobs.Add(job.Id, job);
             _active = job;
@@ -324,6 +324,14 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 status = quality.Status == "Unavailable" ? "Unavailable"
                     : quality.Status == "Cancelled" ? "Cancelled" : "Failed";
                 errorCode = status == "Cancelled" ? "cancelled" : "quality_not_passed";
+                return;
+            }
+            if (job.Capability == CandidateEvaluationScope.ReasoningDiagnosticCapability)
+            {
+                // A diagnostic never creates a performance sample, eligibility, or promotion intent.
+                if (StopForPower()) return;
+                status = "Completed";
+                errorCode = null;
                 return;
             }
             lock (_gate)

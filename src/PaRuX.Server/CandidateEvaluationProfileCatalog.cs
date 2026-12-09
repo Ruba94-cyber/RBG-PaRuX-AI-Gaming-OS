@@ -32,14 +32,15 @@ internal sealed record CandidateEvaluationProfileDefinition(
     int MinimumPolicyReliabilityBasisPoints = 0,
     int MinimumPolicyRunCount = 2,
     int MinimumRunPassCount = 0,
-    int MinimumPassesPerCategory = 0)
+    int MinimumPassesPerCategory = 0,
+    bool QualityOnly = false)
 {
     /// <summary>Recommendation scopes are evaluated only under the actual AUTO launch (ld1) with production
     /// request parity; the historical instruction-following smoke keeps its fixed evaluator profile.</summary>
     internal bool ActualLaunchScope => RouteRole is not null;
 
     internal bool MatchesPolicy(CandidateUtilityPolicyDefinition policy) =>
-        policy.Capability == Capability
+        !QualityOnly && policy.Capability == Capability
         && policy.QualitySuiteId == QualitySuiteId
         && policy.QualitySuiteVersion == QualitySuiteVersion
         && policy.QualityEvidenceProfileId == QualityProfileId
@@ -161,6 +162,25 @@ internal static class CandidateEvaluationProfileCatalog
         MinimumRunPassCount: CandidateGeneralChatQualitySuite.MinimumPassCount,
         MinimumPassesPerCategory: CandidateGeneralChatQualitySuite.MinimumPassesPerCategory);
 
+    internal static CandidateEvaluationProfileDefinition ReasoningDiagnostic { get; } = GeneralChat with
+    {
+        Capability = CandidateEvaluationScope.ReasoningDiagnosticCapability,
+        QualitySuiteId = CandidateEvaluationScope.ReasoningDiagnosticSuiteId,
+        QualitySuiteVersion = CandidateEvaluationScope.ReasoningDiagnosticVersion,
+        QualitySuiteSha256 = CandidateReasoningDiagnosticSuite.SuiteSha256,
+        QualityProfileId = CandidateEvaluationScope.ReasoningDiagnosticProfileId,
+        QualityProfileVersion = CandidateEvaluationScope.ReasoningDiagnosticVersion,
+        QualityProfileSha256 = CandidateReasoningDiagnosticSuite.ProfileSha256,
+        QualityWorkloadFingerprint = CandidateReasoningDiagnosticSuite.WorkloadFingerprint,
+        QualityCases = CandidateReasoningDiagnosticSuite.Cases,
+        QualityExpectedCaseCount = CandidateReasoningDiagnosticSuite.Cases.Count,
+        RouteRole = CandidateReasoningDiagnosticSuite.RouteRole,
+        AutoProfile = null,
+        MinimumRunPassCount = 0,
+        MinimumPassesPerCategory = 0,
+        QualityOnly = true
+    };
+
     private static CandidateEvaluationProfileDefinition GeneralChatV1Historical { get; } = GeneralChat with
     {
         QualitySuiteVersion = 1,
@@ -194,6 +214,11 @@ internal static class CandidateEvaluationProfileCatalog
     internal static bool TryResolveStoredQualityEvidence(CandidateQualityEvidence evidence,
         out CandidateEvaluationProfileDefinition profile)
     {
+        if (ReasoningDiagnostic.MatchesQualitySuiteIdentity(evidence))
+        {
+            profile = ReasoningDiagnostic;
+            return true;
+        }
         if (GeneralChat.MatchesQualitySuiteIdentity(evidence))
         {
             profile = GeneralChat;
@@ -217,7 +242,8 @@ internal static class CandidateEvaluationProfileCatalog
     internal static bool TryResolveQualityEvidence(CandidateQualityEvidence evidence,
         out CandidateEvaluationProfileDefinition profile)
     {
-        profile = evidence.Capability == GeneralChat.Capability ? GeneralChat : ChatInstructionFollowingSmoke;
+        profile = evidence.Capability == ReasoningDiagnostic.Capability ? ReasoningDiagnostic
+            : evidence.Capability == GeneralChat.Capability ? GeneralChat : ChatInstructionFollowingSmoke;
         return evidence.Capability == profile.Capability
             && profile.MatchesQualitySuite(evidence)
             && profile.MatchesQualityProfile(evidence);
@@ -226,7 +252,8 @@ internal static class CandidateEvaluationProfileCatalog
     internal static bool TryResolveQualityProfileId(string? profileId,
         out CandidateEvaluationProfileDefinition profile)
     {
-        profile = profileId == GeneralChat.QualityProfileId ? GeneralChat : ChatInstructionFollowingSmoke;
+        profile = profileId == ReasoningDiagnostic.QualityProfileId ? ReasoningDiagnostic
+            : profileId == GeneralChat.QualityProfileId ? GeneralChat : ChatInstructionFollowingSmoke;
         return profileId == profile.QualityProfileId;
     }
 

@@ -76,7 +76,7 @@ internal sealed class CandidateUtilityPolicyCalibrationService(
     {
         qualityProfileId ??= CandidateTextQualitySuite.ProfileId;
         if (!CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(qualityProfileId,
-                out CandidateEvaluationProfileDefinition profile))
+                out CandidateEvaluationProfileDefinition profile) || profile.QualityOnly)
             return new(null, "unsupported_evidence_scope");
         EvaluationScope scope = await ResolveScopeAsync(profile, actualLaunchModelPath, cancellationToken)
             .ConfigureAwait(false);
@@ -109,7 +109,7 @@ internal sealed class CandidateUtilityPolicyCalibrationService(
         string profileId = request.QualityProfileId ?? CandidateTextQualitySuite.ProfileId;
         if (!CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(profileId,
                 out CandidateEvaluationProfileDefinition profile)
-            || context.QualityProfileId != profile.QualityProfileId)
+            || profile.QualityOnly || context.QualityProfileId != profile.QualityProfileId)
             throw new InvalidDataException("Candidate utility profile does not match the attested context.");
         return new CandidateUtilityPolicyDefinition
         {

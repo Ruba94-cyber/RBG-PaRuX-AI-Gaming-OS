@@ -1,3 +1,18 @@
+## 2026-12-09 — Add a local reasoning diagnostic without promotion authority
+
+- Model Hub offers a separate eight-case reasoning diagnostic for the exact managed
+  Candidate. The frozen suite checks schedules, arithmetic, deduction and grounding
+  under an isolated Reasoning-role launch, refusing rather than using the Standard
+  launch. It records scores and case IDs, not generated answers.
+- Diagnostic evidence never schedules a speed measurement, contributes to utility
+  comparison, changes a model assignment or calls the promotion hook. The English
+  and Italian launch summaries explicitly distinguish it from AUTO qualification.
+- Linux Release: 726 xUnit tests passed, including all 7 plan contracts;
+  the existing opt-in overhead benchmark was not run. Roslyn found no syntax errors
+  in the changed Model Hub view; the WinUI app was not run.
+  Native WinUI, a real Reasoning runtime/model, live Gaming interruption and
+  independent coding/tool-use evaluation remain NOT RUN or open. AUTO remains off.
+
 ## 2026-12-09 — Retire only artifacts from the exact replaced receipt
 
 - After a new printable draft is saved, cleanup uses the previous receipt returned

@@ -233,6 +233,32 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
         Assert.All(CandidateEvaluationProfileCatalog.GeneralChat.QualityCases, item => Assert.True(item.ProductionRequestParity));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Reasoning_diagnostic_uses_its_own_role_or_refuses_without_standard_fallback(bool roleAvailable)
+    {
+        var runtime = new FakeRuntime((item, _) => Task.FromResult(new TextQualityCompletion(
+            item.Id == "basket-rebate" ? "65.00" : item.Expected, "stop"))) { ReasoningAvailable = roleAvailable };
+        var run = await Runner(runtime).RunProfileAsync(_candidate.Key, "model.gguf",
+            CandidateEvaluationScope.ReasoningDiagnosticProfileId, CancellationToken.None);
+
+        Assert.Equal(roleAvailable ? "Completed" : "Unavailable", run.Status);
+        Assert.True(run.Committed);
+        Assert.Equal(roleAvailable, runtime.Started);
+        Assert.Equal(roleAvailable ? 2 : 1, runtime.ReasoningResolutions);
+        Assert.Equal(0, runtime.StandardResolutions);
+        var saved = Assert.Single(_ledger.Load().Quality);
+        Assert.Equal(CandidateEvaluationScope.ReasoningDiagnosticCapability, saved.Capability);
+        Assert.Equal(CandidateReasoningDiagnosticSuite.SuiteSha256, saved.SuiteSha256);
+        Assert.Equal(CandidateReasoningDiagnosticSuite.Cases.Count, saved.ExpectedCaseCount);
+        if (!roleAvailable) { Assert.Empty(saved.Cases); return; }
+        Assert.Equal(CandidateReasoningDiagnosticSuite.WorkloadFingerprint, saved.Environment!.WorkloadFingerprint);
+        Assert.Equal("basket-rebate", Assert.Single(saved.Cases.Where(item => item.Outcome != "pass")).CaseId);
+        Assert.Equal(saved.ExpectedCaseCount - 1, saved.PassCount);
+        Assert.False(CandidateEvaluationProfileCatalog.GeneralChat.MatchesQuality(saved));
+    }
+
     [Fact]
     public async Task General_chat_profile_refuses_without_an_exact_actual_launch_and_reports_why()
     {
@@ -516,7 +542,24 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
         internal static readonly TextLaunchDescriptor FakeLaunch = TextLaunchDescriptor.Create("text-vulkan",
             new[] { "--model", "C:/m.gguf", "--ctx-size", "32768", "--jinja" }, null).Descriptor!;
 
+        public bool ReasoningAvailable { get; set; }
+        public int ReasoningResolutions { get; private set; }
+        public int StandardResolutions { get; private set; }
+
+        public Task<TextQualityRuntimeResolution> ResolveForReasoningDiagnosticAsync(string modelPath, CancellationToken _)
+        {
+            ReasoningResolutions++;
+            return ReasoningAvailable ? ResolveExactAsync(modelPath) : Task.FromResult(
+                new TextQualityRuntimeResolution(null, "actual_launch_unavailable"));
+        }
+
         public Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath, CancellationToken _)
+        {
+            StandardResolutions++;
+            return ResolveExactAsync(modelPath);
+        }
+
+        private Task<TextQualityRuntimeResolution> ResolveExactAsync(string modelPath)
         {
             OnResolve?.Invoke(++_resolveCount);
             if (!Available || ActualLaunchRefusal is not null)
