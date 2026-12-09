@@ -24,7 +24,7 @@ CORPORATE_STAGES = (
     "portable_stage_readonly",
     "portable_stage_lowmemory",
 )
-RUN_ID = re.compile(r"([0-9]{8}T[0-9]{6}Z)-[0-9a-f]{32}\Z")
+RUN_ID = re.compile(r"([0-9]{8}T[0-9]{6}Z)-([0-9a-f]{32})\Z")
 
 
 def lane(status, reasons=(), timestamp="NOT AVAILABLE"):
@@ -74,6 +74,8 @@ def validate_corporate(report, candidate_zip, revision, cutoff):
         timestamp = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc) if match else None
     except ValueError:
         timestamp = None
+    if match is not None and match[2] == "0" * 32:
+        return lane("FAIL", ["placeholder Corporate run identity"])
     if timestamp is None or timestamp > datetime.now(timezone.utc):
         return lane("FAIL", ["invalid Corporate run timestamp declaration"])
     if cutoff is not None and timestamp < cutoff:

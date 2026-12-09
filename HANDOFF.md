@@ -1,3 +1,16 @@
+## 2026-12-09 -- Refuse a placeholder Windows package run identity
+
+- This commit (base `0bf0ff63`) rejects an all-zero Corporate run identifier
+  even when the submitted package and stage declarations agree. It keeps
+  the MSI lanes independent and does not authenticate any submitted report.
+- Fifty focused Python collector, MSI evidence and pre-signing inventory
+  tests passed, plus seven managed plan contracts. No MSI, ZIP, Windows
+  host or unattended acceptance run was started.
+- The runbook now separates the named 4.10.0 migration, reported NOT RUN
+  by the [published 5.0.0 release](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v5.0.0),
+  from the distinct previously accepted native baseline for a future
+  candidate. It does not assume publication constitutes installer acceptance.
+
 ## 2026-12-09 -- Check the local video file-type box before preview
 
 - This commit (base `a457db19`) checks the bounded initial file-type box

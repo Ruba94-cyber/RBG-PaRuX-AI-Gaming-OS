@@ -85,6 +85,16 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
 
+    def test_placeholder_corporate_run_cannot_qualify_with_matching_artifacts(self):
+        self.emit("corp.json", self.offline | {"runId": "20200101T120000Z-" + "0" * 32})
+        code, report = self.run_collector()
+        self.assertEqual(1, code)
+        corporate = report["lanes"]["corporateSyntheticPackage"]
+        self.assertEqual("FAIL", corporate["status"])
+        self.assertIn("placeholder Corporate run identity", corporate["reasons"])
+        self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+        self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+
     def test_msi_cutoff_is_independent_of_corporate_and_uses_start(self):
         code, report = self.run_collector(msi_cutoff="2020-01-01T10:00:00Z")
         self.assertEqual(0, code)

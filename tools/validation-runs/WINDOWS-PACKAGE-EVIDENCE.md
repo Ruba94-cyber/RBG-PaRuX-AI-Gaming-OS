@@ -32,14 +32,18 @@ evidence. The runner records observed versions and the shared family in
 the declared pair. Schema 4 lacked run identity/time binding; earlier
 summaries are historical. The clean lane explicitly records a null pair.
 
-For the latest-public migration as of this checkpoint, the baseline is
-[PaRuX 4.10.0](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.0):
+The migration from the historical
+[PaRuX 4.10.0](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.0)
+installer is still open in the execution plan. Its published asset was
 `PaRuX-4.10.0-win-x64.msi`, 966209536 bytes, SHA-256
-`96fe09b88d5f8849d36d999f1bb956b838469e0391630b9905240b5881b54a3a`
-from GitHub release metadata. Verify the local package bytes and publisher
-according to the operator's release-signing policy. Recheck the latest public
-baseline when freezing the candidate. A candidate still on 4.10.0 cannot
-prove this migration. On a shared interactive Windows desktop, coordinate
+`96fe09b88d5f8849d36d999f1bb956b838469e0391630b9905240b5881b54a3a`.
+The [5.0.0 release notes](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v5.0.0)
+supersede 4.10.0 as a publication, but mark that earlier native migration
+NOT RUN. Publication alone does not mark an installer as an accepted
+native baseline. When freezing a newer candidate, check the latest public
+release, record the separately accepted installer identity for the intended
+lane, and verify the local bytes and publisher under the operator's policy.
+A candidate still on 4.10.0 cannot prove the historical migration. On a shared interactive Windows desktop, coordinate
 and serialize FlaUI use with any other development session first.
 Use MSI evidence version 5 from the updated harness. Both runs must report
 `rebootCheck: PASS`: a [Windows Installer restart result](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes) (3010 or 1641)
