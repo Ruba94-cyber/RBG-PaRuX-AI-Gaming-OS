@@ -194,8 +194,11 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", endpoint));
     }
 
-    [Fact]
-    public async Task EvaluationJobRoutesRequireDesktopTokenAndRejectUnsafeOrUnknownCandidates()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(CandidateEvaluationScope.ReasoningDiagnosticProfileId)]
+    [InlineData(CandidateEvaluationScope.CodingDiagnosticProfileId)]
+    public async Task EvaluationJobRoutesRequireDesktopTokenAndRejectUnsafeOrUnknownCandidates(string? profileId)
     {
         ModelDiscoveryCandidate candidate = Candidate(1);
         candidate.DeclaredLicense = "MIT";
@@ -222,7 +225,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         const string status = "/api/v1/models/evaluation-jobs/00000000000000000000000000000000";
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await client.PostAsJsonAsync(start, new StartCandidateEvaluationJobRequest
-                { ManagedFileName = "model.gguf" })).StatusCode);
+                { ManagedFileName = "model.gguf", QualityProfileId = profileId })).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(status)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await client.GetAsync("/api/v1/models/evaluation-jobs")).StatusCode);
@@ -230,26 +233,29 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         client.DefaultRequestHeaders.Add("X-PaRuX-Token", factory.Services.GetRequiredService<ServerState>().Token);
         Assert.Equal(HttpStatusCode.BadRequest,
             (await client.PostAsJsonAsync("/api/v1/models/discovery/bad/evaluation-jobs",
-                new StartCandidateEvaluationJobRequest { ManagedFileName = "model.gguf" })).StatusCode);
+                new StartCandidateEvaluationJobRequest { ManagedFileName = "model.gguf", QualityProfileId = profileId })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest,
             (await client.PostAsJsonAsync(start,
                 new StartCandidateEvaluationJobRequest { ManagedFileName = "../model.gguf" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest,
             (await client.PostAsJsonAsync(start, new { managedFileName = "model.gguf", path = "C:\\secret" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await client.PostAsJsonAsync(start, new StartCandidateEvaluationJobRequest
+                { ManagedFileName = "model.gguf", QualityProfileId = "unknown-diagnostic" })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,
             (await client.PostAsJsonAsync("/api/v1/models/discovery/" + new string('f', 64) + "/evaluation-jobs",
-                new StartCandidateEvaluationJobRequest { ManagedFileName = "model.gguf" })).StatusCode);
+                new StartCandidateEvaluationJobRequest { ManagedFileName = "model.gguf", QualityProfileId = profileId })).StatusCode);
         candidate.DeclaredLicense = "custom-research-only";
         store.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { candidate } });
         HttpResponseMessage changedLicense = await client.PostAsJsonAsync(start,
-            new StartCandidateEvaluationJobRequest { ManagedFileName = candidate.RepoFilePath.Split('/')[^1] });
+            new StartCandidateEvaluationJobRequest { ManagedFileName = candidate.RepoFilePath.Split('/')[^1], QualityProfileId = profileId });
         Assert.Equal(HttpStatusCode.Conflict, changedLicense.StatusCode);
         Assert.Equal("candidate_license_metadata_changed",
             (await changedLicense.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
         candidate.DeclaredLicense = "MIT";
         store.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { candidate } });
         HttpResponseMessage accepted = await client.PostAsJsonAsync(start,
-            new StartCandidateEvaluationJobRequest { ManagedFileName = candidate.RepoFilePath.Split('/')[^1] });
+            new StartCandidateEvaluationJobRequest { ManagedFileName = candidate.RepoFilePath.Split('/')[^1], QualityProfileId = profileId });
         Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
         CandidateEvaluationJobAccepted response = (await accepted.Content.ReadFromJsonAsync<CandidateEvaluationJobAccepted>())!;
         Assert.Equal(32, response.JobId.Length);
@@ -257,8 +263,17 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(jobPath)).StatusCode);
         List<CandidateEvaluationJobStatus> history = (await client.GetFromJsonAsync<List<CandidateEvaluationJobStatus>>(
             "/api/v1/models/evaluation-jobs"))!;
-        Assert.Contains(history, item => item.JobId == response.JobId && item.CandidateKey == candidate.Key);
+        var mirrored = Assert.Single(history, item => item.JobId == response.JobId && item.CandidateKey == candidate.Key);
         await blocking.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(profileId ?? CandidateEvaluationScope.ChatInstructionFollowingQualityProfileId, mirrored.QualityProfileId);
+        Assert.Equal(profileId, blocking.Profile);
+        if (profileId is not null)
+        {
+            Assert.True(CandidateEvaluationScope.IsExactSpecialistDiagnostic(mirrored.Capability, mirrored.QualitySuiteId,
+                mirrored.QualitySuiteVersion, mirrored.QualityProfileId, mirrored.QualityProfileVersion));
+            Assert.Null(mirrored.PerformanceWorkloadId);
+            Assert.Null(mirrored.Eligibility);
+        }
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(jobPath + "/cancel", null)).StatusCode);
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", start));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", jobPath));
@@ -278,7 +293,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
             using var browserStart = new HttpRequestMessage(HttpMethod.Post, start)
             {
                 Content = JsonContent.Create(new StartCandidateEvaluationJobRequest
-                    { ManagedFileName = "model.gguf" })
+                    { ManagedFileName = "model.gguf", QualityProfileId = profileId })
             };
             browserStart.Headers.Add("Cookie", cookie);
             browserStart.Headers.Add(WebAccessService.CsrfHeaderName, browser.CsrfToken);
@@ -1312,12 +1327,20 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
             throw new InvalidOperationException("The route fixture never runs model performance.");
     }
 
-    private sealed class BlockingQualityRunner : ICandidateTextQualityRunner
+    private sealed class BlockingQualityRunner : IProfiledCandidateTextQualityRunner
     {
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal string? Profile { get; private set; }
 
-        public async Task<CandidateTextQualityRunResult> RunAsync(string key, string file, CancellationToken ct)
+        public Task<CandidateTextQualityRunResult> RunProfileAsync(string key, string file, string qualityProfileId,
+            CancellationToken ct) => WaitAsync(qualityProfileId, ct);
+
+        public Task<CandidateTextQualityRunResult> RunAsync(string key, string file, CancellationToken ct) =>
+            WaitAsync(null, ct);
+
+        private async Task<CandidateTextQualityRunResult> WaitAsync(string? profileId, CancellationToken ct)
         {
+            Profile = profileId;
             Entered.TrySetResult();
             try { await Task.Delay(Timeout.Infinite, ct); }
             catch (OperationCanceledException) { }

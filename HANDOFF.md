@@ -1,3 +1,14 @@
+## 2026-12-09 — Verify specialist diagnostics at the Desktop owner boundary
+
+- The in-process HTTP fixture exercises both explicit specialist profile IDs and
+  the default evaluation. The Desktop owner can start and cancel the matching
+  profile; anonymous and browser sessions cannot start it, paired access remains
+  blocked, and an unknown profile is refused. Specialist job history carries no
+  performance workload or promotion eligibility.
+- Linux Release: 109 xUnit tests passed, including all 7 plan contracts.
+  The HTTP fixture uses a bounded stand-in runner and is not evidence of native
+  WinUI, a physical PC, GPU quality, or runtime cancellation.
+
 ## 2026-12-09 — Check code-reading quality without executing generated code
 
 - A separate eight-case Coding diagnostic covers code tracing, language semantics,
