@@ -198,7 +198,9 @@ public sealed class PrincipalRoleStoreTests : IDisposable
     {
         const string principal = "device:fixture-regrant";
         var registry = new InFlightRequestRegistry();
-        var store = new PrincipalRoleStore(FilePath, corporate: true, inFlight: registry, recordAudit: (_, _, _) => { });
+        var audit = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var store = new PrincipalRoleStore(FilePath, corporate: true, inFlight: registry,
+            recordAudit: (_, _, detail) => audit.Enqueue(detail));
         Assert.Null(store.SetAsDesktopOwner(principal, PrincipalRoles.Operator));
         DefaultHttpContext Request()
         {
@@ -243,6 +245,10 @@ public sealed class PrincipalRoleStoreTests : IDisposable
                 await finishRequests.Task;
             }));
             CancellationToken newToken = await newEntered.Task.WaitAsync(timeout.Token);
+            Assert.Collection(audit,
+                row => Assert.EndsWith("from=blocked to=operator", row),
+                row => Assert.EndsWith("from=operator to=blocked", row),
+                row => Assert.EndsWith("from=blocked to=operator", row));
             Assert.False(newToken.IsCancellationRequested);
             Assert.NotEqual(oldToken, newToken);
             releaseCallback.Set();

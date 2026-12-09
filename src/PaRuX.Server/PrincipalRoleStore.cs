@@ -26,6 +26,8 @@ public sealed class PrincipalRoleStore
     private readonly InFlightRequestRegistry _inFlight;
     private readonly Action<string, string, string> _recordAudit;
     private readonly object _gate = new();
+    private readonly object _auditGate = new();
+    private readonly Queue<(string Key, string Before, string After)> _pendingRoleAudit = new();
     private List<PrincipalRoleEntry> _items = new();
     private bool _healthy = true;
 
@@ -185,6 +187,7 @@ public sealed class PrincipalRoleStore
                 next.Add(new PrincipalRoleEntry { PrincipalId = key, Role = role, GrantedUtc = DateTime.UtcNow });
             }
             if (!Persist(next)) return "The role could not be saved.";
+            if (desktopAuthorized) _pendingRoleAudit.Enqueue((key, previous, role));
             // Snapshot the requests admitted by the old policy before a new
             // authorization can enter. A regrant is not part of this snapshot.
             if (Rank(role) < Rank(previous))
@@ -193,14 +196,25 @@ public sealed class PrincipalRoleStore
 
         // Never hold either admission lock while executing request callbacks.
         revocation?.Dispatch();
-        if (desktopAuthorized)
-        {
-            // Previous and new roles are validated constants. The target is never a raw
-            // device or browser ID. Legacy audit entries are left untouched.
-            _recordAudit("role.set", "desktop",
-                "target=" + CorporateAuditMiddleware.Actor(key) + " from=" + previous + " to=" + role);
-        }
+        if (desktopAuthorized) FlushRoleAuditInCommitOrder();
         return null;
+    }
+
+    private void FlushRoleAuditInCommitOrder()
+    {
+        // The policy gate is not held while writing. A later caller may flush
+        // an earlier committed transition whose cancellation is still pending.
+        lock (_auditGate)
+        {
+            while (true)
+            {
+                (string Key, string Before, string After) transition;
+                lock (_gate)
+                    if (!_pendingRoleAudit.TryDequeue(out transition)) return;
+                _recordAudit("role.set", "desktop", "target=" + CorporateAuditMiddleware.Actor(transition.Key)
+                    + " from=" + transition.Before + " to=" + transition.After);
+            }
+        }
     }
 
     private static int Rank(string role) => role switch { PrincipalRoles.Operator => 2, PrincipalRoles.Viewer => 1, _ => 0 };

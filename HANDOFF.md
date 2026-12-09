@@ -1,3 +1,18 @@
+## 2026-12-09 -- Keep local Corporate role audit in the committed order
+
+- This commit (base `1efcadab`) reserves an ordered pseudonymous audit
+  transition only after durable role persistence. A later owner operation
+  can drain an earlier committed transition even if that earlier operation
+  is still waiting for a cancellation callback, and writes occur outside the
+  role admission gate. Role permissions and the audit record format are unchanged.
+- 125 focused Release managed tests passed, zero failed or skipped.
+  A controlled old-request cleanup/regrant test verifies the exact
+  blocked→operator, operator→blocked, blocked→operator audit order without
+  cancelling the new authorized request.
+- Ordering is same-process only. This queue does not provide persisted
+  crash replay, independent anchoring or retention certification. The
+  native Corporate multi-device scenario remains NOT RUN.
+
 ## 2026-12-09 -- Withdraw exactly the requests admitted by the old Corporate role
 
 - This commit (base `3e014230`) binds request admission and role observation
