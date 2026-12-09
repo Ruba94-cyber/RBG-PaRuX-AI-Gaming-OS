@@ -100,7 +100,7 @@ internal sealed class GoalResearchHostedService : BackgroundService
                     if (run is null) continue;
                     admitted = true;
                     linked.CancelAfter(_timeout);
-                    await RunAsync(run, linked).ConfigureAwait(false);
+                    await RunAsync(run, linked, stoppingToken, gates).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
                 if (admitted) return; // A tick can start at most one collection, even on failure.
@@ -120,9 +120,11 @@ internal sealed class GoalResearchHostedService : BackgroundService
         }
     }
 
-    private async Task RunAsync(GoalResearchScheduleStore.ClaimedGoalResearchRun run, CancellationTokenSource cancellation)
+    private async Task RunAsync(GoalResearchScheduleStore.ClaimedGoalResearchRun run, CancellationTokenSource cancellation,
+        CancellationToken hostStopping, (CancellationToken Gaming, CancellationToken Internet, CancellationToken Stop) gates)
     {
         var ct = cancellation.Token;
+        bool hasCheckpoint = run.RecoveredCollection is not null;
         using var watchDone = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var watch = WatchRunStopAsync(run, cancellation, watchDone.Token);
         try
@@ -138,11 +140,12 @@ internal sealed class GoalResearchHostedService : BackgroundService
                 return;
             }
 
-            if (run.RecoveredCollection is null && !run.TryStageCollection(result, ct))
+            if (!hasCheckpoint && !run.TryStageCollection(result, ct))
             {
                 WarnState();
                 return;
             }
+            hasCheckpoint = true;
             CheckAvailable(run, cancellation);
 
             // Keep the exact claim and the same Stop/Gaming/Internet/host gates
@@ -198,7 +201,14 @@ internal sealed class GoalResearchHostedService : BackgroundService
         }
         catch (Exception ex) when (ex is OperationCanceledException or InternetAccessDisabledException)
         {
-            if (!run.TryComplete(GoalResearchRunOutcome.Interrupted)) WarnState();
+            // These gates suspend work, not the owner's consent. Park only a
+            // complete private checkpoint; never replay an unfinished search.
+            // Releasing this execution lease leaves the same claim available
+            // when the gates reopen. Stop, revocation and deadlines still settle.
+            bool park = ex is OperationCanceledException && hasCheckpoint
+                && (hostStopping.IsCancellationRequested || gates.Gaming.IsCancellationRequested)
+                && !gates.Internet.IsCancellationRequested && !gates.Stop.IsCancellationRequested && !run.MustStop;
+            if (!park && !run.TryComplete(GoalResearchRunOutcome.Interrupted)) WarnState();
         }
         catch (Exception ex) when (IsStateFailure(ex) || ex is HttpRequestException)
         {

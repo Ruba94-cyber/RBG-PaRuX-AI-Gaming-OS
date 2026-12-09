@@ -490,6 +490,87 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("gaming", true)]
+    [InlineData("shutdown", true)]
+    [InlineData("explicit-stop", false)]
+    [InlineData("internet-off", false)]
+    public async Task A_confirmed_temporary_gate_parks_a_checkpoint_but_stop_and_revocation_settle(
+        string interrupt, bool shouldResume)
+    {
+        string revision = ApproveDraft("Propose a 3D printable mount.");
+        _clock.Now = _clock.Now.AddHours(1);
+        using var gaming = new CancellationTokenSource();
+        using var internet = new CancellationTokenSource();
+        using var shutdown = new CancellationTokenSource();
+        CancellationToken gamingGate = gaming.Token, internetGate = internet.Token;
+        int localCalls = 0, searchCalls = 0, pageCalls = 0, designCalls = 0;
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) =>
+        {
+            localCalls++;
+            return Task.FromResult<GoalResearchStageOutput?>(new(stage == GoalResearchStage.ExtractEvidence ? Evidence : Idea,
+                "fixture.gguf", "standard", false));
+        });
+        using var host = new GoalResearchHostedService(Schedules,
+            () => !gamingGate.IsCancellationRequested && !internetGate.IsCancellationRequested,
+            () => (gamingGate, internetGate, CancellationToken.None),
+            (_, _, _) => { searchCalls++; return Task.FromResult(Leads()); },
+            (request, _) =>
+            {
+                pageCalls++;
+                return Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now,
+                    new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date")));
+            },
+            _clock, TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance, pipeline, async (_, ct) =>
+            {
+                if (++designCalls == 1)
+                {
+                    if (interrupt == "explicit-stop")
+                    {
+                        var active = Schedules.Read(revision)!.ActiveRun!;
+                        Assert.True(Schedules.RequestRunStop(revision, active.RunId, null, default));
+                    }
+                    if (interrupt == "shutdown") await shutdown.CancelAsync();
+                    else if (interrupt == "internet-off")
+                    {
+                        await internet.CancelAsync();
+                        await gaming.CancelAsync();
+                    }
+                    else await gaming.CancelAsync();
+                    ct.ThrowIfCancellationRequested();
+                }
+                return new PrintableModelResponse { StlBase64 = "c3Rs", PreviewPngBase64 = "cG5n" };
+            });
+
+        await host.TickAsync(shutdown.Token);
+        var interrupted = Schedules.Read(revision)!;
+        Assert.Null(interrupted.LastCollection);
+        Assert.Equal(shouldResume, interrupted.ActiveRun is not null);
+        Assert.Equal(shouldResume, interrupted.StagedDraft is not null);
+        Assert.Equal(shouldResume ? null : GoalResearchRunOutcome.Interrupted, interrupted.LastOutcome);
+        Assert.Equal(1, designCalls);
+
+        // A closed Gaming/Internet epoch cannot dispatch the parked task.
+        if (interrupt != "shutdown") await host.TickAsync(default);
+        Assert.Equal(1, designCalls);
+        gamingGate = internetGate = CancellationToken.None;
+        await host.TickAsync(default);
+
+        var final = Schedules.Read(revision)!;
+        Assert.Null(final.ActiveRun);
+        Assert.Null(final.StagedDraft);
+        Assert.Equal(1, searchCalls);
+        Assert.Equal(1, pageCalls);
+        Assert.Equal(2, localCalls);
+        Assert.Equal(shouldResume ? 2 : 1, designCalls);
+        if (shouldResume)
+        {
+            Assert.Equal(GoalResearchRunOutcome.Completed, final.LastOutcome);
+            Assert.Equal(interrupted.ActiveRun, final.LastCollection!.Run);
+        }
+        else Assert.Null(final.LastCollection);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Draft_save_keeps_only_the_proven_new_or_previous_pair_and_leaves_unowned_files(bool reject)

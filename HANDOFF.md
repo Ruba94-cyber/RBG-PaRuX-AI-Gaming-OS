@@ -1,3 +1,18 @@
+## 2026-12-09 -- Resume an approved goal after Gaming or Core suspension
+
+- This commit (base `5686966`) parks work only after a complete private
+  checkpoint and a confirmed Gaming cancellation or graceful Core
+  shutdown. Once admission reopens, the same claim resumes without
+  another search; a saved printable text draft skips the model stages.
+- An explicit Stop, Internet revocation, the global Stop gate, a local
+  deadline or an unfinished collection still settles the claim instead
+  of restarting it. Retaining a checkpoint does not share its contents.
+- The previous build settled both resumable interruption cases. Those
+  regressions and two terminal controls are covered by 228 passing
+  Linux-managed tests (0 failures or skips). Live game transitions,
+  native Core shutdown, actual local models and physical Android were
+  NOT RUN.
+
 ## 2026-12-09 -- Resume printable design from validated saved text
 
 - This commit (base `8baf840`) checkpoints ready printable text before
