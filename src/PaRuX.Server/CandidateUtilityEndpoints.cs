@@ -255,21 +255,9 @@ internal static class CandidateUtilityEndpoints
                     return Results.BadRequest(new { error = "invalid_measured_shortlist" });
                 foreach (JsonElement item in document.RootElement.EnumerateArray())
                 {
-                    if (item.ValueKind != JsonValueKind.Object)
+                    if (!TryReadEvidenceSelection(item, out var selected))
                         return Results.BadRequest(new { error = "invalid_measured_shortlist" });
-                    string? key = null;
-                    string? file = null;
-                    foreach (JsonProperty property in item.EnumerateObject())
-                    {
-                        if (property.Value.ValueKind != JsonValueKind.String)
-                            return Results.BadRequest(new { error = "invalid_measured_shortlist" });
-                        if (key is null && property.NameEquals("candidateKey")) key = property.Value.GetString();
-                        else if (file is null && property.NameEquals("managedFileName")) file = property.Value.GetString();
-                        else return Results.BadRequest(new { error = "invalid_measured_shortlist" });
-                    }
-                    if (key is null || file is null)
-                        return Results.BadRequest(new { error = "invalid_measured_shortlist" });
-                    selection.Add(new(key, file));
+                    selection.Add(selected);
                 }
             }
             catch (JsonException)
@@ -305,6 +293,29 @@ internal static class CandidateUtilityEndpoints
         return Results.Ok(result);
     }
 
+    private static bool TryReadEvidenceSelection(JsonElement element,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CandidateUtilityComparisonRequest? selected)
+    {
+        selected = null;
+        if (element.ValueKind != JsonValueKind.Object) return false;
+        string? key = null, file = null;
+        try
+        {
+            foreach (JsonProperty property in element.EnumerateObject())
+            {
+                if (property.Value.ValueKind != JsonValueKind.String) return false;
+                if (key is null && property.NameEquals("candidateKey")) key = property.Value.GetString();
+                else if (file is null && property.NameEquals("managedFileName")) file = property.Value.GetString();
+                else return false;
+            }
+        }
+        // JSON framing can be valid even when a string has an unmatched surrogate.
+        catch (InvalidOperationException) { return false; }
+        if (key is null || file is null) return false;
+        selected = new(key, file);
+        return true;
+    }
+
     private static async Task<IResult> ReadVerifiedSpeedAsync(HttpContext context, SemaphoreSlim gate,
         CandidateEvidenceService evidence, ITextPerformanceRuntime runtime, Func<bool> isGamingActive,
         CancellationToken cancellationToken)
@@ -324,8 +335,7 @@ internal static class CandidateUtilityEndpoints
 
         try
         {
-            string? candidateKey = null;
-            string? fileName = null;
+            CandidateUtilityComparisonRequest? selected;
             using (var inputBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             using (var body = new BoundedReadStream(context.Request.Body, MaximumSpeedReadRequestBytes))
             {
@@ -334,19 +344,8 @@ internal static class CandidateUtilityEndpoints
                 {
                     using JsonDocument document = await JsonDocument.ParseAsync(body,
                         new JsonDocumentOptions { MaxDepth = 3 }, inputBudget.Token).ConfigureAwait(false);
-                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    if (!TryReadEvidenceSelection(document.RootElement, out selected))
                         return Results.BadRequest(new { error = "invalid_verified_speed_request" });
-                    foreach (JsonProperty property in document.RootElement.EnumerateObject())
-                    {
-                        if (property.Value.ValueKind != JsonValueKind.String)
-                            return Results.BadRequest(new { error = "invalid_verified_speed_request" });
-                        if (property.NameEquals("candidateKey") && candidateKey is null)
-                            candidateKey = property.Value.GetString();
-                        else if (property.NameEquals("managedFileName") && fileName is null)
-                            fileName = property.Value.GetString();
-                        else
-                            return Results.BadRequest(new { error = "invalid_verified_speed_request" });
-                    }
                 }
                 catch (JsonException)
                 {
@@ -363,9 +362,10 @@ internal static class CandidateUtilityEndpoints
                 }
             }
 
+            string candidateKey = selected.CandidateKey, fileName = selected.ManagedFileName;
             if (!ModelDiscoveryIdentity.IsSafeKey(candidateKey)
                 || !ModelDownloadProvenanceManifestStore.IsSafeFileName(fileName)
-                || !fileName!.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+                || !fileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
                 return Results.BadRequest(new { error = "invalid_verified_speed_request" });
             if (isGamingActive()) return GamingConflict();
 
@@ -376,7 +376,7 @@ internal static class CandidateUtilityEndpoints
             try
             {
                 observation = await evidence.TryReadVerifiedDecodeSpeedAsync(
-                    candidateKey!, fileName!, runtime, work.Token).ConfigureAwait(false);
+                    candidateKey, fileName, runtime, work.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
                 && work.IsCancellationRequested)

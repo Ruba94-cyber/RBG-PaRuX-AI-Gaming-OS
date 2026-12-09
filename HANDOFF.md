@@ -1,3 +1,14 @@
+## 2026-12-09 -- Reject unusable model evidence selections
+
+- Verified-speed and measured-shortlist, including Trending, share the
+  same two-field selector decoder. A JSON envelope with an unusable
+  Unicode string returns a typed 400 before catalog, ledger or model I/O.
+  No model is downloaded, compared, selected or promoted by bad input.
+- Linux Release: 62 tests passed, zero failures or skips, including four
+  authenticated HTTP regressions plus shortlist, ownership and plan
+  contracts. Native model benchmarking and promotion acceptance remain
+  NOT RUN; AUTO authority is unchanged.
+
 ## 2026-12-09 -- Select a matched game controller profile from Playnite
 
 - An owner-armed pad can reuse its saved profile for one verified native

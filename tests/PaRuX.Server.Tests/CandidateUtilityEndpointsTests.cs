@@ -104,6 +104,28 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
         Assert.False(payload.RootElement.GetProperty("routingChanged").GetBoolean());
     }
 
+    [Theory]
+    [InlineData("verified-speed", false, "candidateKey", "invalid_verified_speed_request")]
+    [InlineData("verified-speed", false, "managedFileName", "invalid_verified_speed_request")]
+    [InlineData("measured-shortlist", true, "candidateKey", "invalid_measured_shortlist")]
+    [InlineData("measured-shortlist?cohort=trending", true, "managedFileName", "invalid_measured_shortlist")]
+    public async Task Evidence_reads_refuse_unusable_json_strings_before_inspecting_model_files(
+        string action, bool list, string field, string reason)
+    {
+        using HttpClient client = AuthorizedClient();
+        string key = field == "candidateKey" ? "\\uD800" : new string('a', 64);
+        string file = field == "managedFileName" ? "\\uD800" : "fixture.gguf";
+        string json = "{\"candidateKey\":\"" + key + "\",\"managedFileName\":\"" + file + "\"}";
+        using var content = new StringContent(list ? "[" + json + "]" : json,
+            System.Text.Encoding.UTF8, "application/json");
+        using var response = await client.PostAsync("/api/v1/models/candidate-utility/" + action, content);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(reason, payload.RootElement.GetProperty("error").GetString());
+    }
+
     [Fact]
     public async Task Measured_shortlist_requires_owner_and_returns_no_winner_without_policy()
     {
