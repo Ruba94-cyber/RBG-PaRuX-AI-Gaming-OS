@@ -191,11 +191,16 @@ internal sealed class GoalResearchScheduleStore
             finally { execution?.Dispose(); }
         });
 
-    private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome, GoalResearchBatchResult? result = null, CancellationToken ct = default, GoalResearchDraftResult? draft = null)
+    private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome, GoalResearchBatchResult? result = null,
+        CancellationToken ct = default) => TryComplete(claim, outcome, result, ct, null, out _);
+
+    private bool TryComplete(GoalResearchRunClaim claim, GoalResearchRunOutcome outcome, GoalResearchBatchResult? result,
+        CancellationToken ct, GoalResearchDraftResult? draft, out GoalResearchDraft? replacedDraft)
     {
         if (!Enum.IsDefined(outcome) || (outcome == GoalResearchRunOutcome.Completed && result is null))
             throw new ArgumentOutOfRangeException(nameof(outcome));
-        return WithSchedule(claim.Revision, create: false, (approval, state) =>
+        GoalResearchDraft? previous = null;
+        bool written = WithSchedule(claim.Revision, create: false, (approval, state) =>
         {
             if (state?.ActiveRun != claim) return false;
             if (state.StopRequestedRunId == claim.RunId)
@@ -216,8 +221,11 @@ internal sealed class GoalResearchScheduleStore
                     ? GoalResearchRunOutcome.Completed : GoalResearchRunOutcome.Failed;
             }
             Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim, StopRequestedRunId = null }, ct);
+            if (draft?.Draft is not null) previous = state.LastCollection?.DraftResult?.Draft;
             return true;
         });
+        replacedDraft = previous;
+        return written;
     }
 
     /// <summary>Hold through all work and cleanup, then record the outcome. Disposing
@@ -253,12 +261,17 @@ internal sealed class GoalResearchScheduleStore
                 return _execution is not null && owner.TryComplete(Claim, GoalResearchRunOutcome.Completed, result, ct);
         }
 
-        internal bool TrySaveDraft(GoalResearchBatchResult result, GoalResearchDraftResult draft, CancellationToken ct)
+        internal bool TrySaveDraft(GoalResearchBatchResult result, GoalResearchDraftResult draft, CancellationToken ct) =>
+            TrySaveDraft(result, draft, ct, out _);
+
+        internal bool TrySaveDraft(GoalResearchBatchResult result, GoalResearchDraftResult draft, CancellationToken ct,
+            out GoalResearchDraft? replacedDraft)
         {
             ArgumentNullException.ThrowIfNull(result);
             ArgumentNullException.ThrowIfNull(draft);
+            replacedDraft = null;
             lock (_gate)
-                return _execution is not null && owner.TryComplete(Claim, GoalResearchRunOutcome.Completed, result, ct, draft);
+                return _execution is not null && owner.TryComplete(Claim, GoalResearchRunOutcome.Completed, result, ct, draft, out replacedDraft);
         }
 
         public void Dispose()

@@ -51,7 +51,10 @@ public sealed class GoalResearchObjectsTests : IDisposable
         var second = await AddAsync(Draft("tray"), _folder, (_, _) => Task.FromResult(Made()), () => { }, TimeSpan.FromMinutes(1), default);
 
         Assert.True(File.Exists(Path.Combine(_folder, first.Ideas[0].StlFile!)));
-        GoalResearchObjects.Prune(_folder, second);
+        string unrelated = Path.Combine(_folder, "idea-9-11223344.stl");
+        File.WriteAllText(unrelated, "unowned");
+        GoalResearchObjects.PruneSuperseded(_folder, first, second);
+        Assert.Equal("unowned", File.ReadAllText(unrelated));
         Assert.False(File.Exists(Path.Combine(_folder, first.Ideas[0].StlFile!)));
         Assert.True(File.Exists(Path.Combine(_folder, second.Ideas[0].StlFile!)));
     }
@@ -151,6 +154,9 @@ public sealed class GoalResearchObjectsTests : IDisposable
         Assert.Equal("png", await File.ReadAllTextAsync(Path.ChangeExtension(oldStl, ".png")));
         Assert.False(File.Exists(newStl));
         Assert.False(File.Exists(Path.ChangeExtension(newStl, ".png")));
+        await File.WriteAllTextAsync(newStl, "later occupant");
+        prepared.DiscardUnpublishedFiles();
+        Assert.Equal("later occupant", await File.ReadAllTextAsync(newStl));
     }
 
     [Fact]

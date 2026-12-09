@@ -310,8 +310,10 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         else Assert.Equal(Passage, Assert.Single(state.LastCollection.DraftResult.Draft!.Evidence).Quote);
     }
 
-    [Fact]
-    public async Task Rejected_save_after_design_cleans_the_new_files_and_keeps_the_previous_receipt()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Draft_save_keeps_only_the_proven_new_or_previous_pair_and_leaves_unowned_files(bool reject)
     {
         string revision = ApproveDraft("Propose a 3D printable mount.");
         _clock.Now = _clock.Now.AddHours(1);
@@ -324,7 +326,7 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
                 new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"))),
             drafts: pipeline, design: (_, _) =>
             {
-                if (++designs == 2) _clock.Now = _clock.Now.AddMinutes(-1);
+                if (++designs == 2 && reject) _clock.Now = _clock.Now.AddMinutes(-1);
                 return Task.FromResult(new PrintableModelResponse { StlBase64 = "c3Rs", PreviewPngBase64 = "cG5n" });
             });
 
@@ -338,17 +340,34 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Equal("stl", await File.ReadAllTextAsync(previousStl));
         Assert.Equal("png", await File.ReadAllTextAsync(previousPreview));
 
+        string unowned = Path.Combine(folder, "idea-9-11223344.stl");
+        await File.WriteAllTextAsync(unowned, "unowned");
         _clock.Now = before.NextDueUtc!.Value;
         await host.TickAsync(default);
         var after = Schedules.Read(revision)!;
         Assert.Equal(2, designs);
-        Assert.Equal(GoalResearchRunOutcome.Interrupted, after.LastOutcome);
-        Assert.Equal(before.LastCollection.Run, after.LastCollection!.Run);
-        Assert.NotEqual(before.LastCollection.Run, after.LastSettledRun);
-        Assert.Equal(previous, Assert.Single(after.LastCollection.DraftResult!.Draft!.Ideas).StlFile);
-        Assert.Equal(2, Directory.GetFiles(folder).Length);
-        Assert.Equal("stl", await File.ReadAllTextAsync(previousStl));
-        Assert.Equal("png", await File.ReadAllTextAsync(previousPreview));
+        Assert.Equal("unowned", await File.ReadAllTextAsync(unowned));
+        Assert.Equal(3, Directory.GetFiles(folder).Length);
+        string kept = Assert.Single(after.LastCollection!.DraftResult!.Draft!.Ideas).StlFile!;
+        if (reject)
+        {
+            Assert.Equal(GoalResearchRunOutcome.Interrupted, after.LastOutcome);
+            Assert.Equal(before.LastCollection.Run, after.LastCollection.Run);
+            Assert.NotEqual(before.LastCollection.Run, after.LastSettledRun);
+            Assert.Equal(previous, kept);
+        }
+        else
+        {
+            Assert.Equal(GoalResearchRunOutcome.Completed, after.LastOutcome);
+            Assert.NotEqual(before.LastCollection.Run, after.LastCollection.Run);
+            Assert.Equal(after.LastCollection.Run, after.LastSettledRun);
+            Assert.NotEqual(previous, kept);
+            Assert.False(File.Exists(previousStl));
+            Assert.False(File.Exists(previousPreview));
+        }
+        string keptStl = Path.Combine(folder, kept);
+        Assert.Equal("stl", await File.ReadAllTextAsync(keptStl));
+        Assert.Equal("png", await File.ReadAllTextAsync(Path.ChangeExtension(keptStl, ".png")));
     }
 
     [Fact]

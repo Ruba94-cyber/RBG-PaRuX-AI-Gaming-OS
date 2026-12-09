@@ -1,3 +1,13 @@
+## 2026-12-09 — Retire only artifacts from the exact replaced receipt
+
+- After a new printable draft is saved, cleanup uses the previous receipt returned
+  by that same commit. Unreferenced or unowned files are not swept by name, and a
+  repeated discard cannot affect a later occupant of an old path.
+- Linux Release: 196 xUnit tests passed, including all 7 plan contracts. Temporary
+  schedule regression checks both successful replacement and a rejected save;
+  unrelated files survive both. Native Windows sharing, interrupted-file recovery
+  and physical printability remain NOT RUN.
+
 ## 2026-12-09 — Keep draft files on the right side of the save boundary
 
 - Printable pairs are owned explicitly from design through insertion of the schedule

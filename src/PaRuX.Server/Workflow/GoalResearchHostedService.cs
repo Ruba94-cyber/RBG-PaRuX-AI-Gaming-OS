@@ -132,13 +132,14 @@ internal sealed class GoalResearchHostedService : BackgroundService
                 var prepared = await GoalResearchObjects.PrepareAsync(body, folder, _design,
                     () => CheckAvailable(run, cancellation), GoalResearchObjects.Budget, ct).ConfigureAwait(false);
                 bool attemptedSave = false;
+                GoalResearchDraft? replaced;
                 try
                 {
                     CheckAvailable(run, cancellation);
                     attemptedSave = true;
                     // False is a stale claim; cancellation is checked before the atomic state move.
                     // An uncertain I/O failure during the move is not proof of non-publication.
-                    if (!run.TrySaveDraft(result, draft with { Draft = prepared.Draft }, ct))
+                    if (!run.TrySaveDraft(result, draft with { Draft = prepared.Draft }, ct, out replaced))
                     {
                         prepared.DiscardUnpublishedFiles();
                         WarnState();
@@ -150,11 +151,11 @@ internal sealed class GoalResearchHostedService : BackgroundService
                     prepared.DiscardUnpublishedFiles();
                     throw;
                 }
-                if (prepared.Draft.Ideas.Any(idea => idea.StlFile is not null))
-                    GoalResearchObjects.Prune(folder, prepared.Draft);
+                if (replaced is not null && prepared.Draft.Ideas.Any(idea => idea.StlFile is not null))
+                    GoalResearchObjects.PruneSuperseded(folder, replaced, prepared.Draft);
                 return;
             }
-            if (!run.TrySaveDraft(result, draft, ct)) WarnState();
+            if (!run.TrySaveDraft(result, draft, ct, out _)) WarnState();
         }
         catch (Exception ex) when (ex is OperationCanceledException or InternetAccessDisabledException)
         {

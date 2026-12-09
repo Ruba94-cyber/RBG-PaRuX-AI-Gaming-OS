@@ -19,9 +19,13 @@ internal static class GoalResearchObjects
 
     internal sealed class PreparedDraft(GoalResearchDraft draft, string folder, IReadOnlyList<string> owned)
     {
+        private IReadOnlyList<string>? _owned = owned;
         internal GoalResearchDraft Draft { get; } = draft;
 
-        internal void DiscardUnpublishedFiles() => DiscardPairs(folder, owned);
+        internal void DiscardUnpublishedFiles()
+        {
+            if (Interlocked.Exchange(ref _owned, null) is { } files) DiscardPairs(folder, files);
+        }
     }
 
     internal static async Task<PreparedDraft> PrepareAsync(GoalResearchDraft draft, string folder,
@@ -130,17 +134,14 @@ internal static class GoalResearchObjects
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    /// <summary>After the draft is saved, removes the files no saved idea points to.</summary>
-    internal static void Prune(string folder, GoalResearchDraft saved)
+    /// <summary>Only the previous receipt returned by the successful commit authorizes cleanup.
+    /// The folder may also contain unrelated files or a pair from an uncertain write; never enumerate it.</summary>
+    internal static void PruneSuperseded(string folder, GoalResearchDraft replaced, GoalResearchDraft saved)
     {
-        try
-        {
-            if (!Directory.Exists(folder)) return;
-            var keep = saved.Ideas.Select(idea => idea.StlFile).OfType<string>()
-                .SelectMany(file => new[] { file, Path.ChangeExtension(file, ".png") }).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (string file in Directory.EnumerateFiles(folder, "idea-*"))
-                if (!keep.Contains(Path.GetFileName(file))) File.Delete(file);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        var keep = saved.Ideas.Select(idea => idea.StlFile).OfType<string>()
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var superseded = replaced.Ideas.Select(idea => idea.StlFile).OfType<string>()
+            .Where(file => IsFileName(file) && !keep.Contains(file)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        DiscardPairs(folder, superseded);
     }
 }
