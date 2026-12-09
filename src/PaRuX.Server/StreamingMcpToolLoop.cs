@@ -668,22 +668,95 @@ internal sealed class StreamingMcpToolLoop
 
     private sealed class TurnResult
     {
-        private ChatTokenUsage? _reportedUsage, _reportedTimings;
+        private readonly ExplicitUsageSnapshot _terminalUsage = new();
+        private readonly ExplicitUsageSnapshot _mixedUsage = new();
+        private ChatTokenUsage? _reportedTimings;
 
         public void CaptureUsage(JsonObject frame)
         {
-            // Keep explicit OpenAI usage and llama timings separate. Whichever
-            // arrives last, explicit provider counts take precedence.
-            if (frame["usage"] is JsonObject usage &&
-                ChatTokenUsageParser.TryParse(new JsonObject { ["usage"] = usage.DeepClone() }.ToJsonString()) is { } counts)
-                _reportedUsage = ChatTokenUsageParser.Merge(_reportedUsage, counts);
+            // OpenAI-style dedicated usage frames take precedence over a
+            // snapshot carried with a content/finish delta. Do not combine
+            // counts across those two phases or hide conflicting final frames.
+            if (frame["usage"] is JsonNode usage)
+            {
+                var phase = frame["choices"] is JsonArray { Count: > 0 } ? _mixedUsage : _terminalUsage;
+                phase.Capture(usage);
+            }
             if (frame["timings"] is JsonObject timings &&
                 ChatTokenUsageParser.TryParse(new JsonObject { ["timings"] = timings.DeepClone() }.ToJsonString()) is { } rates)
                 _reportedTimings = ChatTokenUsageParser.Merge(_reportedTimings, rates);
         }
 
-        public ChatTokenUsage? GetUsage() => _reportedUsage is null
-            ? _reportedTimings : ChatTokenUsageParser.Merge(_reportedTimings, _reportedUsage);
+        public ChatTokenUsage? GetUsage() => (_terminalUsage.Observed ? _terminalUsage : _mixedUsage).ApplyTo(_reportedTimings);
+
+        private sealed class ExplicitUsageSnapshot
+        {
+            private ChatTokenUsage? _reportedUsage;
+            private int? _reportedTotal;
+            private bool _invalid;
+
+            public bool Observed => _invalid || _reportedUsage is not null || _reportedTotal.HasValue;
+
+            public void Capture(JsonNode node)
+            {
+                if (_invalid) return;
+                try
+                {
+                    if (node is not JsonObject usage
+                        || !TryReadCount(usage, "prompt_tokens", out int? prompt)
+                        || !TryReadCount(usage, "completion_tokens", out int? completion)
+                        || !TryReadCount(usage, "total_tokens", out int? total)
+                        || Conflicts(_reportedUsage?.PromptTokens, prompt)
+                        || Conflicts(_reportedUsage?.CompletionTokens, completion)
+                        || Conflicts(_reportedTotal, total))
+                    {
+                        _invalid = true;
+                        return;
+                    }
+
+                    prompt ??= _reportedUsage?.PromptTokens;
+                    completion ??= _reportedUsage?.CompletionTokens;
+                    total ??= _reportedTotal;
+                    long known = (long)(prompt ?? 0) + (completion ?? 0);
+                    if (total is int reported && (known > reported
+                        || (prompt.HasValue && completion.HasValue && known != reported)))
+                    {
+                        _invalid = true;
+                        return;
+                    }
+                    if (prompt.HasValue || completion.HasValue)
+                        _reportedUsage = new ChatTokenUsage { PromptTokens = prompt, CompletionTokens = completion };
+                    _reportedTotal = total;
+                }
+                catch (ArgumentException) // Duplicate object members cannot certify usage.
+                {
+                    _invalid = true;
+                }
+            }
+
+            private static bool Conflicts(int? first, int? second) => first.HasValue && second.HasValue && first != second;
+
+            private static bool TryReadCount(JsonObject entry, string name, out int? count)
+            {
+                count = null;
+                if (!entry.TryGetPropertyValue(name, out JsonNode? field)) return true;
+                if (field is not JsonValue value || !value.TryGetValue(out int number) || number < 0) return false;
+                count = number;
+                return true;
+            }
+
+            public ChatTokenUsage? ApplyTo(ChatTokenUsage? timings)
+            {
+                // A conflicting explicit count is unknown, not permission to
+                // use another source. A partial explicit total cannot be
+                // completed by timing counters; independent rates can remain.
+                if ((_invalid || _reportedTotal.HasValue) && timings != null)
+                    timings = timings with { PromptTokens = null, CompletionTokens = null,
+                        CachedPromptTokens = _invalid ? null : timings.CachedPromptTokens };
+                return _invalid || _reportedUsage is null
+                    ? timings : ChatTokenUsageParser.Merge(timings, _reportedUsage);
+            }
+        }
 
         public StringBuilder Content { get; } = new();
         public StringBuilder Reasoning { get; } = new();

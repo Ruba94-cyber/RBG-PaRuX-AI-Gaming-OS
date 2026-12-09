@@ -226,6 +226,68 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
         Assert.Equal("Result.", Text(h));
     }
 
+    [Theory]
+    [InlineData("{\"prompt_tokens\":8,\"completion_tokens\":3,\"total_tokens\":12}")]
+    [InlineData("{\"prompt_tokens\":9}")]
+    [InlineData("{\"completion_tokens\":-1}")]
+    [InlineData("{\"prompt_tokens\":8,\"prompt_tokens\":8}")]
+    public async Task Conflicting_explicit_usage_is_not_replaced_by_timing_counts(string secondUsage)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, Usage(8, 3)),
+            new Step(0, "data: {\"choices\":[],\"usage\":" + secondUsage + "}"),
+            new Step(0, Timings(5, 3, 3)), new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        Assert.Equal("Result.", Text(h));
+        Assert.DoesNotContain(Payloads(h), p => p["usage"] is not null);
+        var frame = Assert.Single(Payloads(h), p => p["timings"] is not null);
+        Assert.Equal(20.0, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Null(frame["timings"]!["cache_n"]);
+        Assert.Empty(h.ToolInvocations);
+    }
+
+    [Fact]
+    public async Task Coherent_repeated_and_complementary_reports_are_counted_once()
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":8,\"total_tokens\":11}}"),
+            new Step(0, Usage(8, null)), new Step(0, Usage(null, 3)),
+            new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        var frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(8, frame["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(3, frame["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(11, frame["usage"]!["total_tokens"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task Declared_total_does_not_derive_or_borrow_a_missing_count()
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":8,\"total_tokens\":11}}"),
+            new Step(0, Timings(5, 3, 4)), new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        var frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(8, frame["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Null(frame["usage"]!["completion_tokens"]);
+        Assert.Null(frame["usage"]!["total_tokens"]);
+    }
+
     [Fact]
     public async Task Missing_round_count_is_not_reported_as_a_complete_total()
     {

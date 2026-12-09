@@ -1,3 +1,15 @@
+## 2026-12-09 -- Keep inconsistent MCP token reports out of reply totals
+
+- Dedicated usage reports retain precedence over usage sent alongside
+  text or finish choices. Within the selected phase, contradictory,
+  malformed or duplicate fields cannot contribute counts; a missing
+  count is not recovered from a stated total or from timing counters.
+  Independent timing rates and the streamed reply are unchanged.
+- Linux Release: 84 targeted tests passed with zero failures or
+  skips. Local synthetic streams exercise the production tool-loop
+  parser and existing tool admission, with no external provider call.
+  Actual per-provider token parity and Windows Chat display are NOT RUN.
+
 ## 2026-12-09 -- Keep audio completion with its initiating preview
 
 - Normal Chat Read Aloud and storyboard narration use an attempt-specific
