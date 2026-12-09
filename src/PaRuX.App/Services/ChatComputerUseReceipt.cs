@@ -61,6 +61,17 @@ internal static class ChatComputerUseReceipt
         return new LocalChatComputerUseOutcome(attemptId, Serialize(receipt, attestation));
     }
 
+    internal static LocalChatComputerUseOutcome? CaptureDirectLaunch(Conversation owner, ChatMessage reply, bool returnedHandle)
+    {
+        if (owner.IsIncognito || reply.Role != "assistant") return null;
+        string? scope = BoundCompletedReplyId(owner.Id, reply.MessageId, reply.Content);
+        if (scope == null) return null;
+        Guid attemptId = Guid.NewGuid();
+        ComputerUseGuiRunReceipt receipt = ComputerUseGuiRunTrace.LocalLaunchDispatch(returnedHandle);
+        return new LocalChatComputerUseOutcome(attemptId,
+            Serialize(receipt, WindowsComputerUseReceiptKey.TrySign(scope, attemptId, receipt)));
+    }
+
     internal static string Serialize(ComputerUseGuiRunReceipt receipt, ComputerUseReceiptBundle? attestation)
         => JsonSerializer.Serialize(new
         {
@@ -82,6 +93,16 @@ internal static class ChatComputerUseReceipt
         if (!WindowsComputerUseReceiptKey.TryVerify(scope, attempt, json, out bool hasActions))
             return "Local Computer Use receipt could not be verified";
         int? actions = hasActions ? WindowsComputerUseReceiptKey.TryVerifyActions(scope, attempt, json) : null;
+        // The exact receipt is already verified. Only the signed discriminator
+        // selects this fixed line; never trust a launcher message as evidence.
+        using JsonDocument parsed = JsonDocument.Parse(json);
+        JsonElement receipt = parsed.RootElement.GetProperty("guiRunReceipt");
+        if (receipt.TryGetProperty("reasonCode", out JsonElement reason)
+            && reason.ValueKind == JsonValueKind.String
+            && reason.GetString() == ComputerUseGuiRunTrace.LocalLaunchDispatchReason)
+            baseline = receipt.GetProperty("actionsDelivered").GetInt32() == 1
+                ? "Local launch returned a process handle; app effect was not verified"
+                : "Local launch was attempted; no process handle was recorded";
         return baseline + " · local signature verified" +
             (actions is int count ? $" · {count} signed dispatch outcomes" : "");
     }

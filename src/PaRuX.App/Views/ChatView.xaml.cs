@@ -1603,6 +1603,25 @@ namespace PaRuX.Views
                     ComputerActionResult result = await ComputerUseService.ExecuteAsync(message.ActionPayload);
                     ShowTransientStatus(result.Message);
                     runComputerAction.Content = result.Message;
+                    if (result.ShellCallAttempted && !approvalConversation.IsIncognito
+                        && ReferenceEquals(approvalConversation, ChatSession.Current.Conversation)
+                        && approvalConversation.Messages.Contains(message))
+                    {
+                        ChatMessage observed = ChatSession.Current.AppendLiveAssistantMessage();
+                        ConversationBranching.EnsureMessageId(observed);
+                        // The former status message remains transient. The
+                        // new stored evidence never copies paths or shell diagnostics.
+                        observed.Content = result.ShellReturnedProcessHandle
+                            ? T("A local launch returned a process handle.", "L'avvio locale ha restituito un handle di processo.")
+                            : T("A local launch was attempted.", "È stato tentato un avvio locale.");
+                        observed.IsError = !result.Success;
+                        observed.IsStreaming = false;
+                        observed.LocalComputerUseReceipt = ChatComputerUseReceipt.CaptureDirectLaunch(approvalConversation,
+                            observed, result.ShellReturnedProcessHandle);
+                        ChatSession.Current.NotifyMessageUpdated(observed);
+                        ChatSession.Current.Persist();
+                        HistoryStore.TrySaveLocalComputerUseReceipt(approvalConversation, observed);
+                    }
                 };
                 actions.Children.Add(runComputerAction);
             }

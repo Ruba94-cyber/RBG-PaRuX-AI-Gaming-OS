@@ -23,6 +23,8 @@ namespace PaRuX.Services
     {
         public bool Success { get; set; }
         public string Message { get; set; } = string.Empty;
+        internal bool ShellCallAttempted { get; set; }
+        internal bool ShellReturnedProcessHandle { get; set; }
     }
 
     /// <summary>
@@ -249,6 +251,7 @@ namespace PaRuX.Services
                     return new ComputerActionResult { Message = "That exact app approval is no longer valid. Request a new launch." };
             }
 
+            bool shellCallAttempted = false, shellReturnedProcessHandle = false;
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -260,14 +263,17 @@ namespace PaRuX.Services
                 var info = new ProcessStartInfo { FileName = plan.Executable, UseShellExecute = true }; // parux:shell-execute-reviewed
                 if (!string.IsNullOrWhiteSpace(plan.Arguments)) info.Arguments = plan.Arguments;
                 // Disposing the diagnostic handle does not close the launched application.
+                shellCallAttempted = true;
                 using Process? process = Process.Start(info);
-                if (process == null) return new ComputerActionResult { Message = plan.Name + " did not start." };
+                shellReturnedProcessHandle = process is not null;
+                if (process == null) return new ComputerActionResult
+                { ShellCallAttempted = true, Message = plan.Name + " did not return a process handle." };
                 await Task.Delay(900, cancellationToken).ConfigureAwait(false);
                 bool? alive;
                 try { alive = !process.HasExited; }
                 catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException
                     or System.ComponentModel.Win32Exception) { alive = null; }
-                return ComputerUseAppLaunchPolicy.ClassifyLaunchObservation(alive, plan.BuiltIn) switch
+                ComputerActionResult result = ComputerUseAppLaunchPolicy.ClassifyLaunchObservation(alive, plan.BuiltIn) switch
                 {
                     ComputerUseAppLaunchPolicy.LaunchObservation.Running => new ComputerActionResult
                     { Success = true, Message = plan.Name + " opened and its process was verified." },
@@ -278,6 +284,9 @@ namespace PaRuX.Services
                     _ => new ComputerActionResult
                     { Message = "Windows returned a launch handle for " + plan.Name + ", but its process status could not be verified." }
                 };
+                result.ShellCallAttempted = shellCallAttempted;
+                result.ShellReturnedProcessHandle = shellReturnedProcessHandle;
+                return result;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -288,7 +297,11 @@ namespace PaRuX.Services
             catch (Exception ex)
             {
                 Log.Write("Computer action failed: " + ex);
-                return new ComputerActionResult { Message = "Couldn't open " + plan.Name + ": " + ex.Message };
+                return new ComputerActionResult
+                {
+                    ShellCallAttempted = shellCallAttempted, ShellReturnedProcessHandle = shellReturnedProcessHandle,
+                    Message = "Couldn't open " + plan.Name + ": " + ex.Message
+                };
             }
         }
 

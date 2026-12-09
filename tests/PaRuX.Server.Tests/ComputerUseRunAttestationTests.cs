@@ -38,6 +38,40 @@ public sealed class ComputerUseRunAttestationTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Local_launch_receipt_attests_only_the_shell_observation(bool returnedHandle)
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt receipt = ComputerUseGuiRunTrace.LocalLaunchDispatch(returnedHandle);
+        Assert.False(receipt.GoalReported);
+        Assert.False(receipt.ReadyForIndependentVerifier);
+        Assert.Equal(0, receipt.FinalReadbackChecks);
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt));
+        var actions = Assert.IsType<ComputerUseActionAttestation[]>(
+            ComputerUseRunAttestation.SignActions(signer, TaskId, run, receipt));
+        Assert.Equal(returnedHandle, Assert.Single(actions).Dispatched);
+        string signed = ActionEnvelope(receipt, run, actions);
+        Assert.True(ComputerUseRunAttestation.Verify(signer, TaskId, signed, Stamp, out _, RunId));
+        Assert.Equal(1, ComputerUseRunAttestation.VerifyActions(signer, TaskId, signed, Stamp, RunId));
+    }
+
+    [Fact]
+    public void Local_launch_reason_does_not_attest_any_gui_observation()
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var invalid = new ComputerUseGuiRunReceipt
+        {
+            SchemaVersion = 1, Outcome = "incomplete", ReasonCode = ComputerUseGuiRunTrace.LocalLaunchDispatchReason,
+            Assurance = "executor-reported-not-independently-attested",
+            ActionsAttempted = 1, ActionsDelivered = 1, ActionDeliveryOrdinalMask = 1, StepsTaken = 1,
+            UiAssertionsPassed = 1
+        };
+        Assert.Null(ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, invalid));
+    }
+
     [Fact]
     public void Action_signatures_cover_all_ordinals_with_distinct_dispatch_outcomes()
     {

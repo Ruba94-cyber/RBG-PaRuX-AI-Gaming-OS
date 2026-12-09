@@ -204,7 +204,9 @@ internal static class ComputerUseRunAttestation
         bool reason = r.Outcome switch
         {
             "cancelled" => r.ReasonCode == "execution_cancelled",
-            "incomplete" => r.ReasonCode == "no_valid_completion",
+            "incomplete" => r.ReasonCode == "no_valid_completion"
+                || (r.ReasonCode == ComputerUseGuiRunTrace.LocalLaunchDispatchReason
+                    && IsRedactedLocalLaunchDispatch(r)),
             "unverified" => r.ReasonCode is "assertion_count_conflict" or "missing_ui_assertion"
                 or "final_readback_unverified" or "stale_assertion" or "evidence_incomplete",
             "ready_for_independent_verifier" => r.ReasonCode == "handoff_only",
@@ -222,6 +224,13 @@ internal static class ComputerUseRunAttestation
             && r.FinalDistinctControlsVerified is >= 0 and <= 8 && r.FinalDistinctWindowsVerified is >= 0 and <= 8
             && r.FinalDistinctWindowsVerified <= r.FinalDistinctControlsVerified && r.StepsTaken is >= 0 and <= 15;
     }
+
+    private static bool IsRedactedLocalLaunchDispatch(ComputerUseGuiRunReceipt r) =>
+        !r.GuiTestRequired && !r.FinalControlReadbackVerified && !r.GoalReported
+        && !r.ReadyForIndependentVerifier && r.ActionsAttempted == 1 && r.StepsTaken == 1
+        && r.ActionsDelivered is 0 or 1 && r.ActionDeliveryOrdinalMask == (uint)r.ActionsDelivered
+        && r.UiAssertionsPassed == 0 && r.UiAssertionsFailed == 0 && r.FinalReadbackChecks == 0
+        && r.FinalReadbackFailures == 0 && r.FinalDistinctControlsVerified == 0 && r.FinalDistinctWindowsVerified == 0;
 
     private static bool Count(int n) => n is >= 0 and <= 100;
 }

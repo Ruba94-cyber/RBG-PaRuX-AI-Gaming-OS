@@ -1612,7 +1612,9 @@ namespace PaRuX.Services
                 Content = T("Opening **", "Apertura di **") + plan.Name + "**…",
                 IsStreaming = true
             };
-            Conversation.Messages.Add(reply);
+            Conversation owner = Conversation;
+            ConversationBranching.EnsureMessageId(reply);
+            owner.Messages.Add(reply);
             MessageAdded?.Invoke(reply);
 
             var cts = new CancellationTokenSource();
@@ -1624,9 +1626,17 @@ namespace PaRuX.Services
             try
             {
                 ComputerActionResult result = await ComputerUseService.ExecuteAsync(
-                    ComputerUseService.SerializePlan(plan)).ConfigureAwait(false);
+                    ComputerUseService.SerializePlan(plan), cts.Token).ConfigureAwait(false);
                 reply.Content = result.Message;
                 reply.IsError = !result.Success;
+                if (result.ShellCallAttempted && ReferenceEquals(owner, Conversation))
+                    reply.LocalComputerUseReceipt = ChatComputerUseReceipt.CaptureDirectLaunch(owner, reply,
+                        result.ShellReturnedProcessHandle);
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                reply.Content = T("Local launch stopped. An already opened app is not closed automatically.",
+                    "Avvio locale interrotto. Un'app già aperta non viene chiusa automaticamente.");
             }
             catch (Exception ex)
             {
@@ -1643,7 +1653,11 @@ namespace PaRuX.Services
                 try { cts.Dispose(); } catch { }
                 MessageUpdated?.Invoke(reply);
                 RaiseState();
-                Persist();
+                if (ReferenceEquals(owner, Conversation))
+                {
+                    PersistConversation(owner, localCheckpoint: false);
+                    HistoryStore.TrySaveLocalComputerUseReceipt(owner, reply);
+                }
             }
         }
 

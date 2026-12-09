@@ -13,6 +13,21 @@ namespace PaRuX.Services
     internal sealed class ComputerUseGuiRunTrace
     {
         internal const int MaxEvents = 100;
+        internal const string LocalLaunchDispatchReason = "local_launch_dispatch";
+
+        internal static ComputerUseGuiRunReceipt LocalLaunchDispatch(bool returnedHandle)
+        {
+            // The producer observed only the shell call and whether a process
+            // handle was returned. Neither proves a visible app or a user goal.
+            return new ComputerUseGuiRunReceipt
+            {
+                SchemaVersion = 1, Outcome = "incomplete", ReasonCode = LocalLaunchDispatchReason,
+                Assurance = "executor-reported-not-independently-attested",
+                ActionsAttempted = 1, ActionsDelivered = returnedHandle ? 1 : 0,
+                ActionDeliveryOrdinalMask = returnedHandle ? 1u : 0u, StepsTaken = 1
+            };
+        }
+
         private uint _deliveryOrdinals;
         private bool _canWitnessDeliveryOrder = true;
         internal int ActionsAttempted { get; private set; }

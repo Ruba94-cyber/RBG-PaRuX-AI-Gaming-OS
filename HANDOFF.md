@@ -1,3 +1,18 @@
+## 2026-12-09 -- Sign redacted shell observations for direct Chat launches
+
+- This commit (base `c0eabbfa`) applies the existing device-local receipt
+  key to a returned shell-launch observation in normal Chat, for an
+  exact completed reply after Allow once or pre-authorization. The
+  signed data records one attempted shell call and whether it returned
+  a process handle. It never asserts goal completion, independent
+  verification, native UI effects or approval. No path, command line
+  or PID is included in the receipt. Incognito and preflight refusals
+  are unchanged. Cancellation does not close an already opened app.
+- 571 focused managed tests passed, with 0 optional/native cases
+  not run in this slice. Ephemeral ECDSA verifies both redacted outcomes.
+  Native WinUI, Windows CNG and real application behavior remain NOT RUN;
+  cancelled in-flight launch evidence is not added here.
+
 ## 2026-12-09 -- Do not report a launch as observed on missing process status
 
 - This commit (base `5bac7e88`) keeps the existing allowlist and Windows
