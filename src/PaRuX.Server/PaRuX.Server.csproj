@@ -17,6 +17,8 @@
     <Description>RBG – PaRuX AI &amp; Gaming OS Server - local AI backend and workstation control plane</Description>
     <RootNamespace>PaRuX.Server</RootNamespace>
   </PropertyGroup>
+  <Import Project="TypeScriptSyntaxPack.targets" />
+
   <!-- The driverless XInput shim (scripts\build-xinput-shim.ps1) travels with the Core when it has been built. -->
   <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)..\..\artifacts\xinput-shim\x64\parux_xinput.dll')">
     <None Include="..\..\artifacts\xinput-shim\**\parux_xinput.dll" Link="xinput-shim\%(RecursiveDir)%(Filename)%(Extension)"

@@ -1,0 +1,13 @@
+<Project>
+  <Import Project="../../../src/PaRuX.Server/TypeScriptSyntaxPack.targets" />
+  <!-- Exercises the production input and output targets without compiling or
+       publishing PaRuX itself. Only the exact optional assets are copied. -->
+  <Target Name="PrepareForPublish" />
+  <Target Name="Publish" DependsOnTargets="PrepareForPublish">
+    <Copy SourceFiles="@(_PaRuXTypeScriptSyntaxAsset)" DestinationFiles="@(_PaRuXTypeScriptSyntaxAsset->'$(PublishDir)/%(Link)')" />
+    <WriteLinesToFile File="$(PublishDir)/typescript-syntax/unknown.txt"
+                      Lines="extra output fixture" Overwrite="true" Condition="'$(ExtraOutput)' == 'true'" />
+    <WriteLinesToFile File="$(PublishDir)/typescript-syntax/worker.mjs"
+                      Lines="changed output fixture" Overwrite="true" Condition="'$(BreakOutput)' == 'true'" />
+  </Target>
+</Project>

@@ -1,0 +1,55 @@
+<Project>
+  <!-- No default input. A packaging operator may opt in with a prepared, verified
+       Windows x64 pack. A Server publish never downloads or starts the toolchain. -->
+  <ItemGroup Condition="'$(PaRuXTypeScriptSyntaxPackDirectory)' != '' and '$(RuntimeIdentifier)' == 'win-x64'">
+    <_PaRuXTypeScriptSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXTypeScriptSyntaxPackDirectory)))/node.exe"
+                                Link="typescript-syntax/node.exe"
+                                ExpectedHash="48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e" />
+    <_PaRuXTypeScriptSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXTypeScriptSyntaxPackDirectory)))/worker.mjs"
+                                Link="typescript-syntax/worker.mjs"
+                                ExpectedHash="f913d68a75e377509e0a60fafa49d53ebc70dcceb57f4f8c09f110d6ad49bc59" />
+    <_PaRuXTypeScriptSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXTypeScriptSyntaxPackDirectory)))/LICENSE"
+                                Link="typescript-syntax/LICENSE"
+                                ExpectedHash="64baf6633cdbe45fcb8c0cabcb9c278b325b1ff1f828b51481d4e4e2b4c8c7c6" />
+    <_PaRuXTypeScriptSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXTypeScriptSyntaxPackDirectory)))/node_modules/typescript/LICENSE.txt"
+                                Link="typescript-syntax/node_modules/typescript/LICENSE.txt"
+                                ExpectedHash="a7d00bfd54525bc694b6e32f64c7ebcf5e6b7ae3657be5cc12767bce74654a47" />
+    <_PaRuXTypeScriptSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXTypeScriptSyntaxPackDirectory)))/node_modules/typescript/ThirdPartyNoticeText.txt"
+                                Link="typescript-syntax/node_modules/typescript/ThirdPartyNoticeText.txt"
+                                ExpectedHash="1af3c68039c57e539422da82a4faada506ce6d0ea6f90e0b699d02dbcdb7a90c" />
+    <_PaRuXTypeScriptSyntaxAsset Include="$([MSBuild]::Escape($(PaRuXTypeScriptSyntaxPackDirectory)))/node_modules/typescript/lib/typescript.js"
+                                Link="typescript-syntax/node_modules/typescript/lib/typescript.js"
+                                ExpectedHash="569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39" />
+    <None Include="@(_PaRuXTypeScriptSyntaxAsset)" CopyToPublishDirectory="Always" />
+  </ItemGroup>
+
+  <Target Name="VerifyPaRuXTypeScriptSyntaxInput" BeforeTargets="PrepareForPublish"
+          Condition="'$(PaRuXTypeScriptSyntaxPackDirectory)' != ''">
+    <Error Condition="'$(RuntimeIdentifier)' != 'win-x64'"
+           Text="The optional TypeScript syntax pack requires a win-x64 publish." />
+    <Error Condition="'@(_PaRuXTypeScriptSyntaxAsset->Count())' != '6'"
+           Text="The optional TypeScript syntax pack is not an exact six-file layout." />
+    <GetFileHash Files="@(_PaRuXTypeScriptSyntaxAsset)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_PaRuXVerifiedSyntaxInput" />
+    </GetFileHash>
+    <Error Condition="'%(_PaRuXVerifiedSyntaxInput.FileHash)' != '%(_PaRuXVerifiedSyntaxInput.ExpectedHash)'"
+           Text="The optional TypeScript syntax pack has an input with an unverified SHA-256." />
+  </Target>
+
+  <Target Name="VerifyPaRuXTypeScriptSyntaxOutput" AfterTargets="Publish">
+    <Error Condition="'$(PaRuXTypeScriptSyntaxPackDirectory)' == '' and Exists('$(PublishDir)/typescript-syntax')"
+           Text="A leftover optional TypeScript syntax pack is present. Use a fresh publish directory." />
+    <ItemGroup Condition="'$(PaRuXTypeScriptSyntaxPackDirectory)' != ''">
+      <_PaRuXPublishedSyntaxAsset Include="@(_PaRuXTypeScriptSyntaxAsset->'$(PublishDir)/%(Link)')" />
+      <_PaRuXObservedPublishedSyntaxAsset Include="$(PublishDir)/typescript-syntax/**/*" />
+    </ItemGroup>
+    <Error Condition="'$(PaRuXTypeScriptSyntaxPackDirectory)' != '' and '@(_PaRuXObservedPublishedSyntaxAsset->Count())' != '6'"
+           Text="The published optional TypeScript syntax pack contains an unexpected set of files." />
+    <GetFileHash Files="@(_PaRuXPublishedSyntaxAsset)" Algorithm="SHA256"
+                 Condition="'$(PaRuXTypeScriptSyntaxPackDirectory)' != ''">
+      <Output TaskParameter="Items" ItemName="_PaRuXVerifiedSyntaxOutput" />
+    </GetFileHash>
+    <Error Condition="'%(_PaRuXVerifiedSyntaxOutput.FileHash)' != '%(_PaRuXVerifiedSyntaxOutput.ExpectedHash)'"
+           Text="The optional TypeScript syntax pack has a published file with an unverified SHA-256." />
+  </Target>
+</Project>

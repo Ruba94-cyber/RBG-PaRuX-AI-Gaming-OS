@@ -1,3 +1,17 @@
+## 2026-12-09 -- Opt in to verified TypeScript assets at Windows x64 publish
+
+- This commit (base `80f15f0`) keeps regular distributions unchanged.
+  An authorized release build may pass the full path of a prepared
+  pack as `-p:PaRuXTypeScriptSyntaxPackDirectory` for `-r win-x64`.
+  SDK publish checks six input and output hashes, rejects a non-x64
+  target, rejects changed or unrelated output, and refuses an
+  unrequested leftover pack. It never downloads or starts tooling.
+- Seven Linux PowerShell/MSBuild fixture checks passed. A separate
+  framework-dependent SDK fixture published for win-x64 and produced
+  the exact six assets with the expected layout. It did not build,
+  install, sign, or publish a PaRuX release.
+- Native Windows package verification and launch were NOT RUN.
+
 ## 2026-12-09 -- Use verified TypeScript syntax in V2 repository sync
 
 - This commit (base `27f49b3`) wires one optional app-owned TypeScript
