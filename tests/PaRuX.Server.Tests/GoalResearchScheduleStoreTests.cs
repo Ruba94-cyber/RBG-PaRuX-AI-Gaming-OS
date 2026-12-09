@@ -77,6 +77,30 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
     }
 
     [Fact]
+    public void Extraction_must_match_exact_passages_and_cannot_be_substituted_at_completion()
+    {
+        var (revision, batch, draft) = PrintableFixture();
+        var store = Open();
+        using var run = store.TryClaim(revision, allowLocalDraft: true)!;
+        Assert.True(run.TryStageCollection(batch));
+        var extraction = new GoalResearchDraftExtraction(_clock.Now, draft.Evidence, draft.ExtractionModel, false, null);
+        var altered = extraction with { Evidence = [new(1, "A text not found in this exact source.")] };
+        Assert.Throws<InvalidOperationException>(() => run.TryStageExtraction(altered));
+        Assert.Null(store.Read(revision)!.StagedExtraction);
+        Assert.True(run.TryStageExtraction(extraction));
+        Assert.False(run.TryStageExtraction(extraction with { ModelFile = "another-model.gguf" }));
+
+        var rebound = draft with { ExtractionModel = "another-model.gguf" };
+        Assert.Throws<InvalidOperationException>(() => run.TryStagePrintableDraft(rebound, _clock.Now));
+        Assert.Throws<InvalidOperationException>(() =>
+            run.TrySaveDraft(batch, new(GoalResearchDraftOutcome.Ready, rebound), default));
+        Assert.Null(store.Read(revision)!.LastCollection);
+        Assert.True(run.TryStagePrintableDraft(draft, _clock.Now));
+        Assert.True(run.TrySaveDraft(batch, new(GoalResearchDraftOutcome.Ready, draft), default));
+        Assert.Null(store.Read(revision)!.StagedExtraction);
+    }
+
+    [Fact]
     public void A_printable_checkpoint_cannot_use_expired_evidence_or_replace_its_saved_text()
     {
         var (revision, batch, draft) = PrintableFixture();

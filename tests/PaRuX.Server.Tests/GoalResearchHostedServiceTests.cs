@@ -432,6 +432,81 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Completed_extraction_resumes_only_synthesis_unless_the_owner_stopped_that_exact_run(bool stopped)
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        using var shutdown = new CancellationTokenSource();
+        var synthesisEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<GoalResearchStage> initialStages = [];
+        var firstPipeline = new GoalResearchDraftPipeline(async (stage, _, _, _, token) =>
+        {
+            initialStages.Add(stage);
+            if (stage == GoalResearchStage.ExtractEvidence)
+                return new(Evidence, "initial-extract.gguf", "standard", false);
+            synthesisEntered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return null;
+        });
+        using var initial = Host((_, _, _) => Task.FromResult(Leads()),
+            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now,
+                new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"))),
+            drafts: firstPipeline);
+        Task running = initial.TickAsync(shutdown.Token);
+        GoalResearchRunClaim prior;
+        try
+        {
+            await synthesisEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var inProgress = Schedules.Read(revision)!;
+            prior = Assert.IsType<GoalResearchRunClaim>(inProgress.ActiveRun);
+            var checkpoint = Assert.IsType<GoalResearchExtractionCheckpoint>(inProgress.StagedExtraction);
+            Assert.Equal(Passage, Assert.Single(checkpoint.Extraction.Evidence).Quote);
+            Assert.Null(inProgress.LastCollection);
+            Assert.Null(GoalResearchScheduleView.Read(Approvals, Schedules, revision)!.LastCollection);
+            if (stopped) Assert.True(Schedules.RequestRunStop(revision, prior.RunId, null, default));
+        }
+        finally
+        {
+            await shutdown.CancelAsync();
+            await running.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        Assert.Equal(new[] { GoalResearchStage.ExtractEvidence, GoalResearchStage.SynthesizeDraft }, initialStages);
+        var settledOrParked = Schedules.Read(revision)!;
+        Assert.Equal(!stopped, settledOrParked.ParkedForAvailability);
+        Assert.Equal(!stopped, settledOrParked.StagedExtraction is not null);
+
+        _clock.Now = _clock.Now.AddMinutes(2);
+        List<GoalResearchStage> resumedStages = [];
+        var secondPipeline = new GoalResearchDraftPipeline((stage, _, _, data, _) =>
+        {
+            resumedStages.Add(stage);
+            Assert.Equal(GoalResearchStage.SynthesizeDraft, stage);
+            Assert.Contains(Passage, data, StringComparison.Ordinal);
+            return Task.FromResult<GoalResearchStageOutput?>(new(Idea, "resumed-synthesis.gguf", "reasoning", false));
+        });
+        using var next = Host((_, _, _) => throw new InvalidOperationException("Research must not be repeated."),
+            (_, _) => throw new InvalidOperationException("Reading must not be repeated."), drafts: secondPipeline);
+        await next.TickAsync(default);
+        var finished = Schedules.Read(revision)!;
+        Assert.Equal(stopped ? GoalResearchRunOutcome.Interrupted : GoalResearchRunOutcome.Completed, finished.LastOutcome);
+        Assert.Equal(prior, finished.LastSettledRun);
+        Assert.Null(finished.StagedExtraction);
+        if (stopped)
+        {
+            Assert.Empty(resumedStages);
+            Assert.Null(finished.LastCollection);
+            return;
+        }
+        Assert.Equal(GoalResearchStage.SynthesizeDraft, Assert.Single(resumedStages));
+        var draft = Assert.IsType<GoalResearchDraft>(finished.LastCollection?.DraftResult?.Draft);
+        Assert.Equal("initial-extract.gguf", draft.ExtractionModel);
+        Assert.Equal("resumed-synthesis.gguf", draft.SynthesisModel);
+        Assert.Equal(Passage, Assert.Single(draft.Evidence).Quote);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Orphaned_printable_text_resumes_design_without_repeating_models_or_search(bool stopped)
     {
         string revision = ApproveDraft("Propose a 3D printable mount.");

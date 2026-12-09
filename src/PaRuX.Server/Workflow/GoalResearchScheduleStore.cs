@@ -12,6 +12,8 @@ internal sealed record GoalResearchCollectionReceipt(GoalResearchRunClaim Run, D
     GoalResearchBatchResult Result, GoalResearchDraftResult? DraftResult = null);
 internal sealed record GoalResearchDraftCheckpoint(GoalResearchRunClaim Run, string SourceSha256,
     DateTimeOffset StartedUtc, DateTimeOffset SavedUtc, GoalResearchDraft Draft);
+internal sealed record GoalResearchExtractionCheckpoint(GoalResearchRunClaim Run, string SourceSha256,
+    DateTimeOffset SavedUtc, GoalResearchDraftExtraction Extraction);
 internal sealed record GoalResearchScheduleState(
     [property: JsonRequired] int Schema, [property: JsonRequired] string Revision, [property: JsonRequired] bool Enabled,
     [property: JsonRequired] DateTimeOffset? NextDueUtc, [property: JsonRequired] GoalResearchRunClaim? ActiveRun,
@@ -19,7 +21,8 @@ internal sealed record GoalResearchScheduleState(
     string? PairedDeviceId = null, Guid? StopRequestedRunId = null, bool ShareDraftWithPhone = false,
     GoalResearchCollectionReceipt? StagedCollection = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchDraftCheckpoint? StagedDraft = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ParkedForAvailability = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ParkedForAvailability = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchExtractionCheckpoint? StagedExtraction = null);
 
 /// <summary>Private recurring schedule and claim journal. A live filesystem lease ties
 /// completion and orphan recovery to the exact run; this store does not dispatch work.</summary>
@@ -183,11 +186,13 @@ internal sealed class GoalResearchScheduleStore
                 if (state.ActiveRun is not null)
                 {
                     if (state.Enabled && state.StopRequestedRunId is null && state.StagedCollection is { } stage
-                        && stage.SavedUtc <= now && (state.StagedDraft?.SavedUtc ?? stage.SavedUtc) <= now)
+                        && stage.SavedUtc <= now && (state.StagedDraft?.SavedUtc ?? stage.SavedUtc) <= now
+                        && (state.StagedExtraction?.SavedUtc ?? stage.SavedUtc) <= now)
                     {
                         // A complete, exact collection was already saved. No recovery path may
                         // repeat its public requests or execute a staged draft while unavailable.
                         if (state.StagedDraft is { } draftStage) VerifySourceBinding(draftStage, stage);
+                        if (state.StagedExtraction is { } extractionStage) VerifyStagedExtraction(extractionStage, stage, exact: true);
                         if (recoverOnly || !allowLocalDraft)
                         {
                             if (!state.ParkedForAvailability) Write(state with { ParkedForAvailability = true });
@@ -198,7 +203,7 @@ internal sealed class GoalResearchScheduleStore
                             Write(state with { NextDueUtc = due ? now.AddMinutes(approval.IntervalMinutes) : state.NextDueUtc,
                                 ParkedForAvailability = false });
                         var resumed = new ClaimedGoalResearchRun(this, approval, state.ActiveRun, execution, draftRecipe,
-                            stage.Result, state.StagedDraft?.Draft);
+                            stage.Result, state.StagedDraft?.Draft, state.StagedExtraction?.Extraction);
                         execution = null;
                         return resumed;
                     }
@@ -211,6 +216,7 @@ internal sealed class GoalResearchScheduleStore
                         StopRequestedRunId = null,
                         StagedCollection = null,
                         StagedDraft = null,
+                        StagedExtraction = null,
                         ParkedForAvailability = false,
                         NextDueUtc = due ? now.AddMinutes(approval.IntervalMinutes) : state.NextDueUtc,
                     });
@@ -241,6 +247,39 @@ internal sealed class GoalResearchScheduleStore
             return true;
         });
 
+    private bool TryStageExtraction(GoalResearchRunClaim claim, GoalResearchDraftExtraction extraction,
+        CancellationToken ct) => WithSchedule(claim.Revision, create: false, (_, state) =>
+    {
+        if (state?.ActiveRun != claim || state.StagedCollection is not { } sources
+            || state.StagedExtraction is not null || state.StagedDraft is not null)
+            return false;
+        if (state.StopRequestedRunId == claim.RunId)
+            throw new OperationCanceledException("Stop was requested for this research run.");
+        var saved = _clock.GetUtcNow();
+        if (extraction.StartedUtc < sources.SavedUtc || saved < extraction.StartedUtc)
+            throw new OperationCanceledException("The extraction checkpoint has inconsistent timestamps.");
+        var checkpoint = new GoalResearchExtractionCheckpoint(claim, CollectionSha256(sources), saved, extraction);
+        VerifyStagedExtraction(checkpoint, sources, exact: true);
+        Write(state with { StagedExtraction = checkpoint }, ct);
+        return true;
+    });
+
+    private static void VerifyStagedExtraction(GoalResearchExtractionCheckpoint checkpoint, GoalResearchCollectionReceipt sources, bool exact)
+    {
+        if (checkpoint.Run != sources.Run || !GoalResearchApprovalStore.IsRevision(checkpoint.SourceSha256)
+            || !string.Equals(checkpoint.SourceSha256, CollectionSha256(sources), StringComparison.Ordinal)
+            || checkpoint.Extraction is not { } extraction || extraction.StartedUtc < sources.SavedUtc
+            || checkpoint.SavedUtc < extraction.StartedUtc || !GoalResearchDraftPipeline.IsValidExtraction(extraction, sources.Result, exact))
+            throw InvalidState();
+    }
+
+    private static void VerifyDraftExtraction(GoalResearchDraftCheckpoint draft, GoalResearchExtractionCheckpoint extraction)
+    {
+        if (draft.StartedUtc != extraction.Extraction.StartedUtc || draft.SavedUtc < extraction.SavedUtc
+            || !GoalResearchDraftPipeline.MatchesExtraction(draft.Draft, extraction.Extraction))
+            throw InvalidState();
+    }
+
     private bool TryStagePrintableDraft(GoalResearchRunClaim claim, GoalResearchDraft draft, DateTimeOffset started,
         CancellationToken ct) => WithSchedule(claim.Revision, create: false, (_, state) =>
     {
@@ -253,6 +292,7 @@ internal sealed class GoalResearchScheduleStore
             throw new OperationCanceledException("The draft checkpoint has inconsistent timestamps.");
         var checkpoint = new GoalResearchDraftCheckpoint(claim, CollectionSha256(sources), started, saved, draft);
         VerifyStagedDraft(checkpoint, sources, _approvals.ReadDraftRecipe(claim.Revision));
+        if (state.StagedExtraction is { } extraction) VerifyDraftExtraction(checkpoint, extraction);
         Write(state with { StagedDraft = checkpoint }, ct);
         return true;
     });
@@ -324,15 +364,18 @@ internal sealed class GoalResearchScheduleStore
                 VerifyDraftResult(draft, _approvals.ReadDraftRecipe(claim.Revision), sources);
                 if (state.StagedDraft is { } draftCheckpoint)
                     VerifyPrintableCompletion(draftCheckpoint, state.StagedCollection ?? throw InvalidState(), draft);
+                if (state.StagedExtraction is { } extraction && draft?.Draft is { } completed
+                    && !GoalResearchDraftPipeline.MatchesExtraction(completed, extraction.Extraction)) throw InvalidState();
                 DateTimeOffset savedUtc = _clock.GetUtcNow();
-                if (savedUtc < (state.StagedDraft?.SavedUtc ?? claim.ClaimedUtc))
+                if (savedUtc < (state.StagedDraft?.SavedUtc ?? state.StagedExtraction?.SavedUtc ?? claim.ClaimedUtc))
                     throw new OperationCanceledException("The clock moved backwards during this research run.");
                 collection = new GoalResearchCollectionReceipt(claim, savedUtc, sources, draft);
                 outcome = sources.Pages.Count > 0 && (draft is null || draft.Outcome == GoalResearchDraftOutcome.Ready)
                     ? GoalResearchRunOutcome.Completed : GoalResearchRunOutcome.Failed;
             }
             Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim,
-                StopRequestedRunId = null, StagedCollection = null, StagedDraft = null, ParkedForAvailability = false }, ct);
+                StopRequestedRunId = null, StagedCollection = null, StagedDraft = null, StagedExtraction = null,
+                ParkedForAvailability = false }, ct);
             if (draft?.Draft is not null) previous = state.LastCollection?.DraftResult?.Draft;
             return true;
         });
@@ -344,7 +387,8 @@ internal sealed class GoalResearchScheduleStore
     /// without an outcome makes the journal eligible for interrupted recovery.</summary>
     internal sealed class ClaimedGoalResearchRun(GoalResearchScheduleStore owner, GoalResearchScopeApproval approval,
         GoalResearchRunClaim claim, FileStream execution, GoalResearchDraftRecipe? recipe,
-        GoalResearchBatchResult? recoveredCollection = null, GoalResearchDraft? recoveredDraft = null) : IDisposable
+        GoalResearchBatchResult? recoveredCollection = null, GoalResearchDraft? recoveredDraft = null,
+        GoalResearchDraftExtraction? recoveredExtraction = null) : IDisposable
     {
         private FileStream? _execution = execution;
         private readonly object _gate = new();
@@ -354,6 +398,7 @@ internal sealed class GoalResearchScheduleStore
         internal GoalResearchDraftRecipe? Recipe { get; } = recipe;
         internal GoalResearchBatchResult? RecoveredCollection { get; } = recoveredCollection;
         internal GoalResearchDraft? RecoveredDraft { get; } = recoveredDraft;
+        internal GoalResearchDraftExtraction? RecoveredExtraction { get; } = recoveredExtraction;
 
         internal bool MustStop
         {
@@ -380,6 +425,13 @@ internal sealed class GoalResearchScheduleStore
             ArgumentNullException.ThrowIfNull(result);
             lock (_gate)
                 return _execution is not null && owner.TryStageCollection(Claim, result, ct);
+        }
+
+        internal bool TryStageExtraction(GoalResearchDraftExtraction extraction, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(extraction);
+            lock (_gate)
+                return _execution is not null && owner.TryStageExtraction(Claim, extraction, ct);
         }
 
         internal bool TryStagePrintableDraft(GoalResearchDraft draft, DateTimeOffset started, CancellationToken ct = default)
@@ -476,8 +528,13 @@ internal sealed class GoalResearchScheduleStore
                 throw InvalidState();
             state = state with { StagedCollection = stage with { Result = stagedSources } };
         }
+        if (state.StagedExtraction is { } extractionStage)
+            VerifyStagedExtraction(extractionStage, state.StagedCollection ?? throw InvalidState(), exact: false);
         if (state.StagedDraft is { } draft)
+        {
             VerifyStagedDraft(draft, state.StagedCollection ?? throw InvalidState(), _approvals.ReadDraftRecipe(revision));
+            if (state.StagedExtraction is { } extraction) VerifyDraftExtraction(draft, extraction);
+        }
         if (state.LastCollection is { } receipt)
         {
             if (receipt.Run is not { RunId: var id, ClaimedUtc: var start } || id == Guid.Empty || start == default

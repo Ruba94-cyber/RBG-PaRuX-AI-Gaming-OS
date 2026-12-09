@@ -1,3 +1,22 @@
+## 2026-12-09 -- Resume goal synthesis from a completed private extraction
+
+- This commit (base `08b47051`) checkpoints only validated source passages
+  from a completed extraction, bound to the exact claim, original
+  publication window, collection digest and observed local route.
+  Resume verifies those bindings without searching or extracting again.
+  The resumed synthesis cannot substitute the saved evidence or model
+  receipt when it commits a draft. Partial extraction is not credited.
+- The checkpoint remains private. Exact Stop, denied Internet and global
+  Stop settle the run as before. Gaming or graceful shutdown may park it
+  under existing policy. No publication or new provider access is added.
+- 248 managed workflow, recovery and release-plan cases passed
+  without skips. The first run exposed four no-recent-source
+  regressions; the rerun kept the prior no-evidence receipts and
+  did not dispatch any model. Fixtures verified resume versus
+  exact Stop and refusal of altered final provenance.
+  Native Windows Stop/Gaming, physical Android control, real model
+  synthesis and recovery of individual STL outputs remain NOT RUN.
+
 ## 2026-12-09 -- Index local bindings introduced by TypeScript destructuring
 
 - This commit (base `c7661a2a`) projects destructured local identifiers,

@@ -18,6 +18,10 @@ internal sealed record GoalResearchDraft(
     bool PrintableDesignRequested = false);
 internal sealed record GoalResearchDraftResult(GoalResearchDraftOutcome Outcome, GoalResearchDraft? Draft = null);
 
+internal sealed record GoalResearchDraftExtraction(DateTimeOffset StartedUtc,
+    IReadOnlyList<GoalResearchDraftQuote> Evidence, string ModelFile, bool UsedStandardFallback,
+    GoalResearchStageRouteView? Route);
+
 /// <summary>Produces suggestions for review, not verified claims. Source/model content is never executable.</summary>
 internal sealed class GoalResearchDraftPipeline
 {
@@ -71,7 +75,8 @@ internal sealed class GoalResearchDraftPipeline
         Task<GoalResearchStageOutput?>> runStage) => _runStage = runStage;
 
     internal async Task<GoalResearchDraftResult> RunAsync(GoalResearchDraftRecipe recipe,
-        GoalResearchBatchResult collection, DateTimeOffset draftStartedUtc, CancellationToken ct, Action? checkAdmission = null)
+        GoalResearchBatchResult collection, DateTimeOffset draftStartedUtc, CancellationToken ct, Action? checkAdmission = null,
+        GoalResearchDraftExtraction? recoveredExtraction = null, Func<GoalResearchDraftExtraction, bool>? stageExtraction = null)
     {
         ct.ThrowIfCancellationRequested();
         if (recipe.Version != GoalResearchDraftRecipe.CurrentVersion
@@ -89,26 +94,40 @@ internal sealed class GoalResearchDraftPipeline
             return new(GoalResearchDraftOutcome.RejectedOutput);
         // Old and undated pages remain readable in the collection but are not evidence
         // for a new draft. Preserve original source indexes after filtering.
-        var earliest = draftStartedUtc - PublicationWindow;
-        var recent = pages.Select((page, index) => (Page: page, SourceIndex: index + 1))
-            .Where(item => HasRecentPublication(item.Page, draftStartedUtc, earliest)).ToArray();
-        if (recent.Length == 0) return new(GoalResearchDraftOutcome.NoEvidence);
-        var passages = Passages(recent);
+        IReadOnlyList<GoalResearchDraftQuote> passages = RecentPassages(pages, draftStartedUtc);
         if (passages.Count == 0) return new(GoalResearchDraftOutcome.NoEvidence);
-        string extracts = JsonSerializer.Serialize(new
-        {
-            goal = recipe.PrivateGoal,
-            passages = passages.Select((row, index) => new { id = index + 1, text = row.Quote })
-        }, PromptJson);
-        checkAdmission?.Invoke();
-        var extracted = await _runStage(GoalResearchStage.ExtractEvidence, recipe.PrivateGoal, ExtractInstruction,
-            extracts, ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        if (extracted is null) return new(GoalResearchDraftOutcome.ModelUnavailable);
-        var evidence = ReadEvidence(extracted.Content, passages);
-        if (evidence is null) return new(GoalResearchDraftOutcome.RejectedOutput);
-        if (evidence.Count == 0) return new(GoalResearchDraftOutcome.NoEvidence);
 
+        GoalResearchDraftExtraction extraction;
+        if (recoveredExtraction is { } recovered)
+        {
+            checkAdmission?.Invoke();
+            if (recovered.StartedUtc != draftStartedUtc || !ExtractionMatches(recovered, passages))
+                return new(GoalResearchDraftOutcome.RejectedOutput);
+            extraction = recovered;
+        }
+        else
+        {
+            string extracts = JsonSerializer.Serialize(new
+            {
+                goal = recipe.PrivateGoal,
+                passages = passages.Select((row, index) => new { id = index + 1, text = row.Quote })
+            }, PromptJson);
+            checkAdmission?.Invoke();
+            var extracted = await _runStage(GoalResearchStage.ExtractEvidence, recipe.PrivateGoal, ExtractInstruction,
+                extracts, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (extracted is null) return new(GoalResearchDraftOutcome.ModelUnavailable);
+            var selected = ReadEvidence(extracted.Content, passages);
+            if (selected is null) return new(GoalResearchDraftOutcome.RejectedOutput);
+            if (selected.Count == 0) return new(GoalResearchDraftOutcome.NoEvidence);
+            extraction = new(draftStartedUtc, selected, extracted.ModelFile, extracted.UsedStandardFallback,
+                GoalResearchLocalStage.StageRoute(GoalResearchStage.ExtractEvidence, extracted));
+            checkAdmission?.Invoke();
+            if (stageExtraction is not null && !stageExtraction(extraction))
+                throw new InvalidOperationException("A verified extraction checkpoint could not be saved.");
+        }
+
+        IReadOnlyList<GoalResearchDraftQuote> evidence = extraction.Evidence;
         string drafting = JsonSerializer.Serialize(new
         {
             goal = recipe.PrivateGoal,
@@ -125,11 +144,50 @@ internal sealed class GoalResearchDraftPipeline
         var ideas = ReadIdeas(synthesized.Content, evidence.Count, recipe.MaximumIdeas, recipe.IsSocial);
         if (ideas is null) return new(GoalResearchDraftOutcome.RejectedOutput);
         if (ideas.Count == 0) return new(GoalResearchDraftOutcome.NoEvidence);
-        return new(GoalResearchDraftOutcome.Ready, new(evidence, ideas, extracted.ModelFile, synthesized.ModelFile,
-            extracted.UsedStandardFallback, synthesized.UsedStandardFallback,
-            GoalResearchLocalStage.StageRoute(GoalResearchStage.ExtractEvidence, extracted),
+        return new(GoalResearchDraftOutcome.Ready, new(evidence, ideas, extraction.ModelFile, synthesized.ModelFile,
+            extraction.UsedStandardFallback, synthesized.UsedStandardFallback, extraction.Route,
             GoalResearchLocalStage.StageRoute(GoalResearchStage.SynthesizeDraft, synthesized)));
     }
+
+    // The short Stop poll checks source slices, freshness and receipt shape
+    // without re-splitting every excerpt. Claim/reuse and the initial save
+    // additionally require exact membership in the canonical numbered passages.
+    internal static bool IsValidExtraction(GoalResearchDraftExtraction extraction, GoalResearchBatchResult sources, bool exact)
+    {
+        if (extraction.StartedUtc < DateTimeOffset.UnixEpoch || sources.Pages is not { Count: > 0 and <= GoalResearchBatch.MaximumPages }
+            || sources.Pages.Any(page => page is null || !Text(page.Excerpt, 1, GoalResearchPageTransport.MaximumExcerptCharacters))
+            || !ExtractionShapeIsValid(extraction))
+            return false;
+        if (exact) return ExtractionMatches(extraction, RecentPassages(sources.Pages, extraction.StartedUtc));
+
+        DateTimeOffset earliest = extraction.StartedUtc - PublicationWindow;
+        return extraction.Evidence.All(row => row.SourceIndex > 0 && row.SourceIndex <= sources.Pages.Count
+            && sources.Pages[row.SourceIndex - 1].Excerpt.Contains(row.Quote, StringComparison.Ordinal)
+            && HasRecentPublication(sources.Pages[row.SourceIndex - 1], extraction.StartedUtc, earliest));
+    }
+
+    private static bool ExtractionShapeIsValid(GoalResearchDraftExtraction extraction)
+    {
+        if (!ModelName(extraction.ModelFile) || !GoalResearchLocalStage.ValidStageRoute(extraction.Route, GoalResearchStage.ExtractEvidence)
+            || extraction.Evidence is not { Count: > 0 and <= MaxEvidence }) return false;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return extraction.Evidence.All(row => row is not null && Text(row.Quote, 20, 240) && seen.Add(row.Quote));
+    }
+
+    private static bool ExtractionMatches(GoalResearchDraftExtraction extraction, IReadOnlyList<GoalResearchDraftQuote> passages) =>
+        ExtractionShapeIsValid(extraction) && extraction.Evidence.All(row => passages.Contains(row));
+
+    private static IReadOnlyList<GoalResearchDraftQuote> RecentPassages(IReadOnlyList<GoalResearchPage> pages, DateTimeOffset started)
+    {
+        DateTimeOffset earliest = started - PublicationWindow;
+        var recent = pages.Select((page, index) => (Page: page, SourceIndex: index + 1))
+            .Where(item => HasRecentPublication(item.Page, started, earliest)).ToArray();
+        return recent.Length == 0 ? [] : Passages(recent);
+    }
+
+    internal static bool MatchesExtraction(GoalResearchDraft draft, GoalResearchDraftExtraction extraction) =>
+        draft.ExtractionModel == extraction.ModelFile && draft.ExtractionUsedFallback == extraction.UsedStandardFallback
+        && draft.ExtractionRoute == extraction.Route && draft.Evidence.SequenceEqual(extraction.Evidence);
 
     internal static bool IsValidDraftReceipt(GoalResearchDraft draft, GoalResearchDraftRecipe recipe,
         GoalResearchBatchResult sources)
