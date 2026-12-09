@@ -106,9 +106,7 @@ public sealed class SemanticIndexTypeScriptProjectionTests : IDisposable
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         Write("view.tsx", "export interface Panel { controlCaption: string }\nexport const Card = () => <div />;\n");
-        _service.TypeScriptSourceForTests = _ => new ActualPipeFixture(
-            Environment.GetEnvironmentVariable("PARUX_TYPESCRIPT_TEST_NODE")!,
-            Environment.GetEnvironmentVariable("PARUX_TYPESCRIPT_TEST_WORKER")!);
+        _service.TypeScriptSourceForTests = _ => OpenVerifiedLocalPipe();
         _service.Sync(_request, limit.Token);
         Assert.Contains("typescript-6.0.3", Assert.Single(_graph.ListEntities("symbol"),
             row => row.Name == "controlCaption").MetadataJson);
@@ -119,6 +117,15 @@ public sealed class SemanticIndexTypeScriptProjectionTests : IDisposable
         Assert.DoesNotContain(_graph.ListEntities("symbol"), row => row.Name == "controlCaption");
         Assert.Contains("typescript-6.0.3", Assert.Single(_graph.ListEntities("symbol"),
             row => row.Name == "updatedCaption").MetadataJson);
+    }
+
+    internal static ITypeScriptDeclarationSource OpenVerifiedLocalPipe()
+    {
+        string? node = Environment.GetEnvironmentVariable("PARUX_TYPESCRIPT_TEST_NODE");
+        string? worker = Environment.GetEnvironmentVariable("PARUX_TYPESCRIPT_TEST_WORKER");
+        if (string.IsNullOrEmpty(node) || string.IsNullOrEmpty(worker))
+            throw new InvalidOperationException("Set both explicitly verified TypeScript test tooling paths.");
+        return new ActualPipeFixture(node, worker);
     }
 
     private sealed class ActualPipeFixture : ITypeScriptDeclarationSource

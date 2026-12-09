@@ -10,7 +10,9 @@ namespace PaRuX.Server.Tests;
 /// <summary>
 /// BIC-10 opt-in benchmark: a deterministic 50,000-file synthetic repository (C#, Python, TypeScript, Go,
 /// Java in equal parts). PARUX_BENCH_50K=1 keeps that baseline; PARUX_BENCH_50K_JS=1 runs
-/// a separately named cohort that includes JavaScript AST plants. The default suite skips both.
+/// a separately named cohort that includes JavaScript AST plants. PARUX_BENCH_50K_TS=1
+/// runs the same six-language corpus with the actual opt-in TypeScript syntax worker.
+/// The default suite skips these resource-intensive measurements.
 /// Numbers (initial index time, incremental sync time, retrieval precision@k on planted symbols, managed
 /// memory) are written to the test output only. The test asserts correctness of counts, not speed, so it
 /// can never turn a measurement into a claim.
@@ -37,7 +39,11 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
     public void Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers()
         => RunCohort(ExtensionsWithJavaScript, "js-ast-mixed-v1");
 
-    private void RunCohort(string[] extensions, string cohort)
+    [BenchmarkOptInFact("PARUX_BENCH_50K_TS")]
+    public void Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers()
+        => RunCohort(ExtensionsWithJavaScript, "ts-js-ast-mixed-v1", useTypeScript: true);
+
+    private void RunCohort(string[] extensions, string cohort, bool useTypeScript = false)
     {
         string suffix = Guid.NewGuid().ToString("N");
         string stateDir = Path.Combine(Path.GetTempPath(), "parux-bench50k-state-" + suffix);
@@ -60,6 +66,13 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
             var graph = new ContextGraphStore(stateDir);
             var service = new SemanticIndexV2Service(stateDir, new RepoIndexService(graph));
+            int workerStarts = 0;
+            if (useTypeScript)
+                service.TypeScriptSourceForTests = _ =>
+                {
+                    workerStarts++;
+                    return SemanticIndexTypeScriptProjectionTests.OpenVerifiedLocalPipe();
+                };
             service.Register(new RegisterSemanticRepositoryRequest { Alias = "bench", RepositoryRoot = repoDir });
 
             ForceCollect();
@@ -130,6 +143,19 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                 Assert.NotEmpty(javaScriptPlants);
                 foreach ((string name, string file) in javaScriptPlants)
                     Assert.Contains(graph.ListEntitiesBySource("symbol", RepoIndexService.RepoScope(repoDir) + file), symbol => symbol.Name == name);
+            }
+
+            if (useTypeScript)
+            {
+                var typeScriptPlants = planted.Where(item => item.Value.EndsWith(".ts", StringComparison.Ordinal)).ToArray();
+                Assert.NotEmpty(typeScriptPlants);
+                foreach ((string name, string file) in typeScriptPlants)
+                    Assert.Contains(graph.ListEntitiesBySource("symbol", RepoIndexService.RepoScope(repoDir) + file),
+                        symbol => symbol.Name == name && symbol.MetadataJson?.Contains("typescript-6.0.3", StringComparison.Ordinal) == true);
+                Assert.Equal(2, workerStarts); // Initial and changed sources only; no process on the no-op sync.
+                Assert.Equal(0, noop.ChangedFiles);
+                Assert.Equal(planted.Count, hitsAtK);
+                _output.WriteLine($"BENCH50K verifiedTypeScriptPlants={typeScriptPlants.Length} workerStarts={workerStarts}");
             }
 
             _output.WriteLine($"BENCH50K files={FileCount} cohort={cohort} languages={string.Join(",", extensions.Select(e => e[1..]))} generationMs={generation.ElapsedMilliseconds}");

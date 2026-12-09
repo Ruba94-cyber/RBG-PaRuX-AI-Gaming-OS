@@ -1,3 +1,23 @@
+## 2026-12-09 -- Measure real TypeScript syntax in the 50,000-file V2 index
+
+- This commit (base `2ab5854`) adds an opt-in
+  `PARUX_BENCH_50K_TS=1` cohort that reuses the established
+  six-language corpus. It uses the two explicit verified
+  `PARUX_TYPESCRIPT_TEST_NODE` and `PARUX_TYPESCRIPT_TEST_WORKER`
+  fixture paths. It checks compiler provenance for all four planted
+  TypeScript AST results and no worker startup on the no-op.
+- Exact Linux host/build, baseline then optional-TypeScript figures:
+  53.914/61.002 s initial, 3.442/3.560 s incremental (500 edits,
+  50 adds and 50 removals), 0.265/0.359 s no-op, 22.923/22.601 s
+  for 25 queries. Both hit 25/25 at top 1 and top 5. Whole .NET test
+  process peak working set was 1,605,582,848/1,609,564,160 bytes;
+  this does not include the separate Node child or certify app usage.
+- 14 targeted tests (including the TypeScript cohort and real
+  pipe fixture) and the separate baseline benchmark passed without
+  skips. This single paired sample is not a native Windows or
+  competitor comparison; those and a real-repository corpus
+  remain NOT RUN.
+
 ## 2026-12-09 -- Authenticate redacted Computer Use dispatch ordinals
 
 - This commit (base `72e238c`) adds an optional bounded dispatch
