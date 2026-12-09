@@ -50,6 +50,19 @@ public sealed class ChatVideoRangePolicyTests
         Assert.False(ChatVideoRangePolicy.SupportsFrameOutput(0, 1080));
     }
 
+    [Theory]
+    [InlineData("0", 0L)]
+    [InlineData("1,125", 11250000L)]
+    [InlineData("3.000", 29999999L)]
+    [InlineData("3.001", null)]
+    [InlineData("not a time", null)]
+    public void A_typed_preview_mark_is_bounded_without_editing_the_range(string text, long? expectedTicks)
+    {
+        var duration = TimeSpan.FromSeconds(3);
+        Assert.Equal(expectedTicks, ChatVideoRangePolicy.ResolvePreviewPosition(duration, text)?.Ticks);
+        Assert.Equal(duration, ChatVideoRangePolicy.ResolveEdits(duration, "0", "3")?.End);
+    }
+
     [Fact]
     public void The_selection_ends_at_the_mark_and_uses_actual_duration()
     {

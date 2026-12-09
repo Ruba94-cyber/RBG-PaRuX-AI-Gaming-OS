@@ -89,6 +89,15 @@ internal static class ChatVideoRangePolicy
         return total <= 7_200_000 ? TimeSpan.FromTicks(total * TimeSpan.TicksPerMillisecond) : null;
     }
 
+    internal static TimeSpan? ResolvePreviewPosition(TimeSpan duration, string? editedMark)
+    {
+        if (!SupportsDuration(duration) || ParseMark(editedMark) is not { } target || target > duration)
+            return null;
+        // The end boundary is valid for a clip, but not a playable frame.
+        // Keep the reviewed bound; seek just inside it for preview only.
+        return target == duration ? target - TimeSpan.FromTicks(1) : target;
+    }
+
     internal static ChatVideoRange? ResolveEdits(TimeSpan duration, string? from, string? to) =>
         Resolve(duration, ParseMark(from), ParseMark(to));
 

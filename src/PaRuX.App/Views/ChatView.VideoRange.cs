@@ -100,9 +100,19 @@ public sealed partial class ChatView
             var marks = new Grid { ColumnSpacing = 8 };
             marks.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             marks.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(endField, 1);
-            marks.Children.Add(startField);
-            marks.Children.Add(endField);
+            var seekStart = new Button { Content = T("Preview start", "Anteprima inizio"), IsEnabled = false };
+            var seekEnd = new Button { Content = T("Preview end", "Anteprima fine"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(seekStart, "Chat_VideoRange_SeekStart");
+            AutomationProperties.SetAutomationId(seekEnd, "Chat_VideoRange_SeekEnd");
+            var startColumn = new StackPanel { Spacing = 4 };
+            startColumn.Children.Add(startField);
+            startColumn.Children.Add(seekStart);
+            var endColumn = new StackPanel { Spacing = 4 };
+            endColumn.Children.Add(endField);
+            endColumn.Children.Add(seekEnd);
+            Grid.SetColumn(endColumn, 1);
+            marks.Children.Add(startColumn);
+            marks.Children.Add(endColumn);
             var status = new TextBlock { Text = T("Opening local video…", "Apertura del video locale…"), TextWrapping = TextWrapping.Wrap };
             var content = new StackPanel { Spacing = 8 };
             content.Children.Add(video);
@@ -146,6 +156,8 @@ public sealed partial class ChatView
             last.Click += (_, _) => Mark(start: false);
             startField.TextChanged += (_, _) => ReviewMarks();
             endField.TextChanged += (_, _) => ReviewMarks();
+            seekStart.Click += (_, _) => SeekToMark(startField.Text);
+            seekEnd.Click += (_, _) => SeekToMark(endField.Text);
             play.Click += (_, _) =>
             {
                 if (release || GamingManager.Current.IsActive || !StillInChat()) return;
@@ -162,6 +174,7 @@ public sealed partial class ChatView
                 first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = supported;
                 dialog.IsSecondaryButtonEnabled = canExportSource && CanSaveCopy()
                     && CaptureFrameRequest() is not null;
+                RefreshSeekButtons();
                 status.Text = supported
                     ? T("Mark the start and end in the player or type seconds (up to three decimals). The file is not changed.",
                         "Segna l’inizio e la fine nel video, oppure digita i secondi (fino a tre decimali). Il file non cambia.")
@@ -175,6 +188,7 @@ public sealed partial class ChatView
                 duration = TimeSpan.Zero;
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
+                seekStart.IsEnabled = seekEnd.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
             });
@@ -235,9 +249,35 @@ public sealed partial class ChatView
             ChatVideoRange? ReadRange() =>
                 ChatVideoRangePolicy.ResolveEdits(duration, startField.Text, endField.Text);
 
+            void RefreshSeekButtons()
+            {
+                bool canSeek = !closed && !release && player.PlaybackSession.CanSeek;
+                seekStart.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, startField.Text).HasValue;
+                seekEnd.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, endField.Text).HasValue;
+            }
+
+            void SeekToMark(string text)
+            {
+                if (closed || release || !StillInChat() || GamingManager.Current.IsActive
+                    || !player.PlaybackSession.CanSeek
+                    || ChatVideoRangePolicy.ResolvePreviewPosition(duration, text) is not { } position)
+                    return;
+                try
+                {
+                    playing = null;
+                    player.Pause();
+                    player.PlaybackSession.Position = position;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    status.Text = T("The video could not move to that mark.", "Non è stato possibile raggiungere quel punto del video.");
+                }
+            }
+
             void ReviewMarks()
             {
                 if (release || GamingManager.Current.IsActive || !StillInChat()) return;
+                RefreshSeekButtons();
                 if (playing.HasValue)
                 {
                     playing = null;
@@ -263,6 +303,7 @@ public sealed partial class ChatView
                 try { player.Source = null; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
+                seekStart.IsEnabled = seekEnd.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)
                     status.Text = T("Video preview stopped. Reopen it to continue.",

@@ -1,3 +1,16 @@
+## 2026-12-09 -- Preview typed video marks directly in Chat
+
+- This commit (base `b171ebf3`) gives each supported local video mark
+  a preview-only button. The player pauses and seeks when the current
+  [media session supports seeking](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession.canseek).
+  Invalid marks cannot seek. At the final video boundary the preview
+  target stays just inside the video; the clip bound and source file
+  stay unchanged, and no export is initiated.
+- 49 focused managed video/storyboard/plan tests passed, with 0
+  optional checks not run. The bounds policy is tested; the real
+  Windows player, accessible controls, seek timing and frame save
+  remain NOT RUN.
+
 ## 2026-12-09 -- Parse complete AST replies without copying an in-buffer frame
 
 - This commit (base `27d5849e`) lends a complete line in the existing
