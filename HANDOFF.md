@@ -1,3 +1,14 @@
+## 2026-12-09 -- Bound throttled validation to assigned CPUs and clean source
+
+- Keep the batch runner within its inherited CPU mask, including sparse
+  and 64-bit assignments. Cap MSBuild and xUnit workers and check free
+  memory before build as well as before each batch. Only a clean exact
+  full commit can reuse progress markers; dirty runs have unique output
+  folders. These markers do not certify a release.
+- PowerShell CPU and disposable Git fixtures passed, the runner parsed,
+  and the actual native guard refused Linux. Windows process affinity,
+  memory telemetry, interruption/resume and the full suite are NOT RUN.
+
 ## 2026-12-09 -- Audit reviewed goal controls in Corporate
 
 - Record fixed HTTP outcomes for goal approval and revision, schedule

@@ -1,6 +1,7 @@
+#Requires -Version 7.0
 # Runs the server xUnit suite in small batches with limited CPU, for PCs that freeze or power off under a full parallel run.
 # Progress and a resource heartbeat are written to disk continuously, so after a hard power-off the log names the batch that
-# was running, and a re-run skips the batches that already passed on the same commit.
+# was running. Only a clean checkout may reuse successful batch markers at the same full commit.
 #   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 [-Cores 4] [-Threads 2] [-PauseSeconds 20]
 [CmdletBinding()]
 param(
@@ -11,25 +12,40 @@ param(
     [switch]$Restart
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
+. (Join-Path $PSScriptRoot 'throttled-test-scope.ps1')
+Assert-PaRuXNativeWindowsAmd64
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $project = Join-Path $repo 'tests\PaRuX.Server.Tests'
-$head = (git -C $repo rev-parse --short HEAD).Trim()
-$out = Join-Path $repo ".ai\artifacts\throttled-tests\$head"
+$source = Get-PaRuXThrottledSource -Repo $repo
+$out = Join-Path $repo (Get-PaRuXThrottleOutputPath -Source $source)
 New-Item -ItemType Directory -Force $out | Out-Null
 $log = Join-Path $out 'progress.log'
 function Write-Progressline([string]$text) { Add-Content -LiteralPath $log -Value ("{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $text) }
+function Test-FreeMemory {
+    $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
+    if ($free -ge $MinFreeRamGiB) { return $true }
+    Write-Progressline "STOP low memory ($([Math]::Round($free,1)) GiB free)"
+    return $false
+}
 
-# Children inherit affinity and priority from this process.
+# Use only CPUs the current process is already allowed to run on. Keep
+# thread/build limits inside that budget, even when -Cores is one.
 $self = Get-Process -Id $PID
 $logical = [Environment]::ProcessorCount
-$use = [Math]::Min($Cores, $logical)
-$self.ProcessorAffinity = [IntPtr](([long]1 -shl $use) - 1)
+$cpu = Select-PaRuXThrottledCpuMask -AllowedMask ($self.ProcessorAffinity.ToInt64()) -Cores ([Math]::Min($Cores, $logical))
+$self.ProcessorAffinity = [IntPtr]$cpu.Mask
 $self.PriorityClass = 'BelowNormal'
+$use = $cpu.Count
+$threadsUsed = [Math]::Min($Threads, $use)
+$buildNodes = [Math]::Min(2, $use)
 $env:DOTNET_PROCESSOR_COUNT = "$use"
-Write-Progressline "START head=$head cores=$use/$logical threads=$Threads pause=${PauseSeconds}s dirty=$([bool](git -C $repo status --porcelain))"
+Write-Progressline "START head=$($source.Commit) cores=$use/$logical threads=$threadsUsed pause=${PauseSeconds}s dirty=$(-not $source.Clean)"
+if (-not (Test-FreeMemory)) { exit 3 }
 
-dotnet build $project --nologo -v q -m:2 /p:UseSharedCompilation=false | Out-Null
+dotnet build $project --nologo -v q "-m:$buildNodes" /p:UseSharedCompilation=false | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Progressline 'BUILD FAILED'; exit 1 }
+Assert-PaRuXThrottledSourceUnchanged -Repo $repo -Expected $source
 
 $batches = @([char[]](65..90) | ForEach-Object { @{ Name = "$_"; Filter = "FullyQualifiedName~PaRuX.Server.Tests.$_" } })
 $batches += @{ Name = 'other-namespaces'; Filter = 'FullyQualifiedName!~PaRuX.Server.Tests.' }
@@ -49,18 +65,22 @@ $failed = @()
 try {
     foreach ($batch in $batches) {
         $done = Join-Path $out "$($batch.Name).passed"
-        if (-not $Restart -and (Test-Path $done)) { continue }
-        $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
-        if ($free -lt $MinFreeRamGiB) { Write-Progressline "STOP low memory ($([Math]::Round($free,1)) GiB free)"; exit 3 }
+        Assert-PaRuXThrottledSourceUnchanged -Repo $repo -Expected $source
+        if ($source.Clean -and -not $Restart -and (Test-Path -LiteralPath $done -PathType Leaf)) { continue }
+        if (-not (Test-FreeMemory)) { exit 3 }
+        if (Test-Path -LiteralPath $done -PathType Leaf) { Remove-Item -LiteralPath $done }
         Set-Content -LiteralPath (Join-Path $out 'current-batch.txt') -Value $batch.Name
         Write-Progressline "BATCH $($batch.Name) begin"
         $result = Join-Path $out "$($batch.Name).log"
         dotnet test $project --no-build --nologo --filter $batch.Filter --blame-hang-timeout 8m --results-directory $out `
-            --logger "trx;LogFileName=$($batch.Name).trx" -- "xUnit.MaxParallelThreads=$Threads" *> $result
+            --logger "trx;LogFileName=$($batch.Name).trx" -- "xUnit.MaxParallelThreads=$threadsUsed" *> $result
         $code = $LASTEXITCODE
         $summary = (Select-String -LiteralPath $result -Pattern 'Superato!|Non superato!|Passed!|Failed!' | Select-Object -Last 1).Line
         Write-Progressline "BATCH $($batch.Name) exit=$code $summary"
-        if ($code -eq 0) { Set-Content -LiteralPath $done -Value $summary } else { $failed += $batch.Name }
+        Assert-PaRuXThrottledSourceUnchanged -Repo $repo -Expected $source
+        if ($code -eq 0 -and $source.Clean -and -not [string]::IsNullOrWhiteSpace($summary)) {
+            Set-Content -LiteralPath $done -Value $summary
+        } elseif ($code -ne 0) { $failed += $batch.Name }
         Start-Sleep -Seconds $PauseSeconds
     }
 }

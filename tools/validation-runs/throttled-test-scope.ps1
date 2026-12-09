@@ -1,0 +1,41 @@
+# Testable source identity and CPU budget for the native Windows batch runner.
+function Get-PaRuXThrottledSource {
+    param([Parameter(Mandatory)][string]$Repo)
+    $head = @(& git -C $Repo rev-parse --verify HEAD)
+    if ($LASTEXITCODE -ne 0 -or $head.Count -ne 1 -or $head[0] -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'Cannot identify the exact source commit for this batch.'
+    }
+    $status = @(& git -C $Repo status --porcelain --untracked-files=normal)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot read the source checkout status for this batch.' }
+    [pscustomobject]@{ Commit = $head[0]; Clean = ($status.Count -eq 0) }
+}
+
+function Get-PaRuXThrottleOutputPath {
+    param([Parameter(Mandatory)]$Source)
+    if ($Source.Clean) { return ".ai/artifacts/throttled-tests/$($Source.Commit)" }
+    return ".ai/artifacts/throttled-tests/diagnostic-$([Guid]::NewGuid().ToString('N'))"
+}
+
+function Assert-PaRuXThrottledSourceUnchanged {
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)]$Expected)
+    $current = Get-PaRuXThrottledSource -Repo $Repo
+    # A dirty diagnostic does not certify source contents, even when its HEAD
+    # is unchanged. It never reads or writes reusable markers.
+    if ($current.Commit -cne $Expected.Commit -or ($Expected.Clean -and -not $current.Clean)) {
+        throw 'The source changed during throttled validation; do not reuse this batch result.'
+    }
+}
+
+function Select-PaRuXThrottledCpuMask {
+    param([Parameter(Mandatory)][long]$AllowedMask, [ValidateRange(1, 64)][int]$Cores)
+    [long]$mask = 0
+    $count = 0
+    for ($i = 0; $i -lt 64 -and $count -lt $Cores; $i++) {
+        [long]$bit = [long]1 -shl $i
+        if (($AllowedMask -band $bit) -eq 0) { continue }
+        $mask = $mask -bor $bit
+        $count++
+    }
+    if ($count -eq 0) { throw 'No eligible logical processors are available.' }
+    [pscustomobject]@{ Mask = $mask; Count = $count }
+}
