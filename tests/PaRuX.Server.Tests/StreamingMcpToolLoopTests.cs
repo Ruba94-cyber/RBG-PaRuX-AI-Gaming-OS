@@ -894,7 +894,83 @@ public sealed class StreamingMcpToolLoopTests_OrdinaryEvents
         Assert.Single(output, frame => frame.Trim() == "data: [DONE]");
     }
 
-    private static async Task RunOneRoundAsync(IReadOnlyList<ReadStep> steps, List<string> output)
+    [Theory]
+    [InlineData("{")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("\"heartbeat\"")]
+    [InlineData("{\"usage\":{\"prompt_tokens\":1},\"usage\":{\"prompt_tokens\":2}}")]
+    public async Task Uncertifiable_Mcp_data_preserves_text_and_rates_but_omits_counts(string malformed)
+    {
+        var output = new List<string>();
+        string metrics = Event(new JsonObject
+        {
+            ["choices"] = new JsonArray(),
+            ["usage"] = new JsonObject { ["prompt_tokens"] = 8, ["completion_tokens"] = 3 },
+            ["timings"] = new JsonObject { ["prompt_n"] = 5, ["cache_n"] = 3, ["prompt_per_second"] = 34.5 }
+        });
+
+        await RunOneRoundAsync([new(Delta("before")), new("data: " + malformed + "\n\n"),
+            new(Delta("after")), new(metrics), new(FinishAndDone())], output);
+
+        Assert.Equal(new[] { "before", "after" }, TextDeltas(output));
+        Assert.All(Payloads(output), frame => Assert.Null(frame["usage"]));
+        JsonNode timingFrame = Assert.Single(Payloads(output), frame => frame["timings"] is not null);
+        Assert.Equal(34.5, timingFrame["timings"]!["prompt_per_second"]!.GetValue<double>());
+        Assert.Single(timingFrame["timings"]!.AsObject());
+        Assert.DoesNotContain(output, line => line == "data: " + malformed + "\n\n");
+        Assert.Single(output, frame => frame == "data: [DONE]\n\n");
+    }
+
+    [Theory]
+    [InlineData("data: [DONE]")]
+    [InlineData("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":3}}")]
+    public async Task Unterminated_Mcp_accounting_tail_does_not_certify_previous_counts(string tail)
+    {
+        var output = new List<string>();
+        string finish = Event(new JsonObject
+        {
+            ["choices"] = new JsonArray(new JsonObject { ["delta"] = new JsonObject(), ["finish_reason"] = "stop" }),
+            ["usage"] = new JsonObject { ["prompt_tokens"] = 8, ["completion_tokens"] = 3 }
+        });
+
+        await RunOneRoundAsync([new(Delta("completed text")), new(finish), new(tail)], output);
+
+        Assert.Equal(new[] { "completed text" }, TextDeltas(output));
+        Assert.All(Payloads(output), frame => Assert.Null(frame["usage"]));
+        Assert.Single(output, frame => frame == "data: [DONE]\n\n");
+    }
+
+    [Theory]
+    [InlineData("data: [DONE]")]
+    [InlineData("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}")]
+    public async Task Unterminated_Mcp_marker_cannot_complete_a_round(string tail)
+    {
+        var output = new List<string>();
+        await RunOneRoundAsync([new(Delta("already visible")), new(tail)], output, expectCompleted: false);
+
+        Assert.Equal(new[] { "already visible" }, TextDeltas(output));
+        Assert.Contains(Payloads(output), frame => frame["error"] is not null);
+        Assert.All(Payloads(output), frame => Assert.Null(frame["usage"]));
+    }
+
+    [Fact]
+    public async Task Unterminated_Mcp_tool_finish_cannot_commit_a_framed_pending_call()
+    {
+        var output = new List<string>();
+        const string pending = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"one\"," +
+            "\"type\":\"function\",\"function\":{\"name\":\"local_lookup\",\"arguments\":\"{}\"}}]}}]}\n\n";
+        const string tail = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}";
+
+        await RunOneRoundAsync([new(pending), new(tail)], output, expectCompleted: false);
+
+        Assert.Contains(Payloads(output), frame => frame["error"] is not null);
+        Assert.All(Payloads(output), frame => Assert.Null(frame["usage"]));
+        Assert.Single(output, frame => frame == "data: [DONE]\n\n");
+    }
+
+    private static async Task RunOneRoundAsync(IReadOnlyList<ReadStep> steps, List<string> output,
+        bool expectCompleted = true)
     {
         int requests = 0, invocations = 0;
         using var input = new SteppedResponseStream(steps);
@@ -915,7 +991,7 @@ public sealed class StreamingMcpToolLoopTests_OrdinaryEvents
             maxCallsPerRound: 1, maxCallsPerTurn: 1, maxToolResultCharactersPerTurn: 1000);
 
         var first = Assert.IsType<HttpResponseMessage>(await loop.OpenFirstAsync(CancellationToken.None));
-        Assert.True(await loop.RunAsync(first, CancellationToken.None));
+        Assert.Equal(expectCompleted, await loop.RunAsync(first, CancellationToken.None));
         Assert.Equal(1, requests);
         Assert.Equal(0, invocations);
     }

@@ -399,20 +399,37 @@ internal sealed class StreamingMcpToolLoop
             await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             using var reader = new StreamReader(stream, Encoding.UTF8);
             var bounded = new BoundedSseLineReader(reader);
-            while (await bounded.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+            while (await bounded.ReadFramedLineAsync(cancellationToken).ConfigureAwait(false) is { } frame)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                string line = frame.Text;
                 if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                 string data = line[5..].Trim();
+                if (!frame.IsTerminated)
+                {
+                    // EOF alone is not a delimiter for accounting updates, text,
+                    // or a provider marker that could complete a pending tool turn.
+                    if (data.Length > 0) turn.InvalidateAccounting();
+                    break;
+                }
                 if (data.Length == 0) continue;
                 if (data == "[DONE]") { sawDone = true; break; }
 
                 string forwardLine = line;
-                JsonNode? chunk;
-                try { chunk = JsonNode.Parse(data); }
-                catch (JsonException) { await Emit(line + "\n\n", cancellationToken).ConfigureAwait(false); continue; }
+                JsonNode? parsed;
+                try { parsed = JsonNode.Parse(data, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }); }
+                catch (JsonException)
+                {
+                    turn.InvalidateAccounting();
+                    continue;
+                }
+                if (parsed is not JsonObject chunk)
+                {
+                    turn.InvalidateAccounting();
+                    continue;
+                }
 
-                if (chunk is JsonObject obj && obj.ContainsKey("error"))
+                if (chunk.ContainsKey("error"))
                 {
                     if (holding) await ReleaseHeldAsync(cancellationToken).ConfigureAwait(false);
                     await Emit(line + "\n\n", cancellationToken).ConfigureAwait(false);
@@ -424,16 +441,17 @@ internal sealed class StreamingMcpToolLoop
                 // The client treats each reply's usage as a snapshot, not an increment.
                 // Keep provider metrics per round, never forward intermediate counts.
                 // Preserve mixed content/finish frames after removing only the metrics.
-                if (chunk is JsonObject metrics && (metrics.ContainsKey("usage") || metrics.ContainsKey("timings")))
+                if (chunk.ContainsKey("usage") || chunk.ContainsKey("timings"))
                 {
-                    turn.CaptureUsage(metrics);
-                    metrics.Remove("usage");
-                    metrics.Remove("timings");
-                    if (metrics["choices"] is not JsonArray { Count: > 0 }) continue;
-                    forwardLine = "data: " + metrics.ToJsonString();
+                    turn.CaptureUsage(chunk);
+                    chunk.Remove("usage");
+                    chunk.Remove("timings");
+                    if (chunk["choices"] is not JsonArray { Count: > 0 }) continue;
+                    forwardLine = "data: " + chunk.ToJsonString();
                 }
 
-                JsonNode? choice = (chunk?["choices"] as JsonArray) is { Count: > 0 } choices ? choices[0] : null;
+                JsonObject? choice = chunk["choices"] is JsonArray { Count: > 0 } choices
+                    ? choices[0] as JsonObject : null;
                 JsonObject? delta = choice?["delta"] as JsonObject;
                 string? finishReason = StringOf(choice?["finish_reason"]);
                 bool hasFinish = finishReason is not null;
@@ -672,6 +690,9 @@ internal sealed class StreamingMcpToolLoop
         private readonly ExplicitUsageSnapshot _mixedUsage = new();
         private ChatTokenUsage? _reportedTimings;
         private bool _cacheTimingConflict;
+        private bool _invalidAccounting;
+
+        public void InvalidateAccounting() => _invalidAccounting = true;
 
         public void CaptureUsage(JsonObject frame)
         {
@@ -696,7 +717,10 @@ internal sealed class StreamingMcpToolLoop
         public ChatTokenUsage? GetUsage()
         {
             ChatTokenUsage? usage = (_terminalUsage.Observed ? _terminalUsage : _mixedUsage).ApplyTo(_reportedTimings);
-            return usage != null && _cacheTimingConflict ? usage with { CachedPromptTokens = null } : usage;
+            if (usage == null) return null;
+            if (_invalidAccounting)
+                return usage with { PromptTokens = null, CompletionTokens = null, CachedPromptTokens = null };
+            return _cacheTimingConflict ? usage with { CachedPromptTokens = null } : usage;
         }
 
         private sealed class ExplicitUsageSnapshot

@@ -1,3 +1,19 @@
+## 2026-12-09 -- Reject incomplete MCP framing as token or completion evidence
+
+- This commit (base `3e9da790`) uses the bounded framed reader
+  for the MCP stream. Malformed, non-object or duplicate-key
+  data, and a data line missing its terminator, cannot certify
+  exact token counts. Independently valid rates and properly
+  framed text are retained.
+- A truncated marker cannot complete a pending tool turn.
+  Complete markers and existing tool permissions retain their
+  behavior. This does not implement general multiline
+  SSE processing or change provider routing.
+- 99 focused Release managed tests passed, zero failed/skipped;
+  seven exact plan contracts also passed. Live provider
+  framing, Windows transport and actual token comparison
+  remain NOT RUN.
+
 ## 2026-12-09 -- Show dated offline media listings without offering a download
 
 - This commit (base `3b233916`) projects the current Internet
