@@ -1,3 +1,15 @@
+## 2026-12-09 -- Reject incomplete desktop sign-in callback authority
+
+- This commit (base `e1dbcd6f`) makes both internal Microsoft and
+  Google callback transports refuse a missing Host value without
+  throwing. A matching IPv4 loopback authority and port are still
+  required; the expected one-time consent state and provider scopes
+  do not change.
+- 53 focused Linux-managed callback, private loopback listener
+  and release-plan tests passed with no failures or skips. All
+  accounts and codes were synthetic. Native systems, actual provider
+  sign-in, token exchange and public account connection remain NOT RUN.
+
 ## 2026-12-09 -- Check complete Windows DPI matrix receipts
 
 - This commit (base `b3db4d5b`) adds the local BIC-06 evidence

@@ -57,7 +57,7 @@ internal static class DesktopOAuthLoopbackHost
         string? target = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
         if (target is null || target.Length <= path.Length
             || !target.AsSpan(0, path.Length).SequenceEqual(path) || target[path.Length] != '?'
-            || !context.Request.Host.Value.Equals(FormattableString.Invariant($"127.0.0.1:{expectedPort}"),
+            || !string.Equals(context.Request.Host.Value, FormattableString.Invariant($"127.0.0.1:{expectedPort}"),
                 StringComparison.Ordinal)
             || context.Request.ContentLength is > 0
             || context.Request.Headers.ContainsKey("Transfer-Encoding")
