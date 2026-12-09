@@ -4,9 +4,16 @@ using System.Text;
 
 namespace PaRuX.Server.ContextGraph;
 
+internal interface ITypeScriptDeclarationSource : IDisposable
+{
+    bool IsAvailable { get; }
+    IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>? TryRead(string extension, byte[] bytes, CancellationToken ct);
+}
+
+
 /// <summary>One optional PaRuX-managed parser per indexing pass. No configured executable,
 /// repository working directory, PATH lookup, project module or shell is allowed.</summary>
-internal sealed class TypeScriptSyntaxProcess : IDisposable
+internal sealed class TypeScriptSyntaxProcess : ITypeScriptDeclarationSource
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private readonly TypeScriptSyntaxPack _pack;
@@ -86,9 +93,9 @@ internal sealed class TypeScriptSyntaxProcess : IDisposable
         return start;
     }
 
-    internal bool IsAvailable => !_failed && !_disposed;
+    public bool IsAvailable => !_failed && !_disposed;
 
-    internal IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>? TryRead(string extension, byte[] bytes, CancellationToken ct)
+    public IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>? TryRead(string extension, byte[] bytes, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsAvailable || !TypeScriptSyntaxProtocol.SupportsExtension(extension) ||

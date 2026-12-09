@@ -1,3 +1,21 @@
+## 2026-12-09 -- Use verified TypeScript syntax in V2 repository sync
+
+- This commit (base `27f49b3`) wires one optional app-owned TypeScript
+  session to a V2 sync that needs it. Verified AST rows carry compiler
+  provenance; missing or unusable tooling preserves textual fallback.
+  An unchanged-file refresh preserves previous symbol IDs and owner
+  relations while appending declarations. A stalled or faulted worker
+  cannot witness parser freshness; pending-file recovery can retry it.
+- 66 targeted Linux-managed tests passed (no failures or skips),
+  including a real matching Node/TypeScript process through the ordered
+  pipe, SQLite rows on initial and changed-file sync, fallback,
+  tamper-between-snapshot-and-publication refusal, and no restart on a
+  no-op. The real compiler fixture supplies a verified local test process
+  explicitly; production platform checks are not bypassed.
+- Native Windows package, process, and installed-app acceptance,
+  detached-stage AST parity and typed multi-language LSP were NOT RUN.
+  This does not ship a new package or claim a controlled speed comparison.
+
 ## 2026-12-09 -- Prepare and verify the optional Windows TypeScript toolchain
 
 - This commit (base `8297280`) prepares an optional Windows x64 syntax

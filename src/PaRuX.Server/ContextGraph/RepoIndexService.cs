@@ -275,20 +275,20 @@ public sealed class RepoIndexService
 
     internal void ReindexVerifiedFiles(string repoRoot, IEnumerable<string> relativePaths,
         IEnumerable<string> removedRelativePaths, CancellationToken cancellationToken,
-        Func<string, string?> expectedHash)
-        => ReindexFilesCore(repoRoot, relativePaths, removedRelativePaths, cancellationToken, expectedHash);
+        Func<string, string?> expectedHash, ITypeScriptDeclarationSource? typeScript = null)
+        => ReindexFilesCore(repoRoot, relativePaths, removedRelativePaths, cancellationToken, expectedHash, typeScript);
 
     // Parser-only refresh of unchanged bytes. No legacy replacement or topology
     // reconciliation: those paths may delete relations created by the graph owner.
     internal void AppendVerifiedDeclarations(string repoRoot, IEnumerable<string> relativePaths,
-        CancellationToken ct, Func<string, string?> expectedHash)
+        CancellationToken ct, Func<string, string?> expectedHash, ITypeScriptDeclarationSource? typeScript = null)
     {
         string root = Path.GetFullPath(repoRoot);
         foreach (string relative in relativePaths)
         {
             ct.ThrowIfCancellationRequested();
             string hash = expectedHash(relative) ?? throw SnapshotChanged();
-            if (IndexFileInternal(repoRoot, root, relative, null, out _, ct, hash, appendDeclarationsOnly: true) is null)
+            if (IndexFileInternal(repoRoot, root, relative, null, out _, ct, hash, appendDeclarationsOnly: true, typeScript: typeScript) is null)
                 throw SnapshotChanged();
             AfterFileProjectedForTest?.Invoke(relative);
         }
@@ -296,7 +296,7 @@ public sealed class RepoIndexService
 
     private void ReindexFilesCore(string repoRoot, IEnumerable<string> relativePaths,
         IEnumerable<string>? removedRelativePaths, CancellationToken cancellationToken,
-        Func<string, string?>? expectedHash)
+        Func<string, string?>? expectedHash, ITypeScriptDeclarationSource? typeScript = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_indexedFileLoadCounterGate) _indexedFilePathsLoadedForTest.Clear();
@@ -426,7 +426,7 @@ public sealed class RepoIndexService
             cancellationToken.ThrowIfCancellationRequested();
             history.TryGetValue(relativePath, out FileHistoryEvidence? fileHistory);
             string? expected = expectedHash == null ? null : expectedHash(relativePath) ?? throw SnapshotChanged();
-            if (IndexFileInternal(repoRoot, root, relativePath, fileHistory, out _, cancellationToken, expected) == null)
+            if (IndexFileInternal(repoRoot, root, relativePath, fileHistory, out _, cancellationToken, expected, typeScript: typeScript) == null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (expected != null) throw SnapshotChanged();
@@ -489,7 +489,8 @@ public sealed class RepoIndexService
         string relativePath,
         FileHistoryEvidence? history,
         out int symbolCount,
-        CancellationToken ct = default, string? expectedHash = null, bool appendDeclarationsOnly = false)
+        CancellationToken ct = default, string? expectedHash = null, bool appendDeclarationsOnly = false,
+        ITypeScriptDeclarationSource? typeScript = null)
     {
         ct.ThrowIfCancellationRequested();
         symbolCount = 0;
@@ -539,7 +540,7 @@ public sealed class RepoIndexService
         ct.ThrowIfCancellationRequested();
         lines = DecodeLines(content);
         return ProjectFileContent(repoRoot, relativePath, fullPath, content, lines, history, out symbolCount, ct,
-            appendDeclarationsOnly: appendDeclarationsOnly);
+            appendDeclarationsOnly: appendDeclarationsOnly, typeScript: typeScript);
     }
 
     private static IOException SnapshotChanged() =>
@@ -547,7 +548,8 @@ public sealed class RepoIndexService
 
     private IndexedFile ProjectFileContent(string repoRoot, string relativePath, string fullPath, byte[] content,
         string[] lines, FileHistoryEvidence? history, out int symbolCount, CancellationToken ct = default,
-        int maxSymbols = int.MaxValue, bool appendDeclarationsOnly = false)
+        int maxSymbols = int.MaxValue, bool appendDeclarationsOnly = false,
+        ITypeScriptDeclarationSource? typeScript = null)
     {
         ct.ThrowIfCancellationRequested();
         symbolCount = 0;
@@ -566,7 +568,20 @@ public sealed class RepoIndexService
             }
         };
 
-        var declarations = ExtractSymbols(relativePath, lines, ct);
+        string extension = Path.GetExtension(relativePath).ToLowerInvariant();
+        bool useTypeScript = typeScript != null && TypeScriptSyntaxProtocol.SupportsExtension(extension);
+        IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>? syntax = useTypeScript
+            ? typeScript!.TryRead(extension, content, ct) : null;
+        if (useTypeScript && appendDeclarationsOnly && syntax is null)
+        {
+            // A refusal cannot replace or re-witness an existing AST projection.
+            ContextEntityDto? existing = _graph.GetEntityBySource(EntityTypeFile, FileSource(repoRoot, relativePath));
+            if (existing == null || !string.Equals(ParseContentHash(existing.MetadataJson), contentHash,
+                StringComparison.OrdinalIgnoreCase)) throw SnapshotChanged();
+            return new IndexedFile(relativePath, fullPath, existing.Id);
+        }
+        var declarations = syntax == null ? ExtractSymbols(relativePath, lines, ct)
+            : syntax.Select(x => (x.Name, x.Signature, x.LineNumber)).Distinct().ToList();
         if (declarations.Count > maxSymbols) throw new InvalidDataException("Repository staging symbol limit exceeded.");
         foreach ((string name, string signature, int lineNumber) in declarations)
         {
@@ -577,6 +592,7 @@ public sealed class RepoIndexService
             string metadata = "{\"relativePath\":" + JsonQuote(relativePath)
                 + ",\"signature\":" + JsonQuote(signature)
                 + ",\"line\":" + lineNumber
+                + (syntax == null ? string.Empty : ",\"syntaxProvider\":\"typescript-6.0.3\"")
                 + historyMetadata
                 + (embeddingBase64 == null ? string.Empty : ",\"embeddingBase64\":" + JsonQuote(embeddingBase64))
                 + "}";
@@ -593,8 +609,7 @@ public sealed class RepoIndexService
 
         if (appendDeclarationsOnly)
         {
-            string extension = Path.GetExtension(relativePath).ToLowerInvariant();
-            var priorDeclarations = JavaScriptDeclarationIndex.SupportsExtension(extension)
+            var priorDeclarations = useTypeScript || JavaScriptDeclarationIndex.SupportsExtension(extension)
                 ? ExtractTextualSymbols(extension, lines, ct) : null;
             string fileId = _graph.AppendUnchangedSourceDeclarations(FileSource(repoRoot, relativePath), requests,
                 contentHash, ct, priorDeclarations);

@@ -57,8 +57,11 @@ public sealed partial class SemanticIndexV2Service
     // Increment independently whenever a language's declarations can change without a source-byte change.
     private const int CSharpProjectionEpoch = 1;
     private const int JavaScriptProjectionEpoch = 1;
+    // Bump when the pinned optional compiler or its declaration projection changes.
+    private const int TypeScriptProjectionEpoch = 1;
     private const string CSharpProjectionTable = "semantic_csharp_projection";
     private const string JavaScriptProjectionTable = "semantic_javascript_projection";
+    private const string TypeScriptProjectionTable = "semantic_typescript_projection";
     private static readonly HashSet<string> ExcludedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "bin", "obj", "node_modules", ".parux-agents", ".vs", "packages", "dist", "build"
@@ -67,6 +70,8 @@ public sealed partial class SemanticIndexV2Service
     private readonly RepoIndexService _index;
     private readonly EmbeddingService? _embeddings;
     private readonly string _databaseDirectory;
+    internal Func<CancellationToken, ITypeScriptDeclarationSource?>? TypeScriptSourceForTests { get; set; }
+    private bool MayHaveTypeScript => TypeScriptSourceForTests != null || TypeScriptSyntaxPack.AppPackMayBePresent;
     private bool _initialized;
     private string DatabasePath => Path.Combine(_databaseDirectory, "semantic-index-v2.db");
 
@@ -97,7 +102,7 @@ public sealed partial class SemanticIndexV2Service
         lock (Gate)
         {
             if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "semantic_repositories", "semantic_files",
-                "semantic_pending", CSharpProjectionTable, JavaScriptProjectionTable)) return;
+                "semantic_pending", CSharpProjectionTable, JavaScriptProjectionTable, TypeScriptProjectionTable)) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
 PRAGMA journal_mode=WAL;
@@ -124,6 +129,12 @@ CREATE TABLE IF NOT EXISTS semantic_csharp_projection (
     epoch INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS semantic_javascript_projection (
+    alias TEXT PRIMARY KEY COLLATE NOCASE,
+    repository_root TEXT NOT NULL,
+    synced_utc TEXT NOT NULL,
+    epoch INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS semantic_typescript_projection (
     alias TEXT PRIMARY KEY COLLATE NOCASE,
     repository_root TEXT NOT NULL,
     synced_utc TEXT NOT NULL,
@@ -216,7 +227,7 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
             {
                 _index.RemoveRepositoryIndex(existing.RepositoryRoot);
                 using SqliteCommand clear = connection.CreateCommand();
-                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias;";
+                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias;";
                 clear.Parameters.AddWithValue("$alias", alias);
                 clear.ExecuteNonQuery();
             }
@@ -255,7 +266,7 @@ ON CONFLICT(alias) DO UPDATE SET
             using (SqliteCommand files = connection.CreateCommand())
             {
                 files.Transaction = transaction;
-                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias;";
+                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias;";
                 files.Parameters.AddWithValue("$alias", normalized);
                 files.ExecuteNonQuery();
             }
@@ -346,7 +357,8 @@ ON CONFLICT(alias) DO UPDATE SET
         string root = NormalizeRoot(repository.RepositoryRoot);
         Dictionary<string, FileFingerprint> previous;
         HashSet<string> pending;
-        bool hasCompletedSync, csharpProjectionCurrent, javaScriptProjectionCurrent;
+        bool hasCompletedSync, csharpProjectionCurrent, javaScriptProjectionCurrent, typeScriptProjectionCurrent;
+        bool mayHaveTypeScript = MayHaveTypeScript;
         lock (snapshot.Lease.Scope)
         lock (Gate)
         {
@@ -366,11 +378,15 @@ ON CONFLICT(alias) DO UPDATE SET
                 CSharpProjectionTable, CSharpProjectionEpoch);
             javaScriptProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 JavaScriptProjectionTable, JavaScriptProjectionEpoch);
+            typeScriptProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
+                TypeScriptProjectionTable, TypeScriptProjectionEpoch);
         }
 
+        bool IsTypeScript(string path) => TypeScriptSyntaxProtocol.SupportsExtension(Path.GetExtension(path).ToLowerInvariant());
         bool NeedsProjectionRefresh(string path) =>
             (!csharpProjectionCurrent && IsCSharp(path))
-            || (!javaScriptProjectionCurrent && JavaScriptDeclarationIndex.SupportsExtension(Path.GetExtension(path).ToLowerInvariant()));
+            || (!javaScriptProjectionCurrent && JavaScriptDeclarationIndex.SupportsExtension(Path.GetExtension(path).ToLowerInvariant()))
+            || (mayHaveTypeScript && !typeScriptProjectionCurrent && IsTypeScript(path));
 
         var current = new Dictionary<string, FileFingerprint>(StringComparer.OrdinalIgnoreCase);
         // The semantic graph and journal use Windows-style case-insensitive identities.
@@ -425,9 +441,11 @@ ON CONFLICT(alias) DO UPDATE SET
         string? ExpectedHash(string path) => current.TryGetValue(path, out var fingerprint) ? fingerprint.Sha256 : null;
         // Interrupted append-only work is itself idempotent and does not enter
         // the replacement journal; an absent epoch witness retries it safely.
-        string[] declarationRefresh = csharpProjectionCurrent && javaScriptProjectionCurrent ? Array.Empty<string>() : current
+        bool refreshAnyDeclarations = !csharpProjectionCurrent || !javaScriptProjectionCurrent
+            || (mayHaveTypeScript && !typeScriptProjectionCurrent);
+        string[] declarationRefresh = refreshAnyDeclarations ? current
             .Where(pair => NeedsProjectionRefresh(pair.Key) && !pending.Contains(pair.Key) && !BytesChanged(pair))
-            .Select(pair => pair.Key).ToArray();
+            .Select(pair => pair.Key).ToArray() : Array.Empty<string>();
         List<string> manifestUpserts = current
             .Where(pair => !previous.TryGetValue(pair.Key, out FileFingerprint? old)
                 || !Equals(old, pair.Value))
@@ -438,6 +456,12 @@ ON CONFLICT(alias) DO UPDATE SET
             || (current.Count >= FullRebuildMinimumFiles
                 && graphChangedPaths.Count > FullRebuildChangeRatio * current.Count);
         cancellationToken.ThrowIfCancellationRequested();
+        bool needsTypeScript = mayHaveTypeScript && (full ? current.Keys.Any(IsTypeScript)
+            : graphChangedPaths.Any(path => current.ContainsKey(path) && IsTypeScript(path))
+                || declarationRefresh.Any(IsTypeScript));
+        using ITypeScriptDeclarationSource? typeScript = needsTypeScript
+            ? TypeScriptSourceForTests is { } factory ? factory(cancellationToken) : TypeScriptSyntaxProcess.TryStart(cancellationToken)
+            : null;
         BeforePublishForTests?.Invoke();
         DateTime synced;
         lock (snapshot.Lease.Scope)
@@ -458,7 +482,8 @@ ON CONFLICT(alias) DO UPDATE SET
             {
                 MarkSyncIncomplete(repository.Alias);
                 _index.RemoveRepositoryIndex(root);
-                _index.ReindexFiles(root, current.Keys, null, cancellationToken);
+                if (typeScript is null) _index.ReindexFiles(root, current.Keys, null, cancellationToken);
+                else _index.ReindexVerifiedFiles(root, current.Keys, Array.Empty<string>(), cancellationToken, ExpectedHash, typeScript);
             }
             else if (graphChangedPaths.Count > 0)
             {
@@ -466,13 +491,22 @@ ON CONFLICT(alias) DO UPDATE SET
                 // may disagree, and a crash/cancel must not let a later hash comparison hide that.
                 RecordPending(repository.Alias, graphChangedPaths);
                 _index.ReindexVerifiedFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved,
-                    cancellationToken, ExpectedHash);
+                    cancellationToken, ExpectedHash, typeScript);
             }
 
             if (!full && declarationRefresh.Length > 0)
-                _index.AppendVerifiedDeclarations(root, declarationRefresh, cancellationToken, ExpectedHash);
+                _index.AppendVerifiedDeclarations(root, declarationRefresh.Where(path => !IsTypeScript(path)
+                    || typeScript?.IsAvailable == true), cancellationToken, ExpectedHash, typeScript);
+            bool certifyTypeScript = needsTypeScript
+                ? typeScript?.IsAvailable == true
+                    // A matching graph fingerprint can skip projection during pending recovery.
+                    // Retry freshness next sync instead of witnessing a possibly textual row.
+                    && (full || !pending.Any(path => current.ContainsKey(path) && IsTypeScript(path)))
+                : !full && typeScriptProjectionCurrent
+                    && !graphChangedPaths.Any(path => current.ContainsKey(path) && IsTypeScript(path));
             synced = DateTime.UtcNow;
-            PersistManifest(repository.Alias, root, current, manifestUpserts, removed, synced, full, cancellationToken);
+            PersistManifest(repository.Alias, root, current, manifestUpserts, removed, synced, full,
+                certifyTypeScript, cancellationToken);
         }
         return new SemanticRepositorySyncResult
         {
@@ -564,6 +598,7 @@ ON CONFLICT(alias) DO UPDATE SET
         IReadOnlyCollection<string> removed,
         DateTime synced,
         bool full,
+        bool certifyTypeScript,
         CancellationToken cancellationToken)
     {
         lock (Gate)
@@ -638,6 +673,8 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
                 WriteDeclarationWitness(CSharpProjectionTable, CSharpProjectionEpoch);
                 WriteDeclarationWitness(JavaScriptProjectionTable, JavaScriptProjectionEpoch);
             }
+            if (certifyTypeScript)
+                WriteDeclarationWitness(TypeScriptProjectionTable, TypeScriptProjectionEpoch);
 
             void WriteDeclarationWitness(string table, int epoch)
             {

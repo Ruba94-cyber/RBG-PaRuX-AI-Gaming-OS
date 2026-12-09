@@ -23,14 +23,16 @@ internal sealed class TypeScriptSyntaxPack : IDisposable
     private TypeScriptSyntaxPack(string root, FileStream node, FileStream worker, FileStream compiler)
         => (Root, _node, _worker, _compiler) = (root, node, worker, compiler);
 
+    private static string AppPackPath => Path.Combine(AppContext.BaseDirectory, RelativeDirectory);
+    private static bool SupportsAppPack => OperatingSystem.IsWindows() &&
+        System.Runtime.InteropServices.RuntimeInformation.OSArchitecture ==
+        System.Runtime.InteropServices.Architecture.X64;
+    internal static bool AppPackMayBePresent => SupportsAppPack && Directory.Exists(AppPackPath);
+
     internal static TypeScriptSyntaxPack? TryOpenAppPack(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!OperatingSystem.IsWindows() ||
-            System.Runtime.InteropServices.RuntimeInformation.OSArchitecture !=
-            System.Runtime.InteropServices.Architecture.X64)
-            return null;
-        return TryOpenDirectory(Path.Combine(AppContext.BaseDirectory, RelativeDirectory), cancellationToken);
+        return SupportsAppPack ? TryOpenDirectory(AppPackPath, cancellationToken) : null;
     }
 
     /// <summary>Verifies publisher bytes without executing anything. Only callable by trusted code;
