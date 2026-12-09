@@ -1817,6 +1817,7 @@ namespace PaRuX.Views
 
         private async Task ShowImageViewerAsync(ChatAttachment initial)
         {
+            if (XamlRoot is not { } root) return;
             if (initial == null || !File.Exists(initial.LocalPath))
             {
                 ShowTransientStatus(T("The image file is no longer available.", "Il file immagine non è più disponibile."));
@@ -1832,7 +1833,14 @@ namespace PaRuX.Views
                     && a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
                     && File.Exists(a.LocalPath))
                 .ToList();
-            int index = Math.Max(0, images.FindIndex(a => a.Id == initial.Id));
+            int index = ChatImageViewerPolicy.FindInitial(images, initial, a => a.Id, a => a.LocalPath);
+            if (index < 0)
+            {
+                ShowTransientStatus(T("This exact image is no longer in the active chat.",
+                    "Questa immagine non è più disponibile nella chat attiva."));
+                return;
+            }
+            var layout = ChatImageViewerPolicy.Measure(root.Size.Width, root.Size.Height);
 
             var viewerImage = new Image
             {
@@ -1850,32 +1858,21 @@ namespace PaRuX.Views
                 VerticalScrollMode = ScrollMode.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Height = 560
+                Height = layout.ViewportHeight
             };
             var caption = new TextBlock
             {
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Opacity = 0.72,
+                TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 8, 0, 0)
             };
             var toolbar = new StackPanel
             {
                 Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
                 Spacing = 6,
                 Margin = new Thickness(0, 0, 0, 8)
-            };
-            var navigationRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Spacing = 6
-            };
-            var fileRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Spacing = 6
             };
             Button previous = new Button { Content = T("Previous", "Precedente") };
             Button next = new Button { Content = T("Next", "Successivo") };
@@ -1888,24 +1885,12 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(pinCharacter, "Chat_ImageViewer_PinCharacter");
             ToolTipService.SetToolTip(pinCharacter, T("Use this image as the reference only in this chat",
                 "Usa questa immagine come riferimento solo in questa chat"));
-            navigationRow.Children.Add(previous);
-            navigationRow.Children.Add(next);
-            navigationRow.Children.Add(fit);
-            navigationRow.Children.Add(actual);
-            fileRow.Children.Add(save);
-            fileRow.Children.Add(external);
-            fileRow.Children.Add(folder);
-            fileRow.Children.Add(pinCharacter);
             var crop = new Button { Content = T("Crop copy…", "Ritaglia copia…") };
             AutomationProperties.SetAutomationId(crop, "Chat_ImageViewer_CropCopy");
-            fileRow.Children.Add(crop);
-            toolbar.Children.Add(navigationRow);
-            toolbar.Children.Add(fileRow);
+            toolbar.Children.Add(ArrangeImageViewerCommands(layout.NavigationColumns, previous, next, fit, actual));
+            toolbar.Children.Add(ArrangeImageViewerCommands(layout.FileColumns, save, external, folder, pinCharacter, crop));
 
-            // ContentDialog is intentionally bounded so every command remains
-            // reachable on high-DPI and smaller displays; the ScrollViewer
-            // provides zoom/pan for inspecting the full-resolution image.
-            var content = new StackPanel { Width = 500 };
+            var content = new StackPanel { MaxWidth = 500, HorizontalAlignment = HorizontalAlignment.Stretch };
             content.Children.Add(toolbar);
             content.Children.Add(scroll);
             content.Children.Add(caption);
@@ -1941,9 +1926,16 @@ namespace PaRuX.Views
             var dialog = new ContentDialog
             {
                 Title = T("Image viewer", "Visualizzatore di immagini"),
-                Content = content,
+                Content = new ScrollViewer
+                {
+                    Content = content,
+                    MaxHeight = layout.PanelHeight,
+                    HorizontalScrollMode = ScrollMode.Disabled,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                },
                 CloseButtonText = T("Close", "Chiudi"),
-                XamlRoot = XamlRoot
+                XamlRoot = root
             };
             pinCharacter.Click += async (s, e) =>
             {
@@ -1975,6 +1967,31 @@ namespace PaRuX.Views
                 Log.Write("Image viewer failed: " + ex.Message);
                 ShowTransientStatus(T("Couldn't open the image viewer.", "Impossibile aprire il visualizzatore di immagini."));
             }
+        }
+
+        private static Grid ArrangeImageViewerCommands(int columns, params Button[] buttons)
+        {
+            var grid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+            for (int column = 0; column < columns; column++)
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            for (int row = 0; row < (buttons.Length + columns - 1) / columns; row++)
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                Button button = buttons[i];
+                button.HorizontalAlignment = HorizontalAlignment.Stretch;
+                button.MinWidth = 0;
+                if (button.Content is string label)
+                {
+                    AutomationProperties.SetName(button, label);
+                    button.Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap,
+                        TextAlignment = TextAlignment.Center };
+                }
+                Grid.SetColumn(button, i % columns);
+                Grid.SetRow(button, i / columns);
+                grid.Children.Add(button);
+            }
+            return grid;
         }
 
         private async Task SaveMediaAsAsync(ChatAttachment image)

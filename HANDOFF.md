@@ -1,3 +1,17 @@
+## 2026-12-09 -- Keep the image viewer reachable and bound to its exact attachment
+
+- This commit (base `552a597f`) refuses a stale or ambiguous opening
+  selection instead of replacing it with the first image. The
+  exact active-chat ID and local path must match one attachment.
+- The viewer uses narrower command columns on smaller windows,
+  wraps visible command names without dropping accessibility names,
+  and bounds the scrollable pane and picture height. Existing edits
+  and same-chat file behavior are unchanged.
+- 274 focused Release managed tests passed, zero failed or skipped.
+  Four new policy cases covered exact selection and three viewport
+  shapes. The Desktop source was syntax-checked only; native dialog
+  layout, resizing, focus, touch and DPI behavior are NOT RUN.
+
 ## 2026-12-09 -- Show saved Goal Mode progress to the Desktop owner
 
 - This commit (base `4da7f5b8`) shows the latest saved checkpoint
