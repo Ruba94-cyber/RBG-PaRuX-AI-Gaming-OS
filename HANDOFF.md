@@ -1,3 +1,19 @@
+## 2026-12-09 -- Check the local video file-type box before preview
+
+- This commit (base `a457db19`) checks the bounded initial file-type box
+  on the existing read-only source handle before asking the Windows
+  decoder. Ordinary and extended-size headers require room for their
+  mandatory fields and at least one further box header. This does not
+  attest brands, tracks or decoder behavior.
+- 60 focused Release managed tests passed, zero failed or skipped.
+  A real Linux FFmpeg H.264 output (64×48, one second) passed the exact
+  source-linked envelope policy. The changed WinUI source was syntax
+  checked; native Windows playback, range editing and export are NOT RUN.
+- Format references:
+  [Apple atom headers](https://developer.apple.com/documentation/quicktime-file-format/atoms),
+  [file type fields](https://developer.apple.com/documentation/quicktime-file-format/file_type_compatibility_atom),
+  and the [W3C ISO Base Media byte stream format](https://www.w3.org/TR/mse-byte-stream-format-isobmff/).
+
 ## 2026-12-09 -- Reduce allocation for the existing audit digest
 
 - This commit (base `28940d65`) formats ordinary bounded audit payloads

@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Globalization;
 
 namespace PaRuX.Services;
@@ -39,6 +40,22 @@ internal static class ChatVideoRangePolicy
         && (path[0] is >= 'A' and <= 'Z' or >= 'a' and <= 'z') && path[1] == ':'
         && (path[2] is '\\' or '/') && path.IndexOf(':', 2) < 0
         && path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
+
+    internal const int Mp4InspectionBytes = 16;
+
+    // This verifies the first ISO base-media file-type box envelope, not the codec or tracks.
+    internal static bool HasPlausibleMp4TypeBox(ReadOnlySpan<byte> prefix, long fileLength)
+    {
+        if (prefix.Length < Mp4InspectionBytes || fileLength < 24 || !prefix.Slice(4, 4).SequenceEqual("ftyp"u8))
+            return false;
+        uint encodedSize = BinaryPrimitives.ReadUInt32BigEndian(prefix);
+        int header = encodedSize == 1 ? 16 : 8;
+        ulong size = encodedSize == 1 ? BinaryPrimitives.ReadUInt64BigEndian(prefix[8..]) : encodedSize;
+        // Major brand and minor version occupy eight payload bytes. Other brand
+        // fields are four bytes each. Real media needs at least another box header.
+        return size >= (ulong)header + 8 && size <= (ulong)(fileLength - 8)
+            && ((size - (ulong)header) & 3) == 0;
+    }
 
     internal static bool SupportsDuration(TimeSpan duration) =>
         duration >= TimeSpan.FromMilliseconds(100) && duration <= TimeSpan.FromHours(2);

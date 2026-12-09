@@ -17,6 +17,30 @@ public sealed class ChatVideoRangePolicyTests
         Assert.Equal(admitted, ChatVideoRangePolicy.IsOrdinaryWindowsMp4Path(path));
 
     [Theory]
+    [InlineData(16, 0L, 32L, true)]
+    [InlineData(20, 0L, 32L, true)]
+    [InlineData(1, 24L, 32L, true)]
+    [InlineData(1, 24L, 31L, false)]
+    [InlineData(1, 20L, 64L, false)]
+    [InlineData(0, 0L, 64L, false)]
+    [InlineData(12, 0L, 64L, false)]
+    [InlineData(18, 0L, 64L, false)]
+    [InlineData(64, 0L, 64L, false)]
+    public void File_type_box_needs_a_bounded_regular_or_extended_envelope(
+        int encodedSize, long extendedSize, long fileBytes, bool expected)
+    {
+        Span<byte> header = stackalloc byte[ChatVideoRangePolicy.Mp4InspectionBytes];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header, (uint)encodedSize);
+        "ftyp"u8.CopyTo(header[4..]);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(header[8..], (ulong)extendedSize);
+
+        Assert.Equal(expected, ChatVideoRangePolicy.HasPlausibleMp4TypeBox(header, fileBytes));
+        Assert.False(ChatVideoRangePolicy.HasPlausibleMp4TypeBox(header[..8], fileBytes));
+        "free"u8.CopyTo(header[4..]);
+        Assert.False(ChatVideoRangePolicy.HasPlausibleMp4TypeBox(header, fileBytes));
+    }
+
+    [Theory]
     [InlineData(3840, 2160, 1920, 0)]
     [InlineData(1080, 1920, 0, 1920)]
     [InlineData(720, 480, 720, 0)]

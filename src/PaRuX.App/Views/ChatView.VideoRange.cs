@@ -72,11 +72,12 @@ public sealed partial class ChatView
             // Hold the checked source open read-only across preview and export. Ordinary writes
             // and replacement of this same file are denied by Windows while the handle is held.
             using var checkedSource = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var prefix = new byte[8];
+            long sourceBytes = checkedSource.Length;
+            var prefix = new byte[ChatVideoRangePolicy.Mp4InspectionBytes];
             checkedSource.ReadExactly(prefix);
-            if (prefix[4] != 'f' || prefix[5] != 't' || prefix[6] != 'y' || prefix[7] != 'p')
-                throw new InvalidDataException("The selected source is not an MP4 file.");
-            bool canExportSource = checkedSource.Length <= 512L * 1024 * 1024;
+            if (!ChatVideoRangePolicy.HasPlausibleMp4TypeBox(prefix, sourceBytes))
+                throw new InvalidDataException("The selected source has no plausible MP4 file type box.");
+            bool canExportSource = sourceBytes <= 512L * 1024 * 1024;
             StorageFile file = await StorageFile.GetFileFromPathAsync(path);
             if (XamlRoot == null || GamingManager.Current.IsActive || !StillInChat()) return;
 
