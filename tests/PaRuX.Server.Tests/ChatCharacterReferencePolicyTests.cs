@@ -744,6 +744,86 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.Equal("The lighthouse.", command.Text);
     }
 
+    [Theory]
+    [InlineData("Close the character storyboard.", true)]
+    [InlineData("Chiudi lo storyboard del personaggio", true)]
+    [InlineData("Could you explain 'close the character storyboard'?", false)]
+    public void Storyboard_close_is_an_exact_local_command(string text, bool expected)
+    {
+        var turn = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal(expected ? ChatCharacterReferencePolicy.Story : null, turn.Action);
+        Assert.Null(ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal).Action);
+        if (expected) Assert.Equal("close", ChatCharacterReferencePolicy.ParseStoryCommand(turn.Prompt).Operation);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand("close and render").Operation);
+    }
+
+    [Fact]
+    public void Exact_close_leaves_history_and_allows_a_fresh_scope_without_reattaching_old_scenes()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        var start = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryStart, "The lighthouse");
+        var scene = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Pier | Dawn | Run");
+        ChatAttachment oldImage = CreateImage();
+        AddStoryRender(chat, pin, digest, scene.MessageId!, oldImage, "old-image-job");
+        var oldBoard = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        var foreign = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryClose, "close");
+        foreign.CharacterStoryScopeId = start.MessageId;
+        foreign.CharacterReferenceOwnerId = new Conversation().Id;
+        Assert.Equal(start.MessageId, ChatCharacterReferencePolicy.ReadStoryboard(chat)!.ScopeId);
+
+        var close = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryClose, "close");
+        close.CharacterStoryScopeId = start.MessageId;
+        Assert.True(ChatCharacterReferencePolicy.IsLocalTurn(close));
+        Assert.True(ChatCharacterReferencePolicy.IsStoryTurn(close));
+        Assert.Null(ChatCharacterReferencePolicy.ReadStoryboard(chat));
+        Assert.False(ChatCharacterReferencePolicy.MatchesRenderStoryboard(chat, oldBoard));
+        Assert.Contains(oldImage, chat.Messages.SelectMany(message => message.Attachments));
+        Assert.Equal(ChatCharacterReferencePolicy.StoryStartAdmission.Allowed,
+            ChatCharacterReferencePolicy.AdmitStoryboardStart(chat, ChatCharacterReferencePolicy.ReadStoryboard(chat), allowReplace: false));
+
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        Assert.Null(ChatCharacterReferencePolicy.ReadStoryboard(reopened));
+        Assert.NotNull(ChatCharacterReferencePolicy.ChooseEditSource(reopened, null, Limit).Image);
+        Assert.Contains(reopened.Messages, m => m.MessageId == scene.MessageId);
+        Assert.Contains(reopened.Messages.SelectMany(message => message.Attachments), item => item.LocalPath == oldImage.LocalPath);
+        var next = AddStoryRecord(reopened, ChatCharacterReferencePolicy.StoryStart, "The mountain");
+        AddStoryRecord(reopened, ChatCharacterReferencePolicy.StoryClose, "close").CharacterStoryScopeId = start.MessageId;
+        AddStoryRecord(reopened, ChatCharacterReferencePolicy.StoryScene, "Peak | Snow | Climb").CharacterStoryScopeId = start.MessageId;
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(reopened)!;
+        Assert.Equal(next.MessageId, board.ScopeId);
+        Assert.Empty(board.Scenes);
+    }
+
+    [Fact]
+    public void Close_preserves_active_work_and_the_exact_saved_resume()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryStart, "The lighthouse");
+        var scene = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Pier | Dawn | Run");
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        var ticket = Assert.IsType<StoryRenderResumeTicket>(
+            ChatCharacterReferencePolicy.SelectStoryRenderResume(chat, board, pin, digest, 1, nextOnly: true, Limit));
+        Assert.Equal(ChatCharacterReferencePolicy.StoryCloseAdmission.HasResume,
+            ChatCharacterReferencePolicy.AdmitStoryboardClose(chat, board, pin, digest, ticket));
+        Assert.Equal(ChatCharacterReferencePolicy.StoryCloseAdmission.Allowed,
+            ChatCharacterReferencePolicy.AdmitStoryboardClose(chat, board, pin, new string('B', 64), ticket));
+
+        var active = Action(chat, "render", role: "assistant");
+        active.CharacterStorySceneId = scene.MessageId;
+        active.IsStreaming = true;
+        chat.Messages.Add(active);
+        Assert.Equal(ChatCharacterReferencePolicy.StoryCloseAdmission.Busy,
+            ChatCharacterReferencePolicy.AdmitStoryboardClose(chat, board, pin, digest, ticket));
+        Assert.Equal(ChatCharacterReferencePolicy.StoryCloseAdmission.ChangedBoard,
+            ChatCharacterReferencePolicy.AdmitStoryboardClose(ConversationBranching.Duplicate(chat), board, pin, digest, ticket));
+    }
+
     [Fact]
     public void Story_start_refuses_implicit_replacement_and_neither_route_replaces_during_a_scene_job()
     {

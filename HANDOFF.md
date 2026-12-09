@@ -1,3 +1,20 @@
+## 2026-12-09 -- Close a character storyboard without losing its chat history
+
+- This commit (base `4bb53745`) adds an exact bilingual normal
+  Chat close command and `/character story close`. It retires
+  only the current same-chat storyboard so the ordinary Start
+  command can open the next story. Earlier messages, generated
+  files and the existing character reference remain intact.
+- Another conversation or a stale scope cannot close the
+  current board. Active scene work or a matching saved render
+  prevents close without deleting the resume. The local
+  close marker is excluded from chat inference.
+- 212 focused Release managed tests passed, zero failed/skipped,
+  after enabling the opt-in real Linux FFmpeg/ffprobe montage
+  fixture; seven exact plan contracts passed separately.
+  Desktop ChatSession was syntax-checked. Native WinUI and
+  Windows Chat history persistence acceptance are NOT RUN.
+
 ## 2026-12-09 -- Bind internal Microsoft PKCE exchange to the reviewed callback
 
 - This commit (base `4c440d1a`) adds an internal native public-client

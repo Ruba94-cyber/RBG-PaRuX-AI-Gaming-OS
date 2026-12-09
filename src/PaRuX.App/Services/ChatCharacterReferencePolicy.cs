@@ -27,6 +27,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string VideoRender = "video-render";
     internal const string Story = "story";
     internal const string StoryStart = "story-start";
+    internal const string StoryClose = "story-close";
     internal const string StoryScene = "story-scene";
     internal const string StoryEdit = "story-edit";
     internal const string StoryMove = "story-move";
@@ -267,6 +268,7 @@ internal static class ChatCharacterReferencePolicy
             "restore the last removed storyboard scene" or "ripristina l’ultima scena rimossa dallo storyboard"
                 or "ripristina l'ultima scena rimossa dallo storyboard" => "restore",
             "show the character storyboard" or "mostra lo storyboard del personaggio" => "show",
+            "close the character storyboard" or "chiudi lo storyboard del personaggio" => "close",
             "render the missing storyboard scenes" or "genera le scene mancanti dello storyboard" => "render",
             "export the storyboard with narration" or "esporta lo storyboard con la narrazione" or "esporta lo storyboard con narrazione" => "assemble-narrated",
             _ => null
@@ -279,10 +281,10 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or PinSet or UseSetReference or Clear or Edit or Notice or Render or Video or VideoRender
-            or StoryStart or StoryScene or StoryEdit or StoryMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
+            or StoryStart or StoryClose or StoryScene or StoryEdit or StoryMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is StoryStart or StoryScene or StoryEdit or StoryMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
+        message.CharacterReferenceAction is StoryStart or StoryClose or StoryScene or StoryEdit or StoryMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
@@ -376,7 +378,7 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
-        if ((command is "show" or "check" or "assemble" or "assemble-narrated" or "runtime"
+        if ((command is "show" or "close" or "check" or "assemble" or "assemble-narrated" or "runtime"
             or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or "restore") && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
@@ -443,6 +445,22 @@ internal static class ChatCharacterReferencePolicy
                 removed = null;
             }
             if (title == null) continue;
+            if (message.CharacterReferenceAction == StoryClose)
+            {
+                // A close marker only retires its own active scope. File references and older
+                // messages stay intact, and a stale marker cannot retire a subsequent board.
+                if (message.Content == "close" && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId)
+                    && LocalStoryboardRenderArchive.IsCanonicalId(scopeId) && scopeId == message.CharacterStoryScopeId
+                    && message.CharacterStorySceneId is null)
+                {
+                    title = null;
+                    scopeId = null;
+                    scenes.Clear();
+                    ids.Clear();
+                    removed = null;
+                }
+                continue;
+            }
             if (message.CharacterReferenceAction == StoryScene && scenes.Count < MaximumScenes
                 && (message.CharacterStoryScopeId == null || (scopeId != null && message.CharacterStoryScopeId == scopeId))
                 && Guid.TryParseExact(message.MessageId, "N", out _) && ids.Add(message.MessageId!))
@@ -569,6 +587,20 @@ internal static class ChatCharacterReferencePolicy
     {
         if (HasActiveStoryJobs(chat)) return StoryStartAdmission.Busy;
         return board != null && !allowReplace ? StoryStartAdmission.ExistingBoard : StoryStartAdmission.Allowed;
+    }
+
+    internal enum StoryCloseAdmission { Allowed, ChangedBoard, Busy, HasResume }
+
+    internal static StoryCloseAdmission AdmitStoryboardClose(Conversation chat, Storyboard board, ChatAttachment? pin,
+        string? digest, StoryRenderResumeTicket? resume)
+    {
+        if (!LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId) || !MatchesRenderStoryboard(chat, board))
+            return StoryCloseAdmission.ChangedBoard;
+        if (HasActiveStoryJobs(chat)) return StoryCloseAdmission.Busy;
+        if (resume is not null && pin is not null && digest is not null
+            && MatchesStoryRenderResume(chat, board, pin, digest, resume))
+            return StoryCloseAdmission.HasResume;
+        return StoryCloseAdmission.Allowed;
     }
 
     // The existing command stays a small batch. Only the exact whole-board command
