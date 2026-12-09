@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Numerics;
 using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Server;
@@ -19,6 +20,14 @@ internal static class LocalGlbPreview
     {
         GlbMeshData mesh = ReadMesh(bytes, readPreviewColors: true);
         return PrintableStlViewport.FromGlbMesh(mesh.Positions, mesh.TriangleIndices, mesh.PreviewColorRuns);
+    }
+
+    internal static Vector3 ModelBoundsMetres(PrintableStlViewport preview)
+    {
+        // The shared renderer converts glTF's Y-up axes to its Z-up camera.
+        // Bounds presented as model X/Y/Z must undo that permutation.
+        Vector3 bounds = preview.SizeMm;
+        return new(bounds.X, bounds.Z, bounds.Y);
     }
 
     internal static GlbMeshData ReadMesh(byte[] bytes, bool readPreviewColors = false)

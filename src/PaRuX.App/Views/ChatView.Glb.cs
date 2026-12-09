@@ -81,6 +81,13 @@ public sealed partial class ChatView
             var scale = new Slider { Minimum = LocalGlbOrientation.MinimumScalePercent, Maximum = LocalGlbOrientation.MaximumScalePercent,
                 Value = 100, StepFrequency = 5, Header = ScaleLabel(100) };
             AutomationProperties.SetAutomationId(scale, "Chat_GLB_ModelScale_Percent");
+            var separateAxes = new CheckBox { Content = T("Scale X, Y and Z separately before rotation",
+                "Ridimensiona X, Y e Z separatamente prima della rotazione") };
+            AutomationProperties.SetAutomationId(separateAxes, "Chat_GLB_IndependentScale");
+            var axes = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
+            Slider xScale = AxisScale("X"), yScale = AxisScale("Y"), zScale = AxisScale("Z");
+            axes.Children.Add(xScale); axes.Children.Add(yScale); axes.Children.Add(zScale);
+            bool axesInitialized = false;
             var ground = new CheckBox { Content = T("Center on the ground plane (Y = 0)", "Centra sul piano di appoggio (Y = 0)") };
             AutomationProperties.SetAutomationId(ground, "Chat_GLB_GroundModel");
             var review = new Button { Content = T("Preview model change", "Anteprima modifica modello"), IsEnabled = false };
@@ -91,7 +98,19 @@ public sealed partial class ChatView
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = T("View controls do not edit the file. Set the model angles or size below, preview the change, then save a separate copy.",
                 "I comandi della vista non modificano il file. Imposta orientamento o dimensione del modello, verifica l’anteprima e salva una copia separata.") };
             content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch);
-            content.Children.Add(roll); content.Children.Add(scale); content.Children.Add(ground); content.Children.Add(review);
+            content.Children.Add(roll); content.Children.Add(separateAxes);
+            content.Children.Add(scale); content.Children.Add(axes);
+            content.Children.Add(ground); content.Children.Add(review);
+            separateAxes.Checked += (_, _) => ScaleModeChanged();
+            separateAxes.Unchecked += (_, _) => ScaleModeChanged();
+            foreach ((string axis, Slider slider) in new[] { ("X", xScale), ("Y", yScale), ("Z", zScale) })
+            {
+                slider.ValueChanged += (_, _) =>
+                {
+                    slider.Header = axis + ": " + (int)slider.Value + "%";
+                    Invalidate();
+                };
+            }
             yaw.ValueChanged += (_, _) => Invalidate();
             pitch.ValueChanged += (_, _) => Invalidate();
             roll.ValueChanged += (_, _) => Invalidate();
@@ -105,11 +124,13 @@ public sealed partial class ChatView
             review.Click += async (_, _) =>
             {
                 if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
-                int y = (int)yaw.Value, p = (int)pitch.Value, r = (int)roll.Value, percent = (int)scale.Value;
+                int y = (int)yaw.Value, p = (int)pitch.Value, r = (int)roll.Value;
+                LocalGlbScalePercent percent = ReadScale();
                 bool groundRequested = ground.IsChecked == true;
                 if (!HasChanges()) return;
                 busy = true;
-                review.IsEnabled = yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = scale.IsEnabled = ground.IsEnabled = false;
+                review.IsEnabled = false;
+                SetEditControlsEnabled(false);
                 revised = null;
                 dialog.IsPrimaryButtonEnabled = false;
                 status.Text = T("Verifying the model change…", "Verifica della modifica del modello…");
@@ -123,7 +144,7 @@ public sealed partial class ChatView
                     }, editToken);
                     if (closed || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
                     if ((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r
-                        || (int)scale.Value != percent || (ground.IsChecked == true) != groundRequested)
+                        || ReadScale() != percent || (ground.IsChecked == true) != groundRequested)
                     {
                         Invalidate();
                         return;
@@ -132,8 +153,8 @@ public sealed partial class ChatView
                     viewportHolder.Children.Add(LocalGlbPreviewPanel.Create(scene, T, "Chat_GLB_Local", comparisonOriginal: original));
                     revised = newBytes;
                     dialog.IsPrimaryButtonEnabled = true;
-                    var before = original.SizeMm;
-                    var after = scene.SizeMm; // Scene units are metres for GLB, unlike the STL overload.
+                    var before = LocalGlbPreview.ModelBoundsMetres(original);
+                    var after = LocalGlbPreview.ModelBoundsMetres(scene);
                     string dimensions = $"{before.X:G4} × {before.Y:G4} × {before.Z:G4} → {after.X:G4} × {after.Y:G4} × {after.Z:G4} m";
                     status.Text = T("Verified bounds (X × Y × Z): ", "Ingombro verificato (X × Y × Z): ")
                         + dimensions + "\n" + T("Save a new copy in this chat.", "Salva una nuova copia in questa chat.");
@@ -149,14 +170,43 @@ public sealed partial class ChatView
                     busy = false;
                     if (!closed)
                     {
-                        yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = scale.IsEnabled = ground.IsEnabled = true;
+                        SetEditControlsEnabled(true);
                         review.IsEnabled = revised == null && HasChanges();
                     }
                 }
             };
             string ScaleLabel(int percent) => T($"Model scale from origin: {percent}%", $"Scala del modello dall’origine: {percent}%");
+            Slider AxisScale(string axis)
+            {
+                var slider = new Slider { Minimum = LocalGlbOrientation.MinimumScalePercent,
+                    Maximum = LocalGlbOrientation.MaximumScalePercent, Value = 100, StepFrequency = 5, Header = axis + ": 100%" };
+                AutomationProperties.SetAutomationId(slider, "Chat_GLB_ModelScale_" + axis);
+                return slider;
+            }
+
+            LocalGlbScalePercent ReadScale() => separateAxes.IsChecked == true
+                ? new((int)xScale.Value, (int)yScale.Value, (int)zScale.Value)
+                : LocalGlbScalePercent.Uniform((int)scale.Value);
+
+            void ScaleModeChanged()
+            {
+                bool separate = separateAxes.IsChecked == true;
+                if (separate && !axesInitialized)
+                {
+                    axesInitialized = true;
+                    xScale.Value = yScale.Value = zScale.Value = scale.Value;
+                }
+                axes.Visibility = separate ? Visibility.Visible : Visibility.Collapsed;
+                scale.Visibility = separate ? Visibility.Collapsed : Visibility.Visible;
+                Invalidate();
+            }
+
+            void SetEditControlsEnabled(bool enabled) =>
+                yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = scale.IsEnabled = ground.IsEnabled =
+                separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled = enabled;
+
             bool HasChanges() => (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
-                || (int)scale.Value != 100 || ground.IsChecked == true;
+                || !ReadScale().IsIdentity || ground.IsChecked == true;
             void Invalidate()
             {
                 if (revised != null)

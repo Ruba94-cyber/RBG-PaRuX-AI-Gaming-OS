@@ -10,6 +10,16 @@ using PaRuX.Server;
 
 namespace PaRuX.Services;
 
+internal readonly record struct LocalGlbScalePercent(int X, int Y, int Z)
+{
+    internal static LocalGlbScalePercent Uniform(int percent) => new(percent, percent, percent);
+    internal bool IsIdentity => this == Uniform(100);
+    internal bool IsSupported => InRange(X) && InRange(Y) && InRange(Z);
+    internal Vector3 Factors => new(X / 100f, Y / 100f, Z / 100f);
+    private static bool InRange(int value) =>
+        value is >= LocalGlbOrientation.MinimumScalePercent and <= LocalGlbOrientation.MaximumScalePercent;
+}
+
 /// <summary>Builds a separate, transformed copy of a simple self-contained GLB scene.</summary>
 internal static class LocalGlbOrientation
 {
@@ -22,12 +32,17 @@ internal static class LocalGlbOrientation
         TransformCopy(source, yawDegrees, pitchDegrees, 100);
 
     internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees, int scalePercent,
+        int rollDegrees = 0, CancellationToken cancellationToken = default, bool groundModel = false) =>
+        TransformCopy(source, yawDegrees, pitchDegrees, LocalGlbScalePercent.Uniform(scalePercent),
+            rollDegrees, cancellationToken, groundModel);
+
+    internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees, LocalGlbScalePercent scalePercent,
         int rollDegrees = 0, CancellationToken cancellationToken = default, bool groundModel = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (source.Length > MaximumSourceBytes || yawDegrees is < -180 or > 180 || rollDegrees is < -180 or > 180
-            || pitchDegrees is < -90 or > 90 || scalePercent is < MinimumScalePercent or > MaximumScalePercent
-            || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0 && scalePercent == 100 && !groundModel))
+            || pitchDegrees is < -90 or > 90 || !scalePercent.IsSupported
+            || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0 && scalePercent.IsIdentity && !groundModel))
             throw Invalid();
 
         // Establish the exact same self-contained boundary as interactive inspection.
@@ -50,7 +65,7 @@ internal static class LocalGlbOrientation
                 throw Invalid();
         const float radians = MathF.PI / 180;
         Quaternion rotation = Quaternion.CreateFromYawPitchRoll(yawDegrees * radians, pitchDegrees * radians, rollDegrees * radians);
-        float scale = scalePercent / 100f;
+        Vector3 scale = scalePercent.Factors;
         Vector3 translation = groundModel
             ? GroundingTranslation(original.Positions, rotation, scale, cancellationToken)
             : Vector3.Zero;
@@ -60,7 +75,7 @@ internal static class LocalGlbOrientation
             ["rotation"] = new JsonArray(rotation.X, rotation.Y, rotation.Z, rotation.W),
             ["children"] = roots.DeepClone()
         };
-        if (scalePercent != 100) parent["scale"] = new JsonArray(scale, scale, scale);
+        if (!scalePercent.IsIdentity) parent["scale"] = new JsonArray(scale.X, scale.Y, scale.Z);
         if (groundModel) parent["translation"] = new JsonArray(translation.X, translation.Y, translation.Z);
         nodes.Add(parent);
         scene["nodes"] = new JsonArray(parentIndex);
@@ -97,7 +112,7 @@ internal static class LocalGlbOrientation
 
     }
 
-    private static Vector3 GroundingTranslation(Vector3[] positions, Quaternion rotation, float scale, CancellationToken ct)
+    private static Vector3 GroundingTranslation(Vector3[] positions, Quaternion rotation, Vector3 scale, CancellationToken ct)
     {
         var minimum = new Vector3(float.MaxValue);
         var maximum = new Vector3(float.MinValue);

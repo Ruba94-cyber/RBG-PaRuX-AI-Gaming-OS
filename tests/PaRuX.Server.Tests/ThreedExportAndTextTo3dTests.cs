@@ -239,6 +239,10 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Contains("(ground.IsChecked == true) != groundRequested", view, StringComparison.Ordinal);
         Assert.Contains("editLifetime.Cancel();", view, StringComparison.Ordinal);
         Assert.Contains("Verified bounds (X × Y × Z)", view, StringComparison.Ordinal);
+        Assert.Contains("Chat_GLB_IndependentScale", view, StringComparison.Ordinal);
+        Assert.Contains("ReadScale() != percent", view, StringComparison.Ordinal);
+        Assert.Contains("!ReadScale().IsIdentity", view, StringComparison.Ordinal);
+        Assert.Contains("LocalGlbPreview.ModelBoundsMetres(scene)", view, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -319,6 +323,38 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
 
         static byte[] Binary(byte[] glb) => glb[(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12)))..];
     }
+
+    [Fact]
+    public void Independent_axes_change_before_rotation_without_touching_source_geometry()
+    {
+        byte[] source = BuildCubeGlb(), original = source.ToArray();
+        var scale = new LocalGlbScalePercent(200, 50, 125);
+        byte[] output = LocalGlbOrientation.TransformCopy(source, 90, 0, scale);
+        var before = LocalGlbPreview.ReadMesh(source);
+        var after = LocalGlbPreview.ReadMesh(output);
+        Assert.Equal(original, source);
+        Assert.Equal(before.TriangleIndices, after.TriangleIndices);
+        Assert.InRange(Vector3.Distance(after.Positions[1], new(0, 0, -2)), 0f, 0.00001f);
+        var preview = LocalGlbPreview.Read(output);
+        Assert.InRange(Vector3.Distance(preview.SizeMm, new(1.25f, 2, 0.5f)), 0f, 0.00001f);
+        Assert.InRange(Vector3.Distance(LocalGlbPreview.ModelBoundsMetres(preview), new(1.25f, 0.5f, 2)), 0f, 0.00001f);
+        int Offset(byte[] glb) => 20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12));
+        Assert.Equal(source[Offset(source)..], output[Offset(output)..]);
+
+        var grounded = LocalGlbPreview.ReadMesh(
+            LocalGlbOrientation.TransformCopy(source, 0, 0, scale, groundModel: true));
+        Assert.InRange(Math.Abs(grounded.Positions.Min(p => p.Y)), 0f, 0.00001f);
+        Assert.InRange(Math.Abs(grounded.Positions.Min(p => p.X) + grounded.Positions.Max(p => p.X)), 0f, 0.00001f);
+        Assert.InRange(Math.Abs(grounded.Positions.Min(p => p.Z) + grounded.Positions.Max(p => p.Z)), 0f, 0.00001f);
+    }
+
+    [Theory]
+    [InlineData(24, 100, 100)]
+    [InlineData(100, 401, 100)]
+    [InlineData(100, 100, 0)]
+    public void An_out_of_bounds_axis_refuses_the_entire_transform(int x, int y, int z) =>
+        Assert.Throws<InvalidDataException>(() =>
+            LocalGlbOrientation.TransformCopy(BuildCubeGlb(), 0, 0, new LocalGlbScalePercent(x, y, z)));
 
     [Theory]
     [InlineData(-100)]

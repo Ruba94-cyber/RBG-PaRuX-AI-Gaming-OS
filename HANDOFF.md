@@ -1,3 +1,17 @@
+## 2026-12-09 -- Allow reviewed GLB scaling along independent axes
+
+- This commit (base `fab58dd5`) keeps proportional resizing as the
+  default and adds explicit positive X/Y/Z scale controls. Edits revoke
+  the prior save proof; optional grounding and rotation are applied
+  after scaling. A verified copy preserves mesh buffers and triangles.
+  The transform uses [glTF's TRS order](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#transformations).
+- The first managed run exposed that the overlay labelled renderer
+  Z-up values as glTF model axes. The overlay now reports the actual
+  model X/Y/Z bounds in metres; both coordinate orders have checks.
+- 82 focused Release managed tests passed, zero failed or skipped.
+  Native control visibility, keyboard/touch interaction and preview/save
+  in WinUI remain NOT RUN; the changed view was syntax checked only.
+
 ## 2026-12-09 -- Recheck the critical managed scope after history contract correction
 
 - Rerun on exact `9d1ec5e3`, same six-type filter: 2,960 passed, zero
