@@ -1,3 +1,17 @@
+## 2026-12-09 -- Import throttled-run diagnostics into the readiness dashboard
+
+- The optional `--throttled-summary` input validates report shape, UTC
+  sequence, exact source commit, batch inventory and coherent counts.
+  The display distinguishes distinct discovered methods, fresh/reused
+  result rows, skipped, running and unexecuted batches. It does not
+  independently revalidate the underlying TRX or advance any release
+  gate. The source's native hardware marker remains NOT RUN.
+- The dashboard passed 31 Python tests and seven active-plan contract
+  tests. The portable batch-proof fixtures passed. A synthetic report
+  produced by the actual PowerShell writer round-tripped through the
+  dashboard with separate reused and skipped counts and a NOT READY
+  verdict. Native Windows throttled execution remains NOT RUN.
+
 ## 2026-12-09 -- Receive reviewed Google consent on an owned loopback socket
 
 - The internal receiver binds exactly one ephemeral IPv4 loopback

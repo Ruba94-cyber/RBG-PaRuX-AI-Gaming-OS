@@ -86,6 +86,67 @@ class ReadinessDashboardTests(unittest.TestCase):
                                     branch_scope_hash or hashlib.sha256(scope_bytes).hexdigest()])
             return subprocess.run(command, capture_output=True, text=True, check=False)
 
+    def throttled_example(self):
+        time = "2026-12-09T08:13:14.1234567Z"
+        return {"schemaVersion": 1, "kind": "server-throttled-diagnostic", "sourceCommit": SHA,
+                "cleanSource": True, "startedUtc": time, "updatedUtc": time, "completedUtc": None,
+                "status": "IN_PROGRESS", "stage": "results", "nativeHardwareAcceptance": "NOT RUN",
+                "batches": [
+                    {"name": "A", "expectedMethods": 2, "status": "PASS", "reused": True,
+                     "passed": 3, "skipped": 0, "total": 3},
+                    {"name": "B", "expectedMethods": 2, "status": "PASS_WITH_SKIPS", "reused": False,
+                     "passed": 2, "skipped": 1, "total": 3},
+                    {"name": "other-namespaces", "expectedMethods": 3, "status": "RUNNING", "reused": False,
+                     "passed": None, "skipped": None, "total": None},
+                    {"name": "Y", "expectedMethods": 1, "status": "NOT RUN", "reused": False,
+                     "passed": None, "skipped": None, "total": None},
+                ]}
+
+    def test_throttled_cli_reports_distinct_methods_results_skips_and_reuse_without_release_credit(self):
+        ledger = {"scopeFrozen": False, "candidateCommit": SHA, "checks": []}
+        report = self.throttled_example()
+        with tempfile.TemporaryDirectory() as root:
+            ledger_path, report_path = Path(root) / "ledger.json", Path(root) / "summary.json"
+            ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "release-readiness-dashboard.py"), str(ledger_path),
+                 "--throttled-summary", str(report_path)], capture_output=True, text=True, check=False)
+        self.assertEqual(1, result.returncode, result.stderr)
+        dashboard = json.loads(result.stdout)
+        self.assertEqual("NOT READY", dashboard["releaseReadiness"])
+        summary = dashboard["windowsThrottledDiagnostic"]
+        self.assertEqual("NOT RUN", summary["nativeHardwareAcceptance"])
+        self.assertTrue(summary["matchesCandidateCommit"])
+        self.assertEqual(8, summary["expectedMethods"])
+        self.assertEqual(1, summary["batchStates"]["RUNNING"])
+        self.assertEqual(1, summary["batchStates"]["NOT RUN"])
+        self.assertEqual({"batches": 1, "passedResults": 2, "skippedResults": 1},
+                         summary["reportedResults"]["fresh"])
+        self.assertEqual({"batches": 1, "passedResults": 3, "skippedResults": 0},
+                         summary["reportedResults"]["reused"])
+        old = TOOL["throttled_diagnostic"](report, "2" * 40)
+        self.assertFalse(old["matchesCandidateCommit"])
+
+    def test_throttled_diagnostic_refuses_fabricated_passing_and_hardware_claims(self):
+        for corruption in ("terminal", "hardware", "chronology", "duplicate", "dirtyReuse", "unfinishedCounts"):
+            with self.subTest(corruption=corruption):
+                report = self.throttled_example()
+                if corruption == "terminal":
+                    report.update(status="PASS", completedUtc=report["updatedUtc"])
+                elif corruption == "hardware":
+                    report.update(nativeHardwareAcceptance="PASS")
+                elif corruption == "chronology":
+                    report.update(updatedUtc="2026-12-09T08:13:14.1234566Z")
+                elif corruption == "duplicate":
+                    report["batches"].append(report["batches"][0])
+                elif corruption == "dirtyReuse":
+                    report.update(cleanSource=False)
+                else:
+                    report["batches"][-1].update(passed=1, skipped=0, total=1)
+                with self.assertRaises(ValueError):
+                    TOOL["throttled_diagnostic"](report, SHA)
+
     def test_frozen_ledger_cannot_certify_itself_without_catalog(self):
         result = self.run_ledger_cli(json.dumps(complete()))
         self.assertEqual(2, result.returncode)

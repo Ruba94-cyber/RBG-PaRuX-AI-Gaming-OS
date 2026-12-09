@@ -2,6 +2,7 @@
 """Evaluate an explicit PaRuX candidate evidence ledger; does not execute tests."""
 import argparse
 from collections import Counter
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -220,6 +221,96 @@ def linux_diagnostics(record):
     return result
 
 
+THROTTLED_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{7}Z")
+THROTTLED_BATCH_NAME = re.compile(r"[A-Z]|other-namespaces", re.ASCII)
+
+
+def throttled_diagnostic(report, candidate):
+    """Show reported Windows managed-test evidence without advancing any gate."""
+    fields = {"schemaVersion", "kind", "sourceCommit", "cleanSource", "startedUtc", "updatedUtc",
+              "completedUtc", "status", "stage", "batches", "nativeHardwareAcceptance"}
+    if (not isinstance(report, dict) or set(report) != fields
+            or type(report["schemaVersion"]) is not int or report["schemaVersion"] != 1
+            or report["kind"] != "server-throttled-diagnostic"
+            or report["nativeHardwareAcceptance"] != "NOT RUN"
+            or type(report["cleanSource"]) is not bool
+            or not isinstance(report["sourceCommit"], str) or not SHA.fullmatch(report["sourceCommit"])):
+        raise ValueError("invalid throttled server diagnostic header")
+
+    def utc_stamp(value):
+        if not isinstance(value, str) or not THROTTLED_TIMESTAMP.fullmatch(value):
+            raise ValueError("invalid UTC timestamp in throttled diagnostic")
+        # Validate the calendar date, but retain the original 100 ns precision
+        # for chronological comparisons rather than truncating to microseconds.
+        datetime.fromisoformat(value[:-1] + "+00:00")
+        return value
+
+    status, stage = report["status"], report["stage"]
+    if (status not in ("IN_PROGRESS", "PASS", "PASS_WITH_SKIPS", "FAIL", "BLOCKED")
+            or stage not in ("cpu-preflight", "build-memory", "build", "discovery", "results", "batch-memory")):
+        raise ValueError("invalid throttled diagnostic stage or status")
+    started, updated = utc_stamp(report["startedUtc"]), utc_stamp(report["updatedUtc"])
+    completed = report["completedUtc"]
+    if (started > updated or (status == "IN_PROGRESS" and completed is not None)
+            or (status != "IN_PROGRESS" and utc_stamp(completed) != updated)):
+        raise ValueError("inconsistent throttled diagnostic timestamps")
+
+    batches = report["batches"]
+    if not isinstance(batches, list) or len(batches) > 27:
+        raise ValueError("invalid throttled diagnostic batch inventory")
+
+    states, names = Counter(), set()
+    observed = {"fresh": {"batches": 0, "passedResults": 0, "skippedResults": 0},
+                "reused": {"batches": 0, "passedResults": 0, "skippedResults": 0}}
+    expected = 0
+    for row in batches:
+        if not isinstance(row, dict) or set(row) != {"name", "expectedMethods", "status", "reused",
+                                                    "passed", "skipped", "total"}:
+            raise ValueError("invalid throttled diagnostic batch")
+        name, methods, state, reused = row["name"], row["expectedMethods"], row["status"], row["reused"]
+        if (not isinstance(name, str) or not THROTTLED_BATCH_NAME.fullmatch(name) or name in names
+                or type(methods) is not int or not 1 <= methods <= 150_000
+                or state not in ("NOT RUN", "RUNNING", "FAIL", "PASS", "PASS_WITH_SKIPS")
+                or type(reused) is not bool):
+            raise ValueError("invalid or duplicate throttled diagnostic batch")
+        names.add(name)
+        states[state] += 1
+        expected += methods
+        counts = row["passed"], row["skipped"], row["total"]
+        if state in ("PASS", "PASS_WITH_SKIPS"):
+            if any(type(n) is not int or not 0 <= n <= 2_147_483_647 for n in counts):
+                raise ValueError("throttled passing batch lacks coherent result counts")
+            passed, skipped, total = counts
+            if (passed <= 0 or total != passed + skipped or total < methods
+                    or (skipped > 0) != (state == "PASS_WITH_SKIPS")
+                    or (reused and not report["cleanSource"])):
+                raise ValueError("throttled passing batch lacks coherent result counts")
+            summary = observed["reused" if reused else "fresh"]
+            summary["batches"] += 1
+            summary["passedResults"] += passed
+            summary["skippedResults"] += skipped
+        elif reused or any(n is not None for n in counts):
+            raise ValueError("non-passing throttled batch cannot claim result counts")
+
+    if (expected > 150_000 or states["RUNNING"] > 1 or (batches and stage not in ("results", "batch-memory", "discovery"))
+            or (status in ("PASS", "PASS_WITH_SKIPS")
+                and (stage != "results" or not batches
+                     or states["PASS"] + states["PASS_WITH_SKIPS"] != len(batches)
+                     or (states["PASS_WITH_SKIPS"] > 0) != (status == "PASS_WITH_SKIPS")))):
+        raise ValueError("throttled diagnostic summary contradicts its batches")
+
+    return {
+        "scope": "Managed server tests only; does not change candidate release gates.",
+        "sourceCommit": report["sourceCommit"], "cleanSource": report["cleanSource"],
+        "matchesCandidateCommit": candidate is not None and report["sourceCommit"] == candidate,
+        "sourceStatus": status, "stage": stage, "updatedUtc": updated,
+        "nativeHardwareAcceptance": "NOT RUN",
+        "expectedMethods": expected,
+        "batchStates": {state: states[state] for state in ("NOT RUN", "RUNNING", "FAIL", "PASS", "PASS_WITH_SKIPS")},
+        "reportedResults": observed,
+    }
+
+
 def reviewed_scope(catalog):
     if (not isinstance(catalog, dict) or set(catalog) != {"scopeVersion", "checks"}
             or type(catalog.get("scopeVersion")) is not int or catalog["scopeVersion"] != 1
@@ -328,6 +419,8 @@ def main():
     parser.add_argument("--critical-coverage-report", type=Path, help="Original candidate Cobertura XML file")
     parser.add_argument("--critical-coverage-scope", type=Path, help="Reviewed candidate branch-class inventory")
     parser.add_argument("--critical-coverage-scope-sha256", help="Approved SHA-256 of exact coverage scope bytes")
+    parser.add_argument("--throttled-summary", type=Path,
+                        help="Managed Windows diagnostic JSON; never grants release credit")
     args = parser.parse_args()
     try:
         if (args.scope_catalog is None) != (args.scope_sha256 is None):
@@ -349,6 +442,9 @@ def main():
         coverage_scope = (read_ledger(args.critical_coverage_scope, args.critical_coverage_scope_sha256)
                           if args.critical_coverage_scope is not None else None)
         dashboard = evaluate(ledger, catalog, coverage_bytes, coverage_scope)
+        if args.throttled_summary is not None:
+            dashboard["windowsThrottledDiagnostic"] = throttled_diagnostic(
+                read_ledger(args.throttled_summary), dashboard["candidateCommit"])
         if dashboard["criticalBranchCoverage"].get("scopeBinding") == "MATCHED CLASS DENOMINATORS":
             dashboard["criticalBranchCoverage"]["reviewedScopeSha256"] = args.critical_coverage_scope_sha256
         if dashboard["scopeFrozen"]:
