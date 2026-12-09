@@ -1,3 +1,21 @@
+## 2026-12-09 -- Avoid loading nonmatching repository search metadata
+
+- This commit (base `df817302`) applies the same exact lexical overlap
+  before creating managed metadata/source strings for rejected repository
+  rows. Source scope, SQLite order, history ranking and embedding-backed
+  candidate admission are unchanged. Matching rows carry the already
+  computed lexical score.
+- 67 focused Release managed tests passed, zero failed, three explicit
+  opt-in parser cases skipped. The independent TypeScript-backed
+  50,000-file benchmark passed on both builds: 25/25 planted results at
+  top-1 and top-5, four verified TypeScript plants and two real worker
+  starts (none on the unchanged sync).
+- On the same Linux host and fixed fixture, the 25-search phase changed
+  from 13.533 s to 6.636 s. Initial/delta/no-op were
+  60.487/5.257/0.267 s before and 64.160/3.762/0.263 s after.
+  This is one paired synthetic result, not a claim of faster indexing,
+  native Windows performance or competitor superiority.
+
 ## 2026-12-09 -- Ask for explicit Microsoft account selection in the reviewed request
 
 - This commit (base `df00504d`) adds the documented account picker to the

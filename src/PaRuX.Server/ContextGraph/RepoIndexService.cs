@@ -1676,17 +1676,17 @@ public sealed class RepoIndexService
         if (goalTokens.Count == 0 && goalEmbedding is null)
             return new RepoContextPack { RelevantFiles = new List<string>(), RelevantSymbols = new List<string>() };
 
-        List<string> files = _graph.ListRepoSearchRows(EntityTypeFile, prefix)
-            .Select(entity => (Entity: entity, Lexical: CountLexicalMatches(entity.Name, goalTokens)))
-            .Where(item => item.Lexical > 0)
-            .Select(item => (Path: item.Entity.Name, Score: item.Lexical + HistoryBoost(item.Entity.MetadataJson)))
+        int LexicalHits(string name) => CountLexicalMatches(name, goalTokens);
+        List<string> files = goalTokens.Count == 0 ? [] : _graph.ListRepoSearchRows(EntityTypeFile, prefix, LexicalHits)
+            .Select(item => (Path: item.Name, Score: item.LexicalHits.GetValueOrDefault() + HistoryBoost(item.MetadataJson)))
             .OrderByDescending(item => item.Score)
             .ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase)
             .Take(maxFiles)
             .Select(item => item.Path)
             .ToList();
 
-        List<string> symbols = _graph.ListRepoSearchRows(EntityTypeSymbol, prefix)
+        List<string> symbols = _graph.ListRepoSearchRows(EntityTypeSymbol, prefix,
+                goalEmbedding is null ? LexicalHits : null)
             .Select(entity => (Entity: entity, Score: ScoreSymbol(entity, goalTokens, goalEmbedding)))
             .Where(item => item.Score > 0)
             .OrderByDescending(item => item.Score)
@@ -1704,7 +1704,7 @@ public sealed class RepoIndexService
 
     private double ScoreSymbol(ContextGraphStore.RepoSearchRow entity, HashSet<string> goalTokens, float[]? goalEmbedding)
     {
-        double keywordScore = CountLexicalMatches(entity.Name, goalTokens);
+        double keywordScore = entity.LexicalHits ?? CountLexicalMatches(entity.Name, goalTokens);
         double relevance = keywordScore;
         if (goalEmbedding != null && entity.MetadataJson != null)
         {

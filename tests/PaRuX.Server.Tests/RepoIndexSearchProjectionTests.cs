@@ -32,6 +32,21 @@ public sealed class RepoIndexSearchProjectionTests
                     projected);
             }
 
+            // The matcher receives only in-scope names. It keeps the same match score
+            // and exact metadata/source without constructing managed rows for non-matches.
+            var seen = new List<string>();
+            var matched = graph.ListRepoSearchRows("symbol", prefix, name =>
+            {
+                seen.Add(name);
+                return name == "AlphaMain" ? 2 : 0;
+            });
+            Assert.Equal(new[] { "AlphaHelper", "AlphaMain" }, seen.Order(StringComparer.Ordinal));
+            var selected = Assert.Single(matched);
+            Assert.Equal(2, selected.LexicalHits);
+            Assert.Equal(prefix + "Alpha.cs", selected.Source);
+            Assert.NotNull(selected.MetadataJson);
+            Assert.Contains("class AlphaMain", selected.MetadataJson);
+
             var result = new RepoIndexService(graph).SearchContext(root, "alpha");
             Assert.Contains("Alpha.cs: class AlphaMain", result.RelevantSymbols);
             Assert.Contains("AlphaHelper", result.RelevantSymbols);

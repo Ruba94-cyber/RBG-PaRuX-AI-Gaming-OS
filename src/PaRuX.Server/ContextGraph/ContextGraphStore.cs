@@ -685,11 +685,12 @@ FROM context_entities WHERE +entity_type = $type AND " + ScopeRangeSql + " ORDER
         }
     }
 
-    internal readonly record struct RepoSearchRow(string Name, string? MetadataJson, string Source);
+    internal readonly record struct RepoSearchRow(string Name, string? MetadataJson, string Source, int? LexicalHits = null);
 
-    /// <summary>Same scoped order as the general entity reader, without materializing unused IDs or parsing
-    /// timestamps. Repository ranking reads only name, provenance metadata and exact source.</summary>
-    internal List<RepoSearchRow> ListRepoSearchRows(string entityType, string sourcePrefix)
+    /// <summary>Same scoped order as the general entity reader. When supplied, the pure lexical matcher
+    /// runs on the name before managed metadata/source strings are created. Semantic ranking requests every row.</summary>
+    internal List<RepoSearchRow> ListRepoSearchRows(string entityType, string sourcePrefix,
+        Func<string, int>? measureLexical = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
         lock (_gate)
@@ -703,8 +704,13 @@ FROM context_entities WHERE +entity_type = $type AND " + ScopeRangeSql + " ORDER
             using SqliteDataReader reader = command.ExecuteReader();
             var result = new List<RepoSearchRow>();
             while (reader.Read())
-                result.Add(new RepoSearchRow(reader.GetString(0),
-                    reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetString(2)));
+            {
+                string name = reader.GetString(0);
+                int? hits = measureLexical?.Invoke(name);
+                if (hits is <= 0) continue;
+                result.Add(new RepoSearchRow(name, reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.GetString(2), hits));
+            }
             return result;
         }
     }
