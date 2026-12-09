@@ -16,9 +16,9 @@ public sealed class MediaSetupService
     private readonly SpeechService? _speech;
     private readonly ThreedService? _threed;
     private readonly CutoutService? _cutout;
-    private (DateTime AtUtc, bool Runtime, bool Model, bool Conflict)? _cutoutStatus;
-    private (DateTime AtUtc, SpeechEngineStatus Status)? _speechStatus;
-    private (DateTime AtUtc, bool Installed)? _threedStatus;
+    private readonly MediaSetupInventoryCache<(bool Runtime, bool Model, bool Conflict)> _cutoutStatus = new();
+    private readonly MediaSetupInventoryCache<SpeechEngineStatus> _speechStatus = new();
+    private readonly MediaSetupInventoryCache<bool> _threedStatus = new();
     private readonly object _gate = new();
     private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly);
     private readonly Queue<SetupRequest> _queuedTypes = new();
@@ -55,39 +55,27 @@ public sealed class MediaSetupService
 
     private bool ReadThreedInstalled(bool fresh = false)
     {
-        if (_threed is null) return false;
-        lock (_gate)
-        {
-            if (!fresh && _threedStatus is { } cached && DateTime.UtcNow - cached.AtUtc < TimeSpan.FromSeconds(20)) return cached.Installed;
-        }
-        bool installed = _threed.GetStatusAsync(CancellationToken.None).GetAwaiter().GetResult().Installed;
-        lock (_gate) _threedStatus = (DateTime.UtcNow, installed);
-        return installed;
+        if (_threed is not { } threed) return false;
+        return _threedStatus.Read(fresh, () =>
+            threed.GetStatusAsync(CancellationToken.None).GetAwaiter().GetResult().Installed);
     }
 
     private (bool Runtime, bool Model, bool Conflict) ReadCutoutFacts(bool fresh = false)
     {
-        if (_cutout is null) return (false, false, false);
-        lock (_gate)
+        if (_cutout is not { } cutout) return (false, false, false);
+        return _cutoutStatus.Read(fresh, () =>
         {
-            if (!fresh && _cutoutStatus is { } cached && DateTime.UtcNow - cached.AtUtc < TimeSpan.FromSeconds(20)) return (cached.Runtime, cached.Model, cached.Conflict);
-        }
-        CutoutEngineStatus status = _cutout.GetStatusAsync(CancellationToken.None).GetAwaiter().GetResult();
-        lock (_gate) _cutoutStatus = (DateTime.UtcNow, status.RuntimeInstalled, status.ModelInstalled, status.ModelConflict);
-        return (status.RuntimeInstalled, status.ModelInstalled, status.ModelConflict);
+            CutoutEngineStatus status = cutout.GetStatusAsync(CancellationToken.None).GetAwaiter().GetResult();
+            return (status.RuntimeInstalled, status.ModelInstalled, status.ModelConflict);
+        });
     }
 
     /// <summary>The Python probe costs about a second, so polling reads a short-lived cache.</summary>
     private SpeechEngineStatus ReadSpeechStatus(bool fresh = false)
     {
-        if (_speech is null) return new SpeechEngineStatus();
-        lock (_gate)
-        {
-            if (!fresh && _speechStatus is { } cached && DateTime.UtcNow - cached.AtUtc < TimeSpan.FromSeconds(20)) return cached.Status;
-        }
-        SpeechEngineStatus status = _speech.GetStatusAsync(CancellationToken.None).GetAwaiter().GetResult();
-        lock (_gate) _speechStatus = (DateTime.UtcNow, status);
-        return status;
+        if (_speech is not { } speech) return new SpeechEngineStatus();
+        return _speechStatus.Read(fresh, () =>
+            speech.GetStatusAsync(CancellationToken.None).GetAwaiter().GetResult());
     }
 
     private MediaSetupPlan PlanFor(string type, bool freshSpeech = false, bool discover = false)

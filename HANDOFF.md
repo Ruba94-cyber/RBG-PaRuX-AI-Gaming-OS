@@ -1,3 +1,16 @@
+## 2026-12-09 -- Expire guided media inventory by elapsed time
+
+- This commit (base `9e7e680a`) samples the speech, 3D and cutout cache
+  window from the beginning of each probe using elapsed time. Clock
+  corrections cannot retain a stale sample beyond the normal window, and
+  an earlier response cannot replace a later cached observation.
+- 207 focused Release managed tests passed, zero failed, three opt-in
+  live provider tests skipped. The new cases cover rollback of wall
+  time, a slow probe and out-of-order responses without driving a real
+  runtime. Explicit fresh reads always probe.
+- Native media engine, Windows guided setup and the separate live
+  listing checks remain NOT RUN. No provider or download policy changed.
+
 ## 2026-12-09 -- Size selective review reads from the opened file
 
 - This commit (base `62725655`) allocates the text preimage from the
