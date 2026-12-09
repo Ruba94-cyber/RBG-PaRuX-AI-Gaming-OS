@@ -1,3 +1,14 @@
+## 2026-12-09 -- Report variation across matched Gaming FPS captures
+
+- The offline PresentMon evaluator adds counts, failed pair IDs, and
+  min/median/max FPS loss and p99 interval change. Diagnostic summaries
+  cover only supplied valid pairs; preserve failed capture attempts outside
+  the evaluator. The exact per-pair less-than-2% gate is unchanged.
+- All 21 Python evaluator tests passed using synthetic CSV and receipt
+  fixtures, including an exactly 2% failure and a passing mean with
+  poorer present-interval tails. No game was started; native matching,
+  hardware timing and the reference-PC FPS gate remain NOT RUN.
+
 ## 2026-12-09 -- Bind capability probes to the resident local launch
 
 - Capture the verified healthy single-model launch before and after each

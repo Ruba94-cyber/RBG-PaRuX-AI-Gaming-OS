@@ -353,6 +353,9 @@ execution and measures no timing or memory. Keep recordings, references and tran
 - Keep cold start and warm response separate. Track startup, idle CPU/RAM, peak RAM/VRAM, inference
   time-to-first-visible-token and verified decode throughput, and comparable media/RAG completion and
   quality. For gaming, keep the strict average-FPS gate and report present-interval tails separately.
+  The offline evaluator reports valid and passing pair counts, failed pair IDs, and min/median/max
+  FPS loss and p99 interval change; separately record uncaptured attempts, which the evaluator
+  cannot see. Native matched captures and the real Windows performance verdict remain NOT RUN.
 - A fixture, unverified parity, unsupported operation or missing native measurement cannot support a
   competitor win. Use scoped same-machine results, never a global best-in-class assertion.
 

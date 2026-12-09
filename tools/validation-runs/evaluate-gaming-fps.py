@@ -49,6 +49,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+from statistics import median
 import sys
 
 
@@ -335,8 +336,18 @@ def evaluate_exact(manifest):
             capture["duration_ms"] = float(capture["duration_ms"])
         results.append({"id": name, "baseline": base, "parux": parux, "loss_percent": float(loss),
                         "application_present_interval_p99_change_percent": float(tail_change), "status": "PASS" if passed else "FAIL"})
-    verdict = "PASS" if all(item["status"] == "PASS" for item in results) else "FAIL"
-    return {"status": verdict, "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
+    failures = [item["id"] for item in results if item["status"] == "FAIL"]
+    verdict = "FAIL" if failures else "PASS"
+
+    def spread(key):
+        values = [item[key] for item in results]
+        return {"min": min(values), "median": median(values), "max": max(values)}
+
+    return {"status": verdict,
+            "paired_summary": {"valid_pairs": len(results), "passing_pairs": len(results) - len(failures),
+                               "failed_pair_ids": failures, "fps_loss_percent": spread("loss_percent"),
+                               "p99_interval_change_percent": spread("application_present_interval_p99_change_percent"),
+                               "scope": "supplied valid pairs only; uncaptured or omitted attempts are not counted"}, "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
             "interval_diagnostics": "nearest-rank p95/p99 and maximum, same application-present chain; not displayed-frame time or an acceptance gate",
             "scope": "provided digest-matched captures only; build identity, provenance and capture conditions are unverified owner declarations",
             "capture_receipt_binding": "MATCHED SUPPLIED RECEIPTS" if receipt_context else "NOT SUPPLIED",

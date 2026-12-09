@@ -171,6 +171,8 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertEqual(72, pair["parux"]["application_present_interval_max_ms"])
         self.assertEqual(125, pair["application_present_interval_p99_change_percent"])
         self.assertIn("not displayed-frame time", result["interval_diagnostics"])
+        spread = result["paired_summary"]["p99_interval_change_percent"]
+        self.assertEqual({"min": 0, "median": 0, "max": 125}, spread)
 
     def test_exact_two_percent_is_a_failure_even_if_other_pairs_pass(self):
         role = self.data["pairs"][4]["parux"]
@@ -184,6 +186,12 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertEqual("FAIL", result["status"])
         self.assertEqual(2.0, result["pairs"][4]["loss_percent"])
         self.assertEqual(["PASS"] * 4 + ["FAIL"], [pair["status"] for pair in result["pairs"]])
+        summary = result["paired_summary"]
+        self.assertEqual(5, summary["valid_pairs"])
+        self.assertEqual(4, summary["passing_pairs"])
+        self.assertEqual(["pair-4"], summary["failed_pair_ids"])
+        self.assertEqual({"min": 0, "median": 0, "max": 2}, summary["fps_loss_percent"])
+        self.assertIn("omitted attempts are not counted", summary["scope"])
 
     def test_paired_gate_does_not_inherit_ambient_decimal_rounding(self):
         evaluator = runpy.run_path(str(SCRIPT))
