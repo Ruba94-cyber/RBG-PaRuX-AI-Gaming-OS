@@ -367,6 +367,7 @@ namespace PaRuX.Services
                     && _browser is { HasExited: false }
                     && _internetEnabledAtLaunch == internetEnabled
                     && _fetchGuardReady
+                    && _readerTask is { IsCompleted: false }
                     && Volatile.Read(ref _uncontrolledChildTargetDetected) == 0)
                     return;
 
@@ -518,26 +519,32 @@ namespace PaRuX.Services
         {
             byte[] buffer = new byte[64 * 1024];
             var receiveBuffer = new ArraySegment<byte>(buffer);
-            var message = new MemoryStream();
+            using var message = new BrowserCdpMessageBuffer();
+            bool resetMessage = false;
             try
             {
                 while (!ct.IsCancellationRequested && socket.State == WebSocketState.Open)
                 {
+                    if (resetMessage)
+                    {
+                        message.Reset();
+                        resetMessage = false;
+                    }
                     WebSocketReceiveResult receive = await socket.ReceiveAsync(receiveBuffer, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
                     if (receive.MessageType == WebSocketMessageType.Close) break;
-                    message.Write(buffer, 0, receive.Count);
+                    message.Append(receive.MessageType, buffer.AsSpan(0, receive.Count));
                     if (!receive.EndOfMessage) continue;
 
-                    string json = Encoding.UTF8.GetString(message.ToArray());
-                    message.SetLength(0);
-                    using JsonDocument doc = JsonDocument.Parse(json);
+                    using JsonDocument doc = message.Parse();
+                    resetMessage = true;
                     JsonElement root = doc.RootElement;
                     if (root.TryGetProperty("id", out JsonElement idNode) && idNode.TryGetInt32(out int id))
                     {
                         if (_pending.TryGetValue(id, out TaskCompletionSource<JsonElement>? pending))
                         {
-                            if (root.TryGetProperty("error", out JsonElement error))
-                                pending.TrySetException(new InvalidOperationException("CDP " + error.GetRawText()));
+                            if (root.TryGetProperty("error", out _))
+                                pending.TrySetException(new InvalidOperationException("Developer browser rejected the CDP command."));
                             else if (root.TryGetProperty("result", out JsonElement result))
                                 pending.TrySetResult(result.Clone());
                             else pending.TrySetResult(EmptyObject);
@@ -598,12 +605,35 @@ namespace PaRuX.Services
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            catch (Exception ex)
+            catch (Exception) { }
+            finally
             {
-                foreach (TaskCompletionSource<JsonElement> pending in _pending.Values)
-                    pending.TrySetException(new InvalidOperationException("Developer browser CDP reader stopped: " + ex.Message));
+                if (!ct.IsCancellationRequested && ReferenceEquals(_socket, socket))
+                {
+                    // A lost reader means no live interception remains. Abort this socket immediately
+                    // and retire exactly its process/profile outside the reader and startup call.
+                    try { socket.Abort(); } catch (Exception) { }
+                    foreach (TaskCompletionSource<JsonElement> pending in _pending.Values)
+                        pending.TrySetException(new InvalidOperationException(
+                            "Developer browser control stream closed or was refused."));
+                    _ = RetireDisconnectedSocketAsync(socket);
+                }
             }
-            finally { message.Dispose(); }
+        }
+
+        private async Task RetireDisconnectedSocketAsync(ClientWebSocket socket)
+        {
+            try
+            {
+                await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (ReferenceEquals(_socket, socket))
+                        await StopCoreAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                finally { _lifecycleGate.Release(); }
+            }
+            catch (Exception ex) { Log.Write("Developer browser control stream cleanup: " + ex.GetType().Name); }
         }
 
         private async Task ResolvePausedRequestAsync(JsonElement parameters, CancellationToken ct)

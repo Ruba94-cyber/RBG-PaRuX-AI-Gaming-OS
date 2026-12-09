@@ -1,3 +1,16 @@
+## 2026-12-09 -- Bound and retire disconnected browser control streams
+
+- This commit (base `94f35046`) bounds complete CDP messages to 32 MiB,
+  including fragmented messages, avoids a full intermediate string
+  and removes retained exceptional buffer capacity after use. Non-text,
+  malformed or ambiguous envelopes are not consumed; raw CDP errors
+  do not become page-derived observations. A closed/refused current
+  socket fails pending commands and retires only its exact session.
+- 57 focused Linux-managed browser policy and plan tests passed
+  with no failures or skips. Desktop wiring was syntax-checked only.
+  Live Windows Chromium, fragment/close/restart behavior, screenshot
+  size compatibility and OS-level egress confinement remain NOT RUN.
+
 ## 2026-12-09 -- Validate bounded ID-only per-text tokenizer replies
 
 - This commit (base `6135d406`) explicitly requests token IDs from
