@@ -1,3 +1,21 @@
+## 2026-12-09 -- Validate the local image judge without bulk downloads
+
+- The fixed CLIP Engine Race fixture no longer downloads an entire snapshot.
+  Its required upstream metadata is published as ordinary Git blobs without
+  publisher SHA-256. Existing local inputs must match the pinned blob
+  identities and the safetensors publisher SHA-256, with verified read handles
+  held during loading and scoring. Old revision-only markers do not qualify.
+- Validation and scoring launch the built-in Python runner offline. A missing
+  snapshot does not report the judge ready and does not invalidate the separate
+  renderer's successful setup. Fresh judge provisioning needs a fully
+  verifiable source. Existing local repair is explicit.
+- Linux Release: 223 tests passed, zero failed, three opt-in live discovery tests
+  NOT RUN; coverage includes plan contracts, exact and invalid inputs, Gaming
+  child admission and adjacent media regressions. All eight manifest entries
+  match the publisher metadata; no model inputs were downloaded. Embedded
+  Python syntax checked. Actual CLIP inference, native Windows file sharing,
+  Settings and the GPU Engine Race remain NOT RUN.
+
 ## 2026-12-09 -- Count comparable workflows without inventing native passes
 
 - The offline coverage calculator distinguishes implemented outcomes from native

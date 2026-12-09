@@ -163,7 +163,7 @@ public static class ManagedMediaV2Endpoints
                 if (!judgeStatus.Ready)
                     return Results.Conflict(new
                     {
-                        error = "The pinned local semantic judge is not ready. Run the managed Diffusers install/repair endpoint before production Engine Race.",
+                        error = "The pinned local semantic judge is not ready. See the judge status for the missing prerequisite.",
                         engine = status,
                         judge = judgeStatus
                     });

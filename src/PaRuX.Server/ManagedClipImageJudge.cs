@@ -26,6 +26,7 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
     private StreamReader? _workerOutput;
     private Task<string>? _workerErrors;
     private GamingChildLease? _workerLease;
+    private IDisposable? _workerSnapshot;
     private readonly GamingChildScope? _scope;
 
     /// <summary>
@@ -44,7 +45,6 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
     private static string VenvRoot => Path.Combine(DiffusersRoot, "venv");
     private static string Root => Path.Combine(DiffusersRoot, "semantic-judge");
     private static string ModelRoot => Path.Combine(Root, "clip-vit-base-patch32");
-    private static string RunnerPath => Path.Combine(Root, "clip_judge.py");
     private static string ReadyMarker => Path.Combine(Root, "ready.json");
     private static string ScratchRoot => Path.Combine(Root, "scratch");
 
@@ -52,11 +52,7 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
     {
         bool runtimeReady = ManagedPythonRuntime.IsManagedVenv(VenvRoot)
             && File.Exists(ManagedPythonRuntime.VenvPython(VenvRoot));
-        bool modelReady = File.Exists(Path.Combine(ModelRoot, "config.json"))
-            && File.Exists(Path.Combine(ModelRoot, "model.safetensors"))
-            && File.Exists(Path.Combine(ModelRoot, "preprocessor_config.json"))
-            && File.Exists(Path.Combine(ModelRoot, "tokenizer_config.json"))
-            && File.Exists(RunnerPath);
+        bool modelReady = runtimeReady && ClipJudgeLocalSnapshot.HasExpectedLengths(ModelRoot);
         bool markerReady = false;
         string? detail = null;
         try
@@ -65,9 +61,11 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
             {
                 using JsonDocument document = JsonDocument.Parse(File.ReadAllText(ReadyMarker));
                 JsonElement root = document.RootElement;
-                markerReady = string.Equals(root.GetProperty("judgeVersion").GetString(), JudgeVersion, StringComparison.Ordinal)
-                    && string.Equals(root.GetProperty("modelRevision").GetString(), ModelRevision, StringComparison.Ordinal);
-                if (!markerReady) detail = "Semantic judge files exist but the pinned judge manifest changed; reinstall/repair is required.";
+                markerReady = MarkerEquals(root, "judgeId", JudgeId)
+                    && MarkerEquals(root, "judgeVersion", JudgeVersion)
+                    && MarkerEquals(root, "modelId", ModelId)
+                    && MarkerEquals(root, "modelRevision", ModelRevision)
+                    && MarkerEquals(root, "assetPolicy", ClipJudgeLocalSnapshot.AssetPolicy);
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException or UnauthorizedAccessException)
@@ -84,15 +82,20 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
             ModelId = ModelId,
             ModelRevision = ModelRevision,
             Detail = ready
-                ? "Ready. Prompt/image similarity runs locally on CPU with a pinned offline CLIP snapshot; long prompts are scored across bounded token chunks."
-                : detail ?? (runtimeReady
-                    ? "Install the semantic judge model before production Engine Race."
-                    : "Install the managed Diffusers engine first; the semantic judge reuses its managed Python runtime.")
+                ? "Local CPU judge validated. Input identities are rechecked before each new worker."
+                : !runtimeReady
+                    ? "Install the managed Diffusers engine first; the semantic judge reuses its managed Python runtime."
+                    : !modelReady
+                        ? "The pinned local CLIP files are unavailable or incomplete. Automatic download is disabled: some inputs lack publisher SHA-256."
+                        : detail ?? "Validate the existing pinned local CLIP files using managed Diffusers install/repair."
         };
     }
 
-    /// <summary>The install only publishes its ready marker last (temp file, then move), so a Gaming interruption leaves
-    /// the judge "not ready" and the pinned snapshot download resumes on the next run.</summary>
+    private static bool MarkerEquals(JsonElement root, string field, string expected) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(field, out JsonElement value)
+        && value.ValueKind == JsonValueKind.String && string.Equals(value.GetString(), expected, StringComparison.Ordinal);
+
+    /// <summary>Validate existing local inputs without network access; publish the marker only after success.</summary>
     public Task<string> InstallAsync(IProgress<string>? progress, CancellationToken ct) =>
         _scope == null ? InstallCoreAsync(progress, ct) : _scope.RunAsync(ct, (linked, _) => InstallCoreAsync(progress, linked));
 
@@ -101,33 +104,27 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
         await InstallGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            ManagedClipJudgeStatus current = GetStatus();
-            if (current.Ready) return "Already installed and pinned.";
             if (!ManagedPythonRuntime.IsManagedVenv(VenvRoot) || !File.Exists(ManagedPythonRuntime.VenvPython(VenvRoot)))
-                throw new InvalidOperationException("Install the PaRuX-managed Diffusers engine before installing its semantic race judge.");
+                throw new InvalidOperationException("Install the PaRuX-managed Diffusers engine before validating its semantic race judge.");
 
-            Directory.CreateDirectory(Root);
-            Directory.CreateDirectory(ModelRoot);
-            Directory.CreateDirectory(ScratchRoot);
-            await File.WriteAllTextAsync(RunnerPath, PythonRunner, new UTF8Encoding(false), ct).ConfigureAwait(false);
+            if (!ClipJudgeLocalSnapshot.HasExpectedLengths(ModelRoot))
+                return "NOT READY: " + GetStatus().Detail;
 
-            progress?.Report("Downloading pinned CLIP semantic-judge snapshot...");
-            string downloadScript =
-                "from huggingface_hub import snapshot_download; " +
-                "snapshot_download(repo_id=" + PyQuote(ModelId) + ", revision=" + PyQuote(ModelRevision) +
-                ", local_dir=" + PyQuote(ModelRoot) +
-                ", allow_patterns=['config.json','merges.txt','preprocessor_config.json','model.safetensors','special_tokens_map.json','tokenizer.json','tokenizer_config.json','vocab.json'], max_workers=4); " +
-                "print('clip-snapshot-ready')";
-            string download = await RunPythonOnceAsync(
-                new[] { "-c", downloadScript }, ct, TimeSpan.FromMinutes(30), forceOffline: false).ConfigureAwait(false);
-
-            if (!File.Exists(Path.Combine(ModelRoot, "model.safetensors"))
-                || !File.Exists(Path.Combine(ModelRoot, "tokenizer_config.json")))
-                throw new InvalidDataException("The semantic judge snapshot completed without the complete pinned CLIP files.");
+            // Revalidate existing bytes even when a previous readiness marker exists.
+            // A cancellation must not discard previous validation of an unchanged snapshot.
+            progress?.Report("Verifying existing local CLIP semantic-judge files...");
+            IDisposable verified;
+            try { verified = await ClipJudgeLocalSnapshot.OpenVerifiedAsync(ModelRoot, ct).ConfigureAwait(false); }
+            catch (InvalidDataException)
+            {
+                File.Delete(ReadyMarker);
+                throw;
+            }
+            using IDisposable snapshot = verified;
 
             progress?.Report("Validating offline CLIP semantic judge...");
             string validation = await RunPythonOnceAsync(
-                new[] { RunnerPath, "validate", ModelRoot }, ct, TimeSpan.FromMinutes(4), forceOffline: true).ConfigureAwait(false);
+                "validate", ct, TimeSpan.FromMinutes(4)).ConfigureAwait(false);
 
             string readyJson = JsonSerializer.Serialize(new
             {
@@ -135,15 +132,22 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
                 judgeVersion = JudgeVersion,
                 modelId = ModelId,
                 modelRevision = ModelRevision,
+                assetPolicy = ClipJudgeLocalSnapshot.AssetPolicy,
                 installedUtc = DateTime.UtcNow
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true });
-            string tempMarker = ReadyMarker + ".tmp";
-            await File.WriteAllTextAsync(tempMarker, readyJson, new UTF8Encoding(false), ct).ConfigureAwait(false);
-            File.Move(tempMarker, ReadyMarker, overwrite: true);
+            string tempMarker = ReadyMarker + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await File.WriteAllTextAsync(tempMarker, readyJson, new UTF8Encoding(false), ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                File.Move(tempMarker, ReadyMarker, overwrite: true);
+            }
+            finally
+            {
+                try { File.Delete(tempMarker); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
 
-            if (!GetStatus().Ready)
-                throw new InvalidOperationException("The managed CLIP semantic judge did not become ready after installation.");
-            return Trim(download + "; " + validation, 2_000);
+            return validation;
         }
         finally
         {
@@ -224,15 +228,17 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
         if (_worker is { HasExited: false } && _workerInput != null && _workerOutput != null) return;
         ResetWorker();
 
-        ProcessStartInfo info = CreatePythonInfo(forceOffline: true);
-        info.ArgumentList.Add(RunnerPath);
-        info.ArgumentList.Add("serve");
-        info.ArgumentList.Add(ModelRoot);
-        var process = new Process { StartInfo = info };
+        _workerSnapshot = await ClipJudgeLocalSnapshot.OpenVerifiedAsync(ModelRoot, ct).ConfigureAwait(false);
+        var process = new Process { StartInfo = CreatePythonInfo("serve") };
         // Start and registration are one critical section against the Gaming stop (nothing spawns after the hard-off).
-        _workerLease = GamingChildGate.StartOwned(process, ct, _scope);
-        ChildProcessJob.Assign(process);
+        try { _workerLease = GamingChildGate.StartOwned(process, ct, _scope); }
+        catch
+        {
+            process.Dispose();
+            throw;
+        }
         _worker = process;
+        ChildProcessJob.Assign(process);
         _workerInput = process.StandardInput;
         _workerOutput = process.StandardOutput;
         _workerErrors = process.StandardError.ReadToEndAsync();
@@ -253,10 +259,9 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
     }
 
     private async Task<string> RunPythonOnceAsync(
-        IReadOnlyList<string> arguments, CancellationToken ct, TimeSpan timeout, bool forceOffline)
+        string command, CancellationToken ct, TimeSpan timeout)
     {
-        ProcessStartInfo info = CreatePythonInfo(forceOffline);
-        foreach (string argument in arguments) info.ArgumentList.Add(argument);
+        ProcessStartInfo info = CreatePythonInfo(command);
         using var process = new Process { StartInfo = info };
         using GamingChildLease gaming = GamingChildGate.StartOwned(process, ct, _scope);
         ChildProcessJob.Assign(process);
@@ -280,7 +285,7 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
         return Trim(output, 2_000);
     }
 
-    private static ProcessStartInfo CreatePythonInfo(bool forceOffline)
+    private static ProcessStartInfo CreatePythonInfo(string command)
     {
         string python = ManagedPythonRuntime.VenvPython(VenvRoot);
         if (!File.Exists(python)) throw new InvalidOperationException("The PaRuX Diffusers managed Python environment is unavailable.");
@@ -297,13 +302,18 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
         ManagedPythonRuntime.ApplyEnvironment(info);
         info.Environment["HF_HOME"] = Path.Combine(DiffusersRoot, "hf-cache");
         info.Environment["HF_HUB_DISABLE_TELEMETRY"] = "1";
+        info.Environment["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1";
         info.Environment["DO_NOT_TRACK"] = "1";
         info.Environment["TOKENIZERS_PARALLELISM"] = "false";
-        if (forceOffline)
-        {
-            info.Environment["HF_HUB_OFFLINE"] = "1";
-            info.Environment["TRANSFORMERS_OFFLINE"] = "1";
-        }
+        info.Environment["HF_HUB_OFFLINE"] = "1";
+        info.Environment["TRANSFORMERS_OFFLINE"] = "1";
+        info.ArgumentList.Add("-I");
+        info.ArgumentList.Add("-X");
+        info.ArgumentList.Add("utf8");
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add(PythonRunner);
+        info.ArgumentList.Add(command);
+        info.ArgumentList.Add(ModelRoot);
         return info;
     }
 
@@ -331,7 +341,13 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
         _workerLease = null;
         try { input?.Dispose(); } catch { }
         try { output?.Dispose(); } catch { }
-        if (process == null) return;
+        IDisposable? snapshot = _workerSnapshot;
+        _workerSnapshot = null;
+        if (process == null)
+        {
+            snapshot?.Dispose();
+            return;
+        }
         try
         {
             if (!process.HasExited) process.Kill(entireProcessTree: true);
@@ -343,6 +359,7 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
             try { process.WaitForExit(1200); } catch { }
             lease?.Dispose();
             process.Dispose();
+            snapshot?.Dispose();
         }
     }
 
@@ -357,8 +374,6 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
             _workerGate.Dispose();
         }
     }
-
-    private static string PyQuote(string value) => "'" + value.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
 
     private static string Trim(string? value, int max)
     {
@@ -382,9 +397,10 @@ def load(model_dir):
         model_dir,
         local_files_only=True,
         use_safetensors=True,
+        trust_remote_code=False,
     ).to("cpu")
     model.eval()
-    processor = CLIPProcessor.from_pretrained(model_dir, local_files_only=True)
+    processor = CLIPProcessor.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
     return torch, model, processor
 
 
@@ -462,7 +478,7 @@ if __name__ == "__main__":
     elif command == "serve" and model_dir:
         serve(model_dir)
     else:
-        raise SystemExit("usage: clip_judge.py validate|serve <model_dir>")
+        raise SystemExit("usage: CLIP judge validate|serve <model_dir>")
 """;
 }
 
