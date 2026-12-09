@@ -1,3 +1,19 @@
+## 2026-12-09 -- Respect controller forwarding ownership on cancellation
+
+- A cancelled start cannot overwrite the active forwarding state or game
+  profile. A cancelled activation that never publishes a session drains
+  its provisional isolation monitor, including during driver-slot retry.
+  No pad is auto-armed, no driver is installed and no hiding is reversed.
+- Both cancellation defects were reproduced on baseline `a43032f`.
+  The first fixed build still had a timing-dependent synthetic profile
+  timeout (111 passed, 1 failed). The fixture now uses a controlled
+  monotonic clock for its shorter synthetic isolation age, and a separate
+  run advances to the exact expiry with a refresh held open. The
+  production 6-second bound, polling interval and fail-closed behavior
+  are unchanged. Linux Release: 172 controller, profile and plan tests
+  passed with zero failures or skips. Native Windows HID and Playnite
+  acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Show known controller button glyphs in live diagnostics
 
 - Face and directional marks complement verified localized button names

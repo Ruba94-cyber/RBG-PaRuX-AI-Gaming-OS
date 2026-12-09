@@ -53,10 +53,12 @@ public sealed class VirtualPadActivationTests : IDisposable
         public int Attempts;
         public int SlotFailures;       // first N creations fail with a transient message
         public string? PermanentError; // every creation fails with this
+        public Action? OnAttempt;
         public readonly FakePad Pad = new();
         public IVirtualXboxPad? TryCreatePad(out string? error)
         {
             Attempts++;
+            OnAttempt?.Invoke();
             if (PermanentError is not null) { error = PermanentError; return null; }
             if (SlotFailures > 0) { SlotFailures--; error = "The virtual controller driver has no free slot."; return null; }
             error = null;
@@ -70,6 +72,7 @@ public sealed class VirtualPadActivationTests : IDisposable
         public volatile bool Still = true;
         public bool Throws;
         public int IsolateCalls;
+        public Func<CancellationToken, Task<bool>>? Check;
         public Task<PadIsolationOutcome> IsolateAsync(PadDeviceIdentity device, CancellationToken ct)
         {
             IsolateCalls++;
@@ -80,8 +83,16 @@ public sealed class VirtualPadActivationTests : IDisposable
         public Task<bool> IsStillIsolatedAsync(string path, CancellationToken ct)
         {
             if (Throws) throw new InvalidOperationException("synthetic");
-            return Task.FromResult(Still);
+            return Check?.Invoke(ct) ?? Task.FromResult(Still);
         }
+    }
+
+    private sealed class IsolationClock : TimeProvider
+    {
+        private long _time;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => Interlocked.Read(ref _time);
+        internal void AdvanceMilliseconds(long amount) => Interlocked.Add(ref _time, amount);
     }
 
     private static PadDeviceIdentity Identity() => new(Pad, "Test pad", 0x054C, 0x09CC, 1);
@@ -98,17 +109,20 @@ public sealed class VirtualPadActivationTests : IDisposable
     }
 
     private Rig MakeRig(bool saveDeviceMapping = true,
-        Func<string?, CancellationToken, Task<GamingControllerProfile?>>? feel = null)
+        Func<string?, CancellationToken, Task<GamingControllerProfile?>>? feel = null,
+        VirtualPadServiceOptions? options = null)
     {
         var rig = new Rig();
         if (saveDeviceMapping) Assert.True(_deviceStore.Save(Pad, MapTo(Xbox360Report.A), out _));
         rig.Service = new VirtualPadForwardingService(rig.Backend, id => id == Pad ? rig.Source : null,
             () => rig.DriverPresent ? (true, null) : (false, null), rig.Isolation, _gameStore,
-            new VirtualPadServiceOptions
+            options ?? new VirtualPadServiceOptions
             {
                 Interval = TimeSpan.FromMilliseconds(10), RetryDelay = TimeSpan.FromMilliseconds(5),
                 IsolationRefresh = TimeSpan.FromMilliseconds(20), IsolationMaxAge = TimeSpan.FromMilliseconds(250),
-                MaxStartAttempts = 3
+                // Mapping and disconnect tests do not depend on host scheduling
+                // latency. The explicit expiry case below advances this clock.
+                IsolationClock = new IsolationClock(), MaxStartAttempts = 3
             }, feel);
         return rig;
     }
@@ -463,6 +477,39 @@ public sealed class VirtualPadActivationTests : IDisposable
         Assert.Equal(VirtualPadPhase.Failed, rig.Service.Status.Phase);
     }
 
+    [Fact]
+    public async Task Isolation_expires_at_its_bound_when_the_next_check_stalls()
+    {
+        var clock = new IsolationClock();
+        int calls = 0;
+        var refresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var rig = MakeRig(options: new VirtualPadServiceOptions
+        {
+            IsolationRefresh = TimeSpan.FromMilliseconds(20),
+            IsolationMaxAge = TimeSpan.FromMilliseconds(250),
+            IsolationClock = clock
+        });
+        rig.Isolation.Check = async token =>
+        {
+            if (Interlocked.Increment(ref calls) == 1) return true;
+            refresh.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return false;
+        };
+
+        Assert.Equal(VirtualPadPhase.Running, (await rig.Service.StartAsync(Identity(), true, null)).Phase);
+        await refresh.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        clock.AdvanceMilliseconds(249);
+        await WaitUntil(() => rig.Backend.Pad.Last?.Buttons == Xbox360Report.A, "fresh isolation keeps forwarding");
+        Assert.Equal(VirtualPadPhase.Running, rig.Service.Status.Phase);
+
+        clock.AdvanceMilliseconds(1);
+        await WaitUntil(() => Volatile.Read(ref rig.Backend.Pad.Disposals) == 1
+            && rig.Service.Status.Phase == VirtualPadPhase.Failed, "stale isolation removes the pad");
+        Assert.Equal(default(Xbox360Report), rig.Backend.Pad.Last);
+        Assert.Contains("isolation", rig.Service.Status.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     // ------------------------------------------------------------ service: bounded retries
 
     [Fact]
@@ -501,6 +548,72 @@ public sealed class VirtualPadActivationTests : IDisposable
         var status = await rig.Service.StartAsync(Identity(), true, null, cts.Token);
         Assert.Equal(VirtualPadPhase.Idle, status.Phase);
         Assert.Equal(0, rig.Backend.Attempts);
+    }
+
+    [Fact]
+    public async Task A_cancelled_second_start_preserves_the_active_pad_and_game()
+    {
+        await using var rig = MakeRig();
+        var original = await rig.Service.StartAsync(Identity(), true, "already-running");
+        Assert.Equal(VirtualPadPhase.Running, original.Phase);
+
+        using var rejected = new CancellationTokenSource();
+        rejected.Cancel();
+        var cancelled = await rig.Service.StartAsync(Identity(), true, "cancelled-game", rejected.Token);
+
+        Assert.Equal(VirtualPadPhase.Running, cancelled.Phase);
+        Assert.Equal("already-running", cancelled.GameId);
+        Assert.Equal(original, rig.Service.Status);
+        Assert.Equal(1, rig.Backend.Attempts);
+        Assert.Equal(0, rig.Backend.Pad.Disposals);
+    }
+
+    [Fact]
+    public async Task Cancellation_while_retrying_drains_the_unpublished_isolation_monitor()
+    {
+        using var request = new CancellationTokenSource();
+        using var cleanup = new CancellationTokenSource();
+        var attempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var rig = MakeRig(options: new VirtualPadServiceOptions
+        {
+            RetryDelay = TimeSpan.FromSeconds(30),
+            IsolationRefresh = TimeSpan.FromMilliseconds(20),
+            IsolationMaxAge = TimeSpan.FromSeconds(6)
+        });
+        rig.Backend.SlotFailures = 1;
+        rig.Backend.OnAttempt = () => attempted.TrySetResult();
+        rig.Isolation.Check = async checkToken =>
+        {
+            if (checkToken == request.Token) return true; // Prime, not the monitor's independent refresh.
+            refreshEntered.TrySetResult();
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cleanup.Token, checkToken);
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, linked.Token); }
+            finally
+            {
+                if (checkToken.IsCancellationRequested) refreshCancelled.TrySetResult();
+            }
+            return true;
+        };
+
+        Task<VirtualPadServiceStatus> starting = rig.Service.StartAsync(Identity(), true, null, request.Token);
+        try
+        {
+            await attempted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await refreshEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            request.Cancel();
+            var stopped = await starting.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(VirtualPadPhase.Idle, stopped.Phase);
+            Assert.True(refreshCancelled.Task.IsCompletedSuccessfully);
+            Assert.Equal(1, rig.Backend.Attempts);
+            Assert.Equal(0, rig.Backend.Pad.Disposals);
+        }
+        finally
+        {
+            request.Cancel();
+            cleanup.Cancel(); // Allows the pre-fix regression path to retire too.
+        }
     }
 
     // ------------------------------------------------------------ service: hot-plug

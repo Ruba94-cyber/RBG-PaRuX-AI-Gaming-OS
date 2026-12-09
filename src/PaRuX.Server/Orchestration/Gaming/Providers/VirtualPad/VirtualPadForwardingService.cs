@@ -35,6 +35,7 @@ public sealed class VirtualPadServiceOptions
     public TimeSpan IsolationRefresh { get; init; } = TimeSpan.FromSeconds(2);
     /// <summary>An isolation confirmation older than this no longer counts (fail closed if the checker stalls).</summary>
     public TimeSpan IsolationMaxAge { get; init; } = TimeSpan.FromSeconds(6);
+    internal TimeProvider IsolationClock { get; init; } = TimeProvider.System;
 }
 
 /// <summary>
@@ -128,10 +129,15 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         CancellationToken ct = default, bool allowUnhidden = false)
     {
         ArgumentNullException.ThrowIfNull(device);
-        if (ct.IsCancellationRequested) { Set(VirtualPadPhase.Idle, "Start cancelled."); return Status; }
-        await _op.WaitAsync(ct).ConfigureAwait(false);
+        // A cancelled request that never acquired the operation gate has not
+        // acquired any ownership. Leave an existing session and its status intact.
+        if (ct.IsCancellationRequested) return Status with { Message = "Start cancelled." };
+        try { await _op.WaitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        { return Status with { Message = "Start cancelled." }; }
         try
         {
+            if (ct.IsCancellationRequested) return Status with { Message = "Start cancelled." };
             if (Status.Phase is VirtualPadPhase.Running or VirtualPadPhase.Starting)
                 return Status with { Message = "Stop the current forwarding first." };
             if (await TearDownAsync(ct).ConfigureAwait(false) is { Running: true } stuck)
@@ -209,52 +215,60 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
             return Status;
         }
 
-        // Hiding off: no monitor, the session's isolation gate is always open (nothing was hidden, so nothing can be lost).
         IsolationMonitor? monitor = null;
-        if (isolatedPath is not null)
+        try
         {
-            monitor = new IsolationMonitor(_isolation, isolatedPath, _options);
-            if (!await monitor.PrimeAsync(ct).ConfigureAwait(false))
+            // Hiding off: no monitor, the session's isolation gate is always open (nothing was hidden, so nothing can be lost).
+            if (isolatedPath is not null)
             {
-                await monitor.DisposeAsync().ConfigureAwait(false);
-                Set(VirtualPadPhase.Failed, "Physical input isolation was not confirmed.");
+                monitor = new IsolationMonitor(_isolation, isolatedPath, _options);
+                if (!await monitor.PrimeAsync(ct).ConfigureAwait(false))
+                {
+                    Set(VirtualPadPhase.Failed, "Physical input isolation was not confirmed.");
+                    return Status;
+                }
+            }
+            Func<bool> ready = monitor is null ? static () => true : monitor.IsReady;
+
+            VirtualPadForwardingStatus started = new(false, "Not started.");
+            VirtualPadForwardingSession? session = null;
+            for (int attempt = 1; attempt <= Math.Max(1, _options.MaxStartAttempts); attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                session = new VirtualPadForwardingSession(_backend, source, ready);
+                started = session.Start(resolved.Mapping!, _options.Interval, ct, feel);
+                if (started.Running) break;
+                await session.DisposeAsync().ConfigureAwait(false);
+                session = null;
+                if (!IsTransient(started.Message) || attempt == _options.MaxStartAttempts) break;
+                await Task.Delay(_options.RetryDelay, ct).ConfigureAwait(false);
+            }
+
+            if (session is null)
+            {
+                Set(VirtualPadPhase.Failed, started.Message);
                 return Status;
             }
-        }
-        Func<bool> ready = monitor is null ? static () => true : monitor.IsReady;
 
-        VirtualPadForwardingStatus started = new(false, "Not started.");
-        VirtualPadForwardingSession? session = null;
-        for (int attempt = 1; attempt <= Math.Max(1, _options.MaxStartAttempts); attempt++)
-        {
-            ct.ThrowIfCancellationRequested();
-            session = new VirtualPadForwardingSession(_backend, source, ready);
-            started = session.Start(resolved.Mapping!, _options.Interval, ct, feel);
-            if (started.Running) break;
-            await session.DisposeAsync().ConfigureAwait(false);
-            session = null;
-            if (!IsTransient(started.Message) || attempt == _options.MaxStartAttempts) break;
-            await Task.Delay(_options.RetryDelay, ct).ConfigureAwait(false);
-        }
-
-        if (session is null)
-        {
-            if (monitor is not null) await monitor.DisposeAsync().ConfigureAwait(false);
-            Set(VirtualPadPhase.Failed, started.Message);
+            lock (_gate)
+            {
+                _session = session;
+                _monitor = monitor;
+                monitor = null; // Only the published session now owns the monitor.
+                _mappingFingerprint = Fingerprint(resolved.Mapping!);
+                _feelFingerprint = PadFeel.Fingerprint(feel);
+                _rearmOffered = false;
+                _phase = VirtualPadPhase.Running;
+                DescribeRunningMappingLocked(resolved.Source, isolatedPath);
+            }
             return Status;
         }
-
-        lock (_gate)
+        finally
         {
-            _session = session;
-            _monitor = monitor;
-            _mappingFingerprint = Fingerprint(resolved.Mapping!);
-            _feelFingerprint = PadFeel.Fingerprint(feel);
-            _rearmOffered = false;
-            _phase = VirtualPadPhase.Running;
-            DescribeRunningMappingLocked(resolved.Source, isolatedPath);
+            // Priming and retry delays can both be interrupted before the
+            // service owns the monitor. Do not leave an orphan polling Windows.
+            if (monitor is not null) await monitor.DisposeAsync().ConfigureAwait(false);
         }
-        return Status;
     }
 
     /// <summary>Explicit owner stop. The virtual pad gets a neutral report and is unplugged by the session.</summary>
@@ -499,9 +513,12 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         public IsolationMonitor(IPadIsolation isolation, string path, VirtualPadServiceOptions options)
         { _isolation = isolation; _path = path; _options = options; }
 
-        public bool IsReady() => _ok &&
-            (System.Diagnostics.Stopwatch.GetTimestamp() - Interlocked.Read(ref _okAtTicks)) <
-            _options.IsolationMaxAge.TotalSeconds * System.Diagnostics.Stopwatch.Frequency;
+        public bool IsReady()
+        {
+            if (!_ok) return false;
+            TimeSpan age = _options.IsolationClock.GetElapsedTime(Interlocked.Read(ref _okAtTicks));
+            return age >= TimeSpan.Zero && age < _options.IsolationMaxAge;
+        }
 
         public async Task<bool> PrimeAsync(CancellationToken ct)
         {
@@ -515,7 +532,7 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
             bool ok;
             try { ok = await _isolation.IsStillIsolatedAsync(_path, ct).ConfigureAwait(false); }
             catch (Exception ex) when (ex is not OperationCanceledException) { ok = false; }
-            if (ok) Interlocked.Exchange(ref _okAtTicks, System.Diagnostics.Stopwatch.GetTimestamp());
+            if (ok) Interlocked.Exchange(ref _okAtTicks, _options.IsolationClock.GetTimestamp());
             _ok = ok;
             return ok;
         }
