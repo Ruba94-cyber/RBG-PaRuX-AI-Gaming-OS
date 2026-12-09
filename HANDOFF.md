@@ -1,3 +1,22 @@
+## 2026-12-09 -- Exercise an external Ollama Python SDK over loopback
+
+- This commit (base `2e243f62`) adds an opt-in real socket test using
+  the existing official Ollama 0.6.5 wheel verifier. Provide
+  `PARUX_OLLAMA_SMOKE_PYTHON` and `PARUX_OLLAMA_SMOKE_WHEEL` in
+  addition to the documented private llama fixture port/key, then
+  select the `OllamaPythonSdkLiveSmokeTests` filter. Only the exact
+  pinned wheel is read. An anonymous capability read is refused.
+- The opt-in CPU test passed all six SDK observations: list, running
+  models, show, buffered chat, streamed generate and closing after
+  visible nonterminal output. The published llama fixture and local
+  SmolLM2 checkpoint are the same as the earlier Core transport check.
+  This test uses diagnostic route ownership and a throwaway bearer;
+  it does not prove actual device ownership, production gateway auth,
+  or that native upstream work ends on client close.
+- The routine adjacent suite had 146 passes and 2 deliberate live
+  skips. Native Windows, real upstream cancellation and real JavaScript
+  SDK generation remain NOT RUN.
+
 ## 2026-12-09 -- Refuse ambiguous model utility calibration policy
 
 - This commit (base `22cc329c`) reads one bounded local calibration
