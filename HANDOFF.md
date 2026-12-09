@@ -1,3 +1,16 @@
+## 2026-12-09 -- Refresh media admission independently of model bytes
+
+- This commit (base `1c4711f0`) withdraws a reviewed media offer when
+  same-revision publisher licence or restriction signals no longer
+  support its cached admission. The bounded periodic refresh may
+  inspect the immutable revision again; a changed lower-ranked offer
+  cannot renew its old recommendation just because the budget is full.
+- Three synthetic cases reproduce the old behavior and cover updated
+  licence, new restriction tag and exhausted inspection slots. 106
+  focused managed tests passed and 3 optional tests were not run.
+  No model bytes, installed files, USER_MANAGED assets or AUTO authority
+  were changed. Native Windows setup, runtime and model choice are NOT RUN.
+
 ## 2026-12-09 -- Identify private social drafts on the paired phone
 
 - This commit (base `cc56fc29`) adds an additive label to shared social

@@ -408,6 +408,13 @@ internal sealed class MediaDiscoveryService
                 || (f.Tag == CutoutDiscoveryOffer.Pipeline
                     && !string.Equals(f.Repo.Id, CutoutModel.Repository, StringComparison.OrdinalIgnoreCase)))
             { counters.Rejected++; continue; }
+            // Withdraw stale admission metadata before allocating bounded inspection
+            // slots. A popular cohort must not hide a changed existing offer.
+            var prior = catalog.Inspected.FirstOrDefault(i =>
+                string.Equals(i.RepoId, f.Repo.Id, StringComparison.OrdinalIgnoreCase));
+            if (prior is { Outcome: "accepted" } && prior.Revision == f.Repo.Sha
+                && !ReviewStillMatches(catalog, f.Repo, f.Tag == CutoutDiscoveryOffer.Pipeline, prior, out _))
+                RetractReviewedOffers(catalog, f.Repo, "changed_repository_admission", now);
             eligible.Add(f);
         }
         // A global popularity sort let image repositories consume the entire inspection budget, so a live refresh could
@@ -441,16 +448,11 @@ internal sealed class MediaDiscoveryService
             ct.ThrowIfCancellationRequested();
             MediaInspectedRepo? known = catalog.Inspected.FirstOrDefault(i => string.Equals(i.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase));
             bool guidedCutout = tag == CutoutDiscoveryOffer.Pipeline;
-            // Keep the guided ONNX metadata separate from the generic safetensors schema.
-            // Reinspect after a downgrade drops the optional side field.
+            // A stable commit pins bytes, not search-side admission metadata.
+            // Reinspect if newly observed rights or an explicit lane signal changed.
             if (known is not null && known.Revision == repo.Sha && now - known.InspectedUtc < InspectionReuse
-                && (!guidedCutout || (catalog.ReviewedCutout is { } saved
-                    && saved.Revision == repo.Sha
-                    && CutoutDiscoveryOffer.IsSupportedSource(repo.Id, repo.Sha, saved.Path, saved.SizeBytes, saved.Sha256, repo.License))))
+                && ReviewStillMatches(catalog, repo, guidedCutout, known, out var observed))
             {
-                IEnumerable<MediaDiscoveredCandidate> observed = guidedCutout
-                    ? new[] { catalog.ReviewedCutout! }
-                    : catalog.Candidates.Where(c => string.Equals(c.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase) && c.Revision == repo.Sha);
                 foreach (MediaDiscoveredCandidate c in observed)
                 { c.Downloads = repo.Downloads; c.Likes = repo.Likes; c.LastModifiedUtc = repo.LastModifiedUtc ?? c.LastModifiedUtc; c.LastSeenUtc = now; }
                 if (known.Outcome != "accepted") counters.Rejected++;
@@ -471,6 +473,29 @@ internal sealed class MediaDiscoveryService
             if (accepted.Count == 0) counters.Rejected++;
             Remember(catalog, repo, outcome, now);
         }
+    }
+
+    private static bool ReviewStillMatches(MediaDiscoveryCatalog catalog, MediaRepoSummary repo,
+        bool guidedCutout, MediaInspectedRepo known, out IReadOnlyList<MediaDiscoveredCandidate> reviewed)
+    {
+        reviewed = Array.Empty<MediaDiscoveredCandidate>();
+        if (guidedCutout)
+        {
+            if (catalog.ReviewedCutout is not { } saved || saved.Revision != repo.Sha
+                || !CutoutDiscoveryOffer.IsSupportedSource(repo.Id, repo.Sha, saved.Path, saved.SizeBytes,
+                    saved.Sha256, repo.License)) return false;
+            reviewed = new[] { saved };
+            return true;
+        }
+
+        reviewed = catalog.Candidates.Where(c => string.Equals(c.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase)
+            && c.Revision == repo.Sha).ToArray();
+        if (reviewed.Count == 0) return known.Outcome != "accepted";
+        string license = MediaDiscoveryPolicy.DisplayLicense(repo.License, repo.LicenseName);
+        if (license.Length > 256) license = license[..256];
+        bool restrictedLane = MediaLaneClassifier.Classify(repo.Tags, null, repo.Id).Lane == "uncensored";
+        return reviewed.All(candidate => string.Equals(candidate.License, license, StringComparison.OrdinalIgnoreCase)
+            && (!restrictedLane || candidate.Lane == "uncensored"));
     }
 
     private static bool SameAdmissionObservation(MediaRepoSummary left, string leftTag, MediaRepoSummary right, string rightTag)

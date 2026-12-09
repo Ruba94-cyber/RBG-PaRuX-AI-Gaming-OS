@@ -850,6 +850,61 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Contains(store.Load().Candidates, candidate => candidate.RepoId == repository && candidate.Revision == Rev('a'));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStableRevisionDoesNotRenewAnOldLicenseOrDefaultLane(bool laneOnly)
+    {
+        const string repository = "good/z-image-fine";
+        var (svc, fake, store, _, advance) = Make();
+        Seed(fake);
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+        var before = Assert.Single(store.Load().Candidates, candidate => candidate.RepoId == repository);
+
+        var changed = fake.SearchByTag["text-to-image"][0];
+        if (laneOnly) changed.Tags.Add("uncensored");
+        else
+        {
+            changed.License = "other";
+            changed.LicenseName = "Custom Fixture Terms";
+        }
+        fake.ETag = "W/\"updated-admission\"";
+        fake.TreeRepos.Clear();
+        advance(MediaDiscoveryService.SuccessCooldown + TimeSpan.FromMinutes(1));
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+
+        MediaDiscoveryCatalog refreshed = store.Load();
+        Assert.Contains(repository, fake.TreeRepos);
+        var after = Assert.Single(refreshed.Candidates, candidate => candidate.RepoId == repository);
+        Assert.Equal(before.Revision, after.Revision);
+        Assert.Equal(before.Sha256, after.Sha256);
+        Assert.Equal(laneOnly ? "uncensored" : "standard", after.Lane);
+        Assert.Equal(laneOnly ? before.License : "other (Custom Fixture Terms)", after.License);
+    }
+
+    [Fact]
+    public async Task ChangedAdmissionWithdrawsAnExistingOfferEvenBeyondTheInspectionBudget()
+    {
+        const string repository = "good/z-image-fine";
+        var (svc, fake, store, _, advance) = Make();
+        Seed(fake);
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+        Assert.Contains(store.Load().Candidates, candidate => candidate.RepoId == repository);
+
+        var changed = fake.SearchByTag["text-to-image"][0];
+        changed.Tags.Add("uncensored");
+        fake.SearchByTag["text-to-image"] = Enumerable.Range(0, MediaDiscoveryService.MaxRepositoryInspections)
+            .Select(i => Repo($"noise/image-{i:00}", 1_000_000 - i))
+            .Append(changed).ToList();
+        fake.ETag = "W/\"updated-admission-bounded\"";
+        fake.TreeRepos.Clear();
+        advance(MediaDiscoveryService.SuccessCooldown + TimeSpan.FromMinutes(1));
+
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+        Assert.DoesNotContain(repository, fake.TreeRepos);
+        Assert.DoesNotContain(store.Load().Candidates, candidate => candidate.RepoId == repository);
+    }
+
     [Fact]
     public async Task Offline_keeps_serving_the_last_catalogue_and_backs_off()
     {
