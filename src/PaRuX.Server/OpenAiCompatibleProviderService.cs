@@ -643,6 +643,7 @@ public sealed class OpenAiCompatibleProviderService
             int total = 0;
             bool finished = false;
             bool usageSeen = false;
+            bool streamAccountingConsistent = true;
             ExternalChatTokenUsage? usage = null;
             while (true)
             {
@@ -686,14 +687,27 @@ public sealed class OpenAiCompatibleProviderService
                 if (data.Length == 0) continue;
                 if (data == "[DONE]")
                 {
-                    yield return new LocalInferenceChunk(null, null, true) { ExternalUsage = usage };
+                    yield return new LocalInferenceChunk(null, null, true) { ExternalUsage = streamAccountingConsistent ? usage : null };
                     yield break;
                 }
 
                 JsonNode? node;
                 try { node = JsonNode.Parse(data, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }); }
-                catch (JsonException) { continue; }
-                if (node is not JsonObject chunk) continue;
+                catch (JsonException)
+                {
+                    // An unparseable data frame could be a conflicting usage update.
+                    // Preserve valid visible text, but do not certify any count for this stream.
+                    streamAccountingConsistent = false;
+                    continue;
+                }
+                if (node is not JsonObject chunk)
+                {
+                    streamAccountingConsistent = false;
+                    continue;
+                }
+                if (chunk.TryGetPropertyValue("model", out JsonNode? reportedModel)
+                    && !string.Equals(StringOf(reportedModel), target.Model, StringComparison.Ordinal))
+                    streamAccountingConsistent = false;
 
                 if (chunk["error"] is { } errorNode)
                 {
@@ -731,7 +745,7 @@ public sealed class OpenAiCompatibleProviderService
             // Some servers close the stream after the last chunk without "[DONE]". That is complete only when a
             // finish reason was seen; otherwise the answer was cut off and must not be shown as finished.
             yield return finished
-                ? new LocalInferenceChunk(null, null, true) { ExternalUsage = usage }
+                ? new LocalInferenceChunk(null, null, true) { ExternalUsage = streamAccountingConsistent ? usage : null }
                 : new LocalInferenceChunk(null, null, false, target.DisplayName + " ended the answer before finishing it.");
         }
     }

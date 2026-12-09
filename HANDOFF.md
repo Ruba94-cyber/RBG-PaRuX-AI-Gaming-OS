@@ -1,3 +1,17 @@
+## 2026-12-09 -- Withhold external token usage when the stream cannot substantiate it
+
+- This commit (base `12b782d8`) keeps valid streamed text and normal
+  completion while withholding provider-reported usage if a data
+  event is unparseable, is not an object, or explicitly names a
+  different or invalid model. A later numerical report cannot
+  restore accounting; absent optional model metadata remains compatible.
+- Seven local HTTP cases cover ambiguity on either side of a usage
+  event, model identity, completion markers and clean EOF. 186 focused
+  Release managed tests passed, zero failures or skips, including
+  the active-plan contract. No estimates replace missing counts.
+- Live non-llama Windows verification, exact provider tokenizer
+  support and native MCP tool-round evidence remain NOT RUN.
+
 ## 2026-12-09 -- Attest both private developer-browser control connections
 
 - This commit (base `c973f4c7`) captures the dedicated launched

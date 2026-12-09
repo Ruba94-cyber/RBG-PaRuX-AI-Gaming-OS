@@ -587,6 +587,41 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
         Assert.DoesNotContain("prompt_tokens", run.Sse);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Unreadable_data_invalidates_accounting_in_either_order_without_dropping_text(
+        bool badFrameFirst, bool notAnObject)
+    {
+        string invalid = notAnObject ? "data: []" : "data: {";
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"),
+            badFrameFirst ? invalid : UsageFrame,
+            badFrameFirst ? UsageFrame : invalid,
+            """data: {"choices":[{"finish_reason":"stop"}]}""", "data: [DONE]"));
+
+        Assert.True(run.Result.Completed);
+        Assert.Contains("Answer", run.Sse);
+        Assert.DoesNotContain("prompt_tokens", run.Sse);
+    }
+
+    [Theory]
+    [InlineData("\"alpha-7b\"", true)]
+    [InlineData("\"another-model\"", false)]
+    [InlineData("null", false)]
+    public async Task Explicit_usage_model_identity_must_agree_with_the_selected_alias(string model, bool counted)
+    {
+        string usage = UsageFrame.Replace(
+            "\"choices\":[],", "\"model\":" + model + ",\"choices\":[],", StringComparison.Ordinal);
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), usage,
+            """data: {"choices":[{"finish_reason":"stop"}]}"""));
+
+        Assert.True(run.Result.Completed);
+        Assert.Contains("Answer", run.Sse);
+        Assert.Equal(counted, run.Sse.Contains("prompt_tokens", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Unterminated_done_does_not_confirm_provider_usage()
     {
