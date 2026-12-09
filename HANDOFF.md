@@ -1,3 +1,17 @@
+## 2026-12-09 -- Withhold contradictory token reporting without discarding the answer
+
+- This commit (base `8e7dcea2`) reconciles explicit provider usage within one
+  reply route, invalidates contradictory or malformed snapshots, and avoids
+  filling a missing explicit count from timing-only hints. Optional cached
+  counts are omitted when incompatible. A route change clears the old
+  accounting state; completion still requires framed DONE and clean EOF.
+- 266 focused Release managed tests passed, zero failed or skipped,
+  including numeric disagreement, malformed and escaped duplicate usage,
+  missing dimensions, rate hints, fallback reset, bounded stream framing,
+  nearby provider/MCP paths and the plan contracts.
+- This is not a live native count, tokenizer equivalence or Windows UI test.
+  Native provider and MCP count parity remain NOT RUN.
+
 ## 2026-12-09 -- Keep local Corporate role audit in the committed order
 
 - This commit (base `1efcadab`) reserves an ordered pseudonymous audit

@@ -19,10 +19,30 @@ public sealed class ChatReplyStreamReader(TextReader source)
 {
     private readonly BoundedSseLineReader _reader = new(source);
     private ChatTokenUsage? _pendingUsage;
+    private ExplicitUsageSnapshot _reportedUsage;
+    private int? _reportedCacheCount;
+    private bool _reportedCacheConflict;
+    private bool _usageContradiction;
     private bool _terminated;
     private bool _failed;
 
-    public ChatTokenUsage? CompletedUsage => _terminated && !_failed ? _pendingUsage : null;
+    public ChatTokenUsage? CompletedUsage
+    {
+        get
+        {
+            if (!_terminated || _failed || _usageContradiction || _pendingUsage == null) return null;
+            if (!_reportedUsage.HasCounts) return _pendingUsage;
+            // Do not fill missing explicit provider counts with another
+            // timing frame and present the combination as a provider total.
+            var result = _pendingUsage with
+            {
+                PromptTokens = _reportedUsage.Prompt,
+                CompletionTokens = _reportedUsage.Completion,
+                CachedPromptTokens = _reportedCacheCount
+            };
+            return result.HasAnyData ? result : null;
+        }
+    }
 
     public async ValueTask<string?> ReadPayloadAsync(CancellationToken cancellationToken)
     {
@@ -45,13 +65,11 @@ public sealed class ChatReplyStreamReader(TextReader source)
                     _terminated = true;
                     return null;
                 }
-                FrameKind kind = Classify(data);
+                FrameKind kind = Classify(data, out ChatTokenUsage? usage, out ExplicitUsageSnapshot reported);
                 if (kind == FrameKind.Error)
                     throw new ChatReplyStreamException(ChatReplyStreamFailure.ProviderError);
-                if (kind == FrameKind.RouteChanged)
-                    _pendingUsage = null;
-                if (kind == FrameKind.ProviderReply && ChatTokenUsageParser.TryParse(data) is { } usage)
-                    _pendingUsage = ChatTokenUsageParser.Merge(_pendingUsage, usage);
+                if (kind == FrameKind.RouteChanged) ResetUsage();
+                if (kind == FrameKind.ProviderReply && !_usageContradiction) ObserveUsage(usage, reported);
                 return data;
             }
             throw new ChatReplyStreamException(ChatReplyStreamFailure.Incomplete);
@@ -59,18 +77,64 @@ public sealed class ChatReplyStreamReader(TextReader source)
         catch
         {
             _failed = true;
-            _pendingUsage = null;
+            ResetUsage();
             throw;
         }
     }
 
+    private void ResetUsage()
+    {
+        _pendingUsage = null;
+        _reportedUsage = default;
+        _reportedCacheCount = null;
+        _reportedCacheConflict = false;
+        _usageContradiction = false;
+    }
+
+    private void ObserveUsage(ChatTokenUsage? usage, ExplicitUsageSnapshot reported)
+    {
+        if (usage == null && !reported.Invalid && !reported.HasCounts) return;
+        static bool Conflicts(int? old, int? current) => old is int a && current is int b && a != b;
+        int? prompt = reported.Prompt ?? _reportedUsage.Prompt;
+        int? completion = reported.Completion ?? _reportedUsage.Completion;
+        int? total = reported.Total ?? _reportedUsage.Total;
+        if (reported.Invalid || Conflicts(_reportedUsage.Prompt, reported.Prompt)
+            || Conflicts(_reportedUsage.Completion, reported.Completion) || Conflicts(_reportedUsage.Total, reported.Total)
+            || (total is int t && ((prompt ?? 0) > t || (completion ?? 0) > t
+                || (prompt is int p && completion is int c && (long)p + c != t))))
+        {
+            ResetUsage();
+            _usageContradiction = true;
+            return;
+        }
+
+        _reportedUsage = new(false, prompt, completion, total);
+        if (!_reportedCacheConflict && reported.Prompt is int declaredPrompt && usage?.CachedPromptTokens is int cache)
+        {
+            if (cache > declaredPrompt || Conflicts(_reportedCacheCount, cache))
+            {
+                _reportedCacheCount = null;
+                _reportedCacheConflict = true;
+            }
+            else _reportedCacheCount = cache;
+        }
+        if (usage != null) _pendingUsage = ChatTokenUsageParser.Merge(_pendingUsage, usage);
+        else if (reported.Prompt.HasValue || reported.Completion.HasValue)
+            _pendingUsage ??= new ChatTokenUsage();
+    }
+
     private enum FrameKind { ProviderReply, Control, RouteChanged, Error }
 
-    private static FrameKind Classify(string data)
+    private FrameKind Classify(string data, out ChatTokenUsage? usage, out ExplicitUsageSnapshot reported)
     {
+        usage = null;
+        reported = default;
+        bool mentionsUsage = data.Contains("\"usage\"", StringComparison.Ordinal);
+        bool hasTelemetry = mentionsUsage || data.Contains("\"timings\"", StringComparison.Ordinal);
+        bool escaped = data.Contains("\\u", StringComparison.Ordinal);
         if (!data.Contains("\"error\"", StringComparison.Ordinal)
             && !data.Contains("\"parux_event\"", StringComparison.Ordinal)
-            && !data.Contains("\\u", StringComparison.Ordinal)) return FrameKind.ProviderReply;
+            && !escaped && !hasTelemetry) return FrameKind.ProviderReply;
         try
         {
             using JsonDocument document = JsonDocument.Parse(data);
@@ -86,8 +150,14 @@ public sealed class ChatReplyStreamReader(TextReader source)
                     && property.Value.GetString() is "model_routed" or "engine_fallback" or "cloud_fallback" or "switched_uncensored"
                         ? FrameKind.RouteChanged : FrameKind.Control;
             }
+            if (kind == FrameKind.ProviderReply && !_usageContradiction && (hasTelemetry || escaped))
+                usage = ChatTokenUsageParser.ObserveElement(root, out reported);
             return kind;
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return FrameKind.ProviderReply; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            if (mentionsUsage) reported = new(true, null, null, null);
+            return FrameKind.ProviderReply;
+        }
     }
 }

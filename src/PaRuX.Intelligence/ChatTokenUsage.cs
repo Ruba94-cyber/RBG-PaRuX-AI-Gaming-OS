@@ -24,63 +24,93 @@ public sealed record ChatTokenUsage
         || CompletionTokensPerSecond != null || PromptTokensPerSecond != null;
 }
 
+internal readonly record struct ExplicitUsageSnapshot(bool Invalid, int? Prompt, int? Completion, int? Total)
+{
+    internal bool HasCounts => Prompt.HasValue || Completion.HasValue || Total.HasValue;
+}
+
 public static class ChatTokenUsageParser
 {
     /// <summary>
     /// Reads one SSE data payload. Returns null when it carries neither "usage" nor "timings".
     /// When both are present token counts come from "usage" (the server's own total) and speeds from "timings".
     /// </summary>
-    public static ChatTokenUsage? TryParse(string? dataJson)
+    public static ChatTokenUsage? TryParse(string? dataJson) => Observe(dataJson, out _);
+
+    internal static ChatTokenUsage? Observe(string? dataJson, out ExplicitUsageSnapshot reported)
     {
+        reported = default;
         if (string.IsNullOrWhiteSpace(dataJson)
-            || (!dataJson.Contains("\"usage\"", StringComparison.Ordinal) && !dataJson.Contains("\"timings\"", StringComparison.Ordinal)))
+            || (!dataJson.Contains("\"usage\"", StringComparison.Ordinal)
+                && !dataJson.Contains("\"timings\"", StringComparison.Ordinal)
+                && !dataJson.Contains("\\u", StringComparison.Ordinal)))
             return null;
         try
         {
             using JsonDocument doc = JsonDocument.Parse(dataJson);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !TryUniqueProperty(root, "usage", out JsonElement usage)
-                || !TryUniqueProperty(root, "timings", out JsonElement timings)) return null;
-
-            int? usagePrompt = null, usageCompletion = null;
-            if (usage.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
-            {
-                if (usage.ValueKind != JsonValueKind.Object || !HasUniqueProperties(usage)
-                    || !TryReportedCount(usage, "prompt_tokens", out usagePrompt)
-                    || !TryReportedCount(usage, "completion_tokens", out usageCompletion)
-                    || !TryReportedCount(usage, "total_tokens", out int? total)) return null;
-                if (total is int reported && ((usagePrompt ?? 0) > reported || (usageCompletion ?? 0) > reported
-                    || usagePrompt is int knownPrompt && usageCompletion is int knownCompletion
-                        && (long)knownPrompt + knownCompletion != reported)) return null;
-            }
-
-            int? timingsPrompt = null, timingsCompletion = null, cached = null;
-            double? genSpeed = null, promptSpeed = null;
-            if (timings.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
-            {
-                if (timings.ValueKind != JsonValueKind.Object || !HasUniqueProperties(timings)) return null;
-                int? promptN = ReadCount(timings, "prompt_n");
-                cached = ReadCount(timings, "cache_n");
-                // llama.cpp reports only the freshly evaluated prompt tokens in prompt_n; the cached prefix is separate.
-                if (promptN is int p && (long)p + (cached ?? 0) <= int.MaxValue)
-                    timingsPrompt = p + (cached ?? 0);
-                timingsCompletion = ReadCount(timings, "predicted_n");
-                genSpeed = ReadRate(timings, "predicted_per_second");
-                promptSpeed = ReadRate(timings, "prompt_per_second");
-            }
-
-            var result = new ChatTokenUsage
-            {
-                PromptTokens = usagePrompt ?? timingsPrompt,
-                CompletionTokens = usageCompletion ?? timingsCompletion,
-                CachedPromptTokens = cached,
-                CompletionTokensPerSecond = genSpeed,
-                PromptTokensPerSecond = promptSpeed
-            };
-            return result.HasAnyData ? result : null;
+            return ObserveElement(doc.RootElement, out reported);
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return null; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            if (dataJson.Contains("\"usage\"", StringComparison.Ordinal)) reported = new(true, null, null, null);
+            return null;
+        }
+    }
+
+    // The stream reader already parses structured frames to classify them.
+    // Reuse that exact parse; ordinary token deltas incur no extra parsing.
+    internal static ChatTokenUsage? ObserveElement(JsonElement root, out ExplicitUsageSnapshot reported)
+    {
+        reported = default;
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        if (!TryUniqueProperty(root, "usage", out JsonElement usage))
+        {
+            reported = new(true, null, null, null);
+            return null;
+        }
+        int? usagePrompt = null, usageCompletion = null;
+        if (usage.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+        {
+            if (usage.ValueKind != JsonValueKind.Object || !HasUniqueProperties(usage)
+                || !TryReportedCount(usage, "prompt_tokens", out usagePrompt)
+                || !TryReportedCount(usage, "completion_tokens", out usageCompletion)
+                || !TryReportedCount(usage, "total_tokens", out int? total)
+                || (total is int statedTotal && ((usagePrompt ?? 0) > statedTotal
+                    || (usageCompletion ?? 0) > statedTotal
+                    || (usagePrompt is int knownPrompt && usageCompletion is int knownCompletion
+                        && (long)knownPrompt + knownCompletion != statedTotal))))
+            {
+                reported = new(true, null, null, null);
+                return null;
+            }
+            reported = new(false, usagePrompt, usageCompletion, total);
+        }
+        if (!TryUniqueProperty(root, "timings", out JsonElement timings)) return null;
+
+        int? timingsPrompt = null, timingsCompletion = null, cached = null;
+        double? genSpeed = null, promptSpeed = null;
+        if (timings.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+        {
+            if (timings.ValueKind != JsonValueKind.Object || !HasUniqueProperties(timings)) return null;
+            int? promptN = ReadCount(timings, "prompt_n");
+            cached = ReadCount(timings, "cache_n");
+            // llama.cpp reports only the freshly evaluated prompt tokens in prompt_n; the cached prefix is separate.
+            if (promptN is int p && (long)p + (cached ?? 0) <= int.MaxValue)
+                timingsPrompt = p + (cached ?? 0);
+            timingsCompletion = ReadCount(timings, "predicted_n");
+            genSpeed = ReadRate(timings, "predicted_per_second");
+            promptSpeed = ReadRate(timings, "prompt_per_second");
+        }
+
+        var result = new ChatTokenUsage
+        {
+            PromptTokens = usagePrompt ?? timingsPrompt,
+            CompletionTokens = usageCompletion ?? timingsCompletion,
+            CachedPromptTokens = cached,
+            CompletionTokensPerSecond = genSpeed,
+            PromptTokensPerSecond = promptSpeed
+        };
+        return result.HasAnyData ? result : null;
     }
 
     /// <summary>Folds a later frame into an earlier one: later non-null values win.</summary>

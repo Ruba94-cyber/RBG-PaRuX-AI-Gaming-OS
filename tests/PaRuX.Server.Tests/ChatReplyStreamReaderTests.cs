@@ -92,6 +92,78 @@ public sealed class ChatReplyStreamReaderTests
         await Assert.ThrowsAsync<ChatReplyStreamException>(() => stream.ReadPayloadAsync(CancellationToken.None).AsTask());
     }
 
+    [Theory]
+    [InlineData("""{"usage":{"prompt_tokens":13,"completion_tokens":3,"total_tokens":16}}""")]
+    [InlineData("""{"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":16}}""")]
+    [InlineData("""{"usage":{"completion_tokens":"3"}}""")]
+    [InlineData("""{"usage":false}""")]
+    [InlineData("""{"usage":{"prompt_tokens":12},"\u0075sage":{"prompt_tokens":12}}""")]
+    public async Task Contradictory_or_malformed_reported_usage_is_not_rehabilitated_by_later_frames(string contradicted)
+    {
+        const string answer = """{"choices":[{"delta":{"content":"Keep the answer."}}]}""";
+        using var source = new StringReader(string.Join("", new[] { Usage, contradicted, answer, Usage, "[DONE]" }
+            .Select(payload => "data: " + payload + "\n\n")));
+        var reader = new ChatReplyStreamReader(source);
+        foreach (string expected in new[] { Usage, contradicted, answer, Usage })
+            Assert.Equal(expected, await reader.ReadPayloadAsync(CancellationToken.None));
+        Assert.Null(await reader.ReadPayloadAsync(CancellationToken.None));
+        Assert.Null(reader.CompletedUsage);
+    }
+
+    [Theory]
+    [InlineData(3, 15)]
+    [InlineData(4, null)]
+    public async Task Partial_explicit_snapshots_only_form_a_total_when_they_agree(int completion, int? expected)
+    {
+        const string prompt = """{"usage":{"prompt_tokens":12,"total_tokens":15}}""";
+        string rest = FormattableString.Invariant($"{{\"usage\":{{\"completion_tokens\":{completion}}}}}");
+        using var source = new StringReader("data: " + prompt + "\n\ndata: " + rest + "\n\ndata: [DONE]\n\n");
+        var reader = new ChatReplyStreamReader(source);
+        while (await reader.ReadPayloadAsync(CancellationToken.None) != null) { }
+        Assert.Equal(expected, reader.CompletedUsage?.TotalTokens);
+        if (expected is null) Assert.Null(reader.CompletedUsage);
+    }
+
+    [Fact]
+    public async Task Timing_fallback_does_not_invent_missing_explicit_counts_or_reuse_its_cache()
+    {
+        const string estimate = """{"timings":{"prompt_n":20,"cache_n":3,"predicted_n":10,"predicted_per_second":8}}""";
+        const string explicitPrompt = """{"\u0075sage":{"prompt_tokens":12}}""";
+        using var source = new StringReader("data: " + estimate + "\n\ndata: " + explicitPrompt + "\n\ndata: [DONE]\n\n");
+        var reader = new ChatReplyStreamReader(source);
+        while (await reader.ReadPayloadAsync(CancellationToken.None) != null) { }
+        var actual = Assert.IsType<ChatTokenUsage>(reader.CompletedUsage);
+        Assert.Equal(12, actual.PromptTokens);
+        Assert.Null(actual.CompletionTokens);
+        Assert.Null(actual.CachedPromptTokens);
+        Assert.Null(actual.TotalTokens);
+        Assert.Equal(8d, actual.CompletionTokensPerSecond);
+    }
+
+    [Fact]
+    public async Task Conflicting_cached_counts_do_not_replace_consistent_authoritative_totals()
+    {
+        const string first = """{"usage":{"prompt_tokens":12,"completion_tokens":3},"timings":{"cache_n":3}}""";
+        const string second = """{"usage":{"prompt_tokens":12,"completion_tokens":3},"timings":{"cache_n":4}}""";
+        using var source = new StringReader("data: " + first + "\n\ndata: " + second + "\n\ndata: [DONE]\n\n");
+        var reader = new ChatReplyStreamReader(source);
+        while (await reader.ReadPayloadAsync(CancellationToken.None) != null) { }
+        var actual = Assert.IsType<ChatTokenUsage>(reader.CompletedUsage);
+        Assert.Equal(15, actual.TotalTokens);
+        Assert.Null(actual.CachedPromptTokens);
+    }
+
+    [Fact]
+    public async Task A_new_route_can_publish_its_own_counts_after_old_route_usage_was_contradictory()
+    {
+        const string malformed = """{"usage":{"completion_tokens":-1}}""";
+        const string newRoute = """{"parux_event":"engine_fallback"}""";
+        using var source = new StringReader("data: " + malformed + "\n\ndata: " + newRoute + "\n\ndata: " + Usage + "\n\ndata: [DONE]\n\n");
+        var reader = new ChatReplyStreamReader(source);
+        while (await reader.ReadPayloadAsync(CancellationToken.None) != null) { }
+        Assert.Equal(15, reader.CompletedUsage?.TotalTokens);
+    }
+
     private sealed class CancelOnSecondRead(string payload, CancellationTokenSource stop) : TextReader
     {
         private bool _initialRead;
