@@ -81,9 +81,9 @@ internal static class Wan14BImageValidationGraph
 
     private static JsonObject Node(string type, JsonObject inputs) => new() { ["class_type"] = type, ["inputs"] = inputs };
     private static JsonArray Edge(string node, int slot = 0) => new(JsonValue.Create(node), JsonValue.Create(slot));
-    private static bool IsFileStem(char ch) => ch is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_';
+    internal static bool IsFileStem(char ch) => ch is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_';
 
-    private static bool AdmittedInput(string? name)
+    internal static bool AdmittedInput(string? name)
     {
         if (name is not { Length: > 4 and <= 128 }) return false;
         int dot = name.IndexOf('.');

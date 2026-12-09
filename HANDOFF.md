@@ -1,3 +1,22 @@
+## 2026-12-09 -- Prepare a bounded offline Wan sound-to-video validation case
+
+- This commit (base `dee7098e`) adds a Windows-x64-only `--speech` mode to
+  the existing Wan validation tool. One exact one-second mono PCM16 reference
+  WAV is wired to both conditioning and the final mux, along with a bounded
+  still. The graph requests 640×352, 17 sampled frames and one second of
+  output at 16 fps. It is not registered for normal media routing.
+- The official ComfyUI example was checked at workflow commit
+  `3e8383770ee8e4e7fb0665a7184e149f78fb7a5c`. Official Hub tree metadata at
+  `5df3a4a3ed0628002308022198249dbbbd045d09` supplied SHA-256 and lengths
+  for the four exact local assets: 24,015,552,011 bytes total on disk.
+  The validation tool rejects different bytes and linked input paths. No
+  weights were downloaded and on-disk size is not runtime memory evidence.
+- 135 focused managed tests passed, zero failed or skipped; the isolated
+  tool built with zero warnings and errors. The non-Windows guard exited
+  2 before reading inputs or writing output, as expected. Native ComfyUI
+  execution, encoded result, synchronization quality and RTX 5080 fit
+  remain NOT RUN.
+
 ## 2026-12-09 -- Authenticate current scheduled Computer Use receipts in Core
 
 - This commit (base `779b4779`) shares the existing wire codec, redacted

@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../src/PaRuX.Server/Wan14BImageValidationGraph.cs" Link="Wan14BImageValidationGraph.cs" />
+    <Compile Include="../../../src/PaRuX.Server/Wan14BSpeechValidationGraph.cs" Link="Wan14BSpeechValidationGraph.cs" />
   </ItemGroup>
 </Project>

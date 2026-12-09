@@ -1,0 +1,117 @@
+using System.Buffers.Binary;
+using System.Text.Json.Nodes;
+
+namespace PaRuX.Server;
+
+/// <summary>One fixed, offline sound-to-video validation graph; not a production route,
+/// compatibility verdict, recommended model, downloader, or runtime launcher.</summary>
+internal static class Wan14BSpeechValidationGraph
+{
+    internal const string Publisher = "Comfy-Org/Wan-2.2";
+    internal const string Revision = "5df3a4a3ed0628002308022198249dbbbd045d09";
+    internal const string Model = "wan2.2_s2v_14B_fp8_scaled.safetensors";
+    internal const string AudioEncoder = "wav2vec2_large_english_fp16.safetensors";
+    internal const int AudioRate = 16_000;
+    internal const int AudioBytes = AudioRate * sizeof(short);
+    internal const int NativeFps = 16;
+    internal const int PlannedFrames = NativeFps;
+    internal const int SampledFrames = PlannedFrames + 1;
+
+    // Fixed publisher identities for reproducible validation only. The total on
+    // disk does not estimate runtime VRAM or certify a reference GPU can fit.
+    internal static IReadOnlyList<Wan14BImageValidationGraph.Asset> ExpectedAssets { get; } =
+        Array.AsReadOnly(new[]
+        {
+            new Wan14BImageValidationGraph.Asset("diffusion_models", Model, 16_394_832_474,
+                "140e75af5534ac3d91e710d9df756f7032addd64b341ba2c1c70e3e6da9aa216"),
+            new Wan14BImageValidationGraph.Asset("audio_encoders", AudioEncoder, 630_997_322,
+                "f0017a43ea57ef6b3d4866be607844bbd8cada6d30966f7d70044ed0d63d3f9e"),
+            new Wan14BImageValidationGraph.Asset("text_encoders", Wan14BImageValidationGraph.TextEncoder, 6_735_906_897,
+                "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68"),
+            new Wan14BImageValidationGraph.Asset("vae", Wan14BImageValidationGraph.DecodeVae, 253_815_318,
+                "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b")
+        });
+
+    internal static JsonObject Prepare(string? validationId, string? image, string? audio, string? prompt, long seed)
+    {
+        if (validationId is not { Length: >= 1 and <= 48 } || !validationId.All(Wan14BImageValidationGraph.IsFileStem)
+            || !Wan14BImageValidationGraph.AdmittedInput(image) || !AdmittedAudio(audio)
+            || string.IsNullOrWhiteSpace(prompt) || prompt.Length > 4000 || seed < 0)
+            throw new InvalidDataException("A bounded sound-to-video validation input is required.");
+
+        var graph = new JsonObject
+        {
+            ["1"] = Node("UNETLoader", new() { ["unet_name"] = Model, ["weight_dtype"] = "default" }),
+            ["2"] = Node("CLIPLoader", new()
+            {
+                ["clip_name"] = Wan14BImageValidationGraph.TextEncoder, ["type"] = "wan", ["device"] = "default"
+            }),
+            ["3"] = Node("VAELoader", new() { ["vae_name"] = Wan14BImageValidationGraph.DecodeVae }),
+            ["4"] = Node("CLIPTextEncode", new() { ["text"] = prompt, ["clip"] = Edge("2") }),
+            ["5"] = Node("CLIPTextEncode", new() { ["text"] = "unstable motion, flicker, duplicate frames", ["clip"] = Edge("2") }),
+            ["6"] = Node("LoadImage", new() { ["image"] = image }),
+            ["7"] = Node("LoadAudio", new() { ["audio"] = audio }),
+            ["8"] = Node("AudioEncoderLoader", new() { ["audio_encoder_name"] = AudioEncoder }),
+            ["9"] = Node("AudioEncoderEncode", new() { ["audio_encoder"] = Edge("8"), ["audio"] = Edge("7") }),
+            ["10"] = Node("WanSoundImageToVideo", new()
+            {
+                ["positive"] = Edge("4"), ["negative"] = Edge("5"), ["vae"] = Edge("3"), ["ref_image"] = Edge("6"),
+                ["audio_encoder_output"] = Edge("9"), ["width"] = 640, ["height"] = 352,
+                ["length"] = SampledFrames, ["batch_size"] = 1
+            }),
+            ["11"] = Node("ModelSamplingSD3", new() { ["model"] = Edge("1"), ["shift"] = 8.0 }),
+            ["12"] = Node("KSampler", new()
+            {
+                ["model"] = Edge("11"), ["positive"] = Edge("10", 0), ["negative"] = Edge("10", 1),
+                ["latent_image"] = Edge("10", 2), ["seed"] = seed, ["steps"] = 20, ["cfg"] = 6.0,
+                ["sampler_name"] = "uni_pc", ["scheduler"] = "simple", ["denoise"] = 1.0
+            }),
+            ["13"] = Node("VAEDecode", new() { ["samples"] = Edge("12"), ["vae"] = Edge("3") }),
+            // Request exactly one second of picture and mux the same one-second
+            // WAV used for conditioning. Actual encoded timing is a separate check.
+            ["14"] = Node("ImageFromBatch", new() { ["image"] = Edge("13"), ["batch_index"] = 0, ["length"] = PlannedFrames }),
+            ["15"] = Node("CreateVideo", new() { ["images"] = Edge("14"), ["audio"] = Edge("7"), ["fps"] = (double)NativeFps }),
+            ["16"] = Node("SaveVideo", new()
+            {
+                ["video"] = Edge("15"), ["filename_prefix"] = "LocalAI_videos/PaRuX_S2V_validation_" + validationId,
+                ["format"] = "auto", ["codec"] = "auto"
+            })
+        };
+        return new JsonObject { ["prompt"] = graph };
+    }
+
+    /// <summary>Accept only exactly one second of canonical, local-test mono 16 kHz PCM16.
+    /// No liberal chunk traversal, decoder, content interpretation, or network access.</summary>
+    internal static bool IsCanonicalSpeechWav(Stream stream)
+    {
+        if (!stream.CanSeek || stream.Position != 0 || stream.Length != 44 + AudioBytes) return false;
+        Span<byte> h = stackalloc byte[44];
+        try
+        {
+            stream.ReadExactly(h);
+            return h[..4].SequenceEqual("RIFF"u8) && h[8..16].SequenceEqual("WAVEfmt "u8)
+                && h[36..40].SequenceEqual("data"u8)
+                && BinaryPrimitives.ReadUInt32LittleEndian(h[4..8]) == AudioBytes + 36
+                && BinaryPrimitives.ReadUInt32LittleEndian(h[16..20]) == 16
+                && BinaryPrimitives.ReadUInt16LittleEndian(h[20..22]) == 1
+                && BinaryPrimitives.ReadUInt16LittleEndian(h[22..24]) == 1
+                && BinaryPrimitives.ReadUInt32LittleEndian(h[24..28]) == AudioRate
+                && BinaryPrimitives.ReadUInt32LittleEndian(h[28..32]) == AudioBytes
+                && BinaryPrimitives.ReadUInt16LittleEndian(h[32..34]) == sizeof(short)
+                && BinaryPrimitives.ReadUInt16LittleEndian(h[34..36]) == 16
+                && BinaryPrimitives.ReadUInt32LittleEndian(h[40..44]) == AudioBytes;
+        }
+        catch (EndOfStreamException) { return false; }
+    }
+
+    private static bool AdmittedAudio(string? name)
+    {
+        if (name is not { Length: > 4 and <= 128 } || !name.EndsWith(".wav", StringComparison.Ordinal)) return false;
+        foreach (char ch in name.AsSpan(0, name.Length - 4))
+            if (!Wan14BImageValidationGraph.IsFileStem(ch)) return false;
+        return true;
+    }
+
+    private static JsonObject Node(string type, JsonObject inputs) => new() { ["class_type"] = type, ["inputs"] = inputs };
+    private static JsonArray Edge(string node, int slot = 0) => new(JsonValue.Create(node), JsonValue.Create(slot));
+}

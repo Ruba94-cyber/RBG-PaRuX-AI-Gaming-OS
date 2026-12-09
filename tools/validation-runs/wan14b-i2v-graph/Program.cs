@@ -9,36 +9,54 @@ if (!NativeWindowsAmd64.IsSupported())
     return 2;
 }
 
-if (args.Length != 4)
+bool speech = args.Length > 0 && args[0] == "--speech";
+if (args.Length != (speech ? 6 : 4))
 {
     Console.Error.WriteLine("Usage: <ComfyUI directory> <existing input image basename> <validation id> <new output JSON path>");
+    Console.Error.WriteLine("  or: --speech <ComfyUI directory> <existing input image basename> <existing input WAV basename> <validation id> <new output JSON path>");
     return 2;
 }
+
+string imageName = args[speech ? 2 : 1];
+string outputPath = args[speech ? 5 : 3];
 
 var files = new List<FileStream>();
 string? temporary = null;
 bool ownsTemporary = false;
 try
 {
-    var request = Wan14BImageValidationGraph.Prepare(args[2], args[1],
-        "A blue ceramic mug on a white table, camera slowly moves to the right.", 640, 352, 17, 7);
-    string root = OrdinaryLocalPath(args[0], directory: true);
+    var request = speech
+        ? Wan14BSpeechValidationGraph.Prepare(args[4], imageName, args[3],
+            "A fictional illustrated presenter speaking, with a steady camera.", 7)
+        : Wan14BImageValidationGraph.Prepare(args[2], imageName,
+            "A blue ceramic mug on a white table, camera slowly moves to the right.", 640, 352, 17, 7);
+    string root = OrdinaryLocalPath(args[speech ? 1 : 0], directory: true);
     string rootInput = Path.Combine(root, "input");
-    string input = OrdinaryLocalPath(Path.Combine(rootInput, args[1]), directory: false);
+    string input = OrdinaryLocalPath(Path.Combine(rootInput, imageName), directory: false);
     FileStream startImage = OpenLeased(input);
     files.Add(startImage);
     if (startImage.Length is < 16 or > 16 * 1024 * 1024 || !HasSupportedImageHeader(startImage, Path.GetExtension(input)))
         throw new InvalidDataException("A bounded supported start-image header is required.");
 
-    string output = Path.GetFullPath(args[3]);
-    if (!Path.IsPathFullyQualified(args[3]) || !string.Equals(Path.GetExtension(output), ".json", StringComparison.OrdinalIgnoreCase)
+    if (speech)
+    {
+        string audio = OrdinaryLocalPath(Path.Combine(rootInput, args[3]), directory: false);
+        FileStream wav = OpenLeased(audio);
+        files.Add(wav);
+        if (!Wan14BSpeechValidationGraph.IsCanonicalSpeechWav(wav))
+            throw new InvalidDataException("A canonical one-second 16 kHz mono PCM16 WAV is required.");
+    }
+
+    string output = Path.GetFullPath(outputPath);
+    if (!Path.IsPathFullyQualified(outputPath) || !string.Equals(Path.GetExtension(output), ".json", StringComparison.OrdinalIgnoreCase)
         || Path.GetFileName(output).Length > 120 || Path.GetFileName(output).Contains(':'))
         throw new InvalidDataException("A new ordinary JSON output file is required.");
     string parent = OrdinaryLocalPath(Path.GetDirectoryName(output)!, directory: true);
     if (File.Exists(output) || Directory.Exists(output))
         throw new IOException("The validation output already exists.");
 
-    foreach (var asset in Wan14BImageValidationGraph.ExpectedAssets)
+    var expectedAssets = speech ? Wan14BSpeechValidationGraph.ExpectedAssets : Wan14BImageValidationGraph.ExpectedAssets;
+    foreach (var asset in expectedAssets)
     {
         string assetPath = OrdinaryLocalPath(Path.Combine(root, "models", asset.Folder, asset.File), directory: false);
         FileStream stream = OpenLeased(assetPath);
@@ -48,7 +66,8 @@ try
             throw new InvalidDataException("An installed model asset did not match its exact published length and SHA-256.");
     }
 
-    temporary = Path.Combine(parent, ".parux-i2v-validation-" + Guid.NewGuid().ToString("N") + ".json");
+    temporary = Path.Combine(parent, (speech ? ".parux-s2v-validation-" : ".parux-i2v-validation-")
+        + Guid.NewGuid().ToString("N") + ".json");
     using (var result = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
     {
         ownsTemporary = true;
@@ -63,7 +82,7 @@ try
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
 {
     // Do not echo paths or arbitrary exception content into a release-validation report.
-    Console.Error.WriteLine("BLOCKED: the validation graph was not written. Check the exact local asset pins, input image and new output path.");
+    Console.Error.WriteLine("BLOCKED: the validation graph was not written. Check exact local asset pins, media inputs and the new output path.");
     return 2;
 }
 finally
