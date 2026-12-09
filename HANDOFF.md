@@ -1,3 +1,20 @@
+## 2026-12-09 -- Record exact-source unsigned Android artifact evidence
+
+- This evidence commit (base `59ad74e5`) records the technical
+  Android release build at `047021f660684b0753ed18bda9ee2aaf5b5ec23f`.
+  All 145 tracked Android blobs matched that revision. The unsigned
+  inspector found the exact source marker in the compiled DEX;
+  the package was `com.parux.android`, version 5.0.0 (34), SDK 26/35.
+- The APK was 4,744,009 bytes, SHA-256
+  `112c18c8155e0725c13afbc20fc2249eeaeee720cd1fa71fa50520f174dfc272`.
+  The build completed release lint and R8. All 191 host unit tests
+  passed across 42 suites, with no failures, errors or skips.
+- Static alignment passed for 12 libraries across four ABIs (ELF LOAD
+  headers and stored native ZIP offsets), and SDK `zipalign -c -P 16 4`
+  passed. The inspector verified signature absence. The APK was not
+  signed, installed or published. Device-level 16 KiB operation,
+  pairing with Windows Core and signed delivery remain NOT RUN.
+
 ## 2026-12-09 -- Parse Ollama completion requests once and reject duplicates
 
 - This commit (base `047021f6`) uses the same strictly parsed JSON
