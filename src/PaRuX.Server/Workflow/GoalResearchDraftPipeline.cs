@@ -10,7 +10,7 @@ internal enum GoalResearchDraftOutcome { Ready, NoEvidence, ModelUnavailable, Re
 
 internal sealed record GoalResearchDraftQuote(int SourceIndex, string Quote);
 internal sealed record GoalResearchDraftIdea(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds,
-    string? StlFile = null, GoalResearchSocialPostView? SocialPost = null);
+    string? StlFile = null, GoalResearchSocialPostView? SocialPost = null, GoalResearchDesignObservation? Design = null);
 internal sealed record GoalResearchDraft(
     IReadOnlyList<GoalResearchDraftQuote> Evidence, IReadOnlyList<GoalResearchDraftIdea> Ideas,
     string ExtractionModel, string SynthesisModel, bool ExtractionUsedFallback, bool SynthesisUsedFallback,
@@ -156,7 +156,8 @@ internal sealed class GoalResearchDraftPipeline
                 || row.EvidenceIds.Distinct().Count() != row.EvidenceIds.Count
                 || (recipe.IsSocial ? !ValidSocialPost(row.SocialPost) || row.StlFile is not null
                     || !string.Equals(row.Idea, Flatten(row.SocialPost!), StringComparison.Ordinal) : row.SocialPost is not null)
-                || row.StlFile is not null && !GoalResearchObjects.IsFileName(row.StlFile))
+                || row.StlFile is not null && !GoalResearchObjects.IsFileName(row.StlFile)
+                || row.Design is { } observed && (row.StlFile is null || !GoalResearchObjects.ValidObservation(observed)))
                 return false;
         }
         return true;

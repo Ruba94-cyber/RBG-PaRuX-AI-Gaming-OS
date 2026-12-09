@@ -202,8 +202,14 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         using var run = Schedules.TryClaim(revision, allowLocalDraft: true)!;
         var source = new GoalResearchPage("https://one.example.com/article", "Source", quote, false, _clock.Now);
         var stageRoute = new GoalResearchStageRouteView("reasoning", "standard", "text-vulkan");
-        var draft = new GoalResearchDraft([new(1, quote)], [new("Private generated idea.", "Uncertain popularity.", [1])],
+        var observed = new GoalResearchDesignObservation("local_model", "design-observed.gguf", false,
+            new("coding", "coding", "text-cuda"));
+        var draft = new GoalResearchDraft([new(1, quote)],
+            [new("Private generated idea.", "Uncertain popularity.", [1], "idea-1.stl", Design: observed)],
             "extract.gguf", "draft.gguf", false, true, SynthesisRoute: stageRoute);
+        var folder = Schedules.ObjectsDirectory(revision);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "idea-1.stl"), "synthetic STL fixture");
         Assert.True(run.TrySaveDraft(new([source], 1, 0, 0, 0), new(GoalResearchDraftOutcome.Ready, draft), default));
 
         Assert.True(Assert.Single(GoalResearchScheduleView.List(Approvals, Schedules)).LocalDraft);
@@ -214,12 +220,15 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.Equal(quote, Assert.Single(desk.OwnerDraft.LastDraft.Evidence!).Quote);
         Assert.True(desk.OwnerDraft.LastDraft.SynthesisUsedFallback);
         Assert.Equal(stageRoute, desk.OwnerDraft.LastDraft.SynthesisRoute);
+        Assert.Equal(observed, Assert.Single(desk.OwnerDraft.LastDraft.Ideas!).Design);
+        Assert.Equal(Path.Combine(folder, "idea-1.stl"), Assert.Single(desk.OwnerDraft.LastDraft.Ideas!).StlPath);
 
         var phone = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, true)!;
         string payload = System.Text.Json.JsonSerializer.Serialize(phone);
         Assert.False(payload.Contains(privateGoal));
         Assert.False(payload.Contains("Private generated idea."));
         Assert.DoesNotContain("text-vulkan", payload);
+        Assert.DoesNotContain("design-observed.gguf", payload);
         Assert.Equal(quote, Assert.Single(phone.LastCollection!.Result.Pages).Excerpt);
         Assert.False(phone.Overview.CanReadDraft);
         Assert.True(phone.Overview.Schedule.LocalDraft);
@@ -232,6 +241,8 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.Equal(shared.LastCollection!.RunId, shared.LastDraft!.RunId);
         Assert.Equal("Private generated idea.", Assert.Single(shared.LastDraft.Ideas!).Idea);
         Assert.Equal(stageRoute, shared.LastDraft.SynthesisRoute);
+        Assert.Equal(observed, Assert.Single(shared.LastDraft.Ideas!).Design);
+        Assert.Null(Assert.Single(shared.LastDraft.Ideas!).StlPath);
         Assert.False(System.Text.Json.JsonSerializer.Serialize(shared).Contains(privateGoal));
         var replacement = Guid.NewGuid().ToString("N");
         Schedules.SetPhoneGrant(revision, replacement, default);

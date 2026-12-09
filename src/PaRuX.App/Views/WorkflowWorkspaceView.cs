@@ -771,6 +771,11 @@ namespace PaRuX.Views
                 else if (printing)
                     add(T("No STL for this idea: the local model's design was not printable or did not finish in time.",
                         "Nessun STL per questa idea: il progetto del modello locale non era stampabile o non è finito in tempo."));
+                if (idea.Design is { Kind: "reference_template" })
+                    add(T("Design: local template (no AI model).", "Progetto: modello geometrico locale (senza IA)."));
+                else if (idea.Design is { Kind: "local_model", ModelFile: { } model } observed)
+                    add(T("Design model: ", "Modello per il progetto: ") + model + FormatDraftRoute(observed.Route)
+                        + (observed.UsedStandardFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty));
                 foreach (int id in idea.EvidenceIds)
                     if (id > 0 && id <= evidence.Count)
                     {

@@ -13,6 +13,7 @@ public sealed class PrintableReferenceTemplatesTests
         Assert.Equal(string.Empty, result.ErrorCode);
         Assert.Equal("reference_template", result.GenerationKind);
         Assert.Empty(result.ModelFile);
+        Assert.Equal(new GoalResearchDesignObservation("reference_template"), result.DesignObservation);
         Assert.NotEmpty(result.StlBase64);
         var recipe = PrintableRecipe.Read(result.RecipeJson!);
         Assert.NotNull(recipe);
@@ -54,6 +55,25 @@ public sealed class PrintableReferenceTemplatesTests
         var result = await noModel.DesignAsync(prompt, default);
         Assert.Equal("invalid_request", result.ErrorCode);
         Assert.Empty(result.StlBase64);
+    }
+
+    [Fact]
+    public async Task Successful_recipe_keeps_only_the_route_of_the_attempt_that_built_it()
+    {
+        const string recipe = """
+            {"title":"Spacer","use":"Holds objects apart","parts":[{"op":"add","shape":"box",
+            "x":0,"y":0,"z":0,"width":10,"depth":10,"height":3,"rx":0,"ry":0,"rz":0}]}
+            """;
+        int calls = 0;
+        var service = new PrintableDesignService((_, _) =>
+            Task.FromResult<PaRuX.Server.Workflow.GoalResearchStageOutput?>(++calls == 1
+                ? new("invalid json", "discarded.gguf", "coding", false, "text-vulkan")
+                : new(recipe, "observed.gguf", "standard", true, "text-cuda")));
+        var result = await service.DesignAsync("Create a workshop spacer", default);
+        Assert.Equal(2, calls);
+        Assert.Equal(string.Empty, result.ErrorCode);
+        Assert.Equal(new GoalResearchDesignObservation("local_model", "observed.gguf", true,
+            new("coding", "standard", "text-cuda")), result.DesignObservation);
     }
 
     [Fact]

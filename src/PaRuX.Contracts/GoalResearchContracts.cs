@@ -58,7 +58,11 @@ public sealed record GoalResearchSavedCollection(Guid RunId, DateTimeOffset Save
 /// <summary>StlPath is a printable file on the PC; it is sent to the Desktop owner only.</summary>
 public sealed record GoalResearchSocialPostView(string Hook, string Body, string CallToAction);
 public sealed record GoalResearchDraftIdeaView(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds,
-    string? StlPath = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchSocialPostView? SocialPost = null);
+    string? StlPath = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchSocialPostView? SocialPost = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchDesignObservation? Design = null);
+/// <summary>Observed design provider for a successful pair, not a byte hash or performance measurement.</summary>
+public sealed record GoalResearchDesignObservation(string Kind, string? ModelFile = null,
+    bool UsedStandardFallback = false, GoalResearchStageRouteView? Route = null);
 public sealed record GoalResearchDraftQuoteView(int SourceIndex, string Quote);
 /// <summary>Route decision and managed runtime label for a successful local stage. This is not a
 /// model-file hash, a measured throughput value, or proof that GPU layers were used.</summary>

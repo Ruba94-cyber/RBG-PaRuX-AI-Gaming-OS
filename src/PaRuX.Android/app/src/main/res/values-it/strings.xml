@@ -691,6 +691,8 @@
     <string name="research_schedule_draft_extraction">Modello per l’estrazione: %1$s</string>
     <string name="research_schedule_draft_synthesis">Modello per la bozza: %1$s</string>
     <string name="research_schedule_draft_fallback">(riserva)</string>
+    <string name="research_schedule_design_template">Progetto: modello geometrico locale (senza IA).</string>
+    <string name="research_schedule_design_model">Modello per il progetto: %1$s</string>
     <string name="research_schedule_draft_uncertainty">Incertezza: %1$s</string>
     <string name="research_schedule_draft_quote">Fonte %1$d: «%2$s»</string>
     <string name="research_proposal_new">Proponi una ricerca automatica</string>

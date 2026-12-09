@@ -93,7 +93,8 @@ internal static class GoalResearchScheduleView
         draft?.Evidence.Select(quote => new GoalResearchDraftQuoteView(quote.SourceIndex, quote.Quote)).ToArray(),
         draft?.Ideas.Select(idea => new GoalResearchDraftIdeaView(idea.Idea, idea.Uncertainty, idea.EvidenceIds,
             objectsFolder is not null && idea.StlFile is { } file && File.Exists(Path.Combine(objectsFolder, file))
-                ? Path.Combine(objectsFolder, file) : null, objectsFolder is null ? null : idea.SocialPost)).ToArray(),
+                ? Path.Combine(objectsFolder, file) : null, objectsFolder is null ? null : idea.SocialPost,
+            idea.Design)).ToArray(),
         draft?.ExtractionModel, draft?.SynthesisModel, draft?.ExtractionUsedFallback ?? false,
         draft?.SynthesisUsedFallback ?? false, draft?.ExtractionRoute, draft?.SynthesisRoute);
     }

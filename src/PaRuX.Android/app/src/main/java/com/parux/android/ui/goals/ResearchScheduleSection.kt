@@ -265,6 +265,12 @@ private fun SharedDraft(draft: ResearchSavedDraftDto) {
     draft.ideas.orEmpty().forEachIndexed { index, idea ->
         Text("${index + 1}. ${idea.idea}", style = MaterialTheme.typography.titleSmall)
         Text(stringResource(R.string.research_schedule_draft_uncertainty, idea.uncertainty))
+        idea.design?.takeIf { it.isDisplayable() }?.let { design ->
+            val file = design.modelFile
+            if (file == null) Text(stringResource(R.string.research_schedule_design_template))
+            else Text(stringResource(R.string.research_schedule_design_model, file) + draftRouteText(design.route) +
+                if (design.usedStandardFallback) " " + stringResource(R.string.research_schedule_draft_fallback) else "")
+        }
         idea.evidenceIds.forEach { id ->
             evidence.getOrNull(id - 1)?.let { quote ->
                 Text(stringResource(R.string.research_schedule_draft_quote, quote.sourceIndex, quote.quote),

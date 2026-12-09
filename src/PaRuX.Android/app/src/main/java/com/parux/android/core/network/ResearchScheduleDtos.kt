@@ -64,7 +64,27 @@ data class MobileResearchDetailsDto(
 data class ResearchDraftQuoteDto(val sourceIndex: Int, val quote: String)
 
 @Serializable
-data class ResearchDraftIdeaDto(val idea: String, val uncertainty: String, val evidenceIds: List<Int>)
+data class ResearchDraftIdeaDto(
+    val idea: String, val uncertainty: String, val evidenceIds: List<Int>,
+    val design: ResearchDesignObservationDto? = null
+)
+
+@Serializable
+data class ResearchDesignObservationDto(
+    val kind: String, val modelFile: String? = null, val usedStandardFallback: Boolean = false,
+    val route: ResearchStageRouteDto? = null
+) {
+    fun isDisplayable(): Boolean = when (kind) {
+        "reference_template" -> modelFile == null && route == null && !usedStandardFallback
+        "local_model" -> modelFile != null && modelFile.length in 6..255 &&
+            modelFile.endsWith(".gguf", ignoreCase = true) &&
+            modelFile.none { it in "/\\:" || it.isISOControl() || it.category == CharCategory.FORMAT } &&
+            route?.requestedRole == "coding" && route.resolvedRole in setOf("standard", "reasoning", "coding", "fast") &&
+            route.runtimeBackend in setOf("text-cuda", "text-vulkan") &&
+            (!usedStandardFallback || route.resolvedRole == "standard")
+        else -> false
+    }
+}
 
 @Serializable
 data class ResearchStageRouteDto(val requestedRole: String, val resolvedRole: String, val runtimeBackend: String)

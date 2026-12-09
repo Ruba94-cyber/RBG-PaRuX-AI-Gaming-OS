@@ -1,3 +1,16 @@
+## 2026-12-09 — Show what produced each printable automation idea
+
+- The saved draft records the successful design attempt only when its new STL and
+  preview were both created. A reference template explicitly used no model. Local
+  model observations carry a validated basename and the observed route, not a byte
+  hash, performance claim or proof of accelerator utilization.
+- Desktop and sharing-authorized Android show the observation; a paired phone does
+  not receive the STL path. Existing drafts and results without a trace remain valid.
+- Linux Release: 312 xUnit tests passed, including all 7 plan contracts.
+  The source-linked Kotlin/Compose gate passed 12 JVM tests and checked both locales.
+  WinUI syntax was parsed; real Windows inference, printability and physical Android
+  are still NOT RUN.
+
 ## 2026-12-09 — Verify specialist diagnostics at the Desktop owner boundary
 
 - The in-process HTTP fixture exercises both explicit specialist profile IDs and

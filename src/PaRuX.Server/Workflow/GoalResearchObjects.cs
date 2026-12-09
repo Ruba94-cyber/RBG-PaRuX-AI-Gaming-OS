@@ -17,6 +17,18 @@ internal static class GoalResearchObjects
 
     internal static bool IsFileName(string name) => FileRx.IsMatch(name);
 
+    internal static bool ValidObservation(GoalResearchDesignObservation observation) => observation.Kind switch
+    {
+        "reference_template" => observation.ModelFile is null && observation.Route is null && !observation.UsedStandardFallback,
+        "local_model" => observation.ModelFile is { Length: > 5 and <= 255 } file
+            && file.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+            && !file.Any(c => c is '/' or '\\' or ':' || char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)
+            && observation.Route is { } route
+            && GoalResearchLocalStage.ValidStageRoute(route, GoalResearchStage.DesignObject)
+            && (!observation.UsedStandardFallback || route.ResolvedRole == "standard"),
+        _ => false
+    };
+
     internal sealed class PreparedDraft(GoalResearchDraft draft, string folder, IReadOnlyList<string> owned)
     {
         private IReadOnlyList<string>? _owned = owned;
@@ -67,7 +79,13 @@ internal static class GoalResearchObjects
                     string name = $"idea-{index + 1}-{tag}.stl";
                     await WritePairAsync(folder, name, stl, preview, limit.Token).ConfigureAwait(false);
                     created.Add(name);
-                    ideas[index] = ideas[index] with { StlFile = name };
+                    ideas[index] = ideas[index] with
+                    {
+                        StlFile = name,
+                        Design = model.DesignObservation is { } observed && observed.Kind == model.GenerationKind
+                            && ValidObservation(observed) && (observed.Kind != "local_model" || observed.ModelFile == model.ModelFile)
+                                ? observed : null
+                    };
                 }
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }

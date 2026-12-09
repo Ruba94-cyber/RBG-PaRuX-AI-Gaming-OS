@@ -89,7 +89,9 @@ class ResearchSchedulePolicyTest {
                 "attemptedPages":1,"duplicateExcerpts":0,"unavailableHosts":0,"unreadablePages":0
               }},
               "lastDraft":{"runId":"run","outcome":"ready","evidence":[{"sourceIndex":1,"quote":"Tested lightweight mounts on replicas."}],
-                "ideas":[{"idea":"Try a lightweight mount.","uncertainty":"Weight not reported.","evidenceIds":[1]}],
+                "ideas":[{"idea":"Try a lightweight mount.","uncertainty":"Weight not reported.","evidenceIds":[1],
+                  "design":{"kind":"local_model","modelFile":"design.gguf","usedStandardFallback":true,
+                  "route":{"requestedRole":"coding","resolvedRole":"standard","runtimeBackend":"text-vulkan"}}}],
                 "extractionModel":"small.gguf","synthesisModel":"draft.gguf",
                 "synthesisRoute":{"requestedRole":"reasoning","resolvedRole":"standard","runtimeBackend":"text-cuda"}}
             }
@@ -98,6 +100,12 @@ class ResearchSchedulePolicyTest {
         assertFalse(detail.overview.canChangeSchedule)
         val draft = detail.sharedDraft()!!
         assertEquals("Try a lightweight mount.", draft.ideas!!.single().idea)
+        val design = draft.ideas.single().design!!
+        assertEquals("design.gguf", design.modelFile)
+        assertTrue(design.isDisplayable())
+        assertFalse(design.copy(modelFile = "private/design.gguf").isDisplayable())
+        assertFalse(design.copy(route = design.route?.copy(requestedRole = "standard")).isDisplayable())
+        assertFalse(design.copy(kind = "reference_template").isDisplayable())
         assertEquals("draft.gguf", draft.synthesisModel)
         assertEquals("reasoning", draft.synthesisRoute?.requestedRole)
         assertEquals("standard", draft.synthesisRoute?.resolvedRole)

@@ -98,6 +98,8 @@ public sealed class PrintableModelResponse
     public bool NeedsSupports { get; set; }
     public string GenerationKind { get; set; } = string.Empty;
     public string ModelFile { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public GoalResearchDesignObservation? DesignObservation { get; set; }
     public string ErrorCode { get; set; } = string.Empty;
     public string Error { get; set; } = string.Empty;
 }

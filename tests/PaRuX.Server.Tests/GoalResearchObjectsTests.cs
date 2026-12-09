@@ -106,6 +106,29 @@ public sealed class GoalResearchObjectsTests : IDisposable
         Assert.Equal(2, Directory.GetFiles(_folder).Length);
     }
 
+    [Theory]
+    [InlineData("observed.gguf", "coding", "text-vulkan", true)]
+    [InlineData("private/observed.gguf", "coding", "text-vulkan", false)]
+    [InlineData("observed.gguf", "reasoning", "text-vulkan", false)]
+    [InlineData("observed.gguf", "coding", "external", false)]
+    public async Task Records_only_valid_observations_on_complete_pairs(string model, string role, string backend, bool valid)
+    {
+        var trace = new GoalResearchDesignObservation("local_model", model, false, new(role, "coding", backend));
+        var draft = await AddAsync(Draft("complete", "missing"), _folder, (idea, _) =>
+        {
+            var result = Made();
+            result.GenerationKind = "local_model";
+            result.ModelFile = model;
+            result.DesignObservation = trace;
+            if (idea == "missing") result.PreviewPngBase64 = "";
+            return Task.FromResult(result);
+        }, () => { }, TimeSpan.FromMinutes(1), default);
+        Assert.Equal(valid ? trace : null, draft.Ideas[0].Design);
+        Assert.NotNull(draft.Ideas[0].StlFile);
+        Assert.Null(draft.Ideas[1].StlFile);
+        Assert.Null(draft.Ideas[1].Design);
+    }
+
     [Fact]
     public async Task A_preview_name_collision_preserves_the_other_file_and_removes_only_the_new_stl()
     {

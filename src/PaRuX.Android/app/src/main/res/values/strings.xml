@@ -696,6 +696,8 @@
     <string name="research_schedule_draft_extraction">Extraction model: %1$s</string>
     <string name="research_schedule_draft_synthesis">Draft model: %1$s</string>
     <string name="research_schedule_draft_fallback">(fallback)</string>
+    <string name="research_schedule_design_template">Design: local template (no AI model).</string>
+    <string name="research_schedule_design_model">Design model: %1$s</string>
     <string name="research_schedule_draft_uncertainty">Uncertainty: %1$s</string>
     <string name="research_schedule_draft_quote">Source %1$d: “%2$s”</string>
     <string name="research_proposal_new">Propose a research automation</string>

@@ -54,7 +54,9 @@ public sealed class PrintableDesignService
             if (template == null) return Fail("invalid_request", templateError!);
             var (referenceMesh, referenceError) = await Task.Run(() => PrintableStlBuilder.Build(template.Parts, ct), ct).ConfigureAwait(false);
             if (referenceMesh == null) return Fail("not_printable", "The reference shape was refused: " + referenceError + ".");
-            return Complete(template, referenceMesh, string.Empty, "reference_template");
+            var result = Complete(template, referenceMesh, string.Empty, "reference_template");
+            result.DesignObservation = new("reference_template");
+            return result;
         }
 
         string? problem = null;
@@ -76,8 +78,14 @@ public sealed class PrintableDesignService
             if (Parse(output.Content) is not { } design) { problem = "the answer was not a valid object description"; continue; }
             var (mesh, reason) = await Task.Run(() => PrintableStlBuilder.Build(design.Parts, ct), ct).ConfigureAwait(false);
             if (mesh is null) { problem = reason; continue; }
-            return Complete(new(PrintableRecipe.CurrentVersion, design.Title, design.Use, design.Parts, 1),
+            var result = Complete(new(PrintableRecipe.CurrentVersion, design.Title, design.Use, design.Parts, 1),
                 mesh, output.ModelFile);
+            if (GoalResearchLocalStage.StageRoute(GoalResearchStage.DesignObject, output) is { } route)
+            {
+                var observation = new GoalResearchDesignObservation("local_model", output.ModelFile, output.UsedStandardFallback, route);
+                if (GoalResearchObjects.ValidObservation(observation)) result.DesignObservation = observation;
+            }
+            return result;
         }
         return Fail("not_printable", "The model did not produce a printable object: " + problem + ". Try describing it with sizes.");
     }
