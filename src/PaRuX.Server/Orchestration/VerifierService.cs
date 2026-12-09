@@ -145,16 +145,23 @@ public sealed class VerifierService
         // Do not let a model verdict promote a desktop Computer Use
         // completion without the same deterministic, goal-derived GUI proof
         // requirements enforced by the Windows worker.
-        ComputerUseResultVerifierGate.Decision computerUseEvidence =
-            ComputerUseResultVerifierGate.Evaluate(task.Role, task.Goal, task.ResultJson, task.ComputerUseRunId);
-        string? receiptRefusal = !computerUseEvidence.Allowed ? computerUseEvidence.Reason : null;
-        if (receiptRefusal is null && isComputerUse && task.ComputerUseRunId is Guid expected)
+        string? receiptRefusal = null;
+        if (isComputerUse)
         {
-            if (!computerUseEvidence.HasAttestation)
-                receiptRefusal = "A Computer Use run bound to a current ID requires a signed local receipt.";
-            else if (task.ResultJson is null || !_verifyComputerUseAttestation(task.Id, expected, task.ResultJson,
-                         computerUseEvidence.ExpectedActionAttestations))
-                receiptRefusal = "The supplied Computer Use signature could not be verified using the existing local key.";
+            if (task.ComputerUseRunId is not Guid expected || expected == Guid.Empty)
+                receiptRefusal = "Historical Computer Use results without a current run ID cannot be newly verified.";
+            else
+            {
+                ComputerUseResultVerifierGate.Decision evidence =
+                    ComputerUseResultVerifierGate.Evaluate(task.Role, task.Goal, task.ResultJson, expected);
+                if (!evidence.Allowed)
+                    receiptRefusal = evidence.Reason;
+                else if (!evidence.HasAttestation)
+                    receiptRefusal = "A Computer Use run bound to a current ID requires a signed local receipt.";
+                else if (task.ResultJson is null || !_verifyComputerUseAttestation(task.Id, expected, task.ResultJson,
+                             evidence.ExpectedActionAttestations))
+                    receiptRefusal = "The supplied Computer Use signature could not be verified using the existing local key.";
+            }
         }
         if (receiptRefusal is not null)
         {

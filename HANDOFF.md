@@ -1,3 +1,18 @@
+## 2026-12-09 -- Keep unbound Computer Use history out of fresh verification
+
+- This commit (base `c307d707`) does not admit a pending historical
+  Computer Use result to a new review without a current attempt ID.
+  It retains the result, leaves completed history unchanged and
+  never starts a repair/retry for the refused desktop effect.
+- Current scheduled runs retain structural checks, the independently
+  checked local signature and the exact result/attempt disposition
+  fence. This does not prove what happened in Windows or unify the
+  direct-Chat paths with scheduled Core verification.
+- 144 focused Release managed tests passed, zero failed or skipped,
+  including both persisted historical SQLite states, current
+  signature checks and the plan contract. Native Windows CNG, UI
+  and independent effect validation remain NOT RUN.
+
 ## 2026-12-09 -- Keep keyword-only retrieval independent of the reranker
 
 - This commit (base `45fee082`) keeps exact identifier handling and

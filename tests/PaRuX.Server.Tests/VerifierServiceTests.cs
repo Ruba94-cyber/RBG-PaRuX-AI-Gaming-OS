@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using PaRuX.Server.ArtifactWorkspace;
@@ -96,6 +97,62 @@ public sealed class VerifierServiceTests : IDisposable
         Assert.Equal(AgentTaskStatus.Failed, failed.Status);
         Assert.Equal(0, failed.RepairAttemptsUsed);
         Assert.Contains("current run", failed.Error!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(AgentTaskStatus.Verifying)]
+    [InlineData(AgentTaskStatus.Completed)]
+    public async Task Historical_unbound_computer_use_remains_readable_but_cannot_be_newly_verified(string status)
+    {
+        var store = new TaskStore(_tempDir);
+        var client = new FakeLocalCompletionClient();
+        var artifacts = new ArtifactStore(_tempDir);
+        var verifier = NewVerifier(store, client, artifacts, verifyComputerUseAttestation: (_, _, _, _) =>
+            throw new InvalidOperationException("A historical result has no run to authenticate."));
+        AgentTaskDto task = store.Create(new CreateAgentTaskRequest
+        {
+            Goal = "Review an existing local observation",
+            Role = "computer-use"
+        });
+
+        // Represents persisted history from before the run ID was introduced.
+        const string archived = """{"response":"Historical local observation."}""";
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(_tempDir, "orchestrator.db"),
+            Pooling = false
+        }.ToString()))
+        {
+            connection.Open();
+            using SqliteCommand update = connection.CreateCommand();
+            update.CommandText = """
+                UPDATE agent_tasks SET computer_use_run_id = NULL, status = $status, result_json = $result
+                WHERE id = $id;
+                """;
+            update.Parameters.AddWithValue("$status", status);
+            update.Parameters.AddWithValue("$result", archived);
+            update.Parameters.AddWithValue("$id", task.Id);
+            Assert.Equal(1, update.ExecuteNonQuery());
+        }
+
+        await verifier.ReviewAsync(store.Get(task.Id)!, CancellationToken.None);
+
+        AgentTaskDto retained = Assert.IsType<AgentTaskDto>(store.Get(task.Id));
+        Assert.Equal(archived, retained.ResultJson);
+        Assert.Null(retained.ComputerUseRunId);
+        Assert.Equal(0, retained.RepairAttemptsUsed);
+        Assert.Empty(client.Calls);
+        Assert.Empty(artifacts.List("agent-task-result"));
+        if (status == AgentTaskStatus.Completed)
+        {
+            Assert.Equal(AgentTaskStatus.Completed, retained.Status);
+            Assert.Null(retained.Error);
+        }
+        else
+        {
+            Assert.Equal(AgentTaskStatus.Failed, retained.Status);
+            Assert.Contains("without a current run ID", retained.Error!, StringComparison.Ordinal);
+        }
     }
 
     private sealed class DelayedVerifierReply : ILocalCompletionClient
