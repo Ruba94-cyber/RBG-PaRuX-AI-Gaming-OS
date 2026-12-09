@@ -1,3 +1,18 @@
+## 2026-12-09 -- Withdraw exactly the requests admitted by the old Corporate role
+
+- This commit (base `3e014230`) binds request admission and role observation
+  under the same policy gate. A committed downgrade detaches only the existing
+  leases before a regrant can admit new requests. Cancellation callbacks run
+  outside both admission locks; a faulting callback cannot suppress withdrawal
+  for the rest of the batch, and disposal waits for any reserved cancellation.
+- 207 managed authorization, audit, provider and plan tests passed; the one
+  native Windows exclusive-handle case was skipped (NOT RUN). Synthetic
+  tests deliberately keep old cancellation cleanup in progress during regrant,
+  then verify the new request remains live and the old token stays cancelled.
+- No role grant scope, authentication method, real account or native Corporate
+  device was changed. Independently anchored audit retention and the physical
+  simultaneous-client scenario remain open.
+
 ## 2026-12-09 -- Do not revive storyboard work from a rolled-back Chat history
 
 - This commit (base `c047c2de`) excludes device-local storyboard resume

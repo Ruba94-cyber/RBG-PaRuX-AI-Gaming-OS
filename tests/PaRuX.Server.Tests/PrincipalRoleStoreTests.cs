@@ -194,6 +194,72 @@ public sealed class PrincipalRoleStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Regrant_while_a_withdrawn_request_is_cleaning_up_admits_only_the_new_request()
+    {
+        const string principal = "device:fixture-regrant";
+        var registry = new InFlightRequestRegistry();
+        var store = new PrincipalRoleStore(FilePath, corporate: true, inFlight: registry, recordAudit: (_, _, _) => { });
+        Assert.Null(store.SetAsDesktopOwner(principal, PrincipalRoles.Operator));
+        DefaultHttpContext Request()
+        {
+            var ctx = new DefaultHttpContext();
+            ctx.Items["PaRuXOwner"] = principal;
+            ctx.Request.Method = HttpMethods.Get;
+            ctx.Request.Path = "/api/v1/health";
+            return ctx;
+        }
+
+        using var releaseCallback = new ManualResetEventSlim();
+        var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var oldEntered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newEntered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishRequests = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+
+        Task old = PrincipalRoleStore.EnforceAsync(Request(), store, async ctx =>
+        {
+            using var subscription = ctx.RequestAborted.Register(() =>
+            {
+                callbackStarted.TrySetResult();
+                releaseCallback.Wait(TimeSpan.FromSeconds(15));
+            });
+            oldEntered.TrySetResult(ctx.RequestAborted);
+            await finishRequests.Task;
+        });
+        Task<string?>? downgrade = null;
+        Task? fresh = null;
+        try
+        {
+            CancellationToken oldToken = await oldEntered.Task.WaitAsync(timeout.Token);
+            downgrade = Task.Run(() => store.SetAsDesktopOwner(principal, PrincipalRoles.Blocked));
+            await callbackStarted.Task.WaitAsync(timeout.Token);
+            Assert.True(oldToken.IsCancellationRequested);
+            Assert.Equal(PrincipalRoles.Blocked, store.RoleOf(principal));
+            Assert.Null(await Task.Run(() => store.SetAsDesktopOwner(principal, PrincipalRoles.Operator))
+                .WaitAsync(timeout.Token));
+            fresh = Task.Run(() => PrincipalRoleStore.EnforceAsync(Request(), store, async ctx =>
+            {
+                newEntered.TrySetResult(ctx.RequestAborted);
+                await finishRequests.Task;
+            }));
+            CancellationToken newToken = await newEntered.Task.WaitAsync(timeout.Token);
+            Assert.False(newToken.IsCancellationRequested);
+            Assert.NotEqual(oldToken, newToken);
+            releaseCallback.Set();
+            Assert.Null(await downgrade.WaitAsync(timeout.Token));
+            Assert.False(newToken.IsCancellationRequested);
+        }
+        finally
+        {
+            releaseCallback.Set();
+            finishRequests.TrySetResult();
+            if (downgrade is not null) await downgrade;
+            if (fresh is not null) await fresh;
+            await old;
+        }
+    }
+
+    [Fact]
     public void Persistence_failure_does_not_emit_a_semantic_event()
     {
         var entries = new List<string>();

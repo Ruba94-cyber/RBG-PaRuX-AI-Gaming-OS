@@ -20,6 +20,25 @@ public sealed class InFlightRequestRegistryTests : IDisposable
     }
 
     [Fact]
+    public void A_detached_batch_revokes_disposed_and_faulting_old_leases_but_not_new_admissions()
+    {
+        var registry = new InFlightRequestRegistry();
+        using var first = registry.Begin("isolated", CancellationToken.None);
+        using var second = registry.Begin("isolated", CancellationToken.None);
+        using var faultingCallback = second.Token.Register(() => throw new InvalidOperationException("fixture"));
+        var detached = Assert.IsType<InFlightRequestRegistry.DeferredRevocation>(registry.Detach("isolated"));
+        first.Dispose();
+        using var fresh = registry.Begin("isolated", CancellationToken.None);
+
+        Assert.Equal(2, detached.Dispatch());
+        Assert.Equal(0, detached.Dispatch());
+        Assert.True(first.Token.IsCancellationRequested);
+        Assert.True(second.Token.IsCancellationRequested);
+        Assert.False(fresh.Token.IsCancellationRequested);
+        Assert.Equal(1, registry.ActiveCount("isolated"));
+    }
+
+    [Fact]
     public void Cancelling_a_scope_cancels_its_leases_and_nothing_else()
     {
         var registry = new InFlightRequestRegistry();

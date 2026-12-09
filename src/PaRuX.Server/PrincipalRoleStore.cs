@@ -169,6 +169,7 @@ public sealed class PrincipalRoleStore
             return "Expected role must be operator, viewer or blocked.";
         string key = PolicyKey(principalId);
         string previous;
+        InFlightRequestRegistry.DeferredRevocation? revocation = null;
         lock (_gate)
         {
             if (!_healthy) return "Role policy is unreadable. Restore a valid policy file and restart Core before changing roles.";
@@ -184,12 +185,14 @@ public sealed class PrincipalRoleStore
                 next.Add(new PrincipalRoleEntry { PrincipalId = key, Role = role, GrantedUtc = DateTime.UtcNow });
             }
             if (!Persist(next)) return "The role could not be saved.";
+            // Snapshot the requests admitted by the old policy before a new
+            // authorization can enter. A regrant is not part of this snapshot.
+            if (Rank(role) < Rank(previous))
+                revocation = _inFlight.Detach("principal-role:" + key);
         }
 
-        // All requests admitted under the old role must observe withdrawal.
-        // Never hold the role-store lock while invoking cancellation callbacks.
-        if (Rank(role) < Rank(previous))
-            _inFlight.Cancel("principal-role:" + key);
+        // Never hold either admission lock while executing request callbacks.
+        revocation?.Dispatch();
         if (desktopAuthorized)
         {
             // Previous and new roles are validated constants. The target is never a raw
@@ -240,8 +243,7 @@ public sealed class PrincipalRoleStore
         }
 
         string key = PolicyKey(who);
-        using var lease = store._inFlight.Begin("principal-role:" + key, context.RequestAborted);
-        string role = store.RoleOf(key);
+        using var lease = store.BeginRoleRequest(key, context.RequestAborted, out string role);
         bool allowed = store._corporate
             ? AllowsCorporate(role, context.Request.Method, context.Request.Path.Value ?? string.Empty)
             : Allows(role, context.Request.Method, context.Request.Path.Value ?? string.Empty);
@@ -255,6 +257,15 @@ public sealed class PrincipalRoleStore
         context.RequestAborted = lease.Token;
         try { await next(context); }
         finally { context.RequestAborted = original; }
+    }
+
+    private InFlightRequestLease BeginRoleRequest(string key, CancellationToken cancellationToken, out string role)
+    {
+        lock (_gate)
+        {
+            role = RoleOfLocked(key);
+            return _inFlight.Begin("principal-role:" + key, cancellationToken);
+        }
     }
 
     private bool Persist(List<PrincipalRoleEntry> next)

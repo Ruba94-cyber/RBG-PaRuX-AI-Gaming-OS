@@ -7,8 +7,8 @@ namespace PaRuX.Server;
 /// instead of running on under a credential or consent the user has withdrawn.
 ///
 /// Revocation cancels; it never authorizes. A caller must check its authority again after <see cref="Begin"/>, so a
-/// request admitted just before a revocation cannot slip past it. Cancellation runs synchronously, so registered
-/// callbacks must not block on this registry.
+/// request admitted just before a revocation cannot slip past it. Cancellation dispatches synchronously without
+/// the registry gate, so callback cleanup does not hold up admission for other requests.
 /// </summary>
 public sealed class InFlightRequestRegistry
 {
@@ -48,13 +48,43 @@ public sealed class InFlightRequestRegistry
     }
 
     /// <summary>Cancels every lease in <paramref name="scope"/> and forgets it. Returns how many were cancelled.</summary>
-    public int Cancel(string scope)
+    public int Cancel(string scope) => Detach(scope)?.Dispatch() ?? 0;
+
+    // Authorization owners can reserve withdrawal atomically with a policy
+    // change, then signal only the detached requests outside their locks.
+    internal DeferredRevocation? Detach(string scope)
     {
         lock (_gate)
         {
-            if (!_scopes.Remove(scope, out HashSet<InFlightRequestLease>? leases)) return 0;
-            foreach (InFlightRequestLease lease in leases) lease.Revoke();
-            return leases.Count;
+            if (!_scopes.Remove(scope, out HashSet<InFlightRequestLease>? leases)) return null;
+            foreach (var lease in leases) lease.ReserveRevocation();
+            return new DeferredRevocation(this, leases);
+        }
+    }
+
+    internal sealed class DeferredRevocation(InFlightRequestRegistry registry,
+        HashSet<InFlightRequestLease> leases)
+    {
+        private HashSet<InFlightRequestLease>? _leases = leases;
+
+        internal int Dispatch()
+        {
+            HashSet<InFlightRequestLease>? detached = Interlocked.Exchange(ref _leases, null);
+            if (detached is null) return 0;
+            foreach (var lease in detached)
+            {
+                try { lease.SignalRevocation(); }
+                catch (AggregateException)
+                {
+                    // A request callback cannot stop delivery to other withdrawn
+                    // requests or prevent the caller from recording the change.
+                }
+                finally
+                {
+                    lock (registry._gate) lease.FinishRevocation();
+                }
+            }
+            return detached.Count;
         }
     }
 
@@ -84,7 +114,8 @@ public sealed class InFlightRequestLease : IDisposable
 {
     private readonly InFlightRequestRegistry _registry;
     private readonly CancellationTokenSource _source;
-    private bool _revoked;
+    private readonly CancellationToken _token;
+    private bool _revocationPending;
     private bool _closed;
 
     internal InFlightRequestLease(InFlightRequestRegistry registry, string scope, CancellationToken requestToken)
@@ -92,27 +123,32 @@ public sealed class InFlightRequestLease : IDisposable
         _registry = registry;
         Scope = scope;
         _source = CancellationTokenSource.CreateLinkedTokenSource(requestToken);
+        _token = _source.Token;
     }
 
     public string Scope { get; }
 
     /// <summary>Cancelled when the request aborts or the scope is revoked.</summary>
-    public CancellationToken Token => _source.Token;
+    public CancellationToken Token => _token;
 
     public void Dispose() => _registry.Release(this);
 
-    // Both run under the registry gate, so a revoked lease is never disposed while it is being cancelled.
-    internal void Revoke()
+    // Reservation and completion use the registry gate, but arbitrary
+    // request cancellation callbacks never run while a registry lock is held.
+    internal void ReserveRevocation() => _revocationPending = true;
+
+    internal void SignalRevocation() => _source.Cancel();
+
+    internal void FinishRevocation()
     {
-        if (_revoked || _closed) return;
-        _revoked = true;
-        _source.Cancel();
+        _revocationPending = false;
+        if (_closed) _source.Dispose();
     }
 
     internal void Close()
     {
         if (_closed) return;
         _closed = true;
-        if (!_revoked) _source.Dispose();
+        if (!_revocationPending) _source.Dispose();
     }
 }
