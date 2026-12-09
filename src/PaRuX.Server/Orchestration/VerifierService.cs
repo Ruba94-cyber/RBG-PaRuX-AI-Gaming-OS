@@ -131,19 +131,21 @@ public sealed class VerifierService
         // completion without the same deterministic, goal-derived GUI proof
         // requirements enforced by the Windows worker.
         ComputerUseResultVerifierGate.Decision computerUseEvidence =
-            ComputerUseResultVerifierGate.Evaluate(task.Role, task.Goal, task.ResultJson);
+            ComputerUseResultVerifierGate.Evaluate(task.Role, task.Goal, task.ResultJson, task.ComputerUseRunId);
         if (!computerUseEvidence.Allowed)
         {
             string feedback = "Computer Use evidence rejected: " + computerUseEvidence.Reason;
-            _tasks.AppendLog(task.Id, feedback);
-            if (!TryStartRepair(task, feedback))
-                _tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
-                {
-                    Status = AgentTaskStatus.Failed,
-                    Stage = "Computer Use evidence rejected",
-                    Error = feedback,
-                    VerificationStatus = "fail"
-                });
+            // Do not retry an uncertain desktop effect or let an old review
+            // stop a replacement run that Core has assigned in the meantime.
+            if (_tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+            {
+                ExpectedComputerUseRunId = task.ComputerUseRunId,
+                Status = AgentTaskStatus.Failed,
+                Stage = "Computer Use evidence rejected",
+                Error = feedback,
+                VerificationStatus = "fail"
+            }))
+                _tasks.AppendLog(task.Id, feedback);
             return;
         }
 

@@ -168,10 +168,11 @@ public sealed class ComputerUseRunAttestationTests
     [Fact]
     public void Valid_action_signatures_do_not_override_the_separate_core_completion_gate()
     {
+        DateTimeOffset observed = DateTimeOffset.UtcNow.AddMinutes(-1);
         using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         ComputerUseGuiRunReceipt receipt = ThreeAttempts(cancelled: false);
         var run = Assert.IsType<ComputerUseReceiptAttestation>(
-            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt));
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, observed, receipt));
         var actions = ComputerUseRunAttestation.SignActions(signer, TaskId, run, receipt);
         JsonObject payload = JsonNode.Parse(ActionEnvelope(receipt, run, actions))!.AsObject();
         payload["goalReported"] = true;
@@ -182,12 +183,12 @@ public sealed class ComputerUseRunAttestationTests
         payload["stepsTaken"] = 3;
         const string objective = "Open Calculator.";
         Assert.True(PaRuX.Server.Orchestration.ComputerUseResultVerifierGate
-            .Evaluate("computer-use", objective, payload.ToJsonString(Wire)).Allowed);
+            .Evaluate("computer-use", objective, payload.ToJsonString(Wire), RunId).Allowed);
         payload["goalReported"] = false;
         string contradicted = payload.ToJsonString(Wire);
-        Assert.Equal(3, ComputerUseRunAttestation.VerifyActions(signer, TaskId, contradicted, Stamp));
+        Assert.Equal(3, ComputerUseRunAttestation.VerifyActions(signer, TaskId, contradicted, observed));
         Assert.False(PaRuX.Server.Orchestration.ComputerUseResultVerifierGate
-            .Evaluate("computer-use", objective, contradicted).Allowed);
+            .Evaluate("computer-use", objective, contradicted, RunId).Allowed);
     }
 
     private static ComputerUseGuiRunReceipt ThreeAttempts(bool cancelled)

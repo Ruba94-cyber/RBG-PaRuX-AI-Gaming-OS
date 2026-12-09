@@ -67,6 +67,35 @@ public sealed class VerifierServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_review_does_not_consume_a_result_bound_to_a_different_computer_use_attempt()
+    {
+        var store = new TaskStore(_tempDir);
+        var client = new FakeLocalCompletionClient();
+        var verifier = NewVerifier(store, client, new ArtifactStore(_tempDir));
+        AgentTaskDto task = store.Create(new CreateAgentTaskRequest
+        {
+            Goal = "Testa questa applicazione e verifica la sua interfaccia",
+            Role = "computer-use"
+        });
+        Guid expected = Assert.IsType<Guid>(task.ComputerUseRunId);
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Verifying,
+            ExpectedComputerUseRunId = expected,
+            ResultJson = ComputerUseResultVerifierGateTests.AttestedFixture(Guid.NewGuid())
+        }));
+
+        await verifier.ReviewAsync(store.Get(task.Id)!, CancellationToken.None);
+
+        Assert.Empty(client.Calls);
+        var failed = Assert.IsType<AgentTaskDto>(store.Get(task.Id));
+        Assert.Equal(expected, failed.ComputerUseRunId);
+        Assert.Equal(AgentTaskStatus.Failed, failed.Status);
+        Assert.Equal(0, failed.RepairAttemptsUsed);
+        Assert.Contains("current run", failed.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_PASS_verdict_completes_the_task_and_records_the_verification_status()
     {
         var store = new TaskStore(_tempDir);

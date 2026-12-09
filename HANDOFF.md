@@ -1,3 +1,33 @@
+## 2026-12-09 -- Bind optional Computer Use evidence to the persisted run
+
+- This commit (base `998999ad`) checks optional redacted run and action
+  envelopes before sending the reviewed result to a model. The exact
+  persisted run ID, signature encoding, action count, order and delivery
+  mask must be consistent. A rejected observation cannot trigger repair
+  or fail a replacement run through a stale run ID.
+- The initial focused sweep passed 127 and failed one existing signed
+  fixture, which still called the gate without the expected persisted
+  run. The updated fixture supplies that binding and continues to show
+  that genuine signatures cannot override contradictory goal evidence.
+  The final focused and plan-contract run passed 128 with zero skips.
+- Shape and run binding are not cryptographic provenance or independent
+  verification of an OS effect. Native CNG, the Windows action path,
+  and unconditional server-side signature enforcement remain NOT RUN or
+  open as described by the execution plan.
+
+## 2026-12-09 -- Remeasure the same critical managed branch scope
+
+- Fresh exact-source Release build of official `998999ada32ceb0f3c232886036176b6581b6ef2`
+  completed with zero errors and 486 existing Linux analyzer/style/platform
+  warnings. Scoped managed run: 2,957 passed, zero failed, 28 skipped (NOT RUN).
+- Coverlet 10.1.0, unchanged checked-in selection and all six critical type
+  patterns: 4,106 / 4,755 branches (86.35%). Aggregate and detailed method counts
+  agree. The 90% numeric threshold still fails; no skipped test is a pass, and
+  the native contained Windows worker remains the largest uncovered block.
+- Cobertura SHA-256 `ccf07e9c6a40e52e4011ea5059d55bdeac5eaf07c49eab9a86fdf6525b15bcda`.
+  Both original assemblies were restored byte-for-byte. This did not exercise
+  native Windows, the full mandatory release suite, or physical acceptance.
+
 ## 2026-12-09 -- Exercise exact contained-worker transport failures
 
 - This test-only commit (base `b020b27c`) exercises terminal exit errors

@@ -204,4 +204,67 @@ public sealed class ComputerUseResultVerifierGateTests
     }
 
 
+    internal static string AttestedFixture(Guid runId)
+    {
+        JsonObject json = JsonNode.Parse(Fixture())!.AsObject();
+        json["guiRunReceipt"]!.AsObject()["actionDeliveryOrdinalMask"] = 0b1011;
+        // A shape-only fixture: this is not a trusted signature.
+        string shapedSignature = Convert.ToBase64String(new byte[64]);
+        json["guiRunAttestation"] = new JsonObject
+        {
+            ["schemaVersion"] = 1, ["runId"] = runId.ToString("N"),
+            ["recordedUnixSeconds"] = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds(),
+            ["signature"] = shapedSignature
+        };
+        var actions = new JsonArray();
+        for (int i = 0; i < 4; i++)
+            actions.Add(new JsonObject
+            {
+                ["ordinal"] = i + 1, ["dispatched"] = i != 2, ["signature"] = shapedSignature
+            });
+        json["guiActionAttestations"] = actions;
+        return json.ToJsonString();
+    }
+
+    [Fact]
+    public void Additive_attestation_structure_must_bind_to_the_exact_Core_run_and_never_grants_a_PASS()
+    {
+        Guid current = Guid.NewGuid();
+        string json = AttestedFixture(current);
+        var matching = ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, json, current);
+        Assert.True(matching.Allowed);
+        Assert.Contains("no PASS implied", matching.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.False(ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, json, Guid.NewGuid()).Allowed);
+        Assert.False(ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, json).Allowed);
+    }
+
+    [Theory]
+    [InlineData("missing-run")]
+    [InlineData("future-recording")]
+    [InlineData("wrong-dispatch")]
+    [InlineData("wrong-ordinal")]
+    [InlineData("wrong-count")]
+    [InlineData("missing-mask")]
+    [InlineData("bad-signature-shape")]
+    [InlineData("unknown-field")]
+    public void Structurally_invalid_optional_attestation_never_reaches_the_verifier(string scenario)
+    {
+        Guid current = Guid.NewGuid();
+        var result = JsonNode.Parse(AttestedFixture(current))!.AsObject();
+        var run = result["guiRunAttestation"]!.AsObject();
+        var actions = result["guiActionAttestations"]!.AsArray();
+        var first = actions[0]!.AsObject();
+        switch (scenario)
+        {
+            case "missing-run": result.Remove("guiRunAttestation"); break;
+            case "future-recording": run["recordedUnixSeconds"] = long.MaxValue; break;
+            case "wrong-dispatch": first["dispatched"] = false; break;
+            case "wrong-ordinal": first["ordinal"] = 2; break;
+            case "wrong-count": actions.RemoveAt(0); break;
+            case "missing-mask": result["guiRunReceipt"]!.AsObject().Remove("actionDeliveryOrdinalMask"); break;
+            case "bad-signature-shape": run["signature"] = new string('!', 88); break;
+            case "unknown-field": first["unknown"] = true; break;
+        }
+        Assert.False(ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, result.ToJsonString(), current).Allowed);
+    }
 }

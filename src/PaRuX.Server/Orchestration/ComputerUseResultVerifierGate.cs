@@ -16,7 +16,7 @@ internal static class ComputerUseResultVerifierGate
     private const int MaxResultCharacters = 128_000;
     internal sealed record Decision(bool Allowed, string Reason);
 
-    internal static Decision Evaluate(string? role, string? originalGoal, string? resultJson)
+    internal static Decision Evaluate(string? role, string? originalGoal, string? resultJson, Guid? expectedRunId = null)
     {
         if (!string.Equals(role, "computer-use", StringComparison.OrdinalIgnoreCase))
             return new Decision(true, "Not a Computer Use task.");
@@ -107,6 +107,9 @@ internal static class ComputerUseResultVerifierGate
             if (!required && (workerSatisfied || workerReadback))
                 return Reject("Ordinary Computer Use result falsely claims GUI test evidence.");
 
+            if (!HasConsistentOptionalAttestations(root, receipt, expectedRunId, attempted))
+                return Reject("Computer Use attestation metadata is invalid or does not bind to the current run.");
+
             return new Decision(true,
                 "Bounded Computer Use execution receipt admitted for independent goal verification; no PASS implied.");
         }
@@ -116,6 +119,58 @@ internal static class ComputerUseResultVerifierGate
             // that cannot be decoded. It is not structured evidence.
             return Reject("Computer Use result receipt contains invalid JSON or text.");
         }
+    }
+
+    // This is a structural and ownership fence, not cryptographic verification.
+    // Unsigned legacy receipts retain the existing untrusted path until Core
+    // has a separately trusted signing key. Never treat provided fields as proof.
+    private static bool HasConsistentOptionalAttestations(JsonElement root, JsonElement receipt,
+        Guid? expectedRunId, int attempted)
+    {
+        bool hasRun = root.TryGetProperty("guiRunAttestation", out JsonElement run)
+            && run.ValueKind != JsonValueKind.Null;
+        bool hasActions = root.TryGetProperty("guiActionAttestations", out JsonElement actions)
+            && actions.ValueKind != JsonValueKind.Null;
+        if (!hasRun) return !hasActions;
+        if (expectedRunId is not Guid expected || expected == Guid.Empty || run.ValueKind != JsonValueKind.Object
+            || !HasUniqueNames(run) || run.GetPropertyCount() != 4
+            || !ReadInt(run, "schemaVersion", 1, 1, out _)
+            || !ReadString(run, "runId", expected.ToString("N"))
+            || !run.TryGetProperty("recordedUnixSeconds", out JsonElement timestamp)
+            || timestamp.ValueKind != JsonValueKind.Number || !timestamp.TryGetInt64(out long seconds)
+            || seconds <= 0 || seconds > DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            || !HasCanonicalSignatureShape(run))
+            return false;
+        if (!hasActions) return true;
+        if (actions.ValueKind != JsonValueKind.Array || attempted is < 1 or > ComputerUseActionDeliveryPolicy.MaximumActionOrdinals
+            || actions.GetArrayLength() != attempted
+            || !receipt.TryGetProperty("actionDeliveryOrdinalMask", out JsonElement rawMask)
+            || rawMask.ValueKind != JsonValueKind.Number || !rawMask.TryGetUInt32(out uint mask))
+            return false;
+
+        int ordinal = 0;
+        foreach (JsonElement action in actions.EnumerateArray())
+        {
+            bool expectedDispatch = (mask & (1u << ordinal)) != 0;
+            ordinal++;
+            if (action.ValueKind != JsonValueKind.Object || !HasUniqueNames(action) || action.GetPropertyCount() != 3
+                || !ReadInt(action, "ordinal", ordinal, ordinal, out _)
+                || !ReadBool(action, "dispatched", out bool dispatched) || dispatched != expectedDispatch
+                || !HasCanonicalSignatureShape(action))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool HasCanonicalSignatureShape(JsonElement row)
+    {
+        if (!row.TryGetProperty("signature", out JsonElement signature) || signature.ValueKind != JsonValueKind.String
+            || signature.GetString() is not { Length: 88 } encoded) return false;
+        Span<byte> bytes = stackalloc byte[64];
+        Span<char> canonical = stackalloc char[88];
+        return Convert.TryFromBase64String(encoded, bytes, out int decoded) && decoded == bytes.Length
+            && Convert.TryToBase64Chars(bytes, canonical, out int written) && written == canonical.Length
+            && encoded.AsSpan().SequenceEqual(canonical);
     }
 
     private static bool HasUniqueNames(JsonElement obj)
