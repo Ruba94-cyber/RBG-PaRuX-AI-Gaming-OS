@@ -6,31 +6,6 @@ using UglyToad.PdfPig;
 
 namespace PaRuX.Server;
 
-public sealed class TrainingDocumentRecipeRequest
-{
-    public string SourcePath { get; set; } = string.Empty;
-    /// <summary>Target characters per training row (500 - 8,000).</summary>
-    public int ChunkCharacters { get; set; } = 2000;
-    /// <summary>Characters repeated between neighbouring rows so a sentence is not cut off from its context.</summary>
-    public int OverlapCharacters { get; set; } = 200;
-    /// <summary>True (default): return the preview only and write nothing.</summary>
-    public bool PreviewOnly { get; set; } = true;
-}
-
-public sealed class TrainingDocumentRecipePreview
-{
-    public string Method { get; set; } = TrainingMethod.ContinuedPretraining;
-    public string SourceFormat { get; set; } = string.Empty;
-    public int ExtractedCharacters { get; set; }
-    public int Rows { get; set; }
-    public bool Truncated { get; set; }
-    /// <summary>First rows as they would be written (each at most 400 characters shown).</summary>
-    public List<string> Preview { get; set; } = new();
-    public string? TrainJsonlPath { get; set; }
-    public string? Sha256 { get; set; }
-    public string Note { get; set; } = string.Empty;
-}
-
 /// <summary>
 /// Turns a local PDF / DOCX / text document into a continued-pretraining dataset (<c>{"text": ...}</c> rows) with a
 /// preview before anything is written. It teaches a model the document's wording and facts; it does NOT invent
@@ -41,6 +16,7 @@ public sealed class TrainingDocumentRecipePreview
 public static class TrainingDocumentRecipe
 {
     internal const int MaxPdfPages = 400;
+    internal const int MaxPdfCharacters = 1_000_000;
     internal const long MaxSourceBytes = 64L * 1024 * 1024;
     internal const int MaxRows = 20_000;
     internal const int MinimumCharacters = 200;
@@ -51,6 +27,8 @@ public static class TrainingDocumentRecipe
         TrainingDocumentRecipeRequest request, string? outputRoot, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.ExpectedPreviewSha256 is { } expected && !VerifiedDownload.IsValidSha256(expected))
+            throw new InvalidDataException("A valid preview SHA-256 is required to save a reviewed document recipe.");
         if (string.IsNullOrWhiteSpace(request.SourcePath) || !File.Exists(request.SourcePath))
             throw new FileNotFoundException("Select a real local document first.", request.SourcePath);
         string path = Path.GetFullPath(request.SourcePath);
@@ -80,37 +58,56 @@ public static class TrainingDocumentRecipe
 
         List<string> chunks = Chunk(text, request.ChunkCharacters, request.OverlapCharacters);
         if (chunks.Count > MaxRows) throw new InvalidDataException("The document produces more than 20,000 rows. Split it first.");
-        var lines = chunks.Select(c => JsonSerializer.Serialize(new { text = c })).ToList();
+        byte[] bytes = Encoding.UTF8.GetBytes(string.Join("\n", chunks.Select(c => JsonSerializer.Serialize(new { text = c }))) + "\n");
+        ct.ThrowIfCancellationRequested();
+        string digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        if (request.ExpectedPreviewSha256 is { } approved && !string.Equals(approved, digest, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The prepared document rows changed after preview. Review the current document before saving.");
 
         var result = new TrainingDocumentRecipePreview
         {
             SourceFormat = extension.TrimStart('.'),
             ExtractedCharacters = text.Length,
-            Rows = lines.Count,
+            Rows = chunks.Count,
             Truncated = truncated,
+            PreviewSha256 = digest,
             Preview = chunks.Take(PreviewRows).Select(c => c.Length <= PreviewChars ? c : c[..PreviewChars] + "...").ToList(),
             Note = "Continued-pretraining rows only; no question/answer pairs were generated."
-                + (truncated ? " The document was longer than the extraction cap and was cut." : string.Empty)
+                + (truncated ? " The document exceeded the extraction limit. Split it before saving a training dataset." : string.Empty)
         };
         if (request.PreviewOnly) return result;
+        if (truncated) throw new InvalidDataException("The document exceeded the extraction limit. Split it before saving a training dataset.");
 
         string root = outputRoot ?? Path.Combine(PaRuXDataRoot.Path, "datasets", "training-recipes");
         Directory.CreateDirectory(root);
         string destination = Path.Combine(root, Guid.NewGuid().ToString("N") + ".continued-pretraining.jsonl");
         string staging = destination + ".tmp";
+        bool ownsStage = false;
         try
         {
-            await File.WriteAllLinesAsync(staging, lines, new UTF8Encoding(false), ct).ConfigureAwait(false);
-            string hash;
+            await using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 64 * 1024, useAsync: true))
+            {
+                ownsStage = true;
+                await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+            }
+            ct.ThrowIfCancellationRequested();
+            string actual;
             await using (FileStream stream = File.OpenRead(staging))
-                hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false)).ToLowerInvariant();
+                actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false)).ToLowerInvariant();
+            if (!string.Equals(actual, digest, StringComparison.Ordinal))
+                throw new InvalidDataException("The staged document recipe did not match its verified preview.");
             ct.ThrowIfCancellationRequested();
             File.Move(staging, destination);
             result.TrainJsonlPath = destination;
-            result.Sha256 = hash;
+            result.Sha256 = digest;
             return result;
         }
-        finally { if (File.Exists(staging)) File.Delete(staging); }
+        finally
+        {
+            if (ownsStage)
+                try { File.Delete(staging); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     internal static string ExtractPdf(string path, CancellationToken ct, out bool truncated)
@@ -125,8 +122,13 @@ public static class TrainingDocumentRecipe
             {
                 ct.ThrowIfCancellationRequested();
                 if (++pages > MaxPdfPages) { truncated = true; break; }
-                builder.AppendLine(page.Text);
-                builder.AppendLine();
+                string pageText = page.Text;
+                if (pageText.Length > MaxPdfCharacters - builder.Length - 2)
+                {
+                    truncated = true;
+                    break;
+                }
+                builder.Append(pageText).Append("\n\n");
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

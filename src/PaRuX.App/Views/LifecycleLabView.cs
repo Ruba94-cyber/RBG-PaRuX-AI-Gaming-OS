@@ -45,6 +45,8 @@ namespace PaRuX.Views
         private readonly TextBlock _recipeSummary = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.76 };
         private readonly Button _createTrainingRecipeButton = new()
         { Content = T("Preview training JSONL", "Anteprima del JSONL di training"), MinHeight = 40 };
+        private readonly Button _documentRecipeButton = new()
+        { Content = T("Preview a dataset from a document…", "Anteprima dataset da un documento…"), MinHeight = 40 };
         private bool _recipeInProgress;
         private CancellationTokenSource? _recipeCts;
 
@@ -258,6 +260,9 @@ namespace PaRuX.Views
             Id(_createTrainingRecipeButton, "LifecycleLab_CreateTrainingRecipe_Button");
             _createTrainingRecipeButton.Click += async (_, _) => await CreateTrainingRecipeFromColumnsAsync();
             content.Children.Add(_createTrainingRecipeButton);
+            Id(_documentRecipeButton, "LifecycleLab_DocumentRecipe_Button");
+            _documentRecipeButton.Click += async (_, _) => await CreateTrainingRecipeFromDocumentAsync();
+            content.Children.Add(_documentRecipeButton);
             content.Children.Add(_recipeSummary);
             content.Children.Add(new TextBlock
             {
@@ -603,6 +608,7 @@ namespace PaRuX.Views
             }
             _recipeInProgress = true;
             _createTrainingRecipeButton.IsEnabled = false;
+            _documentRecipeButton.IsEnabled = false;
             var cts = new CancellationTokenSource();
             _recipeCts = cts;
             SetBusy(true, T("Preparing a local preview…", "Preparazione dell’anteprima locale…"));
@@ -621,36 +627,10 @@ namespace PaRuX.Views
                 if (preview.PreviewSha256 is not { Length: 64 } digest || !digest.All(char.IsAsciiHexDigit))
                     throw new InvalidOperationException(T("Core could not verify the preview. No recipe was saved.",
                         "Core non ha potuto verificare l’anteprima. Nessuna ricetta è stata salvata."));
-                string sample = string.Join("\n\n", preview.Preview.Take(5));
-                var confirm = new ContentDialog
-                {
-                    XamlRoot = XamlRoot,
-                    Title = T("Review the training dataset", "Controlla il dataset di training"),
-                    Content = new ScrollViewer
-                    {
-                        MaxHeight = 340,
-                        Content = new TextBlock
-                        {
-                            TextWrapping = TextWrapping.Wrap,
-                            IsTextSelectionEnabled = true,
-                            Text = method.ToUpperInvariant()
-                                + T(" examples: ", " esempi: ") + preview.WrittenRows
-                                + T("; skipped: ", "; saltati: ") + preview.SkippedRows
-                                + T(". Preview of the first rows. Saving stays local and does not start training.",
-                                    ". Anteprima delle prime righe. Il salvataggio è locale e non avvia il training.")
-                                + "\n\n" + sample
-                        }
-                    },
-                    PrimaryButtonText = T("Save JSONL", "Salva JSONL"),
-                    CloseButtonText = T("Cancel", "Annulla"),
-                    DefaultButton = ContentDialogButton.Close
-                };
-                AutomationProperties.SetAutomationId(confirm, "TrainingRecipe_Preview_Dialog");
-                if (await confirm.ShowAsync() != ContentDialogResult.Primary)
-                {
-                    _recipeSummary.Text = T("Preview closed. No recipe was saved.", "Anteprima chiusa. Nessuna ricetta è stata salvata.");
-                    return;
-                }
+                string summary = method.ToUpperInvariant()
+                    + T(" examples: ", " esempi: ") + preview.WrittenRows
+                    + T("; skipped: ", "; saltati: ") + preview.SkippedRows;
+                if (!await ReviewTrainingRecipeAsync(summary, preview.Preview)) return;
                 cts.Token.ThrowIfCancellationRequested();
                 request.PreviewOnly = false;
                 request.ExpectedPreviewSha256 = digest;
@@ -661,16 +641,7 @@ namespace PaRuX.Views
                 _recipeSummary.Text = T("Created ", "Creati ") + result.WrittenRows.ToString("N0") + " " + method.ToUpperInvariant()
                     + T(" example(s); skipped ", " esempi; saltati ") + result.SkippedRows + T(". Local only. SHA-256: ", ". Solo in locale. SHA-256: ")
                     + result.Sha256[..Math.Min(result.Sha256.Length, 16)] + "…";
-                _trainingPath.Text = result.TrainJsonlPath;
-                for (int i = 0; i < _trainingMethod.Items.Count; i++)
-                {
-                    if (_trainingMethod.Items[i] is ComboBoxItem choice
-                        && string.Equals(choice.Tag as string, method, StringComparison.Ordinal))
-                    {
-                        _trainingMethod.SelectedIndex = i;
-                        break;
-                    }
-                }
+                SelectPreparedTrainingDataset(result.TrainJsonlPath, method);
                 _status.Text = T("Training dataset is ready for preflight in section 3. No GPU job was started.", "Il dataset di training è pronto per il controllo preliminare nella sezione 3. Nessun job GPU è stato avviato.");
             }
             catch (OperationCanceledException)
@@ -687,7 +658,120 @@ namespace PaRuX.Views
                 cts.Dispose();
                 _recipeInProgress = false;
                 _createTrainingRecipeButton.IsEnabled = true;
+                _documentRecipeButton.IsEnabled = true;
                 SetBusy(false);
+            }
+        }
+
+        private async Task CreateTrainingRecipeFromDocumentAsync()
+        {
+            if (_recipeInProgress || App.MainWin == null) return;
+            _recipeInProgress = true;
+            _createTrainingRecipeButton.IsEnabled = false;
+            _documentRecipeButton.IsEnabled = false;
+            using var cts = new CancellationTokenSource();
+            _recipeCts = cts;
+            try
+            {
+                var picker = new Windows.Storage.Pickers.FileOpenPicker
+                {
+                    SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary
+                };
+                foreach (string extension in new[] { ".pdf", ".docx", ".txt", ".md", ".csv", ".json" })
+                    picker.FileTypeFilter.Add(extension);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+                Windows.Storage.StorageFile? selected = await picker.PickSingleFileAsync();
+                if (selected == null) return;
+
+                cts.Token.ThrowIfCancellationRequested();
+                SetBusy(true, T("Preparing a local document preview…", "Preparazione dell’anteprima locale del documento…"));
+                var request = new TrainingDocumentRecipeRequest { SourcePath = selected.Path };
+                TrainingDocumentRecipePreview preview = await DatasetHubClient.Current.CreateDocumentRecipeAsync(request, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                if (preview.Truncated)
+                {
+                    _recipeSummary.Text = T("The document exceeded the extraction limit. Split it before saving. No recipe was saved.",
+                        "Il documento supera il limite di estrazione. Dividilo prima di salvare. Nessuna ricetta è stata salvata.");
+                    return;
+                }
+                if (preview.PreviewSha256 is not { Length: 64 } digest || !digest.All(char.IsAsciiHexDigit))
+                    throw new InvalidOperationException(T("Core could not verify the preview. No recipe was saved.",
+                        "Core non ha potuto verificare l’anteprima. Nessuna ricetta è stata salvata."));
+
+                string summary = T("Continued pretraining from this document: ", "Pre-addestramento continuato da questo documento: ")
+                    + preview.Rows + T(" text rows. No answers or labels are generated.",
+                        " righe di testo. Non vengono generate risposte o etichette.");
+                if (!await ReviewTrainingRecipeAsync(summary, preview.Preview)) return;
+                cts.Token.ThrowIfCancellationRequested();
+                request.PreviewOnly = false;
+                request.ExpectedPreviewSha256 = digest;
+                TrainingDocumentRecipePreview saved = await DatasetHubClient.Current.CreateDocumentRecipeAsync(request, cts.Token);
+                if (!string.Equals(saved.Sha256, digest, StringComparison.Ordinal) || string.IsNullOrEmpty(saved.TrainJsonlPath))
+                    throw new InvalidOperationException(T("The saved recipe could not be matched to the reviewed preview.",
+                        "Non è stato possibile far corrispondere la ricetta salvata all’anteprima approvata."));
+
+                _textField.Text = "text";
+                SelectPreparedTrainingDataset(saved.TrainJsonlPath, TrainingMethod.ContinuedPretraining);
+                _recipeSummary.Text = T("Verified document dataset saved locally. No training started.",
+                    "Dataset verificato del documento salvato in locale. Nessun training avviato.");
+                _status.Text = T("Review continued pretraining in section 3.", "Controlla il pre-addestramento continuato nella sezione 3.");
+            }
+            catch (OperationCanceledException)
+            {
+                _recipeSummary.Text = T("Document recipe was cancelled. No training started.",
+                    "Ricetta del documento annullata. Nessun training avviato.");
+            }
+            catch (Exception ex)
+            {
+                _recipeSummary.Text = T("Document recipe refused: ", "Ricetta del documento rifiutata: ") + ex.Message;
+            }
+            finally
+            {
+                if (ReferenceEquals(_recipeCts, cts)) _recipeCts = null;
+                _recipeInProgress = false;
+                _createTrainingRecipeButton.IsEnabled = true;
+                _documentRecipeButton.IsEnabled = true;
+                SetBusy(false);
+            }
+        }
+
+        private async Task<bool> ReviewTrainingRecipeAsync(string summary, IReadOnlyList<string> sample)
+        {
+            var confirm = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = T("Review the training dataset", "Controlla il dataset di training"),
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 340,
+                    Content = new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true,
+                        Text = summary + T(". Preview of the first rows. Saving stays local and does not start training.",
+                            ". Anteprima delle prime righe. Il salvataggio è locale e non avvia il training.")
+                            + "\n\n" + string.Join("\n\n", sample.Take(5))
+                    }
+                },
+                PrimaryButtonText = T("Save JSONL", "Salva JSONL"),
+                CloseButtonText = T("Cancel", "Annulla"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            AutomationProperties.SetAutomationId(confirm, "TrainingRecipe_Preview_Dialog");
+            if (await confirm.ShowAsync() == ContentDialogResult.Primary) return true;
+            _recipeSummary.Text = T("Preview closed. No recipe was saved.", "Anteprima chiusa. Nessuna ricetta è stata salvata.");
+            return false;
+        }
+
+        private void SelectPreparedTrainingDataset(string path, string method)
+        {
+            _trainingPath.Text = path;
+            for (int i = 0; i < _trainingMethod.Items.Count; i++)
+            {
+                if (_trainingMethod.Items[i] is not ComboBoxItem choice
+                    || !string.Equals(choice.Tag as string, method, StringComparison.Ordinal)) continue;
+                _trainingMethod.SelectedIndex = i;
+                break;
             }
         }
 

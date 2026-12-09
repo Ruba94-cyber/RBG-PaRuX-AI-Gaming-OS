@@ -228,9 +228,19 @@ providers. Keep two counts by area: implemented, and verified on comparable nati
 Mark unsupported or untested scenarios separately; an applicable missing workflow stays in
 the canonical backlog. A specialist advantage is not evidence that an entire product wins.
 
+For each reference, use a fixed list of applicable scenarios and report PaRuX and the
+reference separately: `implemented / applicable` and `native passes / applicable`.
+Include failed and NOT RUN cases in the applicable denominator; justify exclusions.
+Count distinct user outcomes rather than formats, providers, runtimes or UI entry points
+that produce the same outcome. Examples: preparing a dataset is separate from training
+and from exporting/reopening it; generating an image is separate from editing it; curing
+a failed workflow run is separate from authoring it. Use the same input, success criteria
+and evidence format for each pair. A comparison is incomplete until both products have
+been checked; an unknown outcome is not a competitor failure.
+
 | Reference | PaRuX baseline | Native acceptance still required |
 |---|---|---|
-| [Unsloth Studio: Data Recipes](https://unsloth.ai/docs/new/studio/data-recipe), [training and export](https://unsloth.ai/docs) | Dataset Hub previews mapped rows before exact SHA-256-bound save; local document recipes, Training Lab, held-out evaluation and adapter/GGUF export routes | Run the same review, dataset save, tune, held-out quality evaluation, export and offline reload. Compare completion, train time and peak RAM/VRAM at equivalent settings. Keep unsupported recipe/method/quantization combinations visible (BIC-13). |
+| [Unsloth Studio: Data Recipes](https://unsloth.ai/docs/new/studio/data-recipe), [training and export](https://unsloth.ai/docs) | Dataset Hub previews mapped rows and local document recipes before exact SHA-256-bound save, refuses to save truncated document extraction, and selects continued pretraining without starting a job; Training Lab, held-out evaluation and adapter/GGUF export routes | Run the same review, dataset save, tune, held-out quality evaluation, export and offline reload. Compare completion, train time and peak RAM/VRAM at equivalent settings. Keep unsupported recipe/method/quantization combinations visible (BIC-13). |
 | [Locally Uncensored: setup](https://locallyuncensored.com/guide/first-start/), [local studio and Compare](https://locallyuncensored.com/guide/what-it-is/) | Standard-first, hardware-aware Model Hub; local Chat/media; reviewed workspace actions | Test clean first-use, exact-file A/B, a paused/stopped local generation, and recovery without losing previous work. Count successful chat, image, editing, video, audio and 3D outcomes independently; a missing runtime is not success (BIC-16, BIC-13, BIC-09). Do not copy bypass defaults. |
 | [AnythingLLM: document workspaces](https://docs.anythingllm.com/chatting-with-documents/introduction), [Agent Flows](https://docs.anythingllm.com/agent-flows/overview) | Local indexing, retrieval and citations; retrieval and index readiness read registered IDs without per-folder statistics while preserving their different enabled-source gates, and explicit single-folder Document Search fails closed without broad fallback, and new/forked/opened chats do not inherit another conversation’s document switch or folder selection; saved workflow versions with dependencies and local routing | From an identical permitted corpus, verify source-backed answers, unknown answers, exact source opening, incremental refresh and no cross-workspace leakage. Compare retrieval quality and response times, then edit/recover a local workflow without requiring a cloud account (BIC-10, PRX-AUTO-001…004). |
 

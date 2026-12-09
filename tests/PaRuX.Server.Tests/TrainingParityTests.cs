@@ -333,16 +333,61 @@ public sealed class TrainingParityTests : IDisposable
         Assert.Equal(5, preview.Preview.Count);
         Assert.Null(preview.TrainJsonlPath);
         Assert.False(Directory.Exists(root));
+        Assert.Matches("^[a-f0-9]{64}$", preview.PreviewSha256);
 
-        var written = await TrainingDocumentRecipe.BuildAsync(
-            new TrainingDocumentRecipeRequest { SourcePath = source, ChunkCharacters = 1000, OverlapCharacters = 100, PreviewOnly = false },
-            root, CancellationToken.None);
+        string before = await File.ReadAllTextAsync(source);
+        await File.AppendAllTextAsync(source, "\nA changed final paragraph.");
+        var request = new TrainingDocumentRecipeRequest
+        {
+            SourcePath = source, ChunkCharacters = 1000, OverlapCharacters = 100,
+            PreviewOnly = false, ExpectedPreviewSha256 = preview.PreviewSha256
+        };
+        var changed = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            TrainingDocumentRecipe.BuildAsync(request, root, CancellationToken.None));
+        Assert.Contains("changed after preview", changed.Message);
+        Assert.False(Directory.Exists(root));
+
+        await File.WriteAllTextAsync(source, before);
+        var written = await TrainingDocumentRecipe.BuildAsync(request, root, CancellationToken.None);
+        Assert.Equal(preview.PreviewSha256, written.Sha256);
+        Assert.Equal(preview.PreviewSha256, Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(written.TrainJsonlPath!))).ToLowerInvariant());
         string[] lines = File.ReadAllLines(written.TrainJsonlPath!);
         Assert.Equal(written.Rows, lines.Length);
         Assert.All(lines, line => Assert.False(string.IsNullOrWhiteSpace(JsonDocument.Parse(line).RootElement.GetProperty("text").GetString())));
         Assert.StartsWith(root, written.TrainJsonlPath);
         // and the result is a valid continued-pretraining dataset for the trainer's own shape check
         Assert.True(TrainingDatasetShape.Inspect(written.TrainJsonlPath!).SupportsContinuedPretraining);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Truncated_document_can_be_previewed_but_not_saved_as_training_data(bool pdf)
+    {
+        string source = Path.Combine(_dir, pdf ? "large.pdf" : "large.txt");
+        if (pdf)
+        {
+            var builder = new UglyToad.PdfPig.Writer.PdfDocumentBuilder();
+            var font = builder.AddStandard14Font(UglyToad.PdfPig.Fonts.Standard14Fonts.Standard14Font.Helvetica);
+            for (int i = 0; i <= TrainingDocumentRecipe.MaxPdfPages; i++)
+                builder.AddPage(595, 842).AddText("Local training document fixture page " + i, 12,
+                    new UglyToad.PdfPig.Core.PdfPoint(50, 700), font);
+            await File.WriteAllBytesAsync(source, builder.Build());
+        }
+        else await File.WriteAllTextAsync(source, new string('a', DocumentTextExtractor.MaximumCharacters + 100));
+        string output = Path.Combine(_dir, "truncated-output");
+        var request = new TrainingDocumentRecipeRequest { SourcePath = source };
+        var preview = await TrainingDocumentRecipe.BuildAsync(request, output, CancellationToken.None);
+        Assert.True(preview.Truncated);
+        Assert.Null(preview.TrainJsonlPath);
+
+        request.PreviewOnly = false;
+        request.ExpectedPreviewSha256 = preview.PreviewSha256;
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            TrainingDocumentRecipe.BuildAsync(request, output, CancellationToken.None));
+        Assert.Contains("extraction limit", error.Message);
+        Assert.False(Directory.Exists(output));
     }
 
     [Fact]

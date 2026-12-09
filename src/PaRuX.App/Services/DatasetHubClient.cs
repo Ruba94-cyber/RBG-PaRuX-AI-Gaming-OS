@@ -43,6 +43,10 @@ namespace PaRuX.Services
             TrainingDatasetRecipeRequest request, CancellationToken ct) =>
             SendAsync<TrainingDatasetRecipeResult>(HttpMethod.Post, "/api/v1/datasets/training-recipe", request, ct);
 
+        public Task<TrainingDocumentRecipePreview> CreateDocumentRecipeAsync(
+            TrainingDocumentRecipeRequest request, CancellationToken ct) =>
+            SendAsync<TrainingDocumentRecipePreview>(HttpMethod.Post, "/api/v1/datasets/document-recipe", request, ct);
+
         public Task<DatasetSplitResult> SplitAsync(DatasetSplitRequest request, CancellationToken ct) =>
             SendAsync<DatasetSplitResult>(HttpMethod.Post, "/api/v1/datasets/split", request, ct);
 

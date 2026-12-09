@@ -177,3 +177,31 @@ public sealed class TrainingDatasetRecipeResult
     /// <summary>First rows (JSONL lines) of the result; filled for preview and for written recipes.</summary>
     public List<string> Preview { get; set; } = new();
 }
+
+public sealed class TrainingDocumentRecipeRequest
+{
+    public string SourcePath { get; set; } = string.Empty;
+    /// <summary>Target characters per training row (500 - 8,000).</summary>
+    public int ChunkCharacters { get; set; } = 2000;
+    /// <summary>Characters repeated between neighbouring rows so a sentence is not cut off from its context.</summary>
+    public int OverlapCharacters { get; set; } = 200;
+    /// <summary>True (default): return the preview only and write nothing.</summary>
+    public bool PreviewOnly { get; set; } = true;
+    /// <summary>When provided, save only the exact prepared bytes reviewed by the owner.</summary>
+    public string? ExpectedPreviewSha256 { get; set; }
+}
+
+public sealed class TrainingDocumentRecipePreview
+{
+    public string Method { get; set; } = TrainingMethod.ContinuedPretraining;
+    public string SourceFormat { get; set; } = string.Empty;
+    public int ExtractedCharacters { get; set; }
+    public int Rows { get; set; }
+    public bool Truncated { get; set; }
+    /// <summary>First rows as they would be written (each at most 400 characters shown).</summary>
+    public List<string> Preview { get; set; } = new();
+    public string? TrainJsonlPath { get; set; }
+    public string? Sha256 { get; set; }
+    public string PreviewSha256 { get; set; } = string.Empty;
+    public string Note { get; set; } = string.Empty;
+}

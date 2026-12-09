@@ -1,3 +1,14 @@
+## 2026-12-09 — Preview a local document dataset in Dataset Hub
+
+- Select a local PDF, DOCX or supported text file, review the first rows, and explicitly save
+  the exact previewed JSONL for continued pretraining. The server verifies all rows and the
+  staged bytes, refuses a changed or truncated source, and does not start training.
+- The canonical competitive scenarios distinguish the number of applicable, implemented and
+  natively verified outcomes per product. Alternate formats and entry points are not new outcomes.
+- Linux Release xUnit: 63 passed, no failures or skips, including local PDF and text limits,
+  changes outside visible preview rows, saved-byte identity and all 7 plan contracts.
+  Native WinUI preview/save, Windows training and competitive measurements are NOT RUN.
+
 ## 2026-12-09 — Keep per-folder statistics out of index readiness
 
 - The existence probe reads only registered source IDs before querying the index. Registered
