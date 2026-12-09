@@ -54,6 +54,7 @@ namespace PaRuX.Views
         private readonly Button _clearSearchScope = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private (string Id, string Path)? _selectedSearchSource;
         private CancellationTokenSource? _activeSearch;
+        private bool _hasSearchFeedback;
         private bool _shown;
 
         private sealed class FolderRowUi
@@ -154,9 +155,11 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_query, "DocSearch_Query_TextBox");
             AutomationProperties.SetName(_query, T("Search documents", "Cerca nei documenti"));
             _query.KeyDown += async (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) await SearchAsync(); };
+            _query.TextChanged += (_, _) => InvalidateEditedSearch();
             foreach ((string tag, string en, string it) in new[] { ("Auto", "Automatic", "Automatica"), ("Exact", "Exact", "Esatta"), ("Lexical", "Words", "Parole"), ("Hybrid", "Meaning + words", "Significato + parole") })
                 _mode.Items.Add(new ComboBoxItem { Tag = tag, Content = T(en, it) });
             _mode.SelectedIndex = 0;
+            _mode.SelectionChanged += (_, _) => InvalidateEditedSearch();
             AutomationProperties.SetAutomationId(_mode, "DocSearch_Mode_ComboBox");
             AutomationProperties.SetName(_mode, T("Search mode", "Modalità di ricerca"));
             var go = new Button { Content = T("Search", "Cerca"), Style = (Style)Application.Current.Resources["AccentButtonStyle"], MinHeight = 44 };
@@ -203,7 +206,11 @@ namespace PaRuX.Views
             _shown = false;
             _poll.Stop();
             _folderFilterDelay.Stop();
-            if (_activeSearch is not null) _status.Text = "";
+            if (_activeSearch is not null)
+            {
+                _hasSearchFeedback = false;
+                _status.Text = "";
+            }
             CancelSearch();
         }
 
@@ -233,6 +240,7 @@ namespace PaRuX.Views
                 if (_selectedSearchSource is { } selected && !_sources.Any(x => x.Id == selected.Id && x.Enabled))
                 {
                     CancelSearch();
+                    _hasSearchFeedback = false;
                     _results.Children.Clear();
                     _status.Text = T("The selected folder is no longer available. Choose another folder or explicitly search all.",
                         "La cartella scelta non è più disponibile. Scegline un’altra o estendi esplicitamente la ricerca.");
@@ -589,10 +597,21 @@ namespace PaRuX.Views
             _clearSearchScope.Visibility = _selectedSearchSource is null ? Visibility.Collapsed : Visibility.Visible;
         }
 
+        private void InvalidateEditedSearch()
+        {
+            if (_activeSearch is null && !_hasSearchFeedback) return;
+            CancelSearch();
+            _hasSearchFeedback = false;
+            _results.Children.Clear();
+            _status.Text = string.IsNullOrWhiteSpace(_query.Text) ? string.Empty
+                : T("Search again to see results for the current inputs.", "Cerca di nuovo per vedere i risultati con i criteri attuali.");
+        }
+
         private void SetSearchScope((string Id, string Path)? selected)
         {
             _selectedSearchSource = selected;
             CancelSearch();
+            _hasSearchFeedback = false;
             _results.Children.Clear();
             _status.Text = "";
             UpdateSearchScopeLabel();
@@ -612,6 +631,7 @@ namespace PaRuX.Views
             if (q.Length == 0 || _activeSearch is not null) return;
             using var search = new CancellationTokenSource();
             _activeSearch = search;
+            _hasSearchFeedback = true;
             string? sourceId = _selectedSearchSource?.Id;
             _results.Children.Clear();
             _status.Text = T("Searching…", "Ricerca…");

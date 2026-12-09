@@ -1,3 +1,15 @@
+## 2026-12-09 -- Retire Document Search results immediately after an input edit
+
+- Changing the query or search mode clears old citations, cancels the
+  previous search and prevents late results from publishing. The
+  selected folder and explicit submission behavior are unchanged;
+  this cannot silently widen a search.
+- The full Windows-targeted test project compiled on Linux with
+  zero errors and three warnings in unchanged sources. 44 managed
+  checks passed, including the scope and stale-result contracts.
+  The native fixture for editing a completed search is prepared
+  but was NOT RUN on Windows.
+
 ## 2026-12-09 -- Check free-form design model eligibility before automatic routing
 
 - Free-form printable design now applies its existing local model-size

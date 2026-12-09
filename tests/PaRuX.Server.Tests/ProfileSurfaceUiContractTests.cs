@@ -77,6 +77,23 @@ public sealed class ProfileSurfaceUiContractTests
     }
 
     [Fact]
+    public void Document_query_and_mode_edits_retire_the_display_and_pending_search_without_widening_scope()
+    {
+        string search = Read("src", "PaRuX.App", "Views", "DocumentSearchView.cs");
+        Assert.Contains("_query.TextChanged += (_, _) => InvalidateEditedSearch();", search, StringComparison.Ordinal);
+        Assert.Contains("_mode.SelectionChanged += (_, _) => InvalidateEditedSearch();", search, StringComparison.Ordinal);
+        string invalidate = search[search.IndexOf("private void InvalidateEditedSearch()", StringComparison.Ordinal)..
+            search.IndexOf("private void SetSearchScope(", StringComparison.Ordinal)];
+        Assert.Contains("CancelSearch();", invalidate, StringComparison.Ordinal);
+        Assert.Contains("_results.Children.Clear();", invalidate, StringComparison.Ordinal);
+        Assert.DoesNotContain("_selectedSearchSource", invalidate, StringComparison.Ordinal);
+        Assert.Contains("if (!ReferenceEquals(_activeSearch, search)) return;", search, StringComparison.Ordinal);
+        int start = search.IndexOf("private void CancelSearch()", StringComparison.Ordinal);
+        Assert.True(search.IndexOf("_activeSearch = null;", start, StringComparison.Ordinal)
+            < search.IndexOf("active?.Cancel();", start, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Document_workspaces_are_responsive_scoped_and_draft_safe()
     {
         string search = Read("src", "PaRuX.App", "Views", "DocumentSearchView.cs");

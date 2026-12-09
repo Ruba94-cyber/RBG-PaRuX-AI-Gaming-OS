@@ -132,6 +132,15 @@ public sealed class DocumentSearchUiTests
         Assert.Contains(AllText(app), t => t.Contains("12 litres per minute"));
         // Open-at-position control exists for the result (heading position, so the honest label names the section).
         Assert.NotNull(UiWait.ById(app.MainWindow, "DocSearch_Open_Button", ControlType.Button));
+
+        query.Text = "gearbox";
+        UiWait.For(() => app.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("DocSearch_Open_Button")) is null,
+            "the stale citation action to disappear as soon as the query is edited");
+        Assert.DoesNotContain(AllText(app), text => text.Contains("12 litres per minute", StringComparison.Ordinal));
+        Assert.DoesNotContain(AllText(app), text => text.Contains("warranty.txt", StringComparison.Ordinal));
+        UiWait.ById(app.MainWindow, "DocSearch_Search_Button", ControlType.Button).AsButton().Invoke();
+        UiWait.For(() => AllText(app).Any(text => text.Contains("warranty.txt", StringComparison.Ordinal)),
+            "a newly submitted search to show the gearbox warranty");
     });
 
     [Fact, Trait("Category", "DocSearch")]
