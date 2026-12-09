@@ -180,25 +180,9 @@ internal sealed class GoalResearchDraftPipeline
             quote.SourceIndex >= 1 && quote.SourceIndex <= sources.Pages.Count
             && HasRecentPublication(sources.Pages[quote.SourceIndex - 1], draftStartedUtc, draftStartedUtc - PublicationWindow));
 
-    private static bool HasRecentPublication(GoalResearchPage page, DateTimeOffset draftStartedUtc, DateTimeOffset earliest)
-    {
-        if (page.DeclaredPublication is not { } publication
-            || page.RetrievedUtc < DateTimeOffset.UnixEpoch || page.RetrievedUtc > draftStartedUtc
-            || GoalResearchPublicationMetadata.Parse(publication.Value, page.RetrievedUtc) != publication)
-            return false;
-        if (publication.Precision == "date")
-        {
-            // A date has no known time of day. If only part of that day is
-            // inside the cutoff, don't assume publication in that part.
-            return DateOnly.TryParseExact(publication.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                       DateTimeStyles.None, out var day)
-                   && new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)) >= earliest;
-        }
-        // The metadata parser already validated and normalized this UTC timestamp.
-        return publication.Precision == "instant"
-            && DateTimeOffset.TryParse(publication.Value, CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var instant) && instant >= earliest;
-    }
+    private static bool HasRecentPublication(GoalResearchPage page, DateTimeOffset draftStartedUtc, DateTimeOffset earliest) =>
+        page.RetrievedUtc <= draftStartedUtc
+        && GoalResearchPublicationMetadata.LowerBoundUtc(page) is { } known && known >= earliest;
 
     // Exact substrings of each excerpt, 20 to 240 characters, shared fairly between sources and interleaved so that
     // a pick of neighbouring numbers still spans several sources.

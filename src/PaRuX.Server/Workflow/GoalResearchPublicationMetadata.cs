@@ -178,6 +178,21 @@ internal static partial class GoalResearchPublicationMetadata
     private static string? Decode(ReadOnlySpan<char> value) =>
         value.Length <= 80 ? WebUtility.HtmlDecode(value.ToString()) : null;
 
+    /// <summary>A conservative comparison bound, not an asserted clock time for a date-only value.</summary>
+    internal static DateTimeOffset? LowerBoundUtc(GoalResearchPage page)
+    {
+        if (page.DeclaredPublication is not { } publication || page.RetrievedUtc < DateTimeOffset.UnixEpoch
+            || Parse(publication.Value, page.RetrievedUtc) != publication)
+            return null;
+        if (publication.Precision == "date")
+            return DateOnly.TryParseExact(publication.Value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var day)
+                ? new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)) : null;
+        return publication.Precision == "instant" && DateTimeOffset.TryParse(
+            publication.Value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var instant)
+            ? instant : null;
+    }
+
     internal static GoalResearchDeclaredPublication? Parse(string? raw, DateTimeOffset retrieved)
     {
         if (raw is not { Length: > 0 and <= 40 }) return null;

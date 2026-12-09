@@ -72,8 +72,18 @@ internal static class GoalResearchBatch
                         continue;
                     }
                     var comparison = ExcerptComparison.Create(page.Excerpt);
-                    if (excerpts.Any(previous => comparison.LooksCopiedFrom(previous)))
+                    int matching = excerpts.FindIndex(previous => comparison.LooksCopiedFrom(previous));
+                    if (matching >= 0)
+                    {
                         duplicate++;
+                        // Keep the earlier dated observation itself, never a later repost
+                        // labeled with another page's date. The first excerpt stays the
+                        // duplicate anchor so later replacements do not create fuzzy chains.
+                        DateTimeOffset? observed = GoalResearchPublicationMetadata.LowerBoundUtc(page);
+                        DateTimeOffset? retained = GoalResearchPublicationMetadata.LowerBoundUtc(pages[matching]);
+                        if (observed is { } dated && (retained is null || dated < retained.Value))
+                            pages[matching] = page;
+                    }
                     else
                     {
                         excerpts.Add(comparison);

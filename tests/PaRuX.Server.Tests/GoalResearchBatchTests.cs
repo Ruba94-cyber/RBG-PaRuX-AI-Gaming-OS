@@ -93,6 +93,40 @@ public sealed class GoalResearchBatchTests
         Assert.Equal(shorterFirst ? Report : syndicated, Assert.Single(result.Pages).Excerpt);
     }
 
+    [Theory]
+    [InlineData("2026-11-26", "2026-10-01", "second.example.com")]
+    [InlineData("2026-10-01", "2026-11-26", "one.example.com")]
+    [InlineData(null, "2026-10-01", "second.example.com")]
+    [InlineData("2026-10-01", "2026-12-31", "one.example.com")]
+    [InlineData("2026-10-04", "2026-10-04", "one.example.com")]
+    public async Task Syndicated_observations_keep_the_earliest_valid_declared_source(
+        string? firstDate, string? secondDate, string expectedHost)
+    {
+        var scope = new GoalResearchScope("report design trends", ["one.example.com", "second.example.com"], 2);
+        var fetched = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        GoalResearchBatchResult report = await GoalResearchBatch.RunAsync(new(scope, true), (phrase, _, _) =>
+            Task.FromResult(new List<WebSearchResult>
+            {
+                new() { Url = $"https://{phrase.Split("site:")[1]}/story" }
+            }), (request, _) =>
+        {
+            bool first = request.ApprovedHost == "one.example.com";
+            string? date = first ? firstDate : secondDate;
+            string excerpt = first ? Report : "Reprinted report. " + Report.ToUpperInvariant();
+            return Task.FromResult(new GoalResearchPage(request.Url, request.ApprovedHost, excerpt, false, fetched,
+                date == null ? null : new GoalResearchDeclaredPublication(date, "date")));
+        }, default);
+
+        Assert.Equal(1, report.DuplicateExcerpts);
+        GoalResearchPage representative = Assert.Single(report.Pages);
+        Assert.Equal($"https://{expectedHost}/story", representative.Url);
+        Assert.Equal(expectedHost, representative.Title);
+        Assert.Equal(expectedHost == "one.example.com" ? firstDate : secondDate,
+            representative.DeclaredPublication!.Value);
+        Assert.Equal(expectedHost == "one.example.com" ? Report : "Reprinted report. " + Report.ToUpperInvariant(),
+            representative.Excerpt);
+    }
+
     [Fact]
     public async Task Independent_detail_with_a_short_shared_quote_remains_in_the_collection()
     {

@@ -1,3 +1,20 @@
+## 2026-12-09 -- Use the earliest declared source for syndicated research excerpts
+
+- This commit (base `9284dee2`) preserves one exact retrieved source for
+  matching excerpts. If the observations include valid publication
+  declarations, it keeps the page with the earliest conservative
+  publication bound, never re-labeling one URL with another page's
+  date. The first excerpt stays the duplicate anchor; no later fuzzy
+  chain changes that decision and no new hosts are selected.
+- Batch and drafting now share the same validated date/instant
+  handling. The 30-day rule, approval scope, local-only drafting
+  and no-publication behavior do not change. Undated or malformed
+  dates are not automatically treated as recent.
+- 233 focused Linux-managed research and release-plan tests passed
+  with no failures or skips. The fixtures used approved synthetic
+  hosts; real public research, native Desktop/Android workflow and
+  physical local-model routing were NOT RUN.
+
 ## 2026-12-09 -- Deny Corporate role grants from undecodable policy text
 
 - This commit (base `62f222b1`) strictly decodes the bounded existing
