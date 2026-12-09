@@ -69,6 +69,43 @@ public sealed class CandidateUtilityPolicyStoreTests : IDisposable
         Assert.Throws<InvalidDataException>(() => _store.Load());
     }
 
+    [Theory]
+    [InlineData("\"schemaVersion\": 1", "\"schemaVersion\": 1,\"schemaVersion\": 1")]
+    [InlineData("\"schemaVersion\": 1", "\"SCHEMAVERSION\": 1,\"schemaVersion\": 1")]
+    [InlineData("\"policyId\": ", "\"POLICYID\": \"fixture\", \"policyId\": ")]
+    public void Ambiguous_utility_fields_are_not_admitted_or_rewritten(string find, string replacement)
+    {
+        _store.Save(CreatePolicy());
+        string path = Path.Combine(_root, CandidateUtilityPolicyStore.FileName);
+        string previous = File.ReadAllText(path);
+        string changed = previous.Replace(find, replacement, StringComparison.Ordinal);
+        Assert.NotEqual(previous, changed);
+        File.WriteAllText(path, changed);
+
+        Assert.Throws<InvalidDataException>(() => _store.Load());
+        Assert.Equal(changed, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Canonical_utf8_with_a_BOM_loads_but_undecodable_bytes_do_not()
+    {
+        _store.Save(CreatePolicy());
+        string path = Path.Combine(_root, CandidateUtilityPolicyStore.FileName);
+        string canonical = File.ReadAllText(path);
+        File.WriteAllText(path, canonical, new System.Text.UTF8Encoding(true, true));
+        Assert.Equal(CandidateUtilityPolicyReadiness.WellFormed, _store.Load().Validation.Readiness);
+        File.WriteAllText(path, canonical, new System.Text.UnicodeEncoding(false, true, true));
+        Assert.Equal(CandidateUtilityPolicyReadiness.WellFormed, _store.Load().Validation.Readiness);
+
+        byte[] before = System.Text.Encoding.UTF8.GetBytes(canonical);
+        int mark = Array.IndexOf(before, (byte)'h');
+        Assert.True(mark >= 0);
+        before[mark] = 0xff;
+        File.WriteAllBytes(path, before);
+        Assert.Throws<InvalidDataException>(() => _store.Load());
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
     [Fact]
     public void SchemaThreePolicyRemainsReadableAsUnsupportedHistory()
     {

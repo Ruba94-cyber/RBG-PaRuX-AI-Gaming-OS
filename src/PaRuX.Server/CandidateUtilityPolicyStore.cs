@@ -21,8 +21,16 @@ internal sealed class CandidateUtilityPolicyStore
     {
         WriteIndented = true,
         MaxDepth = 12,
+        AllowDuplicateProperties = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
+    private static readonly UTF8Encoding StrictUtf8 = new(true, true);
+    // Keep previously supported BOMs, checking UTF-32 before UTF-16.
+    private static readonly Encoding[] PolicyPreambles =
+    [
+        new UTF32Encoding(false, true, true), new UTF32Encoding(true, true, true),
+        new UnicodeEncoding(false, true, true), new UnicodeEncoding(true, true, true), StrictUtf8
+    ];
     private readonly string _path;
 
     internal CandidateUtilityPolicyStore() : this(ServerState.StateDirectory) { }
@@ -48,7 +56,14 @@ internal sealed class CandidateUtilityPolicyStore
                     || info.Length > MaximumDocumentBytes)
                     throw new InvalidDataException("Candidate utility policy is unsafe or oversized.");
 
-                string json = File.ReadAllText(_path);
+                // Validate one bounded read from the exact open file. The
+                // size hint above alone cannot constrain a concurrent change.
+                using var input = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                byte[] data = new byte[MaximumDocumentBytes + 1];
+                int size = input.ReadAtLeast(data, data.Length, false);
+                if (size is 0 or > MaximumDocumentBytes)
+                    throw new InvalidDataException("Candidate utility policy is unsafe or oversized.");
+                string json = DecodePolicyText(data.AsSpan(0, size));
                 CandidateUtilityPolicyDocument? document = JsonSerializer.Deserialize<CandidateUtilityPolicyDocument>(json, JsonOptions);
                 if (document is null || document.SchemaVersion != DocumentSchemaVersion)
                     throw new InvalidDataException("Candidate utility policy has an unsupported document schema.");
@@ -65,11 +80,19 @@ internal sealed class CandidateUtilityPolicyStore
                 return snapshot;
             }
             catch (InvalidDataException) { throw; }
-            catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException or UnauthorizedAccessException or DecoderFallbackException)
             {
                 throw new InvalidDataException("Candidate utility policy is malformed or unavailable.", ex);
             }
         }
+    }
+
+    private static string DecodePolicyText(ReadOnlySpan<byte> bytes)
+    {
+        foreach (Encoding encoding in PolicyPreambles)
+            if (bytes.StartsWith(encoding.Preamble))
+                return encoding.GetString(bytes[encoding.Preamble.Length..]);
+        return StrictUtf8.GetString(bytes);
     }
 
     internal CandidateUtilityPolicySnapshot Save(CandidateUtilityPolicyDefinition? policy)

@@ -1,3 +1,15 @@
+## 2026-12-09 -- Refuse ambiguous model utility calibration policy
+
+- This commit (base `22cc329c`) reads one bounded local calibration
+  document through a held handle and refuses duplicate policy fields,
+  case aliases occurring together and undecodable text. It still
+  accepts well-formed legacy BOM-encoded documents, preserves a refused
+  local file, and does not synthesize thresholds or enable AUTO.
+- 146 focused managed policy and recommendation tests passed, with
+  0 optional tests not run. No runtime was promoted and no owner
+  settings were changed. Native Windows model evaluation and promotion
+  remain NOT RUN.
+
 ## 2026-12-09 -- Refresh the exact TV observation after Playnite inventory
 
 - This commit (base `38275a57`) keeps the dedicated automatic hot-plug
