@@ -925,7 +925,7 @@ public sealed class SmartRouterService : IRoleRouter
         Action<CandidateEvidenceDto?> capture,
         Action<string?>? explainEscalation = null)
     {
-        bool automaticMode = mode is RouteMode.Auto or RouteMode.Smart or RouteMode.Quality or RouteMode.Performance or RouteMode.LowVram;
+        bool automaticMode = CandidatePoolRanker.IsAutomaticallyRanked(mode);
         IReadOnlyList<CandidateEvidenceDto>? corporateAllCandidates = null;
         if (automaticMode && normalizedTextRole != null && CorporateMode.IsActive && mode == RouteMode.Auto)
         {
@@ -944,12 +944,13 @@ public sealed class SmartRouterService : IRoleRouter
         }
         if (automaticMode && normalizedTextRole != null && candidates.Count > 0)
         {
-            if (candidates.All(candidate => candidate.HardwareCompatible == false))
+            IReadOnlyList<CandidateEvidenceDto> fitPool = CandidatePoolRanker.ExcludeIncompatible(candidates);
+            if (fitPool.Count == 0)
                 return Failure(normalizedTextRole, "No candidate fits the current memory and Execution Profile budget. Free memory or choose a smaller model."
                     + DescribeBestFitShortfall(candidates));
             IReadOnlyList<CandidateEvidenceDto> pool = mode == RouteMode.Auto
-                ? AutoTrivialTurnPolicy.Narrow(candidates, promptText, rankingRole, autoProfile)
-                : candidates;
+                ? AutoTrivialTurnPolicy.Narrow(fitPool, promptText, rankingRole, autoProfile)
+                : fitPool;
             // PERF-003b: bound and explain a move from the loaded model to a larger one. AUTO only; every explicit choice
             // (manual role, exact/scoped override, Quality/Performance/LowVram) skips this block.
             AutoEscalationPolicy.Outcome escalation = AutoEscalationPolicy.Outcome.Unchanged(pool);

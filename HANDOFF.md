@@ -1,3 +1,15 @@
+## 2026-12-09 -- Exclude confirmed hardware refusals before automatic model ranking
+
+- Smart, Quality, Performance, Low VRAM and AUTO start from candidates
+  the hardware budget has not refused. A rejected file cannot win by
+  quality, speed or size and cannot affect prior AUTO pool narrowing.
+  An unknown estimate is still checked by the live loader; Corporate
+  AUTO still requires confirmed fit. Manual choices and AUTO authority
+  are unchanged. No model was downloaded or selected on a physical PC.
+- Linux Release: 114 ranking, routing, Corporate and plan tests passed
+  with zero failures or skips. Windows mixed-pool, live-model selection
+  and memory-pressure acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Respect controller forwarding ownership on cancellation
 
 - A cancelled start cannot overwrite the active forwarding state or game

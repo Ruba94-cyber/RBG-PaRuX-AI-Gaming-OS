@@ -82,6 +82,37 @@ public sealed class CandidatePoolRankerTests
             CandidatePoolRanker.Rank(new List<CandidateEvidenceDto> { fastButIncompatible, slowerButCompatible }, RouteMode.Performance));
     }
 
+    [Theory]
+    [InlineData(RouteMode.Auto)]
+    [InlineData(RouteMode.Smart)]
+    [InlineData(RouteMode.Quality)]
+    [InlineData(RouteMode.Performance)]
+    [InlineData(RouteMode.LowVram)]
+    public void Every_ranked_mode_refuses_incompatible_entries_before_singleton_or_scoring(string mode)
+    {
+        CandidateEvidenceDto incompatible = Candidate("too-big.gguf", benchmark: 1200, intelligence: 1.0,
+            sizeBytes: 100, hardwareCompatible: false);
+        CandidateEvidenceDto unmeasured = Candidate("measure-at-load.gguf", benchmark: 12, intelligence: 0.1,
+            sizeBytes: 500, hardwareCompatible: null);
+        CandidateEvidenceDto confirmed = Candidate("confirmed.gguf", benchmark: 24, intelligence: 0.2,
+            sizeBytes: 1000, hardwareCompatible: true);
+
+        Assert.Null(CandidatePoolRanker.Rank(new[] { incompatible }, mode));
+        Assert.Same(unmeasured, CandidatePoolRanker.Rank(new[] { incompatible, unmeasured }, mode));
+        Assert.Same(confirmed, CandidatePoolRanker.Rank(new[] { incompatible, confirmed }, mode));
+    }
+
+    [Fact]
+    public void Forwarding_a_fit_pool_preserves_unknown_and_positive_evidence_in_original_order()
+    {
+        CandidateEvidenceDto refused = Candidate("refused.gguf", hardwareCompatible: false);
+        CandidateEvidenceDto unknown = Candidate("unknown.gguf", hardwareCompatible: null);
+        CandidateEvidenceDto known = Candidate("known.gguf", hardwareCompatible: true);
+        CandidateEvidenceDto[] unchanged = { unknown, known };
+        Assert.Same(unchanged, CandidatePoolRanker.ExcludeIncompatible(unchanged));
+        Assert.Equal(unchanged, CandidatePoolRanker.ExcludeIncompatible(new[] { unknown, refused, known }));
+    }
+
     [Fact]
     public void LowVram_mode_picks_the_smallest_compatible_candidate_and_excludes_incompatible_ones_outright()
     {

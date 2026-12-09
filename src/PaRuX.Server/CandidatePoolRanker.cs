@@ -17,6 +17,7 @@ public static class CandidatePoolRanker
         string? autoProfile = null,
         AutoRoutingTuningDto? autoTuning = null)
     {
+        if (IsAutomaticallyRanked(mode)) candidates = ExcludeIncompatible(candidates);
         if (candidates.Count == 0) return null;
         if (candidates.Count == 1) return candidates[0];
 
@@ -30,6 +31,16 @@ public static class CandidatePoolRanker
             _ => candidates.FirstOrDefault(c => c.IsCurrentAssignment) ?? candidates[0]
         };
     }
+
+    internal static bool IsAutomaticallyRanked(string mode) =>
+        mode is RouteMode.Auto or RouteMode.Smart or RouteMode.Quality or RouteMode.Performance or RouteMode.LowVram;
+
+    // Unknown fit is still subject to the live loader gate (and the stricter
+    // Corporate policy). A confirmed refusal is never a scoring input.
+    internal static IReadOnlyList<CandidateEvidenceDto> ExcludeIncompatible(IReadOnlyList<CandidateEvidenceDto> candidates) =>
+        candidates.Any(candidate => candidate.HardwareCompatible == false)
+            ? candidates.Where(candidate => candidate.HardwareCompatible != false).ToArray()
+            : candidates;
 
     public static CandidateEvidenceDto RankByQuality(IReadOnlyList<CandidateEvidenceDto> candidates) =>
         candidates
