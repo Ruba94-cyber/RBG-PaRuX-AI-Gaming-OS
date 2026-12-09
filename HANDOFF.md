@@ -1,3 +1,16 @@
+## 2026-12-09 — Use local storyboard operations directly from normal Chat
+
+- An exact English or Italian message can pin the first explicitly attached reference, without
+  replacing a pinned image or its storyboard. From that storyboard, plain messages can render
+  a numbered still, animate its exact verified image, check clips or export a silent montage.
+- An explicit out-of-range scene, or an exact scene command in an unpinned chat, cannot fall
+  through to a generic media job. No cross-chat or fallback asset selection was added. The
+  already-scoped local route hint now gives examples of the plain-language commands.
+- Linux Release xUnit: 171 passed, no failures or skips, including 18 new language/routing
+  cases, the existing synthetic FFmpeg/ffprobe montage and all 7 plan contracts. Three changed
+  C# production files parsed without errors; native WinUI, player and real GPU generation are
+  NOT RUN.
+
 ## 2026-12-09 — Vectorize the CPU grid built from a depth raster
 
 - The image-to-3D worker validates the depth shape and finite samples, then constructs vertices,

@@ -323,6 +323,67 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Generate the image for storyboard scene 2.", "image", 2)]
+    [InlineData("Genera l’immagine per la scena 2 dello storyboard", "image", 2)]
+    [InlineData("Animate storyboard scene 3", "video", 3)]
+    [InlineData("Anima la scena 3 dello storyboard.", "video", 3)]
+    [InlineData("Check the storyboard clips", "check", 0)]
+    [InlineData("Controlla le clip dello storyboard.", "check", 0)]
+    [InlineData("Export the storyboard without narration.", "assemble", 0)]
+    [InlineData("Esporta lo storyboard senza narrazione", "assemble", 0)]
+    public void Normal_chat_story_render_and_review_use_existing_local_commands(
+        string input, string operation, int number)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var unpinned = ChatCharacterReferencePolicy.Parse(input, RouteKind.Video);
+        Assert.Equal(route, unpinned); // Explicit scene intent never drops into generic media routing.
+        Assert.Null(ChatCharacterReferencePolicy.ReadStoryboard(new Conversation()));
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal(operation, command.Operation);
+        Assert.Equal(number, command.Number);
+    }
+
+    [Theory]
+    [InlineData("Animate storyboard scene 0")]
+    [InlineData("Animate storyboard scene 13")]
+    [InlineData("Animate storyboard scene 1000")]
+    [InlineData("Anima la scena -1 dello storyboard")]
+    public void Out_of_range_explicit_scenes_are_refused_instead_of_dispatching_generic_media(string input)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouteKind.Video);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+    }
+
+    [Theory]
+    [InlineData("Animate storyboard scene 2?")]
+    [InlineData("Explain how to check the storyboard clips.")]
+    [InlineData("Do not export the storyboard without narration.")]
+    [InlineData("Can I use this image as the character reference?")]
+    public void Incomplete_quoted_or_invalid_story_phrases_do_not_dispatch(string input)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, hasPin: true);
+        Assert.Null(route.Action);
+    }
+
+    [Theory]
+    [InlineData("Use this image as the character reference.")]
+    [InlineData("Usa questa immagine come riferimento del personaggio")]
+    public void Plain_language_attachment_pin_never_silently_replaces_an_existing_reference(string input)
+    {
+        Conversation chat = new();
+        var route = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Pin, route.Action);
+        Assert.Equal(ChatCharacterReferencePolicy.FirstAttachedPin, route.Prompt);
+        Assert.True(ChatCharacterReferencePolicy.MaySetReference(chat, route.Prompt));
+        Assert.Null(ChatCharacterReferencePolicy.SingleImage(null, 1024));
+        chat.Messages.Add(Action(chat, "pin", CreateImage(), new string('A', 64)));
+        Assert.False(ChatCharacterReferencePolicy.MaySetReference(chat, route.Prompt));
+        Assert.True(ChatCharacterReferencePolicy.MaySetReference(chat, string.Empty)); // explicit slash command
+    }
+
+    [Theory]
     [InlineData("Remove scene 2 from the storyboard.", true)]
     [InlineData("Rimuovi la scena 2 dallo storyboard", true)]
     [InlineData("Remove scene 2 from the storyboard?", false)]

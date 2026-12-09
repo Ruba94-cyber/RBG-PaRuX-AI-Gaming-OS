@@ -3029,8 +3029,8 @@ namespace PaRuX.Views
                     : character.Action == ChatCharacterReferencePolicy.Story
                         ? T("Storyboard · this chat", "Storyboard · questa chat")
                         : T("Character · this chat", "Personaggio · questa chat"));
-                ToolTipService.SetToolTip(RoutePill, T("Use /character pin with one image, /character followed by a scene, /character video followed by movement, and /character clear to remove the reference. After setting up a storyboard with /character story, try ‘Show the character storyboard’.",
-                    "Usa /character pin con un’immagine, /character seguito da una scena, /character video seguito dal movimento e /character clear per rimuovere il riferimento. Dopo aver creato uno storyboard con /character story, prova «Mostra lo storyboard del personaggio»."));
+                ToolTipService.SetToolTip(RoutePill, T("Attach one image and say ‘Use this image as the character reference’. In your storyboard try ‘Animate storyboard scene 1’ or ‘Check the storyboard clips’. To replace the existing reference use /character pin explicitly.",
+                    "Allega un’immagine e scrivi «Usa questa immagine come riferimento del personaggio». Nello storyboard prova «Anima la scena 1 dello storyboard» o «Controlla le clip dello storyboard». Per sostituire il riferimento usa esplicitamente /character pin."));
                 return;
             }
             bool hasAudio = _pendingAttachments.Any(a => ChatAudioAttachmentPolicy.IsAudioMediaType(a.MediaType));

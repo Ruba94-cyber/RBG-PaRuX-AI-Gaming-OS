@@ -12,6 +12,7 @@ namespace PaRuX.Services;
 internal static class ChatCharacterReferencePolicy
 {
     internal const string Pin = "pin";
+    internal const string FirstAttachedPin = "attached-reference";
     internal const string Clear = "clear";
     internal const string Edit = "edit";
     internal const string Notice = "notice";
@@ -65,13 +66,53 @@ internal static class ChatCharacterReferencePolicy
         }
 
         // Whole-message aliases only. Quoted examples, questions and prose stay ordinary chat.
-        // Do not infer a local storyboard operation in a chat that has no pinned character.
+        // Do not infer an ambiguous storyboard operation in a chat that has no pinned character.
+        if (IsExplicitAttachmentPin(trimmed)) return (Pin, FirstAttachedPin);
+        // An explicitly addressed scene is never a generic media prompt. The storyboard handler
+        // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
+        if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
 
         return ((ordinaryRoute is RouteKind.Image or RouteKind.ImageEdit) && SameCharacter.IsMatch(trimmed))
             || (hasPin && ShortCharacterEdit.IsMatch(trimmed)) ? (Edit, trimmed) : (null, trimmed);
+    }
+
+    private static bool IsExplicitAttachmentPin(string text)
+    {
+        if (text.Length > 96) return false;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        return text.Equals("use this image as the character reference", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("usa questa immagine come riferimento del personaggio", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static readonly Regex ImageSceneFollowUp = new(
+        @"^(?:generate the image for storyboard scene (?<number>-?[0-9]+)|genera l['’]immagine per la scena (?<number>-?[0-9]+) dello storyboard)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex VideoSceneFollowUp = new(
+        @"^(?:animate storyboard scene (?<number>-?[0-9]+)|anima la scena (?<number>-?[0-9]+) dello storyboard)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? TryStoryboardMediaFollowUp(string text)
+    {
+        if (text.Length > 96) return null;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        Match image = ImageSceneFollowUp.Match(text);
+        if (image.Success)
+            return TrySceneNumber(image.Groups["number"].Value, out int imageScene)
+                ? FormattableString.Invariant($"image {imageScene}") : "invalid";
+        Match video = VideoSceneFollowUp.Match(text);
+        if (video.Success)
+            return TrySceneNumber(video.Groups["number"].Value, out int videoScene)
+                ? FormattableString.Invariant($"video {videoScene}") : "invalid";
+        return text.ToLowerInvariant() switch
+        {
+            "check the storyboard clips" or "controlla le clip dello storyboard" => "check",
+            "export the storyboard without narration" or "esporta lo storyboard senza narrazione" => "assemble",
+            _ => null
+        };
     }
 
     private static readonly Regex RemoveSceneFollowUp = new(
@@ -600,6 +641,9 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal static bool HasPin(Conversation chat) => LastPin(chat) != null;
+
+    internal static bool MaySetReference(Conversation chat, string command) =>
+        command != FirstAttachedPin || !HasPin(chat);
 
     internal static (ChatAttachment? Image, string? Digest) ChooseEditSource(
         Conversation chat, IReadOnlyList<ChatAttachment>? input, long limit)
