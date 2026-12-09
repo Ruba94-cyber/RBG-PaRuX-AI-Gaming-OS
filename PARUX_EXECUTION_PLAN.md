@@ -242,6 +242,13 @@ a failed workflow run is separate from authoring it. Use the same input, success
 and evidence format for each pair. A comparison is incomplete until both products have
 been checked; an unknown outcome is not a competitor failure.
 
+Use `python tools/validation-runs/measure-competitive-workflow-coverage.py <manifest> --evidence-root <local-folder>`
+to record the fixed cohort before testing. Keep exact versions, the device/conditions profile and workload
+digests in the private manifest; on subsequent runs pass the original `--expected-cohort` SHA-256. The
+calculator separates each area's PaRuX coverage from common competitor scenarios, verifies local evidence
+hashes for implementation and execution claims, and keeps unknown or unrun entries in the denominator.
+It does not run competitors, independently attest a native run, or infer a winner.
+
 | Reference | PaRuX baseline | Native acceptance still required |
 |---|---|---|
 | [Unsloth Studio: Data Recipes](https://unsloth.ai/docs/new/studio/data-recipe), [training and export](https://unsloth.ai/docs) | Dataset Hub previews mapped rows and local document recipes before exact SHA-256-bound save, refuses to save truncated document extraction, and selects continued pretraining without starting a job; Training Lab, held-out evaluation and adapter/GGUF export routes | Run the same review, dataset save, tune, held-out quality evaluation, export and offline reload. Compare completion, train time and peak RAM/VRAM at equivalent settings. Keep unsupported recipe/method/quantization combinations visible (BIC-13). |

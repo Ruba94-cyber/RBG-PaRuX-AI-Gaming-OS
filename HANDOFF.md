@@ -1,3 +1,16 @@
+## 2026-12-09 -- Count comparable workflows without inventing native passes
+
+- The offline coverage calculator distinguishes implemented outcomes from native
+  passes, by area and for scenarios shared with each reference. A missing cell
+  stays in the denominator. Exclusions need a reason; implementation and
+  execution claims require bounded local receipts whose hashes match.
+- Freezing the cohort binds scenario IDs, acceptance criteria, workload digests,
+  device/conditions profile, versions and exclusions. The report has no evidence
+  paths or contents. It records operator evidence; it does not attest Windows or
+  infer a benchmark winner.
+- 10 Python fixture tests and 7 Release plan contracts passed. Real competitor
+  runs, Windows performance and broad native feature totals remain NOT RUN.
+
 ## 2026-12-09 — Keep text-only 3D research out of printable design
 
 - Printable asset generation needs explicit STL or 3D-printing intent. Supported

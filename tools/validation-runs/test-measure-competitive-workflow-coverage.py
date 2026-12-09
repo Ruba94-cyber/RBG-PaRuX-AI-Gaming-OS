@@ -1,0 +1,152 @@
+import copy
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+module_path = Path(__file__).with_name("measure-competitive-workflow-coverage.py")
+spec = importlib.util.spec_from_file_location("coverage", module_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+
+class CompetitiveCoverageTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        payload = b"synthetic local receipt"
+        (self.root / "result.txt").write_bytes(payload)
+        self.receipt = {"file": "result.txt", "sha256": hashlib.sha256(payload).hexdigest()}
+        self.manifest = {"schema": 1, "runProfile": "win11-reference",
+                         "providers": {"reference": "2.0.1", "parux": "5.1.0-rc.1"}, "scenarios": [
+            {"id": "media.generate", "area": "media", "workloadSha256": "1" * 64, "acceptance": "Generate a bounded image from supplied input",
+             "results": {}},
+            {"id": "media.edit", "area": "media", "workloadSha256": "2" * 64, "acceptance": "Change a selected region without altering the source",
+             "results": {"reference": {"implementation": "UNKNOWN", "native": "NOT APPLICABLE",
+                                       "reason": "Reference scope excludes editing"}}},
+            {"id": "coding.review", "area": "coding", "workloadSha256": "3" * 64, "acceptance": "Review an exact local diff",
+             "results": {"reference": {"implementation": "PARTIAL", "native": "BLOCKED"}}},
+        ]}
+
+    def record(self):
+        return {"implementation": "IMPLEMENTED", "native": "PASS",
+                "implementationEvidence": self.receipt.copy(), "evidence": self.receipt.copy()}
+
+    def report(self):
+        return mod.summarize(self.manifest, self.root)
+
+    def test_unknown_is_included_and_exclusion_only_affects_appropriate_scope(self):
+        a = self.report()
+        self.manifest["scenarios"][0]["results"]["parux"] = self.record()
+        b = self.report()
+        self.assertEqual(a["cohortSha256"], b["cohortSha256"])
+        self.assertEqual(3, b["coverage"]["parux"]["total"]["applicable"])
+        self.assertEqual(1, b["coverage"]["parux"]["byArea"]["media"]["nativePasses"])
+        self.assertEqual(2, b["overlap"]["reference"]["parux"]["applicable"])
+        self.assertEqual(1, b["overlap"]["reference"]["reference"]["notRun"])
+
+    def test_changing_acceptance_or_exclusion_changes_the_cohort(self):
+        expected = self.report()["cohortSha256"]
+        duplicate = copy.deepcopy(self.manifest)
+        self.manifest["scenarios"][1]["results"].clear()
+        self.assertNotEqual(expected, self.report()["cohortSha256"])
+        self.manifest = duplicate
+        self.manifest["scenarios"][0]["acceptance"] += " at a different target size"
+        self.assertNotEqual(expected, self.report()["cohortSha256"])
+
+    def test_workload_environment_and_reference_version_are_part_of_the_cohort(self):
+        original = copy.deepcopy(self.manifest)
+        expected = self.report()["cohortSha256"]
+        self.manifest["scenarios"][0]["workloadSha256"] = "4" * 64
+        self.assertNotEqual(expected, self.report()["cohortSha256"])
+        self.manifest = copy.deepcopy(original)
+        self.manifest["runProfile"] = "win11-other"
+        self.assertNotEqual(expected, self.report()["cohortSha256"])
+        self.manifest = original
+        self.manifest["providers"]["reference"] = "2.0.2"
+        self.assertNotEqual(expected, self.report()["cohortSha256"])
+
+    def test_duplicate_scenarios_and_unjustified_exclusions_fail_closed(self):
+        self.manifest["scenarios"].append(self.manifest["scenarios"][0])
+        with self.assertRaises(ValueError):
+            self.report()
+        self.manifest["scenarios"].pop()
+        del self.manifest["scenarios"][1]["results"]["reference"]["reason"]
+        with self.assertRaises(ValueError):
+            self.report()
+
+    def test_native_pass_requires_implementation_and_existing_evidence(self):
+        cell = self.record()
+        self.manifest["scenarios"][0]["results"]["parux"] = cell
+        del cell["implementationEvidence"]
+        with self.assertRaises(ValueError):
+            self.report()
+        cell["implementationEvidence"] = self.receipt
+        (self.root / "result.txt").write_text("unexpected change", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.report()
+
+    def test_paths_outside_root_are_refused_before_opening(self):
+        cell = self.record()
+        self.manifest["scenarios"][0]["results"]["parux"] = cell
+        for path in ("../receipt.txt", "/receipt.txt", "C:\\receipt.txt", "nested/../receipt.txt"):
+            with self.subTest(path=path):
+                cell["evidence"]["file"] = path
+                with self.assertRaises(ValueError):
+                    self.report()
+
+    def test_symbolic_link_receipt_is_refused_even_if_its_target_matches(self):
+        link = self.root / "linked.txt"
+        try:
+            link.symlink_to(self.root / "result.txt")
+        except OSError:
+            self.skipTest("symbolic links unavailable")
+        cell = self.record()
+        self.manifest["scenarios"][0]["results"]["parux"] = cell
+        cell["evidence"]["file"] = "linked.txt"
+        with self.assertRaises(ValueError):
+            self.report()
+
+    def test_duplicate_json_fields_are_not_silently_merged(self):
+        target = self.root / "workflow.json"
+        target.write_text('{"providers":[],"providers":["parux"]}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            mod.bounded_json(target)
+
+    def test_cli_keeps_evidence_paths_and_content_out_of_a_valid_report(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        expected = self.report()["cohortSha256"]
+        self.manifest["scenarios"][0]["results"]["parux"] = self.record()
+        target = self.root / "workflow.json"
+        target.write_text(json.dumps(self.manifest), encoding="utf-8")
+        out = StringIO()
+        with patch("sys.argv", ["coverage", str(target), "--evidence-root", str(self.root),
+                                "--expected-cohort", expected]), redirect_stdout(out):
+            self.assertEqual(0, mod.main())
+        report = json.loads(out.getvalue())
+        self.assertEqual(1, report["coverage"]["parux"]["total"]["nativePasses"])
+        self.assertNotIn("result.txt", out.getvalue())
+        self.assertNotIn("synthetic local receipt", out.getvalue())
+        self.assertNotIn(str(self.root), out.getvalue())
+
+    def test_cli_refuses_changed_frozen_cohort_without_reporting_a_score(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        target = self.root / "workflow.json"
+        target.write_text(json.dumps(self.manifest), encoding="utf-8")
+        out, err = StringIO(), StringIO()
+        with patch("sys.argv", ["coverage", str(target), "--evidence-root", str(self.root),
+                                "--expected-cohort", "0" * 64]), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(2, mod.main())
+        self.assertEqual("", out.getvalue())
+        self.assertIn("Coverage not reported", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
