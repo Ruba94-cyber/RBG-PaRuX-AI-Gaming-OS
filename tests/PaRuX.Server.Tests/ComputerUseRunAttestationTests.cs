@@ -39,6 +39,123 @@ public sealed class ComputerUseRunAttestationTests
     }
 
     [Fact]
+    public void Action_signatures_cover_all_ordinals_with_distinct_dispatch_outcomes()
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa trusted = ECDsa.Create();
+        trusted.ImportSubjectPublicKeyInfo(signer.ExportSubjectPublicKeyInfo(), out _);
+        ComputerUseGuiRunReceipt receipt = ThreeAttempts(cancelled: false);
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt));
+        var actions = Assert.IsType<ComputerUseActionAttestation[]>(
+            ComputerUseRunAttestation.SignActions(signer, TaskId, run, receipt));
+        Assert.Equal(new[] { (1, true), (2, false), (3, true) },
+            actions.Select(a => (a.Ordinal, a.Dispatched)).ToArray());
+        string json = ActionEnvelope(receipt, run, actions);
+
+        Assert.True(ComputerUseRunAttestation.Verify(trusted, TaskId, json, Stamp, out bool hasActionSet));
+        Assert.True(hasActionSet);
+        Assert.Equal(3, ComputerUseRunAttestation.VerifyActions(trusted, TaskId, json, Stamp));
+        string legacy = Envelope(signer, receipt);
+        Assert.True(ComputerUseRunAttestation.Verify(trusted, TaskId, legacy, Stamp, out bool legacyHasActionSet));
+        Assert.False(legacyHasActionSet);
+        Assert.Null(ComputerUseRunAttestation.VerifyActions(trusted, TaskId, legacy, Stamp));
+        Assert.Null(ComputerUseRunAttestation.VerifyActions(trusted, Guid.NewGuid().ToString("N"), json, Stamp));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("reordered")]
+    [InlineData("dispatch")]
+    [InlineData("signature")]
+    [InlineData("duplicate")]
+    public void Invalid_action_proofs_are_not_verified_but_do_not_overwrite_the_run_receipt(string mutation)
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt receipt = ThreeAttempts(cancelled: false);
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt));
+        var actions = Assert.IsType<ComputerUseActionAttestation[]>(
+            ComputerUseRunAttestation.SignActions(signer, TaskId, run, receipt));
+        string json = mutation switch
+        {
+            "missing" => ActionEnvelope(receipt, run, actions[..2]),
+            "reordered" => ActionEnvelope(receipt, run, [actions[1], actions[0], actions[2]]),
+            "dispatch" => ActionEnvelope(receipt, run, [actions[0], actions[1] with { Dispatched = true }, actions[2]]),
+            "signature" => ActionEnvelope(receipt, run, [actions[0], actions[1] with { Signature = actions[0].Signature }, actions[2]]),
+            "duplicate" => ActionEnvelope(receipt, run, actions).Replace("\"ordinal\":1", "\"ordinal\":1,\"Ordinal\":1",
+                StringComparison.Ordinal),
+            _ => throw new ArgumentOutOfRangeException(nameof(mutation))
+        };
+        Assert.True(ComputerUseRunAttestation.Verify(signer, TaskId, json, Stamp));
+        Assert.Null(ComputerUseRunAttestation.VerifyActions(signer, TaskId, json, Stamp));
+    }
+
+    [Fact]
+    public void Action_proofs_from_the_same_run_cannot_be_reused_after_a_cancelled_resign()
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt ready = ThreeAttempts(cancelled: false);
+        ComputerUseGuiRunReceipt cancelled = ThreeAttempts(cancelled: true);
+        var firstRun = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, ready));
+        var secondRun = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, cancelled));
+        var oldActions = ComputerUseRunAttestation.SignActions(signer, TaskId, firstRun, ready);
+        var newActions = ComputerUseRunAttestation.SignActions(signer, TaskId, secondRun, cancelled);
+        string stale = ActionEnvelope(cancelled, secondRun, oldActions);
+
+        Assert.True(ComputerUseRunAttestation.Verify(signer, TaskId, stale, Stamp));
+        Assert.Null(ComputerUseRunAttestation.VerifyActions(signer, TaskId, stale, Stamp));
+        Assert.Equal(3, ComputerUseRunAttestation.VerifyActions(signer, TaskId,
+            ActionEnvelope(cancelled, secondRun, newActions), Stamp));
+    }
+
+    [Fact]
+    public void Valid_action_signatures_do_not_override_the_separate_core_completion_gate()
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt receipt = ThreeAttempts(cancelled: false);
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt));
+        var actions = ComputerUseRunAttestation.SignActions(signer, TaskId, run, receipt);
+        JsonObject payload = JsonNode.Parse(ActionEnvelope(receipt, run, actions))!.AsObject();
+        payload["goalReported"] = true;
+        payload["guiTestProofRequired"] = false;
+        payload["guiTestProofSatisfied"] = false;
+        payload["guiFinalReadbackVerified"] = false;
+        payload["uiAssertionsPassed"] = 0;
+        payload["stepsTaken"] = 3;
+        const string objective = "Open Calculator.";
+        Assert.True(PaRuX.Server.Orchestration.ComputerUseResultVerifierGate
+            .Evaluate("computer-use", objective, payload.ToJsonString(Wire)).Allowed);
+        payload["goalReported"] = false;
+        string contradicted = payload.ToJsonString(Wire);
+        Assert.Equal(3, ComputerUseRunAttestation.VerifyActions(signer, TaskId, contradicted, Stamp));
+        Assert.False(PaRuX.Server.Orchestration.ComputerUseResultVerifierGate
+            .Evaluate("computer-use", objective, contradicted).Allowed);
+    }
+
+    private static ComputerUseGuiRunReceipt ThreeAttempts(bool cancelled)
+    {
+        var trace = new ComputerUseGuiRunTrace();
+        trace.RecordActionAttempt();
+        trace.RecordActionDelivered();
+        trace.RecordActionAttempt();
+        trace.RecordActionAttempt();
+        trace.RecordActionDelivered();
+        return trace.Build(false, false, true, cancelled, false, false, 0, 3);
+    }
+
+    private static string ActionEnvelope(ComputerUseGuiRunReceipt receipt, ComputerUseReceiptAttestation run,
+        ComputerUseActionAttestation[]? actions) => JsonSerializer.Serialize(new
+        {
+            guiRunReceipt = receipt,
+            guiRunAttestation = run,
+            guiActionAttestations = actions
+        }, Wire);
+
+    [Fact]
     public void ReceiptCannotBeReboundToAnotherTaskRunOrClock()
     {
         using ECDsa worker = ECDsa.Create(ECCurve.NamedCurves.nistP256);

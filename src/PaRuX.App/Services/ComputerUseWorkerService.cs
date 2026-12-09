@@ -222,7 +222,7 @@ namespace PaRuX.Services
                 ComputerUseGuiRunReceipt receipt = BuildReceipt(cancelledBeforeSigning);
                 // Sign only the already-redacted counters/outcome. Neither signer
                 // failure nor a signature can grant approval or verifier authority.
-                ComputerUseReceiptAttestation? attestation = WindowsComputerUseReceiptKey.TrySign(
+                ComputerUseReceiptBundle? attestation = WindowsComputerUseReceiptKey.TrySign(
                     task.Id, receiptRunId, receipt);
 
                 if (result.Cancelled || tracked.Cts.IsCancellationRequested)
@@ -235,7 +235,12 @@ namespace PaRuX.Services
                         attestation = WindowsComputerUseReceiptKey.TrySign(task.Id, receiptRunId, receipt);
                     }
                     string cancelledReceiptJson = JsonSerializer.Serialize(
-                        new { guiRunReceipt = receipt, guiRunAttestation = attestation }, JsonOptions);
+                        new
+                        {
+                            guiRunReceipt = receipt,
+                            guiRunAttestation = attestation?.Run,
+                            guiActionAttestations = attestation?.Actions
+                        }, JsonOptions);
                     await AgentOrchestratorClient.Current.UpdateStatusAsync(task.Id, new UpdateAgentTaskStatusRequest
                     {
                         Status = AgentTaskStatus.Cancelled,
@@ -257,7 +262,12 @@ namespace PaRuX.Services
                         result.VerifiedUiAssertions, result.GuiFinalReadbackVerified))
                 {
                     string failedReceiptJson = JsonSerializer.Serialize(
-                        new { guiRunReceipt = receipt, guiRunAttestation = attestation }, JsonOptions);
+                        new
+                        {
+                            guiRunReceipt = receipt,
+                            guiRunAttestation = attestation?.Run,
+                            guiActionAttestations = attestation?.Actions
+                        }, JsonOptions);
                     await AgentOrchestratorClient.Current.AppendLogAsync(task.Id,
                         "Computer Use did not report its goal complete: " + result.Summary,
                         CancellationToken.None).ConfigureAwait(false);
@@ -276,7 +286,8 @@ namespace PaRuX.Services
                 {
                     response = result.Summary,
                     guiRunReceipt = receipt,
-                    guiRunAttestation = attestation,
+                    guiRunAttestation = attestation?.Run,
+                    guiActionAttestations = attestation?.Actions,
                     result.GoalReported,
                     result.StepsTaken,
                     guiTestProofRequired = guiTestRequired,

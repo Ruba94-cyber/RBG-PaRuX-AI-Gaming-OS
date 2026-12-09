@@ -6852,8 +6852,10 @@ namespace PaRuX.Views
                 task.Role, task.ResultJson, task.Status, task.VerificationStatus);
             if (guiReceiptLine != null)
             {
-                bool executorSignatureVerified = task.ResultJson is { } receiptJson
-                    && WindowsComputerUseReceiptKey.TryVerify(task.Id, receiptJson);
+                string? receiptJson = task.ResultJson;
+                bool hasActionSet = false;
+                bool executorSignatureVerified = receiptJson is not null
+                    && WindowsComputerUseReceiptKey.TryVerify(task.Id, receiptJson, out hasActionSet);
                 guiReceiptLine += executorSignatureVerified
                     ? T(" · Local executor signature verified (not goal proof)", " · Firma dell'esecutore locale verificata (non prova dell'esito)")
                     : T(" · Local executor signature unverified", " · Firma dell'esecutore locale non verificata");
@@ -6865,6 +6867,27 @@ namespace PaRuX.Views
                 };
                 ApplyCaptionStyle(evidenceLine);
                 stack.Children.Add(evidenceLine);
+                // Not on the polling path: verify the bounded set only when the owner asks.
+                if (executorSignatureVerified && hasActionSet && receiptJson is { } signedReceipt)
+                {
+                    var verifyActions = new Button
+                    {
+                        Content = T("Verify action signatures", "Verifica le firme delle azioni")
+                    };
+                    var actionEvidence = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                    ApplyCaptionStyle(actionEvidence);
+                    verifyActions.Click += async (s, e) =>
+                    {
+                        verifyActions.IsEnabled = false;
+                        int? verified = await Task.Run(() => WindowsComputerUseReceiptKey.TryVerifyActions(task.Id, signedReceipt));
+                        actionEvidence.Text = verified is { } count
+                            ? T("Attempt signatures verified: ", "Firme dei tentativi verificate: ") + count
+                                + T(" (not proof of effects)", " (non provano gli effetti)")
+                            : T("Action signatures unverified", "Firme delle azioni non verificate");
+                    };
+                    stack.Children.Add(verifyActions);
+                    stack.Children.Add(actionEvidence);
+                }
             }
 
             if (!string.IsNullOrEmpty(task.Error))

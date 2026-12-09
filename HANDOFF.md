@@ -1,3 +1,20 @@
+## 2026-12-09 -- Sign bounded Computer Use dispatch attempts separately
+
+- This commit (base `4107d247`) adds an optional local worker signature
+  for each recorded attempt when the redacted ordinal evidence is
+  complete. The signature binds task and run identity, time, exact
+  aggregate receipt digest, ordinal and recorded dispatch flag.
+  No action content, OS effect, goal or verifier outcome is signed.
+- The history view verifies the additional ordered set only on explicit
+  request. Missing or invalid action signatures do not overwrite the
+  legacy aggregate signature and do not authorize any task transition.
+- 129 focused Linux-managed tests passed, including real ephemeral
+  ECDSA verification, missing/reordered/changed proof refusal and a
+  same-run cancelled re-sign with old proofs. The separate Core goal
+  gate still decides whether verification can proceed. The Windows
+  CNG adapter was source-compiled; native CNG/WinUI and Desktop worker,
+  direct Chat and current-attempt replay acceptance are NOT RUN.
+
 ## 2026-12-09 -- Use elapsed time for Playnite Gaming transitions
 
 - This commit (base `fe36709a`) separates elapsed entry/exit debounce,

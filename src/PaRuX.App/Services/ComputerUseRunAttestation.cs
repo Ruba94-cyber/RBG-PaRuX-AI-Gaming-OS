@@ -9,6 +9,8 @@ using PaRuX.Contracts;
 namespace PaRuX.Services;
 
 internal sealed record ComputerUseReceiptAttestation(int SchemaVersion, string RunId, long RecordedUnixSeconds, string Signature);
+internal sealed record ComputerUseActionAttestation(int Ordinal, bool Dispatched, string Signature);
+internal sealed record ComputerUseReceiptBundle(ComputerUseReceiptAttestation Run, ComputerUseActionAttestation[]? Actions);
 
 /// <summary>Signs only the redacted worker outcome, not arbitrary task result JSON, the goal,
 /// a model claim, or the independent verifier's result. The trust key never comes from the wire.</summary>
@@ -34,8 +36,13 @@ internal static class ComputerUseRunAttestation
         return new ComputerUseReceiptAttestation(Version, run, seconds, Convert.ToBase64String(signature));
     }
 
-    internal static bool Verify(ECDsa trustedKey, string taskId, string resultJson, DateTimeOffset now)
+    internal static bool Verify(ECDsa trustedKey, string taskId, string resultJson, DateTimeOffset now) =>
+        Verify(trustedKey, taskId, resultJson, now, out _);
+
+    internal static bool Verify(ECDsa trustedKey, string taskId, string resultJson, DateTimeOffset now,
+        out bool hasActionSet)
     {
+        hasActionSet = false;
         if (trustedKey.KeySize != 256 || !CanonicalTaskId(taskId)
             || string.IsNullOrEmpty(resultJson) || resultJson.Length > MaximumResultChars)
             return false;
@@ -72,15 +79,107 @@ internal static class ComputerUseRunAttestation
                 return false;
 
             Span<byte> signature = stackalloc byte[64];
-            return Convert.TryFromBase64String(encoded, signature, out int bytes) && bytes == signature.Length
+            bool verified = Convert.TryFromBase64String(encoded, signature, out int bytes) && bytes == signature.Length
                 && trustedKey.VerifyData(Message(taskId, runId, seconds, receiptText), signature,
                     HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            hasActionSet = verified && root.TryGetProperty("guiActionAttestations", out JsonElement actions)
+                && actions.ValueKind == JsonValueKind.Array
+                && actions.GetArrayLength() is > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals;
+            return verified;
         }
         catch (Exception ex) when (ex is JsonException or CryptographicException or FormatException or ArgumentException or InvalidOperationException)
         {
             return false;
         }
     }
+
+    /// <summary>Sign ordered executor dispatch outcomes, not action content or OS effects.
+    /// Binding the exact run receipt prevents reusing the action set after a cancelled re-sign.</summary>
+    internal static ComputerUseActionAttestation[]? SignActions(ECDsa key, string taskId,
+        ComputerUseReceiptAttestation run, ComputerUseGuiRunReceipt receipt)
+    {
+        if (key.KeySize != 256 || !CanonicalTaskId(taskId) || run.SchemaVersion != Version
+            || !CanonicalTaskId(run.RunId) || run.RecordedUnixSeconds <= 0 || !KnownReceipt(receipt)
+            || receipt.ActionsAttempted == 0 || receipt.ActionDeliveryOrdinalMask is not uint mask)
+            return null;
+
+        string receiptDigest = ReceiptDigest(JsonSerializer.Serialize(receipt, WireOptions));
+        var actions = new ComputerUseActionAttestation[receipt.ActionsAttempted];
+        for (int i = 0; i < actions.Length; i++)
+        {
+            int ordinal = i + 1;
+            bool dispatched = (mask & (1u << i)) != 0;
+            byte[] signature = key.SignData(ActionMessage(taskId, run.RunId, run.RecordedUnixSeconds,
+                receiptDigest, ordinal, dispatched), HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            actions[i] = new(ordinal, dispatched, Convert.ToBase64String(signature));
+        }
+
+        return actions;
+    }
+
+    /// <summary>Return the verified attempt count only for an entire set bound to a verified run
+    /// receipt. Missing historical proofs do not mean zero attempts or authorize completion.</summary>
+    internal static int? VerifyActions(ECDsa key, string taskId, string resultJson, DateTimeOffset now)
+    {
+        if (!Verify(key, taskId, resultJson, now)) return null;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(resultJson);
+            JsonElement root = document.RootElement;
+            JsonElement run = root.GetProperty("guiRunAttestation");
+            JsonElement receipt = root.GetProperty("guiRunReceipt");
+            if (!root.TryGetProperty("guiActionAttestations", out JsonElement actions)
+                || actions.ValueKind != JsonValueKind.Array
+                || !receipt.TryGetProperty("actionDeliveryOrdinalMask", out JsonElement rawMask)
+                || !rawMask.TryGetUInt32(out uint mask))
+                return null;
+
+            int expected = receipt.GetProperty("actionsAttempted").GetInt32();
+            if (expected is < 1 or > ComputerUseActionDeliveryPolicy.MaximumActionOrdinals
+                || actions.GetArrayLength() != expected)
+                return null;
+
+            string runId = run.GetProperty("runId").GetString()!;
+            long seconds = run.GetProperty("recordedUnixSeconds").GetInt64();
+            string digest = ReceiptDigest(receipt.GetRawText());
+            Span<byte> signature = stackalloc byte[64];
+            int i = 0;
+            foreach (JsonElement row in actions.EnumerateArray())
+            {
+                int ordinal = i + 1;
+                bool dispatched = (mask & (1u << i)) != 0;
+                if (row.ValueKind != JsonValueKind.Object || !UniqueFields(row)
+                    || !row.TryGetProperty("ordinal", out JsonElement o) || o.ValueKind != JsonValueKind.Number
+                    || !o.TryGetInt32(out int number) || number != ordinal
+                    || !row.TryGetProperty("dispatched", out JsonElement d) || d.ValueKind !=
+                        (dispatched ? JsonValueKind.True : JsonValueKind.False)
+                    || !row.TryGetProperty("signature", out JsonElement s) || s.ValueKind != JsonValueKind.String
+                    || s.GetString() is not { Length: 88 } encoded
+                    || !Convert.TryFromBase64String(encoded, signature, out int bytes) || bytes != signature.Length)
+                    return null;
+                int fields = 0;
+                foreach (JsonProperty _ in row.EnumerateObject()) fields++;
+                if (fields != 3 || !key.VerifyData(ActionMessage(taskId, runId, seconds, digest, ordinal, dispatched),
+                    signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+                    return null;
+                i++;
+            }
+            return expected;
+        }
+        catch (Exception ex) when (ex is JsonException or CryptographicException or FormatException or ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static string ReceiptDigest(string receipt) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(receipt)));
+
+    private static byte[] ActionMessage(string taskId, string runId, long seconds, string digest, int ordinal, bool dispatched) =>
+        Encoding.UTF8.GetBytes(string.Concat("PaRuX.ComputerUse.ActionDelivery.v1\n", taskId, "\n", runId, "\n",
+            seconds.ToString(CultureInfo.InvariantCulture), "\n", digest, "\n",
+            ordinal.ToString(CultureInfo.InvariantCulture), "\n", dispatched ? "1" : "0"));
 
     private static byte[] Message(string taskId, string runId, long seconds, string receiptJson) =>
         Encoding.UTF8.GetBytes(string.Concat(Domain, "\n", taskId, "\n", runId, "\n",

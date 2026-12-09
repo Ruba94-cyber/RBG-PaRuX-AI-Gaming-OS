@@ -12,7 +12,7 @@ internal static class WindowsComputerUseReceiptKey
     private static readonly object KeyGate = new();
     private static readonly CngProvider Provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;
 
-    internal static ComputerUseReceiptAttestation? TrySign(string taskId, Guid runId, ComputerUseGuiRunReceipt receipt)
+    internal static ComputerUseReceiptBundle? TrySign(string taskId, Guid runId, ComputerUseGuiRunReceipt receipt)
     {
         if (!OperatingSystem.IsWindows()) return null;
         try
@@ -29,28 +29,48 @@ internal static class WindowsComputerUseReceiptKey
                         });
                 if (!IsExpectedKey(key)) return null;
                 using var signer = new ECDsaCng(key);
-                return ComputerUseRunAttestation.Sign(signer, taskId, runId, DateTimeOffset.UtcNow, receipt);
+                ComputerUseReceiptAttestation? run = ComputerUseRunAttestation.Sign(
+                    signer, taskId, runId, DateTimeOffset.UtcNow, receipt);
+                if (run is null) return null;
+                try { return new(run, ComputerUseRunAttestation.SignActions(signer, taskId, run, receipt)); }
+                catch (Exception ex) when (Unavailable(ex)) { return new(run, null); }
             }
         }
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
-    internal static bool TryVerify(string taskId, string resultJson)
+    internal static bool TryVerify(string taskId, string resultJson, out bool hasActionSet)
     {
-        if (!OperatingSystem.IsWindows()) return false;
+        (bool verified, bool hasActions) = VerifyWithExistingKey((false, false), verifier =>
+        {
+            bool valid = ComputerUseRunAttestation.Verify(verifier, taskId, resultJson, DateTimeOffset.UtcNow,
+                out bool present);
+            return (valid, present);
+        });
+        hasActionSet = hasActions;
+        return verified;
+    }
+
+    internal static int? TryVerifyActions(string taskId, string resultJson) =>
+        VerifyWithExistingKey<int?>(null, verifier =>
+            ComputerUseRunAttestation.VerifyActions(verifier, taskId, resultJson, DateTimeOffset.UtcNow));
+
+    private static T VerifyWithExistingKey<T>(T unavailable, Func<ECDsa, T> verify)
+    {
+        if (!OperatingSystem.IsWindows()) return unavailable;
         try
         {
             lock (KeyGate)
             {
                 // Receipt content cannot enroll a key or trigger key creation.
-                if (!CngKey.Exists(KeyName, Provider)) return false;
+                if (!CngKey.Exists(KeyName, Provider)) return unavailable;
                 using CngKey key = CngKey.Open(KeyName, Provider);
-                if (!IsExpectedKey(key)) return false;
+                if (!IsExpectedKey(key)) return unavailable;
                 using var verifier = new ECDsaCng(key);
-                return ComputerUseRunAttestation.Verify(verifier, taskId, resultJson, DateTimeOffset.UtcNow);
+                return verify(verifier);
             }
         }
-        catch (Exception ex) when (Unavailable(ex)) { return false; }
+        catch (Exception ex) when (Unavailable(ex)) { return unavailable; }
     }
 
     private static bool IsExpectedKey(CngKey key) =>
