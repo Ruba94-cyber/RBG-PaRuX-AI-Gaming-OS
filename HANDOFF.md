@@ -1,3 +1,17 @@
+## 2026-12-09 -- Reduce allocations in automatic speech voice selection
+
+- This commit (base `90b408f4`) precomputes the existing marker table,
+  reads token spans and preserves language priorities, tie rules
+  and explicit preset selection. It does not change model inference,
+  installed voice assets or pronunciation rules.
+- 45 focused managed tests passed, none skipped. Two thousand deterministic synthetic phrases agreed with
+  the prior marker algorithm. In the matched 7200-call allocation
+  diagnostic, prior/current code allocated 43036800/0 bytes on
+  the calling thread. This is not a synthesis or end-to-end speed claim.
+  Native audio quality, throughput and Windows runtime remain NOT RUN.
+- The current-plan's separate Ollama acceptance row now distinguishes
+  the already recorded real CPU client smoke from unrun Windows checks.
+
 ## 2026-12-09 -- Give supported GLB wireframes local base-color accents
 
 - This commit (base `5e623b29`) uses explicit opaque, factor-only

@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.RegularExpressions;
 
 namespace PaRuX.Server;
@@ -22,6 +23,18 @@ internal static class SpeechVoiceSelector
         ("pf_dora", new[] { "o", "os", "as", "que", "não", "uma", "para", "está", "hoje", "obrigado", "muito", "você", "com", "do", "da", "e" }),
         (EnglishVoice, new[] { "the", "and", "is", "are", "you", "this", "that", "with", "for", "not", "have", "today", "thanks", "what", "of", "to" })
     };
+
+    private static readonly int MarkerLength = LatinLanguages.SelectMany(group => group.Words).Max(word => word.Length);
+    private static readonly Dictionary<string, uint> MarkerVoices = BuildMarkerVoices();
+
+    private static Dictionary<string, uint> BuildMarkerVoices()
+    {
+        var markers = new Dictionary<string, uint>(StringComparer.Ordinal);
+        for (int i = 0; i < LatinLanguages.Length; i++)
+            foreach (string word in LatinLanguages[i].Words)
+                markers[word] = markers.GetValueOrDefault(word) | (1u << i);
+        return markers;
+    }
 
     private static readonly Regex Word = new(@"\p{L}+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -58,16 +71,26 @@ internal static class SpeechVoiceSelector
         if (han > 0) return "zf_xiaobei";
         if (devanagari > 0) return "hf_alpha";
 
-        var words = Word.Matches(text.ToLowerInvariant()).Select(m => m.Value).ToList();
-        if (words.Count == 0) return EnglishVoice;
+        Span<int> scores = stackalloc int[LatinLanguages.Length];
+        scores.Clear();
+        Span<char> loweredWord = stackalloc char[MarkerLength];
+        var lookup = MarkerVoices.GetAlternateLookup<ReadOnlySpan<char>>();
+        foreach (ValueMatch word in Word.EnumerateMatches(text.AsSpan()))
+        {
+            if (word.Length > loweredWord.Length) continue;
+            int length = text.AsSpan(word.Index, word.Length).ToLowerInvariant(loweredWord);
+            if (length < 0 || !lookup.TryGetValue(loweredWord[..length], out uint mask)) continue;
+            while (mask != 0)
+            {
+                scores[BitOperations.TrailingZeroCount(mask)]++;
+                mask &= mask - 1;
+            }
+        }
+
         string best = EnglishVoice;
         int bestScore = 0;
-        foreach ((string voice, string[] markers) in LatinLanguages)
-        {
-            var set = new HashSet<string>(markers, StringComparer.Ordinal);
-            int score = words.Count(set.Contains);
-            if (score > bestScore) { best = voice; bestScore = score; }
-        }
+        for (int i = 0; i < scores.Length; i++)
+            if (scores[i] > bestScore) { best = LatinLanguages[i].Voice; bestScore = scores[i]; }
         return best;
     }
 }
