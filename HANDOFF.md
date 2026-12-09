@@ -1,3 +1,21 @@
+## 2026-12-09 -- Prepare a fresh local workspace for the fixed native ASR pilot
+
+- This commit (base `1fe1be6a`) adds a preparation-only command for the
+  fixed Windows x64 CPU comparison. It verifies the pinned archive,
+  stages only bounded ordinary runtime members, copies and hashes the
+  exact local model and accepts a complete bounded PCM16 WAV. A fresh
+  directory and a final receipt prevent an incomplete or occupied
+  destination from being mistaken for a prepared trial.
+- All 22 Python tests passed across the new preparation fixtures and
+  the adjacent publisher-input, discovery and quality-score suites.
+  The exact publisher runtime archive also passed real layout and
+  staging on Linux without launching its executable. The combined
+  staging test used synthetic model and audio fixtures, not a native
+  transcription. No new model bytes were fetched.
+- The script does not use a microphone, execute the suggested command,
+  install a runtime or change system/network settings. Native Windows
+  execution, OS egress, transcription quality and performance are NOT RUN.
+
 ## 2026-12-09 -- Keep malformed browser response observations redacted
 
 - This commit (base `2a2eb8b1`) removes the raw protocol fallback for

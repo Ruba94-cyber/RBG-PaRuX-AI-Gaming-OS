@@ -348,8 +348,14 @@ checks explicitly provided local inputs against the pinned lengths and publisher
 The archive-only form leaves model verification NOT RUN. The checker inspects the archive's x64 CLI
 header and bundled attribution without extraction. The official x64 CPU archive and the 713,975,456-byte
 Parakeet GGUF both passed exact publisher input verification on Linux. This fixed comparison baseline
-is not a default or discovery-list entry; Windows installation, offline transcription, quality and latency
-remain NOT RUN.
+is not a default or discovery-list entry. To stage a private trial, run
+`python tools/validation-runs/prepare-native-asr-pilot.py --archive <zip> --model <gguf> --audio <wav> --output <fresh-folder>`.
+Use a fresh output directory under a private, local user-only folder. The preparer puts only the exact pinned
+runtime and model, a complete bounded PCM16 WAV and `prepared.json` in the trial directory. It does not execute
+the printed Windows command, capture a microphone, install anything, or fetch weights. In an isolated offline
+Windows trial, run the printed arguments from the unchanged fresh directory. The explicit local model and CPU
+parameters follow the [tagged publisher CLI guide](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.3.1/docs/cli.md).
+Windows installation, offline transcription, OS-level egress, quality and latency remain NOT RUN.
 
 For the transcription quality comparison, prepare a private JSON manifest and run
 `python tools/validation-runs/score-offline-asr.py <manifest> --evidence-root <folder> --freeze`
