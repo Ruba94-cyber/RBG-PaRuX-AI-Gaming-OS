@@ -39,7 +39,34 @@ public sealed class PrincipalRoleStore
             if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0 ||
                 new FileInfo(_path).Length > MaxFileBytes)
                 throw new InvalidDataException("Invalid role policy file.");
-            var items = JsonSerializer.Deserialize<List<PrincipalRoleEntry>>(File.ReadAllText(_path), JsonOptions);
+            using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            long length = stream.Length;
+            if (length <= 0 || length > MaxFileBytes) throw new InvalidDataException("Invalid role policy file length.");
+            var bytes = new byte[(int)length];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1) throw new InvalidDataException("Role policy changed while it was read.");
+            // Preserve the BOM handling of the prior loader, but bound the bytes
+            // read from the filesystem before decoding them.
+            using var text = new StreamReader(new MemoryStream(bytes, writable: false), detectEncodingFromByteOrderMarks: true);
+            using JsonDocument doc = JsonDocument.Parse(text.ReadToEnd());
+            if (doc.RootElement.ValueKind != JsonValueKind.Array
+                || doc.RootElement.GetArrayLength() > MaximumEntries)
+                throw new InvalidDataException("Invalid role policy rows.");
+            foreach (JsonElement item in doc.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("Invalid role policy entry.");
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty field in item.EnumerateObject())
+                    if (!names.Add(field.Name))
+                        throw new InvalidDataException("Duplicate role policy property.");
+                // No data migration or omitted field can imply a grant.
+                // PrincipalRoleEntry's wire default is not a policy decision.
+                if (!names.Contains(nameof(PrincipalRoleEntry.PrincipalId))
+                    || !names.Contains(nameof(PrincipalRoleEntry.Role)))
+                    throw new InvalidDataException("Missing explicit role policy fields.");
+            }
+            var items = doc.RootElement.Deserialize<List<PrincipalRoleEntry>>(JsonOptions);
             if (items == null || items.Count > MaximumEntries ||
                 items.Any(e => e == null || !ValidPrincipal(e.PrincipalId) || !PrincipalRoles.IsValid(e.Role)) ||
                 items.Select(e => e.PrincipalId).Distinct(StringComparer.Ordinal).Count() != items.Count)

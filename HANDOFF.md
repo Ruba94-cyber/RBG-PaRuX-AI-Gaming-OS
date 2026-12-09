@@ -1,3 +1,16 @@
+## 2026-12-09 -- Require explicit fields in persisted role policy
+
+- Read only a bounded role file and require one explicit principal and
+  role in each record. Duplicate property names are invalid, including
+  case aliases. Ambiguous policy stays intact for recovery and never
+  inherits a DTO default. Valid case-insensitive and BOM-encoded records
+  remain supported.
+- Linux Release: 191 role, Corporate audit, API security and plan
+  tests passed without failures or skips. The cases use fixture policies
+  and verify that starting Core cannot admit an incomplete grant.
+  Native Windows filesystem and end-to-end Corporate acceptance
+  remain NOT RUN.
+
 ## 2026-12-09 -- Keep ordinary tool discussion in Chat
 
 - The Windows preview and Core share a tool-request matcher. Questions,

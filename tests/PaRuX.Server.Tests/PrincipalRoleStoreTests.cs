@@ -191,6 +191,36 @@ public sealed class PrincipalRoleStoreTests : IDisposable
         Assert.False(store.PolicyStatus().StoreHealthy);
     }
 
+    [Theory]
+    [InlineData("""[{"principalId":"device:fixture"}]""")]
+    [InlineData("""[{"principalId":"device:fixture","role":"viewer","Role":"blocked"}]""")]
+    [InlineData("""[{"principalId":"device:fixture","PrincipalId":"device:other","role":"viewer"}]""")]
+    public void Missing_or_ambiguous_role_fields_are_not_default_grants(string corrupt)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath, corrupt);
+        var store = new PrincipalRoleStore(FilePath, corporate: true);
+        Assert.False(store.PolicyStatus().StoreHealthy);
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf("device:fixture"));
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf("device:other"));
+        Assert.NotNull(store.SetAsDesktopOwner("device:fixture", PrincipalRoles.Operator));
+        Assert.Equal(corrupt, File.ReadAllText(FilePath));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_unambiguous_case_insensitive_record_remains_compatible(bool unicodeBom)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath, """[{"PRINCIPALID":"device:fixture","RoLe":"viewer"}]""",
+            unicodeBom ? System.Text.Encoding.Unicode : System.Text.Encoding.UTF8);
+        var store = new PrincipalRoleStore(FilePath, corporate: true);
+        Assert.True(store.PolicyStatus().StoreHealthy);
+        Assert.Equal(PrincipalRoles.Viewer, store.RoleOf("device:fixture"));
+        Assert.Equal(PrincipalRoles.Blocked, store.RoleOf("device:other"));
+    }
+
     [Fact]
     public async Task Corporate_requires_explicit_grants_and_persists_operator_across_restart()
     {
