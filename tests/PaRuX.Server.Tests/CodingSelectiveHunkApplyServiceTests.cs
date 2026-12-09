@@ -107,6 +107,43 @@ public sealed class CodingSelectiveHunkApplyServiceTests : IDisposable
         Assert.Equal(invalid, File.ReadAllBytes(Target));
     }
 
+    private sealed class ReportedLengthStream(byte[] data, long reportedLength) : MemoryStream(data)
+    {
+        public override long Length => reportedLength;
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(4_000_001)]
+    public void A_snapshot_that_disagrees_with_the_open_file_size_returns_no_review_bytes(long length)
+    {
+        using var stream = new ReportedLengthStream([1, 2, 3], length);
+        Assert.Throws<InvalidDataException>(() => CodingSelectiveHunkApplyService.ReadSizedSnapshot(stream));
+        if (length > 4_000_000) Assert.Equal(0, stream.Position);
+    }
+
+    [Fact]
+    public void Previewing_an_ordinary_small_file_does_not_allocate_the_full_limit()
+    {
+        const string before = "one\nold\nmiddle\nlast\n";
+        File.WriteAllText(Target, before);
+        var reviewed = Approve(before);
+        CodingHunkPreviewResult Read() =>
+            CodingSelectiveHunkApplyService.PreparePreview(_root, "code.txt", Diff, reviewed.Decisions);
+        Assert.True(Read().Ready);
+        Assert.True(Read().Ready);
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        var preview = Read();
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+        Assert.True(preview.Ready, preview.Explanation);
+        Assert.Equal(reviewed.Preview.CandidateSha256, preview.CandidateSha256);
+        Assert.InRange(bytes, 0, 1_000_000);
+        Assert.Equal(before, File.ReadAllText(Target));
+    }
+
     [Fact]
     public void Exact_one_shot_approval_applies_only_selected_hunk_through_journal()
     {

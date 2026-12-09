@@ -1,3 +1,17 @@
+## 2026-12-09 -- Size selective review reads from the opened file
+
+- This commit (base `62725655`) allocates the text preimage from the
+  opened file length and refuses any observed size mismatch before
+  staging. The exact SHA-256 approval checks, mixed-line-ending refusal
+  and journaled transaction remain unchanged.
+- 143 focused Release managed tests passed, zero failed or skipped.
+  Disposable-file and source-linked tests cover projected allocations,
+  changing sizes, exact selected hunks and recovery outcomes.
+- Matched Linux read-only fixture (248 bytes, six alternating batches
+  of 35 reads, identical bytes every time): median managed allocation
+  was 4,000,753 bytes per read before and 66,070 after.
+  Native WinUI preview/apply latency and recovery remain NOT RUN.
+
 ## 2026-12-09 -- Preserve repository results with older optional metadata
 
 - This commit (base `3643aa49`) reads history and symbol display fields

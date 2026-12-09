@@ -155,7 +155,7 @@ namespace PaRuX.Services
                     return Refuse("The accepted hunks differ from the exact approved preview.");
             }
             catch (OperationCanceledException) { return Refuse("Selective apply cancelled before staging."); }
-            catch (Exception ex) when (ex is FormatException or ArgumentException or
+            catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidDataException or
                 IOException or UnauthorizedAccessException or DecoderFallbackException
                 or System.Security.SecurityException)
             { return Refuse("The reviewed patch or source encoding is invalid: " + ex.Message); }
@@ -232,21 +232,24 @@ namespace PaRuX.Services
 
         private static byte[] ReadBoundedBytes(string path)
         {
-            // A file may grow after FileInfo.Length was checked. Never allow
-            // File.ReadAllBytes to allocate an unbounded payload in that race.
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                 FileShare.Read, 64 * 1024, FileOptions.SequentialScan);
-            var buffer = new byte[MaximumFileBytes + 1];
-            int length = 0;
-            while (length < buffer.Length)
-            {
-                int read = stream.Read(buffer, length, buffer.Length - length);
-                if (read == 0) break;
-                length += read;
-            }
-            if (length > MaximumFileBytes)
-                throw new InvalidDataException("The selected file grew past the review limit.");
-            Array.Resize(ref buffer, length);
+            return ReadSizedSnapshot(stream);
+        }
+
+        internal static byte[] ReadSizedSnapshot(Stream stream)
+        {
+            // Use the opened file's size, not a maximum-size allocation on
+            // every preview. A moving size never contributes reviewed bytes.
+            long length = stream.Length;
+            if (length < 0 || length > MaximumFileBytes)
+                throw new InvalidDataException("The selected file exceeds the review limit.");
+            var buffer = new byte[(int)length];
+            try { stream.ReadExactly(buffer); }
+            catch (EndOfStreamException)
+            { throw new InvalidDataException("The selected file changed length during review."); }
+            if (stream.ReadByte() != -1)
+                throw new InvalidDataException("The selected file changed length during review.");
             return buffer;
         }
 
