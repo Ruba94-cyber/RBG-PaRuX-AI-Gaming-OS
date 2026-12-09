@@ -39,19 +39,27 @@ public static class ChatTokenUsageParser
         {
             using JsonDocument doc = JsonDocument.Parse(dataJson);
             JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (root.ValueKind != JsonValueKind.Object
+                || !TryUniqueProperty(root, "usage", out JsonElement usage)
+                || !TryUniqueProperty(root, "timings", out JsonElement timings)) return null;
 
             int? usagePrompt = null, usageCompletion = null;
-            if (root.TryGetProperty("usage", out JsonElement usage) && usage.ValueKind == JsonValueKind.Object)
+            if (usage.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
             {
-                usagePrompt = ReadCount(usage, "prompt_tokens");
-                usageCompletion = ReadCount(usage, "completion_tokens");
+                if (usage.ValueKind != JsonValueKind.Object || !HasUniqueProperties(usage)
+                    || !TryReportedCount(usage, "prompt_tokens", out usagePrompt)
+                    || !TryReportedCount(usage, "completion_tokens", out usageCompletion)
+                    || !TryReportedCount(usage, "total_tokens", out int? total)) return null;
+                if (total is int reported && ((usagePrompt ?? 0) > reported || (usageCompletion ?? 0) > reported
+                    || usagePrompt is int knownPrompt && usageCompletion is int knownCompletion
+                        && (long)knownPrompt + knownCompletion != reported)) return null;
             }
 
             int? timingsPrompt = null, timingsCompletion = null, cached = null;
             double? genSpeed = null, promptSpeed = null;
-            if (root.TryGetProperty("timings", out JsonElement timings) && timings.ValueKind == JsonValueKind.Object)
+            if (timings.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
             {
+                if (timings.ValueKind != JsonValueKind.Object || !HasUniqueProperties(timings)) return null;
                 int? promptN = ReadCount(timings, "prompt_n");
                 cached = ReadCount(timings, "cache_n");
                 // llama.cpp reports only the freshly evaluated prompt tokens in prompt_n; the cached prefix is separate.
@@ -72,7 +80,7 @@ public static class ChatTokenUsageParser
             };
             return result.HasAnyData ? result : null;
         }
-        catch (JsonException) { return null; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return null; }
     }
 
     /// <summary>Folds a later frame into an earlier one: later non-null values win.</summary>
@@ -84,6 +92,36 @@ public static class ChatTokenUsageParser
         CompletionTokensPerSecond = later.CompletionTokensPerSecond ?? earlier.CompletionTokensPerSecond,
         PromptTokensPerSecond = later.PromptTokensPerSecond ?? earlier.PromptTokensPerSecond
     };
+
+    private static bool TryUniqueProperty(JsonElement obj, string name, out JsonElement value)
+    {
+        value = default;
+        foreach (JsonProperty property in obj.EnumerateObject())
+        {
+            if (!property.NameEquals(name)) continue;
+            if (value.ValueKind != JsonValueKind.Undefined) return false;
+            value = property.Value;
+        }
+        return true;
+    }
+
+    private static bool HasUniqueProperties(JsonElement obj)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty property in obj.EnumerateObject())
+            if (!names.Add(property.Name)) return false;
+        return true;
+    }
+
+    private static bool TryReportedCount(JsonElement obj, string name, out int? count)
+    {
+        count = null;
+        if (!obj.TryGetProperty(name, out JsonElement value)) return true;
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int number) || number < 0)
+            return false;
+        count = number;
+        return true;
+    }
 
     private static int? ReadCount(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) && n >= 0 ? n : null;

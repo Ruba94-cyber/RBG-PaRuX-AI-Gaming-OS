@@ -23,6 +23,40 @@ public sealed class ChatTokenUsageTests
         Assert.Null(u.CompletionTokensPerSecond);
     }
 
+    [Theory]
+    [InlineData("""{"usage":{"prompt_tokens":40,"prompt_tokens":50,"completion_tokens":25}}""")]
+    [InlineData("""{"usage":{"prompt_tokens":40},"usage":{"prompt_tokens":50}}""")]
+    [InlineData("""{"usage":{"prompt_tokens":50,"completion_tokens":25,"total_tokens":74}}""")]
+    [InlineData("""{"usage":{"prompt_tokens":50,"total_tokens":49}}""")]
+    [InlineData("""{"usage":{"completion_tokens":25,"total_tokens":"25"}}""")]
+    [InlineData("""{"usage":{"prompt_tokens":50,"completion_tokens":-1},"timings":{"predicted_n":25}}""")]
+    [InlineData("""{"timings":{"prompt_n":10,"cache_n":20,"cache_n":40,"predicted_n":25}}""")]
+    [InlineData("""{"usage":{"prompt_tokens":50,"completion_tokens":25,"\uD800":1}}""")]
+    [InlineData("""{"usage":{"prompt_tokens":50,"\u0070rompt_tokens":51}}""")]
+    public void Ambiguous_or_inconsistent_provider_frames_are_not_displayed(string frame) =>
+        Assert.Null(ChatTokenUsageParser.TryParse(frame));
+
+    [Fact]
+    public void A_reported_total_does_not_invent_a_missing_count()
+    {
+        ChatTokenUsage? usage = ChatTokenUsageParser.TryParse(
+            """{"usage":{"completion_tokens":25,"total_tokens":75}}""");
+        Assert.NotNull(usage);
+        Assert.Equal(25, usage!.CompletionTokens);
+        Assert.Null(usage.PromptTokens);
+        Assert.Null(usage.TotalTokens);
+    }
+
+    [Fact]
+    public void A_null_usage_placeholder_can_accompany_a_valid_managed_timing_record()
+    {
+        ChatTokenUsage? usage = ChatTokenUsageParser.TryParse(
+            """{"usage":null,"timings":{"prompt_n":10,"cache_n":40,"predicted_n":25}}""");
+        Assert.NotNull(usage);
+        Assert.Equal(50, usage!.PromptTokens);
+        Assert.Equal(25, usage.CompletionTokens);
+    }
+
     [Fact]
     public void Timings_frame_counts_the_cached_prefix_in_the_prompt_and_reports_speed()
     {

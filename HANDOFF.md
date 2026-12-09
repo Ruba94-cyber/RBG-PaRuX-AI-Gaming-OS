@@ -1,3 +1,15 @@
+## 2026-12-09 -- Reject ambiguous provider token frames before displaying counts
+
+- The shared Desktop parser refuses duplicate or undecodable usage fields,
+  incorrectly typed counts and contradictory reported totals. It does not
+  fall back to timings in a frame with malformed authoritative usage.
+  A valid timing frame and a null usage placeholder still work, and a
+  total does not fill a count the provider omitted.
+- Seven false-positive examples reproduced on the previous build. 94 targeted
+  Linux-managed Release tests passed (0 failures or skips), including malformed
+  escapes and adjacent MCP/proxy tests. Live provider counts, native Desktop
+  display and native MCP acceptance were NOT RUN.
+
 ## 2026-12-09 -- Save and select a private same-chat character reference set
 
 - Normal Chat can save two or three explicitly numbered local images, in
