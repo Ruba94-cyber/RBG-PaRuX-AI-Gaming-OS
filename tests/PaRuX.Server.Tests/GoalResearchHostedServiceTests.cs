@@ -430,6 +430,66 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Orphaned_printable_text_resumes_design_without_repeating_models_or_search(bool stopped)
+    {
+        string revision = ApproveDraft("Propose a 3D printable mount.");
+        string phone = Guid.NewGuid().ToString("N");
+        Schedules.SetPhoneGrant(revision, phone, default, shareDraft: true);
+        _clock.Now = _clock.Now.AddHours(1);
+        var page = new GoalResearchPage("https://one.example.com/article", "Source", Passage, false, _clock.Now,
+            new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"));
+        var result = new GoalResearchBatchResult([page], 1, 0, 0, 0);
+        GoalResearchRunClaim prior;
+        using (var claim = Assert.IsType<GoalResearchScheduleStore.ClaimedGoalResearchRun>(
+            Schedules.TryClaim(revision, allowLocalDraft: true)))
+        {
+            prior = claim.Claim;
+            Assert.True(claim.TryStageCollection(result));
+            var text = new GoalResearchDraft([new(1, Passage)], [new("Try a lightweight mount.", "Not measured.", [1])],
+                "fixture.gguf", "fixture.gguf", false, false, PrintableDesignRequested: true);
+            Assert.True(claim.TryStagePrintableDraft(text, _clock.Now));
+            Assert.Null(GoalResearchScheduleView.Read(Approvals, Schedules, revision)!.LastCollection);
+            Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, phone, true)!.LastDraft);
+            if (stopped) Assert.True(Schedules.RequestRunStop(revision, prior.RunId, phone, default));
+        }
+
+        _clock.Now = _clock.Now.AddHours(2);
+        _available = false;
+        int designs = 0;
+        var noRepeat = new GoalResearchDraftPipeline((_, _, _, _, _) =>
+            throw new InvalidOperationException("Checkpoint recovery must not call the draft model."));
+        using var host = Host((_, _, _) => throw new InvalidOperationException("Checkpoint recovery must not search."),
+            (_, _) => throw new InvalidOperationException("Checkpoint recovery must not read pages."), drafts: noRepeat,
+            design: (idea, _) =>
+            {
+                designs++;
+                Assert.Equal("Try a lightweight mount.", idea);
+                return Task.FromResult(new PrintableModelResponse { StlBase64 = "c3Rs", PreviewPngBase64 = "cG5n" });
+            });
+        await host.TickAsync(default);
+        Assert.Equal(0, designs);
+        Assert.Equal(stopped ? null : prior, Schedules.Read(revision)!.ActiveRun);
+        _available = true;
+        await host.TickAsync(default);
+        var finished = Schedules.Read(revision)!;
+        Assert.Equal(prior, finished.LastSettledRun);
+        Assert.Null(finished.StagedCollection);
+        Assert.Null(finished.StagedDraft);
+        Assert.Equal(stopped ? GoalResearchRunOutcome.Interrupted : GoalResearchRunOutcome.Completed, finished.LastOutcome);
+        Assert.Equal(stopped ? 0 : 1, designs);
+        if (!stopped)
+        {
+            var saved = Assert.IsType<GoalResearchCollectionReceipt>(finished.LastCollection);
+            Assert.Equal(page, Assert.Single(saved.Result.Pages));
+            Assert.Equal(Passage, Assert.Single(saved.DraftResult!.Draft!.Evidence).Quote);
+            Assert.NotNull(Assert.Single(saved.DraftResult.Draft.Ideas).StlFile);
+        }
+        else Assert.Null(finished.LastCollection);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Draft_save_keeps_only_the_proven_new_or_previous_pair_and_leaves_unowned_files(bool reject)
@@ -445,6 +505,8 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
                 new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"))),
             drafts: pipeline, design: (_, _) =>
             {
+                var pending = Assert.IsType<GoalResearchDraftCheckpoint>(Schedules.Read(revision)!.StagedDraft);
+                Assert.Equal("Try a lightweight mount.", Assert.Single(pending.Draft.Ideas).Idea);
                 if (++designs == 2 && reject) _clock.Now = _clock.Now.AddMinutes(-1);
                 return Task.FromResult(new PrintableModelResponse { StlBase64 = "c3Rs", PreviewPngBase64 = "cG5n" });
             });

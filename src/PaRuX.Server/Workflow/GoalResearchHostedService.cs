@@ -148,14 +148,23 @@ internal sealed class GoalResearchHostedService : BackgroundService
             // Keep the exact claim and the same Stop/Gaming/Internet/host gates
             // while extending the budget for two bounded local steps.
             cancellation.CancelAfter(TimeSpan.FromMinutes(12));
-            var draft = await _drafts!.RunAsync(recipe, result, _clock.GetUtcNow(), ct,
-                () => CheckAvailable(run, cancellation)).ConfigureAwait(false);
+            DateTimeOffset draftStarted = _clock.GetUtcNow();
+            GoalResearchDraftResult draft = run.RecoveredDraft is { } recoveredDraft
+                ? new(GoalResearchDraftOutcome.Ready, recoveredDraft)
+                : await _drafts!.RunAsync(recipe, result, draftStarted, ct,
+                    () => CheckAvailable(run, cancellation)).ConfigureAwait(false);
             CheckAvailable(run, cancellation);
             bool printing = !recipe.IsSocial && GoalResearchObjects.Wanted(recipe.PrivateGoal);
             if (printing && draft.Draft is { } body)
                 draft = draft with { Draft = body with { PrintableDesignRequested = true } };
             if (printing && _design is not null && draft.Draft is { } printable)
             {
+                if (run.RecoveredDraft is null && !run.TryStagePrintableDraft(printable, draftStarted, ct))
+                {
+                    WarnState();
+                    return;
+                }
+                CheckAvailable(run, cancellation);
                 // Printable files take minutes each; running out of that time keeps the ideas and the files already made.
                 cancellation.CancelAfter(GoalResearchObjects.Budget + TimeSpan.FromMinutes(2));
                 string folder = _schedules.ObjectsDirectory(run.Approval.Revision);

@@ -77,6 +77,61 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_printable_checkpoint_cannot_use_expired_evidence_or_replace_its_saved_text()
+    {
+        var (revision, batch, draft) = PrintableFixture();
+        var store = Open();
+        using var run = store.TryClaim(revision, allowLocalDraft: true)!;
+        Assert.True(run.TryStageCollection(batch));
+        var started = _clock.Now;
+        _clock.Now = _clock.Now.AddDays(31);
+        Assert.Throws<InvalidOperationException>(() => run.TryStagePrintableDraft(draft, _clock.Now));
+        Assert.Null(store.Read(revision)!.StagedDraft);
+        _clock.Now = started;
+        Assert.True(run.TryStagePrintableDraft(draft, started));
+        Assert.False(run.TryStagePrintableDraft(draft, started));
+        var changed = draft with { Ideas = [draft.Ideas[0] with { Idea = "A replacement approved by nobody." }] };
+        Assert.Throws<InvalidOperationException>(() => run.TrySaveDraft(batch, new(GoalResearchDraftOutcome.Ready, changed), default));
+        Assert.Null(store.Read(revision)!.LastCollection);
+        Assert.True(run.TrySaveDraft(batch, new(GoalResearchDraftOutcome.Ready, draft), default));
+        Assert.Null(store.Read(revision)!.StagedDraft);
+    }
+
+    [Fact]
+    public void A_mismatched_collection_cannot_dispatch_a_recovered_printable_draft()
+    {
+        var (revision, batch, draft) = PrintableFixture();
+        var store = Open();
+        using (var run = store.TryClaim(revision, allowLocalDraft: true)!)
+        {
+            Assert.True(run.TryStageCollection(batch));
+            Assert.True(run.TryStagePrintableDraft(draft, _clock.Now));
+        }
+        string journal = Path.Combine(ScheduleDirectory, revision + ".json");
+        var state = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(journal))!.AsObject();
+        // Keep the quote valid but change what was observed for that source.
+        state["StagedCollection"]!["Result"]!["Pages"]![0]!["Title"] = "Misbound source";
+        File.WriteAllText(journal, state.ToJsonString());
+
+        Assert.Throws<InvalidOperationException>(() => Open().TryClaim(revision, allowLocalDraft: true));
+        Assert.Null(Open().Read(revision)!.LastCollection);
+    }
+
+    private (string Revision, GoalResearchBatchResult Batch, GoalResearchDraft Draft) PrintableFixture()
+    {
+        string revision = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
+            new(1, "Propose a 3D printable desk stand.", 3), true).Revision;
+        Open().SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        const string quote = "A compact stand was tested on a desk.";
+        var page = new GoalResearchPage("https://one.example.com/article", "Source", quote, false, _clock.Now,
+            new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"));
+        var draft = new GoalResearchDraft([new(1, quote)], [new("One compact stand.", "Dimensions not confirmed.", [1])],
+            "fixture.gguf", "fixture.gguf", false, false, PrintableDesignRequested: true);
+        return (revision, new([page], 1, 0, 0, 0), draft);
+    }
+
+    [Fact]
     public void First_due_time_is_inclusive_and_retrying_enable_does_not_defer_it()
     {
         var revision = Approve().Revision;

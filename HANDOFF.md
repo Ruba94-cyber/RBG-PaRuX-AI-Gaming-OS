@@ -1,3 +1,19 @@
+## 2026-12-09 -- Resume printable design from validated saved text
+
+- This commit (base `8baf840`) checkpoints ready printable text before
+  local design under the same revision and execution lease. The
+  checkpoint binds the exact staged source batch and validates its
+  citations at the original draft time.
+- An abandoned run can resume design without repeating search, page
+  reads, evidence extraction or synthesis. The checkpoint remains
+  private; only the final draft is exposed, and the final design may add
+  artifact metadata without replacing the saved text. Exact Stop still
+  settles the claim instead of resuming it.
+- 224 targeted Linux-managed tests passed (0 failures or skips),
+  including exact restart, stop, draft mutation and changed-source
+  refusal, with synthetic artifacts. Recovery of individual unfinished
+  designs, live local models, native WinUI and physical Android were NOT RUN.
+
 ## 2026-12-09 -- Do not re-arm Playnite when an active TV loses its identity
 
 - This commit (base `c2a9e51`) retains the selected TV's last-known

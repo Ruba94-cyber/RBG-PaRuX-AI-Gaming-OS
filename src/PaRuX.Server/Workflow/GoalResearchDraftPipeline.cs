@@ -174,6 +174,12 @@ internal sealed class GoalResearchDraftPipeline
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    internal static bool DraftEvidenceWasRecent(GoalResearchDraft draft, GoalResearchBatchResult sources,
+        DateTimeOffset draftStartedUtc) =>
+        draftStartedUtc >= DateTimeOffset.UnixEpoch && draft.Evidence.All(quote =>
+            quote.SourceIndex >= 1 && quote.SourceIndex <= sources.Pages.Count
+            && HasRecentPublication(sources.Pages[quote.SourceIndex - 1], draftStartedUtc, draftStartedUtc - PublicationWindow));
+
     private static bool HasRecentPublication(GoalResearchPage page, DateTimeOffset draftStartedUtc, DateTimeOffset earliest)
     {
         if (page.DeclaredPublication is not { } publication
