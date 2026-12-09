@@ -132,12 +132,44 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
     }
 
     [Fact]
+    public void Roll_has_the_same_local_preview_and_stale_review_gate_as_other_model_edits()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, "src", "PaRuX.App", "Views", "ChatView.Glb.cs"));
+        Assert.Contains("Chat_GLB_Orientation_Roll", view, StringComparison.Ordinal);
+        Assert.Contains("roll.ValueChanged += (_, _) => Invalidate();", view, StringComparison.Ordinal);
+        Assert.Contains("(int)roll.Value != r", view, StringComparison.Ordinal);
+        Assert.Contains("TransformCopy(source, y, p, percent, r)", view, StringComparison.Ordinal);
+        Assert.Contains("Verified bounds (X × Y × Z)", view, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(90, 100, 1f)]
+    [InlineData(-90, 150, -1.5f)]
+    public void Roll_changes_world_coordinates_without_rewriting_mesh_bytes(int roll, int scale, float expectedY)
+    {
+        byte[] source = BuildCubeGlb(), original = source.ToArray();
+        byte[] output = LocalGlbOrientation.TransformCopy(source, 0, 0, scale, roll);
+        Assert.Equal(original, source);
+        GlbMeshData before = LocalGlbPreview.ReadMesh(source), after = LocalGlbPreview.ReadMesh(output);
+        Assert.Equal(before.TriangleIndices, after.TriangleIndices);
+        Assert.InRange(Vector3.Distance(after.Positions[1], new Vector3(0, expectedY, 0)), 0f, 0.00001f);
+        Assert.Equal(Binary(source), Binary(output));
+
+        static byte[] Binary(byte[] glb) => glb[(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12)))..];
+    }
+
+    [Fact]
     public void Orientation_refuses_unselected_angles_and_models_without_an_explicit_scene()
     {
         byte[] source = BuildCubeGlb();
         Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 0, 0));
         Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 181, 0));
         Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 0, 91));
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(source, 0, 0, 100, -181));
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(source, 0, 0, 100, 181));
         Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(WithoutOrientationScene(), 90, 0));
     }
 

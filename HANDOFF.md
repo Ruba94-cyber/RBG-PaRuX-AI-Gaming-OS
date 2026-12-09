@@ -1,3 +1,16 @@
+## 2026-12-09 -- Edit GLB model roll without changing the source
+
+- Chat now lets the user change Z-axis roll in addition to yaw, pitch
+  and scale, independently of camera movement. Bounds are labeled
+  X/Y/Z in metres rather than assuming a height axis. Changing edit
+  inputs invalidates a reviewed preview; a late result for superseded
+  input cannot authorize a save. Only a separate same-chat copy is
+  written, after world vertices and topology match the review.
+- 85 Linux-managed tests passed with no failures or skips, including
+  signed roll angles, roll combined with scale, original file and
+  binary-buffer preservation, and preview contracts. Native WinUI
+  preview, pointer/touch and export remain NOT RUN.
+
 ## 2026-12-09 -- Retire Document Search results immediately after an input edit
 
 - Changing the query or search mode clears old citations, cancels the

@@ -20,11 +20,11 @@ internal static class LocalGlbOrientation
     internal static byte[] RotateCopy(byte[] source, int yawDegrees, int pitchDegrees) =>
         TransformCopy(source, yawDegrees, pitchDegrees, 100);
 
-    internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees, int scalePercent)
+    internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees, int scalePercent, int rollDegrees = 0)
     {
-        if (source.Length > MaximumSourceBytes || yawDegrees is < -180 or > 180
+        if (source.Length > MaximumSourceBytes || yawDegrees is < -180 or > 180 || rollDegrees is < -180 or > 180
             || pitchDegrees is < -90 or > 90 || scalePercent is < MinimumScalePercent or > MaximumScalePercent
-            || (yawDegrees == 0 && pitchDegrees == 0 && scalePercent == 100))
+            || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0 && scalePercent == 100))
             throw Invalid();
 
         // Establish the exact same self-contained boundary as interactive inspection.
@@ -44,7 +44,8 @@ internal static class LocalGlbOrientation
         foreach (var node in roots)
             if (node == null || !node.AsValue().TryGetValue(out int index) || (uint)index >= (uint)nodes.Count || !seen.Add(index))
                 throw Invalid();
-        Quaternion rotation = Quaternion.CreateFromYawPitchRoll(yawDegrees * (MathF.PI / 180), pitchDegrees * (MathF.PI / 180), 0);
+        const float radians = MathF.PI / 180;
+        Quaternion rotation = Quaternion.CreateFromYawPitchRoll(yawDegrees * radians, pitchDegrees * radians, rollDegrees * radians);
         float scale = scalePercent / 100f;
         int parentIndex = nodes.Count;
         var parent = new JsonObject
