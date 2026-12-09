@@ -1,3 +1,15 @@
+## 2026-12-09 -- Fail closed on ambiguous GUI history evidence
+
+- The Desktop task-history presenter now independently refuses
+  duplicate fields and undecodable strings in executor receipts. A
+  malformed historical receipt cannot disrupt the task list or become
+  a signed-looking evidence caption. The authoritative task status,
+  existing signature rules and direct Computer Use remain unchanged.
+- 51 Linux-managed Release checks passed with no failures or skips,
+  including the source-linked presenter, executor attestation, trace,
+  verifier and plan contracts. Native WinUI, CNG and per-action
+  receipts remain NOT RUN or open.
+
 ## 2026-12-09 -- Refuse ambiguous Corporate audit entries and checkpoints
 
 - The local audit reader validates the complete entry and checkpoint

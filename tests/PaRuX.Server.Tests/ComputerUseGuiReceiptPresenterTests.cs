@@ -119,6 +119,23 @@ public sealed class ComputerUseGuiReceiptPresenterTests
         Assert.Null(ComputerUseGuiReceiptPresenter.BuildLine("computer-use", input));
     }
 
+    [Theory]
+    [InlineData("duplicate-root")]
+    [InlineData("duplicate-counter")]
+    [InlineData("invalid-encoding")]
+    public void Invalid_schema_evidence_never_reaches_task_history(string change)
+    {
+        string original = Receipt();
+        string invalid = change switch
+        {
+            "duplicate-root" => original.Replace("\"guiRunReceipt\":", "\"guiRunReceipt\":{},\"guiRunReceipt\":"),
+            "duplicate-counter" => original.Replace("\"actionsDelivered\":3", "\"actionsDelivered\":4,\"actionsDelivered\":3"),
+            _ => original.Replace("\"ready_for_independent_verifier\"", "\"\\uD800\"")
+        };
+        Assert.NotEqual(original, invalid);
+        Assert.Null(ComputerUseGuiReceiptPresenter.BuildLine("computer-use", invalid, "completed", "pass"));
+    }
+
     [Fact]
     public void Contradictory_ready_flag_is_not_displayed()
     {

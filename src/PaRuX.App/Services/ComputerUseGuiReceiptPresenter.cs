@@ -24,7 +24,8 @@ namespace PaRuX.Services
 
             try
             {
-                using JsonDocument parsed = JsonDocument.Parse(resultJson);
+                using JsonDocument parsed = JsonDocument.Parse(resultJson,
+                    new JsonDocumentOptions { AllowDuplicateProperties = false });
                 JsonElement root = parsed.RootElement;
                 if (root.ValueKind != JsonValueKind.Object
                     || !root.TryGetProperty("guiRunReceipt", out JsonElement receipt)
@@ -104,8 +105,9 @@ namespace PaRuX.Services
                     + " · final checks " + checks + " (" + failures + " failed)"
                     + " · delivered actions " + delivered + "/" + attempts;
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
+                // Refuse ambiguous or undecodable evidence without disrupting task history.
                 return null;
             }
         }
