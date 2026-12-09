@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using PaRuX.Contracts;
 
@@ -27,14 +28,18 @@ internal static class ComputerUseResultVerifierGate
             using JsonDocument parsed = JsonDocument.Parse(resultJson);
             JsonElement root = parsed.RootElement;
             if (root.ValueKind != JsonValueKind.Object
-                || !ReadBool(root, "goalReported", out bool goalReported) || !goalReported
+                || !root.TryGetProperty("guiRunReceipt", out JsonElement receipt)
+                || receipt.ValueKind != JsonValueKind.Object)
+                return Reject("Computer Use result lacks the typed completion and GUI receipt.");
+            if (!HasUniqueNames(root) || !HasUniqueNames(receipt))
+                return Reject("Computer Use result or GUI receipt has ambiguous evidence fields.");
+
+            if (!ReadBool(root, "goalReported", out bool goalReported) || !goalReported
                 || !ReadBool(root, "guiTestProofRequired", out bool workerRequired)
                 || !ReadBool(root, "guiTestProofSatisfied", out bool workerSatisfied)
                 || !ReadBool(root, "guiFinalReadbackVerified", out bool workerReadback)
                 || !ReadInt(root, "uiAssertionsPassed", 0, 100, out int workerAssertions)
-                || !ReadInt(root, "stepsTaken", 0, 15, out int workerSteps)
-                || !root.TryGetProperty("guiRunReceipt", out JsonElement receipt)
-                || receipt.ValueKind != JsonValueKind.Object)
+                || !ReadInt(root, "stepsTaken", 0, 15, out int workerSteps))
                 return Reject("Computer Use result lacks the typed completion and GUI receipt.");
 
             bool required = ComputerUseGuiIntentPolicy.RequiresAssertion(originalGoal);
@@ -100,10 +105,20 @@ internal static class ComputerUseResultVerifierGate
             return new Decision(true,
                 "Bounded Computer Use execution receipt admitted for independent goal verification; no PASS implied.");
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException or FormatException)
         {
-            return Reject("Computer Use result receipt is not valid JSON.");
+            // A valid JSON envelope can still contain an escaped string
+            // that cannot be decoded. It is not structured evidence.
+            return Reject("Computer Use result receipt contains invalid JSON or text.");
         }
+    }
+
+    private static bool HasUniqueNames(JsonElement obj)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty property in obj.EnumerateObject())
+            if (!seen.Add(property.Name)) return false;
+        return true;
     }
 
     private static Decision Reject(string reason) => new(false, reason);

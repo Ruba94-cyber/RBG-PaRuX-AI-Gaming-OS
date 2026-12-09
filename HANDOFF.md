@@ -1,3 +1,15 @@
+## 2026-12-09 -- Refuse ambiguous Computer Use verifier receipts
+
+- Core refuses duplicate evidence names in the result and receipt,
+  including case aliases, before admitting the independent verifier.
+  Undecodable strings yield a refusal instead of escaping the parser.
+  The desktop signature reader uses the same fail-closed behavior.
+- Linux Release: 94 verifier, receipt and plan tests passed with zero
+  failures or skips. Five supplementary source-linked checks used a
+  disposable signing key and synthetic metadata. This does not sign
+  per-action or direct-Chat receipts or attest the current attempt. Windows CNG and live UI
+  verification remain NOT RUN.
+
 ## 2026-12-09 -- Generate one storyboard scene narration from normal Chat
 
 - An exact English or Italian command reads the supplied line with the

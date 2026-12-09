@@ -129,6 +129,34 @@ public sealed class ComputerUseResultVerifierGateTests
         Assert.False(ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, modified).Allowed);
     }
 
+    [Theory]
+    [InlineData(true, "goalReported")]
+    [InlineData(true, "GoalReported")]
+    [InlineData(false, "goalReported")]
+    [InlineData(false, "GoalReported")]
+    public void Duplicate_evidence_is_not_admitted_as_a_single_consistent_receipt(bool root, string name)
+    {
+        string json = Fixture();
+        string duplicate = $"\"{name}\":false,";
+        string modified = root ? "{" + duplicate + json[1..] : json.Replace(
+            "\"guiRunReceipt\":{", "\"guiRunReceipt\":{" + duplicate, StringComparison.Ordinal);
+        Assert.NotEqual(json, modified);
+        var decision = ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, modified);
+        Assert.False(decision.Allowed);
+        Assert.Contains("ambiguous evidence fields", decision.Reason);
+    }
+
+    [Theory]
+    [InlineData("\\uD800")]
+    [InlineData("\\uDC00")]
+    public void Undecodable_evidence_is_refused_without_throwing(string raw)
+    {
+        string json = Fixture().Replace("handoff_only", raw, StringComparison.Ordinal);
+        var decision = ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, json);
+        Assert.False(decision.Allowed);
+        Assert.DoesNotContain(raw, decision.Reason);
+    }
+
     [Fact]
     public void Missing_bad_or_unbounded_receipts_fail_before_model_is_invoked()
     {

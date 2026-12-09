@@ -78,6 +78,15 @@ public sealed class ComputerUseRunAttestationTests
     }
 
     [Fact]
+    public void Undecodable_envelope_fields_never_escape_the_verifier()
+    {
+        using ECDsa worker = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string signed = Envelope(worker, CancelledAfterDelivery());
+        string undecodable = signed.Replace(RunId.ToString("N"), "\\uD800", StringComparison.Ordinal);
+        Assert.False(ComputerUseRunAttestation.Verify(worker, TaskId, undecodable, Stamp));
+    }
+
+    [Fact]
     public void NoSignatureForNotStartedOrFreeText()
     {
         using ECDsa worker = ECDsa.Create(ECCurve.NamedCurves.nistP256);

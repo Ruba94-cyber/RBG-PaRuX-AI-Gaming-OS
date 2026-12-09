@@ -75,7 +75,7 @@ internal static class ComputerUseRunAttestation
                 && trustedKey.VerifyData(Message(taskId, runId, seconds, receiptText), signature,
                     HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
-        catch (Exception ex) when (ex is JsonException or CryptographicException or FormatException or ArgumentException)
+        catch (Exception ex) when (ex is JsonException or CryptographicException or FormatException or ArgumentException or InvalidOperationException)
         {
             return false;
         }
