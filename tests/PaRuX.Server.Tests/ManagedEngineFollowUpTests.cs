@@ -183,6 +183,16 @@ public sealed class ManagedEngineFollowUpTests
         Assert.Equal("install_failed", ManagedDiffusersImageEngine.DescribeNotReady(true, true, null, null).Code);
     }
 
+    [Fact]
+    public void An_exact_layout_with_wrong_bytes_is_not_a_runtime_or_manifest_install_error()
+    {
+        (string code, string detail) = ManagedDiffusersImageEngine.DescribeNotReady(
+            runtimeInstalled: false, modelInstalled: true, manifestDetail: "old manifest",
+            lastInstallError: PinnedLocalMediaSnapshot.IdentityMismatch);
+        Assert.Equal("model_integrity_failed", code);
+        Assert.Contains("Restore the exact local files", detail);
+    }
+
     // ---- Defects 2 and 6: lock closure and hashed build requirements ----
 
     private static readonly Regex PinLine = new(@"^(?<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?<version>\S+)", RegexOptions.Multiline);

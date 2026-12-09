@@ -91,6 +91,8 @@ public sealed class ManagedDiffusersImageEngine
     internal static (string Code, string Detail) DescribeNotReady(
         bool runtimeInstalled, bool modelInstalled, string? manifestDetail, string? lastInstallError)
     {
+        if (string.Equals(lastInstallError, PinnedLocalMediaSnapshot.IdentityMismatch, StringComparison.Ordinal))
+            return ("model_integrity_failed", "The local Diffusers files did not match their pinned identities. Restore the exact local files before retrying setup.");
         if (!string.IsNullOrWhiteSpace(manifestDetail)) return ("install_failed", manifestDetail);
         if (!string.IsNullOrWhiteSpace(lastInstallError)
             && lastInstallError.Contains("CUDA is not available", StringComparison.OrdinalIgnoreCase))

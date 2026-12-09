@@ -1,3 +1,15 @@
+## 2026-12-09 -- Explain local Diffusers integrity refusals
+
+- Diffusers setup reports an exact-layout but mismatched local file separately
+  from an absent runtime or stale install marker. Settings explains the
+  recovery in English and Italian and only promises runtime preparation when
+  the required local model files already exist. No model download is promised
+  or started by that path.
+- Linux Release: 73 tests passed, zero failures or skips, covering snapshot
+  validation, missing-source HTTP refusal, reason mapping, localization and
+  release-plan contracts. Native Settings, exact model installation and RTX
+  rendering remain NOT RUN.
+
 ## 2026-12-09 -- Seed a comparable Windows workflow cohort
 
 - The canonical plan names 17 starter outcomes across nine areas. The

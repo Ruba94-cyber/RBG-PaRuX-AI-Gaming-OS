@@ -8,6 +8,7 @@ namespace PaRuX.Server;
 internal static class PinnedLocalMediaSnapshot
 {
     internal sealed record Entry(string FileName, long Bytes, string PublisherHash, bool Lfs);
+    internal const string IdentityMismatch = "A local media snapshot input does not match the pinned identity.";
 
     internal static bool HasExpectedLengths(string root, IReadOnlyList<Entry> entries)
     {
@@ -92,7 +93,7 @@ internal static class PinnedLocalMediaSnapshot
                 lease.Files.Add(stream);
                 if (stream.Length != entry.Bytes
                     || !await MatchesPublisherIdentityAsync(stream, entry, ct).ConfigureAwait(false))
-                    throw new InvalidDataException("A local media snapshot input does not match the pinned identity.");
+                    throw new InvalidDataException(IdentityMismatch);
             }
             ValidateLayout(root, entries);
             ct.ThrowIfCancellationRequested();

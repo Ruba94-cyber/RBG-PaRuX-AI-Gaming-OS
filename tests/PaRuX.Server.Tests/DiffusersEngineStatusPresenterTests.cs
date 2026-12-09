@@ -53,6 +53,18 @@ public sealed class DiffusersEngineStatusPresenterTests
     public void Install_is_offered_only_when_it_can_help(string code, bool offered) =>
         Assert.Equal(offered, DiffusersEngineStatusPresenter.CanInstall(new ManagedMediaEngineStatus { StatusCode = code, Ready = code == "ready" }));
 
+    [Fact]
+    public void Renderer_setup_never_promises_a_model_download_for_an_existing_local_layout()
+    {
+        var local = new ManagedMediaEngineStatus { StatusCode = "runtime_missing", ModelInstalled = true };
+        Assert.Contains("without downloading the model", DiffusersEngineStatusPresenter.Describe(local, En));
+        Assert.Contains("senza scaricare il modello", DiffusersEngineStatusPresenter.Describe(local, It));
+        local.StatusCode = "model_integrity_failed";
+        Assert.Contains("Restore the exact files", DiffusersEngineStatusPresenter.Describe(local, En));
+        Assert.Contains("Ripristina i file esatti", DiffusersEngineStatusPresenter.Describe(local, It));
+        Assert.True(DiffusersEngineStatusPresenter.CanInstall(local));
+    }
+
     [Theory]
     [InlineData("validation_required", "Verify the existing", "Verifica il valutatore", true)]
     [InlineData("local_snapshot_unavailable", "Automatic download is not available", "download automatico non è disponibile", false)]

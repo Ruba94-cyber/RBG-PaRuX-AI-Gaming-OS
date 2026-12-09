@@ -31,6 +31,12 @@ namespace PaRuX.Services
             }
             return status.StatusCode switch
             {
+                "model_integrity_failed" => t(
+                    "The local Diffusers files did not match the expected version. Restore the exact files before retrying setup.",
+                    "I file locali di Diffusers non corrispondono alla versione attesa. Ripristina i file esatti prima di riprovare."),
+                "runtime_missing" when status.ModelInstalled => t(
+                    "Local model files were found. Setup verifies them and prepares the managed runtime without downloading the model.",
+                    "Sono stati trovati i file locali del modello. L'installazione li verifica e prepara il runtime gestito senza scaricare il modello."),
                 "runtime_missing" => t(
                     "The Diffusers engine is not installed yet. Press Install to add the PaRuX-managed runtime and the pinned model.",
                     "Il motore Diffusers non è ancora installato. Premi Installa per aggiungere il runtime gestito da PaRuX e il modello fissato."),
