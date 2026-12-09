@@ -278,6 +278,10 @@ public sealed class SemanticIndexV2IncrementalParityTests : IDisposable
         Write("src/Caller.cs", CallerSource);
         Write("src/DefOne.cs", Definer("DefOne"));
         Sync();
+        // The unverified legacy full rebuild does not record a parser witness.
+        // Establish that witness while the fixture is readable; the next sync
+        // tests steady-state topology, not the required parser-epoch refresh.
+        Assert.False(Sync().FullRebuild);
         Write("src/DefOne.cs", Definer("DefOne") + "// edit\n");
 
         // Caller.cs is unchanged; an exclusive lock makes any re-read fail. Its CALLS edge must survive

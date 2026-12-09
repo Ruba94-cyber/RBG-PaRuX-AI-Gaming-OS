@@ -372,7 +372,8 @@ VALUES ($id, $from, 'CONTAINS', $to, NULL, $source, $created);";
     /// <summary>Extends a witnessed-by-bytes legacy projection without replacing identities.
     /// No existing entity, relation, or topology row is changed. Ambiguous continuity fails closed.</summary>
     internal string AppendUnchangedSourceDeclarations(string source,
-        IReadOnlyList<CreateContextEntityRequest> requests, string contentHash, CancellationToken ct)
+        IReadOnlyList<CreateContextEntityRequest> requests, string contentHash, CancellationToken ct,
+        IReadOnlyCollection<(string Name, string Signature, int LineNumber)>? exactPreviousDeclarations = null)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
@@ -390,6 +391,9 @@ VALUES ($id, $from, 'CONTAINS', $to, NULL, $source, $created);";
                 throw UndeterminedProjection();
         }
 
+        var allowedPrevious = exactPreviousDeclarations?.ToHashSet();
+        var replacementKeys = allowedPrevious is null ? null : missing.Keys.ToLookup(key => (key.Name, key.Line));
+        var seenKeys = new HashSet<(string Name, string Signature, int Line)>();
         lock (_gate)
         {
             ct.ThrowIfCancellationRequested();
@@ -420,8 +424,16 @@ WHERE source=$source;";
                             fileId = id;
                             break;
                         case "symbol":
-                            if (!missing.Remove(DeclarationKey(name, metadata, requests[0].Name))
-                                || !retainedSymbols.Add(id))
+                            var key = DeclarationKey(name, metadata, requests[0].Name);
+                            if (!seenKeys.Add(key) || !retainedSymbols.Add(id))
+                                throw UndeterminedProjection();
+                            if (missing.Remove(key)) break;
+                            if (allowedPrevious?.Contains(key) != true) throw UndeterminedProjection();
+
+                            // The old entry was derived from these exact bytes. Keep its ID and
+                            // graph relations, without adding a second same-line declaration.
+                            var compatible = replacementKeys![(key.Name, key.Line)].Take(2).ToArray();
+                            if (compatible.Length > 1 || (compatible.Length == 1 && !missing.Remove(compatible[0])))
                                 throw UndeterminedProjection();
                             break;
                         default:

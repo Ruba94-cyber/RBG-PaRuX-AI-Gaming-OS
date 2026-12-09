@@ -593,7 +593,11 @@ public sealed class RepoIndexService
 
         if (appendDeclarationsOnly)
         {
-            string fileId = _graph.AppendUnchangedSourceDeclarations(FileSource(repoRoot, relativePath), requests, contentHash, ct);
+            string extension = Path.GetExtension(relativePath).ToLowerInvariant();
+            var priorDeclarations = JavaScriptDeclarationIndex.SupportsExtension(extension)
+                ? ExtractTextualSymbols(extension, lines, ct) : null;
+            string fileId = _graph.AppendUnchangedSourceDeclarations(FileSource(repoRoot, relativePath), requests,
+                contentHash, ct, priorDeclarations);
             return new IndexedFile(relativePath, fullPath, fileId);
         }
 
@@ -1473,6 +1477,15 @@ public sealed class RepoIndexService
         string extension = Path.GetExtension(relativePath).ToLowerInvariant();
         if (extension == ".cs" && PaRuX.Intelligence.CSharpDeclarationIndex.TryRead(lines, cancellationToken) is { } parsed)
             return parsed;
+        if (JavaScriptDeclarationIndex.SupportsExtension(extension)
+            && JavaScriptDeclarationIndex.TryRead(extension, lines, cancellationToken) is { } jsDeclarations)
+            return jsDeclarations;
+        return ExtractTextualSymbols(extension, lines, cancellationToken);
+    }
+
+    private static List<(string Name, string Signature, int LineNumber)> ExtractTextualSymbols(
+        string extension, string[] lines, CancellationToken cancellationToken)
+    {
         Func<string, Match> matcher = extension switch
         {
             ".cs" => SafeMatchCSharp,

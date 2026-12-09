@@ -1,3 +1,24 @@
+## 2026-12-09 -- Index bounded ECMAScript declarations without execution
+
+- Acornima parses .js, .mjs and .cjs within source, token and declaration
+  budgets; it never resolves imports or executes code. The semantic
+  index includes .mjs/.cjs, and malformed, over-budget, JSX and
+  TypeScript sources keep their existing textual path. A separate
+  JavaScript parser witness refreshes unchanged exact bytes without
+  replacing legacy rows or owner relations; edited files use ordinary
+  replacement. Unknown existing rows still refuse ambiguous migration.
+- Linux regression passed 112 tests. Six opt-in scale, profile and
+  real-corpus cases were skipped (NOT RUN). Dependency boundary and
+  direct notice checks passed; the exact NuGet version query returned
+  no OSV advisory. This is not a native package audit.
+- In one Linux process, alternating five warmed parser-only passes of
+  5,000 four-line scripts gave medians of 25.8 ms (textual) and 39.6 ms
+  (AST), both returning 15,000 symbols. This is a bounded syntax-quality
+  tradeoff, not an end-to-end speed improvement. Setup was one exported
+  function plus a class with one method per file, with one full warmup
+  of each parser. Native Windows indexing and a mixed-language 50,000-file
+  benchmark including JavaScript remain NOT RUN.
+
 ## 2026-12-09 -- Withhold a paired speed hint after clock rollback
 
 - The final paired comparison no longer attaches decode throughput when

@@ -288,6 +288,87 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
     }
 
     [Fact]
+    public void Missing_JavaScript_witness_appends_to_exact_unchanged_sources_and_preserves_owner_relations()
+    {
+        const string relative = "src/widget.js";
+        const string legacySignature = "export class Widget { restoreGauge() {} }";
+        Write(_repoOne, relative, legacySignature);
+        Write(_repoOne, "src/stable.cs", "public class Stable {}");
+        Write(_repoOne, "src/skipped.ts", "export function stableTs() {}");
+        ContextGraphStore graph = new(_stateDir);
+        var index = new RepoIndexService(graph);
+        var service = new SemanticIndexV2Service(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "one", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "one" } };
+        service.Sync(request);
+        service.Sync(request);
+        string fileId = Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id;
+        string widgetId = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Widget").Id;
+        Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "restoreGauge").Id));
+        // The pre-AST projector recorded the raw declaration line, not the
+        // new compact signature. Keep the same witnessed file and entity IDs.
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(_stateDir, "context-graph.db"), Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using SqliteCommand previous = connection.CreateCommand();
+            previous.CommandText = "UPDATE context_entities SET metadata_json=$metadata WHERE id=$id;";
+            previous.Parameters.AddWithValue("$id", widgetId);
+            previous.Parameters.AddWithValue("$metadata", System.Text.Json.JsonSerializer.Serialize(new
+                { relativePath = relative, signature = legacySignature, line = 1 }));
+            Assert.Equal(1, previous.ExecuteNonQuery());
+        }
+        ContextEntityDto note = graph.CreateEntity(new CreateContextEntityRequest
+            { EntityType = "note", Name = "Fixture owner note", Source = "owner" });
+        var ownerLink = graph.CreateRelation(new CreateContextRelationRequest
+            { FromEntityId = note.Id, ToEntityId = widgetId, RelationType = "USES", Source = "owner" });
+        ExecuteSemanticSql("DROP TABLE semantic_javascript_projection;");
+
+        var projected = new List<string>();
+        index.AfterFileProjectedForTest = projected.Add;
+        var reopened = new SemanticIndexV2Service(_stateDir, index);
+        SemanticRepositorySyncResult result = Assert.Single(reopened.Sync(request).Repositories);
+
+        Assert.False(result.FullRebuild);
+        Assert.Equal(0, result.ChangedFiles);
+        Assert.Equal(new[] { relative }, projected);
+        Assert.Contains(graph.ListEntities("symbol"), item => item.Name == "restoreGauge");
+        ContextEntityDto retained = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Widget");
+        Assert.Equal(widgetId, retained.Id);
+        Assert.Contains(legacySignature, retained.MetadataJson);
+        Assert.Equal(fileId, Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id);
+        Assert.Contains(graph.GetNeighborhood(note.Id)!.OutgoingRelations, relation => relation.Id == ownerLink.Id);
+        Assert.Equal(1L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_projection;"));
+        projected.Clear();
+        reopened.Sync(request);
+        Assert.Empty(projected);
+    }
+
+    [Fact]
+    public void Changed_JavaScript_projection_keeps_an_unrelated_indexed_file_stable()
+    {
+        Write(_repoOne, "src/widget.mjs", "export class\n Widget { oldGauge() {} }");
+        Write(_repoOne, "src/unchanged.py", "def retained_helper(): pass");
+        ContextGraphStore graph = new(_stateDir);
+        var service = new SemanticIndexV2Service(_stateDir, new RepoIndexService(graph));
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "one", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "one" }, VerifyAllHashes = true };
+        service.Sync(request);
+        var old = Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "oldGauge");
+        Assert.Contains("\"line\":2", old.MetadataJson);
+        string stableId = Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "retained_helper").Id;
+
+        Write(_repoOne, "src/widget.mjs", "export class\n Widget { newGauge() {} }");
+        SemanticRepositorySyncResult updated = Assert.Single(service.Sync(request).Repositories);
+
+        Assert.False(updated.FullRebuild);
+        Assert.Equal(1, updated.ChangedFiles);
+        Assert.DoesNotContain(graph.ListEntities("symbol"), symbol => symbol.Name == "oldGauge");
+        Assert.Contains(graph.ListEntities("symbol"), symbol => symbol.Name == "newGauge");
+        Assert.Equal(stableId, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "retained_helper").Id);
+    }
+
+    [Fact]
     public void Adding_a_test_file_is_incremental_and_creates_tests_relation_without_replacing_unchanged_entity()
     {
         Write(_repoOne, "src/TaskStore.cs", "public sealed class TaskStore { public void Create() {} }");

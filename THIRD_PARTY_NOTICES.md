@@ -23,6 +23,7 @@ The GitHub MSI includes the self-contained WinUI desktop application, self-conta
 | ModelContextProtocol.AspNetCore | Apache-2.0 | Server | PaRuX MCP server/ASP.NET integration |
 | Microsoft.ML.OnnxRuntime | MIT | Server | Local ONNX embedding inference |
 | Microsoft.CodeAnalysis.CSharp | MIT | Server | Roslyn C# syntax/semantic analysis used by code-aware tooling |
+| Acornima | BSD-3-Clause (full notice below) | Server | Bounded ECMAScript declaration parsing only; no script execution |
 | Microsoft.ML.OnnxRuntimeGenAI.WinML | MIT | Server | ONNX Runtime GenAI Windows ML worker (`PaRuX.WinMlWorker`) |
 | Microsoft.Windows.AI.MachineLearning | Microsoft Software License Terms - Windows ML Runtime (proprietary; text shipped in the NuGet package as `license.txt`) | Server | Windows ML execution-provider management. Redistribution is limited to the "Distributable Code" section of that license; this row records the terms and is not a legal clearance. |
 | System.Management | MIT | Server | Windows WMI hardware inventory |
@@ -230,3 +231,37 @@ The PaRuX **application** never installs drivers and only talks to them when pre
 | Component | License | How PaRuX uses it |
 |---|---|---|
 | Aniki ReMake (Playnite fullscreen theme by Mike Aniki) | MIT (Copyright (c) 2025 Mike Aniki; as stated by the project owner, not re-read from the upstream repository in this audit) | Design inspiration for the Gaming Home layout only (hero, shelves, focus states). No theme code, XAML, fonts, images or other assets are copied or redistributed; this entry records attribution should any future derivative be added. |
+
+## Acornima (ECMAScript declaration parsing)
+
+Acornima 1.9.1: [upstream license](https://github.com/adams85/acornima/blob/v1.9.1/LICENSE).
+
+```text
+Copyright (c) Adam Simon. All rights reserved.
+BSD 3-Clause License - https://opensource.org/licenses/BSD-3-Clause
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of Acornima nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```

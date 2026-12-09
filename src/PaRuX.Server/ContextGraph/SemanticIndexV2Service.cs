@@ -20,7 +20,7 @@ public sealed partial class SemanticIndexV2Service
     private static readonly Dictionary<(string Database, string Alias), PublicationScope> PublicationScopes = new();
     private static readonly HashSet<string> IndexableExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".cs", ".ts", ".tsx", ".js", ".jsx", ".py", ".java", ".kt", ".go", ".rb",
+        ".cs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".java", ".kt", ".go", ".rb",
         ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".rs",
         ".qml", ".xaml", ".cmake",
         ".json", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".config",
@@ -54,8 +54,11 @@ public sealed partial class SemanticIndexV2Service
     /// </summary>
     internal double FullRebuildChangeRatio { get; set; } = 0.40;
     internal const int FullRebuildMinimumFiles = 200;
-    // Increment whenever the C# declaration projection changes without a source-byte change.
+    // Increment independently whenever a language's declarations can change without a source-byte change.
     private const int CSharpProjectionEpoch = 1;
+    private const int JavaScriptProjectionEpoch = 1;
+    private const string CSharpProjectionTable = "semantic_csharp_projection";
+    private const string JavaScriptProjectionTable = "semantic_javascript_projection";
     private static readonly HashSet<string> ExcludedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "bin", "obj", "node_modules", ".parux-agents", ".vs", "packages", "dist", "build"
@@ -94,7 +97,7 @@ public sealed partial class SemanticIndexV2Service
         lock (Gate)
         {
             if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "semantic_repositories", "semantic_files",
-                "semantic_pending", "semantic_csharp_projection")) return;
+                "semantic_pending", CSharpProjectionTable, JavaScriptProjectionTable)) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
 PRAGMA journal_mode=WAL;
@@ -115,6 +118,12 @@ CREATE TABLE IF NOT EXISTS semantic_files (
 );
 CREATE INDEX IF NOT EXISTS ix_semantic_files_alias ON semantic_files(alias);
 CREATE TABLE IF NOT EXISTS semantic_csharp_projection (
+    alias TEXT PRIMARY KEY COLLATE NOCASE,
+    repository_root TEXT NOT NULL,
+    synced_utc TEXT NOT NULL,
+    epoch INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS semantic_javascript_projection (
     alias TEXT PRIMARY KEY COLLATE NOCASE,
     repository_root TEXT NOT NULL,
     synced_utc TEXT NOT NULL,
@@ -207,7 +216,7 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
             {
                 _index.RemoveRepositoryIndex(existing.RepositoryRoot);
                 using SqliteCommand clear = connection.CreateCommand();
-                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias;";
+                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias;";
                 clear.Parameters.AddWithValue("$alias", alias);
                 clear.ExecuteNonQuery();
             }
@@ -246,7 +255,7 @@ ON CONFLICT(alias) DO UPDATE SET
             using (SqliteCommand files = connection.CreateCommand())
             {
                 files.Transaction = transaction;
-                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias;";
+                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias;";
                 files.Parameters.AddWithValue("$alias", normalized);
                 files.ExecuteNonQuery();
             }
@@ -337,7 +346,7 @@ ON CONFLICT(alias) DO UPDATE SET
         string root = NormalizeRoot(repository.RepositoryRoot);
         Dictionary<string, FileFingerprint> previous;
         HashSet<string> pending;
-        bool hasCompletedSync, csharpProjectionCurrent;
+        bool hasCompletedSync, csharpProjectionCurrent, javaScriptProjectionCurrent;
         lock (snapshot.Lease.Scope)
         lock (Gate)
         {
@@ -353,8 +362,15 @@ ON CONFLICT(alias) DO UPDATE SET
             marker.Parameters.AddWithValue("$alias", repository.Alias);
             string? lastSync = marker.ExecuteScalar() as string;
             hasCompletedSync = lastSync is not null;
-            csharpProjectionCurrent = HasCurrentCSharpProjection(connection, repository.Alias, root, lastSync);
+            csharpProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
+                CSharpProjectionTable, CSharpProjectionEpoch);
+            javaScriptProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
+                JavaScriptProjectionTable, JavaScriptProjectionEpoch);
         }
+
+        bool NeedsProjectionRefresh(string path) =>
+            (!csharpProjectionCurrent && IsCSharp(path))
+            || (!javaScriptProjectionCurrent && JavaScriptDeclarationIndex.SupportsExtension(Path.GetExtension(path).ToLowerInvariant()));
 
         var current = new Dictionary<string, FileFingerprint>(StringComparer.OrdinalIgnoreCase);
         int added = 0, changed = 0, unchanged = 0;
@@ -372,7 +388,7 @@ ON CONFLICT(alias) DO UPDATE SET
             }
 
             bool metadataSame = old.LengthBytes == info.Length && old.LastWriteTicks == info.LastWriteTimeUtc.Ticks;
-            if (metadataSame && !verifyAllHashes && (csharpProjectionCurrent || !IsCSharp(relative)))
+            if (metadataSame && !verifyAllHashes && !NeedsProjectionRefresh(relative))
             {
                 current[relative] = old;
                 unchanged++;
@@ -404,8 +420,8 @@ ON CONFLICT(alias) DO UPDATE SET
         string? ExpectedHash(string path) => current.TryGetValue(path, out var fingerprint) ? fingerprint.Sha256 : null;
         // Interrupted append-only work is itself idempotent and does not enter
         // the replacement journal; an absent epoch witness retries it safely.
-        string[] csharpRefresh = csharpProjectionCurrent ? Array.Empty<string>() : current
-            .Where(pair => IsCSharp(pair.Key) && !pending.Contains(pair.Key) && !BytesChanged(pair))
+        string[] declarationRefresh = csharpProjectionCurrent && javaScriptProjectionCurrent ? Array.Empty<string>() : current
+            .Where(pair => NeedsProjectionRefresh(pair.Key) && !pending.Contains(pair.Key) && !BytesChanged(pair))
             .Select(pair => pair.Key).ToArray();
         List<string> manifestUpserts = current
             .Where(pair => !previous.TryGetValue(pair.Key, out FileFingerprint? old)
@@ -448,8 +464,8 @@ ON CONFLICT(alias) DO UPDATE SET
                     cancellationToken, ExpectedHash);
             }
 
-            if (!full && csharpRefresh.Length > 0)
-                _index.AppendVerifiedDeclarations(root, csharpRefresh, cancellationToken, ExpectedHash);
+            if (!full && declarationRefresh.Length > 0)
+                _index.AppendVerifiedDeclarations(root, declarationRefresh, cancellationToken, ExpectedHash);
             synced = DateTime.UtcNow;
             PersistManifest(repository.Alias, root, current, manifestUpserts, removed, synced, full, cancellationToken);
         }
@@ -471,20 +487,22 @@ ON CONFLICT(alias) DO UPDATE SET
     private static bool IsCSharp(string path) =>
         string.Equals(Path.GetExtension(path), ".cs", StringComparison.OrdinalIgnoreCase);
 
-    private static bool HasCurrentCSharpProjection(SqliteConnection connection, string alias, string root, string? lastSync)
+    private static bool HasCurrentDeclarationProjection(SqliteConnection connection, string alias, string root,
+        string? lastSync, string table, int currentEpoch)
     {
         using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT repository_root,synced_utc,epoch FROM semantic_csharp_projection WHERE alias=$alias;";
+        // Table is one of the internal parser-witness identifiers, never user input.
+        command.CommandText = $"SELECT repository_root,synced_utc,epoch FROM {table} WHERE alias=$alias;";
         command.Parameters.AddWithValue("$alias", alias);
         using SqliteDataReader reader = command.ExecuteReader();
         if (!reader.Read() || !string.Equals(reader.GetString(0), root, StringComparison.Ordinal))
             return false;
         long epoch = reader.GetInt64(2);
-        if (epoch > CSharpProjectionEpoch)
-            throw new InvalidDataException("The C# projection was written by a newer PaRuX version.");
+        if (epoch > currentEpoch)
+            throw new InvalidDataException("The declaration projection was written by a newer PaRuX version.");
         // Older binaries update the manifest's sync timestamp but cannot update this
         // witness. Their next upgrade must not trust the previous parser's projection.
-        return epoch == CSharpProjectionEpoch && lastSync is not null
+        return epoch == currentEpoch && lastSync is not null
             && string.Equals(reader.GetString(1), lastSync, StringComparison.Ordinal);
     }
 
@@ -609,18 +627,24 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
                 update.ExecuteNonQuery();
             }
             // The legacy full rebuild is not a fingerprint-verified publication.
-            // A later explicit incremental sync witnesses the new C# epoch.
+            // A later explicit incremental sync witnesses the current parser epochs.
             if (!full)
-            using (SqliteCommand witness = connection.CreateCommand())
             {
+                WriteDeclarationWitness(CSharpProjectionTable, CSharpProjectionEpoch);
+                WriteDeclarationWitness(JavaScriptProjectionTable, JavaScriptProjectionEpoch);
+            }
+
+            void WriteDeclarationWitness(string table, int epoch)
+            {
+                using SqliteCommand witness = connection.CreateCommand();
                 witness.Transaction = transaction;
-                witness.CommandText = @"INSERT INTO semantic_csharp_projection(alias,repository_root,synced_utc,epoch)
+                witness.CommandText = $@"INSERT INTO {table}(alias,repository_root,synced_utc,epoch)
 VALUES($alias,$root,$synced,$epoch)
 ON CONFLICT(alias) DO UPDATE SET repository_root=excluded.repository_root,synced_utc=excluded.synced_utc,epoch=excluded.epoch;";
                 witness.Parameters.AddWithValue("$alias", alias);
                 witness.Parameters.AddWithValue("$root", root);
                 witness.Parameters.AddWithValue("$synced", synced.ToString("O"));
-                witness.Parameters.AddWithValue("$epoch", CSharpProjectionEpoch);
+                witness.Parameters.AddWithValue("$epoch", epoch);
                 witness.ExecuteNonQuery();
             }
             // Leave the earlier pending journal/full-rebuild marker intact on rollback.

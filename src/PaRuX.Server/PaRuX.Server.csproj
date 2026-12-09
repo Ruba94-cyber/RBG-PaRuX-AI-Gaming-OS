@@ -51,6 +51,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
+    <!-- Syntax-only ECMAScript declarations; no JavaScript execution engine. -->
+    <PackageReference Include="Acornima" Version="1.9.1" />
     <!-- Windows DPAPI for the opt-in remote-provider API key. That credential can bill the user's
          account, so it is encrypted for the current user rather than written beside the config in
          clear text; this project targets net10.0 (not net10.0-windows), where ProtectedData is not
