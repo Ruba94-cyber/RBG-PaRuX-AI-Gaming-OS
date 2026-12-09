@@ -1,3 +1,16 @@
+## 2026-12-09 -- Preserve bounded Unicode audit message fields
+
+- This commit (base `d9829a9a`) bounds the audit text sanitizer's output
+  without copying the entire input, keeps complete Unicode scalars at
+  the field boundary, flattens control characters and replaces
+  malformed UTF-16 before storage. Audit review admits only the
+  bounded control-free fields defined by the existing log writer.
+- 113 focused managed audit, role and plan tests passed. A reopened
+  real local test log matched the emitted and checkpointed bounded
+  text. The local legacy hash format is unchanged and no evidence
+  is rewritten. This is not an independent audit anchor. Native
+  NTFS permissions and real Corporate acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Measure real Python and TypeScript parser pipes in one mixed index
 
 - This commit (base `1f9afe26`) adds the explicit

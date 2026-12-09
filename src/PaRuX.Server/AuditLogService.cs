@@ -247,11 +247,30 @@ public sealed class AuditLogService
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
     }
 
-    private static string Clip(string value)
+    private static string Clip(string? value)
     {
-        string flat = new string((value ?? string.Empty).Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
-        return flat.Length <= MaximumFieldLength ? flat : flat[..MaximumFieldLength];
+        ReadOnlySpan<char> source = value.AsSpan();
+        int start = 0, end = source.Length;
+        while (start < end && (char.IsControl(source[start]) || char.IsWhiteSpace(source[start]))) start++;
+        while (end > start && (char.IsControl(source[end - 1]) || char.IsWhiteSpace(source[end - 1]))) end--;
+        Span<char> output = stackalloc char[MaximumFieldLength];
+        int written = 0;
+        for (int i = start; i < end && written < output.Length; i++)
+        {
+            char next = source[i];
+            if (char.IsHighSurrogate(next) && i + 1 < end && char.IsLowSurrogate(source[i + 1]))
+            {
+                if (output.Length - written < 2) break; // Never split a scalar at the field limit.
+                output[written++] = next;
+                output[written++] = source[++i];
+            }
+            else output[written++] = char.IsControl(next) ? ' ' : char.IsSurrogate(next) ? '\uFFFD' : next;
+        }
+        return new string(output[..written]);
     }
+
+    private static bool IsStoredField(string? value) =>
+        value is { Length: <= MaximumFieldLength } && !value.Any(char.IsControl);
 
     private IReadOnlyList<AuditEntry> ReadAll(out int unreadable)
     {
@@ -266,8 +285,10 @@ public sealed class AuditLogService
             try
             {
                 AuditEntry? entry = ReadExactAuditObject<AuditEntry>(line, EntryFields);
-                if (entry is null || entry.Action == null || entry.Subject == null || entry.Detail == null ||
-                    entry.PreviousHash == null || entry.Hash == null) unreadable++;
+                // The legacy hash uses line delimiters. Only the single-line fields
+                // written by the audit store belong to the verified evidence format.
+                if (entry is null || !IsStoredField(entry.Action) || !IsStoredField(entry.Subject)
+                    || !IsStoredField(entry.Detail) || entry.PreviousHash == null || entry.Hash == null) unreadable++;
                 else list.Add(entry);
             }
             catch (JsonException) { unreadable++; }

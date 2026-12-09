@@ -98,6 +98,24 @@ public sealed class AuditLogServiceTests : IDisposable
     }
 
     [Fact]
+    public void New_fields_preserve_whole_unicode_scalars_and_match_reopened_evidence()
+    {
+        var log = new AuditLogService(FilePath);
+        int limit = AuditLogService.MaximumFieldLength;
+        string pair = char.ConvertFromUtf32(0x1F4D6);
+        string almostFull = new('a', limit - 1);
+        AuditEntry written = log.Append(almostFull + pair + "trailing", new string('b', limit - 2) + pair,
+            " \n A\tB " + '\uD800' + " end \r");
+        Assert.Equal(almostFull, written.Action);
+        Assert.EndsWith(pair, written.Subject);
+        Assert.Equal(limit, written.Subject.Length);
+        Assert.Equal("A B \uFFFD end", written.Detail);
+        var reopened = new AuditLogService(FilePath).ReviewRecent(1);
+        Assert.True(reopened.Verification.Checkpointed);
+        Assert.Equal(written.Detail, Assert.Single(reopened.Recent).Detail);
+    }
+
+    [Fact]
     public void Recent_is_newest_first_and_bounded()
     {
         var log = new AuditLogService(FilePath);
