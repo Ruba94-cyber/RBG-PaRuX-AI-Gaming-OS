@@ -1,3 +1,17 @@
+## 2026-12-09 -- Generate one next storyboard scene in normal Chat
+
+- This commit (base `0523cee5`) adds the English/Italian normal-chat
+  commands “Render the next storyboard scene” and “Genera la prossima
+  scena dello storyboard”, plus `/character story render-next`. It
+  keeps verified earlier clips and stops after the next missing clip
+  is generated and verified. It does not emit a montage, and later
+  scenes keep their state. The bounded default and explicit whole
+  board commands still use their existing budgets.
+- 216 focused Linux-managed storyboard, media receipt and release
+  plan tests passed with no failures or skips. Desktop Chat wiring
+  was syntax-checked only. Real same-chat stitching, image/video
+  inference, Stop and Gaming behavior on Windows remain NOT RUN.
+
 ## 2026-12-09 -- Verify Desktop Computer Use receipts against the current attempt
 
 - This commit (base `e23acd00`) issues an opaque logical run ID from

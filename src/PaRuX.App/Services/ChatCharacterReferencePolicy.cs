@@ -39,6 +39,7 @@ internal static class ChatCharacterReferencePolicy
     internal const int MaximumNarrationTextLength = 220;
     internal const int MaximumNewScenesPerRender = 3;
     internal const string RenderWholeBoard = "render-all";
+    internal const string RenderNextScene = "render-next";
     internal const long MaximumBytes = 20L * 1024 * 1024;
 
     private static readonly Regex SameCharacter = new(
@@ -179,6 +180,7 @@ internal static class ChatCharacterReferencePolicy
         return text.ToLowerInvariant() switch
         {
             "render all storyboard scenes" or "genera tutte le scene dello storyboard" => RenderWholeBoard,
+            "render the next storyboard scene" or "genera la prossima scena dello storyboard" => RenderNextScene,
             "check the storyboard clips" or "controlla le clip dello storyboard" => "check",
             "export the storyboard without narration" or "esporta lo storyboard senza narrazione" => "assemble",
             _ => null
@@ -372,7 +374,7 @@ internal static class ChatCharacterReferencePolicy
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
         if ((command is "show" or "check" or "assemble" or "assemble-narrated" or "runtime"
-            or "render" or RenderWholeBoard or "restore") && value.Length == 0)
+            or "render" or RenderWholeBoard or RenderNextScene or "restore") && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
@@ -569,7 +571,7 @@ internal static class ChatCharacterReferencePolicy
     // The existing command stays a small batch. Only the exact whole-board command
     // can spend up to the board's bounded scene count in this interactive run.
     internal static int StoryRenderSceneBudget(string operation, int sceneCount) => Math.Clamp(sceneCount, 0,
-        operation switch { "render" => MaximumNewScenesPerRender, RenderWholeBoard => MaximumScenes, _ => 0 });
+        operation switch { "render" => MaximumNewScenesPerRender, RenderWholeBoard => MaximumScenes, RenderNextScene => 1, _ => 0 });
 
     internal enum SceneRenderStage { Image, Video, Verify, Busy, Ambiguous }
 
