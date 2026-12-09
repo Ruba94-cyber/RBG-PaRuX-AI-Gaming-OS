@@ -141,7 +141,7 @@ public static class PlayniteEndpoints
                 || !PlayniteLauncher.IsStrongDisplayId(request.StableDisplayId))
                 return Results.BadRequest(new { error = "An exact connected TV identity is required." });
             PlayniteLaunchResultDto result = launcher.LaunchForConnectedTv(
-                session.Component(true), settings.Get(), request.DisplayId, request.StableDisplayId,
+                session.Component(true), settings, request.DisplayId, request.StableDisplayId,
                 () => !ct.IsCancellationRequested && !session.GameRunningAtDispatch && !runtime.GamingMode);
             if (result.Outcome == "refused") return Results.Conflict(result);
             session.Boost();

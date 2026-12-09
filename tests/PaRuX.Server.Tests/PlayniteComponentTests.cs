@@ -353,6 +353,52 @@ public sealed class PlayniteLauncherTests
         finally { Directory.Delete(dir, recursive: true); }
     }
 
+    [Theory]
+    [InlineData("disable")]
+    [InlineData("skip")]
+    [InlineData("cancelled")]
+    [InlineData("unchanged")]
+    public void Connected_tv_rechecks_persisted_opt_in_after_the_exact_display_probe(string change)
+    {
+        var (_, host, env, component, dir) = Make();
+        try
+        {
+            var settings = new PlayniteSettingsStore(Path.Combine(dir, "fixture-settings.json"));
+            Assert.Null(settings.Save(new PlayniteSettingsDto { ConsoleStartsPlaynite = true }).Error);
+            int observed = 0;
+            using var cancellation = new CancellationTokenSource();
+            var launcher = new PlayniteLauncher(host, env, _ => true, (_, _) =>
+            {
+                observed++;
+                if (change == "disable")
+                {
+                    PlayniteSettingsDto current = settings.Get();
+                    current.ConsoleStartsPlaynite = false;
+                    Assert.Null(settings.Save(current).Error);
+                }
+                else if (change == "skip") Assert.True(settings.SetSkipped(true));
+                else if (change == "cancelled") cancellation.Cancel();
+                return true;
+            });
+            PlayniteLaunchResultDto result = launcher.LaunchForConnectedTv(component, settings,
+                "display:fixture", "ABC1234-001122334455", canDispatch: () => !cancellation.IsCancellationRequested);
+
+            Assert.Equal(1, observed);
+            Assert.Empty(host.Focused);
+            if (change == "unchanged")
+            {
+                Assert.Equal("started", result.Outcome);
+                Assert.EndsWith("Playnite.FullscreenApp.exe", Assert.Single(host.Starts).Exe);
+            }
+            else
+            {
+                Assert.Equal("refused", result.Outcome);
+                Assert.Empty(host.Starts);
+            }
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     [Fact]
     public void Desktop_start_uses_the_install_folder_as_working_directory()
     {

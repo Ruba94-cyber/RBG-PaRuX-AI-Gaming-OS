@@ -1,3 +1,18 @@
+## 2026-12-09 -- Recheck live TV launch permission before starting Playnite
+
+- This commit (base `52a8ce94`) rechecks the saved Console
+  opt-in and Skip after the Playnite absence and exact-display
+  observations. Cancellation and Gaming are checked after reading
+  that setting. A completed disable or Skip during an in-flight
+  TV probe prevents launch without focusing another window.
+  Manual and PaRuX-startup behavior are unchanged.
+- 79 focused Release managed tests passed, zero failed/skipped,
+  including four settings-store and launcher scenarios for
+  disable, Skip, cancellation and unchanged Fullscreen. Seven
+  plan contracts also passed in an exact-filter repeat.
+  TV startup, live hot plug, WinUI and actual Playnite or
+  controller behavior are NOT RUN; no process or game was launched.
+
 ## 2026-12-09 -- Project exact TypeScript getters and setters
 
 - This commit (base `a8c98f31`) projects named class and

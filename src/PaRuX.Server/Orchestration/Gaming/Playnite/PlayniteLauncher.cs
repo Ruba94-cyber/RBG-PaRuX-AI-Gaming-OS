@@ -136,6 +136,17 @@ internal sealed class PlayniteLauncher
         LaunchCore(component, settings, PlayniteModes.Console, displayId, explicitRequest: false, requireConnectedDisplay: true,
             stableDisplayId, canDispatch);
 
+    internal PlayniteLaunchResultDto LaunchForConnectedTv(PlayniteComponentDto component, PlayniteSettingsStore settings,
+        string? displayId, string? stableDisplayId, Func<bool> canDispatch) =>
+        LaunchForConnectedTv(component, settings.Get(), displayId, stableDisplayId, () =>
+        {
+            // A persisted opt-out/Skip while the process or display probes were
+            // running supersedes the settings captured at request admission.
+            PlayniteSettingsDto current = settings.Get();
+            // Check the live request and Gaming gates after acquiring the latest settings.
+            return current.ConsoleStartsPlaynite && !current.Skipped && canDispatch();
+        });
+
     private PlayniteLaunchResultDto LaunchCore(PlayniteComponentDto component, PlayniteSettingsDto settings,
         string? requestedMode, string? requestedDisplay, bool explicitRequest, bool requireConnectedDisplay, string? stableDisplayId, Func<bool>? canDispatch)
     {
