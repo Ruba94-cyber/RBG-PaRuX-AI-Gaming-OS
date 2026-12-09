@@ -196,6 +196,21 @@ internal static class CandidateEvaluationProfileCatalog
         RouteRole = CandidateCodingDiagnosticSuite.RouteRole
     };
 
+    internal static CandidateEvaluationProfileDefinition ToolUseDiagnostic { get; } = ReasoningDiagnostic with
+    {
+        Capability = CandidateEvaluationScope.ToolUseDiagnosticCapability,
+        QualitySuiteId = CandidateEvaluationScope.ToolUseDiagnosticSuiteId,
+        QualitySuiteVersion = CandidateEvaluationScope.ToolUseDiagnosticVersion,
+        QualitySuiteSha256 = CandidateToolUseDiagnosticSuite.SuiteSha256,
+        QualityProfileId = CandidateEvaluationScope.ToolUseDiagnosticProfileId,
+        QualityProfileVersion = CandidateEvaluationScope.ToolUseDiagnosticVersion,
+        QualityProfileSha256 = CandidateToolUseDiagnosticSuite.ProfileSha256,
+        QualityWorkloadFingerprint = CandidateToolUseDiagnosticSuite.WorkloadFingerprint,
+        QualityCases = CandidateToolUseDiagnosticSuite.Cases,
+        QualityExpectedCaseCount = CandidateToolUseDiagnosticSuite.Cases.Count,
+        RouteRole = CandidateToolUseDiagnosticSuite.RouteRole
+    };
+
     private static CandidateEvaluationProfileDefinition GeneralChatV1Historical { get; } = GeneralChat with
     {
         QualitySuiteVersion = 1,
@@ -229,6 +244,11 @@ internal static class CandidateEvaluationProfileCatalog
     internal static bool TryResolveStoredQualityEvidence(CandidateQualityEvidence evidence,
         out CandidateEvaluationProfileDefinition profile)
     {
+        if (ToolUseDiagnostic.MatchesQualitySuiteIdentity(evidence))
+        {
+            profile = ToolUseDiagnostic;
+            return true;
+        }
         if (CodingDiagnostic.MatchesQualitySuiteIdentity(evidence))
         {
             profile = CodingDiagnostic;
@@ -262,7 +282,8 @@ internal static class CandidateEvaluationProfileCatalog
     internal static bool TryResolveQualityEvidence(CandidateQualityEvidence evidence,
         out CandidateEvaluationProfileDefinition profile)
     {
-        profile = evidence.Capability == CodingDiagnostic.Capability ? CodingDiagnostic
+        profile = evidence.Capability == ToolUseDiagnostic.Capability ? ToolUseDiagnostic
+            : evidence.Capability == CodingDiagnostic.Capability ? CodingDiagnostic
             : evidence.Capability == ReasoningDiagnostic.Capability ? ReasoningDiagnostic
             : evidence.Capability == GeneralChat.Capability ? GeneralChat : ChatInstructionFollowingSmoke;
         return evidence.Capability == profile.Capability
@@ -273,7 +294,8 @@ internal static class CandidateEvaluationProfileCatalog
     internal static bool TryResolveQualityProfileId(string? profileId,
         out CandidateEvaluationProfileDefinition profile)
     {
-        profile = profileId == CodingDiagnostic.QualityProfileId ? CodingDiagnostic
+        profile = profileId == ToolUseDiagnostic.QualityProfileId ? ToolUseDiagnostic
+            : profileId == CodingDiagnostic.QualityProfileId ? CodingDiagnostic
             : profileId == ReasoningDiagnostic.QualityProfileId ? ReasoningDiagnostic
             : profileId == GeneralChat.QualityProfileId ? GeneralChat : ChatInstructionFollowingSmoke;
         return profileId == profile.QualityProfileId;

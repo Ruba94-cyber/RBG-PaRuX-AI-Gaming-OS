@@ -180,14 +180,15 @@ internal sealed class CandidateTextQualityRunner : IProfiledCandidateTextQuality
                         TextQualityCompletion completion = await session.CompleteAsync(item, caseCts.Token)
                             .ConfigureAwait(false);
                         string reason = completion.FinishReason;
-                        bool validReason = reason is "stop" or "length";
+                        bool terminal = reason == "stop" || item.OfferFixtureTool && reason == "tool_calls";
+                        bool validReason = terminal || reason == "length";
                         result = new CandidateQualityCaseResult
                         {
                             CaseId = item.Id, Critical = item.Critical,
                             FinishReason = validReason ? reason : string.IsNullOrEmpty(reason) ? "missing" : "invalid",
                             Truncated = reason == "length",
-                            Outcome = reason == "stop" && !string.IsNullOrWhiteSpace(completion.Content)
-                                ? ValidateAnswer(profile, index, item, completion.Content) ? "pass" : "fail"
+                            Outcome = terminal && !string.IsNullOrWhiteSpace(completion.Content)
+                                ? reason == item.ExpectedFinishReason && ValidateAnswer(profile, index, item, completion.Content) ? "pass" : "fail"
                                 : reason == "length" || string.IsNullOrEmpty(reason) ? "inconclusive" : "error"
                         };
                     }
@@ -363,6 +364,8 @@ internal sealed class LlamaCandidateTextQualityRuntime : ITextQualityRuntime
             CandidateReasoningDiagnosticSuite.RouteRole, CandidateReasoningDiagnosticSuite.WorkloadFingerprint, cancellationToken),
         CandidateEvaluationScope.CodingDiagnosticProfileId => ResolveExactAsync(modelPath,
             CandidateCodingDiagnosticSuite.RouteRole, CandidateCodingDiagnosticSuite.WorkloadFingerprint, cancellationToken),
+        CandidateEvaluationScope.ToolUseDiagnosticProfileId => ResolveExactAsync(modelPath,
+            CandidateToolUseDiagnosticSuite.RouteRole, CandidateToolUseDiagnosticSuite.WorkloadFingerprint, cancellationToken),
         _ => Task.FromResult(new TextQualityRuntimeResolution(null, "actual_launch_unavailable"))
     };
 
@@ -578,6 +581,7 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
             CandidateRequestParity.Apply(payload, CandidateRequestParity.Frozen(item.Prompt),
                 item.MaxTokensOverride ?? CandidateTextQualitySuite.MaxTokens,
                 await SupportedEffortsAsync(cancellationToken).ConfigureAwait(false));
+            if (item.OfferFixtureTool) CandidateToolUseDiagnosticSuite.AddInertTool(payload);
             body = payload.ToJsonString();
         }
         else
@@ -599,7 +603,9 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
             cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) throw new IOException("Local quality runtime request failed.");
         byte[] bytes = await ReadBoundedAsync(response, cancellationToken).ConfigureAwait(false);
-        return ParseCompletion(bytes, _alias);
+        return item.OfferFixtureTool
+            ? CandidateToolUseDiagnosticSuite.ParseResponse(bytes, _alias)
+            : ParseCompletion(bytes, _alias);
     }
 
     public async Task<TextPerformanceCompletion> MeasureAsync(CancellationToken cancellationToken)

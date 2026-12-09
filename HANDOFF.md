@@ -1,3 +1,16 @@
+## 2026-12-09 — Check which tool a local model chooses without executing it
+
+- Model Hub offers four bounded tool-selection and restraint cases on the exact
+  managed Candidate. The only offered function is an inert synthetic catalog
+  lookup; the diagnostic has no tool dispatcher or external provider fallback.
+  Scoring records the observed terminal reason and validates the exact alias,
+  function and arguments without retaining model responses or executing calls.
+- Diagnostic evidence grants no speed, comparison eligibility or promotion.
+  Existing text-only cases still refuse nonempty tool calls.
+- Linux Release: 373 xUnit tests passed, including all 7 plan contracts.
+  Native WinUI, a real local tool-capable model and live tool workflows remain
+  NOT RUN. AUTO remains off.
+
 ## 2026-12-09 — Never sweep shared TEMP when starting server tests
 
 - The test initializer no longer enumerates or deletes other directories in shared

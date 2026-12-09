@@ -719,6 +719,7 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
     [Theory]
     [InlineData(CandidateEvaluationScope.ReasoningDiagnosticProfileId)]
     [InlineData(CandidateEvaluationScope.CodingDiagnosticProfileId)]
+    [InlineData(CandidateEvaluationScope.ToolUseDiagnosticProfileId)]
     public async Task Specialist_job_persists_without_speed_eligibility_or_promotion(string profileId)
     {
         Assert.True(CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(profileId, out var profile));
@@ -737,7 +738,7 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
             record.ExpectedCaseCount = record.PassCount = profile.QualityExpectedCaseCount;
             record.Cases = profile.QualityCases.Select(item => new CandidateQualityCaseResult
             {
-                CaseId = item.Id, Critical = item.Critical, Outcome = "pass", FinishReason = "stop"
+                CaseId = item.Id, Critical = item.Critical, Outcome = "pass", FinishReason = item.ExpectedFinishReason
             }).ToList();
             bool committed = await _evidence.TryCommitQualityAsync(record, ct);
             return new("Completed", committed, record, record.InvocationId);
@@ -766,6 +767,7 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
     [Theory]
     [InlineData("Completed", CandidateEvaluationScope.ReasoningDiagnosticCapability, false)]
     [InlineData("Completed", CandidateEvaluationScope.CodingDiagnosticCapability, false)]
+    [InlineData("Completed", CandidateEvaluationScope.ToolUseDiagnosticCapability, false)]
     [InlineData("Completed", CandidateGeneralChatQualitySuite.Capability, true)]
     [InlineData("Failed", CandidateGeneralChatQualitySuite.Capability, false)]
     [InlineData("Cancelled", CandidateGeneralChatQualitySuite.Capability, false)]

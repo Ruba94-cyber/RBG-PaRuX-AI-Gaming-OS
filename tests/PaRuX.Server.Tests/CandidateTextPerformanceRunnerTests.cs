@@ -74,6 +74,7 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
     [Theory]
     [InlineData(CandidateEvaluationScope.ReasoningDiagnosticProfileId)]
     [InlineData(CandidateEvaluationScope.CodingDiagnosticProfileId)]
+    [InlineData(CandidateEvaluationScope.ToolUseDiagnosticProfileId)]
     public async Task Quality_only_diagnostic_cannot_start_a_performance_run(string profileId)
     {
         var runtime = new FakeRuntime((_, _) => throw new InvalidOperationException("No performance call"));

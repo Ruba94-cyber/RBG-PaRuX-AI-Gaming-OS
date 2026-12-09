@@ -20,7 +20,7 @@ public sealed class CandidateQualityCaseResult
     /// <summary>pass, fail, inconclusive, or error.</summary>
     public string Outcome { get; set; } = string.Empty;
     public bool Critical { get; set; }
-    /// <summary>Only stop permits a passing v2 case; missing is represented by an empty string.</summary>
+    /// <summary>The observed terminal reason. Text cases require stop; a registered inert tool-selection case can require tool_calls.</summary>
     public string FinishReason { get; set; } = string.Empty;
     public bool Truncated { get; set; }
 }

@@ -264,6 +264,29 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task Tool_selection_diagnostic_records_actual_finish_and_does_not_count_plain_text_as_a_call()
+    {
+        var runtime = new FakeRuntime((item, _) => Task.FromResult(new TextQualityCompletion(item.Expected,
+            item.Id == "exact-slot" ? "stop" : item.ExpectedFinishReason))) { DiagnosticAvailable = true };
+        var run = await Runner(runtime).RunProfileAsync(_candidate.Key, "model.gguf",
+            CandidateEvaluationScope.ToolUseDiagnosticProfileId, CancellationToken.None);
+        Assert.True(run.Committed);
+        Assert.Equal("Completed", run.Status);
+        Assert.Equal(0, runtime.StandardResolutions);
+        var saved = Assert.Single(_ledger.Load().Quality);
+        Assert.Equal(CandidateEvaluationScope.ToolUseDiagnosticCapability, saved.Capability);
+        Assert.Equal(4, saved.Cases.Count);
+        Assert.Equal(3, saved.PassCount);
+        var refused = Assert.Single(saved.Cases, item => item.Outcome != "pass");
+        Assert.Equal("exact-slot", refused.CaseId);
+        Assert.Equal("stop", refused.FinishReason);
+        Assert.Equal("tool_calls", Assert.Single(saved.Cases, item => item.CaseId == "chosen-slot").FinishReason);
+        string ledger = File.ReadAllText(Path.Combine(_root, "state", CandidateEvidenceStore.FileName));
+        Assert.DoesNotContain("A-012", ledger);
+        Assert.DoesNotContain("C-031", ledger);
+    }
+
+    [Fact]
     public async Task General_chat_profile_refuses_without_an_exact_actual_launch_and_reports_why()
     {
         var runtime = new FakeRuntime((item, _) => Task.FromResult(new TextQualityCompletion(item.Expected, "stop")))

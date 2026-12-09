@@ -163,8 +163,9 @@ internal sealed class CandidateEvidenceStore
                 CandidateQualityCaseResult result = item.Cases[index];
                 CandidateTextQualitySuite.Case expected = profile.QualityCases[index];
                 if (result.CaseId != expected.Id || result.Critical != expected.Critical
-                    || result.FinishReason is not ("stop" or "length" or "missing" or "invalid" or "error")
-                    || (result.Outcome == "pass" && (result.FinishReason != "stop" || result.Truncated))
+                    || (result.FinishReason is not ("stop" or "length" or "missing" or "invalid" or "error")
+                        && (!expected.OfferFixtureTool || result.FinishReason != "tool_calls"))
+                    || (result.Outcome == "pass" && (result.FinishReason != expected.ExpectedFinishReason || result.Truncated))
                     || (result.FinishReason == "length" && !result.Truncated))
                     throw new InvalidDataException("Invalid v2 Candidate quality case metadata.");
             }

@@ -54,14 +54,19 @@ public static class CandidateEvaluationScope
     public const string CodingDiagnosticProfileId = "parux.candidate-quality.coding-diagnostic";
     public const int CodingDiagnosticVersion = 1;
 
+    public const string ToolUseDiagnosticCapability = "chat.tool-selection.diagnostic.v1";
+    public const string ToolUseDiagnosticSuiteId = "parux.chat.tool-selection.diagnostic";
+    public const string ToolUseDiagnosticProfileId = "parux.candidate-quality.tool-selection-diagnostic";
+    public const int ToolUseDiagnosticVersion = 1;
+
     public static bool IsSpecialistDiagnosticCapability(string? capability) =>
-        capability is ReasoningDiagnosticCapability or CodingDiagnosticCapability;
+        capability is ReasoningDiagnosticCapability or CodingDiagnosticCapability or ToolUseDiagnosticCapability;
 
     public static bool IsSpecialistDiagnosticProfile(string? profileId) =>
-        profileId is ReasoningDiagnosticProfileId or CodingDiagnosticProfileId;
+        profileId is ReasoningDiagnosticProfileId or CodingDiagnosticProfileId or ToolUseDiagnosticProfileId;
 
     public static bool IsSpecialistDiagnosticSuite(string? suiteId) =>
-        suiteId is ReasoningDiagnosticSuiteId or CodingDiagnosticSuiteId;
+        suiteId is ReasoningDiagnosticSuiteId or CodingDiagnosticSuiteId or ToolUseDiagnosticSuiteId;
 
     public static bool IsExactSpecialistDiagnostic(string? capability, string? suiteId, int? suiteVersion,
         string? profileId, int? profileVersion) => capability switch
@@ -72,6 +77,9 @@ public static class CandidateEvaluationScope
         CodingDiagnosticCapability => suiteId == CodingDiagnosticSuiteId
             && suiteVersion == CodingDiagnosticVersion && profileId == CodingDiagnosticProfileId
             && profileVersion == CodingDiagnosticVersion,
+        ToolUseDiagnosticCapability => suiteId == ToolUseDiagnosticSuiteId
+            && suiteVersion == ToolUseDiagnosticVersion && profileId == ToolUseDiagnosticProfileId
+            && profileVersion == ToolUseDiagnosticVersion,
         _ => false
     };
 }
@@ -95,8 +103,8 @@ public sealed class CandidateEvaluationJobStatus
     public double? DecodeTokensPerSecond { get; set; }
     public double? CompletionMilliseconds { get; set; }
     public double? TimeToFirstTokenMilliseconds { get; set; }
-    /// <summary>Optional for legacy summaries; when present, identifies the exact quality capability/suite
-    /// and paired local performance workload used by this job.</summary>
+    /// <summary>Optional for legacy summaries; identifies the exact quality scope and, where applicable,
+    /// the paired local performance workload used by this job.</summary>
     public string? Capability { get; set; }
     public string? QualitySuiteId { get; set; }
     public int? QualitySuiteVersion { get; set; }

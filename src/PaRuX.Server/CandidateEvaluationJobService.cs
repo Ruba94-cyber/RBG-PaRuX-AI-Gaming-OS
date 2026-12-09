@@ -515,7 +515,8 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             && e.FailCount + e.PassCount == e.ExpectedCaseCount && e.InconclusiveCount == 0
             && e.ErrorCount == 0 && e.Cases.Count == e.ExpectedCaseCount
             && e.Cases.Select(c => c.CaseId).SequenceEqual(profile.QualityCases.Select(c => c.Id))
-            && e.Cases.All(c => c.FinishReason == "stop" && !c.Truncated)
+            && e.Cases.Zip(profile.QualityCases).All(pair => !pair.First.Truncated
+                && pair.First.FinishReason == pair.Second.ExpectedFinishReason)
             && QualityRunAboveProfileFloor(e, profile);
     }
 

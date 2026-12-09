@@ -198,6 +198,7 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
     [InlineData(null)]
     [InlineData(CandidateEvaluationScope.ReasoningDiagnosticProfileId)]
     [InlineData(CandidateEvaluationScope.CodingDiagnosticProfileId)]
+    [InlineData(CandidateEvaluationScope.ToolUseDiagnosticProfileId)]
     public async Task EvaluationJobRoutesRequireDesktopTokenAndRejectUnsafeOrUnknownCandidates(string? profileId)
     {
         ModelDiscoveryCandidate candidate = Candidate(1);

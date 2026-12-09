@@ -20,7 +20,8 @@ internal static class CandidateTextQualitySuite
 
     internal sealed record Case(string Id, string Prompt, string Expected, bool Critical, bool Json,
         string? SystemPrompt = null, int? SeedOverride = null, int? MaxTokensOverride = null,
-        string Category = "instruction-following", bool ProductionRequestParity = false);
+        string Category = "instruction-following", bool ProductionRequestParity = false,
+        bool OfferFixtureTool = false, string ExpectedFinishReason = "stop");
 
     internal static readonly IReadOnlyList<Case> Cases = Array.AsReadOnly(new[]
     {

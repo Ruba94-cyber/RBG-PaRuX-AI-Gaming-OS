@@ -3585,6 +3585,8 @@ namespace PaRuX.Views
                     "ModelHub_CandidateEvaluationScope_ReasoningDiagnostic", CandidateEvaluationScope.ReasoningDiagnosticProfileId);
                 AddDiagnostic(StartItalian ? "Diagnostica coding (8 casi)" : "Coding diagnostic (8 cases)",
                     "ModelHub_CandidateEvaluationScope_CodingDiagnostic", CandidateEvaluationScope.CodingDiagnosticProfileId);
+                AddDiagnostic(StartItalian ? "Diagnostica scelta strumenti (4 casi)" : "Tool selection diagnostic (4 cases)",
+                    "ModelHub_CandidateEvaluationScope_ToolUseDiagnostic", CandidateEvaluationScope.ToolUseDiagnosticProfileId);
                 content.Children.Add(new TextBlock
                 {
                     Text = StartItalian
@@ -4069,6 +4071,12 @@ namespace PaRuX.Views
                         + CandidateEvaluationScope.ChatInstructionFollowingCapability
                         + "; a separate General chat qualification profile covers standard × balanced text tasks. Neither an available profile nor this provisional fit establishes a recommendation, coding, tool-use or RAG quality.";
             }
+
+            if (CandidateEvaluationStatusText.IsSpecialistDiagnostic(status)
+                && status.Capability == CandidateEvaluationScope.ToolUseDiagnosticCapability)
+                return StartItalian
+                    ? "Ambito dell'evidenza: 4 prove sulla scelta di uno strumento simulato. Non eseguono strumenti, non misurano velocità e non promuovono il modello."
+                    : "Evidence scope: 4 checks on choosing a simulated tool. They do not execute tools, measure speed or promote the model.";
 
             if (CandidateEvaluationStatusText.IsSpecialistDiagnostic(status))
                 return status.Capability == CandidateEvaluationScope.CodingDiagnosticCapability

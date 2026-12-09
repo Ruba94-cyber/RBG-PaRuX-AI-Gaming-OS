@@ -43,9 +43,14 @@ internal static class CandidateEvaluationStatusText
                 return (italian ? " · avvio diagnostico rifiutato: " : " · diagnostic launch refused: ")
                     + CandidateReasonText.Explain(status.EvaluationLaunchRefusal);
             if (string.IsNullOrEmpty(status.EvaluationLaunchFingerprint)) return string.Empty;
-            return status.Capability == CandidateEvaluationScope.CodingDiagnosticCapability
-                ? (italian ? " · avvio isolato del runtime di coding" : " · isolated Coding runtime launch")
-                : (italian ? " · avvio isolato del runtime di ragionamento" : " · isolated Reasoning runtime launch");
+            return status.Capability switch
+            {
+                CandidateEvaluationScope.CodingDiagnosticCapability =>
+                    italian ? " · avvio isolato del runtime di coding" : " · isolated Coding runtime launch",
+                CandidateEvaluationScope.ToolUseDiagnosticCapability =>
+                    italian ? " · diagnostica strumenti isolata, senza esecuzione" : " · isolated tool diagnostic, no execution",
+                _ => italian ? " · avvio isolato del runtime di ragionamento" : " · isolated Reasoning runtime launch"
+            };
         }
 
         if (!string.IsNullOrEmpty(status.EvaluationLaunchRefusal))
