@@ -1,3 +1,17 @@
+## 2026-12-09 -- Use elapsed time for shared VRAM telemetry reuse
+
+- This commit (base `bc76e37a`) applies a monotonic age budget to
+  ordinary cache reuse and the nonblocking resource guard. UTC still
+  rejects invalid/future/old sensor timestamps. A clock correction
+  cannot extend the prior lease; the guard reports unknown and
+  schedules its existing bounded background refresh.
+- 101 managed telemetry, resource and release-plan cases passed;
+  one native DXGI case was NOT RUN. Deterministic
+  split-clock tests cover the one-second and two-second boundaries
+  under a wall-clock correction without changing either limit.
+  Native AMD/Intel/NVIDIA telemetry, eGPU sleep/resume and game
+  performance were NOT RUN.
+
 ## 2026-12-09 -- Separate explicit media GGUF search from the saved catalogue
 
 - This commit (base `1052c9d8`) filters GGUF before the background

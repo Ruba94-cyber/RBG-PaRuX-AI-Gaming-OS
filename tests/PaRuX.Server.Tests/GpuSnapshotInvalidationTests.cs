@@ -84,6 +84,60 @@ public sealed class GpuSnapshotInvalidationTests
     }
 
     [Fact]
+    public async Task A_sudden_utc_correction_cannot_extend_the_blocking_cache_lease()
+    {
+        int calls = 0;
+        var clock = new SplitClock();
+        var provider = new CachedGpuPerformanceTelemetrySnapshotProvider(
+            _ => Task.FromResult(Device(++calls == 1 ? 15000 : 4096)), clock: clock);
+        Assert.Equal(15000, (await provider.GetSnapshotAsync(default))!.Devices[0].MemoryFreeMib);
+
+        // Only a quarter second appears to have passed in UTC, but more
+        // than the full cache lease elapsed on the local monotonic clock.
+        clock.Advance(TimeSpan.FromMilliseconds(1100), TimeSpan.FromMilliseconds(250));
+        Assert.Equal(4096, (await provider.GetSnapshotAsync(default))!.Devices[0].MemoryFreeMib);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task The_nonblocking_guard_refuses_past_two_elapsed_seconds_even_if_utc_was_reset()
+    {
+        var clock = new SplitClock();
+        int calls = 0;
+        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new CachedGpuPerformanceTelemetrySnapshotProvider(
+            _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1) return Task.FromResult(Device(15000));
+                refreshStarted.TrySetResult();
+                return Task.FromResult(Device(4096));
+            }, clock: clock);
+
+        Assert.NotNull(await provider.GetSnapshotAsync(default));
+        clock.Advance(TimeSpan.FromMilliseconds(2001), TimeSpan.Zero);
+        var result = provider.GetLatestForResourceGuardAsync(default);
+        Assert.True(result.IsCompleted);
+        Assert.Null(await result);
+        await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(4096, (await provider.GetSnapshotAsync(default))!.Devices[0].MemoryFreeMib);
+        Assert.Equal(2, calls);
+    }
+
+    private sealed class SplitClock : TimeProvider
+    {
+        private long _timestamp;
+        private long _utcTicks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Volatile.Read(ref _timestamp);
+        public override DateTimeOffset GetUtcNow() => Now.AddTicks(Volatile.Read(ref _utcTicks));
+        internal void Advance(TimeSpan monotonic, TimeSpan utc)
+        {
+            Interlocked.Add(ref _timestamp, monotonic.Ticks);
+            Interlocked.Add(ref _utcTicks, utc.Ticks);
+        }
+    }
+
+    [Fact]
     public async Task A_cancelled_caller_cannot_use_an_already_cached_measurement()
     {
         var provider = new CachedGpuPerformanceTelemetrySnapshotProvider(_ => Task.FromResult(Device(15000)), () => Now);
