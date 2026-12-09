@@ -1,0 +1,54 @@
+using PaRuX.Contracts;
+using PaRuX.Server.ContextGraph;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class RepoIndexSearchProjectionTests
+{
+    [Fact]
+    public void Slim_rows_match_the_legacy_source_scope_and_order_without_cross_project_results()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-query-projection-");
+        try
+        {
+            var graph = new ContextGraphStore(temp.FullName);
+            string root = temp.CreateSubdirectory("Project_One").FullName;
+            string prefix = RepoIndexService.RepoScope(root);
+            string outside = RepoIndexService.RepoScope(root + "-not-the-same");
+            Add("file", "Alpha.cs", prefix + "Alpha.cs", "{\"relativePath\":\"Alpha.cs\"}");
+            Add("file", "AlphaTwo.cs", prefix + "AlphaTwo.cs", null);
+            Add("symbol", "AlphaMain", prefix + "Alpha.cs", "{\"relativePath\":\"Alpha.cs\",\"signature\":\"class AlphaMain\"}");
+            Add("symbol", "AlphaHelper", prefix + "Alpha.cs", null);
+            Add("symbol", "AlphaOutside", outside + "Other.cs", null);
+            Add("symbol", "AlphaUnscoped", null, null);
+
+            foreach (string type in new[] { "file", "symbol" })
+            {
+                var oldRows = graph.ListEntitiesBySourcePrefix(type, prefix);
+                var projected = graph.ListRepoSearchRows(type, prefix);
+                Assert.Equal(2, projected.Count);
+                Assert.Equal(oldRows.Select(row => new ContextGraphStore.RepoSearchRow(row.Name, row.MetadataJson, row.Source!)),
+                    projected);
+            }
+
+            var result = new RepoIndexService(graph).SearchContext(root, "alpha");
+            Assert.Contains("Alpha.cs: class AlphaMain", result.RelevantSymbols);
+            Assert.Contains("AlphaHelper", result.RelevantSymbols);
+            Assert.DoesNotContain(result.RelevantSymbols, symbol => symbol.Contains("Outside", StringComparison.Ordinal));
+            Assert.DoesNotContain(result.RelevantSymbols, symbol => symbol.Contains("Unscoped", StringComparison.Ordinal));
+
+            void Add(string type, string name, string? source, string? metadata)
+                => graph.CreateEntity(new CreateContextEntityRequest
+                {
+                    EntityType = type, Name = name, Source = source, MetadataJson = metadata
+                });
+        }
+        finally
+        {
+            try { temp.Delete(recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+}

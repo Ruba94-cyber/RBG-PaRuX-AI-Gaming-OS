@@ -685,6 +685,30 @@ FROM context_entities WHERE +entity_type = $type AND " + ScopeRangeSql + " ORDER
         }
     }
 
+    internal readonly record struct RepoSearchRow(string Name, string? MetadataJson, string Source);
+
+    /// <summary>Same scoped order as the general entity reader, without materializing unused IDs or parsing
+    /// timestamps. Repository ranking reads only name, provenance metadata and exact source.</summary>
+    internal List<RepoSearchRow> ListRepoSearchRows(string entityType, string sourcePrefix)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
+        lock (_gate)
+        {
+            using SqliteConnection connection = Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = @"SELECT name, metadata_json, source
+FROM context_entities WHERE +entity_type = $type AND " + ScopeRangeSql + " ORDER BY created_utc DESC;";
+            command.Parameters.AddWithValue("$type", entityType);
+            AddScopeRange(command, sourcePrefix);
+            using SqliteDataReader reader = command.ExecuteReader();
+            var result = new List<RepoSearchRow>();
+            while (reader.Read())
+                result.Add(new RepoSearchRow(reader.GetString(0),
+                    reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetString(2)));
+            return result;
+        }
+    }
+
     /// <summary>Gets one entity by its exact indexed source without loading the rest of its repository scope.</summary>
     internal ContextEntityDto? GetEntityBySource(string entityType, string source)
     {

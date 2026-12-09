@@ -1,3 +1,20 @@
+## 2026-12-09 -- Read only the fields needed for repository ranking
+
+- This commit (base `45cdb81`) uses a slim SQLite projection for
+  repository queries. It preserves the exact source scope, type
+  filter and row order, and loads name, metadata and source rather
+  than unused entity IDs, timestamp columns and full DTOs. It does
+  not change graph writes, ranking rules, or semantic embeddings.
+- 65 targeted Linux-managed tests passed (no failures or skips),
+  including exact legacy row parity and no adjacent-project leakage.
+  The same opt-in 50,000-file TypeScript/JavaScript run kept 25/25
+  top-1 and top-5 results. The 25-query phase was 11.195 s, versus
+  19.619 s on the previous build. Initial/delta/no-op were
+  62.762/3.712/0.251 s; this work does not claim faster indexing.
+- The timings are single-host synthetic evidence. Native Windows,
+  real repositories and embedding-backed measured comparisons were
+  NOT RUN.
+
 ## 2026-12-09 -- Prepare a bounded Wan A14B image-to-video validation graph
 
 - This commit (base `a8327c0`) prepares one diagnostic I2V API graph,

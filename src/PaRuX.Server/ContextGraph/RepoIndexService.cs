@@ -1608,7 +1608,7 @@ public sealed class RepoIndexService
         if (goalTokens.Count == 0 && goalEmbedding is null)
             return new RepoContextPack { RelevantFiles = new List<string>(), RelevantSymbols = new List<string>() };
 
-        List<string> files = _graph.ListEntitiesBySourcePrefix(EntityTypeFile, prefix)
+        List<string> files = _graph.ListRepoSearchRows(EntityTypeFile, prefix)
             .Select(entity => (Entity: entity, Lexical: CountLexicalMatches(entity.Name, goalTokens)))
             .Where(item => item.Lexical > 0)
             .Select(item => (Path: item.Entity.Name, Score: item.Lexical + HistoryBoost(item.Entity.MetadataJson)))
@@ -1618,7 +1618,7 @@ public sealed class RepoIndexService
             .Select(item => item.Path)
             .ToList();
 
-        List<string> symbols = _graph.ListEntitiesBySourcePrefix(EntityTypeSymbol, prefix)
+        List<string> symbols = _graph.ListRepoSearchRows(EntityTypeSymbol, prefix)
             .Select(entity => (Entity: entity, Score: ScoreSymbol(entity, goalTokens, goalEmbedding)))
             .Where(item => item.Score > 0)
             .OrderByDescending(item => item.Score)
@@ -1634,7 +1634,7 @@ public sealed class RepoIndexService
         return new RepoContextPack { RelevantFiles = files, RelevantSymbols = symbols };
     }
 
-    private double ScoreSymbol(ContextEntityDto entity, HashSet<string> goalTokens, float[]? goalEmbedding)
+    private double ScoreSymbol(ContextGraphStore.RepoSearchRow entity, HashSet<string> goalTokens, float[]? goalEmbedding)
     {
         double keywordScore = CountLexicalMatches(entity.Name, goalTokens);
         double relevance = keywordScore;
@@ -1674,7 +1674,7 @@ public sealed class RepoIndexService
         catch (JsonException) { return (0, 0); }
     }
 
-    private static string DescribeSymbol(ContextEntityDto entity)
+    private static string DescribeSymbol(ContextGraphStore.RepoSearchRow entity)
     {
         (string? relativePath, string? signature) = ParsePathAndSignature(entity.MetadataJson);
         return string.IsNullOrEmpty(relativePath) ? entity.Name : relativePath + ": " + (signature ?? entity.Name);
