@@ -18,11 +18,14 @@ internal sealed record CandidateRecommendationPending(Guid TransactionId, long E
 /// <summary>Synchronous checks a recommendation transition must pass inside its gated CAS. All are required;
 /// <see cref="NoManualPin"/> must return true only when the user holds no manual selection for the scope
 /// (see <see cref="ManualSelectionGate.HasUserPin"/>), and <see cref="ProofSnapshotCurrent"/> must revalidate the
-/// proof's policy, source-provenance and ledger digests against current state without awaiting.</summary>
+/// proof's policy, source-provenance and ledger digests against current state without awaiting.
+/// An automatic transition supplies an additional live opt-in check; manual and rollback callers do not.</summary>
 internal sealed record RecommendationTransitionChecks(Func<TextLaunchDescriptor?> ReadFence,
     Func<string, string, bool> LiveModelIsExact, Func<CandidateUtilityComparisonProof, bool> ProofSnapshotCurrent,
-    Func<bool> NoManualPin)
+    Func<bool> NoManualPin, Func<bool>? AutomaticAuthorityCurrent = null)
 {
+    internal bool HasCurrentAuthority() => AutomaticAuthorityCurrent?.Invoke() ?? true;
+
     /// <summary>The production wiring: live verified fence, exact live bytes, current policy/provenance/ledger
     /// snapshot and the shared manual-selection gate for the proof's own role/profile scope.</summary>
     internal static RecommendationTransitionChecks Create(ICandidateLaunchFenceSource fence,
@@ -145,7 +148,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
             if (current.Generation != expectedGeneration || current.Pending is not null) return false;
             if (!FenceStillAdmitted(admission, checks.ReadFence)
                 || !checks.LiveModelIsExact(admission.ModelPath, proof.Incumbent.Identity.LocalSha256)
-                || !checks.ProofSnapshotCurrent(proof) || !checks.NoManualPin()) return false;
+                || !checks.ProofSnapshotCurrent(proof) || !checks.NoManualPin() || !checks.HasCurrentAuthority()) return false;
             if (current.Active is { } stored
                 && !CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(stored.Proof))
                 current = current with { Active = null, Previous = null, Fallback = null };
@@ -177,7 +180,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
             CandidateUtilityComparisonProof proof = current.Pending.Proof;
             if (!ValidProof(proof) || !AdmissionMatches(admission, proof, proof.Challenger) || !FenceStillAdmitted(admission, checks.ReadFence)
                 || !checks.LiveModelIsExact(admission.ModelPath, proof.Challenger.Identity.LocalSha256)
-                || !checks.ProofSnapshotCurrent(proof) || !checks.NoManualPin())
+                || !checks.ProofSnapshotCurrent(proof) || !checks.NoManualPin() || !checks.HasCurrentAuthority())
                 return false;
             // A rollback commits the stored previous winner; it keeps no Previous (the chain would not hold) and
             // no first-incumbent fallback.

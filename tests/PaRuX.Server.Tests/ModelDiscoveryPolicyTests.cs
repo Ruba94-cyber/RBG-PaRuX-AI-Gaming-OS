@@ -36,6 +36,24 @@ public sealed class ModelDiscoveryPolicyTests
         Assert.Equal(original, File.ReadAllBytes(policyPath));
     }
 
+    [Theory]
+    [InlineData("promotionPolicy")]
+    [InlineData("PromotionPolicy")]
+    public void Ambiguous_persisted_policy_does_not_grant_automatic_promotion(string otherField)
+    {
+        using var root = new TemporaryRoot();
+        string path = System.IO.Path.Combine(root.Path, ModelDiscoveryPolicyStore.FileName);
+        string body = "{\"promotionPolicy\":\"ask_before_replacing\",\"" +
+            otherField + "\":\"auto_promote_clearly_better\"}";
+        File.WriteAllText(path, body);
+
+        ModelDiscoveryPolicyLoadResult result = new ModelDiscoveryPolicyStore(root.Path).Load();
+
+        Assert.Equal("policy_file_corrupt", result.WarningCode);
+        Assert.Equal(ModelDiscoveryPolicyValues.PromotionAskBeforeReplacing, result.Settings.PromotionPolicy);
+        Assert.Equal(body, File.ReadAllText(path));
+    }
+
     [Fact]
     public void Oversized_policy_is_rejected_with_a_warning()
     {

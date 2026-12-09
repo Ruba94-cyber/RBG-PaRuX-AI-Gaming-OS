@@ -14,6 +14,8 @@ internal sealed class ModelDiscoveryPolicyStore
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         MaxDepth = 4,
+        AllowDuplicateProperties = false,
+        PropertyNameCaseInsensitive = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         WriteIndented = true
     };

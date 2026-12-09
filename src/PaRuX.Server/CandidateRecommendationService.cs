@@ -126,8 +126,12 @@ internal sealed class CandidateRecommendationService
         _crashPoint = crashPoint;
     }
 
-    private RecommendationTransitionChecks PromoteChecks() => new(_fence.ReadVerifiedFence, _fence.IsLiveExactModel,
-        _proofs.IsSnapshotCurrent, () => !ManualSelectionGate.HasUserPin(_role, _profile, _pinRoot));
+    private const string AutomaticAuthorityRequired = "promotion_policy_requires_confirmation";
+
+    private RecommendationTransitionChecks PromoteChecks(bool automatic) => new(_fence.ReadVerifiedFence,
+        _fence.IsLiveExactModel, _proofs.IsSnapshotCurrent,
+        () => !ManualSelectionGate.HasUserPin(_role, _profile, _pinRoot),
+        automatic ? HasAutomaticAuthority : null);
 
     private RecommendationTransitionChecks RollbackChecks() => new(_fence.ReadVerifiedFence, _fence.IsLiveExactModel,
         proof => _proofs.IsPolicyCurrent(proof) && _proofs.IsSideCurrent(proof.Challenger) == true,
@@ -150,6 +154,10 @@ internal sealed class CandidateRecommendationService
             ? configured : ModelDiscoveryPolicyValues.PromotionAskBeforeReplacing;
     }
 
+    private bool HasAutomaticAuthority() => ModelDiscoveryPolicy.DecidePromotion(
+        CurrentPromotionPolicy(), candidateIsPinnedOrManual: false, candidateIsClearlyBetter: true)
+        .Action == ModelDiscoveryPromotionAction.AutoPromote;
+
     private string? Preflight(bool consent, bool automatic = false)
     {
         // A click supplies the confirmation; a policy-driven attempt needs the persisted policy to grant it.
@@ -157,14 +165,8 @@ internal sealed class CandidateRecommendationService
         if (_runtime.StopRequested) return "server_stopping";
         if (_runtime.GamingActive) return "gaming_active";
         if (ManualSelectionGate.GetUserPinReason(_role, _profile, _pinRoot) is { } pin) return pin;
-        if (automatic)
-        {
-            // Strictly-better evidence is proven later by the comparison proof; here the policy decides whether the
-            // user pre-approved acting on such a proof without asking.
-            (ModelDiscoveryPromotionAction action, _) = ModelDiscoveryPolicy.DecidePromotion(
-                CurrentPromotionPolicy(), candidateIsPinnedOrManual: false, candidateIsClearlyBetter: true);
-            if (action != ModelDiscoveryPromotionAction.AutoPromote) return "promotion_policy_requires_confirmation";
-        }
+        // A later proof establishes strictly-better evidence. This check is only the user's opt-in.
+        if (automatic && !HasAutomaticAuthority()) return AutomaticAuthorityRequired;
         return null;
     }
 
@@ -241,6 +243,7 @@ internal sealed class CandidateRecommendationService
             if (admission is null) return Refuse("incumbent_not_admissible", expectedGeneration);
 
             Guid transaction = Guid.NewGuid();
+            RecommendationTransitionChecks checks = PromoteChecks(automatic);
             using (IDisposable? licenseReadLease = await _proofs.CaptureLicenseEvidenceReadLeaseAsync(
                 candidateKey, managedFileName, proof.Challenger, cancellationToken).ConfigureAwait(false))
             {
@@ -252,10 +255,10 @@ internal sealed class CandidateRecommendationService
                 }
 
                 Crash("before_pending");
-                if (!_store.TryBeginPending(expectedGeneration, transaction, proof, admission, PromoteChecks()))
+                if (!_store.TryBeginPending(expectedGeneration, transaction, proof, admission, checks))
                 {
-                    string reason = _proofs.CheckLicenseEvidence(candidateKey, managedFileName, proof.Challenger)
-                        ?? "intent_rejected";
+                    string reason = !checks.HasCurrentAuthority() ? AutomaticAuthorityRequired
+                        : _proofs.CheckLicenseEvidence(candidateKey, managedFileName, proof.Challenger) ?? "intent_rejected";
                     return Refuse(reason, expectedGeneration);
                 }
             }
@@ -263,7 +266,7 @@ internal sealed class CandidateRecommendationService
 
             return await RunLoadAndCommitAsync(writer, transaction, expectedGeneration + 1, proof,
                 liveBefore: proof.Incumbent, target: proof.Challenger,
-                targetPath: challengerPath, incumbentPath, PromoteChecks(), cancellationToken).ConfigureAwait(false);
+                targetPath: challengerPath, incumbentPath, checks, cancellationToken).ConfigureAwait(false);
         }
         finally { _single.Release(); }
     }
@@ -317,11 +320,15 @@ internal sealed class CandidateRecommendationService
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (!checks.HasCurrentAuthority())
+                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, AutomaticAuthorityRequired);
             RuntimeLoadResult loaded = await _runtime.LoadExactAsync(writer, _role, target.Identity.CandidateKey, targetPath,
                 target.Identity.LocalSha256, cancellationToken).ConfigureAwait(false);
             if (!loaded.Success)
                 return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "challenger_load_failed");
             Crash("after_load");
+            if (!checks.HasCurrentAuthority())
+                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, AutomaticAuthorityRequired);
             if (!await HealthyAsync(cancellationToken, target.Identity.SizeBytes).ConfigureAwait(false))
                 return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "challenger_unhealthy");
             cancellationToken.ThrowIfCancellationRequested();
@@ -334,7 +341,8 @@ internal sealed class CandidateRecommendationService
                 return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "challenger_not_admissible");
             Crash("before_commit");
             if (!_store.TryCommitPending(pendingGeneration, transaction, admission, checks))
-                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "commit_rejected");
+                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath,
+                    !checks.HasCurrentAuthority() ? AutomaticAuthorityRequired : "commit_rejected");
             Crash("after_commit");
             // Durable commit done: from here the result is Committed whatever the request token does.
             return new RecommendationTransitionResult(RecommendationTransitionResult.Committed, "committed",

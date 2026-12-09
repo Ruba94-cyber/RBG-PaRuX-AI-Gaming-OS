@@ -1,3 +1,19 @@
+## 2026-12-09 -- Recheck automatic model promotion authority through commit
+
+- This commit (base `dbfe10b5`) checks the persisted opt-in in the
+  pending and commit guards, and before and after loading a challenger.
+  A detected revocation refuses the transition or aborts the pending
+  intent and preserves or restores the exact incumbent under the existing
+  recovery rules. Explicit promotion and rollback keep their consent paths.
+- The persisted policy reader rejects duplicate or case-aliased fields,
+  preserves the submitted file and falls back to asking for confirmation
+  when it cannot read unambiguous authority.
+- All six added synthetic cases failed on the previous build. The
+  selected Linux-managed recommendation, policy, endpoint and release-plan
+  regression suite passed all 127 tests, with no failures or skips.
+  No real model was promoted and AUTO was not enabled. Native Windows
+  promotion, live GPU validation and reference-PC app acceptance are NOT RUN.
+
 ## 2026-12-09 -- Record exact-source unsigned Android artifact evidence
 
 - This evidence commit (base `59ad74e5`) records the technical

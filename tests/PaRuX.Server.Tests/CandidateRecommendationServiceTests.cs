@@ -124,6 +124,29 @@ public sealed class CandidateRecommendationServiceTests : IDisposable
         Assert.Equal("promotion_policy_requires_confirmation", result.Reason);
         Assert.Empty(_runtime.Loads);
     }
+    [Theory]
+    [InlineData("before_pending", 0)]
+    [InlineData("after_pending", 0)]
+    [InlineData("after_load", 2)]
+    [InlineData("before_commit", 2)]
+    public async Task Revoked_auto_promotion_never_commits_and_preserves_or_restores_the_incumbent(
+        string revokeAt, int expectedLoads)
+    {
+        string current = ModelDiscoveryPolicyValues.PromotionAutoPromoteClearlyBetter;
+        var service = new CandidateRecommendationService(_store, _runtime, _proofs, _fence, RecFx.Models,
+            point => { if (point == revokeAt) current = ModelDiscoveryPolicyValues.PromotionAskBeforeReplacing; },
+            TimeSpan.FromMilliseconds(300), _root, promotionPolicy: () => current);
+
+        RecommendationTransitionResult result = await AutoPromote(service);
+
+        Assert.False(result.IsCommitted);
+        Assert.Equal("promotion_policy_requires_confirmation", result.Reason);
+        Assert.Null(_store.Load().Active);
+        Assert.Null(_store.Load().Pending);
+        Assert.Equal(expectedLoads, _runtime.Loads.Count);
+        Assert.True(_fence.IsLiveExactModel(RecFx.PathOf(_proof.Incumbent), _proof.Incumbent.Identity.LocalSha256));
+    }
+
     [Fact]
     public async Task Promote_commits_Active_with_the_challenger_live_and_writes_no_pin_or_role_assignment()
     {
