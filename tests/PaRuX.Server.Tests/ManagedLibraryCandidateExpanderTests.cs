@@ -35,6 +35,26 @@ public sealed class ManagedLibraryCandidateExpanderTests : IDisposable
     }
 
     [Fact]
+    public void Automatic_library_keeps_declared_lanes_separate_and_retains_explicit_registration()
+    {
+        string normal = Path.Combine(_root, "model.gguf");
+        string marked = Path.Combine(_root, "MODEL-ABLITERATED.gguf");
+        string external = Path.Combine(_root, "non-text");
+        Directory.CreateDirectory(external);
+        string neutralRegistration = Path.Combine(external, "alias.gguf");
+        string speech = Path.Combine(_root, "parakeet-speech.gguf");
+        string image = Path.Combine(_root, "qwen-image-edit.gguf");
+        string embedding = Path.Combine(_root, "bge-embedding.gguf");
+        string reranker = Path.Combine(_root, "reranker.gguf");
+        foreach (string path in new[] { normal, marked, neutralRegistration, speech, image, embedding, reranker })
+            File.WriteAllText(path, "fixture");
+
+        Assert.Equal(new[] { normal }, ManagedLibraryCandidateExpander.Expand([], _root));
+        Assert.Equal(new[] { neutralRegistration, marked }, ManagedLibraryCandidateExpander.Expand(
+            [neutralRegistration], _root, uncensoredRole: true));
+    }
+
+    [Fact]
     public void Expand_ignores_projectors_nested_files_and_non_gguf_files()
     {
         File.WriteAllText(Path.Combine(_root, "model.gguf"), "x");

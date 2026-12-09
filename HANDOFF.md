@@ -1,3 +1,16 @@
+## 2026-12-09 -- Keep incompatible flat-library assets out of text AUTO
+
+- Implicit augmentation of the text candidate pool excludes filenames
+  for known projectors, retrieval models, speech or other media. It also
+  separates declared alternate-lane names from ordinary candidates. The
+  gate adds no I/O, preserves explicitly registered choices, and grants
+  no promotion authority. Filenames are negative signals, not proof of
+  a model's contents, license, executing format, or hardware fit.
+- 127 Linux-managed Release tests passed with no failures or skips,
+  covering implicit versus registered candidates, lane classification,
+  exact overrides, routing and active-plan contracts. Native mixed
+  inventory selection and real runtime loading remain NOT RUN.
+
 ## 2026-12-09 -- Check mid-stream close in the Ollama acceptance probe
 
 - The pinned Ollama Python SDK probe closes its stream after a usable

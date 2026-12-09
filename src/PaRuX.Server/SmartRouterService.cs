@@ -242,7 +242,8 @@ public sealed class SmartRouterService : IRoleRouter
         List<string> paths = LocalAiPaths.ListCandidates(normalizedRole);
         ChatPhaseTrace.Current?.Mark("r.list");
         if (includeManagedLibrary)
-            paths = ManagedLibraryCandidateExpander.Expand(paths, ModelDownloadService.ModelsDirectory);
+            paths = ManagedLibraryCandidateExpander.Expand(paths, ModelDownloadService.ModelsDirectory,
+                uncensoredRole: normalizedRole == "uncensored");
 
         string? currentAssignment = LocalAiPaths.GetRoleModelPathOrNull(normalizedRole);
         ChatPhaseTrace.Current?.Mark("r.paths");
