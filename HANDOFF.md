@@ -1,3 +1,15 @@
+## 2026-12-09 -- Center and ground a reviewed GLB copy without rewriting geometry
+
+- Chat offers an optional ground transform: after the requested
+  rotation and scale, it centers X/Z and places the actual lowest
+  vertex on Y = 0, following the [glTF coordinate convention](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#coordinate-system-and-units).
+  The parent transform preserves binary assets, triangle indices
+  and original bytes. Preview verification refuses non-finite
+  coordinates and unreviewed changes and remains cancellable.
+- 88 Linux-managed tests passed with no failures or skips, including
+  ground-only and combined roll/scale/ground geometry. Native WinUI
+  preview, touch input and save were NOT RUN.
+
 ## 2026-12-09 -- Refuse ambiguous Windows file identities in selective editor review
 
 - Git's NUL-delimited tracked file list now rejects empty records and

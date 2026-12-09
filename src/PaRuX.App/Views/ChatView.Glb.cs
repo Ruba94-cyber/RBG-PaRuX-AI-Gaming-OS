@@ -81,6 +81,8 @@ public sealed partial class ChatView
             var scale = new Slider { Minimum = LocalGlbOrientation.MinimumScalePercent, Maximum = LocalGlbOrientation.MaximumScalePercent,
                 Value = 100, StepFrequency = 5, Header = ScaleLabel(100) };
             AutomationProperties.SetAutomationId(scale, "Chat_GLB_ModelScale_Percent");
+            var ground = new CheckBox { Content = T("Center on the ground plane (Y = 0)", "Centra sul piano di appoggio (Y = 0)") };
+            AutomationProperties.SetAutomationId(ground, "Chat_GLB_GroundModel");
             var review = new Button { Content = T("Preview model change", "Anteprima modifica modello"), IsEnabled = false };
             AutomationProperties.SetAutomationId(yaw, "Chat_GLB_Orientation_Yaw");
             AutomationProperties.SetAutomationId(pitch, "Chat_GLB_Orientation_Pitch");
@@ -89,10 +91,12 @@ public sealed partial class ChatView
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = T("View controls do not edit the file. Set the model angles or size below, preview the change, then save a separate copy.",
                 "I comandi della vista non modificano il file. Imposta orientamento o dimensione del modello, verifica l’anteprima e salva una copia separata.") };
             content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch);
-            content.Children.Add(roll); content.Children.Add(scale); content.Children.Add(review);
+            content.Children.Add(roll); content.Children.Add(scale); content.Children.Add(ground); content.Children.Add(review);
             yaw.ValueChanged += (_, _) => Invalidate();
             pitch.ValueChanged += (_, _) => Invalidate();
             roll.ValueChanged += (_, _) => Invalidate();
+            ground.Checked += (_, _) => Invalidate();
+            ground.Unchecked += (_, _) => Invalidate();
             scale.ValueChanged += (_, _) =>
             {
                 scale.Header = ScaleLabel((int)scale.Value);
@@ -102,9 +106,10 @@ public sealed partial class ChatView
             {
                 if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
                 int y = (int)yaw.Value, p = (int)pitch.Value, r = (int)roll.Value, percent = (int)scale.Value;
+                bool groundRequested = ground.IsChecked == true;
                 if (!HasChanges()) return;
                 busy = true;
-                review.IsEnabled = yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = scale.IsEnabled = false;
+                review.IsEnabled = yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = scale.IsEnabled = ground.IsEnabled = false;
                 revised = null;
                 dialog.IsPrimaryButtonEnabled = false;
                 status.Text = T("Verifying the model change…", "Verifica della modifica del modello…");
@@ -112,12 +117,13 @@ public sealed partial class ChatView
                 {
                     (byte[] newBytes, PrintableStlViewport scene) = await Task.Run(() =>
                     {
-                        byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent, r, editToken);
+                        byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent, r, editToken, groundRequested);
                         editToken.ThrowIfCancellationRequested();
                         return (result, LocalGlbPreview.Read(result));
                     }, editToken);
                     if (closed || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
-                    if ((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r || (int)scale.Value != percent)
+                    if ((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r
+                        || (int)scale.Value != percent || (ground.IsChecked == true) != groundRequested)
                     {
                         Invalidate();
                         return;
@@ -143,13 +149,14 @@ public sealed partial class ChatView
                     busy = false;
                     if (!closed)
                     {
-                        yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = scale.IsEnabled = true;
+                        yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = scale.IsEnabled = ground.IsEnabled = true;
                         review.IsEnabled = revised == null && HasChanges();
                     }
                 }
             };
             string ScaleLabel(int percent) => T($"Model scale from origin: {percent}%", $"Scala del modello dall’origine: {percent}%");
-            bool HasChanges() => (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0 || (int)scale.Value != 100;
+            bool HasChanges() => (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
+                || (int)scale.Value != 100 || ground.IsChecked == true;
             void Invalidate()
             {
                 if (revised != null)

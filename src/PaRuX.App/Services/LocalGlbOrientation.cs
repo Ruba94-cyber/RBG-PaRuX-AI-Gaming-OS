@@ -22,12 +22,12 @@ internal static class LocalGlbOrientation
         TransformCopy(source, yawDegrees, pitchDegrees, 100);
 
     internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees, int scalePercent,
-        int rollDegrees = 0, CancellationToken cancellationToken = default)
+        int rollDegrees = 0, CancellationToken cancellationToken = default, bool groundModel = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (source.Length > MaximumSourceBytes || yawDegrees is < -180 or > 180 || rollDegrees is < -180 or > 180
             || pitchDegrees is < -90 or > 90 || scalePercent is < MinimumScalePercent or > MaximumScalePercent
-            || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0 && scalePercent == 100))
+            || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0 && scalePercent == 100 && !groundModel))
             throw Invalid();
 
         // Establish the exact same self-contained boundary as interactive inspection.
@@ -51,6 +51,9 @@ internal static class LocalGlbOrientation
         const float radians = MathF.PI / 180;
         Quaternion rotation = Quaternion.CreateFromYawPitchRoll(yawDegrees * radians, pitchDegrees * radians, rollDegrees * radians);
         float scale = scalePercent / 100f;
+        Vector3 translation = groundModel
+            ? GroundingTranslation(original.Positions, rotation, scale, cancellationToken)
+            : Vector3.Zero;
         int parentIndex = nodes.Count;
         var parent = new JsonObject
         {
@@ -58,6 +61,7 @@ internal static class LocalGlbOrientation
             ["children"] = roots.DeepClone()
         };
         if (scalePercent != 100) parent["scale"] = new JsonArray(scale, scale, scale);
+        if (groundModel) parent["translation"] = new JsonArray(translation.X, translation.Y, translation.Z);
         nodes.Add(parent);
         scene["nodes"] = new JsonArray(parentIndex);
 
@@ -79,15 +83,46 @@ internal static class LocalGlbOrientation
         for (int i = 0; i < original.VertexCount; i++)
         {
             if ((i & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
-            Vector3 from = original.Positions[i], expected = Vector3.Transform(from * scale, rotation), to = revised.Positions[i];
-            float tolerance = Math.Max(1e-6f, Math.Max(from.Length(), expected.Length()) * 2e-6f);
-            if (Vector3.Distance(expected, to) > tolerance) throw Invalid();
-            if (Vector3.Distance(from, to) > tolerance) changed = true;
+            Vector3 from = original.Positions[i], to = revised.Positions[i];
+            Vector3 expected = Vector3.Transform(from * scale, rotation) + translation;
+            if (!Finite(from) || !Finite(expected) || !Finite(to)) throw Invalid();
+            double toleranceSquared = Math.Max(1e-12,
+                Math.Max(DistanceSquared(from, Vector3.Zero), DistanceSquared(expected, Vector3.Zero)) * 4e-12);
+            if (DistanceSquared(expected, to) > toleranceSquared) throw Invalid();
+            if (DistanceSquared(from, to) > toleranceSquared) changed = true;
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (!changed) throw Invalid();
         return output;
 
-        static InvalidDataException Invalid() => new("This GLB transform is unsupported or could not be verified.");
     }
+
+    private static Vector3 GroundingTranslation(Vector3[] positions, Quaternion rotation, float scale, CancellationToken ct)
+    {
+        var minimum = new Vector3(float.MaxValue);
+        var maximum = new Vector3(float.MinValue);
+        for (int i = 0; i < positions.Length; i++)
+        {
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            Vector3 transformed = Vector3.Transform(positions[i] * scale, rotation);
+            if (!Finite(transformed)) throw Invalid();
+            minimum = Vector3.Min(minimum, transformed);
+            maximum = Vector3.Max(maximum, transformed);
+        }
+        // glTF uses +Y-up and metres. Fit the actual rotated/scaled
+        // geometry to the plane without reshaping the source mesh.
+        return new(-(float)(((double)minimum.X + maximum.X) / 2), -minimum.Y,
+            -(float)(((double)minimum.Z + maximum.Z) / 2));
+    }
+
+    private static bool Finite(Vector3 v) =>
+        float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+
+    private static double DistanceSquared(Vector3 a, Vector3 b)
+    {
+        double x = (double)a.X - b.X, y = (double)a.Y - b.Y, z = (double)a.Z - b.Z;
+        return x * x + y * y + z * z;
+    }
+
+    private static InvalidDataException Invalid() => new("This GLB transform is unsupported or could not be verified.");
 }

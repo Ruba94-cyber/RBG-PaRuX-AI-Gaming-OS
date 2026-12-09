@@ -141,9 +141,31 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Contains("Chat_GLB_Orientation_Roll", view, StringComparison.Ordinal);
         Assert.Contains("roll.ValueChanged += (_, _) => Invalidate();", view, StringComparison.Ordinal);
         Assert.Contains("(int)roll.Value != r", view, StringComparison.Ordinal);
-        Assert.Contains("TransformCopy(source, y, p, percent, r, editToken)", view, StringComparison.Ordinal);
+        Assert.Contains("TransformCopy(source, y, p, percent, r, editToken, groundRequested)", view, StringComparison.Ordinal);
+        Assert.Contains("ground.Checked += (_, _) => Invalidate();", view, StringComparison.Ordinal);
+        Assert.Contains("(ground.IsChecked == true) != groundRequested", view, StringComparison.Ordinal);
         Assert.Contains("editLifetime.Cancel();", view, StringComparison.Ordinal);
         Assert.Contains("Verified bounds (X × Y × Z)", view, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0, 100, -0.5f, 0f, -0.5f)]
+    [InlineData(-90, 200, -1f, 2f, -1f)]
+    public void Grounding_centers_the_rotated_scaled_model_at_its_lowest_y_without_changing_geometry(
+        int roll, int scale, float x, float y, float z)
+    {
+        byte[] source = BuildCubeGlb(), original = source.ToArray();
+        byte[] output = LocalGlbOrientation.TransformCopy(source, 0, 0, scale, roll, groundModel: true);
+        GlbMeshData before = LocalGlbPreview.ReadMesh(source), after = LocalGlbPreview.ReadMesh(output);
+        Assert.Equal(original, source);
+        Assert.Equal(Binary(source), Binary(output));
+        Assert.Equal(before.TriangleIndices, after.TriangleIndices);
+        Assert.InRange(Vector3.Distance(after.Positions[0], new Vector3(x, y, z)), 0f, 0.00001f);
+        Assert.InRange(Math.Abs(after.Positions.Min(p => p.Y)), 0f, 0.00001f);
+        Assert.InRange(Math.Abs(after.Positions.Min(p => p.X) + after.Positions.Max(p => p.X)), 0f, 0.00001f);
+        Assert.InRange(Math.Abs(after.Positions.Min(p => p.Z) + after.Positions.Max(p => p.Z)), 0f, 0.00001f);
+
+        static byte[] Binary(byte[] glb) => glb[(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12)))..];
     }
 
     [Fact]
