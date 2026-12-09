@@ -668,6 +668,102 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("resume")]
+    [InlineData("changed-preview")]
+    [InlineData("stop")]
+    public async Task Parked_printable_run_reuses_only_exact_pairs_without_exposing_pending_files(string action)
+    {
+        const string firstIdea = "Try a lightweight mount.";
+        const string laterIdea = "Try an adjustable prop.";
+        const string bothIdeas = """
+            [{"idea":"Try a lightweight mount.","uncertainty":"Weight has not been measured here.","evidence":[1]},
+             {"idea":"Try an adjustable prop.","uncertainty":"Travel has not been measured here.","evidence":[1]}]
+            """;
+        var approval = Approvals.ApproveDraft(new(new("public design research", ["one.example.com"], 4), 60, true),
+            new(1, "Propose STL designs for a mount.", 2), true);
+        string revision = approval.Revision;
+        string phone = Guid.NewGuid().ToString("N");
+        Schedules.SetEnabled(revision, true);
+        Schedules.SetPhoneGrant(revision, phone, default, shareDraft: true);
+        _clock.Now = _clock.Now.AddHours(1);
+        int searches = 0, inference = 0;
+        var designs = new List<string>();
+        using var gaming = new CancellationTokenSource();
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) =>
+        {
+            inference++;
+            return Task.FromResult<GoalResearchStageOutput?>(new(stage == GoalResearchStage.ExtractEvidence ? Evidence : bothIdeas,
+                "fixture.gguf", "standard", false));
+        });
+        GoalResearchHostedService NewHost(CancellationToken game) => new(Schedules, () => !game.IsCancellationRequested,
+            () => (game, CancellationToken.None, CancellationToken.None),
+            (_, _, _) => { searches++; return Task.FromResult(Leads()); },
+            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now,
+                new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"))),
+            _clock, TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance, pipeline, async (idea, ct) =>
+            {
+                designs.Add(idea);
+                if (designs.Count == 2)
+                {
+                    Assert.Equal(laterIdea, idea);
+                    await gaming.CancelAsync();
+                    ct.ThrowIfCancellationRequested();
+                }
+                return new PrintableModelResponse { StlBase64 = "c3Rs", PreviewPngBase64 = "cG5n" };
+            });
+
+        using (var host = NewHost(gaming.Token)) await host.TickAsync(default);
+        var parked = Schedules.Read(revision)!;
+        Assert.True(parked.ParkedForAvailability);
+        var pair = Assert.Single(parked.StagedDraft!.PrintableProgress!.Pairs);
+        Assert.Equal(0, pair.IdeaIndex);
+        Assert.All(parked.StagedDraft.Draft.Ideas, idea => Assert.Null(idea.StlFile));
+        Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, phone, canChange: true)!.LastDraft);
+        Assert.Null(parked.LastCollection);
+        string original = Path.Combine(Schedules.ObjectsDirectory(revision), pair.StlFile);
+        string preview = Path.ChangeExtension(original, ".png");
+        Assert.Equal("stl", await File.ReadAllTextAsync(original));
+        Assert.Equal("png", await File.ReadAllTextAsync(preview));
+        if (action == "changed-preview") await File.WriteAllTextAsync(preview, "bad"); // Same length, wrong SHA-256.
+        if (action == "stop") Assert.True(Schedules.RequestRunStop(revision, parked.ActiveRun!.RunId, null, default));
+
+        using (var resumed = NewHost(default)) await resumed.TickAsync(default);
+        var final = Schedules.Read(revision)!;
+        Assert.Null(final.ActiveRun);
+        Assert.Null(final.StagedDraft);
+        Assert.Equal(parked.ActiveRun, final.LastSettledRun);
+        Assert.False(final.ParkedForAvailability);
+        Assert.Equal(1, searches);
+        Assert.Equal(2, inference);
+        if (action == "stop")
+        {
+            Assert.Equal(GoalResearchRunOutcome.Interrupted, final.LastOutcome);
+            Assert.Null(final.LastCollection);
+            Assert.False(File.Exists(original));
+            Assert.False(File.Exists(preview));
+            Assert.Equal(new[] { firstIdea, laterIdea }, designs);
+            return;
+        }
+
+        Assert.Equal(GoalResearchRunOutcome.Completed, final.LastOutcome);
+        var published = final.LastCollection!.DraftResult!.Draft!.Ideas;
+        Assert.Equal(2, published.Count);
+        Assert.NotNull(published[1].StlFile);
+        if (action == "changed-preview")
+        {
+            Assert.Equal(new[] { firstIdea, laterIdea, firstIdea, laterIdea }, designs);
+            Assert.NotEqual(pair.StlFile, published[0].StlFile);
+            Assert.Equal("bad", await File.ReadAllTextAsync(preview));
+            Assert.Equal("stl", await File.ReadAllTextAsync(original));
+        }
+        else
+        {
+            Assert.Equal(new[] { firstIdea, laterIdea, laterIdea }, designs);
+            Assert.Equal(pair.StlFile, published[0].StlFile);
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Draft_save_keeps_only_the_proven_new_or_previous_pair_and_leaves_unowned_files(bool reject)

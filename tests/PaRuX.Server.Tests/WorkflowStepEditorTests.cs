@@ -83,6 +83,55 @@ public sealed class WorkflowStepEditorTests
         Assert.Equal(new[] { 0, 1 }, third.DependsOnStepIndexes);
     }
 
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(3, 0)]
+    public void Direct_move_preserves_the_exact_version_fields_and_ordered_edges_across_multiple_slots(int from, int to)
+    {
+        WorkflowStepTemplate[] previous =
+        [
+            new() { Name = "A", Goal = "Observe A", Role = "research" },
+            new() { Name = "B", Goal = "Observe B", Role = "unlisted" },
+            new() { Name = "C", Goal = "Review B", DependsOnStepIndexes = [1] },
+            new() { Name = "D", Goal = "Observe D", Role = "review" },
+            new() { Name = "Result", Goal = "Draft", DependsOnStepIndexes = [3, 1, 0, 2] }
+        ];
+        var draft = WorkflowStepEditor.Copy(previous);
+
+        Assert.True(WorkflowStepEditor.TryMoveTo(draft, from, to));
+        Assert.Equal(from == 0 ? new[] { "B", "C", "D", "A", "Result" } : new[] { "D", "A", "B", "C", "Result" },
+            draft.Select(step => step.Name));
+        foreach (var step in draft)
+        {
+            var original = Assert.Single(previous, candidate => candidate.Name == step.Name);
+            Assert.Equal(original.Goal, step.Goal);
+            Assert.Equal(original.Role, step.Role);
+            Assert.Equal(original.DependsOnStepIndexes.Select(index => previous[index].Name),
+                step.DependsOnStepIndexes.Select(index => draft[index].Name));
+        }
+        Assert.Equal(new[] { "A", "B", "C", "D", "Result" }, previous.Select(step => step.Name));
+        Assert.Equal(new[] { 3, 1, 0, 2 }, previous[4].DependsOnStepIndexes);
+        Assert.Null(WorkflowStepEditor.Validate("Example", draft, italian: false));
+    }
+
+    [Fact]
+    public void Direct_move_across_a_dependent_step_is_atomic_even_when_an_initial_pair_could_swap()
+    {
+        var root = new WorkflowStepTemplate { Name = "Root", Goal = "Read notes" };
+        var peer = new WorkflowStepTemplate { Name = "Peer", Goal = "Read metadata" };
+        var child = new WorkflowStepTemplate { Name = "Child", Goal = "Review notes", DependsOnStepIndexes = [0] };
+        var draft = new List<WorkflowStepTemplate> { root, peer, child };
+        var edges = child.DependsOnStepIndexes;
+
+        Assert.False(WorkflowStepEditor.TryMoveTo(draft, 0, 2));
+        Assert.False(WorkflowStepEditor.TryMoveTo(draft, 2, 0));
+        Assert.False(WorkflowStepEditor.TryMoveTo(draft, 0, 0));
+        Assert.False(WorkflowStepEditor.TryMoveTo(draft, 0, 3));
+        Assert.Equal(new[] { root, peer, child }, draft);
+        Assert.Same(edges, child.DependsOnStepIndexes);
+        Assert.Equal(new[] { 0 }, edges);
+    }
+
     [Fact]
     public void Validation_locates_the_exact_invalid_step_without_changing_the_draft()
     {

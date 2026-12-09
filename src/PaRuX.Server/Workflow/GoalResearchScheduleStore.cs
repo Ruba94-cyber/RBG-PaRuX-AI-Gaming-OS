@@ -11,7 +11,9 @@ internal sealed record GoalResearchRunClaim(string Revision, Guid RunId, DateTim
 internal sealed record GoalResearchCollectionReceipt(GoalResearchRunClaim Run, DateTimeOffset SavedUtc,
     GoalResearchBatchResult Result, GoalResearchDraftResult? DraftResult = null);
 internal sealed record GoalResearchDraftCheckpoint(GoalResearchRunClaim Run, string SourceSha256,
-    DateTimeOffset StartedUtc, DateTimeOffset SavedUtc, GoalResearchDraft Draft);
+    DateTimeOffset StartedUtc, DateTimeOffset SavedUtc, GoalResearchDraft Draft,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchPrintableProgress? PrintableProgress = null);
+internal sealed record GoalResearchPrintableProgress(string DraftSha256, IReadOnlyList<GoalResearchPrintablePair> Pairs);
 internal sealed record GoalResearchExtractionCheckpoint(GoalResearchRunClaim Run, string SourceSha256,
     DateTimeOffset SavedUtc, GoalResearchDraftExtraction Extraction);
 internal sealed record GoalResearchScheduleState(
@@ -162,7 +164,26 @@ internal sealed class GoalResearchScheduleStore
     internal void ReconcileInterruptedRun(string revision) =>
         TryClaim(revision, allowLocalDraft: false, recoverOnly: true);
 
-    private ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft, bool recoverOnly) =>
+    private ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft, bool recoverOnly)
+    {
+        FileStream? cleanupLease = null;
+        IReadOnlyList<GoalResearchPrintablePair>? cleanup = null;
+        try
+        {
+            var run = TryClaimWithSchedule(revision, allowLocalDraft, recoverOnly, (lease, pairs) =>
+            {
+                cleanupLease = lease;
+                cleanup = pairs;
+            });
+            if (cleanup is { Count: > 0 })
+                GoalResearchObjects.DiscardVerifiedPairs(ObjectsDirectory(revision), cleanup);
+            return run;
+        }
+        finally { cleanupLease?.Dispose(); }
+    }
+
+    private ClaimedGoalResearchRun? TryClaimWithSchedule(string revision, bool allowLocalDraft, bool recoverOnly,
+        Action<FileStream, IReadOnlyList<GoalResearchPrintablePair>> deferCleanup) =>
         WithSchedule<ClaimedGoalResearchRun?>(revision, create: false, (approval, state) =>
         {
             if (state is null || (recoverOnly && state.ActiveRun is null)) return null;
@@ -203,7 +224,8 @@ internal sealed class GoalResearchScheduleStore
                             Write(state with { NextDueUtc = due ? now.AddMinutes(approval.IntervalMinutes) : state.NextDueUtc,
                                 ParkedForAvailability = false });
                         var resumed = new ClaimedGoalResearchRun(this, approval, state.ActiveRun, execution, draftRecipe,
-                            stage.Result, state.StagedDraft?.Draft, state.StagedExtraction?.Extraction);
+                            stage.Result, state.StagedDraft?.Draft, state.StagedExtraction?.Extraction,
+                            state.StagedDraft?.PrintableProgress?.Pairs);
                         execution = null;
                         return resumed;
                     }
@@ -220,6 +242,12 @@ internal sealed class GoalResearchScheduleStore
                         ParkedForAvailability = false,
                         NextDueUtc = due ? now.AddMinutes(approval.IntervalMinutes) : state.NextDueUtc,
                     });
+                    var cleanup = UnpublishedPairs(state.StagedDraft, state.LastCollection?.DraftResult?.Draft);
+                    if (cleanup.Count > 0)
+                    {
+                        deferCleanup(execution, cleanup);
+                        execution = null; // Hold the exact run mutex until cleanup outside the state lock.
+                    }
                     return null;
                 }
 
@@ -297,6 +325,38 @@ internal sealed class GoalResearchScheduleStore
         return true;
     });
 
+    private bool TryStagePrintablePair(GoalResearchRunClaim claim, GoalResearchPrintablePair pair, CancellationToken ct) =>
+        WithSchedule(claim.Revision, create: false, (_, state) =>
+        {
+            if (state?.ActiveRun != claim || state.StagedDraft is not { } draft || state.StagedCollection is not { } sources)
+                return false;
+            if (state.StopRequestedRunId == claim.RunId || _clock.GetUtcNow() < draft.SavedUtc)
+                throw new OperationCanceledException("The printable checkpoint can no longer be saved.");
+            ct.ThrowIfCancellationRequested();
+            VerifySourceBinding(draft, sources);
+            if (!GoalResearchObjects.ValidPair(pair, draft.Draft.Ideas.Count)
+                || PublishedName(state.LastCollection?.DraftResult?.Draft, pair))
+                throw InvalidState();
+            // Only the single execution lease can stage a pair. Its preparation
+            // already proved this replacement file and refused a reusable prior pair.
+            var pairs = draft.PrintableProgress?.Pairs ?? [];
+            var progress = new GoalResearchPrintableProgress(DraftSha256(draft),
+                pairs.Where(previous => previous.IdeaIndex != pair.IdeaIndex).Append(pair).ToArray());
+            Write(state with { StagedDraft = draft with { PrintableProgress = progress } }, ct);
+            return true;
+        });
+
+    private static string DraftSha256(GoalResearchDraftCheckpoint draft) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(draft with { PrintableProgress = null })));
+
+    private static bool PublishedName(GoalResearchDraft? published, GoalResearchPrintablePair pair) =>
+        published?.Ideas.Any(idea => string.Equals(idea.StlFile, pair.StlFile, StringComparison.OrdinalIgnoreCase)) == true;
+
+    private static IReadOnlyList<GoalResearchPrintablePair> UnpublishedPairs(GoalResearchDraftCheckpoint? checkpoint,
+        GoalResearchDraft? published, GoalResearchDraft? preserved = null) =>
+        checkpoint?.PrintableProgress?.Pairs
+            .Where(pair => !PublishedName(published, pair) && !PublishedName(preserved, pair)).ToArray() ?? [];
+
     private static string CollectionSha256(GoalResearchCollectionReceipt stage) =>
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(stage)));
 
@@ -318,6 +378,16 @@ internal sealed class GoalResearchScheduleStore
             throw InvalidState();
     }
 
+    private static void VerifyPrintableProgress(GoalResearchDraftCheckpoint checkpoint, GoalResearchDraft? published)
+    {
+        if (checkpoint.PrintableProgress is not { } progress) return;
+        if (progress.DraftSha256 != DraftSha256(checkpoint) || progress.Pairs is not { Count: > 0 } pairs
+            || pairs.Count > checkpoint.Draft.Ideas.Count || pairs.Any(pair => pair is null
+                || !GoalResearchObjects.ValidPair(pair, checkpoint.Draft.Ideas.Count) || PublishedName(published, pair))
+            || pairs.Select(pair => pair.IdeaIndex).Distinct().Count() != pairs.Count)
+            throw InvalidState();
+    }
+
     private static void VerifyPrintableCompletion(GoalResearchDraftCheckpoint checkpoint,
         GoalResearchCollectionReceipt sources, GoalResearchDraftResult? result)
     {
@@ -326,6 +396,16 @@ internal sealed class GoalResearchScheduleStore
         var text = draft with { Ideas = draft.Ideas.Select(idea => idea with { StlFile = null, Design = null }).ToArray() };
         if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(checkpoint.Draft), JsonSerializer.SerializeToElement(text)))
             throw InvalidState();
+        for (int index = 0; index < draft.Ideas.Count; index++)
+        {
+            var idea = draft.Ideas[index];
+            if (idea.StlFile is null) continue;
+            var pair = checkpoint.PrintableProgress?.Pairs.FirstOrDefault(pair => pair.IdeaIndex == index);
+            // The host hashes both members immediately before settling. The schedule
+            // lock binds publication to that exact claim, immutable text and pair receipt.
+            if (pair is null || pair.StlFile != idea.StlFile || pair.Design != idea.Design)
+                throw InvalidState();
+        }
     }
 
     private bool TryParkForAvailability(GoalResearchRunClaim claim) =>
@@ -346,6 +426,7 @@ internal sealed class GoalResearchScheduleStore
         if (!Enum.IsDefined(outcome) || (outcome == GoalResearchRunOutcome.Completed && result is null))
             throw new ArgumentOutOfRangeException(nameof(outcome));
         GoalResearchDraft? previous = null;
+        IReadOnlyList<GoalResearchPrintablePair> cleanup = [];
         bool written = WithSchedule(claim.Revision, create: false, (approval, state) =>
         {
             if (state?.ActiveRun != claim) return false;
@@ -376,9 +457,13 @@ internal sealed class GoalResearchScheduleStore
             Write(state with { ActiveRun = null, LastOutcome = outcome, LastCollection = collection, LastSettledRun = claim,
                 StopRequestedRunId = null, StagedCollection = null, StagedDraft = null, StagedExtraction = null,
                 ParkedForAvailability = false }, ct);
+            cleanup = UnpublishedPairs(state.StagedDraft, state.LastCollection?.DraftResult?.Draft, draft?.Draft);
             if (draft?.Draft is not null) previous = state.LastCollection?.DraftResult?.Draft;
             return true;
         });
+        // Called under the claimed execution lease; other schedules and readers are not locked during file I/O.
+        if (written && cleanup.Count > 0)
+            GoalResearchObjects.DiscardVerifiedPairs(ObjectsDirectory(claim.Revision), cleanup);
         replacedDraft = previous;
         return written;
     }
@@ -388,7 +473,8 @@ internal sealed class GoalResearchScheduleStore
     internal sealed class ClaimedGoalResearchRun(GoalResearchScheduleStore owner, GoalResearchScopeApproval approval,
         GoalResearchRunClaim claim, FileStream execution, GoalResearchDraftRecipe? recipe,
         GoalResearchBatchResult? recoveredCollection = null, GoalResearchDraft? recoveredDraft = null,
-        GoalResearchDraftExtraction? recoveredExtraction = null) : IDisposable
+        GoalResearchDraftExtraction? recoveredExtraction = null,
+        IReadOnlyList<GoalResearchPrintablePair>? recoveredPrintablePairs = null) : IDisposable
     {
         private FileStream? _execution = execution;
         private readonly object _gate = new();
@@ -399,6 +485,7 @@ internal sealed class GoalResearchScheduleStore
         internal GoalResearchBatchResult? RecoveredCollection { get; } = recoveredCollection;
         internal GoalResearchDraft? RecoveredDraft { get; } = recoveredDraft;
         internal GoalResearchDraftExtraction? RecoveredExtraction { get; } = recoveredExtraction;
+        internal IReadOnlyList<GoalResearchPrintablePair>? RecoveredPrintablePairs { get; } = recoveredPrintablePairs;
 
         internal bool MustStop
         {
@@ -439,6 +526,12 @@ internal sealed class GoalResearchScheduleStore
             ArgumentNullException.ThrowIfNull(draft);
             lock (_gate)
                 return _execution is not null && owner.TryStagePrintableDraft(Claim, draft, started, ct);
+        }
+
+        internal bool TryStagePrintablePair(GoalResearchPrintablePair pair, CancellationToken ct)
+        {
+            lock (_gate)
+                return _execution is not null && owner.TryStagePrintablePair(Claim, pair, ct);
         }
 
         internal bool TrySaveCollection(GoalResearchBatchResult result, CancellationToken ct = default)
@@ -534,6 +627,7 @@ internal sealed class GoalResearchScheduleStore
         {
             VerifyStagedDraft(draft, state.StagedCollection ?? throw InvalidState(), _approvals.ReadDraftRecipe(revision));
             if (state.StagedExtraction is { } extraction) VerifyDraftExtraction(draft, extraction);
+            VerifyPrintableProgress(draft, state.LastCollection?.DraftResult?.Draft);
         }
         if (state.LastCollection is { } receipt)
         {

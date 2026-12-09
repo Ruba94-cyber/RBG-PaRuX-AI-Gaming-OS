@@ -1,3 +1,25 @@
+## 2026-12-09 -- Resume completed printable outputs and move workflow steps directly
+
+- This commit (base `5d2e1bc8`) checkpoints each finished private
+  STL/PNG pair for the exact scheduled run, source receipt and
+  immutable printable draft. Recovery checks both lengths and
+  SHA-256 before reuse, reruns incomplete or changed pairs, and
+  does not transfer in-flight files to the phone or publish them.
+  Stop settles the claim and only removes unpublished files still
+  matching their receipts. File verification and cleanup do not
+  hold the schedule state lock; no claim of native filesystem
+  race-proof deletion is made.
+- The Desktop workflow editor moves a step directly to a chosen
+  position in one operation. Every dependency still points at
+  the same step, intervening order is stable, and a move crossing
+  a dependency leaves the draft unchanged. Save and execution
+  authority are unchanged.
+- 177 focused Release managed tests passed, zero failed or skipped,
+  including plan contracts and recovery, exact Stop, tampered
+  pair and editor regressions. Desktop view syntax was checked.
+  Native WinUI, actual model-backed interrupted runs, and physical
+  Android acceptance are NOT RUN.
+
 ## 2026-12-09 -- Verify local depth assets from guided Image-to-3D setup
 
 - This commit (base `f35a88ca`) distinguishes the private Python

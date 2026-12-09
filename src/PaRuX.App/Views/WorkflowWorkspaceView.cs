@@ -1067,7 +1067,7 @@ namespace PaRuX.Views
             var add = new Button { Content = T("Add step", "Aggiungi passaggio") };
             AutomationProperties.SetAutomationId(add, "Workflows_AddStep_Button");
 
-            void RenderSteps(int focusIndex = -1, int focusDirection = 0)
+            void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false)
             {
                 cards.Children.Clear();
                 add.IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps;
@@ -1152,18 +1152,19 @@ namespace PaRuX.Views
                         fields.Children.Add(dependencyEditor);
                     }
 
-                    void MoveStep(int offset)
+                    void MoveStep(int target, bool direct = false)
                     {
-                        if (index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
-                        int target = index + offset;
-                        if (!WorkflowStepEditor.TryMoveAdjacent(steps, index, target))
+                        if (index >= steps.Count || !ReferenceEquals(steps[index], step) || target == index) return;
+                        bool moved = direct ? WorkflowStepEditor.TryMoveTo(steps, index, target)
+                            : WorkflowStepEditor.TryMoveAdjacent(steps, index, target);
+                        if (!moved)
                         {
                             error.Text = T("That move would put a step before one it depends on. No steps were changed.",
                                 "Lo spostamento metterebbe un passaggio prima di una sua dipendenza. Nessun passaggio è stato modificato.");
                             return;
                         }
                         error.Text = T("Step moved to position ", "Passaggio spostato in posizione ") + (target + 1) + ".";
-                        RenderSteps(target, offset);
+                        RenderSteps(target, target - index, focusPosition: direct);
                     }
 
                     var moveUp = new Button { Content = T("Move up", "Sposta su"), IsEnabled = i > 0 };
@@ -1172,18 +1173,62 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(moveDown, "Workflows_MoveStepDown_" + i);
                     AutomationProperties.SetName(moveUp, T("Move step up: ", "Sposta su il passaggio ") + (i + 1));
                     AutomationProperties.SetName(moveDown, T("Move step down: ", "Sposta giù il passaggio ") + (i + 1));
-                    moveUp.Click += (_, _) => MoveStep(-1);
-                    moveDown.Click += (_, _) => MoveStep(1);
+                    moveUp.Click += (_, _) => MoveStep(index - 1);
+                    moveDown.Click += (_, _) => MoveStep(index + 1);
                     var moveActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                     moveActions.Children.Add(moveUp);
                     moveActions.Children.Add(moveDown);
                     fields.Children.Add(moveActions);
-                    if (index == focusIndex)
+                    if (index == focusIndex && !focusPosition)
                     {
                         Button preferred = focusDirection < 0 ? moveUp : moveDown;
                         Button fallback = focusDirection < 0 ? moveDown : moveUp;
                         Button focus = preferred.IsEnabled ? preferred : fallback;
                         focus.Loaded += (_, _) => focus.Focus(FocusState.Programmatic);
+                    }
+
+                    // Keep normal one-step keyboard actions compact. Open the numeric
+                    // chooser only when a user wants to jump across several cards.
+                    if (steps.Count > 2)
+                    {
+                        var directMove = new Expander { Header = T("Move to position", "Sposta in posizione") };
+                        AutomationProperties.SetAutomationId(directMove, "Workflows_MoveStepPosition_" + i);
+                        var position = new TextBox
+                        {
+                            Header = T("Destination (1–", "Destinazione (1–") + steps.Count + ")",
+                            MaxLength = 16,
+                            Text = (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        };
+                        AutomationProperties.SetAutomationId(position, "Workflows_StepDestination_" + i);
+                        var jump = new Button { Content = T("Move step here", "Sposta qui il passaggio") };
+                        AutomationProperties.SetAutomationId(jump, "Workflows_ConfirmStepDestination_" + i);
+                        AutomationProperties.SetName(jump, T("Move step ", "Sposta il passaggio ") + (i + 1)
+                            + T(" to the destination", " nella destinazione"));
+                        jump.Click += (_, _) =>
+                        {
+                            if (!int.TryParse(position.Text.Trim(), System.Globalization.NumberStyles.None,
+                                System.Globalization.CultureInfo.InvariantCulture, out int destination)
+                                || destination < 1 || destination > steps.Count)
+                            {
+                                error.Text = T("Enter a whole position from 1 to ", "Inserisci una posizione intera da 1 a ")
+                                    + steps.Count + ".";
+                                return;
+                            }
+                            if (destination == index + 1)
+                            {
+                                error.Text = T("The step is already at that position.", "Il passaggio è già in quella posizione.");
+                                return;
+                            }
+                            MoveStep(destination - 1, direct: true);
+                        };
+                        var destinationControls = new StackPanel { Spacing = 6 };
+                        destinationControls.Children.Add(position);
+                        destinationControls.Children.Add(jump);
+                        directMove.Content = destinationControls;
+                        directMove.IsExpanded = index == focusIndex && focusPosition;
+                        if (directMove.IsExpanded)
+                            directMove.Loaded += (_, _) => position.Focus(FocusState.Programmatic);
+                        fields.Children.Add(directMove);
                     }
 
                     var remove = new Button { Content = T("Remove step", "Rimuovi passaggio"), IsEnabled = steps.Count > 1 };

@@ -177,7 +177,12 @@ internal sealed class GoalResearchHostedService : BackgroundService
                 cancellation.CancelAfter(GoalResearchObjects.Budget + TimeSpan.FromMinutes(2));
                 string folder = _schedules.ObjectsDirectory(run.Approval.Revision);
                 var prepared = await GoalResearchObjects.PrepareAsync(printable, folder, _design,
-                    () => CheckAvailable(run, cancellation), GoalResearchObjects.Budget, ct).ConfigureAwait(false);
+                    () => CheckAvailable(run, cancellation), GoalResearchObjects.Budget, ct, run.RecoveredPrintablePairs,
+                    pair =>
+                    {
+                        CheckAvailable(run, cancellation);
+                        return run.TryStagePrintablePair(pair, ct);
+                    }).ConfigureAwait(false);
                 bool attemptedSave = false;
                 GoalResearchDraft? replaced;
                 try

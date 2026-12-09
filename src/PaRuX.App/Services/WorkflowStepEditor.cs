@@ -32,15 +32,24 @@ internal static class WorkflowStepEditor
         return true;
     }
 
-    // Swap adjacent cards only if the existing dependency graph remains in topological order.
-    // Validate every remapped edge first; a rejected move must leave the entire draft intact.
-    internal static bool TryMoveAdjacent(List<WorkflowStepTemplate> steps, int index, int target)
+    internal static bool TryMoveAdjacent(List<WorkflowStepTemplate> steps, int index, int target) =>
+        Math.Abs((long)target - index) == 1 && TryMoveTo(steps, index, target);
+
+    // Insert at the final target index, keeping the intervening cards in order. Validate
+    // all remapped edges before applying anything; no partial move or dependency loss.
+    internal static bool TryMoveTo(List<WorkflowStepTemplate> steps, int index, int target)
     {
         if (steps.Count is < 2 or > MaximumSteps || index < 0 || target < 0
-            || index >= steps.Count || target >= steps.Count || Math.Abs(target - index) != 1)
+            || index >= steps.Count || target >= steps.Count || index == target)
             return false;
 
-        int Remap(int value) => value == index ? target : value == target ? index : value;
+        int Remap(int value)
+        {
+            if (value == index) return target;
+            if (index < target && value > index && value <= target) return value - 1;
+            if (target < index && value >= target && value < index) return value + 1;
+            return value;
+        }
 
         var remapped = new List<int>[steps.Count];
         for (int old = 0; old < steps.Count; old++)
@@ -57,7 +66,9 @@ internal static class WorkflowStepEditor
             remapped[destination] = revised;
         }
 
-        (steps[index], steps[target]) = (steps[target], steps[index]);
+        WorkflowStepTemplate moved = steps[index];
+        steps.RemoveAt(index);
+        steps.Insert(target, moved);
         for (int i = 0; i < steps.Count; i++)
             steps[i].DependsOnStepIndexes = remapped[i];
         return true;
