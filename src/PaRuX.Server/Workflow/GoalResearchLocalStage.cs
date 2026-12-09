@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration;
@@ -69,10 +70,8 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             using HttpResponseMessage response =
                 await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode || !StillCurrent()) return null;
-            await response.Content.LoadIntoBufferAsync(65_536, token).ConfigureAwait(false);
-            using JsonDocument json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(token)
-                .ConfigureAwait(false), cancellationToken: token).ConfigureAwait(false);
-            string? content = ReadResponse(json.RootElement, alias);
+            await response.Content.LoadIntoBufferAsync(MaximumResponseBytes, token).ConfigureAwait(false);
+            string? content = ParseResponse(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false), alias);
             token.ThrowIfCancellationRequested();
             return content is not null && StillCurrent()
                 ? new(content, Path.GetFileName(launch.Descriptor!.ModelPath), route.ResolvedRole, route.FellBackToStandard)
@@ -160,16 +159,38 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
         return true;
     }
 
-    internal static string? ReadResponse(JsonElement root, string alias)
+    private const int MaximumResponseBytes = 65_536;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    internal static string? ParseResponse(byte[] bytes, string alias)
+    {
+        if (bytes.Length is 0 or > MaximumResponseBytes) return null;
+        try
+        {
+            StrictUtf8.GetCharCount(bytes);
+            using JsonDocument document = JsonDocument.Parse(bytes,
+                new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+            return ReadResponse(document.RootElement, alias);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or DecoderFallbackException)
+        { return null; }
+    }
+
+    private static string? ReadResponse(JsonElement root, string alias)
     {
         if (root.ValueKind != JsonValueKind.Object
+            || (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
             || !root.TryGetProperty("model", out var model) || model.ValueKind != JsonValueKind.String
             || !string.Equals(model.GetString(), alias, StringComparison.Ordinal)
             || !root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array
             || choices.GetArrayLength() != 1 || choices[0].ValueKind != JsonValueKind.Object
+            || (choices[0].TryGetProperty("index", out var index)
+                && (index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int ordinal) || ordinal != 0))
             || !choices[0].TryGetProperty("finish_reason", out var end) || end.ValueKind != JsonValueKind.String
             || end.GetString() != "stop"
             || !choices[0].TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object
+            || (message.TryGetProperty("role", out var role)
+                && (role.ValueKind != JsonValueKind.String || role.GetString() != "assistant"))
             || message.TryGetProperty("tool_calls", out _) || message.TryGetProperty("function_call", out _)
             || !message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.String)
             return null;

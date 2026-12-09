@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PaRuX.Contracts;
@@ -190,7 +191,8 @@ internal sealed class GoalResearchDraftPipeline
     private static IReadOnlyList<GoalResearchDraftQuote> Passages((GoalResearchPage Page, int SourceIndex)[] pages)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var bySource = pages.Select(item => Split(item.Page.Excerpt).Where(seen.Add).Take(MaxPassages / pages.Length).ToArray())
+        var bySource = pages.Select(item => Split(item.Page.Excerpt)
+            .Where(quote => seen.Add(PassageIdentity(quote))).Take(MaxPassages / pages.Length).ToArray())
             .ToArray();
         var result = new List<GoalResearchDraftQuote>();
         for (int row = 0; row < bySource.Max(list => list.Length); row++)
@@ -198,6 +200,34 @@ internal sealed class GoalResearchDraftPipeline
                 if (row < bySource[source].Length)
                     result.Add(new(pages[source].SourceIndex, bySource[source][row]));
         return result;
+    }
+
+    // De-duplicate typographic copies across sources without changing the exact quote we cite.
+    // Keep digits, signs and sentence punctuation: those can change the underlying claim.
+    private static string PassageIdentity(string quote)
+    {
+        var key = new StringBuilder(quote.Length);
+        bool pendingSpace = false;
+        foreach (char character in quote)
+        {
+            if (char.IsWhiteSpace(character))
+            {
+                pendingSpace = key.Length != 0;
+                continue;
+            }
+            if (pendingSpace)
+            {
+                key.Append(' ');
+                pendingSpace = false;
+            }
+            key.Append(character switch
+            {
+                '\u2018' or '\u2019' => '\'',
+                '\u201c' or '\u201d' => '"',
+                _ => character
+            });
+        }
+        return key.ToString();
     }
 
     private static IEnumerable<string> Split(string excerpt)

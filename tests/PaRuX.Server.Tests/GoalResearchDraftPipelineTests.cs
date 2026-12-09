@@ -214,6 +214,32 @@ public sealed class GoalResearchDraftPipelineTests
     }
 
     [Fact]
+    public async Task Typographic_reposts_are_not_presented_as_distinct_evidence_but_exact_source_words_remain()
+    {
+        const string original = "The museum's fixture carried -5 degrees of tilt.";
+        const string repeated = "The museum’s fixture  carried -5 degrees of tilt.";
+        const string different = "The museum’s fixture carried 5 degrees of tilt.";
+        var collection = new GoalResearchBatchResult(
+            [new("https://one.example.com/a", "A", original, false, Retrieval, Recent),
+             new("https://two.example.com/b", "B", repeated + " " + different, false, Retrieval, Recent)],
+            2, 0, 0, 0);
+        string? extraction = null;
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, input, _) =>
+        {
+            if (stage == GoalResearchStage.ExtractEvidence) extraction = input;
+            return Task.FromResult<GoalResearchStageOutput?>(new(stage == GoalResearchStage.ExtractEvidence
+                ? "[1,2]" : ValidIdea, "model.gguf", "standard", false));
+        });
+
+        var result = await pipeline.RunAsync(Recipe, collection, Retrieval, default);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        using var request = System.Text.Json.JsonDocument.Parse(extraction!);
+        Assert.Equal(2, request.RootElement.GetProperty("passages").GetArrayLength());
+        Assert.Equal(new[] { original, different }, result.Draft!.Evidence.Select(row => row.Quote).ToArray());
+        Assert.Equal(new[] { 1, 2 }, result.Draft.Evidence.Select(row => row.SourceIndex).ToArray());
+    }
+
+    [Fact]
     public async Task Passages_are_exact_bounded_pieces_of_the_sources_interleaved_between_them()
     {
         string longSentence = "Vendors showed " + string.Join(", ", Enumerable.Repeat("a faster enclosed printer", 14)) + ".";

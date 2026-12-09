@@ -1,3 +1,15 @@
+## 2026-12-09 — Keep local research evidence unambiguous
+
+- The research stage accepts one complete answer from the exact attested model alias.
+  It rejects contradictory response metadata, duplicate JSON names and malformed text,
+  without allowing tools or external provider fallback.
+- Typographic copies of a passage (curly versus straight quotes and whitespace) share one
+  selectable evidence entry. Its original words stay intact. Distinct signs, digits and
+  sentence punctuation are preserved; this does not certify source independence or trends.
+- Linux Release: 187 xUnit tests passed, including seven new research cases and all 7 plan
+  contracts, zero failures or skips. Real scheduled local inference, remote-device views
+  and Windows end-to-end testing remain NOT RUN.
+
 ## 2026-12-09 — Verify managed assets before publish and avatar checkpoint reuse
 
 - Each pinned download owns a unique sibling staging file, publishes only matching bytes while

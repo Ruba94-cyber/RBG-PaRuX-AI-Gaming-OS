@@ -1,3 +1,4 @@
+using System.Text;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using PaRuX.Server.Workflow;
@@ -93,10 +94,30 @@ public sealed class GoalResearchLocalStageTests
     {
         var message = new Dictionary<string, object> { ["content"] = "Report text." };
         if (hasTools) message["tool_calls"] = new[] { new { id = "untrusted" } };
-        using JsonDocument document = JsonDocument.Parse(JsonSerializer.Serialize(new
+        byte[] response = JsonSerializer.SerializeToUtf8Bytes(new
         {
             model = alias, choices = new[] { new { finish_reason = finish, message } }
-        }));
-        Assert.Equal(expected, GoalResearchLocalStage.ReadResponse(document.RootElement, "local-compare"));
+        });
+        Assert.Equal(expected, GoalResearchLocalStage.ParseResponse(response, "local-compare"));
+    }
+
+    [Theory]
+    [InlineData("""{"model":"other","model":"local-compare","choices":[{"finish_reason":"stop","message":{"content":"result"}}]}""")]
+    [InlineData("""{"model":"local-compare","error":{"message":"failed"},"choices":[{"finish_reason":"stop","message":{"content":"result"}}]}""")]
+    [InlineData("""{"model":"local-compare","choices":[{"index":1,"finish_reason":"stop","message":{"content":"result"}}]}""")]
+    [InlineData("""{"model":"local-compare","choices":[{"finish_reason":"stop","message":{"role":"user","content":"result"}}]}""")]
+    [InlineData("""{"model":"local-compare","choices":[{"finish_reason":"stop","message":{"content":"\ud800"}}]}""")]
+    public void Contradictory_or_malformed_runtime_responses_cannot_supply_a_research_stage(string wire)
+    {
+        Assert.Null(GoalResearchLocalStage.ParseResponse(Encoding.UTF8.GetBytes(wire), "local-compare"));
+    }
+
+    [Fact]
+    public void Invalid_utf8_in_an_unused_field_cannot_supply_a_stage()
+    {
+        byte[] prefix = "{\"model\":\"local-compare\",\"unused\":\""u8.ToArray();
+        byte[] suffix = "\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"result\"}}]}"u8.ToArray();
+        byte[] bytes = [.. prefix, 0xC0, 0xAF, .. suffix];
+        Assert.Null(GoalResearchLocalStage.ParseResponse(bytes, "local-compare"));
     }
 }
