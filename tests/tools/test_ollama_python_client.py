@@ -47,9 +47,26 @@ class SdkProbeTests(unittest.TestCase):
     def test_upstream_sdk_consumes_buffered_and_streamed_wire_shapes(self):
         if wheel is None:
             self.skipTest("Pass the SHA-verified upstream wheel via --wheel.")
-        expected = ["GET /api/tags", "GET /api/ps", "POST /api/show", "POST /api/chat", "POST /api/generate"]
-        seen: list[str] = []
+        expected = ["GET /api/tags", "GET /api/ps", "POST /api/show", "POST /api/chat",
+                    "POST /api/generate", "POST /api/generate"]
         stamp = "2000-01-01T00:00:00Z"
+
+        class TrackedResponse(httpx.SyncByteStream):
+            def __init__(self, early_end):
+                self.early_end = early_end
+                self.closed = False
+                self.read_past_first_chunk = False
+
+            def __iter__(self):
+                yield (json.dumps({"model": "parux-main", "created_at": stamp,
+                                   "response": "1 ", "done": self.early_end}) + "\n").encode()
+                self.read_past_first_chunk = True
+
+            def close(self):
+                self.closed = True
+
+        seen: list[str] = []
+        tracked = TrackedResponse(early_end=False)
 
         def reply(request):
             self.assertEqual("127.0.0.1", request.url.host)
@@ -69,7 +86,10 @@ class SdkProbeTests(unittest.TestCase):
                 case "/api/generate":
                     body = json.loads(request.content)
                     self.assertTrue(body["stream"])
-                    self.assertEqual(_probe.PROMPT, body["prompt"])
+                    if body["prompt"] != _probe.PROMPT:
+                        self.assertEqual(128, body["options"]["num_predict"])
+                        return httpx.Response(200, stream=tracked,
+                                              headers={"Content-Type": "application/x-ndjson"})
                     lines = [{"model":"parux-main","created_at":stamp,"response":"OLLAMA","done":False},
                              {"model":"parux-main","created_at":stamp,"response":"","done":True}]
                     return httpx.Response(200, content="".join(json.dumps(line) + "\n" for line in lines),
@@ -80,8 +100,17 @@ class SdkProbeTests(unittest.TestCase):
             client = client_type(host="http://127.0.0.1:1234", trust_env=False, follow_redirects=False,
                                  transport=httpx.MockTransport(reply))
             cases = _probe.exercise(client, "parux-main", live=True)
-        self.assertEqual(expected, seen)
-        self.assertEqual(["PASS"] * 5, [case["status"] for case in cases])
+            self.assertEqual(expected, seen)
+            self.assertEqual(["PASS"] * 6, [case["status"] for case in cases])
+            self.assertTrue(tracked.closed)
+            self.assertFalse(tracked.read_past_first_chunk)
+
+            tracked = TrackedResponse(early_end=True)
+            cases = _probe.exercise(client, "parux-main", live=True)
+            self.assertEqual("client_closes_active_stream", cases[-1]["check"])
+            self.assertEqual("FAIL", cases[-1]["status"])
+            self.assertTrue(tracked.closed)
+            self.assertFalse(tracked.read_past_first_chunk)
 
 
 if __name__ == "__main__":

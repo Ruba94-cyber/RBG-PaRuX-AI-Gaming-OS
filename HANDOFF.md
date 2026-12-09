@@ -1,3 +1,16 @@
+## 2026-12-09 -- Check mid-stream close in the Ollama acceptance probe
+
+- The pinned Ollama Python SDK probe closes its stream after a usable
+  nonterminal chunk. Immediate completion cannot count as cancellation.
+  The probe reports the client action only. Independently, the Core
+  TestServer regression closes a partial response while a synthetic
+  upstream body read is gated and observes cancellation of that read.
+- The downloaded official SDK wheel matched the existing publisher
+  SHA-256 pin. Four Python tests passed with that SDK and synthetic
+  HTTP transport; 131 Linux-managed Release tests passed with no
+  failures or skips. Windows client/real provider generation and
+  release of real runtime work remain NOT RUN.
+
 ## 2026-12-09 -- Record optional owner-only goal-stage launch evidence
 
 - Successful scheduled local extraction, synthesis and printable design

@@ -134,15 +134,33 @@ def exercise(client, model: str, live: bool) -> list[dict]:
         if not finished or not has_output:
             raise ValueError("No complete reply")
 
+    def verify_client_close():
+        # Closing the upstream SDK iterator closes its owned HTTP response.
+        # This observes the client action, not GPU or server-side cancellation.
+        chunks = client.generate(
+            model=model, prompt="List the integers from 1 to 100, separated by spaces.",
+            options={"num_predict": 128, "temperature": 0.0}, stream=True)
+        deadline = time.monotonic() + 60
+        try:
+            for index, chunk in enumerate(chunks):
+                if index >= 512 or time.monotonic() > deadline or chunk.done is True:
+                    break
+                if chunk.done is False and (chunk.response or "").strip():
+                    return
+            raise ValueError("No active stream to close")
+        finally:
+            chunks.close()
+
     step("list_models", verify_list)
     step("running_models", verify_processes)
     step("show_completion_model", verify_show)
     if live and all(case["status"] == "PASS" for case in cases):
         step("buffered_chat", verify_buffered)
         step("streamed_generate", verify_streamed)
+        step("client_closes_active_stream", verify_client_close)
     else:
         status = "BLOCKED" if live else "NOT RUN"
-        cases.extend([{"check": name, "status": status} for name in ("buffered_chat", "streamed_generate")])
+        cases.extend([{"check": name, "status": status} for name in ("buffered_chat", "streamed_generate", "client_closes_active_stream")])
     return cases
 
 

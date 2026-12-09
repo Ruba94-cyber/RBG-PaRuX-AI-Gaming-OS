@@ -409,6 +409,42 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     [Fact]
+    public async Task Closing_a_partial_ollama_response_cancels_the_blocked_upstream_body()
+    {
+        const string firstEvent = "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n\n";
+        using var provider = new GatedSseProviderHandler(firstEvent, "data: [DONE]\n\n");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/generate")
+        {
+            Content = JsonBody("""{"model":"parux-reasoning","prompt":"test","stream":true}""")
+        };
+        HttpResponseMessage? response = null;
+        try
+        {
+            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(deadline.Token), Encoding.UTF8, leaveOpen: true);
+            using JsonDocument frame = JsonDocument.Parse(Assert.IsType<string>(await reader.ReadLineAsync(deadline.Token)));
+            Assert.Equal("answer", frame.RootElement.GetProperty("response").GetString());
+            Assert.False(frame.RootElement.GetProperty("done").GetBoolean());
+            await provider.UpstreamReadBlocked.Task.WaitAsync(TimeSpan.FromSeconds(5), deadline.Token);
+
+            // The read is still gated. Only disposing the downstream response can cancel it.
+            response.Dispose();
+            response = null;
+            await provider.UpstreamCancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(5), deadline.Token);
+        }
+        finally
+        {
+            provider.ReleaseRemainingEvents();
+            response?.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task Gated_SSE_fixture_preserves_partial_segments_and_waits_for_release()
     {
         using var stream = new GatedSseStream("abcde", "fghij");
@@ -910,6 +946,7 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
             _stream = new GatedSseStream(firstEvent, remainingEvents, maxBytesPerRead: 7);
 
         public TaskCompletionSource UpstreamReadBlocked => _stream.UpstreamReadBlocked;
+        public TaskCompletionSource UpstreamCancellationObserved => _stream.UpstreamCancellationObserved;
         public string? LastRequestBody { get; private set; }
         public void ReleaseRemainingEvents() => _stream.ReleaseRemainingEvents();
 
@@ -938,6 +975,7 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         }
 
         public TaskCompletionSource UpstreamReadBlocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource UpstreamCancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void ReleaseRemainingEvents() => Release.TrySetResult();
 
@@ -952,7 +990,12 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
             if (!Release.Task.IsCompleted)
             {
                 UpstreamReadBlocked.TrySetResult();
-                await Release.Task.WaitAsync(cancellationToken);
+                try { await Release.Task.WaitAsync(cancellationToken); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    UpstreamCancellationObserved.TrySetResult();
+                    throw;
+                }
             }
             cancellationToken.ThrowIfCancellationRequested();
             return Copy(_remainingEvents, ref _remainingOffset, buffer);
