@@ -1,3 +1,21 @@
+## 2026-12-09 -- Require exact local Goal route and MCP usage evidence
+
+- This commit (base `5754e1f2`) checks that the local Goal router
+  decision addresses exactly the requested stage, with a
+  supported text backend and role, a consistent Standard
+  fallback, and the existing file and launch binding. A matching
+  model file alone cannot admit a different stage. This does not
+  establish model quality or fabricate missing verified bytes.
+- The MCP loop rejects candidate usage totals constructed from
+  partial explicit counts plus unrelated timings, even when the
+  explicit frame omits a total. Contradictory cache observations
+  are suppressed without discarding independent valid rates
+  or exact input/output evidence.
+- 188 focused Release managed tests passed, zero failed/skipped.
+  All seven plan contract cases also passed under the exact
+  filter. Live managed runtime, MCP provider counts and
+  Windows hardware-backed model selection are NOT RUN.
+
 ## 2026-12-09 -- Stream verified Corporate audit and summarize paired roles
 
 - This commit (base `974823a9`) verifies the full local audit

@@ -671,6 +671,7 @@ internal sealed class StreamingMcpToolLoop
         private readonly ExplicitUsageSnapshot _terminalUsage = new();
         private readonly ExplicitUsageSnapshot _mixedUsage = new();
         private ChatTokenUsage? _reportedTimings;
+        private bool _cacheTimingConflict;
 
         public void CaptureUsage(JsonObject frame)
         {
@@ -684,10 +685,19 @@ internal sealed class StreamingMcpToolLoop
             }
             if (frame["timings"] is JsonObject timings &&
                 ChatTokenUsageParser.TryParse(new JsonObject { ["timings"] = timings.DeepClone() }.ToJsonString()) is { } rates)
+            {
+                if (_reportedTimings?.CachedPromptTokens is int priorCache &&
+                    rates.CachedPromptTokens is int newCache && priorCache != newCache)
+                    _cacheTimingConflict = true;
                 _reportedTimings = ChatTokenUsageParser.Merge(_reportedTimings, rates);
+            }
         }
 
-        public ChatTokenUsage? GetUsage() => (_terminalUsage.Observed ? _terminalUsage : _mixedUsage).ApplyTo(_reportedTimings);
+        public ChatTokenUsage? GetUsage()
+        {
+            ChatTokenUsage? usage = (_terminalUsage.Observed ? _terminalUsage : _mixedUsage).ApplyTo(_reportedTimings);
+            return usage != null && _cacheTimingConflict ? usage with { CachedPromptTokens = null } : usage;
+        }
 
         private sealed class ExplicitUsageSnapshot
         {
@@ -748,9 +758,10 @@ internal sealed class StreamingMcpToolLoop
             public ChatTokenUsage? ApplyTo(ChatTokenUsage? timings)
             {
                 // A conflicting explicit count is unknown, not permission to
-                // use another source. A partial explicit total cannot be
-                // completed by timing counters; independent rates can remain.
-                if ((_invalid || _reportedTotal.HasValue) && timings != null)
+                // use another source. An explicit snapshot, even without a
+                // total, cannot be completed by timing counters; independent
+                // rates can remain.
+                if (Observed && timings != null)
                     timings = timings with { PromptTokens = null, CompletionTokens = null,
                         CachedPromptTokens = _invalid ? null : timings.CachedPromptTokens };
                 return _invalid || _reportedUsage is null

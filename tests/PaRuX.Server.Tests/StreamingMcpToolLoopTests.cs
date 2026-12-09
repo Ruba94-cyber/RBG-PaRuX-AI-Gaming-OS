@@ -288,6 +288,56 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
         Assert.Null(frame["usage"]!["total_tokens"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Partial_Mcp_usage_without_total_does_not_borrow_timing_counts(bool promptOnly)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, Usage(promptOnly ? 8 : null, promptOnly ? null : 3)),
+            new Step(0, Timings(5, 3, 4)), new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        var frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(promptOnly ? 8 : (int?)null, frame["usage"]!["prompt_tokens"]?.GetValue<int>());
+        Assert.Equal(promptOnly ? (int?)null : 3, frame["usage"]!["completion_tokens"]?.GetValue<int>());
+        Assert.Null(frame["usage"]!["total_tokens"]);
+        Assert.Equal(20.0, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Equal("Result.", Text(h));
+    }
+
+    [Fact]
+    public async Task Contradictory_Mcp_round_cache_timings_do_not_replace_an_earlier_count()
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, ToolDelta(0, "a", "lookup", "{}")),
+            new Step(0, Finish("tool_calls")), new Step(0, Usage(100, 8)),
+            new Step(0, Timings(50, 40, 6)), new Step(0, Timings(60, 30, 6)),
+            new Step(0, Timings(60, 30, 6)), new Step(0, "data: [DONE]")
+        });
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, Usage(120, 12)), new Step(0, Timings(70, 50, 11)),
+            new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        var frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(220, frame["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(20, frame["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(240, frame["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Null(frame["timings"]);
+        Assert.Single(h.ToolInvocations);
+        Assert.Equal("Result.", Text(h));
+    }
+
     [Fact]
     public async Task Missing_round_count_is_not_reported_as_a_complete_total()
     {

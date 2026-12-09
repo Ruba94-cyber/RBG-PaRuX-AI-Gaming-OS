@@ -64,15 +64,45 @@ public sealed class GoalResearchLocalStageTests
         };
         var route = new RouteDecisionDto
         {
-            Mode = RouteMode.Auto, ResolvedRole = "fast", FellBackToStandard = false, Success = success,
+            Mode = RouteMode.Auto, TaskType = "standard", ResolvedRole = "fast", FellBackToStandard = false, Success = success,
             Swapped = false, ModelPath = routed, Message = "", DurationMs = 0, DecidedUtc = DateTime.UnixEpoch
         };
         string[] args = alias is null ? ["--model", path] : ["--model", path, "--alias", alias];
         TextLaunchDescriptor descriptor = TextLaunchDescriptor.Create("text-cuda", args, null).Descriptor!;
         var launch = new TextLaunchBinding(new(1234, 5678, Path.GetFullPath("llama-server.exe")), descriptor);
-        Assert.Equal(expected, GoalResearchLocalStage.TryAdmit(route, launch, out var selectedAlias));
+        Assert.Equal(expected, GoalResearchLocalStage.TryAdmit(GoalResearchStage.ExtractEvidence, route, launch, out var selectedAlias));
         Assert.Equal(expected ? "local-compare" : "", selectedAlias);
-        Assert.False(GoalResearchLocalStage.TryAdmit(route, null, out _));
+        Assert.False(GoalResearchLocalStage.TryAdmit(GoalResearchStage.ExtractEvidence, route, null, out _));
+    }
+
+    [Theory]
+    [InlineData("reasoning", "reasoning", false, true)]
+    [InlineData("reasoning", "standard", true, true)]
+    [InlineData("reasoning", "fast", true, false)]
+    [InlineData("reasoning", "vision", false, false)]
+    [InlineData("reasoning", "uncensored", false, false)]
+    [InlineData("coding", "reasoning", false, false)]
+    [InlineData(null, "reasoning", false, false)]
+    public void Matching_model_file_cannot_authorize_a_different_stage_or_inadmissible_fallback(
+        string? task, string resolved, bool fallback, bool expected)
+    {
+        string path = Path.GetFullPath("test/a.gguf");
+        var route = new RouteDecisionDto
+        {
+            Mode = RouteMode.Auto, TaskType = task, ResolvedRole = resolved, FellBackToStandard = fallback,
+            Success = true, Swapped = false, ModelPath = path, Message = "", DurationMs = 0, DecidedUtc = DateTime.UnixEpoch
+        };
+        TextLaunchDescriptor descriptor = TextLaunchDescriptor.Create("text-vulkan",
+            ["--model", path, "--alias", "example"], null).Descriptor!;
+        var launch = new TextLaunchBinding(new(1234, 5678, Path.GetFullPath("llama-server.exe")), descriptor);
+
+        Assert.Equal(expected, GoalResearchLocalStage.TryAdmit(GoalResearchStage.SynthesizeDraft, route, launch, out var alias));
+        Assert.Equal(expected ? "example" : "", alias);
+        route.RequestedRole = "reasoning";
+        Assert.False(GoalResearchLocalStage.TryAdmit(GoalResearchStage.SynthesizeDraft, route, launch, out _));
+        route.RequestedRole = null;
+        route.Mode = RouteMode.Manual;
+        Assert.False(GoalResearchLocalStage.TryAdmit(GoalResearchStage.SynthesizeDraft, route, launch, out _));
     }
 
     [Fact]

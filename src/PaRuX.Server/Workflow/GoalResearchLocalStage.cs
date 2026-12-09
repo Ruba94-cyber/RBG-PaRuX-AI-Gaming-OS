@@ -55,7 +55,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
             string endpoint = LocalRuntimeService.CurrentManagedProviderEndpoint;
             TextLaunchBinding? launch = LocalAiProcessManager.GetVerifiedTextLaunchBinding();
-            if (!TryAdmit(route, launch, out string alias) || launch is null || !StillCurrent()) return null;
+            if (!TryAdmit(stage, route, launch, out string alias) || launch is null || !StillCurrent()) return null;
 
             bool StillCurrent() => CanRun() && !token.IsCancellationRequested && !runtime.UsesExternalProvider
                 && string.Equals(endpoint, LocalRuntimeService.CurrentManagedProviderEndpoint, StringComparison.Ordinal)
@@ -149,8 +149,8 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     internal static bool ValidStageRoute(GoalResearchStageRouteView? trace, GoalResearchStage stage) =>
         trace is null || (trace.RequestedRole == ExpectedRole(stage)
-            && trace.ResolvedRole is "standard" or "reasoning" or "coding" or "fast"
-            && trace.RuntimeBackend is "text-cuda" or "text-vulkan"
+            && IsSupportedLocalRole(trace.ResolvedRole)
+            && IsSupportedLocalBackend(trace.RuntimeBackend)
             && (trace.LaunchConfigurationFingerprint is null
                 ? trace.VerifiedAtLaunchModelSha256 is null
                 : TextLaunchDescriptor.IsActualLaunchFingerprint(trace.LaunchConfigurationFingerprint)
@@ -166,10 +166,20 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
         _ => throw new ArgumentOutOfRangeException(nameof(stage))
     };
 
-    internal static bool TryAdmit(RouteDecisionDto route, TextLaunchBinding? launch, out string alias)
+    private static bool IsSupportedLocalRole(string role) => role is "standard" or "reasoning" or "coding" or "fast";
+
+    private static bool IsSupportedLocalBackend(string backend) => backend is "text-cuda" or "text-vulkan";
+
+    internal static bool TryAdmit(GoalResearchStage stage, RouteDecisionDto route, TextLaunchBinding? launch, out string alias)
     {
         alias = string.Empty;
-        if (!route.Success || launch?.Descriptor is not { ModelAlias: { Length: > 0 and <= 128 } recordedAlias } facts
+        // A matching file can serve several roles. It is not sufficient proof
+        // that the router admitted this operation or a supported fallback.
+        if (!route.Success || route.Mode != RouteMode.Auto || route.RequestedRole is not null
+            || route.TaskType != ExpectedRole(stage) || !IsSupportedLocalRole(route.ResolvedRole)
+            || route.FellBackToStandard && route.ResolvedRole != "standard"
+            || launch?.Descriptor is not { ModelAlias: { Length: > 0 and <= 128 } recordedAlias } facts
+            || !IsSupportedLocalBackend(facts.Backend)
             || !recordedAlias.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')
             || string.IsNullOrWhiteSpace(route.ModelPath) || string.IsNullOrWhiteSpace(facts.ModelPath)
             || !Path.IsPathFullyQualified(route.ModelPath) || !Path.IsPathFullyQualified(facts.ModelPath))
