@@ -39,6 +39,12 @@ internal static class MediaDiscoveryPolicy
         return BlockedLicenseMarkers.Any(id.Contains) ? "non_redistributable_license" : null;
     }
 
+    // This is a conservative suggestion rule, not an independent licence verification.
+    // Reviewable offers remain visible and the explicit download review is unchanged.
+    internal static bool RequiresStandardSuggestionReview(MediaCatalogueVariant variant) =>
+        variant.IsDiscovered && variant.Lane == "standard"
+        && PaRuX.Contracts.ModelLicenseReviewRules.RequiresReview(variant.License, metadataRetrieved: true);
+
     internal static string DisplayLicense(string? license, string? licenseName) =>
         string.Equals(license, "other", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(licenseName)
             ? "other (" + licenseName!.Trim() + ")"

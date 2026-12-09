@@ -106,7 +106,8 @@ internal static class MediaSelectionEngine
         MediaEvaluatedVariant? Best(string l, bool installedOnly) => all.FirstOrDefault(v =>
             v.Variant.Lane == l && v.Selectable
             && (!v.Variant.IsDiscovered || v.Installed
-                || (discoveredUsable && (currentDiscoveryOffer?.Invoke(v.Variant) ?? true)))
+                || (!MediaDiscoveryPolicy.RequiresStandardSuggestionReview(v.Variant) && discoveredUsable
+                    && (currentDiscoveryOffer?.Invoke(v.Variant) ?? true)))
             && (!installedOnly || (v.Installed && v.Eligible)));
 
         MediaEvaluatedVariant? recommended = Best(lane, false);

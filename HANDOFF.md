@@ -1,3 +1,14 @@
+## 2026-12-09 -- Keep review-only media offers out of default Standard suggestions
+
+- Standard discovered offers with publisher licence metadata requiring
+  separate review are not default recommendations or maintenance notices.
+  The offer stays visible and the explicit download review is unchanged.
+  Installed selection and the independently approved lane rules are unchanged.
+- The previous build reproduced a review-only offer winning a default
+  badge on popularity. 164 managed Release tests passed; the three opt-in
+  live Hub tests were not run. Native Model Hub rendering, actual transfer
+  and inference were NOT RUN.
+
 ## 2026-12-09 -- Reject ambiguous file identities before semantic publication
 
 - Case-colliding live paths fail before publishing that repository's index, even when

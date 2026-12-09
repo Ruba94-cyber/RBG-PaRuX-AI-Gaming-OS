@@ -88,6 +88,7 @@ internal static class MediaDiscoveryRanking
     /// <summary>The best proposal for one capability and lane: discovered, runnable, fitting (not too large, fit known), not installed.</summary>
     internal static MediaEvaluatedVariant? BestProposed(IEnumerable<MediaEvaluatedVariant> evaluated, string lane) =>
         evaluated.Where(v => v.Variant.IsDiscovered && v.Variant.Lane == lane && v.Selectable && !v.Installed
+                && !MediaDiscoveryPolicy.RequiresStandardSuggestionReview(v.Variant)
                 && v.Fit.Class is MediaFitClass.Fits or MediaFitClass.Offload)
             .OrderBy(v => v, Comparer<MediaEvaluatedVariant>.Create(Compare)).FirstOrDefault();
 }

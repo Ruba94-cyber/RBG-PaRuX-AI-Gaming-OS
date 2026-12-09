@@ -857,6 +857,41 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Equal("a_bf16.safetensors", MediaModelRouter.Route(c, "image.generate", "draft", "Standard", Hw(), installed, Speed).ChosenFile);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Standard_suggestions_require_reviewed_license_metadata_but_keep_the_manual_offer_visible(bool withKnownLicense)
+    {
+        var restricted = Cand("x/review", "review_bf16.safetensors", 1_000_000);
+        restricted.License = "other (publisher terms)";
+        var permitted = Cand("x/known", "known_bf16.safetensors", 20);
+        MediaCatalogue merged = MergedFor(c =>
+        {
+            c.Candidates.Add(restricted);
+            if (withKnownLicense) c.Candidates.Add(permitted);
+        });
+        var display = View(merged, Hw());
+        var variants = display.Capabilities.Single(c => c.CapabilityId == "image.generate").Entries;
+        MediaCatalogueEntryDto manual = variants.Single(v => v.Repository == "x/review");
+        Assert.True(manual.Downloadable);
+        Assert.False(manual.IsBestProposed);
+        Assert.False(manual.IsRecommended);
+        Assert.Contains(manual.Evidence, line => line.Contains("licence needs separate review", StringComparison.Ordinal));
+
+        var notices = MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string>(), _ => _ => null,
+            "standard", new HashSet<string>(), new HashSet<string>(), Now);
+        if (withKnownLicense)
+        {
+            Assert.Equal("x/known", variants.Single(v => v.IsBestProposed).Repository);
+            Assert.Equal("x/known", Assert.Single(notices, n => n.Capability == "image.generate").Repo);
+        }
+        else
+        {
+            Assert.DoesNotContain(variants, v => v.IsBestProposed);
+            Assert.DoesNotContain(notices, n => n.Capability == "image.generate");
+        }
+    }
+
     [Fact]
     public void Best_proposed_is_fit_then_popularity_then_recency_and_never_too_large_or_installed()
     {

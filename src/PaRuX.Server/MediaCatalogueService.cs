@@ -43,6 +43,8 @@ internal static class MediaCatalogueView
                     $"listing verified: {(v.Variant.ListingVerified ? "yes" : "no")}",
                     $"lane: {v.Variant.Lane}" + (v.Variant.LaneEvidence is { } le ? $" ({le})" : string.Empty)
                 };
+                if (MediaDiscoveryPolicy.RequiresStandardSuggestionReview(v.Variant))
+                    evidence.Add("publisher licence needs separate review and is not eligible for a default suggestion");
                 if (v.LastJobSeconds is { } s) evidence.Add($"last measured job on this PC: {s:0.#} s");
                 MediaDiscoveryMeta? disc = v.Variant.Discovery;
                 bool isBestProposed = offerCurrent && ReferenceEquals(v, bestProposed.GetValueOrDefault(v.Variant.Lane));
