@@ -1,3 +1,16 @@
+## 2026-12-09 -- Reuse bounded scratch memory for GPU counter samples
+
+- This commit (base `eba7780a`) reuses one owned allocation within
+  the serialized PDH query instead of allocating it on every
+  successful sizing call. A larger requirement grows the buffer;
+  query reset or disposal releases it. The API still receives only
+  the current announced length, and the receiver checks its actual
+  result extent before reading any name.
+- 41 focused Linux-managed GPU and plan tests passed, with 1
+  native-only skip(s). The owned allocation fixtures exercise
+  reuse, growth, refusal and release; native Windows AMD/Intel
+  samples, timing and memory measurements remain NOT RUN.
+
 ## 2026-12-09 -- Generate one next storyboard scene in normal Chat
 
 - This commit (base `0523cee5`) adds the English/Italian normal-chat

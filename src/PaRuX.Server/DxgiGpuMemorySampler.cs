@@ -188,12 +188,12 @@ internal sealed class PdhGpuAdapterMemory : IDisposable
     private readonly object _gate = new(); // PDH query handles are not thread-safe
     private IntPtr _query;
     private IntPtr _counter;
+    private readonly PdhCounterArrayBuffer _arrayBuffer = new();
     private bool _disposed;
 
     /// <summary>Reuses one query handle for the process lifetime; null on any failure.</summary>
     internal IReadOnlyList<KeyValuePair<string, long>>? Read()
     {
-        IntPtr buffer = IntPtr.Zero;
         lock (_gate)
         {
             try
@@ -202,12 +202,14 @@ internal sealed class PdhGpuAdapterMemory : IDisposable
                 if (PdhCollectQueryData(_query) != 0) return null;
                 uint size = 0, count = 0;
                 if (PdhGetFormattedCounterArrayW(_counter, PdhFmtLarge, ref size, ref count, IntPtr.Zero) != PdhMoreData
-                    || size == 0 || size > 4 * 1024 * 1024) return null;
-                uint allocated = size;
-                buffer = Marshal.AllocHGlobal((int)allocated);
+                    || size == 0 || size > PdhCounterArrayBuffer.MaximumBytes) return null;
+                uint announced = size;
+                nint buffer = _arrayBuffer.Get(announced);
+                // Offer only the announced size, not the retained capacity. Stale
+                // bytes at the end of a larger allocation never qualify as a name.
                 if (PdhGetFormattedCounterArrayW(_counter, PdhFmtLarge, ref size, ref count, buffer) != 0) return null;
                 int stride = IntPtr.Size == 8 ? 24 : 16;
-                if (!PdhMemoryCounterValues.IsCompleteArray(allocated, size, count, stride)) return null;
+                if (!PdhMemoryCounterValues.IsCompleteArray(announced, size, count, stride)) return null;
                 int valueOffset = IntPtr.Size == 8 ? 16 : 8;
                 var result = new List<KeyValuePair<string, long>>((int)count);
                 for (int i = 0; i < count; i++)
@@ -227,19 +229,27 @@ internal sealed class PdhGpuAdapterMemory : IDisposable
                 return result;
             }
             catch { return null; }
-            finally { if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer); }
         }
     }
 
     internal PdhGpuAdapterMemory Reset()
     {
-        lock (_gate) CloseLocked();
+        lock (_gate)
+        {
+            CloseLocked();
+            _arrayBuffer.Release();
+        }
         return this;
     }
 
     public void Dispose()
     {
-        lock (_gate) { _disposed = true; CloseLocked(); }
+        lock (_gate)
+        {
+            _disposed = true;
+            CloseLocked();
+            _arrayBuffer.Release();
+        }
     }
 
     private bool EnsureOpen()
@@ -275,6 +285,35 @@ internal sealed class PdhGpuAdapterMemory : IDisposable
 }
 
 internal enum PdhLuidMatch { Absent, Ambiguous, Invalid, Found }
+
+/// <summary>Owned scratch for one serialized PDH query. A caller must hold the query lock.</summary>
+internal sealed class PdhCounterArrayBuffer
+{
+    internal const uint MaximumBytes = 4 * 1024 * 1024;
+    private nint _buffer;
+    private uint _capacity;
+
+    internal nint Get(uint required)
+    {
+        if (required == 0 || required > MaximumBytes)
+            throw new ArgumentOutOfRangeException(nameof(required));
+        if (required <= _capacity) return _buffer;
+        // Allocate first: if the new allocation fails, the old one is still owned
+        // and can service the next smaller request without a second failure.
+        nint replacement = Marshal.AllocHGlobal((int)required);
+        Release();
+        _capacity = required;
+        _buffer = replacement;
+        return _buffer;
+    }
+
+    internal void Release()
+    {
+        if (_buffer != 0) Marshal.FreeHGlobal(_buffer);
+        _buffer = 0;
+        _capacity = 0;
+    }
+}
 
 internal static class PdhMemoryCounterValues
 {
