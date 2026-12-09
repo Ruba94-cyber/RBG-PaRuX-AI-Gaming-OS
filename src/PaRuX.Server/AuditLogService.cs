@@ -14,6 +14,9 @@ public sealed class AuditLogService
     internal const int MaximumFieldLength = 200;
     internal const long MaximumLogBytes = 32L * 1024 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly string[] EntryFields =
+        ["sequence", "timestampUtc", "action", "subject", "detail", "previousHash", "hash"];
+    private static readonly string[] HeadFields = ["sequence", "hash"];
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly object Gate = new();
     private static long _observedWriteFailures;
@@ -109,7 +112,7 @@ public sealed class AuditLogService
     {
         if (!ExistsSafe(AnchorPath)) return null;
         if (new FileInfo(AnchorPath).Length > 4096) throw new InvalidDataException("Invalid audit checkpoint.");
-        Head? head = JsonSerializer.Deserialize<Head>(File.ReadAllText(AnchorPath, Utf8), Json);
+        Head? head = ReadExactAuditObject<Head>(File.ReadAllText(AnchorPath, Utf8), HeadFields);
         if (head == null || head.Sequence <= 0 || head.Hash is not { Length: 64 } ||
             !head.Hash.All(Uri.IsHexDigit)) throw new InvalidDataException("Invalid audit checkpoint.");
         return head;
@@ -199,6 +202,44 @@ public sealed class AuditLogService
         };
     }
 
+    private static T? ReadExactAuditObject<T>(string text, string[] fields)
+    {
+        try { return ParseAuditObject<T>(text, fields); }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            // Keep the caller-facing failure in the existing JSON exception
+            // lane without exposing input text or parser internals.
+            throw new JsonException("Invalid audit record JSON.");
+        }
+    }
+
+    private static T? ParseAuditObject<T>(string text, string[] fields)
+    {
+        using JsonDocument document = JsonDocument.Parse(text);
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+            throw new JsonException("An audit record must be a JSON object.");
+        int seen = 0;
+        foreach (JsonProperty property in document.RootElement.EnumerateObject())
+        {
+            // Legacy casing remains readable, but overlapping case aliases
+            // cannot be accepted by a case-insensitive deserializer.
+            string name = property.Name;
+            int index = 0;
+            while (index < fields.Length &&
+                !string.Equals(name, fields[index], StringComparison.OrdinalIgnoreCase))
+                index++;
+            if (index == fields.Length || (seen & (1 << index)) != 0)
+                throw new JsonException("Unexpected or duplicate audit record field.");
+            if (index == 0 ? property.Value.ValueKind != JsonValueKind.Number ||
+                !property.Value.TryGetInt64(out _) : property.Value.ValueKind != JsonValueKind.String)
+                throw new JsonException("Invalid audit record field type.");
+            seen |= 1 << index;
+        }
+        if (seen != (1 << fields.Length) - 1)
+            throw new JsonException("An audit record field is missing.");
+        return document.RootElement.Deserialize<T>(Json);
+    }
+
     internal static string ComputeHash(AuditEntry e)
     {
         string payload = string.Join("\n", e.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -224,7 +265,7 @@ public sealed class AuditLogService
             if (line.Length > 16_384) { unreadable++; continue; }
             try
             {
-                AuditEntry? entry = JsonSerializer.Deserialize<AuditEntry>(line, Json);
+                AuditEntry? entry = ReadExactAuditObject<AuditEntry>(line, EntryFields);
                 if (entry is null || entry.Action == null || entry.Subject == null || entry.Detail == null ||
                     entry.PreviousHash == null || entry.Hash == null) unreadable++;
                 else list.Add(entry);

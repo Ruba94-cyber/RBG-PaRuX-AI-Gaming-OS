@@ -1,3 +1,16 @@
+## 2026-12-09 -- Refuse ambiguous Corporate audit entries and checkpoints
+
+- The local audit reader validates the complete entry and checkpoint
+  field sets before deserialization. Duplicate case aliases, omitted
+  defaults, extra fields, quoted sequence numbers and undecodable names
+  cannot produce an intact verdict. Single legacy field casing and the
+  existing hash format are preserved. Rejected files are not rewritten.
+- An initial regression revealed the parser's more specific exception;
+  the reader now keeps the existing JSON failure boundary without
+  disclosing input data. The final run passed 99 Linux-managed tests
+  with no failures or skips. This does not independently anchor the
+  ledger or certify native Windows, Corporate policy or retention.
+
 ## 2026-12-09 -- Check both parser epochs in the repository-index regression contract
 
 - Fixed the previously reported stale C#-only assertion without

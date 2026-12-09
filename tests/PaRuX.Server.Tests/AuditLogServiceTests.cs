@@ -159,6 +159,57 @@ public sealed class AuditLogServiceTests : IDisposable
         Assert.True(log.Verify().Checkpointed);
     }
 
+    [Theory]
+    [InlineData("duplicate")]
+    [InlineData("missing")]
+    [InlineData("quoted-sequence")]
+    [InlineData("uncovered")]
+    [InlineData("invalid-encoding")]
+    public void Audit_entries_reject_ambiguous_or_incomplete_visible_fields(string kind)
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("review", "fixture");
+        string valid = File.ReadAllText(FilePath);
+        string changed = kind switch
+        {
+            "duplicate" => valid.Replace("\"subject\":", "\"SUBJECT\":\"different\",\"subject\":", StringComparison.Ordinal),
+            "missing" => valid.Replace("\"detail\":\"\",", "", StringComparison.Ordinal),
+            "quoted-sequence" => valid.Replace("\"sequence\":1", "\"sequence\":\"1\"", StringComparison.Ordinal),
+            "uncovered" => valid.Replace("\"subject\":", "\"notCovered\":\"different\",\"subject\":", StringComparison.Ordinal),
+            _ => valid.Replace("\"subject\":", "\"\\uD800\":", StringComparison.Ordinal)
+        };
+        Assert.NotEqual(valid, changed);
+        string checkpoint = File.ReadAllText(FilePath + ".head");
+        File.WriteAllText(FilePath, changed);
+
+        Assert.False(log.Verify().Intact);
+        Assert.Empty(log.ReviewRecent(10).Recent);
+        Assert.Throws<InvalidDataException>(() => log.Append("fixture", "next"));
+        Assert.Equal(changed, File.ReadAllText(FilePath));
+        Assert.Equal(checkpoint, File.ReadAllText(FilePath + ".head"));
+    }
+
+    [Fact]
+    public void Audit_checkpoint_rejects_case_aliases_but_accepts_single_legacy_casing()
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("review", "fixture");
+        string path = FilePath + ".head";
+        string checkpoint = File.ReadAllText(path);
+        string legacy = checkpoint.Replace("\"sequence\":", "\"Sequence\":", StringComparison.Ordinal);
+        Assert.NotEqual(checkpoint, legacy);
+        File.WriteAllText(path, legacy);
+        Assert.True(log.Verify().Checkpointed);
+
+        string ambiguous = legacy.Replace("\"Sequence\":", "\"sequence\":100,\"Sequence\":", StringComparison.Ordinal);
+        Assert.NotEqual(legacy, ambiguous);
+        File.WriteAllText(path, ambiguous);
+        Assert.False(log.Verify().Intact);
+        Assert.Throws<System.Text.Json.JsonException>(() => log.Append("fixture", "next"));
+        Assert.Equal(ambiguous, File.ReadAllText(path));
+        Assert.Single(File.ReadAllLines(FilePath));
+    }
+
     [Fact]
     public void Corrupt_checkpoint_refuses_append_without_overwriting_evidence()
     {
