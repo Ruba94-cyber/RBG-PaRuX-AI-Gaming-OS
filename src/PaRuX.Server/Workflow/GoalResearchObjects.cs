@@ -17,7 +17,14 @@ internal static class GoalResearchObjects
 
     internal static bool IsFileName(string name) => FileRx.IsMatch(name);
 
-    internal static async Task<GoalResearchDraft> AddAsync(GoalResearchDraft draft, string folder,
+    internal sealed class PreparedDraft(GoalResearchDraft draft, string folder, IReadOnlyList<string> owned)
+    {
+        internal GoalResearchDraft Draft { get; } = draft;
+
+        internal void DiscardUnpublishedFiles() => DiscardPairs(folder, owned);
+    }
+
+    internal static async Task<PreparedDraft> PrepareAsync(GoalResearchDraft draft, string folder,
         Func<string, CancellationToken, Task<PrintableModelResponse>> design, Action checkAdmission, TimeSpan budget,
         CancellationToken ct)
     {
@@ -65,17 +72,22 @@ internal static class GoalResearchObjects
             // The local design budget can return complete earlier pairs. A real Stop/revocation
             // returns no draft and must not leave new pairs or touch any previously saved ones.
             ct.ThrowIfCancellationRequested();
+            var prepared = new PreparedDraft(draft with { Ideas = ideas }, folder, created);
             returningDraft = true;
-            return draft with { Ideas = ideas };
+            return prepared;
         }
         finally
         {
-            if (!returningDraft)
-                foreach (string file in created)
-                {
-                    DeleteOwned(Path.Combine(folder, file));
-                    DeleteOwned(Path.Combine(folder, Path.ChangeExtension(file, ".png")));
-                }
+            if (!returningDraft) DiscardPairs(folder, created);
+        }
+    }
+
+    private static void DiscardPairs(string folder, IReadOnlyList<string> owned)
+    {
+        foreach (string file in owned)
+        {
+            DeleteOwned(Path.Combine(folder, file));
+            DeleteOwned(Path.Combine(folder, Path.ChangeExtension(file, ".png")));
         }
     }
 

@@ -128,14 +128,33 @@ internal sealed class GoalResearchHostedService : BackgroundService
             {
                 // Printable files take minutes each; running out of that time keeps the ideas and the files already made.
                 cancellation.CancelAfter(GoalResearchObjects.Budget + TimeSpan.FromMinutes(2));
-                body = await GoalResearchObjects.AddAsync(body, _schedules.ObjectsDirectory(run.Approval.Revision), _design,
+                string folder = _schedules.ObjectsDirectory(run.Approval.Revision);
+                var prepared = await GoalResearchObjects.PrepareAsync(body, folder, _design,
                     () => CheckAvailable(run, cancellation), GoalResearchObjects.Budget, ct).ConfigureAwait(false);
-                draft = draft with { Draft = body };
-                CheckAvailable(run, cancellation);
+                bool attemptedSave = false;
+                try
+                {
+                    CheckAvailable(run, cancellation);
+                    attemptedSave = true;
+                    // False is a stale claim; cancellation is checked before the atomic state move.
+                    // An uncertain I/O failure during the move is not proof of non-publication.
+                    if (!run.TrySaveDraft(result, draft with { Draft = prepared.Draft }, ct))
+                    {
+                        prepared.DiscardUnpublishedFiles();
+                        WarnState();
+                        return;
+                    }
+                }
+                catch (Exception ex) when (!attemptedSave || ex is OperationCanceledException)
+                {
+                    prepared.DiscardUnpublishedFiles();
+                    throw;
+                }
+                if (prepared.Draft.Ideas.Any(idea => idea.StlFile is not null))
+                    GoalResearchObjects.Prune(folder, prepared.Draft);
+                return;
             }
             if (!run.TrySaveDraft(result, draft, ct)) WarnState();
-            else if (draft.Draft is { } saved && saved.Ideas.Any(idea => idea.StlFile is not null))
-                GoalResearchObjects.Prune(_schedules.ObjectsDirectory(run.Approval.Revision), saved);
         }
         catch (Exception ex) when (ex is OperationCanceledException or InternetAccessDisabledException)
         {

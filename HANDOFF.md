@@ -1,3 +1,15 @@
+## 2026-12-09 — Keep draft files on the right side of the save boundary
+
+- Printable pairs are owned explicitly from design through insertion of the schedule
+  receipt. Stop or a known rejection before receipt publication removes only pairs
+  created by that attempt. A failed operation with an ambiguous publication result
+  leaves files intact rather than risking a saved draft.
+- Linux Release: 195 xUnit tests passed, including all 7 plan contracts.
+  The schedule fixture saves one run, rolls the clock back during the next design,
+  and verifies that the rejected save leaves only the previous receipt's files.
+  A second fixture proves cleanup does not follow existing references. Native Windows
+  printing, live Stop and crash recovery remain NOT RUN.
+
 ## 2026-12-09 — Keep printable research assets complete
 
 - An idea only receives an STL reference after both new files have been written.

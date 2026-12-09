@@ -31,9 +31,10 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     private GoalResearchHostedService Host(Func<string, int, CancellationToken, Task<List<WebSearchResult>>> search,
-        Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>>? read = null, TimeSpan? timeout = null, GoalResearchDraftPipeline? drafts = null)
+        Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>>? read = null, TimeSpan? timeout = null,
+        GoalResearchDraftPipeline? drafts = null, Func<string, CancellationToken, Task<PrintableModelResponse>>? design = null)
         => new(Schedules, () => _available && !_pause.IsPaused, () => (_gaming.Token, _internet.Token, _pause.Token),
-            search, read ?? Page, _clock, timeout ?? TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance, drafts);
+            search, read ?? Page, _clock, timeout ?? TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance, drafts, design);
 
     private Task<GoalResearchPage> Page(GoalResearchPageRequest request, CancellationToken _) =>
         Task.FromResult(new GoalResearchPage(request.Url, "Source", "Bounded observation", false, _clock.Now));
@@ -243,10 +244,10 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     private const string Evidence = "[1]";
     private const string Idea = """[{"idea":"Try a lightweight mount.","uncertainty":"Weight has not been measured here.","evidence":[1]}]""";
 
-    private string ApproveDraft()
+    private string ApproveDraft(string goal = DraftGoal)
     {
         var approval = Approvals.ApproveDraft(new(new("public design research", ["one.example.com"], 4), 60, true),
-            new(1, DraftGoal, 1), true);
+            new(1, goal, 1), true);
         Schedules.SetEnabled(approval.Revision, true);
         return approval.Revision;
     }
@@ -307,6 +308,47 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Equal(modelAvailable ? 2 : 1, stages.Count);
         if (!modelAvailable) Assert.Null(state.LastCollection.DraftResult.Draft);
         else Assert.Equal(Passage, Assert.Single(state.LastCollection.DraftResult.Draft!.Evidence).Quote);
+    }
+
+    [Fact]
+    public async Task Rejected_save_after_design_cleans_the_new_files_and_keeps_the_previous_receipt()
+    {
+        string revision = ApproveDraft("Propose a 3D printable mount.");
+        _clock.Now = _clock.Now.AddHours(1);
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) =>
+            Task.FromResult<GoalResearchStageOutput?>(new(stage == GoalResearchStage.ExtractEvidence ? Evidence : Idea,
+                "fixture.gguf", "standard", false)));
+        int designs = 0;
+        using var host = Host((_, _, _) => Task.FromResult(Leads()),
+            (request, _) => Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now,
+                new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date"))),
+            drafts: pipeline, design: (_, _) =>
+            {
+                if (++designs == 2) _clock.Now = _clock.Now.AddMinutes(-1);
+                return Task.FromResult(new PrintableModelResponse { StlBase64 = "c3Rs", PreviewPngBase64 = "cG5n" });
+            });
+
+        string folder = Schedules.ObjectsDirectory(revision);
+        await host.TickAsync(default);
+        var before = Schedules.Read(revision)!;
+        Assert.Equal(GoalResearchRunOutcome.Completed, before.LastOutcome);
+        string previous = Assert.Single(before.LastCollection!.DraftResult!.Draft!.Ideas).StlFile!;
+        string previousStl = Path.Combine(folder, previous);
+        string previousPreview = Path.ChangeExtension(previousStl, ".png");
+        Assert.Equal("stl", await File.ReadAllTextAsync(previousStl));
+        Assert.Equal("png", await File.ReadAllTextAsync(previousPreview));
+
+        _clock.Now = before.NextDueUtc!.Value;
+        await host.TickAsync(default);
+        var after = Schedules.Read(revision)!;
+        Assert.Equal(2, designs);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, after.LastOutcome);
+        Assert.Equal(before.LastCollection.Run, after.LastCollection!.Run);
+        Assert.NotEqual(before.LastCollection.Run, after.LastSettledRun);
+        Assert.Equal(previous, Assert.Single(after.LastCollection.DraftResult!.Draft!.Ideas).StlFile);
+        Assert.Equal(2, Directory.GetFiles(folder).Length);
+        Assert.Equal("stl", await File.ReadAllTextAsync(previousStl));
+        Assert.Equal("png", await File.ReadAllTextAsync(previousPreview));
     }
 
     [Fact]

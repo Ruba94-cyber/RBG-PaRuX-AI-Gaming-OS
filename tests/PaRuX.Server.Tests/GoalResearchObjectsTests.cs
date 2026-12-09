@@ -16,6 +16,11 @@ public sealed class GoalResearchObjectsTests : IDisposable
     private static GoalResearchDraft Draft(params string[] ideas) => new([new(1, "a quoted passage from a source")],
         ideas.Select(idea => new GoalResearchDraftIdea(idea, "demand unknown", [1])).ToArray(), "m.gguf", "m.gguf", false, false);
 
+    private static async Task<GoalResearchDraft> AddAsync(GoalResearchDraft draft, string folder,
+        Func<string, CancellationToken, Task<PrintableModelResponse>> design, Action checkAdmission, TimeSpan budget,
+        CancellationToken ct) =>
+        (await GoalResearchObjects.PrepareAsync(draft, folder, design, checkAdmission, budget, ct)).Draft;
+
     private static PrintableModelResponse Made() => new() { StlBase64 = "c3Rs", PreviewPngBase64 = "cG5n" };
 
     [Theory]
@@ -29,7 +34,7 @@ public sealed class GoalResearchObjectsTests : IDisposable
     [Fact]
     public async Task Each_idea_that_can_be_designed_gets_its_own_file_and_the_others_stay_text()
     {
-        var draft = await GoalResearchObjects.AddAsync(Draft("hook", "cloud", "tray"), _folder,
+        var draft = await AddAsync(Draft("hook", "cloud", "tray"), _folder,
             (idea, _) => Task.FromResult(idea == "cloud" ? new PrintableModelResponse { ErrorCode = "not_printable" } : Made()),
             () => { }, TimeSpan.FromMinutes(1), default);
 
@@ -42,8 +47,8 @@ public sealed class GoalResearchObjectsTests : IDisposable
     [Fact]
     public async Task A_new_run_keeps_the_saved_drafts_files_until_it_is_saved_itself()
     {
-        var first = await GoalResearchObjects.AddAsync(Draft("hook"), _folder, (_, _) => Task.FromResult(Made()), () => { }, TimeSpan.FromMinutes(1), default);
-        var second = await GoalResearchObjects.AddAsync(Draft("tray"), _folder, (_, _) => Task.FromResult(Made()), () => { }, TimeSpan.FromMinutes(1), default);
+        var first = await AddAsync(Draft("hook"), _folder, (_, _) => Task.FromResult(Made()), () => { }, TimeSpan.FromMinutes(1), default);
+        var second = await AddAsync(Draft("tray"), _folder, (_, _) => Task.FromResult(Made()), () => { }, TimeSpan.FromMinutes(1), default);
 
         Assert.True(File.Exists(Path.Combine(_folder, first.Ideas[0].StlFile!)));
         GoalResearchObjects.Prune(_folder, second);
@@ -64,7 +69,7 @@ public sealed class GoalResearchObjectsTests : IDisposable
     [Fact]
     public async Task A_design_that_runs_out_of_time_does_not_stop_the_next_ideas()
     {
-        var draft = await GoalResearchObjects.AddAsync(Draft("hook", "tray"), _folder,
+        var draft = await AddAsync(Draft("hook", "tray"), _folder,
             (idea, _) => Task.FromResult(idea == "hook" ? new PrintableModelResponse { ErrorCode = "model_unavailable" } : Made()),
             () => { }, TimeSpan.FromMinutes(1), default);
 
@@ -75,7 +80,7 @@ public sealed class GoalResearchObjectsTests : IDisposable
     public async Task Without_a_large_model_the_ideas_are_kept_and_nothing_else_is_tried()
     {
         int calls = 0;
-        var draft = await GoalResearchObjects.AddAsync(Draft("hook", "tray"), _folder,
+        var draft = await AddAsync(Draft("hook", "tray"), _folder,
             (_, _) => { calls++; return Task.FromResult(new PrintableModelResponse { ErrorCode = "needs_larger_model" }); },
             () => { }, TimeSpan.FromMinutes(1), default);
 
@@ -87,7 +92,7 @@ public sealed class GoalResearchObjectsTests : IDisposable
     [Fact]
     public async Task Missing_or_malformed_artifact_keeps_the_idea_without_publishing_a_file()
     {
-        var draft = await GoalResearchObjects.AddAsync(Draft("empty", "broken", "tray"), _folder,
+        var draft = await AddAsync(Draft("empty", "broken", "tray"), _folder,
             (idea, _) => Task.FromResult(idea switch
             {
                 "empty" => new PrintableModelResponse { StlBase64 = "", PreviewPngBase64 = "cG5n" },
@@ -113,11 +118,11 @@ public sealed class GoalResearchObjectsTests : IDisposable
     [Fact]
     public async Task Explicit_stop_discards_only_pairs_created_by_the_interrupted_run()
     {
-        var prior = await GoalResearchObjects.AddAsync(Draft("saved"), _folder,
+        var prior = await AddAsync(Draft("saved"), _folder,
             (_, _) => Task.FromResult(Made()), () => { }, TimeSpan.FromMinutes(1), default);
         string[] oldFiles = Directory.GetFiles(_folder).OrderBy(path => path, StringComparer.Ordinal).ToArray();
         using var stop = new CancellationTokenSource();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => GoalResearchObjects.AddAsync(
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AddAsync(
             Draft("new", "stopped"), _folder, (idea, _) =>
             {
                 if (idea == "stopped") stop.Cancel();
@@ -128,15 +133,36 @@ public sealed class GoalResearchObjectsTests : IDisposable
     }
 
     [Fact]
+    public async Task Discard_tracks_created_files_not_all_references_in_the_prepared_draft()
+    {
+        var old = await AddAsync(Draft("old"), _folder, (_, _) => Task.FromResult(Made()),
+            () => { }, TimeSpan.FromMinutes(1), default);
+        var input = Draft("new");
+        input = input with { Ideas = [old.Ideas[0], input.Ideas[0]] };
+        var prepared = await GoalResearchObjects.PrepareAsync(input, _folder, (idea, _) => Task.FromResult(
+            idea == "old" ? new PrintableModelResponse { ErrorCode = "unavailable" } : Made()),
+            () => { }, TimeSpan.FromMinutes(1), default);
+
+        string oldStl = Path.Combine(_folder, prepared.Draft.Ideas[0].StlFile!);
+        string newStl = Path.Combine(_folder, prepared.Draft.Ideas[1].StlFile!);
+        Assert.True(File.Exists(oldStl) && File.Exists(newStl));
+        prepared.DiscardUnpublishedFiles();
+        Assert.Equal("stl", await File.ReadAllTextAsync(oldStl));
+        Assert.Equal("png", await File.ReadAllTextAsync(Path.ChangeExtension(oldStl, ".png")));
+        Assert.False(File.Exists(newStl));
+        Assert.False(File.Exists(Path.ChangeExtension(newStl, ".png")));
+    }
+
+    [Fact]
     public async Task Running_out_of_time_keeps_the_files_already_made_but_a_stop_cancels_the_run()
     {
-        var draft = await GoalResearchObjects.AddAsync(Draft("hook", "tray"), _folder,
+        var draft = await AddAsync(Draft("hook", "tray"), _folder,
             async (idea, ct) => { if (idea == "tray") await Task.Delay(Timeout.Infinite, ct); return Made(); },
             () => { }, TimeSpan.FromSeconds(1), default);
         Assert.Equal([true, false], draft.Ideas.Select(idea => idea.StlFile is not null));
 
         using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => GoalResearchObjects.AddAsync(Draft("hook"), _folder,
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AddAsync(Draft("hook"), _folder,
             async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return Made(); }, () => { }, TimeSpan.FromMinutes(1), stop.Token));
     }
 }
