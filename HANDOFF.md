@@ -1,3 +1,13 @@
+## 2026-12-09 -- Require an unambiguous checkpoint for explicit media jobs
+
+- A per-job selection checks matching raw filenames in both model folders,
+  before inspecting the model and without relying on the deduplicated
+  list. A conflicting copy or case alias blocks only that candidate; the
+  actual single filename goes to the existing loader and read gates.
+- Existing lane, fit, authorization and manual override behavior is unchanged.
+  91 targeted Linux-managed Release tests passed (0 failures or skips).
+  Native Windows and paired Android model selection were NOT RUN.
+
 ## 2026-12-09 -- Use one native output clock for video planning and recovery
 
 - The selected graph's fixed FPS now determines requested frames, trim and

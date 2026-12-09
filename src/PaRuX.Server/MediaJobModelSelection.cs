@@ -35,13 +35,13 @@ internal static class MediaJobModelSelection
     // Pure policy seam: restrict candidates to known Standard variants that
     // are installed, match the graph's family and meet existing admission facts.
     internal static bool EligibleVariant(MediaCatalogueFamily family, MediaCatalogueVariant variant,
-        MediaRoutingFacts facts, MediaHardware hardware, string capability)
+        MediaRoutingFacts facts, MediaHardware hardware, string capability, string? resolvedName = null)
     {
         if (!family.IsSupported || family.Capability != capability || variant.Lane != "standard" ||
             family.RegistryFamily == null || !variant.FileName.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ||
             !facts.InstalledFiles.Contains(variant.FileName, StringComparer.OrdinalIgnoreCase))
             return false;
-        MediaRoutingFileFacts file = facts.Inspect(variant.FileName);
+        MediaRoutingFileFacts file = facts.Inspect(resolvedName ?? variant.FileName);
         if (!file.FamilyAllowed || file.FamilyId != family.RegistryFamily || file.SizeBytes <= 0 ||
             file.MissingCompanions.Count > 0 || file.RuntimeTooOld ||
             (facts.MemoryBudgetBytes is long budget && file.SizeBytes > budget)) return false;
@@ -49,6 +49,37 @@ internal static class MediaJobModelSelection
         var evaluation = MediaSelectionEngine.Evaluate(MediaCatalogue.Shipped, family, variant, hardware,
             installed, _ => null, _ => true);
         return evaluation.Selectable && evaluation.Eligible;
+    }
+
+    // The UI's installed list intentionally deduplicates names. For an exact one-job
+    // request, inspect the raw matching paths in both loader directories instead.
+    internal static string? UniqueInstalledPath(string name, string expectedFolder, string otherFolder)
+    {
+        if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(name)) return null;
+        string? found = null;
+        var options = new EnumerationOptions
+        {
+            MatchCasing = MatchCasing.CaseInsensitive,
+            MatchType = MatchType.Simple,
+            AttributesToSkip = 0,
+            IgnoreInaccessible = false
+        };
+        foreach ((string folder, bool expected) in new[] { (expectedFolder, true), (otherFolder, false) })
+        {
+            try
+            {
+                foreach (string path in Directory.EnumerateFiles(folder, name, options))
+                {
+                    if (!string.Equals(Path.GetFileName(path), name, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!expected || found is not null
+                        || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return null;
+                    found = path;
+                }
+            }
+            catch (DirectoryNotFoundException) when (!expected) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        }
+        return found;
     }
 
     private static IReadOnlyList<Selection> Find(string type, string? id)
@@ -62,20 +93,19 @@ internal static class MediaJobModelSelection
         foreach (var (family, variant) in MediaCatalogue.Shipped.VariantsFor(capability))
         {
             if (id != null && !string.Equals(id, variant.Id, StringComparison.Ordinal)) continue;
-            if (!EligibleVariant(family, variant, facts, hardware, capability)) continue;
-            RegistryFamily? registry = MediaCompanionRegistry.Shipped.FindFamily(family.RegistryFamily!);
-            if (registry is not { IsSupported: true, MainLoader: { } loader } ||
-                !registry.Pipelines.Contains(type, StringComparer.Ordinal) ||
-                registry.TemplateFor(type) is not string template) continue;
-            string file = facts.InstalledFiles.Single(f => string.Equals(f, variant.FileName, StringComparison.OrdinalIgnoreCase));
-            // Resolve in the intended loader folder; refuse ambiguous copies.
-            string expected = Path.Combine(LocalAiPaths.MainModelFolderPath(loader.Folder), file);
-            string actual = LocalAiPaths.MainModelPath(file);
-            if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase) ||
-                !File.Exists(expected) ||
-                (File.GetAttributes(expected) & FileAttributes.ReparsePoint) != 0 ||
-                (File.Exists(Path.Combine(LocalAiPaths.DiffusionModelsPath, file)) &&
-                 File.Exists(Path.Combine(LocalAiPaths.CheckpointsPath, file)))) continue;
+            if (!family.IsSupported || variant.Lane != "standard" || family.RegistryFamily is null
+                || !variant.FileName.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+                || !facts.InstalledFiles.Contains(variant.FileName, StringComparer.OrdinalIgnoreCase)) continue;
+            RegistryFamily? registry = MediaCompanionRegistry.Shipped.FindFamily(family.RegistryFamily);
+            if (registry is not { IsSupported: true, MainLoader: { } loader } || !registry.Pipelines.Contains(type, StringComparer.Ordinal)
+                || registry.TemplateFor(type) is not string template) continue;
+            string expectedFolder = LocalAiPaths.MainModelFolderPath(loader.Folder);
+            string otherFolder = loader.Folder == "checkpoints" ? LocalAiPaths.DiffusionModelsPath : LocalAiPaths.CheckpointsPath;
+            string? verifiedPath = UniqueInstalledPath(variant.FileName, expectedFolder, otherFolder);
+            if (verifiedPath is null) continue;
+            string file = Path.GetFileName(verifiedPath);
+            if (!string.Equals(verifiedPath, LocalAiPaths.MainModelPath(file), StringComparison.OrdinalIgnoreCase)
+                || !EligibleVariant(family, variant, facts, hardware, capability, file)) continue;
             var routing = new MediaRoutingDecision(capability, ScopedRouteMode.Force, file, true, null,
                 new[] { "explicit_job_model" }, "Explicit model selection for this job only.");
             var effective = new MediaCheckpointEffective(type, template, file, true,

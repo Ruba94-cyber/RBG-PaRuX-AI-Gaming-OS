@@ -69,6 +69,50 @@ public sealed class MediaJobModelSelectionTests
     }
 
     [Fact]
+    public void One_job_admission_rejects_competing_folder_copies_without_hiding_other_models()
+    {
+        string work = Directory.CreateTempSubdirectory("parux-media-identity-").FullName;
+        try
+        {
+            string primary = Directory.CreateDirectory(Path.Combine(work, "expected")).FullName;
+            string secondary = Directory.CreateDirectory(Path.Combine(work, "other")).FullName;
+            string wanted = Path.Combine(primary, "Chosen.safetensors");
+            string independent = Path.Combine(primary, "Independent.safetensors");
+            File.WriteAllText(wanted, "fixture");
+            File.WriteAllText(independent, "fixture");
+            Assert.Equal(wanted, MediaJobModelSelection.UniqueInstalledPath("chosen.safetensors", primary, secondary));
+            File.WriteAllText(Path.Combine(secondary, "CHOSEN.safetensors"), "competing fixture");
+            Assert.Null(MediaJobModelSelection.UniqueInstalledPath("chosen.safetensors", primary, secondary));
+            Assert.Equal(independent, MediaJobModelSelection.UniqueInstalledPath("independent.safetensors", primary, secondary));
+            Assert.Null(MediaJobModelSelection.UniqueInstalledPath("*.safetensors", primary, secondary));
+        }
+        finally { Directory.Delete(work, recursive: true); }
+    }
+
+    [LinuxCaseAliasFact]
+    public void One_job_admission_refuses_case_aliases_inside_the_expected_folder()
+    {
+        string work = Directory.CreateTempSubdirectory("parux-media-alias-").FullName;
+        try
+        {
+            string primary = Directory.CreateDirectory(Path.Combine(work, "expected")).FullName;
+            string secondary = Path.Combine(work, "absent");
+            File.WriteAllText(Path.Combine(primary, "Chosen.safetensors"), "fixture");
+            File.WriteAllText(Path.Combine(primary, "chosen.safetensors"), "case-alias fixture");
+            Assert.Null(MediaJobModelSelection.UniqueInstalledPath("chosen.safetensors", primary, secondary));
+        }
+        finally { Directory.Delete(work, recursive: true); }
+    }
+
+    public sealed class LinuxCaseAliasFactAttribute : FactAttribute
+    {
+        public LinuxCaseAliasFactAttribute()
+        {
+            if (!OperatingSystem.IsLinux()) Skip = "Requires a case-sensitive Linux filesystem fixture.";
+        }
+    }
+
+    [Fact]
     public void Projection_is_read_only_for_paired_devices_and_not_a_browser_or_corporate_viewer_privilege()
     {
         const string route = "/api/v2/mobile/media-models";
