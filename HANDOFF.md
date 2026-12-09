@@ -1,3 +1,20 @@
+## 2026-12-09 -- Bound Corporate audit previews and prevent response caching
+
+- This commit (base `815178b2`) retains only the requested newest
+  1–500 valid rows during an ordinary, unverified preview. All three
+  owner-only audit read responses use `Cache-Control: no-store`.
+  Verified review still checks the complete log and checkpoint,
+  and the hash, schema, permissions and retention policy are unchanged.
+- A standalone matched Linux read of the same 19,288,830-byte,
+  50,000-record synthetic log returned identical 500-row bytes in
+  three alternating pairs (SHA-256 `b2444eb0f157f197b3d5706a5a50449987cc716c8cf9857764b80535af61e725`).
+  Median whole-process peak working set fell from 86,528,000 to
+  47,562,752 bytes. This is the preview reader, not verified review,
+  end-to-end Corporate performance, or a Windows result.
+- 238 focused Release managed tests passed, zero failed or skipped,
+  including malformed-row, window-cap, HTTP visibility and plan
+  contracts. Native Corporate UI and retention acceptance are NOT RUN.
+
 ## 2026-12-09 -- Recheck the desktop display restore state before applying a mode
 
 - This commit (base `368b96fb`) keeps the already-consented display

@@ -10,6 +10,36 @@ public sealed class AuditLogServiceTests : IDisposable
     private string FilePath => Path.Combine(_dir, "audit-log.jsonl");
     public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
 
+    [Fact]
+    public void Recent_keeps_the_bounded_newest_valid_window_without_claiming_integrity()
+    {
+        Directory.CreateDirectory(_dir);
+        using (var writer = new StreamWriter(FilePath))
+        {
+            var serializer = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+            string previousHash = string.Empty;
+            for (int i = 1; i <= 520; i++)
+            {
+                var entry = new AuditEntry
+                {
+                    Sequence = i, TimestampUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                    Action = "review", Subject = "synthetic", Detail = "ordinary row", PreviousHash = previousHash
+                };
+                previousHash = entry.Hash = AuditLogService.ComputeHash(entry);
+                writer.WriteLine(System.Text.Json.JsonSerializer.Serialize(entry, serializer));
+                if (i == 519) writer.WriteLine("{invalid row");
+            }
+        }
+        var log = new AuditLogService(FilePath);
+        Assert.Equal(new long[] { 520, 519, 518 }, log.Recent(3).Select(row => row.Sequence));
+        Assert.Equal(520, Assert.Single(log.Recent(0)).Sequence);
+        Assert.Equal(Enumerable.Range(21, 500).Reverse().Select(i => (long)i),
+            log.Recent(int.MaxValue).Select(row => row.Sequence));
+        var verified = log.ReviewRecent(3);
+        Assert.False(verified.Verification.Intact);
+        Assert.Empty(verified.Recent);
+    }
+
     [Theory]
     [InlineData(DateTimeKind.Utc, false)]
     [InlineData(DateTimeKind.Unspecified, false)]

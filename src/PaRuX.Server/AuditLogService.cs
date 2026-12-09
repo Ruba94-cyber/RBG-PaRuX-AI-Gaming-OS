@@ -138,7 +138,21 @@ public sealed class AuditLogService
     public IReadOnlyList<AuditEntry> Recent(int limit = 50)
     {
         int take = Math.Clamp(limit, 1, 500);
-        lock (Gate) return ReadAll(out _).Reverse().Take(take).ToList();
+        lock (Gate)
+        {
+            var recent = new Queue<AuditEntry>(take);
+            foreach (AuditEntry? entry in ReadEntries())
+            {
+                if (entry is null) continue;
+                if (recent.Count == take) recent.Dequeue();
+                recent.Enqueue(entry);
+            }
+            // An ordinary preview is not verification. Keep only the window
+            // needed for the response, in the same newest-first order.
+            AuditEntry[] rows = recent.ToArray();
+            Array.Reverse(rows);
+            return rows;
+        }
     }
 
     public AuditVerification Verify() => ReadSnapshot(0).Verification;
@@ -311,23 +325,37 @@ public sealed class AuditLogService
     {
         unreadable = 0;
         var list = new List<AuditEntry>();
-        if (!ExistsSafe(_path)) return list;
+        foreach (AuditEntry? entry in ReadEntries())
+        {
+            if (entry is null) unreadable++;
+            else list.Add(entry);
+        }
+        return list;
+    }
+
+    // Null marks a non-blank malformed row; full verification still counts it.
+    private IEnumerable<AuditEntry?> ReadEntries()
+    {
+        if (!ExistsSafe(_path)) yield break;
         if (new FileInfo(_path).Length > MaximumLogBytes) throw new IOException("Audit log exceeds the supported size.");
         foreach (string line in File.ReadLines(_path, Utf8))
         {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            if (line.Length > 16_384) { unreadable++; continue; }
-            try
-            {
-                AuditEntry? entry = ReadExactAuditObject<AuditEntry>(line, EntryFields);
-                // The legacy hash uses line delimiters. Only the single-line fields
-                // written by the audit store belong to the verified evidence format.
-                if (entry is null || !IsStoredField(entry.Action) || !IsStoredField(entry.Subject)
-                    || !IsStoredField(entry.Detail) || entry.PreviousHash == null || entry.Hash == null) unreadable++;
-                else list.Add(entry);
-            }
-            catch (JsonException) { unreadable++; }
+            if (!string.IsNullOrWhiteSpace(line))
+                yield return line.Length <= 16_384 ? ReadEntry(line) : null;
         }
-        return list;
+    }
+
+    private static AuditEntry? ReadEntry(string line)
+    {
+        try
+        {
+            AuditEntry? entry = ReadExactAuditObject<AuditEntry>(line, EntryFields);
+            // The legacy hash uses line delimiters. Only the single-line fields
+            // written by the audit store belong to the verified evidence format.
+            return entry is not null && IsStoredField(entry.Action) && IsStoredField(entry.Subject)
+                && IsStoredField(entry.Detail) && entry.PreviousHash is not null && entry.Hash is not null
+                ? entry : null;
+        }
+        catch (JsonException) { return null; }
     }
 }

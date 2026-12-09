@@ -167,9 +167,21 @@ public static class ProductV2Endpoints
         app.MapPut("/api/v2/roles", (SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context) =>
             SetPrincipalRole(request, roles, context)).RequireDesktopOwner();
 
-        app.MapGet("/api/v2/audit", (int? limit) => Results.Ok(new AuditLogService().Recent(limit ?? 50))).RequireDesktopOwner();
-        app.MapGet("/api/v2/audit/verify", () => Results.Ok(new AuditLogService().Verify())).RequireDesktopOwner();
-        app.MapGet("/api/v2/audit/snapshot", (int? limit) => Results.Ok(new AuditLogService().ReviewRecent(limit ?? 50))).RequireDesktopOwner();
+        app.MapGet("/api/v2/audit", (int? limit, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(new AuditLogService().Recent(limit ?? 50));
+        }).RequireDesktopOwner();
+        app.MapGet("/api/v2/audit/verify", (HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(new AuditLogService().Verify());
+        }).RequireDesktopOwner();
+        app.MapGet("/api/v2/audit/snapshot", (int? limit, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(new AuditLogService().ReviewRecent(limit ?? 50));
+        }).RequireDesktopOwner();
 
         app.MapGet("/api/v2/plugins", (SkillRegistryService skills, AutomationStore automations) =>
             Results.Ok(new PluginBundleService(skills, automations).ListInstalled())).RequireDesktopOwner();

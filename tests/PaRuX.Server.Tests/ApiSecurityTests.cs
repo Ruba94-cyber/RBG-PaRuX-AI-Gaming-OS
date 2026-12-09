@@ -20,6 +20,23 @@ public sealed class ApiSecurityTests : IClassFixture<ApiSecurityTests.PaRuXFacto
 
     public ApiSecurityTests(PaRuXFactory factory) => _factory = factory;
 
+    [Theory]
+    [InlineData("/api/v2/audit?limit=1")]
+    [InlineData("/api/v2/audit/verify")]
+    [InlineData("/api/v2/audit/snapshot?limit=1")]
+    public async Task Owner_audit_responses_are_not_cacheable(string route)
+    {
+        using HttpClient client = _factory.CreateClient();
+        using var anonymous = await client.GetAsync(route);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, route);
+        request.Headers.Add("X-PaRuX-Token", _factory.Services.GetRequiredService<ServerState>().Token);
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+    }
+
     [Fact]
     public async Task Health_is_available_on_loopback_without_credentials()
     {
