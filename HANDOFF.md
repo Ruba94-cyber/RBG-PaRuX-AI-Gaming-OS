@@ -1,3 +1,17 @@
+## 2026-12-09 -- Require in-memory launch proof for exact text candidate reuse
+
+- BIC-16 no longer treats a PID, file size, timestamp or persisted
+  digest marker as proof of which GGUF a running process loaded. Exact
+  candidate reuse requires an owned, byte-verified launch and a matching
+  current managed file digest under the existing lease. Ordinary
+  heuristic routing still performs no foreground digest read; scoped
+  exact reuse pays this additional integrity cost. AUTO is unchanged.
+- 174 Linux-managed Release tests passed, with no failures or skips,
+  covering launch identity, forced routing, candidate evidence and
+  utility, warm reuse, Gaming restore and active-plan contracts.
+  Native Windows runtime, real managed GGUF reuse and RTX performance
+  remain NOT RUN.
+
 ## 2026-12-09 -- Import throttled-run diagnostics into the readiness dashboard
 
 - The optional `--throttled-summary` input validates report shape, UTC

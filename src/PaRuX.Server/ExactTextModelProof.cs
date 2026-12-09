@@ -1,0 +1,49 @@
+namespace PaRuX.Server;
+
+/// <summary>In-memory association between explicitly verified model bytes and one
+/// actual Core-owned launch. A metadata manifest, PID file or equal replacement
+/// descriptor is not a source of this proof.</summary>
+internal sealed class ExactTextModelProof
+{
+    private readonly TextLaunchBinding _launch;
+    private readonly string _fullPath;
+    private readonly string _sha256;
+
+    private ExactTextModelProof(TextLaunchBinding launch, string fullPath, string sha256)
+    {
+        _launch = launch;
+        _fullPath = fullPath;
+        _sha256 = sha256;
+    }
+
+    internal static ExactTextModelProof? Create(TextLaunchBinding? launch, string modelPath, string activePath,
+        string sha256)
+    {
+        string? normalized = ModelDiscoveryIdentity.NormalizeSha256(sha256);
+        if (normalized is null || launch?.Descriptor is not { } descriptor
+            || !SameAbsolutePath(modelPath, activePath) || !SameAbsolutePath(modelPath, descriptor.ModelPath))
+            return null;
+        return new ExactTextModelProof(launch, Path.GetFullPath(modelPath), normalized);
+    }
+
+    internal bool Matches(TextLaunchBinding? current, string? requestedPath, string? activePath, string? expectedSha256) =>
+        ReferenceEquals(_launch, current)
+        && _sha256 == ModelDiscoveryIdentity.NormalizeSha256(expectedSha256)
+        && SameAbsolutePath(_fullPath, requestedPath) && SameAbsolutePath(_fullPath, activePath);
+
+    private static bool SameAbsolutePath(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)
+            || !Path.IsPathFullyQualified(left) || !Path.IsPathFullyQualified(right))
+            return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(left), Path.GetFullPath(right),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+}

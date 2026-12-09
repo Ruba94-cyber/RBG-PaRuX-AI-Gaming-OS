@@ -713,7 +713,7 @@ public sealed class CapabilityRoutingPreferenceTests : IDisposable
     }
 
     [Fact]
-    public void Resident_exact_reuse_requires_matching_path_digest_and_healthy_runtime_and_normal_transition_clears_proof()
+    public void Legacy_disk_model_proof_is_not_exact_and_normal_transition_clears_the_marker()
     {
         using IDisposable isolatedRoot = LocalAiPaths.UseRootForTests(_root);
         string path = Path.Combine(_models, "candidate.gguf");
@@ -723,19 +723,9 @@ public sealed class CapabilityRoutingPreferenceTests : IDisposable
         var process = new LocalAiProcessManager();
         File.WriteAllText(LocalAiPaths.ActiveModelSha256File, digest + Environment.NewLine + "123" + Environment.NewLine + "456");
 
-        Assert.Equal(digest, process.GetActiveTextModelSha256());
-        Assert.True(LocalAiProcessManager.HasExactTextModelIdentity(true, path, path, digest, digest,
-            123, 456, 123, 456));
-        Assert.False(LocalAiProcessManager.HasExactTextModelIdentity(false, path, path, digest, digest,
-            123, 456, 123, 456));
-        Assert.False(LocalAiProcessManager.HasExactTextModelIdentity(true, path, otherPath, digest, digest,
-            123, 456, 123, 456));
-        Assert.False(LocalAiProcessManager.HasExactTextModelIdentity(true, path, path, digest, digest,
-            123, 456, 124, 456));
-        Assert.False(LocalAiProcessManager.HasExactTextModelIdentity(true, path, path, digest, digest,
-            123, 456, 123, 457));
-        Assert.False(LocalAiProcessManager.HasExactTextModelIdentity(true, path, path, new string('f', 64), digest,
-            123, 456, 123, 456));
+        Assert.False(process.IsActiveTextModelIdentity(true, path, path, digest));
+        Assert.Throws<InvalidDataException>(() => process.RecordExactTextModelIdentity(path, digest));
+        Assert.True(File.Exists(LocalAiPaths.ActiveModelSha256File));
 
         LocalAiProcessManager.RecordActiveTextRuntime(new[] { "--model", otherPath });
         Assert.False(File.Exists(LocalAiPaths.ActiveModelSha256File));

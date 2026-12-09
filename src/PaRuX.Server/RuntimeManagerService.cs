@@ -626,7 +626,12 @@ public sealed class RuntimeManagerService
                 if (residentFileLease is null)
                     return new RuntimeLoadResult { Success = false, Role = normalizedRole,
                         Message = "The managed Candidate file is missing or unsafe; no model was substituted." };
-                bool residentCandidateCurrent = await stillCurrent(ct).ConfigureAwait(false);
+                // This is the explicitly scoped exact-model path, not ordinary
+                // heuristic routing. Reuse must not bless a replaced on-disk file.
+                bool residentCandidateCurrent = await MatchesExpectedHashAsync(residentFileLease, expectedSha256, ct).ConfigureAwait(false)
+                    && await stillCurrent(ct).ConfigureAwait(false)
+                    && await IsExactCandidateActiveAsync(normalizedRole, filePath, ct).ConfigureAwait(false)
+                    && _process.IsActiveTextModelIdentity(runtimeHealthy: true, filePath, _process.GetActiveTextModelPath(), expectedSha256);
                 return residentCandidateCurrent
                     ? new RuntimeLoadResult { Success = true, Role = normalizedRole, ModelPath = filePath,
                         Message = "Exact Candidate reused, no swap, from a resident runtime with matching verified bytes." }

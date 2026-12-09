@@ -196,8 +196,6 @@ public sealed class LocalAiProcessManager
     /// <summary>Client for the output sanity probe. It has no timeout of its own because the probe bounds itself.</summary>
     private static readonly HttpClient OutputSanityHttp = new(ManagedRuntimePeers.CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
 
-    internal readonly record struct TextProcessIdentity(int ProcessId, long StartTimeUtcTicks);
-
     private static TextLaunchBinding? _textLaunchIdentity;
 
     /// <summary>
@@ -327,7 +325,7 @@ public sealed class LocalAiProcessManager
         return recorded is not null;
     }
 
-    private sealed record ExactTextModelProof(string Sha256, int ProcessId, long StartTimeUtcTicks);
+    private static ExactTextModelProof? _verifiedTextModelProof;
 
     private static int TextPort => LocalAiPaths.TextPort;
     private const int MediaPort = 8188;
@@ -986,95 +984,31 @@ public sealed class LocalAiProcessManager
     /// caller-supplied "the role should be serving X" claim can.</summary>
     public string GetActiveTextModelPath() => ReadTrimmed(LocalAiPaths.ActiveModelPathFile);
 
-    internal string? GetActiveTextModelSha256() => ReadExactTextModelProof()?.Sha256;
-
-    internal static bool HasExactTextModelIdentity(bool runtimeHealthy, string? requestedPath,
-        string? activePath, string? activeSha256, string? expectedSha256,
-        int? provenProcessId, long? provenStartTimeUtcTicks,
-        int? currentProcessId, long? currentStartTimeUtcTicks)
-    {
-        string? expected = ModelDiscoveryIdentity.NormalizeSha256(expectedSha256);
-        string? active = ModelDiscoveryIdentity.NormalizeSha256(activeSha256);
-        if (!runtimeHealthy || expected is null || active is null
-            || !string.Equals(active, expected, StringComparison.OrdinalIgnoreCase)
-            || provenProcessId is null or <= 0 || currentProcessId is null or <= 0
-            || provenStartTimeUtcTicks is null or <= 0 || currentStartTimeUtcTicks is null or <= 0
-            || provenProcessId != currentProcessId || provenStartTimeUtcTicks != currentStartTimeUtcTicks
-            || string.IsNullOrWhiteSpace(requestedPath) || string.IsNullOrWhiteSpace(activePath)) return false;
-        try
-        {
-            return string.Equals(Path.GetFullPath(requestedPath), Path.GetFullPath(activePath),
-                StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
-        {
-            return false;
-        }
-    }
-
     internal void RecordExactTextModelIdentity(string modelPath, string sha256)
     {
-        string? normalized = ModelDiscoveryIdentity.NormalizeSha256(sha256);
-        TextProcessIdentity? processIdentity = GetCurrentTextProcessIdentity();
-        if (normalized is null || !string.Equals(Path.GetFullPath(modelPath),
-                Path.GetFullPath(GetActiveTextModelPath()), StringComparison.OrdinalIgnoreCase)
-            || processIdentity is null)
-            throw new InvalidDataException("The exact loaded model identity does not match the active model path.");
-        WriteState(LocalAiPaths.ActiveModelSha256File, string.Join(Environment.NewLine,
-            normalized, processIdentity.Value.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            processIdentity.Value.StartTimeUtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        ExactTextModelProof? proof = ExactTextModelProof.Create(GetVerifiedTextLaunchBinding(),
+            modelPath, GetActiveTextModelPath(), sha256);
+        if (proof is null)
+            throw new InvalidDataException("The verified model bytes do not match the owned active text launch.");
+        Volatile.Write(ref _verifiedTextModelProof, proof);
     }
 
     internal bool IsActiveTextModelIdentity(bool runtimeHealthy, string? requestedPath,
         string? activePath, string? expectedSha256)
     {
-        ExactTextModelProof? proof = ReadExactTextModelProof();
-        TextProcessIdentity? current = GetCurrentTextProcessIdentity();
-        return HasExactTextModelIdentity(runtimeHealthy, requestedPath, activePath,
-            proof?.Sha256, expectedSha256, proof?.ProcessId, proof?.StartTimeUtcTicks,
-            current?.ProcessId, current?.StartTimeUtcTicks);
+        // The on-disk marker in older Core builds could be populated from
+        // filename and size alone. It never authenticates a model launch.
+        ExactTextModelProof? proof = Volatile.Read(ref _verifiedTextModelProof);
+        return runtimeHealthy && proof is not null
+            && proof.Matches(GetVerifiedTextLaunchBinding(), requestedPath, activePath, expectedSha256)
+            && ReferenceEquals(proof, Volatile.Read(ref _verifiedTextModelProof));
     }
 
-    private ExactTextModelProof? ReadExactTextModelProof()
+    private static void ClearExactTextModelIdentity()
     {
-        try
-        {
-            string[] fields = File.ReadAllLines(LocalAiPaths.ActiveModelSha256File);
-            if (fields.Length != 3 || ModelDiscoveryIdentity.NormalizeSha256(fields[0]) is not { } sha
-                || !int.TryParse(fields[1], System.Globalization.NumberStyles.None,
-                    System.Globalization.CultureInfo.InvariantCulture, out int pid) || pid <= 0
-                || !long.TryParse(fields[2], System.Globalization.NumberStyles.None,
-                    System.Globalization.CultureInfo.InvariantCulture, out long startTicks) || startTicks <= 0)
-                return null;
-            return new ExactTextModelProof(sha, pid, startTicks);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return null;
-        }
+        Volatile.Write(ref _verifiedTextModelProof, null);
+        TryDelete(LocalAiPaths.ActiveModelSha256File); // Retire the obsolete marker from older Core builds.
     }
-
-    private static TextProcessIdentity? GetCurrentTextProcessIdentity()
-    {
-        Process? process = GetManagedProcess(LocalAiPaths.TextPidFile, "llama-server");
-        if (process is null) return null;
-        using (process)
-        {
-            try
-            {
-                process.Refresh();
-                if (process.HasExited) return null;
-                return new TextProcessIdentity(process.Id, process.StartTime.ToUniversalTime().Ticks);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
-                or ArgumentException or NotSupportedException)
-            {
-                return null;
-            }
-        }
-    }
-
-    private static void ClearExactTextModelIdentity() => TryDelete(LocalAiPaths.ActiveModelSha256File);
 
     /// <summary>The vision projector actually attached to the running text runtime, or empty when
     /// it is serving text-only. This is the only honest answer to "can the loaded model see an
@@ -1112,47 +1046,6 @@ public sealed class LocalAiProcessManager
         ClearExactTextModelIdentity();
         ReasoningEffortCompatibility.Invalidate();
         TryDelete(LocalAiPaths.ActiveVisionProjectorFile);
-    }
-
-    /// <summary>
-    /// Records exact SHA-256 identity for an already-loaded model when its verified local SHA-256
-    /// is already present in PaRuX's provenance/revision metadata (no multi-GB disk hashing on startup).
-    /// </summary>
-    internal void TryRecordExactTextModelIdentityFromMetadata(string modelPath)
-    {
-        if (string.IsNullOrWhiteSpace(modelPath)) return;
-        try
-        {
-            var info = new FileInfo(modelPath);
-            if (!info.Exists) return;
-            string? sha = null;
-            string fileName = Path.GetFileName(info.FullName);
-            string? dir = Path.GetDirectoryName(info.FullName);
-            if (!string.IsNullOrWhiteSpace(dir))
-            {
-                ModelDownloadProvenance? provenance = ModelDownloadProvenanceManifestStore.Get(dir, fileName);
-                if (provenance is { SizeBytes: var size, ComputedSha256: { } computed }
-                    && size == info.Length
-                    && ModelDiscoveryIdentity.NormalizeSha256(computed) is { } normalizedProvSha)
-                {
-                    sha = normalizedProvSha;
-                }
-            }
-            if (sha is null)
-            {
-                var revisions = new ManagedModelRevisionStore();
-                ManagedModelRevisionRecord? revision = revisions.FindByFileName(fileName);
-                if (revisions.CanReuseLocalHash(revision, info))
-                    sha = ModelDiscoveryIdentity.NormalizeSha256(revision!.LocalSha256);
-            }
-            if (sha is not null)
-                RecordExactTextModelIdentity(info.FullName, sha);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
-            or ArgumentException or NotSupportedException)
-        {
-            // Best-effort exact-identity preservation; never fails a healthy startup.
-        }
     }
 
     internal static string? ReadArgumentValue(IReadOnlyList<string> args, string option)
@@ -1734,8 +1627,6 @@ public sealed class LocalAiProcessManager
             if (intent == TextStartIntent.Ensure && (current == profile || sameModelAlreadyResident)
                 && await IsTextHealthyAsync(ct).ConfigureAwait(false))
             {
-                if (!File.Exists(LocalAiPaths.ActiveModelSha256File))
-                    TryRecordExactTextModelIdentityFromMetadata(model);
                 return new RuntimeResult(true, "Already running: " + profile);
             }
 
@@ -1931,7 +1822,6 @@ public sealed class LocalAiProcessManager
                         ? (long)(after - before) * 1024L * 1024L : 0;
                     _lastTextLaunch = new TextLaunchSnapshot(model, rungExe, rungRuntime, rungArguments, rungProfile, optimization.Profile, heldBytes);
                     GamingTextMemory.Clear(); // a model is serving again, so nothing is waiting to be reloaded
-                    TryRecordExactTextModelIdentityFromMetadata(model);
                     if (deferSanityToBackground && sanityProbe is null
                         && (!hasSanityKey || !RuntimeSanityCache.IsVerified(sanityKey)))
                     {
@@ -2870,7 +2760,6 @@ public sealed class LocalAiProcessManager
                 if (launched.Success)
                 {
                     _lastTextLaunch = new TextLaunchSnapshot(modelPath, exe, runtime, plan.Arguments, profile, plan.Profile);
-                    TryRecordExactTextModelIdentityFromMetadata(modelPath);
                 }
                 return launched;
             }
