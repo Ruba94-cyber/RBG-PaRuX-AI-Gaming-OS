@@ -1,3 +1,16 @@
+## 2026-12-09 -- Keep native DPI navigation evidence tied to real input
+
+- The reachability test reads the rendered pane state instead of
+  treating requested HWND dimensions as WinUI layout units. It checks
+  Chat Home even if it must briefly open the pane. In a configured DPI
+  matrix, a failed required mouse or keyboard event can no longer be
+  replaced with direct UI Automation selection/focus. Routine,
+  non-matrix test fallback remains available.
+- The full Windows-targeted test project compiled on Linux against the
+  actual FlaUI and Windows references: zero errors and three warnings
+  in unchanged source files. 18 Linux-managed DPI/layout/plan contract
+  tests passed. Native 100/125/150 percent matrix is NOT RUN.
+
 ## 2026-12-09 -- Fence streaming display writes and recovery by current topology
 
 - Temporary journaled resolution and refresh changes now verify the
