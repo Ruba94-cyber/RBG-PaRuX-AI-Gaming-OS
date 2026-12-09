@@ -1,3 +1,15 @@
+## 2026-12-09 -- Validate dedicated VRAM counter name memory
+
+- This commit (base `6f6146f8`) bounds PDH instance-name reads to
+  aligned, terminated UTF-16 data within the returned allocation.
+  The decoder does not read names reported before, after or inside
+  the fixed rows. Invalid witness data makes the dedicated usage
+  unknown, without changing DXGI budget/current-use readings.
+- 39 focused Linux-managed GPU counter/route and plan tests
+  passed with no failures; one Windows-only case was skipped. Owned synthetic memory was
+  used for the name fixtures; the native AMD/Intel provider,
+  simultaneous load and eGPU disconnection remain NOT RUN.
+
 ## 2026-12-09 -- Limit SDK load before the full diagnostic
 
 - This commit (base `05e7acf3`) bounds the integrated local wrapper's

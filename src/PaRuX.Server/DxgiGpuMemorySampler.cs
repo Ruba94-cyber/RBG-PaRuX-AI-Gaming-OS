@@ -213,8 +213,11 @@ internal sealed class PdhGpuAdapterMemory : IDisposable
                 for (int i = 0; i < count; i++)
                 {
                     IntPtr item = buffer + i * stride;
-                    string? name = Marshal.PtrToStringUni(Marshal.ReadIntPtr(item));
-                    if (string.IsNullOrEmpty(name)) continue;
+                    // A name outside the returned array buffer cannot be safely
+                    // attributed. Do not retain apparently independent readings.
+                    string? name = PdhMemoryCounterValues.ReadInstanceName(
+                        buffer, size, count, stride, Marshal.ReadIntPtr(item));
+                    if (name is null) return null;
                     uint status = (uint)Marshal.ReadInt32(item, IntPtr.Size);
                     long value = Marshal.ReadInt64(item, valueOffset);
                     // Keep all named rows, including duplicate or unusable readings.
@@ -278,6 +281,34 @@ internal static class PdhMemoryCounterValues
     internal static bool IsCompleteArray(uint allocated, uint returnedBytes, uint items, int stride) =>
         stride is 16 or 24 && returnedBytes > 0 && returnedBytes <= allocated && items <= 256
         && (ulong)items * (uint)stride <= returnedBytes;
+
+    internal static string? ReadInstanceName(nint buffer, uint bytes, uint items, int stride, nint address)
+    {
+        const uint maximumBytes = 4 * 1024 * 1024;
+        const int maximumCharacters = 256;
+        if (buffer == 0 || address == 0 || bytes > maximumBytes
+            || !IsCompleteArray(bytes, bytes, items, stride))
+            return null;
+
+        // Work in unsigned addresses so the range test neither overflows nor
+        // turns an address before the allocation into a small positive index.
+        nuint start = (nuint)buffer;
+        nuint name = (nuint)address;
+        if (name < start) return null;
+        nuint offset = name - start;
+        if (offset < (nuint)items * (uint)stride || offset >= bytes || (offset & 1u) != 0)
+            return null;
+
+        int startOffset = (int)offset;
+        int availableCharacters = ((int)bytes - startOffset) / sizeof(char);
+        // Look only in the proven buffer; allow a single terminator after the
+        // final supported character, never an arbitrarily long native scan.
+        int inspect = Math.Min(availableCharacters, maximumCharacters + 1);
+        for (int i = 0; i < inspect; i++)
+            if (Marshal.ReadInt16(buffer, startOffset + i * sizeof(char)) == 0)
+                return i == 0 ? null : Marshal.PtrToStringUni(buffer + startOffset, i);
+        return null;
+    }
 
     // PDH_CSTATUS_VALID_DATA (0) and PDH_CSTATUS_NEW_DATA (1) are both successful:
     // https://learn.microsoft.com/windows/win32/perfctrs/checking-pdh-interface-return-values
