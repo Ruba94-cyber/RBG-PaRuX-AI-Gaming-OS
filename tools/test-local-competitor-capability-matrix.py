@@ -77,6 +77,115 @@ class Fixture(BaseHTTPRequestHandler):
 
 
 class MatrixTest(unittest.TestCase):
+    def test_non_loopback_parux_is_refused_before_any_output(self):
+        configurations = (
+            ("benchmark-local-ai-competitors.ps1", "-Providers", "PaRuX=https://example.invalid"),
+            ("benchmark-reference-stream.ps1", "-Cases", "PaRuX=https://example.invalid|fixture"),
+        )
+        with tempfile.TemporaryDirectory() as output:
+            for filename, switch, value in configurations:
+                with self.subTest(script=filename):
+                    target = Path(output) / filename
+                    script = ROOT / "scripts" / filename
+                    args = [POWERSHELL, "-NoProfile", "-File", str(script), switch, value,
+                            "-OutputDirectory", str(target), "-Repetitions", "2"]
+                    if switch == "-Cases":
+                        args += ["-ModelIdentity", "fixture"]
+                    run = subprocess.run(args, capture_output=True, text=True, timeout=12, check=False,
+                                         env={**os.environ, "LOCALAPPDATA": output})
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn("numeric loopback", run.stderr)
+                    self.assertFalse(target.exists())
+
+    def test_auto_credential_stays_bound_to_the_announced_core_port(self):
+        class CoreFixture(BaseHTTPRequestHandler):
+            observed = []
+
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.observed.append(bool(self.headers.get("X-PaRuX-Token")))
+                encoded = b'{"data":[]}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+
+        with tempfile.TemporaryDirectory() as output:
+            server = ThreadingHTTPServer(("127.0.0.1", 0), CoreFixture)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            bootstrap = Path(output) / "PaRuX" / "server" / "bootstrap.json"
+            bootstrap.parent.mkdir(parents=True)
+            script = ROOT / "scripts" / "benchmark-local-ai-competitors.ps1"
+            try:
+                for index, announced in enumerate((
+                        base, f"http://127.0.0.1:{server.server_port ^ 1}")):
+                    bootstrap.write_text(json.dumps({
+                        "endpoint": announced, "token": "synthetic-benchmark-fixture",
+                    }), encoding="utf-8")
+                    run = subprocess.run(
+                        [POWERSHELL, "-NoProfile", "-File", str(script), "-Providers", f"parux={base}",
+                         "-OutputDirectory", str(Path(output) / f"case-{index}")],
+                        capture_output=True, text=True, timeout=15, check=False,
+                        env={**os.environ, "LOCALAPPDATA": output},
+                    )
+                    self.assertEqual(run.returncode, 0, run.stderr)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+            self.assertEqual(CoreFixture.observed, [True, False])
+
+    def test_benchmark_clients_do_not_follow_provider_redirects(self):
+        class RedirectFixture(BaseHTTPRequestHandler):
+            requests = []
+
+            def log_message(self, *_):
+                pass
+
+            def respond(self):
+                self.requests.append(self.path)
+                if self.path.startswith("/v1/"):
+                    self.send_response(307)
+                    self.send_header("Location", "/unexpected")
+                else:
+                    self.send_response(503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = respond
+            do_POST = respond
+
+        with tempfile.TemporaryDirectory() as output:
+            server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectFixture)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                configurations = (
+                    ("benchmark-local-ai-competitors.ps1", "-Providers", f"parux={base}"),
+                    ("benchmark-reference-stream.ps1", "-Cases", f"parux={base}|fixture"),
+                )
+                for filename, switch, value in configurations:
+                    script = ROOT / "scripts" / filename
+                    args = [POWERSHELL, "-NoProfile", "-File", str(script), switch, value,
+                            "-OutputDirectory", str(Path(output) / filename), "-Repetitions", "2"]
+                    if switch == "-Cases":
+                        args += ["-ModelIdentity", "fixture", "-TimeoutSeconds", "5"]
+                    subprocess.run(args, capture_output=True, text=True, timeout=20, check=False,
+                                   env={**os.environ, "LOCALAPPDATA": output})
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+            self.assertIn("/v1/models", RedirectFixture.requests)
+            self.assertIn("/v1/chat/completions", RedirectFixture.requests)
+            self.assertNotIn("/unexpected", RedirectFixture.requests)
+
     def test_accounting_preserves_failures_and_scores_only_full_vectors(self):
         with tempfile.TemporaryDirectory() as output:
             server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)

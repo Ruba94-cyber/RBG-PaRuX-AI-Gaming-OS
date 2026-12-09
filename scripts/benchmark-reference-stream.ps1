@@ -1,3 +1,4 @@
+#requires -Version 7.4
 <#
 Reference-grade OpenAI-compatible streaming benchmark.
 Never treats SSE chunks as tokens. Exact decode tok/s requires visible output, a non-truncated
@@ -32,6 +33,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'benchmark-endpoint-policy.ps1')
 Add-Type -AssemblyName System.Net.Http
 if ($Repetitions -lt 2) { throw 'Repetitions must be at least 2.' }
 if ($MaxTokens -lt 16) { throw 'MaxTokens must be at least 16.' }
@@ -50,13 +52,6 @@ function Has-Property([object]$Object, [string]$Name) {
     return $null -ne $Object -and $null -ne $Object.PSObject.Properties[$Name]
 }
 
-function Resolve-ParuxToken([string]$Provided) {
-    if (-not [string]::IsNullOrWhiteSpace($Provided)) { return $Provided }
-    $bootstrap = Join-Path $env:LOCALAPPDATA 'PaRuX\server\bootstrap.json'
-    if (-not (Test-Path $bootstrap)) { return '' }
-    try { return [string](Get-Content $bootstrap -Raw | ConvertFrom-Json).token } catch { return '' }
-}
-
 function Percentile([double[]]$Values, [double]$P) {
     if ($null -eq $Values -or $Values.Count -eq 0) { return $null }
     $sorted = @($Values | Sort-Object)
@@ -69,14 +64,15 @@ function Percentile([double[]]$Values, [double]$P) {
 
 function Parse-Case([string]$Spec) {
     $eq = $Spec.IndexOf('=')
-    if ($eq -le 0) { throw "Invalid case '$Spec'. Expected name=baseUrl|modelId." }
+    if ($eq -le 0) { throw 'Invalid benchmark case. Expected name=baseUrl|modelId.' }
     $name = $Spec.Substring(0, $eq).Trim()
+    if ($name -notmatch '^[A-Za-z0-9_.-]+$') { throw 'Invalid benchmark case name.' }
     $rest = $Spec.Substring($eq + 1)
     $bar = $rest.IndexOf('|')
-    if ($bar -le 0 -or $bar -ge ($rest.Length - 1)) { throw "Invalid case '$Spec'. Expected name=baseUrl|modelId." }
+    if ($bar -le 0 -or $bar -ge ($rest.Length - 1)) { throw 'Invalid benchmark case. Expected name=baseUrl|modelId.' }
     return [pscustomobject]@{
         Name = $name
-        BaseUrl = $rest.Substring(0, $bar).Trim().TrimEnd('/')
+        BaseUrl = Resolve-BenchmarkBaseUrl -Name $name -RawUrl $rest.Substring(0, $bar).Trim()
         Model = $rest.Substring($bar + 1).Trim()
     }
 }
@@ -108,7 +104,10 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
     $request = [System.Net.Http.HttpRequestMessage]::new('POST', "$($Case.BaseUrl)/v1/chat/completions")
     foreach ($key in $Headers.Keys) { $null = $request.Headers.TryAddWithoutValidation($key, [string]$Headers[$key]) }
     $request.Content = [System.Net.Http.StringContent]::new($payload, [System.Text.Encoding]::UTF8, 'application/json')
-    $client = [System.Net.Http.HttpClient]::new()
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseProxy = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $firstMs = $null
@@ -123,8 +122,8 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
         $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
         try {
             if (-not $response.IsSuccessStatusCode) {
-                $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-                throw "HTTP $([int]$response.StatusCode): $body"
+                # Do not expose or buffer an untrusted failure body after receiving headers.
+                throw "HTTP $([int]$response.StatusCode)."
             }
             $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
             try {
@@ -217,9 +216,12 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
     }
 }
 
-$token = Resolve-ParuxToken $ParuxToken
 $parsed = @($Cases | ForEach-Object { Parse-Case $_ })
-if (@($parsed.Name | Select-Object -Unique).Count -ne $parsed.Count) { throw 'Case names must be unique.' }
+if (@($parsed.Name | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique).Count -ne $parsed.Count) { throw 'Case names must be unique.' }
+$paruxEndpoint = $parsed | Where-Object { $_.Name -ieq 'parux' } | Select-Object -First 1
+$token = if ($null -ne $paruxEndpoint) {
+    Resolve-BenchmarkPaRuXToken -BaseUrl $paruxEndpoint.BaseUrl -Provided $ParuxToken
+} else { '' }
 $parityEvidence = $null
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
@@ -291,7 +293,11 @@ function Test-MinimumVisibleLatencyGain([object]$Confidence, [double]$RequiredGa
 if ($StatisticsSelfTest) {
     $belowThreshold = [ordered]@{ lower95 = 1.995 }
     $atThreshold = [ordered]@{ lower95 = 2.0 }
-    $equalLatency = [ordered]@{ lower95 = 0.0 }
+    # A true tie uses the real confidence calculation, not wall-clock HTTP fixture noise.
+    $equalLatency = Get-MedianBootstrapConfidenceInterval -Values ([double[]]::new(20)) -Seed 137
+    if ($equalLatency.pairedSamples -ne 20 -or $equalLatency.lower95 -ne 0.0 -or $equalLatency.upper95 -ne 0.0) {
+        throw 'Bootstrap tie self-test failed: twenty exact zero differences must have zero bounds.'
+    }
     if (Test-MinimumVisibleLatencyGain $belowThreshold 2.0) { throw 'Bootstrap threshold self-test failed: 1.995% must not meet a 2% minimum.' }
     if (-not (Test-MinimumVisibleLatencyGain $atThreshold 2.0)) { throw 'Bootstrap threshold self-test failed: an exact 2% lower bound must meet a 2% minimum.' }
     if (Test-MinimumVisibleLatencyGain $equalLatency 0.1) { throw 'Bootstrap threshold self-test failed: a tie must not meet a positive minimum.' }

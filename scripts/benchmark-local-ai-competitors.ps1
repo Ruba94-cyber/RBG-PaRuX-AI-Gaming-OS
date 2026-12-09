@@ -1,3 +1,4 @@
+#requires -Version 7.4
 <#
 .SYNOPSIS
     Reproducible head-to-head benchmark of PaRuX against other local-AI runtimes over the
@@ -55,6 +56,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'benchmark-endpoint-policy.ps1')
 
 $Corpus = @(
     @{ id = 'astronomy_1'; topic = 'astronomy'; text = 'Telescopes gather starlight through a curved mirror or lens, letting astronomers resolve faint galaxies and distant nebulae the naked eye cannot detect.' }
@@ -87,14 +89,6 @@ $Queries = @(
     @{ text = 'what happens to variable home loan repayments when rates go up'; topic = 'finance' }
 )
 
-function Resolve-ParuxToken {
-    param([string]$Provided)
-    if (-not [string]::IsNullOrWhiteSpace($Provided)) { return $Provided }
-    $bootstrap = Join-Path $env:LOCALAPPDATA 'PaRuX\server\bootstrap.json'
-    if (Test-Path $bootstrap) { return (Get-Content $bootstrap -Raw | ConvertFrom-Json).token }
-    return ''
-}
-
 function New-Headers {
     param([string]$Name, [string]$Token)
     $headers = @{ 'Content-Type' = 'application/json' }
@@ -118,7 +112,7 @@ function Get-HttpStatusCode([System.Management.Automation.ErrorRecord]$Failure) 
 
 function Get-ProviderModels {
     param([string]$BaseUrl, [hashtable]$Headers)
-    $response = Invoke-RestMethod -Method Get -Uri "$BaseUrl/v1/models" -Headers $Headers -TimeoutSec 30
+    $response = Invoke-RestMethod -Method Get -Uri "$BaseUrl/v1/models" -Headers $Headers -TimeoutSec 30 -NoProxy -MaximumRedirection 0
     if ($null -eq $response -or $null -eq $response.PSObject.Properties['data'] -or $response.data -isnot [array]) {
         throw [System.IO.InvalidDataException]::new('Invalid provider model list.')
     }
@@ -173,7 +167,7 @@ function Invoke-Embedding {
     $payload = @{ input = $Text }
     if (-not [string]::IsNullOrWhiteSpace($Model)) { $payload['model'] = $Model }
     $body = $payload | ConvertTo-Json -Depth 5 -Compress
-    $response = Invoke-RestMethod -Method Post -Uri "$BaseUrl/v1/embeddings" -Headers $Headers -Body $body -TimeoutSec 120
+    $response = Invoke-RestMethod -Method Post -Uri "$BaseUrl/v1/embeddings" -Headers $Headers -Body $body -TimeoutSec 120 -NoProxy -MaximumRedirection 0
     return ,(ConvertTo-UnitEmbedding -Response $response -ExpectedDimensions $ExpectedDimensions)
 }
 
@@ -350,9 +344,6 @@ function Measure-ChatLatencyBatch {
     return ,$results
 }
 
-$token = Resolve-ParuxToken -Provided $ParuxToken
-New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-
 $chatModelOverrides = @{}
 foreach ($mapping in $ChatModels) {
     $separator = $mapping.IndexOf('=')
@@ -364,6 +355,33 @@ foreach ($mapping in $ChatModels) {
     if ($chatModelOverrides.ContainsKey($overrideName)) { throw "ChatModels contains duplicate provider '$overrideName'." }
     $chatModelOverrides[$overrideName] = $overrideModel
 }
+
+# Validate the complete benchmark request before reading the credential, starting a
+# network request, or publishing an output directory.
+$providerNames = @{}
+$providerEndpoints = @(foreach ($spec in $Providers) {
+    $separator = $spec.IndexOf('=')
+    if ($separator -le 0 -or $separator -ge ($spec.Length - 1)) {
+        throw 'Invalid provider. Expected name=baseUrl.'
+    }
+    $name = $spec.Substring(0, $separator).Trim()
+    if ($name -notmatch '^[A-Za-z0-9_.-]+$') { throw 'Invalid provider name.' }
+    if ($providerNames.ContainsKey($name)) { throw "Duplicate provider name '$name'." }
+    $providerNames[$name] = $true
+    [pscustomobject]@{
+        Name = $name
+        BaseUrl = Resolve-BenchmarkBaseUrl -Name $name -RawUrl $spec.Substring($separator + 1).Trim()
+    }
+})
+foreach ($overrideName in $chatModelOverrides.Keys) {
+    if (-not $providerNames.ContainsKey($overrideName)) { throw "ChatModels references unknown provider '$overrideName'." }
+}
+
+$paruxEndpoint = $providerEndpoints | Where-Object { $_.Name -ieq 'parux' } | Select-Object -First 1
+$token = if ($null -ne $paruxEndpoint) {
+    Resolve-BenchmarkPaRuXToken -BaseUrl $paruxEndpoint.BaseUrl -Provided $ParuxToken
+} else { '' }
+New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
 $report = [ordered]@{
     schemaVersion = 5
@@ -401,18 +419,10 @@ $report = [ordered]@{
     providers = [ordered]@{}
 }
 
-$providerNames = @{}
 $chatTargets = [System.Collections.Generic.List[object]]::new()
-foreach ($spec in $Providers) {
-    $separator = $spec.IndexOf('=')
-    if ($separator -le 0 -or $separator -ge ($spec.Length - 1)) {
-        throw "Invalid provider '$spec'. Expected name=baseUrl."
-    }
-    $name = $spec.Substring(0, $separator).Trim()
-    $baseUrl = $spec.Substring($separator + 1).Trim().TrimEnd('/')
-    if ($name -notmatch '^[A-Za-z0-9_.-]+$') { throw "Invalid provider name '$name'. Use letters, digits, '.', '_' or '-'." }
-    if ($providerNames.ContainsKey($name)) { throw "Duplicate provider name '$name'." }
-    $providerNames[$name] = $true
+foreach ($endpoint in $providerEndpoints) {
+    $name = $endpoint.Name
+    $baseUrl = $endpoint.BaseUrl
     Write-Host "== $name ($baseUrl)" -ForegroundColor Cyan
     $headers = New-Headers -Name $name -Token $token
     try { $models = @(Get-ProviderModels -BaseUrl $baseUrl -Headers $headers) }
@@ -454,10 +464,6 @@ foreach ($spec in $Providers) {
         embedding = (Measure-EmbeddingQuality -Name $name -BaseUrl $baseUrl -Headers $headers -Model $embeddingModel)
         chat = $chatResult
     }
-}
-
-foreach ($overrideName in $chatModelOverrides.Keys) {
-    if (-not $providerNames.ContainsKey($overrideName)) { throw "ChatModels references unknown provider '$overrideName'." }
 }
 
 if ($chatTargets.Count -gt 0) {

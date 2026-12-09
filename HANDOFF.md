@@ -1,3 +1,15 @@
+## 2026-12-09 — Keep the desktop credential out of competitor benchmark routes
+
+- Both local comparison entry points admit the credential-bearing PaRuX endpoint only on a
+  numeric loopback root, validate all case URLs before requests and do not use proxy or redirect
+  discovery. An automatic credential matches only the exact Core endpoint announced in bootstrap;
+  token-free providers remain independently configurable. HTTP failures do not expose response bodies.
+- Linux PowerShell: 4 capability-matrix/transport tests and 27 reference-stream scenarios passed,
+  using only synthetic local HTTP/SSE; the exact tie exercises the actual bootstrap statistic.
+  A deliberately slower test subject replaces an equal-delay HTTP fixture whose observed decode and
+  latency could differ from scheduler noise. Production decision thresholds are unchanged.
+  The 7 plan contracts passed. Real matched Windows/provider measurements are NOT RUN.
+
 ## 2026-12-09 — Refuse contradictory candidate quality completions
 
 - A non-streaming quality answer must have one valid choice. Duplicate JSON fields, a concurrent

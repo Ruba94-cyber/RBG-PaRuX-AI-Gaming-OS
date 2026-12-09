@@ -3,6 +3,7 @@ import json
 import hashlib
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import threading
@@ -12,6 +13,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 POWERSHELL = os.environ.get('PARUX_BENCHMARK_TEST_SHELL', 'pwsh')
+
+
+def diagnostics(result):
+    # ConciseView wraps errors at the terminal width and prefixes continuations with a bar.
+    output = re.sub(r"\n[ \t]*\|[ \t]*", " ", result.stdout + result.stderr)
+    return " ".join(output.split())
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -79,12 +86,14 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(3)
             return
         try:
-            if self.mode == 'competitive' and requested_model == 'model-b':
+            slower = ((self.mode == 'competitive' and requested_model == 'model-b')
+                      or (self.mode == 'slower_subject' and requested_model == 'model-a'))
+            if slower:
                 time.sleep(.12)
             if self.mode == 'reasoning':
                 self.event({'choices': [{'delta': {'reasoning_content': 'reason first'}}]})
             self.event({'choices': [{'delta': {'content': 'Answer '}}]})
-            time.sleep(.03)
+            time.sleep(.10 if slower else .03)
             self.event({'choices': [{'delta': {'content': 'complete.'}}]})
             self.event({'choices': [{'delta': {}, 'finish_reason': 'stop'}], 'usage': {
                 'completion_tokens': 10, 'completion_tokens_details': {
@@ -153,7 +162,16 @@ def write_parity_manifest(path, cases, mismatch=None):
 try:
     with tempfile.TemporaryDirectory(prefix='parux-stream-test-') as directory:
         for mode in ('plain', 'reasoning', 'stall', 'assert_smoke', 'assert_single', 'order', 'assert_pair', 'assert_pair_no_gain', 'assert_pair_no_gain_zero_tolerance', 'bootstrap_boundary', 'late_fail', 'parity_missing', 'parity_mismatch', 'artifact_hash_mismatch', 'runtime_mismatch', 'template_mismatch', 'context_mismatch', 'warmup_mismatch', 'fractional_context', 'string_parallel', 'missing_warmup', 'tolerance_too_high', 'parity_smoke', 'artifact_mutation', 'manifest_mutation'):
-            Handler.mode = 'plain' if mode in ('assert_single', 'order', 'assert_pair_no_gain', 'assert_pair_no_gain_zero_tolerance', 'bootstrap_boundary', 'parity_smoke') else 'competitive' if mode == 'assert_pair' else mode
+            if mode in ('assert_single', 'order', 'bootstrap_boundary', 'parity_smoke'):
+                Handler.mode = 'plain'
+            elif mode == 'assert_pair':
+                Handler.mode = 'competitive'
+            elif mode in ('assert_pair_no_gain', 'assert_pair_no_gain_zero_tolerance'):
+                # Wall-clock HTTP timings are never exactly equal. Assert an actual observed
+                # loss here; the statistics self-test separately proves the exact tie.
+                Handler.mode = 'slower_subject'
+            else:
+                Handler.mode = mode
             Handler.mutate_path = None
             with Handler.request_lock:
                 Handler.request_models.clear()
@@ -230,7 +248,7 @@ try:
                 print('PASS', mode)
                 continue
             if mode in ('assert_smoke', 'assert_single'):
-                combined_output = result.stdout + result.stderr
+                combined_output = diagnostics(result)
                 assert result.returncode != 0, f'{mode} unexpectedly passed the competitive gate'
                 if mode == 'assert_smoke':
                     assert '20 repeated measurements' in combined_output, combined_output
@@ -241,7 +259,7 @@ try:
                 print('PASS', mode)
                 continue
             if mode in ('parity_missing', 'parity_mismatch', 'artifact_hash_mismatch', 'runtime_mismatch', 'template_mismatch', 'context_mismatch', 'warmup_mismatch', 'fractional_context', 'string_parallel', 'missing_warmup'):
-                combined_output = result.stdout + result.stderr
+                combined_output = diagnostics(result)
                 assert result.returncode != 0, f'{mode} unexpectedly passed parity preflight'
                 assert not Handler.request_models, f'{mode} contacted providers before parity preflight: {Handler.request_models}'
                 if mode == 'parity_missing':
@@ -328,12 +346,12 @@ try:
                     assert evidence['pairedSamples'] == 20 and evidence['bootstrapSamples'] == 4000, evidence
                     assert evidence['lower95'] > 2, evidence
             elif mode in ('assert_pair_no_gain', 'assert_pair_no_gain_zero_tolerance'):
-                assert result.returncode != 0, 'equal-latency fixture must not assert a winner'
+                assert result.returncode != 0, 'a deliberately slower subject must not assert a winner'
                 assert report['speedAssertion']['result'] == 'fail', report['speedAssertion']
                 assert any('95% bootstrap lower bound' in failure for failure in report['speedAssertion']['failures']), report['speedAssertion']
             elif mode == 'late_fail':
                 assert result.returncode != 0, 'the competitive gate must reject a provider that failed mid-run'
-                normalized_output = ' '.join((result.stdout + result.stderr).split())
+                normalized_output = diagnostics(result)
                 assert 'Competitor beta has no comparable result.' in normalized_output, normalized_output
                 failed = report['providers']['beta']
                 healthy = report['providers']['alpha']
