@@ -1,3 +1,16 @@
+## 2026-12-09 -- Parse Ollama completion requests once and reject duplicates
+
+- This commit (base `047021f6`) uses the same strictly parsed JSON
+  object for the caller's stream/thinking flags and the translated
+  request. It returns a generic HTTP 400 for duplicate members before
+  routing work, including nested message, option and schema fields.
+  Supported request settings and provider response shapes are unchanged.
+- All four new isolated HTTP rejection cases failed on the previous
+  Core and passed on this build. The focused Ollama, Local API and
+  release-plan suite passed all 187 tests, with no failures or skips.
+  Native Windows SDK inference and live runtime cancellation remain
+  NOT RUN.
+
 ## 2026-12-09 -- Refresh Android companion APIs and formatting coverage
 
 - This commit (base `5e894eb1`) removes the ten Android Kotlin

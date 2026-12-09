@@ -462,14 +462,17 @@ public static class OllamaCompatibilityEndpoints
     private static async Task AnswerAsync(
         string body, HttpResponse response, LocalApiServerService localApi, bool generate, CancellationToken ct)
     {
-        string model = ReadString(body, "model") ?? string.Empty;
-        bool stream = ReadBool(body, "stream") ?? true;
-        bool includeThinking = ReadThinkBoolean(body) ?? false;
-
+        string model;
+        bool stream;
+        bool includeThinking;
         string openAiRequest;
         try
         {
-            openAiRequest = ToOpenAiRequest(body, model, generate);
+            JsonObject request = ReadCompletionRequest(body);
+            model = ReadOptionalString(request, "model") ?? string.Empty;
+            openAiRequest = TranslateCompletionRequest(request, model, generate);
+            stream = ReadCompletionFlag(request, "stream", defaultValue: true);
+            includeThinking = ReadCompletionFlag(request, "think", defaultValue: false);
             if (stream && RequestContainsTools(openAiRequest))
                 throw Unsupported("streaming tool calls", "set stream=false for Ollama tool calling on this PaRuX version");
         }
@@ -570,12 +573,22 @@ public static class OllamaCompatibilityEndpoints
     /// Translate Ollama request semantics to the OpenAI-compatible contract already served by
     /// PaRuX/llama-server. Non-null unknown fields and unsupported options fail closed.
     /// </summary>
-    internal static string ToOpenAiRequest(string body, string model, bool generate)
-    {
-        JsonNode? parsed = JsonNode.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-        if (parsed is not JsonObject root)
-            throw new OllamaCompatibilityException("request body must be a JSON object");
+    internal static string ToOpenAiRequest(string body, string model, bool generate) =>
+        TranslateCompletionRequest(ReadCompletionRequest(body), model, generate);
 
+    private static JsonObject ReadCompletionRequest(string body)
+    {
+        JsonNode? parsed = JsonNode.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body,
+            documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
+        return parsed as JsonObject
+            ?? throw new OllamaCompatibilityException("request body must be a JSON object");
+    }
+
+    private static bool ReadCompletionFlag(JsonObject root, string name, bool defaultValue) =>
+        root[name] is JsonValue value && value.TryGetValue(out bool flag) ? flag : defaultValue;
+
+    private static string TranslateCompletionRequest(JsonObject root, string model, bool generate)
+    {
         ValidateTopLevel(root, generate);
         var request = new JsonObject
         {
@@ -1229,53 +1242,6 @@ public static class OllamaCompatibilityEndpoints
             return document.RootElement.ValueKind == JsonValueKind.Object;
         }
         catch (JsonException) { return false; }
-    }
-
-    private static string? ReadString(string body, string property)
-    {
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
-            return document.RootElement.TryGetProperty(property, out JsonElement element)
-                && element.ValueKind == JsonValueKind.String
-                ? element.GetString() : null;
-        }
-        catch (JsonException) { return null; }
-    }
-
-    private static bool? ReadBool(string body, string property)
-    {
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
-            if (!document.RootElement.TryGetProperty(property, out JsonElement element)) return null;
-            return element.ValueKind switch
-            {
-                JsonValueKind.True => true,
-                JsonValueKind.False => false,
-                _ => null
-            };
-        }
-        catch (JsonException) { return null; }
-    }
-
-    private static bool? ReadThinkBoolean(string body)
-    {
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
-            if (!document.RootElement.TryGetProperty("think", out JsonElement element)) return null;
-            return element.ValueKind switch
-            {
-                JsonValueKind.True => true,
-                JsonValueKind.False => false,
-                _ => null
-            };
-        }
-        catch (JsonException) { return null; }
     }
 
     private static string RequireString(JsonObject obj, string name)

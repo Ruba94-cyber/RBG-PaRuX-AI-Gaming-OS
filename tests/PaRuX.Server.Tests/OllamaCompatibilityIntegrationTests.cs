@@ -64,6 +64,21 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.Contains(capabilities.EnumerateArray(), c => c.GetString() == "completion");
     }
 
+    [Theory]
+    [InlineData("/api/generate", """{"prompt":"test","stream":false,"stream":true}""")]
+    [InlineData("/api/chat", """{"messages":[{"role":"user","content":"first","content":"second"}]}""")]
+    [InlineData("/api/generate", """{"prompt":"test","options":{"seed":8,"see\u0064":9}}""")]
+    [InlineData("/api/generate", """{"prompt":"test","format":{"type":"object","properties":{"name":{"type":"string","type":"number"}}}}""")]
+    public async Task Completion_requests_reject_duplicate_members_before_provider_dispatch(string route, string body)
+    {
+        int callsBefore = _rejected.ProviderCalls;
+        using HttpResponseMessage response = await _rejected.PostAsync(route, body);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("invalid request body", reply.RootElement.GetProperty("error").GetString());
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
+    }
+
     [Fact]
     public async Task Unknown_well_formed_selector_is_not_advertised_as_a_supported_model()
     {
