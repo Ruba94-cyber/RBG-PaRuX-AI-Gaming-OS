@@ -168,10 +168,8 @@ internal sealed class ContinuousTtsWorker : IDisposable, IContinuousSpeechStream
 
         KillCurrentProcess();
         ThrowIfUnavailable();
-        Directory.CreateDirectory(RuntimeRoot);
-        await File.WriteAllTextAsync(ScriptPath, OfflineKokoroWorkerPolicy.PythonSource + "\n" + PythonScriptSource,
-            new UTF8Encoding(false), cancellationToken)
-            .ConfigureAwait(false);
+        OwnedMediaWorkerScript.Ensure(ScriptPath,
+            OfflineKokoroWorkerPolicy.PythonSource + "\n" + PythonScriptSource, cancellationToken);
 
         var info = new ProcessStartInfo
         {

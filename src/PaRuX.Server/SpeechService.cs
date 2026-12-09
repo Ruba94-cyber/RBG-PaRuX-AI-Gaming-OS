@@ -154,7 +154,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
             ct, TimeSpan.FromMinutes(15), null, admission).ConfigureAwait(false));
         ct.ThrowIfCancellationRequested();
         if (!admission.IsCurrent) throw new InvalidOperationException("Internet permission changed during speech runtime setup.");
-        PrepareScript();
+        PrepareScript(ct);
         return log.ToString();
     }
 
@@ -215,7 +215,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     {
         EnsureInferenceAllowed();
         long generation = _admission.Capture();
-        PrepareScript();
+        PrepareScript(ct);
         var tasks = new List<Task>(2);
         if (stt) tasks.Add(GetWorker("transcribe").PrewarmAsync(ct, TimeSpan.FromMinutes(3), generation));
         if (tts) tasks.Add(GetWorker("synthesize").PrewarmAsync(ct, TimeSpan.FromMinutes(3), generation));
@@ -227,7 +227,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         if (string.IsNullOrWhiteSpace(request.AudioBase64)) throw new InvalidDataException("audioBase64 is required.");
         EnsureInferenceAllowed();
         long generation = _admission.Capture();
-        PrepareScript();
+        PrepareScript(ct);
 
         byte[] audioBytes;
         try { audioBytes = Convert.FromBase64String(request.AudioBase64); }
@@ -279,7 +279,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         string voice = SpeechVoiceSelector.ResolvePreset(request.Voice, request.Text, allowBlend: true);
         EnsureInferenceAllowed();
         long generation = _admission.Capture();
-        PrepareScript();
+        PrepareScript(ct);
 
         string outputPath = Path.Combine(Path.GetTempPath(), "parux-tts-" + Guid.NewGuid().ToString("N") + ".wav");
         string textArgPath = Path.Combine(Path.GetTempPath(), "parux-tts-text-" + Guid.NewGuid().ToString("N") + ".txt");
@@ -394,9 +394,10 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     private static SpeechUnavailableDuringGamingException GamingInterrupted(Exception inner) =>
         new("Gaming Mode is active, so local speech is unavailable; the speech request was cancelled and its workers stopped.", inner);
 
-    private void PrepareScript()
+    private void PrepareScript(CancellationToken ct)
     {
-        if (_workerFactory == null) WriteScript();
+        if (_workerFactory == null)
+            OwnedMediaWorkerScript.Ensure(ScriptPath, OfflineKokoroWorkerPolicy.PythonSource + "\n" + ScriptSource, ct);
     }
 
     private static JsonElement ParseLastJsonObject(string output)
@@ -408,12 +409,6 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
             try { return JsonDocument.Parse(candidate).RootElement.Clone(); } catch (JsonException) { }
         }
         throw new InvalidDataException("The speech engine returned an unreadable result.");
-    }
-
-    private static void WriteScript()
-    {
-        Directory.CreateDirectory(RuntimeRoot);
-        File.WriteAllText(ScriptPath, OfflineKokoroWorkerPolicy.PythonSource + "\n" + ScriptSource);
     }
 
     private async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(

@@ -1,3 +1,15 @@
+## 2026-12-09 -- Publish owned speech scripts atomically
+
+- One-shot, resident and continuous speech use one guarded writer for
+  their managed Python scripts. It reuses identical bytes without a
+  rewrite and publishes changed bytes from a private sibling stage.
+  A linked destination is refused, and cancelled publication keeps the
+  existing complete script.
+- Five Python fixtures and 52 Linux Release .NET tests passed, including
+  concurrent readers, ordering, cancellation, live Core request guards
+  and plan contracts. Native Windows sharing, ASR/TTS output and
+  performance measurements remain NOT RUN.
+
 ## 2026-12-09 -- Bind speech and 3D dependency setup to one Internet period
 
 - Both explicit setup paths now reuse the permission admission that guards
