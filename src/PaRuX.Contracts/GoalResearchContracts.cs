@@ -66,9 +66,12 @@ public sealed record GoalResearchDraftIdeaView(string Idea, string Uncertainty, 
 public sealed record GoalResearchDesignObservation(string Kind, string? ModelFile = null,
     bool UsedStandardFallback = false, GoalResearchStageRouteView? Route = null);
 public sealed record GoalResearchDraftQuoteView(int SourceIndex, string Quote);
-/// <summary>Route decision and managed runtime label for a successful local stage. This is not a
-/// model-file hash, a measured throughput value, or proof that GPU layers were used.</summary>
-public sealed record GoalResearchStageRouteView(string RequestedRole, string ResolvedRole, string RuntimeBackend);
+/// <summary>Route decision and managed runtime label for a successful local stage.
+/// Optional owner-only evidence distinguishes launch flags from file bytes previously verified
+/// for the same launch. Neither value measures throughput or proves GPU offload.</summary>
+public sealed record GoalResearchStageRouteView(string RequestedRole, string ResolvedRole, string RuntimeBackend,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LaunchConfigurationFingerprint = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VerifiedAtLaunchModelSha256 = null);
 public sealed record GoalResearchSavedDraft(Guid RunId, string Outcome, IReadOnlyList<GoalResearchDraftQuoteView>? Evidence = null,
     IReadOnlyList<GoalResearchDraftIdeaView>? Ideas = null, string? ExtractionModel = null, string? SynthesisModel = null,
     bool ExtractionUsedFallback = false, bool SynthesisUsedFallback = false,

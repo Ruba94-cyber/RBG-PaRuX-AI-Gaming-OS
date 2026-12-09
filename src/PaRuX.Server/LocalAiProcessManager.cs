@@ -1004,6 +1004,15 @@ public sealed class LocalAiProcessManager
             && ReferenceEquals(proof, Volatile.Read(ref _verifiedTextModelProof));
     }
 
+    internal static string? VerifiedTextModelDigestForLaunch(TextLaunchBinding launch)
+    {
+        if (!ReferenceEquals(launch, ReadTextLaunchBinding())) return null;
+        ExactTextModelProof? proof = Volatile.Read(ref _verifiedTextModelProof);
+        string? digest = proof?.DigestFor(launch);
+        return ReferenceEquals(launch, ReadTextLaunchBinding())
+            && ReferenceEquals(proof, Volatile.Read(ref _verifiedTextModelProof)) ? digest : null;
+    }
+
     private static void ClearExactTextModelIdentity()
     {
         Volatile.Write(ref _verifiedTextModelProof, null);

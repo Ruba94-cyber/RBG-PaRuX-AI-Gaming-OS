@@ -73,13 +73,14 @@ internal static class GoalResearchScheduleView
     {
         var result = state?.LastCollection;
         var ownerDraft = recipe is null ? null : new GoalResearchOwnerDraft(recipe.PrivateGoal, recipe.MaximumIdeas,
-            ProjectDraft(result, objectsFolder), recipe.OutputFormat);
+            ProjectDraft(result, objectsFolder, includePrivateRouteEvidence: true), recipe.OutputFormat);
         return new(Overview(approval, state, recipe is not null),
             result is null ? null : new(result.Run.RunId, result.SavedUtc, result.Result), ownerDraft);
     }
 
     // The folder is given for the Desktop owner only: a phone never receives paths of this PC.
-    private static GoalResearchSavedDraft? ProjectDraft(GoalResearchCollectionReceipt? latest, string? objectsFolder = null)
+    private static GoalResearchSavedDraft? ProjectDraft(GoalResearchCollectionReceipt? latest, string? objectsFolder = null,
+        bool includePrivateRouteEvidence = false)
     {
         if (latest?.DraftResult is not { } result) return null;
         var draft = result.Draft;
@@ -94,12 +95,17 @@ internal static class GoalResearchScheduleView
         draft is null ? null : draft.Ideas.Select(idea => new GoalResearchDraftIdeaView(idea.Idea, idea.Uncertainty, idea.EvidenceIds,
             objectsFolder is not null && idea.StlFile is { } file && File.Exists(Path.Combine(objectsFolder, file))
                 ? Path.Combine(objectsFolder, file) : null, objectsFolder is null ? null : idea.SocialPost,
-            idea.Design, PrintablePairRecorded: idea.StlFile is not null,
+            idea.Design is { } design ? design with { Route = ProjectRoute(design.Route, includePrivateRouteEvidence) } : null,
+            PrintablePairRecorded: idea.StlFile is not null,
             CitedHostCount: CountCitedHosts(idea.EvidenceIds, draft.Evidence, latest.Result.Pages))).ToArray(),
         draft?.ExtractionModel, draft?.SynthesisModel, draft?.ExtractionUsedFallback ?? false,
-        draft?.SynthesisUsedFallback ?? false, draft?.ExtractionRoute, draft?.SynthesisRoute,
-        draft?.PrintableDesignRequested ?? false);
+        draft?.SynthesisUsedFallback ?? false, ProjectRoute(draft?.ExtractionRoute, includePrivateRouteEvidence),
+        ProjectRoute(draft?.SynthesisRoute, includePrivateRouteEvidence), draft?.PrintableDesignRequested ?? false);
     }
+
+    private static GoalResearchStageRouteView? ProjectRoute(GoalResearchStageRouteView? route, bool includePrivateEvidence) =>
+        includePrivateEvidence || route is null ? route
+            : route with { LaunchConfigurationFingerprint = null, VerifiedAtLaunchModelSha256 = null };
 
     // Count distinct hosts behind admitted citations, not distinct publishers
     // or independent confirmations. A larger count never proves a trend.

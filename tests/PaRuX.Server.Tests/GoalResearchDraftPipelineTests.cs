@@ -51,6 +51,21 @@ public sealed class GoalResearchDraftPipelineTests
         {
             SynthesisRoute = new GoalResearchStageRouteView("coding", "standard", "text-cuda")
         }, Recipe, Collection));
+        string verified = new('a', 64);
+        string fingerprint = "ld1-sha256:" + new string('b', 64);
+        GoalResearchStageRouteView routed = result.Draft.ExtractionRoute!;
+        Assert.True(GoalResearchDraftPipeline.IsValidDraftReceipt(result.Draft with
+        {
+            ExtractionRoute = routed with { LaunchConfigurationFingerprint = fingerprint, VerifiedAtLaunchModelSha256 = verified }
+        }, Recipe, Collection));
+        Assert.False(GoalResearchDraftPipeline.IsValidDraftReceipt(result.Draft with
+        {
+            ExtractionRoute = routed with { VerifiedAtLaunchModelSha256 = verified }
+        }, Recipe, Collection));
+        Assert.False(GoalResearchDraftPipeline.IsValidDraftReceipt(result.Draft with
+        {
+            ExtractionRoute = routed with { LaunchConfigurationFingerprint = "not-a-launch", VerifiedAtLaunchModelSha256 = verified }
+        }, Recipe, Collection));
         Assert.Equal(1, Assert.Single(result.Draft.Evidence).SourceIndex);
         Assert.Equal(1, Assert.Single(Assert.Single(result.Draft.Ideas).EvidenceIds));
     }

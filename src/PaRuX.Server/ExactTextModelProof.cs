@@ -26,6 +26,8 @@ internal sealed class ExactTextModelProof
         return new ExactTextModelProof(launch, Path.GetFullPath(modelPath), normalized);
     }
 
+    internal string? DigestFor(TextLaunchBinding current) => ReferenceEquals(_launch, current) ? _sha256 : null;
+
     internal bool Matches(TextLaunchBinding? current, string? requestedPath, string? activePath, string? expectedSha256) =>
         ReferenceEquals(_launch, current)
         && _sha256 == ModelDiscoveryIdentity.NormalizeSha256(expectedSha256)

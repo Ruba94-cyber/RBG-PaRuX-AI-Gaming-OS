@@ -218,9 +218,12 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         _clock.Now = _clock.Now.AddHours(1);
         using var run = Schedules.TryClaim(revision, allowLocalDraft: true)!;
         var source = new GoalResearchPage("https://one.example.com/article", "Source", quote, false, _clock.Now);
-        var stageRoute = new GoalResearchStageRouteView("reasoning", "standard", "text-vulkan");
+        string configurationFingerprint = "ld1-sha256:" + new string('a', 64);
+        string verifiedSha = new('c', 64);
+        var stageRoute = new GoalResearchStageRouteView("reasoning", "standard", "text-vulkan",
+            configurationFingerprint, verifiedSha);
         var observed = new GoalResearchDesignObservation("local_model", "design-observed.gguf", false,
-            new("coding", "coding", "text-cuda"));
+            new("coding", "coding", "text-cuda", configurationFingerprint, verifiedSha));
         var draft = new GoalResearchDraft([new(1, quote)],
             [new("Private generated idea.", "Uncertain popularity.", [1], "idea-1.stl", Design: observed)],
             "extract.gguf", "draft.gguf", false, true, SynthesisRoute: stageRoute);
@@ -258,8 +261,13 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.True(shared.Overview.CanReadDraft);
         Assert.Equal(shared.LastCollection!.RunId, shared.LastDraft!.RunId);
         Assert.Equal("Private generated idea.", Assert.Single(shared.LastDraft.Ideas!).Idea);
-        Assert.Equal(stageRoute, shared.LastDraft.SynthesisRoute);
-        Assert.Equal(observed, Assert.Single(shared.LastDraft.Ideas!).Design);
+        Assert.Equal(new GoalResearchStageRouteView("reasoning", "standard", "text-vulkan"),
+            shared.LastDraft.SynthesisRoute);
+        Assert.Equal(observed with { Route = new("coding", "coding", "text-cuda") },
+            Assert.Single(shared.LastDraft.Ideas!).Design);
+        string sharedPayload = System.Text.Json.JsonSerializer.Serialize(shared);
+        Assert.DoesNotContain(configurationFingerprint, sharedPayload);
+        Assert.DoesNotContain(verifiedSha, sharedPayload);
         Assert.Equal(1, Assert.Single(shared.LastDraft.Ideas!).CitedHostCount);
         Assert.True(Assert.Single(shared.LastDraft.Ideas!).PrintablePairRecorded);
         Assert.Null(Assert.Single(shared.LastDraft.Ideas!).StlPath);

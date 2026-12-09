@@ -1,3 +1,16 @@
+## 2026-12-09 -- Record optional owner-only goal-stage launch evidence
+
+- Successful scheduled local extraction, synthesis and printable design
+  can retain the actual launch configuration fingerprint and, when the
+  same owned launch carries a previously verified proof, its model
+  SHA-256. No extra per-step hashing, ranking changes or broader
+  authority. Desktop labels these separately; shared phone projections
+  remove both identifiers at every level. Older receipts still load.
+- 213 Linux-managed Release tests passed, with no failures or skips,
+  including malformed or unbound proof refusal, older receipts,
+  owner-versus-phone scope, and active-plan contracts. Native Desktop,
+  physical Android, and live per-step runtime evidence remain NOT RUN.
+
 ## 2026-12-09 -- Require in-memory launch proof for exact text candidate reuse
 
 - BIC-16 no longer treats a PID, file size, timestamp or persisted

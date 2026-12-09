@@ -75,7 +75,8 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             token.ThrowIfCancellationRequested();
             return content is not null && StillCurrent()
                 ? new(content, Path.GetFileName(launch.Descriptor!.ModelPath), route.ResolvedRole, route.FellBackToStandard,
-                    launch.Descriptor.Backend)
+                    launch.Descriptor.Backend, launch.Descriptor.Fingerprint,
+                    LocalAiProcessManager.VerifiedTextModelDigestForLaunch(launch))
                 : null;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
@@ -137,14 +138,21 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
     internal static GoalResearchStageRouteView? StageRoute(GoalResearchStage stage, GoalResearchStageOutput output)
     {
         if (output.Backend is not { } backend) return null;
-        var trace = new GoalResearchStageRouteView(ExpectedRole(stage), output.Role, backend);
+        var trace = new GoalResearchStageRouteView(ExpectedRole(stage), output.Role, backend,
+            output.LaunchConfigurationFingerprint, output.VerifiedAtLaunchModelSha256);
         return ValidStageRoute(trace, stage) ? trace : null;
     }
 
     internal static bool ValidStageRoute(GoalResearchStageRouteView? trace, GoalResearchStage stage) =>
         trace is null || (trace.RequestedRole == ExpectedRole(stage)
             && trace.ResolvedRole is "standard" or "reasoning" or "coding" or "fast"
-            && trace.RuntimeBackend is "text-cuda" or "text-vulkan");
+            && trace.RuntimeBackend is "text-cuda" or "text-vulkan"
+            && (trace.LaunchConfigurationFingerprint is null
+                ? trace.VerifiedAtLaunchModelSha256 is null
+                : TextLaunchDescriptor.IsActualLaunchFingerprint(trace.LaunchConfigurationFingerprint)
+                  && (trace.VerifiedAtLaunchModelSha256 is null
+                      || ModelDiscoveryIdentity.NormalizeSha256(trace.VerifiedAtLaunchModelSha256) is { } sha
+                          && sha == trace.VerifiedAtLaunchModelSha256)));
 
     private static string ExpectedRole(GoalResearchStage stage) => stage switch
     {
@@ -214,4 +222,4 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 }
 
 internal sealed record GoalResearchStageOutput(string Content, string ModelFile, string Role, bool UsedStandardFallback,
-    string? Backend = null);
+    string? Backend = null, string? LaunchConfigurationFingerprint = null, string? VerifiedAtLaunchModelSha256 = null);

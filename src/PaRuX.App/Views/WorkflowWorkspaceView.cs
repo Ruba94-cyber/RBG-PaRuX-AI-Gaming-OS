@@ -731,8 +731,12 @@ namespace PaRuX.Views
         {
             if (route is null) return string.Empty;
             string backend = route.RuntimeBackend switch { "text-cuda" => "CUDA", "text-vulkan" => "Vulkan", _ => "" };
-            return backend.Length == 0 ? string.Empty
-                : $" · {route.RequestedRole} → {route.ResolvedRole} · " + "runtime " + backend;
+            if (backend.Length == 0) return string.Empty;
+            string evidence = route.LaunchConfigurationFingerprint is { Length: 75 } scope
+                ? T(" · launch ID ", " · ID di avvio ") + scope[11..23] : string.Empty;
+            if (route.VerifiedAtLaunchModelSha256 is { Length: 64 } sha)
+                evidence += T(" · model SHA-256 at launch ", " · SHA-256 del modello all’avvio ") + sha[..12];
+            return $" · {route.RequestedRole} → {route.ResolvedRole} · runtime " + backend + evidence;
         }
 
         private void AddDraftResult(GoalResearchSavedDraft draft, Action<string> add)
