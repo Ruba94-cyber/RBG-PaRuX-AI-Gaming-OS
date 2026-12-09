@@ -21,6 +21,34 @@ public sealed class ThreedService
     private static string VenvPython => ManagedPythonRuntime.VenvPython(VenvRoot);
     private static string LastErrorPath => Path.Combine(RuntimeRoot, "last-install-error.txt");
 
+    internal const int DepthCacheUnavailableExitCode = 18;
+    internal const string DepthCacheUnavailableMessage =
+        "No compatible cached depth model could be loaded. Image-to-3D does not download model files automatically.";
+
+    // Reuse a single existing snapshot for the legacy worker, without resolving or installing
+    // model files. The check is cache presence only, not a publisher-integrity attestation.
+    private const string DepthCacheProbeCode = @"
+from pathlib import Path
+from huggingface_hub import snapshot_download
+from huggingface_hub.errors import LocalEntryNotFoundError
+
+def find_cached_depth_snapshot():
+    required = ('config.json', 'preprocessor_config.json', 'model.safetensors')
+    try:
+        path = Path(snapshot_download(repo_id='depth-anything/Depth-Anything-V2-Small-hf',
+                                      local_files_only=True, token=False, allow_patterns=list(required)))
+        return path if all((path / name).is_file() and (path / name).stat().st_size > 0
+                           for name in required) else None
+    except (LocalEntryNotFoundError, OSError):
+        return None
+";
+    private const string StatusSource = DepthCacheProbeCode + @"
+import torch, transformers, trimesh
+print('PARUX_STATUS:' + torch.__version__)
+print('PARUX_CUDA:' + str(torch.cuda.is_available()))
+print('PARUX_DEPTH_CACHE:' + str(find_cached_depth_snapshot() is not None))
+";
+
     public async Task<ThreedEngineStatus> GetStatusAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -28,20 +56,9 @@ public sealed class ThreedService
         if (!File.Exists(VenvPython)) return new ThreedEngineStatus { Installed = false, LastError = lastError };
         try
         {
-            (int exitCode, string stdout, _) = await RunCapturedAsync(VenvPython,
-                "-c \"import torch, transformers, trimesh; print('PARUX_STATUS:' + torch.__version__); print('PARUX_CUDA:' + str(torch.cuda.is_available()))\"",
-                ct, TimeSpan.FromSeconds(60), onlyLocalProbe: true);
-            string[] lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            string? versionLine = lines.FirstOrDefault(l => l.StartsWith("PARUX_STATUS:"));
-            string? cudaLine = lines.FirstOrDefault(l => l.StartsWith("PARUX_CUDA:"));
-            bool installed = exitCode == 0 && versionLine != null && cudaLine != null;
-            return new ThreedEngineStatus
-            {
-                Installed = installed,
-                TorchVersion = installed ? versionLine!.Substring("PARUX_STATUS:".Length) : null,
-                CudaVerified = installed && cudaLine == "PARUX_CUDA:True",
-                LastError = installed ? null : lastError
-            };
+            (int exitCode, string stdout, _) = await RunDepthCacheOnlyProcessAsync(VenvPython,
+                "-c \"" + StatusSource + "\"", ct, TimeSpan.FromSeconds(60));
+            return ParseDependencyProbe(exitCode, stdout, lastError);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -55,6 +72,27 @@ public sealed class ThreedService
         {
             return new ThreedEngineStatus { Installed = false, LastError = lastError };
         }
+    }
+
+    internal static ThreedEngineStatus ParseDependencyProbe(int exitCode, string stdout, string? lastError)
+    {
+        string[] lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        const string torchMarker = "PARUX_STATUS:";
+        string? versionLine = lines.FirstOrDefault(line => line.StartsWith(torchMarker, StringComparison.Ordinal));
+        bool cuda = lines.Contains("PARUX_CUDA:True", StringComparer.Ordinal);
+        bool cpu = lines.Contains("PARUX_CUDA:False", StringComparer.Ordinal);
+        bool installed = exitCode == 0 && versionLine is not null && versionLine.Length > torchMarker.Length
+            && cuda != cpu;
+        bool found = lines.Contains("PARUX_DEPTH_CACHE:True", StringComparer.Ordinal);
+        bool missing = lines.Contains("PARUX_DEPTH_CACHE:False", StringComparer.Ordinal);
+        return new ThreedEngineStatus
+        {
+            Installed = installed,
+            TorchVersion = installed ? versionLine![torchMarker.Length..] : null,
+            CudaVerified = installed && cuda,
+            DepthCacheDetected = installed && found != missing ? found : null,
+            LastError = installed ? null : lastError
+        };
     }
 
     public async Task<string> InstallEngineAsync(CancellationToken ct)
@@ -116,9 +154,11 @@ public sealed class ThreedService
             string scriptPath = Path.Combine(work.FullName, "depth_worker.py");
             await File.WriteAllBytesAsync(imagePath, source.Bytes, ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(scriptPath, ScriptSource, ct).ConfigureAwait(false);
-            (int exitCode, string stdout, string stderr) = await RunCapturedAsync(VenvPython,
+            (int exitCode, string stdout, string stderr) = await RunDepthCacheOnlyProcessAsync(VenvPython,
                 "\"" + scriptPath + "\" \"" + imagePath + "\" \"" + outputPath + "\" " + request.Seed,
                 ct, TimeSpan.FromMinutes(4));
+            if (exitCode == DepthCacheUnavailableExitCode)
+                throw new InvalidOperationException(DepthCacheUnavailableMessage);
             if (exitCode != 0)
             {
                 string detail = Trim(stderr.Length > 0 ? stderr : stdout);
@@ -154,6 +194,10 @@ public sealed class ThreedService
         }
         throw new InvalidDataException("The 3D engine returned an unreadable result.");
     }
+
+    internal Task<(int ExitCode, string Stdout, string Stderr)> RunDepthCacheOnlyProcessAsync(
+        string fileName, string arguments, CancellationToken ct, TimeSpan timeout) =>
+        RunCapturedAsync(fileName, arguments, ct, timeout, onlyLocalProbe: true);
 
     internal async Task<(int ExitCode, string Stdout, string Stderr)> RunCapturedAsync(
         string fileName, string arguments, CancellationToken ct, TimeSpan timeout,
@@ -221,10 +265,15 @@ public sealed class ThreedService
 
     private static readonly string ScriptSource = FormattableString.Invariant($@"
 import sys, json, time
+{DepthCacheProbeCode}
+snapshot = find_cached_depth_snapshot()
+if snapshot is None:
+    sys.exit({DepthCacheUnavailableExitCode})
+
 import numpy as np
 from PIL import Image
 import torch
-from transformers import pipeline
+from transformers import AutoImageProcessor, AutoModelForDepthEstimation, DepthEstimationPipeline
 import trimesh
 
 image_path = sys.argv[1]
@@ -245,7 +294,13 @@ if max(w, h) > max_dim:
     image = image.resize((w, h))
 
 device = 0 if torch.cuda.is_available() else -1
-depth_pipe = pipeline(task='depth-estimation', model='depth-anything/Depth-Anything-V2-Small-hf', device=device)
+try:
+    processor = AutoImageProcessor.from_pretrained(snapshot, local_files_only=True, trust_remote_code=False, token=False)
+    model = AutoModelForDepthEstimation.from_pretrained(snapshot, local_files_only=True,
+                                                       use_safetensors=True, trust_remote_code=False, token=False)
+except (OSError, ValueError):
+    sys.exit({DepthCacheUnavailableExitCode})
+depth_pipe = DepthEstimationPipeline(model=model, image_processor=processor, task='depth-estimation', device=device)
 result = depth_pipe(image)
 depth = np.array(result['depth'], dtype=np.float32)
 # PARUX_RELIEF_GRID_BEGIN

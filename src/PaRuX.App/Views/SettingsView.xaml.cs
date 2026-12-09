@@ -5473,7 +5473,12 @@ namespace PaRuX.Views
                     ThreedEngineStatusText.Text = T("3D dependencies detected", "Dipendenze 3D rilevate")
                         + (string.IsNullOrEmpty(status.TorchVersion) ? string.Empty : " · torch " + status.TorchVersion)
                         + (status.CudaVerified ? T(" · CUDA available", " · CUDA disponibile") : T(" · CPU fallback", " · Esecuzione su CPU"))
-                        + T(" · Depth model not checked", " · Modello di profondità non verificato");
+                        + (status.DepthCacheDetected switch
+                        {
+                            true => T(" · Depth files detected (not validated)", " · File di profondità rilevati (non verificati)"),
+                            false => T(" · Depth files missing from local cache", " · File di profondità assenti dalla cache locale"),
+                            _ => T(" · Depth model not checked", " · Modello di profondità non verificato")
+                        });
                     ThreedInstallButton.Visibility = Visibility.Collapsed;
                     ThreedGenerateButton.IsEnabled = _threedSourceImagePath != null;
                 }

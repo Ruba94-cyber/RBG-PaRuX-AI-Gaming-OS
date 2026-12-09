@@ -911,6 +911,13 @@ namespace PaRuX.Views
                     return;
                 }
 
+                if (engineStatus.DepthCacheDetected != true)
+                {
+                    FinishOperation(ticket, T("A compatible cached depth model could not be confirmed. No reference image or model download was started.",
+                        "Non è stato possibile confermare un modello di profondità compatibile nella cache. Nessuna immagine di riferimento o download avviato."));
+                    return;
+                }
+
                 _status.Text = T("Stage 1/2: Generating local reference image…", "Fase 1/2: Generazione dell'immagine di riferimento locale…");
                 _progress.Value = 10;
                 var imageRequest = new MediaJobRequest

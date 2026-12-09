@@ -584,7 +584,7 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         var stages = new List<string>();
 
         var pipeline = new ThreedTextTo3dPipeline(
-            getThreedStatus: _ => Task.FromResult(new ThreedEngineStatus { Installed = true, CudaVerified = true }),
+            getThreedStatus: _ => Task.FromResult(new ThreedEngineStatus { Installed = true, CudaVerified = true, DepthCacheDetected = true }),
             generateImage: (req, _) =>
             {
                 capturedPrompt = req.Prompt;
@@ -632,6 +632,25 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Equal(12, usdz.TriangleCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task Text_to_3d_does_not_generate_a_reference_before_local_depth_cache_is_confirmed(bool? detected)
+    {
+        int imageCalls = 0, meshCalls = 0;
+        var pipeline = new ThreedTextTo3dPipeline(
+            getThreedStatus: _ => Task.FromResult(new ThreedEngineStatus { Installed = true, DepthCacheDetected = detected }),
+            generateImage: (_, _) => { imageCalls++; throw new InvalidOperationException("Must not generate."); },
+            generateMesh: (_, _) => { meshCalls++; throw new InvalidOperationException("Must not generate."); },
+            isGamingActive: () => false,
+            outputDirectory: _threedDir);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            pipeline.GenerateAsync(new ThreedTextTo3dRequest { Prompt = "a ceramic mug" }, null, CancellationToken.None));
+        Assert.Contains("cached depth model could not be confirmed", ex.Message);
+        Assert.Equal(0, imageCalls);
+        Assert.Equal(0, meshCalls);
+    }
+
     [Fact]
     public async Task Text_to_3d_pipeline_fails_honestly_when_3d_engine_missing_or_gaming_active_or_cancelled()
     {
@@ -650,7 +669,7 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
 
         // Gaming hard-off refusal
         var gamingPipeline = new ThreedTextTo3dPipeline(
-            getThreedStatus: _ => Task.FromResult(new ThreedEngineStatus { Installed = true }),
+            getThreedStatus: _ => Task.FromResult(new ThreedEngineStatus { Installed = true, DepthCacheDetected = true }),
             generateImage: (_, _) => throw new Exception("should not run"),
             generateMesh: (_, _) => throw new Exception("should not run"),
             isGamingActive: () => true,
@@ -662,7 +681,7 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         using var cts = new CancellationTokenSource();
         bool stage2Called = false;
         var cancelPipeline = new ThreedTextTo3dPipeline(
-            getThreedStatus: _ => Task.FromResult(new ThreedEngineStatus { Installed = true }),
+            getThreedStatus: _ => Task.FromResult(new ThreedEngineStatus { Installed = true, DepthCacheDetected = true }),
             generateImage: (_, _) =>
             {
                 cts.Cancel();

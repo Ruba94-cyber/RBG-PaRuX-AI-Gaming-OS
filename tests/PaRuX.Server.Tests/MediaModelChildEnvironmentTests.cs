@@ -71,6 +71,26 @@ public sealed class MediaModelChildEnvironmentTests
         }
     }
 
+    [Theory]
+    [InlineData("PARUX_DEPTH_CACHE:True", true)]
+    [InlineData("PARUX_DEPTH_CACHE:False", false)]
+    [InlineData("PARUX_DEPTH_CACHE:True\nPARUX_DEPTH_CACHE:False", null)]
+    [InlineData("PARUX_DEPTH_CACHE:unknown", null)]
+    [InlineData("", null)]
+    public void Depth_cache_evidence_is_separate_from_torch_installation_and_cuda(string cacheLine, bool? expected)
+    {
+        string probe = "PARUX_STATUS:2.9\nPARUX_CUDA:False\n" + cacheLine;
+        var result = ThreedService.ParseDependencyProbe(0, probe, "previous install failure");
+        Assert.True(result.Installed);
+        Assert.False(result.CudaVerified);
+        Assert.Null(result.LastError);
+        Assert.Equal(expected, result.DepthCacheDetected);
+        result = ThreedService.ParseDependencyProbe(1, probe, "previous install failure");
+        Assert.False(result.Installed);
+        Assert.Null(result.DepthCacheDetected);
+        Assert.Equal("previous install failure", result.LastError);
+    }
+
     [Fact]
     public async Task Threed_runtime_install_refuses_before_work_when_internet_is_disabled()
     {
@@ -91,6 +111,29 @@ public sealed class MediaModelChildEnvironmentTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => speech.InstallEngineAsync(CancellationToken.None));
         Assert.Contains("explicitly enabled Internet", error.Message, StringComparison.Ordinal);
         Assert.False(Directory.Exists(temporary));
+    }
+
+    [LinuxOwnedMediaFact]
+    public async Task Threed_generation_worker_uses_the_cache_only_environment_even_when_internet_is_on()
+    {
+        using IDisposable policy = ModelNetworkPolicy.OverrideForTests(false);
+        string temporary = Path.Combine(Path.GetTempPath(), "parux-child-internet-test-" + Guid.NewGuid().ToString("N"));
+        var settings = new InternetSettingsService(temporary);
+        try
+        {
+            settings.SetEnabled(true);
+            var service = new ThreedService(settings);
+            var observation = await service.RunDepthCacheOnlyProcessAsync("/bin/sh",
+                "-c \"echo $HF_HUB_OFFLINE:$TRANSFORMERS_OFFLINE\"",
+                CancellationToken.None, TimeSpan.FromSeconds(5));
+            Assert.Equal(0, observation.ExitCode);
+            Assert.Equal("1:1", observation.Stdout.Trim());
+            Assert.True(settings.GetEnabled());
+        }
+        finally
+        {
+            if (Directory.Exists(temporary)) Directory.Delete(temporary, recursive: true);
+        }
     }
 
     [LinuxOwnedMediaFact]

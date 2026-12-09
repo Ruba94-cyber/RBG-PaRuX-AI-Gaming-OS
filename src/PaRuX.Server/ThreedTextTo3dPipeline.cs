@@ -80,6 +80,9 @@ public sealed class ThreedTextTo3dPipeline
                 : "The local 3D Studio engine is not installed: " + threedStatus.LastError;
             throw new InvalidOperationException(reason);
         }
+        if (threedStatus.DepthCacheDetected != true)
+            throw new InvalidOperationException(
+                "A compatible cached depth model could not be confirmed. No reference image or model download was started.");
 
         EnsureNotGaming();
         ct.ThrowIfCancellationRequested();

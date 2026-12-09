@@ -11,6 +11,9 @@ public sealed class ThreedEngineStatus
     public string? TorchVersion { get; set; }
     /// <summary>Torch reports a CUDA device. The probe does not run depth inference.</summary>
     public bool CudaVerified { get; set; }
+    /// <summary>Presence of the required files in one local cache snapshot; null if not checked.
+    /// This does not certify their bytes or prove that the model can run.</summary>
+    public bool? DepthCacheDetected { get; set; }
     /// <summary>Set when a prior install attempt failed, so the UI can show the real reason
     /// instead of a generic "not installed" - these pipelines are known to be dependency-fragile.</summary>
     public string? LastError { get; set; }

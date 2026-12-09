@@ -1,3 +1,19 @@
+## 2026-12-09 — Keep the image-to-3D depth model cache-only
+
+- A depth run resolves one existing local Hub snapshot using only the required config,
+  processor and safetensors files; it never downloads missing model files during a run,
+  even with Internet enabled. The owned worker also uses offline library flags, a local
+  snapshot path, no Hub credential, no remote model code and no pickle fallback.
+- Settings distinguishes cache presence from validated assets. Text-to-3D refuses to start
+  reference-image generation before a compatible cache has been detected. Explicit managed
+  Python/runtime dependency setup remains separate. No existing cache is edited or moved.
+- Linux Release: 64 xUnit tests (7 plan contracts) and two Python cache fixture tests passed,
+  no failures or skips. Real locked Hugging Face Hub 2.4.0 also admitted a synthetic snapshot
+  containing only the required files (unrelated entries missing), then refused a missing weight
+  without reaching the Hub or opening a socket. Native Settings/Create, actual depth inference
+  and managed discovery/acquisition with verified artifact hashes remain NOT RUN or open.
+  Cache presence and library flags are not publisher integrity or OS-level network containment.
+
 ## 2026-12-09 — Describe the actual 3D output and dependency probe
 
 - Create states that the managed image route makes an open textured depth relief, not a closed
