@@ -100,8 +100,45 @@ public sealed class CapabilityRoutingPreferenceTests : IDisposable
         Assert.Equal(0, route.CandidatesConsidered);
         Assert.NotNull(route.SelectedIntelligenceScore);
         Assert.Equal(42.5, route.SelectedBenchmarkTokensPerSecond);
+        Assert.True(route.SelectedBenchmarkIsHistorical);
         Assert.Equal("Persistent manual model lock bypassed role ranking and automatic intelligence routing.",
             route.SelectionReason);
+    }
+
+    [Fact]
+    public async Task Routing_and_inspection_keep_path_only_speed_separate_even_after_file_replacement()
+    {
+        using IDisposable isolatedRoot = LocalAiPaths.UseRootForTests(Path.Combine(_root, "history-routing-root"));
+        using IDisposable modelDirectory = ModelDownloadService.UseModelsDirectoryForTests(_models);
+        string state = Path.Combine(_root, "history-routing-state");
+        Directory.CreateDirectory(state);
+        string path = Path.Combine(_models, "history-candidate.gguf");
+        await File.WriteAllTextAsync(path, "fixture-a");
+        LocalAiPaths.AddCandidate("coding", path);
+
+        var store = new ModelBenchmarkStore(state);
+        ModelBenchmarkRun run = store.Create(path, "history-routing", automatic: false);
+        store.Complete(run.Id, 88.5, 100, 1, "test-runtime", "test-hardware");
+        DateTime savedTime = File.GetLastWriteTimeUtc(path);
+        await File.WriteAllTextAsync(path, "fixture-b");
+        File.SetLastWriteTimeUtc(path, savedTime);
+
+        var benchmarks = new ModelBenchmarkService(store, new NeverRunBenchmark());
+        var runtime = new RuntimeManagerService(new LocalAiProcessManager(),
+            new FixedSystemRamSnapshotProvider(new SystemRamSnapshot(1UL << 30, 0)),
+            new CachedGpuPerformanceTelemetrySnapshotProvider(_ =>
+                Task.FromResult(new List<GpuPerformanceTelemetryDto>())));
+        var router = new SmartRouterService(runtime, benchmarks,
+            new PaRuX.Server.CapabilityProfiler.CapabilityProfilerStore(state));
+
+        var inspection = Assert.Single(await router.GetCandidateInspectionAsync("coding", CancellationToken.None),
+            candidate => candidate.FileName == "history-candidate.gguf");
+        Assert.Equal(88.5, inspection.BenchmarkTokensPerSecond);
+        Assert.True(inspection.BenchmarkIsHistorical);
+        var routing = Assert.Single(await router.GetCandidateEvidenceAsync("coding", CancellationToken.None),
+            candidate => candidate.FileName == "history-candidate.gguf");
+        Assert.Null(routing.BenchmarkTokensPerSecond);
+        Assert.False(routing.BenchmarkIsHistorical);
     }
 
     [Fact]

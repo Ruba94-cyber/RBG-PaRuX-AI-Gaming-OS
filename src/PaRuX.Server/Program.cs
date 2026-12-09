@@ -4301,7 +4301,7 @@ app.MapGet("/api/v1/router/candidates/{role}", async (string role, SmartRouterSe
 {
     if (LocalAiPaths.NormalizeTextRole(role) == null)
         return Results.BadRequest(new { error = "Unknown or unsupported role for a candidate pool: " + role + "." });
-    List<CandidateEvidenceDto> candidates = await router.GetCandidateEvidenceAsync(role, ct);
+    List<CandidateEvidenceDto> candidates = await router.GetCandidateInspectionAsync(role, ct);
     return Results.Ok(new CandidatePoolResponse { Role = role, Candidates = candidates });
 });
 

@@ -17,6 +17,20 @@ public sealed class SmartRouterResidentCandidateTests
     }
 
     [Fact]
+    public void Routing_does_not_enumerate_legacy_benchmarks_but_explicit_inspection_can()
+    {
+        Assert.Null(SmartRouterService.ReadHistoricalBenchmarksForInspection(false,
+            () => throw new System.InvalidOperationException("The legacy store was read during routing.")));
+        var history = SmartRouterService.ReadHistoricalBenchmarksForInspection(true, () => new[]
+        {
+            new PaRuX.Contracts.ModelBenchmarkSummary { ModelPath = "candidate.gguf", AverageTokensPerSecond = 37.5 },
+            new PaRuX.Contracts.ModelBenchmarkSummary { ModelPath = "invalid.gguf", AverageTokensPerSecond = double.NaN }
+        })!;
+        Assert.Single(history);
+        Assert.Equal(37.5, history["candidate.gguf"]);
+    }
+
+    [Fact]
     public void An_unknown_estimate_for_a_non_resident_candidate_stays_unknown()
     {
         Assert.Null(SmartRouterService.ResolveCandidateCompatibility(false, null));

@@ -73,6 +73,31 @@ public sealed class CandidatePoolRankerTests
     }
 
     [Fact]
+    public void Historical_path_averages_and_invalid_values_do_not_win_performance_routing()
+    {
+        CandidateEvidenceDto historical = Candidate("old.gguf", benchmark: 900, intelligence: 0.99);
+        historical.BenchmarkIsHistorical = true;
+        CandidateEvidenceDto invalid = Candidate("invalid.gguf", benchmark: double.PositiveInfinity, intelligence: 1.0);
+        CandidateEvidenceDto verified = Candidate("verified.gguf", benchmark: 40, intelligence: 0.25);
+
+        Assert.Null(CandidatePoolRanker.RoutingSpeed(historical));
+        Assert.Null(CandidatePoolRanker.RoutingSpeed(invalid));
+        Assert.Same(verified, CandidatePoolRanker.Rank(new[] { historical, invalid, verified }, RouteMode.Performance));
+    }
+
+    [Theory]
+    [InlineData(RouteMode.Auto)]
+    [InlineData(RouteMode.Smart)]
+    [InlineData(RouteMode.Quality)]
+    public void Historical_speed_does_not_change_ranking_or_ties(string mode)
+    {
+        CandidateEvidenceDto historical = Candidate("z-legacy.gguf", benchmark: 500, intelligence: 0.8);
+        historical.BenchmarkIsHistorical = true;
+        CandidateEvidenceDto sameQuality = Candidate("a-current.gguf", intelligence: 0.8);
+        Assert.Same(sameQuality, CandidatePoolRanker.Rank(new[] { historical, sameQuality }, mode));
+    }
+
+    [Fact]
     public void Performance_mode_never_picks_a_confirmed_incompatible_candidate_over_a_compatible_one()
     {
         CandidateEvidenceDto fastButIncompatible = Candidate("fast-incompatible.gguf", benchmark: 500, hardwareCompatible: false);

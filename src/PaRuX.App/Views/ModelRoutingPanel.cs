@@ -565,8 +565,7 @@ namespace PaRuX.Views
                 ManagedModelInfo? installed = _installedModels.FirstOrDefault(m =>
                     string.Equals(m.FileName, candidate.FileName, StringComparison.OrdinalIgnoreCase));
                 string label = ModelHubRowPresentation.CompactManualLabel(installed?.Alias, candidate.FileName);
-                string speed = candidate.BenchmarkTokensPerSecond.HasValue
-                    ? candidate.BenchmarkTokensPerSecond.Value.ToString("0.0") + " tok/s" : "speed not measured";
+                string speed = CandidateSpeedLabel(candidate);
                 string fit = candidate.HardwareCompatible switch
                 {
                     true => "Fits this PC",
@@ -619,9 +618,7 @@ namespace PaRuX.Views
                 : candidate.IntelligenceScore.HasValue
                     ? (candidate.IntelligenceScore.Value * 100).ToString("0.0") + "% (estimated)"
                     : "Not measured";
-            string speed = candidate.BenchmarkTokensPerSecond.HasValue
-                ? candidate.BenchmarkTokensPerSecond.Value.ToString("0.0") + " tok/s"
-                : "Not measured";
+            string speed = CandidateSpeedLabel(candidate);
             string fit = candidate.HardwareCompatible switch
             {
                 true => "Compatible",
@@ -653,7 +650,7 @@ namespace PaRuX.Views
                 ? candidate.ParameterBillions.Value.ToString("0.#") + "B" : null);
             AddDetail("Hardware compatibility", fit);
             AddDetail("Capability", measuredCapability);
-            AddDetail("Measured speed", speed);
+            AddDetail(T("Speed evidence", "Evidenza velocità"), speed);
             AddDetail("Capability evidence", candidate.IntelligenceEvidence);
 
             var dialog = new ContentDialog
@@ -891,6 +888,12 @@ namespace PaRuX.Views
             catch { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
         }
 
+        private static string CandidateSpeedLabel(CandidateEvidenceDto candidate) =>
+            candidate.BenchmarkTokensPerSecond is { } speed
+                ? speed.ToString("0.0") + " tok/s" + (candidate.BenchmarkIsHistorical
+                    ? T(" (historical, path only)", " (storico, solo percorso)") : string.Empty)
+                : T("Speed not measured", "Velocità non misurata");
+
         private static string Describe(RouteDecisionDto result)
         {
             string model = string.IsNullOrWhiteSpace(result.ModelPath)
@@ -898,7 +901,9 @@ namespace PaRuX.Views
             string quality = result.SelectedIntelligenceScore.HasValue
                 ? " · capability " + (result.SelectedIntelligenceScore.Value * 100).ToString("0.0") + "%" : string.Empty;
             string speed = result.SelectedBenchmarkTokensPerSecond.HasValue
-                ? " · " + result.SelectedBenchmarkTokensPerSecond.Value.ToString("0.0") + " tok/s" : string.Empty;
+                ? " · " + result.SelectedBenchmarkTokensPerSecond.Value.ToString("0.0") + " tok/s"
+                    + (result.SelectedBenchmarkIsHistorical ? T(" (historical)", " (storico)") : string.Empty)
+                : string.Empty;
             return (result.Success ? "Selected " : "Selection failed for ") + model
                 + quality + speed + "\n" + (result.SelectionReason ?? result.Message)
                 + (result.SelectionReason == null ? string.Empty : "\n" + result.Message);

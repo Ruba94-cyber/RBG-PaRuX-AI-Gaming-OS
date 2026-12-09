@@ -42,6 +42,10 @@ public static class CandidatePoolRanker
             ? candidates.Where(candidate => candidate.HardwareCompatible != false).ToArray()
             : candidates;
 
+    internal static double? RoutingSpeed(CandidateEvidenceDto candidate) =>
+        !candidate.BenchmarkIsHistorical && candidate.BenchmarkTokensPerSecond is { } speed
+            && double.IsFinite(speed) && speed > 0 ? speed : null;
+
     public static CandidateEvidenceDto RankByQuality(IReadOnlyList<CandidateEvidenceDto> candidates) =>
         candidates
             .OrderByDescending(c => c.HardwareCompatible != false)
@@ -50,7 +54,7 @@ public static class CandidatePoolRanker
             .ThenByDescending(c => c.CapabilityScore.HasValue)
             .ThenByDescending(c => c.CapabilityScore ?? 0)
             .ThenByDescending(c => c.ParameterBillions ?? 0)
-            .ThenByDescending(c => c.BenchmarkTokensPerSecond ?? 0)
+            .ThenByDescending(c => RoutingSpeed(c) ?? 0)
             .ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
             .First();
 
@@ -59,8 +63,8 @@ public static class CandidatePoolRanker
         IEnumerable<CandidateEvidenceDto> eligible = candidates.Where(c => c.HardwareCompatible != false);
         IReadOnlyList<CandidateEvidenceDto> pool = eligible.Any() ? eligible.ToList() : candidates;
         return pool
-            .OrderByDescending(c => c.BenchmarkTokensPerSecond.HasValue)
-            .ThenByDescending(c => c.BenchmarkTokensPerSecond ?? 0)
+            .OrderByDescending(c => RoutingSpeed(c).HasValue)
+            .ThenByDescending(c => RoutingSpeed(c) ?? 0)
             .ThenByDescending(c => c.IntelligenceScore ?? c.CapabilityScore ?? 0)
             .ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
             .First();
@@ -104,14 +108,14 @@ public static class CandidatePoolRanker
         string? role = null)
     {
         double maxIntelligence = candidates.Max(c => c.IntelligenceScore ?? c.CapabilityScore ?? 0);
-        double maxSpeed = candidates.Max(c => c.BenchmarkTokensPerSecond ?? 0);
+        double maxSpeed = candidates.Max(c => RoutingSpeed(c) ?? 0);
         Weights weights = WeightsForRole(role);
 
         double Score(CandidateEvidenceDto c)
         {
             double qualityRaw = c.IntelligenceScore ?? c.CapabilityScore ?? 0;
             double quality = maxIntelligence > 0 ? qualityRaw / maxIntelligence : 0;
-            double performance = maxSpeed > 0 ? (c.BenchmarkTokensPerSecond ?? 0) / maxSpeed : 0;
+            double performance = maxSpeed > 0 ? (RoutingSpeed(c) ?? 0) / maxSpeed : 0;
             double compatibility = c.HardwareCompatible == false ? 0 : 1;
             double loaded = c.IsCurrentlyLoaded ? 1 : 0;
             return quality * weights.Quality
@@ -201,7 +205,7 @@ public static class CandidatePoolRanker
         }
 
         double maxQuality = pool.Max(c => c.IntelligenceScore ?? c.CapabilityScore ?? 0);
-        double maxSpeed = pool.Max(c => c.BenchmarkTokensPerSecond ?? 0);
+        double maxSpeed = pool.Max(c => RoutingSpeed(c) ?? 0);
         Weights weights = profile switch
         {
             AutoIntelligenceProfile.MaxIntelligence => new Weights(0.78, 0.07, 0.12, 0.03),
@@ -226,7 +230,7 @@ public static class CandidatePoolRanker
         {
             double qualityRaw = c.IntelligenceScore ?? c.CapabilityScore ?? 0;
             double quality = maxQuality > 0 ? qualityRaw / maxQuality : 0;
-            double performance = maxSpeed > 0 ? (c.BenchmarkTokensPerSecond ?? 0) / maxSpeed : 0;
+            double performance = maxSpeed > 0 ? (RoutingSpeed(c) ?? 0) / maxSpeed : 0;
             double compatibility = c.HardwareCompatible == false ? 0 : 1;
             double loaded = c.IsCurrentlyLoaded ? 1 : 0;
             return quality * weights.Quality

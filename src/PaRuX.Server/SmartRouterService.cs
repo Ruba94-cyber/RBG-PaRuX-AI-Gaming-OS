@@ -211,11 +211,29 @@ public sealed class SmartRouterService : IRoleRouter
     public Task<List<CandidateEvidenceDto>> GetCandidateEvidenceAsync(string role, CancellationToken ct) =>
         GetCandidateEvidenceAsync(role, includeManagedLibrary: false, ct);
 
+    internal Task<List<CandidateEvidenceDto>> GetCandidateInspectionAsync(string role, CancellationToken ct) =>
+        GetCandidateEvidenceAsync(role, includeManagedLibrary: false, ct, includeHistoricalBenchmarks: true);
+
+    internal static IReadOnlyDictionary<string, double>? ReadHistoricalBenchmarksForInspection(
+        bool includeHistory, Func<IReadOnlyList<ModelBenchmarkSummary>> list)
+    {
+        if (!includeHistory) return null;
+        return list()
+            .Where(item => !string.IsNullOrWhiteSpace(item.ModelPath) && IsPositiveFiniteSpeed(item.AverageTokensPerSecond))
+            .GroupBy(item => item.ModelPath, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().AverageTokensPerSecond!.Value,
+                StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static bool IsPositiveFiniteSpeed(double? value) =>
+        value is { } speed && double.IsFinite(speed) && speed > 0;
+
     private async Task<List<CandidateEvidenceDto>> GetCandidateEvidenceAsync(
         string role,
         bool includeManagedLibrary,
         CancellationToken ct,
-        bool allowRetrievalReclaim = false)
+        bool allowRetrievalReclaim = false,
+        bool includeHistoricalBenchmarks = false)
     {
         string? normalizedRole = LocalAiPaths.NormalizeTextRole(role);
         if (normalizedRole == null) return new List<CandidateEvidenceDto>();
@@ -238,10 +256,9 @@ public sealed class SmartRouterService : IRoleRouter
             string fallback = normalizedRole == "uncensored" ? LocalAiPaths.SmallUncensoredModel : LocalAiPaths.SmallModel;
             if (File.Exists(fallback) && !paths.Any(path => PathsEqual(path, fallback))) paths.Add(fallback);
         }
-        Dictionary<string, double> benchmarkByPath = _benchmarks.ListModels()
-            .Where(m => m.AverageTokensPerSecond.HasValue)
-            .GroupBy(m => m.ModelPath, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().AverageTokensPerSecond!.Value, StringComparer.OrdinalIgnoreCase);
+        // A legacy path average does not authenticate the file bytes or
+        // launch. Only the explicit inspection endpoint pays for that scan.
+        var benchmarkByPath = ReadHistoricalBenchmarksForInspection(includeHistoricalBenchmarks, _benchmarks.ListModels);
 
         // A static total-RAM fit wrongly ranks the bundled 4B model as launchable on busy
         // 16 GB corporate PCs. Sample once for this AUTO pass, then preserve the final
@@ -279,6 +296,8 @@ public sealed class SmartRouterService : IRoleRouter
 
             bool isCurrentlyLoaded = status.ActiveModelPath != null && PathsEqual(status.ActiveModelPath, path)
                 && string.Equals(status.ActiveRole, normalizedRole, StringComparison.OrdinalIgnoreCase);
+            double? historicalSpeed = benchmarkByPath is not null && benchmarkByPath.TryGetValue(path, out double tps)
+                ? tps : null;
             results.Add(new CandidateEvidenceDto
             {
                 FilePath = path,
@@ -287,7 +306,8 @@ public sealed class SmartRouterService : IRoleRouter
                 ModelCapabilities = intelligence.ModelCapabilities.ToList(),
                 IsCurrentAssignment = currentAssignment != null && PathsEqual(currentAssignment, path),
                 IsCurrentlyLoaded = isCurrentlyLoaded,
-                BenchmarkTokensPerSecond = benchmarkByPath.TryGetValue(path, out double tps) ? tps : null,
+                BenchmarkTokensPerSecond = historicalSpeed,
+                BenchmarkIsHistorical = historicalSpeed.HasValue,
                 CapabilityScore = capability.OverallEmpiricalScore,
                 RoleCapabilityScore = capability.RoleEmpiricalScore,
                 IntelligenceScore = intelligence.Score,
@@ -376,8 +396,10 @@ public sealed class SmartRouterService : IRoleRouter
         long sizeBytes = 0;
         try { sizeBytes = new FileInfo(path).Length; } catch { }
 
-        // Preserve useful telemetry for the locked model without listing alternatives,
-        // querying runtime status, or estimating hardware fit a second time before admission.
+        // Manual detail may display legacy history, but labels it as such.
+        // Do not list alternatives or estimate hardware fit here.
+        double? history = _benchmarks.GetAverageTokensPerSecond(path);
+        if (!IsPositiveFiniteSpeed(history)) history = null;
         return new CandidateEvidenceDto
         {
             FilePath = path,
@@ -385,7 +407,8 @@ public sealed class SmartRouterService : IRoleRouter
             ModelCategory = capability.ModelCategory,
             ModelCapabilities = intelligence.ModelCapabilities.ToList(),
             IsCurrentAssignment = currentAssignment != null && PathsEqual(currentAssignment, path),
-            BenchmarkTokensPerSecond = _benchmarks.GetAverageTokensPerSecond(path),
+            BenchmarkTokensPerSecond = history,
+            BenchmarkIsHistorical = history.HasValue,
             CapabilityScore = capability.OverallEmpiricalScore,
             RoleCapabilityScore = capability.RoleEmpiricalScore,
             IntelligenceScore = intelligence.Score,
@@ -780,6 +803,7 @@ public sealed class SmartRouterService : IRoleRouter
             RequiredIntelligenceScore = requiredIntelligence,
             SelectedIntelligenceScore = selectedEvidence?.IntelligenceScore,
             SelectedBenchmarkTokensPerSecond = selectedEvidence?.BenchmarkTokensPerSecond,
+            SelectedBenchmarkIsHistorical = selectedEvidence?.BenchmarkIsHistorical == true,
             SelectionReason = selectionReason,
             FailureReasonCode = !result.Success && scopedForce
                 ? ClassifyCapabilityPreferenceReason(result.Message) ?? "safety"
@@ -1050,9 +1074,10 @@ public sealed class SmartRouterService : IRoleRouter
                 + selected.IntelligenceScore.Value.ToString("0.000")
                 + " (" + selected.IntelligenceEvidence + ")"
             : "capability unmeasured";
-        string speed = selected.BenchmarkTokensPerSecond.HasValue
-            ? selected.BenchmarkTokensPerSecond.Value.ToString("0.0") + " tok/s"
-            : "speed unmeasured";
+        double? verifiedSpeed = CandidatePoolRanker.RoutingSpeed(selected);
+        string speed = verifiedSpeed.HasValue
+            ? verifiedSpeed.Value.ToString("0.0") + " tok/s"
+            : "no verified speed";
         string scope = managedLibraryExpanded
             ? " across the registered role pool plus the Managed Model Library"
             : string.Empty;
@@ -1072,7 +1097,9 @@ public sealed class SmartRouterService : IRoleRouter
                     ? " Trivial turn: preferred the already-loaded or fast-loading adequate model over swapping to a larger one."
                     : string.Empty),
             RouteMode.Quality => "QUALITY selected by " + quality + "; speed is only a tie-break (" + speed + ").",
-            RouteMode.Performance => "PERFORMANCE selected by measured throughput (" + speed + "); capability remains separate (" + quality + ").",
+            RouteMode.Performance => verifiedSpeed.HasValue
+                ? "PERFORMANCE selected by verified throughput (" + speed + "); capability remains separate (" + quality + ")."
+                : "PERFORMANCE has no verified speed for these files and launch configurations; it used capability among eligible candidates (" + quality + ").",
             RouteMode.LowVram => "LOW_VRAM selected the smallest hardware-compatible candidate; " + quality + ".",
             RouteMode.Smart => "SMART used role-aware weights for " + (role ?? "standard") + ": " + quality + ", " + speed + ", hardware fit and swap cost.",
             _ => "Using the configured manual role assignment."

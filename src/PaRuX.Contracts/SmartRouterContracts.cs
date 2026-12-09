@@ -65,6 +65,8 @@ public sealed class CandidateEvidenceDto
     public required bool IsCurrentAssignment { get; set; }
     public bool IsCurrentlyLoaded { get; set; }
     public double? BenchmarkTokensPerSecond { get; set; }
+    /// <summary>A path-only historical average, shown for inspection but never admitted as a ranking signal.</summary>
+    public bool BenchmarkIsHistorical { get; set; }
     public double? CapabilityScore { get; set; }
     public double? RoleCapabilityScore { get; set; }
     public double? IntelligenceScore { get; set; }
@@ -109,6 +111,7 @@ public sealed class RouteDecisionDto
     public double? RequiredIntelligenceScore { get; set; }
     public double? SelectedIntelligenceScore { get; set; }
     public double? SelectedBenchmarkTokensPerSecond { get; set; }
+    public bool SelectedBenchmarkIsHistorical { get; set; }
     public string? SelectionReason { get; set; }
     /// <summary>Allowed reason category when a soft scoped preference fell back to automatic routing.</summary>
     public string? PreferenceFallbackReason { get; set; }

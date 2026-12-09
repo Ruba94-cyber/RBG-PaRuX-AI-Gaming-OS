@@ -1,3 +1,16 @@
+## 2026-12-09 -- Keep historical throughput out of automatic model selection
+
+- The routing and worker paths no longer scan or score with ordinary
+  path-only benchmark averages. Explicit inspection and manual-lock
+  details retain positive historical values with a label. Performance
+  mode reports a capability fallback when no verified speed applies.
+  Evidence-qualified recommendations are unchanged; AUTO remains off.
+- Linux Release: 169 ranking, routing, Corporate and plan tests passed
+  with zero failures or skips. An isolated SQLite fixture confirmed that
+  replacing a same-sized file at a previously measured path leaves its
+  old speed visible only as history. No model was started. Native WinUI,
+  live model selection and same-hardware throughput remain NOT RUN.
+
 ## 2026-12-09 -- Report unconfigured Playnite pilots as not run
 
 - The opt-in installed-app and read-only library probes use the same
