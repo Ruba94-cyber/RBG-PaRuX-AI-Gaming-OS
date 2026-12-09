@@ -25,6 +25,7 @@ internal sealed record MediaSetupFacts(
 {
     internal string? CompanionInventoryStamp { get; init; }
     internal string? CompanionCheckpointName { get; init; }
+    internal string? CompanionBlockReason { get; init; }
 
     internal static bool MatchesCheckpoint(string? observed, string? expected) =>
         !string.IsNullOrEmpty(observed) && !string.IsNullOrEmpty(expected)
@@ -264,6 +265,8 @@ internal static class MediaSetupPlanner
             return new(companionsId, title, MediaSetupStepState.Blocked, 0,
                 "The active checkpoint differs from the Standard setup checkpoint. Select the setup checkpoint, then review its companion files.",
                 License: CompanionLicense);
+        if (matched && facts.CompanionBlockReason is { } blocked)
+            return new(companionsId, title, MediaSetupStepState.Blocked, 0, blocked, License: CompanionLicense);
         if (matched && facts.MissingCompanionBytes == 0)
             return new(companionsId, title, MediaSetupStepState.Done, 0, "Installed.", License: CompanionLicense);
         long bytes = matched && facts.MissingCompanionBytes is > 0 and var known

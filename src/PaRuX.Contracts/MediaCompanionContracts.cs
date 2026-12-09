@@ -4,7 +4,7 @@ namespace PaRuX.Contracts;
 /// One typed reason a media job cannot be submitted to ComfyUI, or failed inside it. Every media
 /// path (image, img2img, edit, video, race, custom) reports through this shape so the desktop can
 /// show one concrete next action instead of a raw ComfyUI node error.
-/// Reason values: component_missing | component_size_mismatch | value_not_offered | node_missing |
+/// Reason values: component_missing | component_size_mismatch | component_ambiguous | value_not_offered | node_missing |
 /// input_missing | family_unsupported | comfyui_unreachable | comfyui_too_old.
 /// </summary>
 public sealed class MediaDependencyError
@@ -34,7 +34,7 @@ public sealed class MediaCompanionItem
     public string Role { get; set; } = string.Empty;
     public string Folder { get; set; } = string.Empty;
     public string FileName { get; set; } = string.Empty;
-    /// <summary>installed | missing | size_mismatch</summary>
+    /// <summary>installed | missing | size_mismatch | ambiguous</summary>
     public string State { get; set; } = "missing";
     /// <summary>exact (file name matched exactly) or pattern (matched a declared pattern); null when not installed.</summary>
     public string? MatchedBy { get; set; }

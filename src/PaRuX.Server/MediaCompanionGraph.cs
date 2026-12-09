@@ -73,6 +73,19 @@ internal static class MediaCompanionGraph
             || plan.Companions.Count != family.Companions.Count)
             throw new InvalidDataException("The resolver plan does not match the selected workflow family.");
 
+        if (plan.Missing.FirstOrDefault(item => item.State == MediaCompanionResolver.AmbiguousLocalMatch) is { } ambiguous)
+        {
+            throw new MediaDependencyException(new MediaDependencyError
+            {
+                Reason = "component_ambiguous",
+                Role = ambiguous.Role,
+                ExpectedFileName = ambiguous.FileName,
+                ComfyFolder = ambiguous.Folder,
+                NextAction = "Keep one regular copy of this companion in the ComfyUI model folder, then retry.",
+                Message = ambiguous.Why
+            });
+        }
+
         JsonObject prompt = request["prompt"]!.AsObject();
         // A single-file checkpoint (SDXL, FLUX.1 schnell) embeds its text encoders and VAE, so it declares none; a split family
         // declares exactly one of each because its template has one CLIPLoader and one VAELoader.

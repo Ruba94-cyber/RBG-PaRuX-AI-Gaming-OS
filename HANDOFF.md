@@ -1,3 +1,17 @@
+## 2026-12-09 -- Refuse ambiguous local media companion matches
+
+- This commit (base `3d0ee13`) preserves the actual inventory name for a
+  sole regular case-equivalent match. A competing name or linked
+  companion observed by the resolver cannot count as installed.
+- Graph submission and the consent fetch refuse an ambiguous plan before
+  using its names or transferring files. Guided setup explains the
+  refusal only for the matching checkpoint. No local model is renamed
+  or removed.
+- Four baseline regressions reproduced; 165 targeted Linux-managed
+  Release tests passed (0 failures or skips), including linked-file
+  facts, guided setup and adjacent transfer/graph contracts. Native
+  NTFS alias/reparse behavior, WinUI and a real Comfy render were NOT RUN.
+
 ## 2026-12-09 -- Keep opt-in media models out of automatic and guided choices
 
 - This commit (base `88d09f1`) treats the catalogue's `autoSelect: false`

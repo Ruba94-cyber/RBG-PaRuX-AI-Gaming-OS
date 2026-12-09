@@ -128,6 +128,7 @@ public sealed class MediaSetupService
         long? missingCompanions = null;
         string? companionInventoryStamp = null;
         string? companionCheckpoint = null;
+        string? companionBlockReason = null;
         if (comfy && checkpoints.Count > 0)
         {
             try
@@ -135,6 +136,8 @@ public sealed class MediaSetupService
                 MediaCompanionPlan plan = MediaCompanionPlanReader.Build(type);
                 companionCheckpoint = plan.MainFileName;
                 missingCompanions = MediaSetupFacts.CompanionBytes(plan);
+                companionBlockReason = plan.Missing
+                    .FirstOrDefault(item => item.State == MediaCompanionResolver.AmbiguousLocalMatch)?.Why;
                 companionInventoryStamp = CompanionInventoryStamp(plan);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
@@ -142,7 +145,8 @@ public sealed class MediaSetupService
         return new MediaSetupFacts(comfy, assistant, checkpoints, missingCompanions)
         {
             CompanionInventoryStamp = companionInventoryStamp,
-            CompanionCheckpointName = companionCheckpoint
+            CompanionCheckpointName = companionCheckpoint,
+            CompanionBlockReason = companionBlockReason
         };
     }
 

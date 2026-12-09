@@ -52,6 +52,8 @@ internal sealed class MediaCompanionFetcher
             return Refused("The companion plan changed since you reviewed it. Review it again before fetching.");
         if (plan.Support != "supported")
             return Refused(plan.Reason ?? "PaRuX cannot install the companions for this checkpoint.");
+        if (plan.Missing.FirstOrDefault(item => item.State == MediaCompanionResolver.AmbiguousLocalMatch) is { } ambiguous)
+            return Refused(ambiguous.Why);
         List<MediaCompanionItem> manual = plan.Missing.Where(item => !item.Fetchable).ToList();
         if (manual.Count > 0)
         {

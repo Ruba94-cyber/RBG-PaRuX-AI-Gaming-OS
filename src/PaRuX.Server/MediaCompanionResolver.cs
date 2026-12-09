@@ -6,8 +6,8 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
-/// <summary>A plain file that ComfyUI would find by name in one of its models folders.</summary>
-internal sealed record InstalledComfyFile(string Name, long SizeBytes);
+/// <summary>One occupied ComfyUI model filename; a link is visible but is not accepted as a regular model.</summary>
+internal sealed record InstalledComfyFile(string Name, long SizeBytes, bool RegularFile = true);
 
 /// <summary>
 /// Computes the exact companion set a checkpoint needs, compared with what is really installed in ComfyUI.
@@ -17,8 +17,10 @@ internal sealed record InstalledComfyFile(string Name, long SizeBytes);
 /// </summary>
 internal static class MediaCompanionResolver
 {
-    /// <summary>Lists plain files directly inside each ComfyUI models folder. Subfolders, reparse points and
-    /// empty files are ignored, since ComfyUI would not load them by name.</summary>
+    internal const string AmbiguousLocalMatch = "ambiguous";
+
+    /// <summary>Lists nonempty files directly inside each ComfyUI models folder. A reparse point is
+    /// recorded by name only, so it cannot hide from the occupancy check or count as installed.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<InstalledComfyFile>> ScanFolders(
         string modelsRoot, IEnumerable<string> folders)
     {
@@ -34,7 +36,9 @@ internal static class MediaCompanionResolver
                     foreach (string path in Directory.EnumerateFiles(directory))
                     {
                         var info = new FileInfo(path);
-                        if (info.Length > 0 && (info.Attributes & FileAttributes.ReparsePoint) == 0)
+                        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                            files.Add(new InstalledComfyFile(info.Name, 0, RegularFile: false));
+                        else if (info.Length > 0)
                             files.Add(new InstalledComfyFile(info.Name, info.Length));
                     }
                 }
@@ -97,10 +101,15 @@ internal static class MediaCompanionResolver
         bool allFetchable = plan.Missing.All(item => item.Fetchable);
         // A same-name file of another size is never overwritten, so nothing is installable until it is moved aside.
         List<MediaCompanionItem> blockedBySize = plan.Missing.Where(item => item.State == "size_mismatch").ToList();
-        plan.Installable = family.IsSupported && allFetchable && blockedBySize.Count == 0;
+        MediaCompanionItem? ambiguous = plan.Missing.FirstOrDefault(item => item.State == AmbiguousLocalMatch);
+        plan.Installable = family.IsSupported && allFetchable && blockedBySize.Count == 0 && ambiguous is null;
         if (!family.IsSupported)
         {
             plan.Reason = family.Reason;
+        }
+        else if (ambiguous is not null)
+        {
+            plan.Reason = ambiguous.Why;
         }
         else if (!allFetchable)
         {
@@ -143,12 +152,16 @@ internal static class MediaCompanionResolver
             ? listed
             : Array.Empty<InstalledComfyFile>();
 
-        InstalledComfyFile? exact = files.FirstOrDefault(file => string.Equals(file.Name, companion.FileName, StringComparison.OrdinalIgnoreCase));
-        if (exact != null)
+        InstalledComfyFile[] exact = files
+            .Where(file => string.Equals(file.Name, companion.FileName, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if (exact.Length > 1 || exact.Any(file => !file.RegularFile))
+            return RefuseAmbiguous(item);
+        if (exact.Length == 1)
         {
             item.MatchedBy = "exact";
-            item.InstalledSizeBytes = exact.SizeBytes;
-            item.State = companion.Source.SizeBytes is long pinned && pinned != exact.SizeBytes ? "size_mismatch" : "installed";
+            item.InstalledSizeBytes = exact[0].SizeBytes;
+            item.State = companion.Source.SizeBytes is long pinned && pinned != exact[0].SizeBytes ? "size_mismatch" : "installed";
+            if (item.State == "installed") item.FileName = exact[0].Name;
         }
         else if (companion.Match != null)
         {
@@ -156,6 +169,8 @@ internal static class MediaCompanionResolver
                 .Where(file => GlobMatch(companion.Match.Pattern, file.Name)
                     && !companion.Match.Exclude.Any(exclusion => GlobMatch(exclusion, file.Name)))
                 .ToList();
+            if (matches.Any(file => !file.RegularFile))
+                return RefuseAmbiguous(item);
             if (matches.Count == 1)
             {
                 item.MatchedBy = "pattern";
@@ -171,6 +186,14 @@ internal static class MediaCompanionResolver
                 ? "A file with this name is installed, but its size differs from the pinned size."
                 : "Needed by " + family.DisplayName + " as its " + companion.Role.Replace('_', ' ')
                   + (companion.ClipType == null ? string.Empty : " (CLIP type " + companion.ClipType + ")") + ".";
+        return item;
+    }
+
+    private static MediaCompanionItem RefuseAmbiguous(MediaCompanionItem item)
+    {
+        item.State = AmbiguousLocalMatch;
+        item.Why = "The local companion match for " + item.FileName
+            + " is ambiguous or linked. Keep one regular copy in the ComfyUI " + item.Folder + " folder and retry.";
         return item;
     }
 
@@ -206,6 +229,7 @@ internal static class MediaCompanionResolver
                 .Append('@').Append(missing.Revision ?? "-").Append('#').Append(missing.Sha256 ?? "-")
                 .Append('=').Append(missing.PinnedSizeBytes?.ToString(CultureInfo.InvariantCulture) ?? "-")
                 .Append(missing.Fetchable ? "+fetch" : "-manual");
+            if (missing.State == AmbiguousLocalMatch) text.Append("|ambiguous");
         }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString()))).ToLowerInvariant();
     }
