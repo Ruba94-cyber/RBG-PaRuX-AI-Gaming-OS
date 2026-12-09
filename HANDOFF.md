@@ -1,3 +1,15 @@
+## 2026-12-09 -- Retire only the owned WAV player
+
+- Reserve a buffered playback generation before awaiting the stream.
+  Stop or a replacement invalidates it; a retired buffer is disposed
+  before native startup. A completion detaches only the exact player
+  holding the shared slot before releasing its resources outside the lock.
+- A source-linked harness with inert Windows media stand-ins passed six
+  cancellation, replacement and callback cases, including Stop during
+  non-cancellable intake. 56 nearby source-linked voice and plan tests
+  passed without failures or skips. Native WinUI/MediaPlayer behavior
+  and rapid switching on the reference PC remain NOT RUN.
+
 ## 2026-12-09 -- Prepare Google Desktop consent for an exact local profile
 
 - The internal consent attempt binds a reviewed Desktop owner, profile,

@@ -138,19 +138,23 @@ namespace PaRuX.Services
     /// <summary>Thin wrapper around MediaPlayer that plays one WAV byte array at a time.</summary>
     public sealed class WavPlayer : IDisposable
     {
+        private readonly object _playbackGate = new();
         private MediaPlayer? _player;
         private InMemoryRandomAccessStream? _stream;
+        private long _generation;
 
         public event Action? Ended;
 
-        public bool IsPlaying => _player != null;
+        public bool IsPlaying { get { lock (_playbackGate) return _player != null; } }
 
         public Task PlayAsync(byte[] wav) => PlayVerifiedAsync(wav, CancellationToken.None);
 
         internal async Task PlayVerifiedAsync(byte[] wav, CancellationToken ct, Action? endedForAttempt = null)
         {
             ct.ThrowIfCancellationRequested();
-            Stop();
+            // Retire the old player and reserve this intake before touching the
+            // stream. Stop or a newer request can invalidate an unfinished write.
+            long generation = RetireCurrent();
             var stream = new InMemoryRandomAccessStream();
             try
             {
@@ -166,13 +170,22 @@ namespace PaRuX.Services
                 stream.Dispose();
                 throw;
             }
-            var player = new MediaPlayer { Source = MediaSource.CreateFromStream(stream, "audio/wav") };
-            _stream = stream;
-            _player = player;
+            bool current;
+            lock (_playbackGate) current = _generation == generation && !ct.IsCancellationRequested;
+            if (!current)
+            {
+                stream.Dispose();
+                ct.ThrowIfCancellationRequested();
+                return;
+            }
+
+            MediaPlayer player;
+            try { player = new MediaPlayer { Source = MediaSource.CreateFromStream(stream, "audio/wav") }; }
+            catch { stream.Dispose(); throw; }
+
             void Complete()
             {
-                if (!ReferenceEquals(_player, player)) return;
-                Stop();
+                if (!TryRetire(player)) return;
                 endedForAttempt?.Invoke();
                 Ended?.Invoke();
             }
@@ -183,18 +196,71 @@ namespace PaRuX.Services
                 Log.Write("Read aloud playback failed: " + e.ErrorMessage);
                 Complete();
             };
-            player.Play();
+
+            bool admitted;
+            lock (_playbackGate)
+            {
+                admitted = _generation == generation && !ct.IsCancellationRequested;
+                if (admitted)
+                {
+                    _stream = stream;
+                    _player = player;
+                }
+            }
+            if (!admitted)
+            {
+                Release(player, stream);
+                ct.ThrowIfCancellationRequested();
+                return;
+            }
+
+            try { player.Play(); }
+            catch
+            {
+                // Stop may have detached the player before its startup returned.
+                // A stale native exception must not affect its replacement.
+                if (!TryRetire(player)) return;
+                throw;
+            }
         }
 
-        public void Stop()
+        public void Stop() => RetireCurrent();
+
+        private long RetireCurrent()
         {
-            MediaPlayer? p = _player;
-            InMemoryRandomAccessStream? s = _stream;
-            _player = null;
-            _stream = null;
-            try { p?.Pause(); } catch { }
-            try { p?.Dispose(); } catch { }
-            try { s?.Dispose(); } catch { }
+            (MediaPlayer? Player, InMemoryRandomAccessStream? Stream) previous;
+            long generation;
+            lock (_playbackGate)
+            {
+                generation = ++_generation;
+                previous = (_player, _stream);
+                _player = null;
+                _stream = null;
+            }
+            Release(previous.Player, previous.Stream);
+            return generation;
+        }
+
+        private bool TryRetire(MediaPlayer expected)
+        {
+            InMemoryRandomAccessStream? stream;
+            lock (_playbackGate)
+            {
+                if (!ReferenceEquals(_player, expected)) return false;
+                stream = _stream;
+                _player = null;
+                _stream = null;
+                _generation++;
+            }
+            Release(expected, stream);
+            return true;
+        }
+
+        private static void Release(MediaPlayer? player, InMemoryRandomAccessStream? stream)
+        {
+            try { player?.Pause(); } catch { }
+            try { player?.Dispose(); } catch { }
+            try { stream?.Dispose(); } catch { }
         }
 
         public void Dispose() => Stop();
