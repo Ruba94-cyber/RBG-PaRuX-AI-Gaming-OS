@@ -14,6 +14,9 @@ public sealed class ThreedEngineStatus
     /// <summary>Presence of the required files in one local cache snapshot; null if not checked.
     /// This does not certify their bytes or prove that the model can run.</summary>
     public bool? DepthCacheDetected { get; set; }
+    // In-process change detector only; never expose local metadata via the API.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DepthInventoryStamp { get; set; }
     /// <summary>Set when a prior install attempt failed, so the UI can show the real reason
     /// instead of a generic "not installed" - these pipelines are known to be dependency-fragile.</summary>
     public string? LastError { get; set; }

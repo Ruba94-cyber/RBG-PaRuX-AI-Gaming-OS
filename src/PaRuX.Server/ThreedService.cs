@@ -91,6 +91,21 @@ def _depth_inputs(cache_root, assets=_DEPTH_ASSETS):
         return None
 
 
+def _depth_inventory_stamp(inputs):
+    if inputs is None:
+        return None
+    try:
+        stamp = hashlib.sha256()
+        for name, path in inputs.items():
+            info = path.stat()
+            record = (name, str(path), info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+                      info.st_dev, info.st_ino)
+            stamp.update(repr(record).encode('utf-8'))
+        return stamp.hexdigest()
+    except (OSError, UnicodeError):
+        return None
+
+
 def _read_checked_depth_input(source, length, digest, lfs, destination=None):
     expected = hashlib.sha256() if lfs else hashlib.sha1(usedforsecurity=False)
     if not lfs:
@@ -150,7 +165,11 @@ import torch, transformers, trimesh
 from huggingface_hub.constants import HF_HUB_CACHE
 print('PARUX_STATUS:' + torch.__version__)
 print('PARUX_CUDA:' + str(torch.cuda.is_available()))
-print('PARUX_DEPTH_CACHE:' + str(_depth_inputs(HF_HUB_CACHE) is not None))
+inputs = _depth_inputs(HF_HUB_CACHE)
+print('PARUX_DEPTH_CACHE:' + str(inputs is not None))
+stamp = _depth_inventory_stamp(inputs)
+if stamp is not None:
+    print('PARUX_DEPTH_INVENTORY:' + stamp)
 ";
 
     private const string DepthIntegritySource = DepthCacheProbeCode + @"
@@ -211,12 +230,17 @@ print('PARUX_DEPTH_VERIFIED:' + str(_verify_depth_snapshot(HF_HUB_CACHE)))
             && cuda != cpu;
         bool found = lines.Contains("PARUX_DEPTH_CACHE:True", StringComparer.Ordinal);
         bool missing = lines.Contains("PARUX_DEPTH_CACHE:False", StringComparer.Ordinal);
+        const string inventoryMarker = "PARUX_DEPTH_INVENTORY:";
+        string[] stamps = lines.Where(line => line.StartsWith(inventoryMarker, StringComparison.Ordinal))
+            .Take(2).Select(line => line[inventoryMarker.Length..]).ToArray();
         return new ThreedEngineStatus
         {
             Installed = installed,
             TorchVersion = installed ? versionLine![torchMarker.Length..] : null,
             CudaVerified = installed && cuda,
             DepthCacheDetected = installed && found != missing ? found : null,
+            DepthInventoryStamp = installed && found && !missing && stamps.Length == 1
+                && stamps[0].Length == 64 && stamps[0].All(Uri.IsHexDigit) ? stamps[0] : null,
             LastError = installed ? null : lastError
         };
     }

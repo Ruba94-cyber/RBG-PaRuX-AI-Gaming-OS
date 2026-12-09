@@ -18,7 +18,7 @@ public sealed class MediaSetupService
     private readonly CutoutService? _cutout;
     private readonly MediaSetupInventoryCache<(bool Runtime, bool Model, bool Conflict)> _cutoutStatus = new();
     private readonly MediaSetupInventoryCache<SpeechEngineStatus> _speechStatus = new();
-    private readonly MediaSetupInventoryCache<bool> _threedStatus = new();
+    private readonly MediaSetupInventoryCache<ThreedEngineStatus> _threedStatus = new();
     private readonly object _gate = new();
     private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly);
     private readonly Queue<SetupRequest> _queuedTypes = new();
@@ -53,11 +53,15 @@ public sealed class MediaSetupService
         }
     }
 
-    private bool ReadThreedInstalled(bool fresh = false)
+    internal Func<CancellationToken, Task<ThreedEngineStatus>>? ThreedInventoryOverride { get; init; }
+    internal Func<CancellationToken, Task<bool>>? ThreedVerifyOverride { get; init; }
+
+    private ThreedEngineStatus ReadThreedInventory(bool fresh, CancellationToken ct)
     {
-        if (_threed is not { } threed) return false;
-        return _threedStatus.Read(fresh, () =>
-            threed.GetStatusAsync(CancellationToken.None).GetAwaiter().GetResult().Installed);
+        if (ThreedInventoryOverride is { } observe)
+            return _threedStatus.Read(fresh, () => observe(ct).GetAwaiter().GetResult());
+        if (_threed is not { } threed) return new ThreedEngineStatus();
+        return _threedStatus.Read(fresh, () => threed.GetStatusAsync(ct).GetAwaiter().GetResult());
     }
 
     private (bool Runtime, bool Model, bool Conflict) ReadCutoutFacts(bool fresh = false)
@@ -78,10 +82,14 @@ public sealed class MediaSetupService
             speech.GetStatusAsync(CancellationToken.None).GetAwaiter().GetResult());
     }
 
-    private MediaSetupPlan PlanFor(string type, bool freshSpeech = false, bool discover = false)
+    private MediaSetupPlan PlanFor(string type, bool freshSpeech = false, bool discover = false, CancellationToken ct = default)
     {
         if (PlanOverride is { } planOverride) return planOverride(type, freshSpeech);
-        if (type == "3d") return MediaSetupPlanner.PlanThreed(ReadThreedInstalled(freshSpeech));
+        if (type == "3d")
+        {
+            ThreedEngineStatus inventory = ReadThreedInventory(freshSpeech, ct);
+            return MediaSetupPlanner.PlanThreed(inventory.Installed, inventory.DepthInventoryStamp);
+        }
         if (type == "cutout")
         {
             (bool runtime, bool model, bool conflict) = ReadCutoutFacts(freshSpeech);
@@ -211,7 +219,7 @@ public sealed class MediaSetupService
                 status.Message = QueuedMessage(type, _lastType, includeSharedNote: true);
             }
             status.Steps = plan.Steps.Select(ToDto).ToList();
-            bool tracksCompanions = plan.Steps.Any(step => step.Id == MediaSetupPlanner.CompanionsStepIdFor(type));
+            bool tracksCompanions = HasVerificationStep(plan, type);
             // Polling is inventory only. Reuse an in-session, point-in-time receipt
             // only while the same checkpoint is still listed and inventory is complete.
             status.InventoryReady = plan.Ready;
@@ -220,12 +228,13 @@ public sealed class MediaSetupService
                     || !string.Equals(seen.Checkpoint, CheckpointName(plan, type), StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(seen.Stamp, plan.CompanionInventoryStamp, StringComparison.Ordinal)))
                 _companionChecks.Remove(type);
-            status.CompanionsVerifiedUtc = tracksCompanions && plan.Ready && _companionChecks.TryGetValue(type, out var receipt)
+            DateTime? verifiedUtc = tracksCompanions && plan.Ready && _companionChecks.TryGetValue(type, out var receipt)
                 && string.Equals(receipt.Checkpoint, CheckpointName(plan, type), StringComparison.OrdinalIgnoreCase)
                 && string.Equals(receipt.Stamp, plan.CompanionInventoryStamp, StringComparison.Ordinal)
                 && status.State is not ("running" or "queued" or "failed" or "cancelled")
                 ? receipt.Utc : null;
-            status.Ready = plan.Ready && (!tracksCompanions || status.CompanionsVerifiedUtc is not null);
+            status.CompanionsVerifiedUtc = type == "3d" ? null : verifiedUtc;
+            status.Ready = plan.Ready && (!tracksCompanions || verifiedUtc is not null);
             if (discover && status.State is not ("running" or "queued"))
             {
                 status.CheckpointOffer = MediaSetupPlanner.CheckpointOfferToken(plan, type);
@@ -239,12 +248,14 @@ public sealed class MediaSetupService
                     status.CheckpointOfferSource = checkpoint.IsDiscovered ? "discovered" : "seed";
                 }
             }
-            if (status.State == "idle" || status.State == "completed")
+            if (status.State == "idle" || status.State == "completed" || (type == "3d" && status.State == "blocked"))
             {
                 bool blocked = plan.Steps.Any(s => s.State == MediaSetupStepState.Blocked);
                 status.State = status.Ready ? "completed" : blocked ? "blocked" : "idle";
                 status.Message = plan.Ready
-                    ? status.Ready ? SetupCompleteMessage(type) : Label(type) + " files are present. Verify the pinned companions before using this setup."
+                    ? status.Ready ? SetupCompleteMessage(type) : type == "3d"
+                        ? "Local depth model files are present. Verify their checksums without downloading anything."
+                        : Label(type) + " files are present. Verify the pinned companions before using this setup."
                     : blocked ? plan.Steps.First(s => s.State == MediaSetupStepState.Blocked).Detail
                     : Label(type) + " needs " + string.Join(", ", plan.Steps.Where(s => s.State == MediaSetupStepState.Pending).Select(s => s.Title)) + ".";
             }
@@ -252,8 +263,12 @@ public sealed class MediaSetupService
         }
     }
 
-    private static string SetupCompleteMessage(string type) => type == "speech"
-        ? MediaSetupPlanner.SpeechPackagesReady : Label(type) + " is set up.";
+    private static string SetupCompleteMessage(string type) => type switch
+    {
+        "speech" => MediaSetupPlanner.SpeechPackagesReady,
+        "3d" => MediaSetupPlanner.ThreedReady,
+        _ => Label(type) + " is set up."
+    };
 
     private static string Label(string type) => type switch
     {
@@ -338,8 +353,14 @@ public sealed class MediaSetupService
         State = "failed", Message = "The checkpoint offer changed. Review the refreshed setup before retrying."
     };
 
+    private static string VerificationStepId(string type) => type == "3d"
+        ? MediaSetupPlanner.ThreedDepthStepId : MediaSetupPlanner.CompanionsStepIdFor(type);
+
+    private static bool HasVerificationStep(MediaSetupPlan plan, string type) =>
+        plan.Steps.Any(step => step.Id == VerificationStepId(type));
+
     private static bool CanVerifyOnly(MediaSetupPlan plan, string type) =>
-        plan.Ready && plan.Steps.Any(step => step.Id == MediaSetupPlanner.CompanionsStepIdFor(type));
+        plan.Ready && HasVerificationStep(plan, type);
 
     private static MediaSetupStatus InventoryChanged() => new()
     {
@@ -351,10 +372,10 @@ public sealed class MediaSetupService
         string type = request.Type;
         try
         {
-            MediaSetupPlan plan = PlanFor(type, freshSpeech: true, discover: request.Discover);
+            MediaSetupPlan plan = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct);
             if (request.VerifyOnly && !CanVerifyOnly(plan, type))
             {
-                Finish("failed", InventoryChanged().Message, null, MediaSetupPlanner.CompanionsStepIdFor(type));
+                Finish("failed", InventoryChanged().Message, null, VerificationStepId(type));
                 return;
             }
             if (request.Discover && !OfferMatches(plan, request))
@@ -366,7 +387,12 @@ public sealed class MediaSetupService
             {
                 if (step.State == MediaSetupStepState.Blocked) { Finish("blocked", step.Detail, step.Detail, step.Id); return; }
             }
-            string companionsStepId = MediaSetupPlanner.CompanionsStepIdFor(type);
+            string companionsStepId = VerificationStepId(type);
+            if (type == "3d" && !request.VerifyOnly && plan.Ready)
+            {
+                Finish("idle", "Local depth model files are present. Use Verify files to check the model without downloads.", null, null);
+                return;
+            }
             string? verifiedCheckpoint = null;
             string? verifiedStamp = null;
             foreach (MediaSetupStep step in plan.Steps.Where(s => s.State == MediaSetupStepState.Pending || s.Id == companionsStepId))
@@ -389,6 +415,11 @@ public sealed class MediaSetupService
                     else if (step.Id == MediaSetupPlanner.ComfyStepId) await InstallComfyAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.AssistantStepId) await DownloadAssistantAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CheckpointStepIdFor(type)) await DownloadCheckpointAsync(step, type, stepTimeout.Token);
+                    else if (step.Id == companionsStepId && type == "3d")
+                    {
+                        await VerifyThreedDepthAsync(step, stepTimeout.Token);
+                        verifiedStamp = plan.CompanionInventoryStamp;
+                    }
                     else if (step.Id == companionsStepId)
                         (verifiedCheckpoint, verifiedStamp) = await FetchCompanionsAsync(step, type, verifyOnly, CheckpointName(plan, type), stepTimeout.Token);
                 }
@@ -405,8 +436,20 @@ public sealed class MediaSetupService
                 }
             }
 
-            MediaSetupPlan after = PlanFor(type, freshSpeech: true, discover: request.Discover);
+            MediaSetupPlan after = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct);
             ct.ThrowIfCancellationRequested();
+            if (type == "3d" && !request.VerifyOnly)
+            {
+                MediaSetupStep? missingDepth = after.Steps.FirstOrDefault(step => step.Id == companionsStepId
+                    && step.State == MediaSetupStepState.Blocked);
+                if (missingDepth is not null)
+                    Finish("blocked", missingDepth.Detail, null, missingDepth.Id);
+                else if (after.Ready)
+                    Finish("idle", "Local depth model files are present. Use Verify files to check the model without downloads.", null, null);
+                else
+                    Finish("failed", "The Image-to-3D runtime packages are still unavailable.", null, MediaSetupPlanner.ThreedStepId);
+                return;
+            }
             bool checkedCompanions = plan.Steps.Any(step => step.Id == companionsStepId);
             bool checkpointMatches = StepOverride is not null
                 || (verifiedStamp != null && string.Equals(verifiedStamp, after.CompanionInventoryStamp, StringComparison.Ordinal)
@@ -415,7 +458,8 @@ public sealed class MediaSetupService
                 Finish("completed", SetupCompleteMessage(type), null, null,
                     checkedCompanions, CheckpointName(after, type), after.CompanionInventoryStamp);
             else if (after.Ready)
-                Finish("failed", "The active checkpoint changed during verification. Verify the setup again.", null, companionsStepId);
+                Finish("failed", type == "3d" ? "The local depth model files changed during verification. Verify them again."
+                    : "The active checkpoint changed during verification. Verify the setup again.", null, companionsStepId);
             else Finish("failed", "Setup finished but something is still missing.",
                 string.Join(" ", after.Steps.Where(s => s.State != MediaSetupStepState.Done).Select(s => s.Title + ": " + s.Detail)), null);
         }
@@ -504,6 +548,15 @@ public sealed class MediaSetupService
         {
             throw new MediaSetupException(step.Id, step.Title + " could not be downloaded: " + ex.Message);
         }
+    }
+
+    private async Task VerifyThreedDepthAsync(MediaSetupStep step, CancellationToken ct)
+    {
+        if (GamingHardOffWatch.MarkerActive())
+            throw new MediaSetupException(step.Id, "Exit Gaming Mode before verifying the local depth model.");
+        bool verified = ThreedVerifyOverride is { } verify ? await verify(ct)
+            : _threed is { } threed && await threed.VerifyDepthInputsAsync(ct);
+        if (!verified) throw new MediaSetupException(step.Id, ThreedService.DepthCacheUnavailableMessage);
     }
 
     private async Task InstallThreedAsync(MediaSetupStep step, CancellationToken ct)

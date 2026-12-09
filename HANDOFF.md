@@ -1,3 +1,19 @@
+## 2026-12-09 -- Verify local depth assets from guided Image-to-3D setup
+
+- This commit (base `f35a88ca`) distinguishes the private Python
+  runtime from its pinned local depth model. Missing assets now
+  show a blocked reason, rather than a ready badge after package
+  installation. The existing Verify files action checks the local
+  assets explicitly, including offline, without downloading.
+- Only a check against the same observed inventory can create a
+  readiness receipt. Polling uses inexpensive metadata and never
+  hashes the model. Generation still independently verifies and
+  stages the original pins; a setup receipt is not inference proof.
+- 151 focused Release managed tests passed, zero failed or skipped,
+  including the plan contracts. Three standalone checks of the
+  embedded Python metadata function passed. Windows guided setup,
+  actual vendor assets, GPU inference and mesh production are NOT RUN.
+
 ## 2026-12-09 -- Keep measured shortlist challengers in the Standard lane
 
 - This commit (base `f48a2e74`) gates both the ordinary and Trending

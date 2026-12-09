@@ -294,15 +294,33 @@ public sealed class MediaSetupPlannerTests
     }
 
     [Fact]
-    public void Threed_plan_is_one_engine_step_pending_until_installed()
+    public void Threed_plan_can_install_runtime_without_downloading_depth_inputs()
     {
-        MediaSetupStep step = Assert.Single(MediaSetupPlanner.PlanThreed(installed: false).Steps);
+        MediaSetupStep step = Assert.Single(MediaSetupPlanner.PlanThreed(installed: false, depthInventoryStamp: null).Steps);
         Assert.Equal("threed-engine", step.Id);
         Assert.Equal(MediaSetupStepState.Pending, step.State);
         Assert.True(step.SizeBytes > 0);
         Assert.False(string.IsNullOrWhiteSpace(step.License));
-        Assert.True(MediaSetupPlanner.PlanThreed(installed: true).Ready);
+        Assert.Contains("required separately", step.Detail);
+        Assert.False(MediaSetupPlanner.PlanThreed(installed: false, depthInventoryStamp: "metadata").Ready);
+        Assert.Null(step.DownloadUrl);
         Assert.Equal("3d", MediaSetupService.NormalizeType("3d"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Threed_inventory_requires_local_depth_files_after_runtime_install(bool present)
+    {
+        MediaSetupPlan plan = MediaSetupPlanner.PlanThreed(installed: true, depthInventoryStamp: present ? "metadata" : null);
+
+        Assert.Equal(present, plan.Ready);
+        Assert.Equal(MediaSetupStepState.Done, plan.Steps[0].State);
+        MediaSetupStep model = Assert.Single(plan.Steps, s => s.Id == MediaSetupPlanner.ThreedDepthStepId);
+        Assert.Equal(present ? MediaSetupStepState.Done : MediaSetupStepState.Blocked, model.State);
+        Assert.Null(model.DownloadUrl);
+        Assert.Equal(0, model.SizeBytes);
+        Assert.Contains(present ? "Verify their checksums" : "does not download", model.Detail);
     }
 
     [Fact]

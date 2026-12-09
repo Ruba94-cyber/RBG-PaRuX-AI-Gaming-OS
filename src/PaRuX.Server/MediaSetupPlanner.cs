@@ -155,16 +155,33 @@ internal static class MediaSetupPlanner
     internal const long ThreedApproxBytes = 3_500_000_000;
     internal const string ThreedLicense = "BSD-3 (PyTorch), MIT (trimesh), Apache-2.0 (transformers)";
 
-    /// <summary>Image to 3D is one managed Python engine: installed or not.</summary>
-    internal static MediaSetupPlan PlanThreed(bool installed) => new(new[]
+    internal const string ThreedDepthStepId = "threed-depth-model";
+    internal const string ThreedReady =
+        "Image-to-3D runtime packages and the local depth model were verified. Generate a mesh to validate inference.";
+
+    /// <summary>The runtime can be installed separately; neither setup nor generation downloads the depth model.</summary>
+    internal static MediaSetupPlan PlanThreed(bool installed, string? depthInventoryStamp)
     {
-        installed
-            ? new MediaSetupStep(ThreedStepId, "Image to 3D engine", MediaSetupStepState.Done, 0,
-                "Runtime packages detected. Generate a local draft mesh to verify the model.", License: ThreedLicense)
-            : new MediaSetupStep(ThreedStepId, "Image to 3D engine", MediaSetupStepState.Pending, ThreedApproxBytes,
-                "Installs a private Python environment with PyTorch and mesh tools. The depth model may be fetched on the first online use.",
-                License: ThreedLicense)
-    });
+        const string runtimeTitle = "Image to 3D engine";
+        if (!installed)
+            return new MediaSetupPlan(new[]
+            {
+                new MediaSetupStep(ThreedStepId, runtimeTitle, MediaSetupStepState.Pending, ThreedApproxBytes,
+                    "Installs a private Python environment with PyTorch and mesh tools only. A verified local depth model is required separately.",
+                    License: ThreedLicense)
+            });
+
+        return new MediaSetupPlan(new[]
+        {
+            new MediaSetupStep(ThreedStepId, runtimeTitle, MediaSetupStepState.Done, 0,
+                "Runtime packages detected.", License: ThreedLicense),
+            depthInventoryStamp is not null
+                ? new MediaSetupStep(ThreedDepthStepId, "Local depth model", MediaSetupStepState.Done, 0,
+                    "Local model inputs are present. Verify their checksums without downloading anything.")
+                : new MediaSetupStep(ThreedDepthStepId, "Local depth model", MediaSetupStepState.Blocked, 0,
+                    ThreedService.DepthCacheUnavailableMessage)
+        }) { CompanionInventoryStamp = depthInventoryStamp };
+    }
 
     internal const string CutoutRuntimeStepId = "cutout-engine";
     internal const string CutoutModelStepId = "cutout-model";

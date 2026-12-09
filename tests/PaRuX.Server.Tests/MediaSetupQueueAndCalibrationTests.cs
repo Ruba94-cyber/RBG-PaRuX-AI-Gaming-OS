@@ -36,6 +36,62 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
         Assert.Contains("does not download", Assert.Single(status.Steps).Detail);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Threed_poll_never_hashes_and_an_explicit_check_requires_unchanged_inventory(bool changeDuringCheck)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var permit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string stamp = new('a', 64);
+        int verified = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            ThreedInventoryOverride = _ => Task.FromResult(new ThreedEngineStatus
+            {
+                Installed = true, DepthCacheDetected = true, DepthInventoryStamp = Volatile.Read(ref stamp)
+            }),
+            ThreedVerifyOverride = async ct =>
+            {
+                Interlocked.Increment(ref verified);
+                entered.TrySetResult();
+                await permit.Task.WaitAsync(ct);
+                if (changeDuringCheck) Volatile.Write(ref stamp, new string('b', 64));
+                return true;
+            }
+        };
+
+        MediaSetupStatus status = service.GetStatus("3d", discover: true);
+        Assert.True(status.InventoryReady);
+        Assert.False(status.Ready);
+        Assert.False(service.GetStatus("3d").Ready);
+        Assert.Equal(0, Volatile.Read(ref verified));
+
+        service.Start("3d", discover: true); // A setup/download route may not hash existing files.
+        for (int i = 0; i < 100 && service.IsBusy; i++) await Task.Delay(20);
+        Assert.False(service.IsBusy);
+        Assert.False(service.GetStatus("3d").Ready);
+        Assert.Equal(0, Volatile.Read(ref verified));
+
+        try
+        {
+            service.Start("3d", discover: true, verifyOnly: true);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(service.GetStatus("3d").Ready);
+            Assert.Equal(1, Volatile.Read(ref verified));
+        }
+        finally { permit.TrySetResult(); }
+        for (int i = 0; i < 100 && service.IsBusy; i++) await Task.Delay(20);
+
+        Assert.False(service.IsBusy);
+        status = service.GetStatus("3d", discover: true);
+        Assert.Equal(changeDuringCheck ? "failed" : "completed", status.State);
+        Assert.Equal(!changeDuringCheck, status.Ready);
+        Assert.Equal(!changeDuringCheck, service.GetStatus("3d").Ready);
+        Assert.Equal(1, Volatile.Read(ref verified));
+        Assert.Null(status.CompanionsVerifiedUtc); // This is not a ComfyUI receipt.
+    }
+
     [Fact]
     public async Task Guided_setup_rejects_a_checkpoint_changed_while_queued_before_doing_any_work_for_it()
     {
