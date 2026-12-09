@@ -580,6 +580,9 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("uncensored", "NoWinner", "shortlist_requires_standard_candidate")]
     [InlineData("custom-licence", "NoWinner", "shortlist_requires_standard_candidate")]
     [InlineData("changed-lane", "NoWinner", "shortlist_requires_standard_candidate")]
+    [InlineData("unbound-desktop", "NoWinner", "shortlist_reviewed_pin_missing")]
+    [InlineData("previous-digest", "NoWinner", "shortlist_reviewed_pin_changed")]
+    [InlineData("previous-length", "NoWinner", "shortlist_reviewed_pin_changed")]
     [InlineData("trending-match", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("trending-digest-changed", "NoWinner", "trending_publisher_pin_mismatch")]
     [InlineData("trending-size-changed", "NoWinner", "trending_publisher_pin_mismatch")]
@@ -662,8 +665,23 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             _catalog.Save(catalog);
         }
 
-        var selection = new List<CandidateUtilityComparisonRequest> { new(challenger.CandidateKey, challenger.ManagedFileName) };
-        if (second is not null) selection.Add(new(second.CandidateKey, second.ManagedFileName));
+        CandidateUtilityComparisonRequest SelectReviewed(CandidateEvidenceIdentity identity) =>
+            new(identity.CandidateKey, identity.ManagedFileName)
+            {
+                ReviewedPublisherSha256 = identity.LocalSha256,
+                ReviewedPublisherSizeBytes = identity.SizeBytes
+            };
+
+        CandidateUtilityComparisonRequest chosen = SelectReviewed(challenger);
+        chosen = scenario switch
+        {
+            "unbound-desktop" => new(challenger.CandidateKey, challenger.ManagedFileName),
+            "previous-digest" => chosen with { ReviewedPublisherSha256 = new string(challenger.LocalSha256[0] == '0' ? '1' : '0', 64) },
+            "previous-length" => chosen with { ReviewedPublisherSizeBytes = challenger.SizeBytes + 1 },
+            _ => chosen
+        };
+        var selection = new List<CandidateUtilityComparisonRequest> { chosen };
+        if (second is not null) selection.Add(SelectReviewed(second));
         CandidateTrendingShortlist? trending = scenario.StartsWith("trending-", StringComparison.Ordinal)
             ? new(Now, [new(challenger.CandidateKey, challenger.RepoId, challenger.Revision,
                 challenger.RepoFilePath, scenario == "trending-digest-changed"

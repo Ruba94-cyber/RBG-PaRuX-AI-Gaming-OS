@@ -19,7 +19,10 @@ internal sealed partial class CandidateEvidenceService
     internal static bool ValidShortlistSelection(IReadOnlyList<CandidateUtilityComparisonRequest> selection) =>
         selection.Count is 1 or 2
         && selection.All(item => ModelDiscoveryIdentity.IsSafeKey(item.CandidateKey)
-            && IsSingleSpeedModelFile(item.ManagedFileName))
+            && IsSingleSpeedModelFile(item.ManagedFileName)
+            && (item is { ReviewedPublisherSha256: null, ReviewedPublisherSizeBytes: null }
+                || (item.ReviewedPublisherSizeBytes is > 0 && item.ReviewedPublisherSha256 is { Length: 64 } sha
+                    && ModelDiscoveryIdentity.NormalizeSha256(sha) == sha)))
         && selection.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() == selection.Count
         && selection.Select(item => item.ManagedFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == selection.Count;
 
@@ -43,6 +46,8 @@ internal sealed partial class CandidateEvidenceService
         CandidateTrendingShortlist? trending = null)
     {
         if (!ValidShortlistSelection(selection)) return CandidateMeasuredShortlistResult.Refuse("invalid_selection");
+        if (selection.Any(item => item.ReviewedPublisherSha256 is null))
+            return CandidateMeasuredShortlistResult.Refuse("shortlist_reviewed_pin_missing");
         CandidateUtilityPolicyValidation validation = CandidateUtilityPolicyValidator.Validate(policy);
         if (validation.Readiness != CandidateUtilityPolicyReadiness.WellFormed)
             return CandidateMeasuredShortlistResult.Refuse(validation.ReasonCode);
@@ -81,6 +86,10 @@ internal sealed partial class CandidateEvidenceService
             {
                 if (TryCaptureProvenanceSnapshot(item.CandidateKey, item.ManagedFileName) is not { } identity)
                     return CandidateMeasuredShortlistResult.Refuse("installed_candidate_unavailable");
+                // The revision-derived key omits publisher bytes. Do not evaluate a corrected
+                // or replaced pin merely because the revision and managed filename still match.
+                if (identity.LocalSha256 != item.ReviewedPublisherSha256 || identity.SizeBytes != item.ReviewedPublisherSizeBytes)
+                    return CandidateMeasuredShortlistResult.Refuse("shortlist_reviewed_pin_changed");
                 // Matching keys and pre/post catalogues are not enough: never compare a pin from
                 // an intermediate catalogue epoch to the approved Trending publisher observation.
                 if (trending is not null && !trending.Attests(identity))

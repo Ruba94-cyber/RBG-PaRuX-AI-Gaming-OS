@@ -332,6 +332,9 @@ public static class ModelDiscoverPolicy
             "trending_publisher_pin_mismatch" =>
                 Text(" The installed model does not match the publisher file currently listed in Trending.",
                     " Il modello installato non corrisponde al file del publisher attualmente in Tendenze."),
+            "shortlist_reviewed_pin_missing" or "shortlist_reviewed_pin_changed" =>
+                Text(" The selected publisher file could not be confirmed. Refresh the Model Hub and reopen the comparison.",
+                    " Non è stato possibile confermare il file del publisher selezionato. Aggiorna il Model Hub e riapri il confronto."),
             "shortlist_requires_standard_candidate" =>
                 Text(" Choose a Standard-lane model whose licence does not require separate review.",
                     " Scegli un modello della corsia Standard con una licenza che non richiede una revisione separata."),

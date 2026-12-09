@@ -255,7 +255,7 @@ internal static class CandidateUtilityEndpoints
                     return Results.BadRequest(new { error = "invalid_measured_shortlist" });
                 foreach (JsonElement item in document.RootElement.EnumerateArray())
                 {
-                    if (!TryReadEvidenceSelection(item, out var selected))
+                    if (!TryReadEvidenceSelection(item, out var selected, allowPublisherPin: true))
                         return Results.BadRequest(new { error = "invalid_measured_shortlist" });
                     selection.Add(selected);
                 }
@@ -294,25 +294,31 @@ internal static class CandidateUtilityEndpoints
     }
 
     private static bool TryReadEvidenceSelection(JsonElement element,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CandidateUtilityComparisonRequest? selected)
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CandidateUtilityComparisonRequest? selected,
+        bool allowPublisherPin = false)
     {
         selected = null;
         if (element.ValueKind != JsonValueKind.Object) return false;
-        string? key = null, file = null;
+        string? key = null, file = null, sha = null;
+        long? size = null;
         try
         {
             foreach (JsonProperty property in element.EnumerateObject())
             {
-                if (property.Value.ValueKind != JsonValueKind.String) return false;
-                if (key is null && property.NameEquals("candidateKey")) key = property.Value.GetString();
-                else if (file is null && property.NameEquals("managedFileName")) file = property.Value.GetString();
+                JsonElement value = property.Value;
+                if (key is null && property.NameEquals("candidateKey") && value.ValueKind == JsonValueKind.String) key = value.GetString();
+                else if (file is null && property.NameEquals("managedFileName") && value.ValueKind == JsonValueKind.String) file = value.GetString();
+                else if (allowPublisherPin && sha is null && property.NameEquals("reviewedPublisherSha256")
+                    && value.ValueKind == JsonValueKind.String) sha = value.GetString();
+                else if (allowPublisherPin && size is null && property.NameEquals("reviewedPublisherSizeBytes")
+                    && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long bytes)) size = bytes;
                 else return false;
             }
         }
         // JSON framing can be valid even when a string has an unmatched surrogate.
         catch (InvalidOperationException) { return false; }
         if (key is null || file is null) return false;
-        selected = new(key, file);
+        selected = new(key, file) { ReviewedPublisherSha256 = sha, ReviewedPublisherSizeBytes = size };
         return true;
     }
 

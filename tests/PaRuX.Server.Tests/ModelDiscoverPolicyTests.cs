@@ -50,6 +50,18 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Theory]
+    [InlineData(false, "Refresh the Model Hub")]
+    [InlineData(true, "Aggiorna il Model Hub")]
+    public void Shortlist_explains_a_changed_reviewed_pin_without_showing_speed(bool italian, string explanation)
+    {
+        var result = new CandidateMeasuredShortlistRead("NoWinner", "shortlist_reviewed_pin_changed",
+            [], null, null, null, null);
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(result, new string('a', 64), DateTimeOffset.UtcNow, italian);
+        Assert.Contains(explanation, text);
+        Assert.DoesNotContain("tok/s", text);
+    }
+
+    [Theory]
     [InlineData(false, "Choose a Standard-lane model")]
     [InlineData(true, "Scegli un modello della corsia Standard")]
     public void Shortlist_explains_custom_or_nonstandard_exclusion_without_showing_speed(bool italian, string explanation)

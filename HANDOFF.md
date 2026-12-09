@@ -1,3 +1,18 @@
+## 2026-12-09 -- Bind the measured shortlist to the Desktop-reviewed file pin
+
+- This commit (base `8fd4bb2e`) sends the exact publisher
+  SHA-256 and length shown for every reviewed challenger.
+  Core never substitutes different metadata for the same
+  candidate key and path. Missing or changed evidence returns
+  a bilingual NoWinner; an invalid partial pin is rejected.
+- Single-model verified speed, ordinary paired comparison,
+  incumbent selection and AUTO authority are unchanged. No
+  download or model process was started.
+- 186 focused Release managed tests passed, zero failed/skipped;
+  seven exact plan contracts passed separately. The Desktop view
+  passed syntax checks. Live Windows Model Hub and an exact
+  hardware-backed shortlist cohort remain NOT RUN.
+
 ## 2026-12-09 -- Fence paired Android schedule requests against saved credentials
 
 - This commit (base `35cd6286`) ties an Android schedule request

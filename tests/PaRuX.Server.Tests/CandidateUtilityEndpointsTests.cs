@@ -132,7 +132,10 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
         const string route = "/api/v1/models/candidate-utility/measured-shortlist";
         using HttpClient anonymous = _factory.CreateClient();
         using HttpClient owner = AuthorizedClient();
-        var pick = new CandidateUtilityComparisonRequest(new string('a', 64), "candidate.gguf");
+        var pick = new CandidateUtilityComparisonRequest(new string('a', 64), "candidate.gguf")
+        {
+            ReviewedPublisherSha256 = new string('b', 64), ReviewedPublisherSizeBytes = 1024
+        };
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync(route, new[] { pick })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(route, new[] { pick, pick })).StatusCode);
         using HttpResponseMessage response = await owner.PostAsJsonAsync(route, new[] { pick });
@@ -142,6 +145,26 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
         Assert.Equal("NoWinner", payload.RootElement.GetProperty("disposition").GetString());
         Assert.Equal("policy_not_configured", payload.RootElement.GetProperty("reasonCode").GetString());
         Assert.Empty(payload.RootElement.GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task An_unbound_shortlist_cannot_return_a_winner()
+    {
+        const string route = "/api/v1/models/candidate-utility/measured-shortlist";
+        using HttpClient owner = AuthorizedClient();
+        var pick = new CandidateUtilityComparisonRequest(new string('a', 64), "candidate.gguf");
+        using HttpResponseMessage legacy = await owner.PostAsJsonAsync(route, new[] { pick });
+        Assert.Equal(HttpStatusCode.OK, legacy.StatusCode);
+        using JsonDocument payload = JsonDocument.Parse(await legacy.Content.ReadAsStringAsync());
+        Assert.Equal("NoWinner", payload.RootElement.GetProperty("disposition").GetString());
+        Assert.Equal("shortlist_reviewed_pin_missing", payload.RootElement.GetProperty("reasonCode").GetString());
+        Assert.Empty(payload.RootElement.GetProperty("items").EnumerateArray());
+
+        using HttpResponseMessage partial = await owner.PostAsJsonAsync(route, new[]
+        {
+            pick with { ReviewedPublisherSha256 = new string('b', 64) }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, partial.StatusCode);
     }
 
     [Fact]

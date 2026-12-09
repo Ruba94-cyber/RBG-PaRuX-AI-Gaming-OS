@@ -2832,7 +2832,11 @@ namespace PaRuX.Views
                         return;
                     }
                     var requests = chosen.Select(item => new CandidateUtilityComparisonRequest(
-                        item.CandidateKey, item.LocalFile.FileName)).ToArray();
+                        item.CandidateKey, item.LocalFile.FileName)
+                    {
+                        ReviewedPublisherSha256 = item.Sha256,
+                        ReviewedPublisherSizeBytes = item.LocalFile.SizeBytes
+                    }).ToArray();
                     CandidateMeasuredShortlistRead? review = await CandidateUtilityReadFence.ReadAsync(
                         ct => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(requests, ct, trendingShortlist),
                         originalScope, SelectionIsCurrent);

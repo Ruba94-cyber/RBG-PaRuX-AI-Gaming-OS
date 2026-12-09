@@ -98,7 +98,15 @@ public sealed record CandidateUtilityPolicyConfigurationRequest(
     string? QualityProfileId = null);
 
 /// <summary>Manual request to compare stored evidence for one exact managed Candidate.</summary>
-public sealed record CandidateUtilityComparisonRequest(string CandidateKey, string ManagedFileName);
+public sealed record CandidateUtilityComparisonRequest(string CandidateKey, string ManagedFileName)
+{
+    // Required to produce a measured shortlist, not used by the ordinary two-side
+    // comparison or single-model speed reader.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReviewedPublisherSha256 { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? ReviewedPublisherSizeBytes { get; init; }
+}
 
 /// <summary>
 /// A guarded evidence comparison only. Even a positive disposition requires human review and has no
