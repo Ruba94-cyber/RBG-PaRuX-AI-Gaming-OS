@@ -1,3 +1,26 @@
+## 2026-12-09 -- Prepare a bounded Wan A14B image-to-video validation graph
+
+- This commit (base `a8327c0`) prepares one diagnostic I2V API graph,
+  based on the [publisher workflow](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/video_wan2_2_14B_i2v.json).
+  It binds the start image to both specialized expert passes and keeps
+  I2V latents separate from the existing T2V graph. The native Windows
+  x64 CLI verifies the four exact local publisher asset lengths and
+  SHA-256 digests, requires a selected bounded image and a fresh output,
+  and writes one 640x352x17, 16 fps rehearsal graph only.
+- On an authorized validation machine, run `dotnet run --project
+  tools/validation-runs/wan14b-i2v-graph -- <ComfyUI-directory>
+  <input-image-basename> <validation-id> <new-graph.json>`.
+  The asset check reads all four local files sequentially. There is no
+  download, runtime submission, default model selection, production
+  registration, or hardware-cap change.
+- 126 scoped Linux-managed tests passed (no failures or skips),
+  including existing T2V and media-routing contracts. The standalone
+  CLI built with zero warnings/errors and refused Linux before
+  accessing inputs or writing output (exit 2).
+- Native Windows asset verification, actual I2V render, peak
+  RAM/VRAM, production routing, S2V and larger clip settings were
+  NOT RUN or remain open. No model or image was rendered.
+
 ## 2026-12-09 -- Reduce per-candidate lexical work in repository search
 
 - This commit (base `7a87752`) counts the same distinct ASCII and

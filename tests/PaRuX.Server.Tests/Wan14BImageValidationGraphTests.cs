@@ -1,0 +1,76 @@
+using System.Text.Json.Nodes;
+using PaRuX.Server;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class Wan14BImageValidationGraphTests
+{
+    [Fact]
+    public void Both_specialized_experts_receive_the_same_image_conditioning_and_distinct_latents()
+    {
+        JsonNode graph = Wan14BImageValidationGraph.Prepare("synthetic", "seed.png", "a blue mug on a white table",
+            640, 352, 17, 7)["prompt"]!;
+        Assert.Equal("WanImageToVideo", graph["6"]!["class_type"]!.GetValue<string>());
+        Assert.Equal("LoadImage", graph["15"]!["class_type"]!.GetValue<string>());
+        Assert.Equal("seed.png", graph["15"]!["inputs"]!["image"]!.GetValue<string>());
+        AssertEdge("6", "start_image", "15", 0);
+        AssertEdge("6", "positive", "4", 0);
+        AssertEdge("6", "negative", "5", 0);
+        AssertEdge("6", "vae", "3", 0);
+        foreach (string sampler in new[] { "8", "14" })
+        {
+            AssertEdge(sampler, "positive", "6", 0);
+            AssertEdge(sampler, "negative", "6", 1);
+            Assert.Equal(7, graph[sampler]!["inputs"]!["noise_seed"]!.GetValue<long>());
+        }
+        AssertEdge("8", "latent_image", "6", 2);
+        AssertEdge("14", "latent_image", "8", 0);
+        AssertEdge("9", "samples", "14", 0);
+        Assert.Equal(10, graph["8"]!["inputs"]!["end_at_step"]!.GetValue<int>());
+        Assert.Equal(10, graph["14"]!["inputs"]!["start_at_step"]!.GetValue<int>());
+        Assert.Equal(20, graph["14"]!["inputs"]!["end_at_step"]!.GetValue<int>());
+        Assert.Equal(16d, graph["10"]!["inputs"]!["fps"]!.GetValue<double>());
+        Assert.StartsWith("LocalAI_videos/PaRuX_I2V_validation_", graph["11"]!["inputs"]!["filename_prefix"]!.GetValue<string>());
+        Assert.Equal(Wan14BImageValidationGraph.High, graph["1"]!["inputs"]!["unet_name"]!.GetValue<string>());
+        Assert.Equal(Wan14BImageValidationGraph.Low, graph["12"]!["inputs"]!["unet_name"]!.GetValue<string>());
+
+        void AssertEdge(string node, string input, string incoming, int output)
+        {
+            JsonNode link = graph[node]!["inputs"]![input]!;
+            Assert.Equal(incoming, link[0]!.GetValue<string>());
+            Assert.Equal(output, link[1]!.GetValue<int>());
+        }
+    }
+
+    [Fact]
+    public void Published_expected_identities_are_immutable_and_do_not_reuse_the_text_graph()
+    {
+        var assets = Wan14BImageValidationGraph.ExpectedAssets;
+        Assert.Equal(4, assets.Count);
+        Assert.Equal(4, assets.Select(asset => asset.Sha256).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(assets, asset =>
+        {
+            Assert.True(asset.Bytes > 0);
+            Assert.Matches("^[0-9a-f]{64}$", asset.Sha256);
+            Assert.DoesNotContain("t2v", asset.File, StringComparison.OrdinalIgnoreCase);
+        });
+        Assert.Equal(2, assets.Count(asset => asset.Folder == "diffusion_models"));
+        Assert.Null(VideoFamilyContracts.ForFamilyId("wan2.2-i2v-14b"));
+    }
+
+    [Theory]
+    [InlineData(null, "start.png", 640, 352, 17)]
+    [InlineData("../scope", "start.png", 640, 352, 17)]
+    [InlineData("case", null, 640, 352, 17)]
+    [InlineData("case", "../start.png", 640, 352, 17)]
+    [InlineData("case", "start.png [output]", 640, 352, 17)]
+    [InlineData("case", "start.png", 640, 368, 17)]
+    [InlineData("case", "start.png", 639, 352, 17)]
+    [InlineData("case", "start.png", 640, 352, 18)]
+    [InlineData("case", "start.png", 640, 352, 21)]
+    public void Invalid_reference_names_and_unmeasured_sizes_are_not_emitted(string? id, string? image,
+        int width, int height, int frames)
+        => Assert.Throws<InvalidDataException>(() =>
+            Wan14BImageValidationGraph.Prepare(id, image, "a blue mug", width, height, frames, 0));
+}
