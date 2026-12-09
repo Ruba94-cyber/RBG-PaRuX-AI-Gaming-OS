@@ -1,3 +1,19 @@
+## 2026-12-09 -- Resolve only witnessed relative Python module targets
+
+- This commit (base `0689fde2`) shares one bounded relative Python
+  candidate resolver between the two graph lookup paths. A
+  relative module resolves only to one in-root .py file or a
+  package initializer. Root over-ascent, malformed dotted names,
+  cross-language substitutes and ambiguous module/package pairs
+  produce no graph dependency. A dedicated topology witness
+  reapplies this rule during ordinary sync without changing
+  unchanged symbol IDs or owner-authored edges. No imports run.
+- 76 focused Linux-managed indexing and plan tests passed, with
+  0 skips. A synthetic prior generated edge was retired while the
+  owner link and source symbols were preserved. Native Windows
+  watcher/index behavior remains NOT RUN; production Python
+  AST/LSP integration is still open.
+
 ## 2026-12-09 -- Establish a real Python AST workload for coding validation
 
 - This commit (base `50e3a6f1`) adds the offline validation worker

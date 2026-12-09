@@ -1150,16 +1150,13 @@ public sealed class RepoIndexService
                 continue;
             }
 
-            string normalizedSpec = spec.Replace('\\', '/');
-            if (extension == ".py" && normalizedSpec.StartsWith(".", StringComparison.Ordinal))
+            if (extension == ".py")
             {
-                int dots = normalizedSpec.TakeWhile(ch => ch == '.').Count();
-                string remainder = normalizedSpec[dots..].Replace('.', '/');
-                string dir = sourceDirectory;
-                for (int index = 1; index < dots; index++) dir = ParentRelative(dir);
-                normalizedSpec = CombineRelative(dir, remainder);
+                candidates.UnionWith(PythonRelativeCandidates(root, sourceDirectory, spec));
+                continue;
             }
-            else normalizedSpec = CombineRelative(sourceDirectory, normalizedSpec);
+
+            string normalizedSpec = CombineRelative(sourceDirectory, spec.Replace('\\', '/'));
 
             string? canonical = NormalizeWithinRoot(root, normalizedSpec);
             if (canonical != null)
@@ -1172,7 +1169,6 @@ public sealed class RepoIndexService
                     if (!string.IsNullOrEmpty(extension)) candidates.Add(canonical + extension);
                     foreach (string ext in IndexableExtensions) candidates.Add(canonical + ext);
                     foreach (string ext in IndexableExtensions) candidates.Add(canonical.TrimEnd('/') + "/index" + ext);
-                    if (extension == ".py") candidates.Add(canonical.TrimEnd('/') + "/__init__.py");
                 }
             }
 
@@ -1313,19 +1309,13 @@ public sealed class RepoIndexService
         IReadOnlySet<string> allPaths)
     {
         string sourceDirectory = Path.GetDirectoryName(sourcePath)?.Replace('\\', '/') ?? string.Empty;
-        string normalizedSpec = spec.Replace('\\', '/');
-        if (sourceExtension == ".py" && normalizedSpec.StartsWith(".", StringComparison.Ordinal))
+        if (sourceExtension == ".py")
         {
-            int dots = normalizedSpec.TakeWhile(ch => ch == '.').Count();
-            string remainder = normalizedSpec[dots..].Replace('.', '/');
-            string dir = sourceDirectory;
-            for (int i = 1; i < dots; i++) dir = ParentRelative(dir);
-            normalizedSpec = CombineRelative(dir, remainder);
+            string[] exact = PythonRelativeCandidates(root, sourceDirectory, spec).Where(allPaths.Contains).ToArray();
+            return exact.Length == 1 ? exact[0] : null;
         }
-        else
-        {
-            normalizedSpec = CombineRelative(sourceDirectory, normalizedSpec);
-        }
+
+        string normalizedSpec = CombineRelative(sourceDirectory, spec.Replace('\\', '/'));
 
         string? canonicalRelative = NormalizeWithinRoot(root, normalizedSpec);
         if (canonicalRelative == null) return null;
@@ -1336,7 +1326,6 @@ public sealed class RepoIndexService
             if (!string.IsNullOrEmpty(sourceExtension)) candidates.Add(canonicalRelative + sourceExtension);
             foreach (string ext in IndexableExtensions) candidates.Add(canonicalRelative + ext);
             foreach (string ext in IndexableExtensions) candidates.Add(canonicalRelative.TrimEnd('/') + "/index" + ext);
-            if (sourceExtension == ".py") candidates.Add(canonicalRelative.TrimEnd('/') + "/__init__.py");
         }
         foreach (string candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
             if (allPaths.Contains(candidate)) return candidate;
@@ -1393,6 +1382,37 @@ public sealed class RepoIndexService
             return Path.GetRelativePath(canonicalRoot, full).Replace('\\', '/');
         }
         catch { return null; }
+    }
+
+    private static IReadOnlyList<string> PythonRelativeCandidates(string root, string sourceDirectory, string spec)
+    {
+        int dots = 0;
+        while (dots < spec.Length && spec[dots] == '.') dots++;
+        if (dots == 0) return [];
+
+        string directory = sourceDirectory;
+        for (int i = 1; i < dots; i++)
+        {
+            if (directory.Length == 0) return []; // The package ascent would leave the indexed root.
+            directory = ParentRelative(directory);
+        }
+
+        string remainder = spec[dots..];
+        if (remainder.Length == 0)
+        {
+            string? initializer = NormalizeWithinRoot(root, CombineRelative(directory, "__init__.py"));
+            return initializer is null ? [] : [initializer];
+        }
+
+        foreach (string segment in remainder.Split('.'))
+            if (segment.Length == 0 || !char.IsAsciiLetter(segment[0]) && segment[0] != '_'
+                || segment.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch != '_'))
+                return [];
+
+        string stem = CombineRelative(directory, remainder.Replace('.', '/'));
+        string? module = NormalizeWithinRoot(root, stem + ".py");
+        string? package = NormalizeWithinRoot(root, stem + "/__init__.py");
+        return module is null || package is null ? [] : [module, package];
     }
 
     private static string ParentRelative(string value)

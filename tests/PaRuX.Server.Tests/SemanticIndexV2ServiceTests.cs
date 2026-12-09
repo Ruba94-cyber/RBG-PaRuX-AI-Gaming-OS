@@ -176,6 +176,49 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
     }
 
     [Fact]
+    public void Missing_python_topology_witness_reconciles_old_links_without_replacing_symbols()
+    {
+        const string importer = "pkg/consumer.py";
+        const string misleading = "pkg/helper.go";
+        Write(_repoOne, importer, "from .helper import exported\ndef local(): pass\n");
+        Write(_repoOne, misleading, "func exported() {}");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "python-fixture", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "python-fixture" } };
+        service.Sync(request);
+        ContextEntityDto source = Assert.Single(graph.ListEntities("file"), file => file.Name == importer);
+        ContextEntityDto unmatched = Assert.Single(graph.ListEntities("file"), file => file.Name == misleading);
+        string symbolId = Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "local").Id;
+        string scope = source.Source![..^importer.Length];
+        // Model the stale automatically generated link of a previous projection.
+        var stale = graph.CreateRelation(new CreateContextRelationRequest
+        {
+            FromEntityId = source.Id, ToEntityId = unmatched.Id, RelationType = "DEPENDS_ON", Source = scope
+        });
+        ContextEntityDto ownerNote = graph.CreateEntity(new CreateContextEntityRequest
+            { EntityType = "note", Name = "Fixture owner note", Source = "owner" });
+        var owner = graph.CreateRelation(new CreateContextRelationRequest
+        {
+            FromEntityId = source.Id, ToEntityId = ownerNote.Id, RelationType = "DEPENDS_ON", Source = "owner"
+        });
+        ExecuteSemanticSql("DROP TABLE semantic_python_topology;");
+        var projected = new List<string>();
+        index.AfterFileProjectedForTest = projected.Add;
+
+        SemanticRepositorySyncResult migrated = Assert.Single(new SemanticIndexV2Service(_stateDir, index).Sync(request).Repositories);
+
+        Assert.False(migrated.FullRebuild);
+        Assert.Equal(0, migrated.ChangedFiles);
+        Assert.Empty(projected);
+        Assert.Equal(symbolId, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "local").Id);
+        Assert.DoesNotContain(graph.GetNeighborhood(source.Id)!.OutgoingRelations, relation => relation.Id == stale.Id);
+        Assert.Contains(graph.GetNeighborhood(source.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
+        Assert.Equal(1L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_python_topology;"));
+    }
+
+    [Fact]
     public void Missing_parser_witness_projects_unchanged_CSharp_without_reprojecting_other_languages()
     {
         Write(_repoOne, "src/Widget.cs", "public class Widget { public int Gauge { get; set; } }");

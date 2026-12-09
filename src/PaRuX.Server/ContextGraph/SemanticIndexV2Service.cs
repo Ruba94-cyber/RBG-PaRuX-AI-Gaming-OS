@@ -59,9 +59,11 @@ public sealed partial class SemanticIndexV2Service
     private const int JavaScriptProjectionEpoch = 1;
     // Bump when the pinned optional compiler or its declaration projection changes.
     private const int TypeScriptProjectionEpoch = 1;
+    private const int PythonTopologyEpoch = 1;
     private const string CSharpProjectionTable = "semantic_csharp_projection";
     private const string JavaScriptProjectionTable = "semantic_javascript_projection";
     private const string TypeScriptProjectionTable = "semantic_typescript_projection";
+    private const string PythonTopologyTable = "semantic_python_topology";
     private static readonly HashSet<string> ExcludedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "bin", "obj", "node_modules", ".parux-agents", ".vs", "packages", "dist", "build"
@@ -102,7 +104,7 @@ public sealed partial class SemanticIndexV2Service
         lock (Gate)
         {
             if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "semantic_repositories", "semantic_files",
-                "semantic_pending", CSharpProjectionTable, JavaScriptProjectionTable, TypeScriptProjectionTable)) return;
+                "semantic_pending", CSharpProjectionTable, JavaScriptProjectionTable, TypeScriptProjectionTable, PythonTopologyTable)) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
 PRAGMA journal_mode=WAL;
@@ -135,6 +137,12 @@ CREATE TABLE IF NOT EXISTS semantic_javascript_projection (
     epoch INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS semantic_typescript_projection (
+    alias TEXT PRIMARY KEY COLLATE NOCASE,
+    repository_root TEXT NOT NULL,
+    synced_utc TEXT NOT NULL,
+    epoch INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS semantic_python_topology (
     alias TEXT PRIMARY KEY COLLATE NOCASE,
     repository_root TEXT NOT NULL,
     synced_utc TEXT NOT NULL,
@@ -227,7 +235,7 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
             {
                 _index.RemoveRepositoryIndex(existing.RepositoryRoot);
                 using SqliteCommand clear = connection.CreateCommand();
-                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias;";
+                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias;";
                 clear.Parameters.AddWithValue("$alias", alias);
                 clear.ExecuteNonQuery();
             }
@@ -266,7 +274,7 @@ ON CONFLICT(alias) DO UPDATE SET
             using (SqliteCommand files = connection.CreateCommand())
             {
                 files.Transaction = transaction;
-                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias;";
+                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias;";
                 files.Parameters.AddWithValue("$alias", normalized);
                 files.ExecuteNonQuery();
             }
@@ -358,6 +366,7 @@ ON CONFLICT(alias) DO UPDATE SET
         Dictionary<string, FileFingerprint> previous;
         HashSet<string> pending;
         bool hasCompletedSync, csharpProjectionCurrent, javaScriptProjectionCurrent, typeScriptProjectionCurrent;
+        bool pythonTopologyCurrent;
         bool mayHaveTypeScript = MayHaveTypeScript;
         lock (snapshot.Lease.Scope)
         lock (Gate)
@@ -380,9 +389,13 @@ ON CONFLICT(alias) DO UPDATE SET
                 JavaScriptProjectionTable, JavaScriptProjectionEpoch);
             typeScriptProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 TypeScriptProjectionTable, TypeScriptProjectionEpoch);
+            pythonTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
+                PythonTopologyTable, PythonTopologyEpoch);
         }
 
         bool IsTypeScript(string path) => TypeScriptSyntaxProtocol.SupportsExtension(Path.GetExtension(path).ToLowerInvariant());
+        bool NeedsPythonTopologyRefresh(string path) => !pythonTopologyCurrent
+            && string.Equals(Path.GetExtension(path), ".py", StringComparison.OrdinalIgnoreCase);
         bool NeedsProjectionRefresh(string path) =>
             (!csharpProjectionCurrent && IsCSharp(path))
             || (!javaScriptProjectionCurrent && JavaScriptDeclarationIndex.SupportsExtension(Path.GetExtension(path).ToLowerInvariant()))
@@ -409,7 +422,7 @@ ON CONFLICT(alias) DO UPDATE SET
             }
 
             bool metadataSame = old.LengthBytes == info.Length && old.LastWriteTicks == info.LastWriteTimeUtc.Ticks;
-            if (metadataSame && !verifyAllHashes && !NeedsProjectionRefresh(relative))
+            if (metadataSame && !verifyAllHashes && !NeedsProjectionRefresh(relative) && !NeedsPythonTopologyRefresh(relative))
             {
                 current[relative] = old;
                 unchanged++;
@@ -438,6 +451,14 @@ ON CONFLICT(alias) DO UPDATE SET
             .Select(pair => pair.Key)
             .Concat(graphRemoved)
             .ToList();
+        int byteOrRemovalChangeCount = graphChangedPaths.Count;
+        if (!pythonTopologyCurrent)
+        {
+            // Resolve stored imports again under the new rule, without replacing unchanged symbols
+            // or triggering a full repository rebuild just because the topology policy changed.
+            var changedSet = graphChangedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            graphChangedPaths.AddRange(current.Keys.Where(path => NeedsPythonTopologyRefresh(path) && changedSet.Add(path)));
+        }
         string? ExpectedHash(string path) => current.TryGetValue(path, out var fingerprint) ? fingerprint.Sha256 : null;
         // Interrupted append-only work is itself idempotent and does not enter
         // the replacement journal; an absent epoch witness retries it safely.
@@ -454,7 +475,7 @@ ON CONFLICT(alias) DO UPDATE SET
 
         bool full = forceFull || !hasCompletedSync
             || (current.Count >= FullRebuildMinimumFiles
-                && graphChangedPaths.Count > FullRebuildChangeRatio * current.Count);
+                && byteOrRemovalChangeCount > FullRebuildChangeRatio * current.Count);
         cancellationToken.ThrowIfCancellationRequested();
         bool needsTypeScript = mayHaveTypeScript && (full ? current.Keys.Any(IsTypeScript)
             : graphChangedPaths.Any(path => current.ContainsKey(path) && IsTypeScript(path))
@@ -675,6 +696,9 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
             }
             if (certifyTypeScript)
                 WriteDeclarationWitness(TypeScriptProjectionTable, TypeScriptProjectionEpoch);
+            // This witness tracks the topology resolver, not the freshness of source
+            // declarations. Both successful full and incremental syncs applied it.
+            WriteDeclarationWitness(PythonTopologyTable, PythonTopologyEpoch);
 
             void WriteDeclarationWitness(string table, int epoch)
             {
