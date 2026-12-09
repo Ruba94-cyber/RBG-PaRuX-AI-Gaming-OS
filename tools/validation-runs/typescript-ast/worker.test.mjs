@@ -57,6 +57,44 @@ test('indexes declared bindings with exact locations and does not index property
     }
 });
 
+test('indexes named TypeScript accessors at identifier locations without indexing computed, private identifiers or bodies', () => {
+    const source = [
+        'interface Measure {',
+        '    get value(): number;',
+        '    set value(input: number);',
+        '}',
+        'class Panel {',
+        '    static get readout(): number { function notIndexed(){}; return 1; }',
+        '    set readout(input: number) {}',
+        '    get [computed](): number { return 2; }',
+        '    get #privateValue(): number { return 3; }',
+        '    field = () => true;',
+        '}',
+    ].join('\n');
+    const result = extract(source, '.ts');
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(result.declarations.map(row => [row.signature, row.lineNumber, row.column]), [
+        ['interface Measure', 1, 11],
+        ['class Panel', 5, 7],
+        ['property field', 10, 5],
+        ['getter value', 2, 9],
+        ['setter value', 3, 9],
+        ['getter readout', 6, 16],
+        ['setter readout', 7, 9],
+    ]);
+});
+
+test('keeps old declarations rather than displacing them with new accessors at the cap', () => {
+    const fields = Array.from({ length: 1022 }, (_, i) => 'field' + i + ': number;');
+    const source = ['class Panel { get value(): number { return 1; } set value(input: number) {}',
+        ...fields, '}'].join('\n');
+    const result = extract(source, '.mts');
+    assert.equal(result.status, 'ok');
+    assert.equal(result.declarations.length, 1023); // One free slot does not fit a getter/setter pair.
+    assert.equal(result.declarations.at(-1).signature, 'property field1021');
+    assert.equal(result.declarations.some(row => row.name === 'value'), false);
+});
+
 test('refuses binding patterns that exceed declaration or nesting budgets without returning a prefix', () => {
     const entries = Array.from({ length: 1025 }, (_, i) => 'local' + i).join(', ');
     assert.deepEqual(extract('const [' + entries + '] = tuple;', '.ts'), { status: 'declaration_limit' });

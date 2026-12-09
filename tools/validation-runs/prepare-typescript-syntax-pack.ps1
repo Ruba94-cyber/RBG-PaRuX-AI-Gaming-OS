@@ -94,7 +94,7 @@ try {
     $destination = Get-OrdinaryPath $OutputDirectory $true $true
     $node = Open-PinnedFile $NodeArchive 37858374 '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'
     $ts = Open-PinnedFile $TypeScriptArchive 4515854 '33cd0ee1beaa8c9e9d15a9da836c62ddea4c34a42d7c2d349dbc80d94165d22a'
-    $worker = Open-PinnedFile (Join-Path $PSScriptRoot 'typescript-ast/worker.mjs') 9718 '3e2df0d07c2cd245e89064dbde8496993e5cd516893af2d0644e4eec66be361b'
+    $worker = Open-PinnedFile (Join-Path $PSScriptRoot 'typescript-ast/worker.mjs') 10579 'e53f339fce6ca5c77f0dc0964465a6299213f50d760c4cd5260417d960d74062'
     $stagePath = Join-Path ([System.IO.Path]::GetDirectoryName($destination)) ('.parux-ts-' + [Guid]::NewGuid().ToString('N'))
     $stagePath = Get-OrdinaryPath $stagePath $true $true
     if ($IsWindows) { $null = [System.IO.Directory]::CreateDirectory($stagePath) }
@@ -145,7 +145,7 @@ try {
     } finally { $gzip.Dispose() }
     if ($seen.Count -ne $targets.Count) { throw 'Required TypeScript archive entries are missing.' }
 
-    Write-PinnedEntry $worker (Join-Path $stage 'worker.mjs') 9718 '3e2df0d07c2cd245e89064dbde8496993e5cd516893af2d0644e4eec66be361b'
+    Write-PinnedEntry $worker (Join-Path $stage 'worker.mjs') 10579 'e53f339fce6ca5c77f0dc0964465a6299213f50d760c4cd5260417d960d74062'
     $null = Get-OrdinaryPath $stage $true
     $null = Get-OrdinaryPath $destination $true $true
     [System.IO.Directory]::Move($stage, $destination)

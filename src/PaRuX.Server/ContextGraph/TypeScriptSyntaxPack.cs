@@ -8,9 +8,9 @@ namespace PaRuX.Server.ContextGraph;
 internal sealed class TypeScriptSyntaxPack : IDisposable
 {
     internal const string RelativeDirectory = "typescript-syntax";
-    private const int NodeLength = 91081032, WorkerLength = 9718, CompilerLength = 9144216;
+    private const int NodeLength = 91081032, WorkerLength = 10579, CompilerLength = 9144216;
     private const string NodeHash = "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e";
-    private const string WorkerHash = "3e2df0d07c2cd245e89064dbde8496993e5cd516893af2d0644e4eec66be361b";
+    private const string WorkerHash = "e53f339fce6ca5c77f0dc0964465a6299213f50d760c4cd5260417d960d74062";
     private const string CompilerHash = "569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39";
 
     private readonly FileStream _node;

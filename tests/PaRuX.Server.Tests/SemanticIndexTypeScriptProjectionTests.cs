@@ -93,6 +93,41 @@ public sealed class SemanticIndexTypeScriptProjectionTests : IDisposable
         Assert.Contains(_graph.ListEntities("symbol"), symbol => symbol.Name == "revised");
     }
 
+    [Fact]
+    public void TypeScript_epoch_three_adds_accessor_rows_to_an_exact_unchanged_projection()
+    {
+        Write("model.ts", "export interface Packet { channel: string }\n" +
+            "export interface Panel { get reading(): number; set reading(input: number); }\n");
+        _service.TypeScriptSourceForTests = _ => new FixtureParser();
+        _service.Sync(_request);
+        string stable = Assert.Single(_graph.ListEntities("symbol"), symbol => symbol.Name == "Packet").Id;
+        string fileId = Assert.Single(_graph.ListEntities("file"), row => row.Name == "model.ts").Id;
+        Assert.DoesNotContain(_graph.ListEntities("symbol"), symbol => symbol.Name == "reading");
+
+        using (var connection = new SqliteConnection(SqlitePoolIsolation.BuildConnectionString(
+            Path.Combine(_state, "semantic-index-v2.db"), SqliteOpenMode.ReadWrite)))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE semantic_typescript_projection SET epoch=2 WHERE alias='fixture';";
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+        var parser = new FixtureParser { IncludeAccessors = true };
+        int starts = 0;
+        _service.TypeScriptSourceForTests = _ => { starts++; return parser; };
+        var refreshed = Assert.Single(_service.Sync(_request).Repositories);
+        Assert.False(refreshed.FullRebuild);
+        Assert.Equal(0, refreshed.ChangedFiles);
+        Assert.Equal(stable, Assert.Single(_graph.ListEntities("symbol"), symbol => symbol.Name == "Packet").Id);
+        Assert.Equal(fileId, Assert.Single(_graph.ListEntities("file"), row => row.Name == "model.ts").Id);
+        var rows = _graph.ListEntities("symbol").Where(symbol => symbol.Name == "reading").ToArray();
+        Assert.Equal(2, rows.Length);
+        Assert.Contains(rows, row => row.MetadataJson?.Contains("getter reading", StringComparison.Ordinal) == true);
+        Assert.Contains(rows, row => row.MetadataJson?.Contains("setter reading", StringComparison.Ordinal) == true);
+        _service.Sync(_request);
+        Assert.Equal(1, starts);
+    }
+
     public sealed class VerifiedLocalTypeScriptToolchainAttribute : FactAttribute
     {
         public VerifiedLocalTypeScriptToolchainAttribute()
@@ -216,6 +251,7 @@ public sealed class SemanticIndexTypeScriptProjectionTests : IDisposable
     {
         public bool IsAvailable { get; private set; } = true;
         public bool Fail { get; init; }
+        public bool IncludeAccessors { get; init; }
         public bool Disposed { get; private set; }
         public List<string> CallExtensions { get; } = new();
 
@@ -226,11 +262,21 @@ public sealed class SemanticIndexTypeScriptProjectionTests : IDisposable
             if (Fail) { IsAvailable = false; return null; }
             string text = System.Text.Encoding.UTF8.GetString(bytes);
             string member = new[] { "channel", "runtime", "revised" }.Single(candidate => text.Contains(candidate, StringComparison.Ordinal));
-            return new TypeScriptSyntaxProtocol.Declaration[]
-            {
+            List<TypeScriptSyntaxProtocol.Declaration> result =
+            [
                 new("Packet", "interface Packet", 1, 18),
                 new(member, "property " + member, 1, 27)
-            };
+            ];
+            if (text.Contains("interface Panel", StringComparison.Ordinal))
+            {
+                result.Add(new("Panel", "interface Panel", 2, 18));
+                if (IncludeAccessors)
+                {
+                    result.Add(new("reading", "getter reading", 2, 30));
+                    result.Add(new("reading", "setter reading", 2, 53));
+                }
+            }
+            return result;
         }
 
         public void Dispose() => Disposed = true;

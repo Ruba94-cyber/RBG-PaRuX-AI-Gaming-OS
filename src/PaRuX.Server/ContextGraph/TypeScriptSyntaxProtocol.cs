@@ -14,7 +14,7 @@ internal static class TypeScriptSyntaxProtocol
 
     private static readonly HashSet<string> Kinds = new(StringComparer.Ordinal)
     {
-        "function", "class", "interface", "method", "property", "type", "enum", "namespace", "variable"
+        "function", "class", "interface", "method", "property", "getter", "setter", "type", "enum", "namespace", "variable"
     };
 
     internal sealed record Declaration(string Name, string Signature, int LineNumber, int Column);

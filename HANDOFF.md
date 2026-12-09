@@ -1,3 +1,22 @@
+## 2026-12-09 -- Project exact TypeScript getters and setters
+
+- This commit (base `a8c98f31`) projects named class and
+  interface getters and setters using exact compiler identifier
+  locations. Computed/private identifiers and executable bodies
+  are not promoted. The v3 declaration epoch refreshes exact
+  unchanged files without displacing prior symbol priorities.
+  Detached staging does not gain optional typed-worker support.
+- Verified the official TypeScript 6.0.3 compiler and ran 11
+  real worker tests on Linux Node 24.22.3, plus 43 focused
+  Release managed tests with the verified ordered pipe enabled
+  (zero failures/skips on repeat). Seven plan contract cases
+  passed under the exact filter.
+- Verified both publisher archive SHA-256 pins and passed all
+  11 offline packaging assertions (four preparation, seven
+  publish fixtures) with the exact six-file Windows x64 pack.
+  It was not installed or run. Windows Node 24.24.0, NTFS
+  reparse points and real Windows Workspace acceptance are NOT RUN.
+
 ## 2026-12-09 -- Bind Microsoft callback handoff and Computer Use envelope checks
 
 - This commit (base `b80910e8`) makes the internal Microsoft

@@ -60,6 +60,18 @@ public sealed class TypeScriptSyntaxProtocolTests
     }
 
     [Theory]
+    [InlineData("getter")]
+    [InlineData("setter")]
+    public void Accessor_kinds_reach_the_bound_reply_without_loosening_name_checks(string kind)
+    {
+        string accessor = Declaration.Replace("type Résumé", kind + " Résumé", StringComparison.Ordinal);
+        var result = TypeScriptSyntaxProtocol.ReadReply(7, Source, Success(rows: accessor));
+        Assert.Equal(kind + " Résumé", Assert.Single(result.Declarations).Signature);
+        Assert.Throws<InvalidDataException>(() => TypeScriptSyntaxProtocol.ReadReply(7, Source,
+            Success(rows: accessor.Replace(kind + " Résumé", kind + " Wrong", StringComparison.Ordinal))));
+    }
+
+    [Theory]
     [InlineData("""{"name":"Résumé","signature":"type wrong","lineNumber":2,"column":13}""")]
     [InlineData("""{"name":"Résumé","signature":"cmd Résumé","lineNumber":2,"column":13}""")]
     [InlineData("""{"name":"Résumé","signature":"type Résumé","lineNumber":12,"column":13}""")]

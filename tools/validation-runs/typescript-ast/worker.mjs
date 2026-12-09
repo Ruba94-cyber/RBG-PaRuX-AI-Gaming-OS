@@ -49,6 +49,8 @@ function collectDeclarations(ts, source, extension, declarationLimit, nameLimit)
         return { status: 'invalid_syntax' };
 
     const declarations = [];
+    const accessors = [];
+    let accessorOverflow = false;
     const seen = new Set();
     let exceeded = false;
     function add(name, kind) {
@@ -59,6 +61,12 @@ function collectDeclarations(ts, source, extension, declarationLimit, nameLimit)
         if (declarations.length >= declarationLimit) { exceeded = true; return; }
         seen.add(key);
         declarations.push({ name: name.text, signature: kind + ' ' + name.text, lineNumber: line + 1, column: character + 1 });
+    }
+    function deferAccessor(member, kind) {
+        const name = member.name;
+        if (!ts.isIdentifier(name) || name.text.length > nameLimit) return;
+        if (accessors.length >= declarationLimit) { accessorOverflow = true; return; }
+        accessors.push({ name, kind });
     }
     function addBinding(name, depth) {
         if (exceeded) return;
@@ -84,6 +92,8 @@ function collectDeclarations(ts, source, extension, declarationLimit, nameLimit)
                 if (exceeded) break;
                 if (ts.isMethodDeclaration(member) || ts.isMethodSignature(member)) add(member.name, 'method');
                 else if (ts.isPropertyDeclaration(member) || ts.isPropertySignature(member)) add(member.name, 'property');
+                else if (ts.isGetAccessorDeclaration(member)) deferAccessor(member, 'getter');
+                else if (ts.isSetAccessorDeclaration(member)) deferAccessor(member, 'setter');
             }
         } else if (ts.isTypeAliasDeclaration(node)) add(node.name, 'type');
         else if (ts.isEnumDeclaration(node)) add(node.name, 'enum');
@@ -106,7 +116,12 @@ function collectDeclarations(ts, source, extension, declarationLimit, nameLimit)
         }
     }
     for (const statement of sourceFile.statements) visit(statement, 0);
-    return exceeded ? { status: 'declaration_limit' } : { status: 'ok', declarations };
+    if (exceeded) return { status: 'declaration_limit' };
+    // Appending must not displace an epoch-2 declaration or return a
+    // partial group of new members when the supplementary rows do not fit.
+    if (!accessorOverflow && accessors.length <= declarationLimit - declarations.length)
+        for (const accessor of accessors) add(accessor.name, accessor.kind);
+    return { status: 'ok', declarations };
 }
 
 export async function makeExtractor() {
