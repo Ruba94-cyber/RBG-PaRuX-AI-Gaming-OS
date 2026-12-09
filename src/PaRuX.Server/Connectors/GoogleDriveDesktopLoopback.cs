@@ -2,8 +2,43 @@ using System.Net;
 
 namespace PaRuX.Server.Connectors;
 
-internal sealed record GoogleDriveDesktopLoopbackResult(GoogleDriveDesktopCallbackStatus Status,
-    GoogleDriveDesktopCallbackAuthorization? Authorization = null);
+internal sealed class GoogleDriveDesktopLoopbackResult(GoogleDriveDesktopCallbackStatus status,
+    GoogleDriveDesktopLoopbackResult.Handoff? handoff = null)
+{
+    // CodeAccepted records a browser callback, not a verified identity or Drive grant.
+    internal GoogleDriveDesktopCallbackStatus Status { get; } = status;
+
+    internal GoogleDriveDesktopCallbackAuthorization? TryTakeAuthorization(GoogleDriveOwnerContext verifiedOwner,
+        string publisherClientId) => handoff?.TryTake(verifiedOwner, publisherClientId);
+
+    internal sealed class Handoff(GoogleDriveDesktopCallbackAuthorization authorization, GoogleDriveOwnerContext owner,
+        string clientId, InternetSettingsService internet, CancellationToken internetEpoch, CancellationToken caller,
+        TimeProvider clock, long started)
+    {
+        private GoogleDriveDesktopCallbackAuthorization? _authorization = authorization;
+
+        private bool IsCurrent()
+        {
+            TimeSpan elapsed = clock.GetElapsedTime(started);
+            return owner.IsCurrent && !caller.IsCancellationRequested && !internetEpoch.IsCancellationRequested
+                && internet.SwitchOffToken == internetEpoch && elapsed >= TimeSpan.Zero
+                && elapsed < GoogleDriveDesktopConsent.Lifetime;
+        }
+
+        internal GoogleDriveDesktopCallbackAuthorization? TryTake(GoogleDriveOwnerContext requestedOwner, string requestedClient)
+        {
+            if (requestedOwner != owner || !string.Equals(requestedClient, clientId, StringComparison.Ordinal)) return null;
+            if (!IsCurrent())
+            {
+                Interlocked.Exchange(ref _authorization, null);
+                return null;
+            }
+
+            var result = Interlocked.Exchange(ref _authorization, null);
+            return IsCurrent() ? result : null;
+        }
+    }
+}
 
 /// <summary>One reviewed desktop attempt on a private IPv4 loopback endpoint. No browser
 /// launches, token exchange, account linking, provider reads, or durable credentials.</summary>
@@ -11,12 +46,14 @@ internal static class GoogleDriveDesktopLoopback
 {
     internal static async Task<GoogleDriveDesktopLoopbackResult> ReadOnceAsync(
         GoogleDriveOwnerContext owner, Guid profileId, string clientId, bool reviewed, InternetSettingsService internet,
-        Action<Uri> reviewAuthorizationUri, CancellationToken caller = default)
+        Action<Uri> reviewAuthorizationUri, CancellationToken caller = default, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(reviewAuthorizationUri);
+        TimeProvider time = clock ?? TimeProvider.System;
+        long startedAt = time.GetTimestamp();
         CancellationToken epoch = internet.SwitchOffToken;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(caller, epoch, owner.RoleEpoch);
-        lifetime.CancelAfter(TimeSpan.FromMinutes(5));
+        lifetime.CancelAfter(GoogleDriveDesktopConsent.Lifetime);
         CancellationToken ct = lifetime.Token;
         if (ct.IsCancellationRequested)
             return new(GoogleDriveDesktopCallbackStatus.Cancelled);
@@ -39,8 +76,8 @@ internal static class GoogleDriveDesktopLoopback
                 return new(GoogleDriveDesktopCallbackStatus.Rejected);
 
             using GoogleDriveDesktopConsent? consent = GoogleDriveDesktopConsent.Begin(owner, profileId, clientId,
-                new IPEndPoint(IPAddress.Loopback, observed), reviewed, internet);
-            if (ct.IsCancellationRequested)
+                new IPEndPoint(IPAddress.Loopback, observed), reviewed, internet, time);
+            if (ct.IsCancellationRequested || internet.SwitchOffToken != epoch)
                 return new(GoogleDriveDesktopCallbackStatus.Cancelled);
             if (consent?.ReviewAuthorizationUri(owner) is not { } authorization)
                 return new(GoogleDriveDesktopCallbackStatus.Rejected);
@@ -86,7 +123,9 @@ internal static class GoogleDriveDesktopLoopback
             {
                 await DesktopOAuthLoopbackHost.FinishBrowserReplyAsync(context, request.Token).ConfigureAwait(false);
                 completion.TrySetResult(request.IsCancellationRequested
-                    ? new(GoogleDriveDesktopCallbackStatus.Cancelled) : new(status, code));
+                    ? new(GoogleDriveDesktopCallbackStatus.Cancelled)
+                    : new(status, code is null ? null : new GoogleDriveDesktopLoopbackResult.Handoff(
+                        code, owner, clientId, internet, epoch, caller, time, startedAt)));
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException)
             {

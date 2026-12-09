@@ -16,7 +16,7 @@ internal sealed class GoogleDriveDesktopConsent : IDisposable
     internal const string AuthorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth";
     internal const string ConsentScope = "openid " + GoogleDriveFolderGrant.RequiredScope;
     private const string ClientSuffix = ".apps.googleusercontent.com";
-    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
     private readonly object _gate = new();
     private readonly GoogleDriveOwnerContext _owner;
     private readonly CancellationToken _internetEpoch;

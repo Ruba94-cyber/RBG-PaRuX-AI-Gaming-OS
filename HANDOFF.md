@@ -1,3 +1,19 @@
+## 2026-12-09 -- Make the internal Google Desktop callback handoff one-shot
+
+- This commit (base `76c08aa1`) binds the already-reviewed
+  callback code to its exact profile, owner session, role
+  epoch and approved Google public client. The pending handoff
+  can be claimed once. Caller cancellation, expiry, or an
+  Internet-off transition still invalidates it after listener
+  closure. The existing [native loopback and PKCE flow](https://developers.google.com/identity/protocols/oauth2/native-app)
+  remains unchanged on the wire.
+- 45 focused Release managed tests passed, zero failed/skipped;
+  seven exact plan contract cases passed. Tests used a synthetic
+  local callback. No token exchange, new scope, account binding
+  or Graph/Drive data access was performed. Approved publisher
+  registration, native Desktop integration and real provider
+  identity verification remain NOT RUN or unavailable.
+
 ## 2026-12-09 -- Keep one surviving indexed body in local corpus scans
 
 - This commit (base `f224b60d`) keeps an indexed copy
