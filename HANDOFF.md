@@ -1,3 +1,17 @@
+## 2026-12-09 -- Do not revive storyboard work from a rolled-back Chat history
+
+- This commit (base `c047c2de`) excludes device-local storyboard resume
+  selections from new daily snapshots. Recovery makes a new standalone
+  SQLite working copy, strips older resume selections and verifies the copy
+  before moving live files. It does not modify the source backup or replace
+  an occupied staging path. Ordinary chat history and other evidence are retained.
+- 221 managed tests passed, zero failed or skipped, including a real SQLite
+  WAL fixture, source-byte preservation, committed rows in the recovery copy,
+  absence of transient resume state, and refusal of corrupt or occupied inputs.
+  The three changed managed source files parsed without errors.
+- No user history was accessed. Native Windows file sharing, process crash
+  and app-level recovery remain NOT RUN.
+
 ## 2026-12-09 -- Resume only the saved storyboard scene selection in the same chat
 
 - This commit (base `8da09bc9`) adds a device-local, bounded SQLite resume

@@ -55,6 +55,59 @@ namespace PaRuX.Services
             catch (Exception) { return false; }
         }
 
+        /// <summary>Remove device-local resume selections from a backup copy. A history
+        /// snapshot can predate Core jobs, so its missing job records cannot authorize new work.</summary>
+        internal static void DiscardTransientStoryboardResume(SqliteConnection copiedDatabase)
+        {
+            using var command = copiedDatabase.CreateCommand();
+            command.CommandText = "DROP TABLE IF EXISTS local_story_render_resume;";
+            command.ExecuteNonQuery();
+        }
+
+        /// <summary>Own, verify and sanitize a new standalone working copy before the
+        /// caller moves any live files. The source snapshot is never opened for writing.</summary>
+        internal static void StageRecoverySnapshot(string backup, string staging)
+        {
+            if (!IsUsableSnapshot(backup))
+                throw new IOException("The selected history recovery snapshot is not usable.");
+            bool ownsStaging = false;
+            try
+            {
+                using (new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    ownsStaging = true;
+                using (var original = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = backup, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+                }.ToString()))
+                using (var copy = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = staging, Mode = SqliteOpenMode.ReadWrite, Pooling = false
+                }.ToString()))
+                {
+                    original.Open();
+                    copy.Open();
+                    // A coherent SQLite snapshot also includes any committed
+                    // pages in a readable source WAL, unlike a raw file copy.
+                    original.BackupDatabase(copy);
+                    using var journal = copy.CreateCommand();
+                    journal.CommandText = "PRAGMA journal_mode=DELETE;";
+                    if (!string.Equals(journal.ExecuteScalar()?.ToString(), "delete", StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("The recovery copy is not standalone.");
+                    DiscardTransientStoryboardResume(copy);
+                }
+                if (!IsUsableSnapshot(staging) || File.Exists(staging + "-wal") || File.Exists(staging + "-shm"))
+                    throw new IOException("The sanitized recovery copy is not usable.");
+            }
+            catch
+            {
+                if (ownsStaging)
+                {
+                    try { File.Delete(staging); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                }
+                throw;
+            }
+        }
+
         /// <summary>
         /// Promotes a SQLite-validated .pending backup without ever destroying
         /// a healthy existing snapshot. Even an invalid/empty existing file is

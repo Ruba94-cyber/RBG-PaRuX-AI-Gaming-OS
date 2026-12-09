@@ -104,6 +104,60 @@ public sealed class HistoryBackupSafetyTests : IDisposable
     }
 
     [Fact]
+    public void Recovery_copies_committed_wal_history_but_excludes_stale_local_story_work()
+    {
+        string backup = Snapshot("history-2026-11-07.db", 1);
+        string staging = Path.Combine(_root, "recovery.pending");
+        using var source = HistoryBackupSafety.CreateLiveConnection(backup);
+        source.Open();
+        using var write = source.CreateCommand();
+        write.CommandText = "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;";
+        write.ExecuteNonQuery();
+        string chat = Guid.NewGuid().ToString("N");
+        write.CommandText = "INSERT INTO conversations VALUES ($id, 'Pending', '2026-11-01', '2026-11-01', '{}');";
+        write.Parameters.AddWithValue("$id", chat);
+        write.ExecuteNonQuery();
+        LocalStoryboardRenderArchive.EnsureSchema(source);
+        var ticket = new StoryRenderResumeTicket(Guid.NewGuid().ToString("N"), new string('a', 64),
+            [Guid.NewGuid().ToString("N")], true);
+        Assert.True(LocalStoryboardRenderArchive.Save(source, chat, ticket));
+        Assert.True(File.Exists(backup + "-wal"));
+        byte[] sourceBytes = File.ReadAllBytes(backup);
+
+        HistoryBackupSafety.StageRecoverySnapshot(backup, staging);
+
+        Assert.Equal(sourceBytes, File.ReadAllBytes(backup));
+        Assert.Equal(ticket.AttemptId, LocalStoryboardRenderArchive.Read(source, chat)?.AttemptId);
+        Assert.False(File.Exists(staging + "-wal"));
+        Assert.False(File.Exists(staging + "-shm"));
+        using var recovered = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = staging, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        recovered.Open();
+        Assert.Equal(2L, HistoryBackupSafety.CountRows(recovered));
+        using var check = recovered.CreateCommand();
+        check.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name='local_story_render_resume';";
+        Assert.Equal(0L, check.ExecuteScalar());
+    }
+
+    [Fact]
+    public void Recovery_neither_replaces_an_occupied_staging_path_nor_stages_corrupt_history()
+    {
+        string backup = Snapshot("history-2026-11-08.db", 1);
+        string occupied = Path.Combine(_root, "occupied.pending");
+        File.WriteAllText(occupied, "preexisting fixture");
+        Assert.Throws<IOException>(() => HistoryBackupSafety.StageRecoverySnapshot(backup, occupied));
+        Assert.Equal("preexisting fixture", File.ReadAllText(occupied));
+
+        string corrupt = Path.Combine(_root, "corrupt.db");
+        string absent = Path.Combine(_root, "not-created.pending");
+        File.WriteAllBytes(corrupt, [1, 2, 3]);
+        Assert.Throws<IOException>(() => HistoryBackupSafety.StageRecoverySnapshot(corrupt, absent));
+        Assert.False(File.Exists(absent));
+    }
+
+    [Fact]
     public void Readiness_requires_real_rows_and_does_not_create_or_edit_a_snapshot()
     {
         string one = Snapshot("history-2026-11-01.db", 1);

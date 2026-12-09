@@ -103,9 +103,13 @@ namespace PaRuX.Services
                 string suffix = ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")
                     + "-" + Guid.NewGuid().ToString("N");
                 var moved = new List<(string Original, string Quarantine)>();
-                bool startedCopy = false;
+                string staging = AppPaths.DatabaseFile + ".restore-" + Guid.NewGuid().ToString("N");
+                bool ownsStaging = false;
+                bool promoted = false;
                 try
                 {
+                    HistoryBackupSafety.StageRecoverySnapshot(backup, staging);
+                    ownsStaging = true;
                     // SQLite WAL and SHM belong to the original DB. Quarantine
                     // all three, then restore the self-contained online backup.
                     foreach (string path in new[]
@@ -119,8 +123,9 @@ namespace PaRuX.Services
                         moved.Add((path, quarantine));
                     }
 
-                    startedCopy = true;
-                    File.Copy(backup, AppPaths.DatabaseFile, overwrite: false);
+                    File.Move(staging, AppPaths.DatabaseFile, overwrite: false);
+                    ownsStaging = false;
+                    promoted = true;
                     _initialized = false;
                     _backupChecked = false;
                     Log.Write("HistoryStore: recovered verified daily snapshot; original SQLite files are quarantined.");
@@ -131,7 +136,7 @@ namespace PaRuX.Services
                     Log.Write("HistoryStore: recovery failed; attempting rollback: " + ex.Message);
                     try
                     {
-                        if (startedCopy && File.Exists(AppPaths.DatabaseFile))
+                        if (promoted && File.Exists(AppPaths.DatabaseFile))
                             File.Delete(AppPaths.DatabaseFile);
                         for (int i = moved.Count - 1; i >= 0; i--)
                         {
@@ -146,6 +151,15 @@ namespace PaRuX.Services
                             + rollbackError.Message);
                     }
                     return false;
+                }
+                finally
+                {
+                    if (ownsStaging)
+                    {
+                        try { File.Delete(staging); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        { Log.Write("HistoryStore recovery staging cleanup could not complete."); }
+                    }
                 }
             }
         }
@@ -298,6 +312,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                             {
                                 destination.Open();
                                 source.BackupDatabase(destination);
+                                HistoryBackupSafety.DiscardTransientStoryboardResume(destination);
                             }
                             // Never overwrite the only copy of a chat,
                             // even if the target looks unusable. Preserve the
