@@ -1,3 +1,20 @@
+## 2026-12-09 -- Rotate a separate image copy from the same chat
+
+- This commit (base `aa7e0765`) adds local left/right quarter-turn
+  review and an explicit Save rotated copy action for bounded PNG
+  and JPEG images. Orientation is normalized before preview using
+  [the Windows decoder](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.imaging.bitmapdecoder.getpixeldataasync).
+  The final integer BGRA mapping does not resample pixels.
+- Review uses a small thumbnail; only confirmation rotates the full
+  buffer and encodes a separate PNG. The read lease, exact active
+  conversation and attachment checks, Gaming cancellation and
+  cleanup of unpublished copies preserve the original.
+- 279 focused Release managed tests passed, zero failures or skips.
+  The new pixel tests cover all four orientations, four byte
+  channels, unchanged input, refusal and cancellation. Native
+  WinUI, EXIF/color decoding, keyboard/pointer and actual write
+  acceptance remain NOT RUN; Desktop sources were syntax-checked.
+
 ## 2026-12-09 -- Keep the image viewer reachable and bound to its exact attachment
 
 - This commit (base `552a597f`) refuses a stale or ambiguous opening

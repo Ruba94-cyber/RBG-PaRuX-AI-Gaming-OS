@@ -1,0 +1,168 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using PaRuX.Models;
+using PaRuX.Services;
+using Windows.Graphics.Imaging;
+
+namespace PaRuX.Views;
+
+public sealed partial class ChatView
+{
+    private async Task ShowChatImageRotationAsync(Conversation owner, ChatAttachment source)
+    {
+        ChatSession session = ChatSession.Current;
+        string selectedPath = source.LocalPath;
+        if (XamlRoot is not { } root || !IsChatCropSource(source) || GamingManager.Current.IsActive
+            || !session.CanEditChatMedia(owner, source, selectedPath)) return;
+
+        using var cancellation = new CancellationTokenSource();
+        CancellationToken ct = cancellation.Token;
+        ContentDialog? showing = null;
+        EventHandler gaming = (_, _) =>
+        {
+            if (!GamingManager.Current.IsActive) return;
+            try { cancellation.Cancel(); } catch (ObjectDisposedException) { }
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                try { showing?.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            });
+        };
+        GamingManager.Current.StateChanged += gaming;
+        bool StillAllowed() => !ct.IsCancellationRequested && !GamingManager.Current.IsActive
+            && ReferenceEquals(XamlRoot, root) && session.CanEditChatMedia(owner, source, selectedPath);
+        try
+        {
+            if (!StillAllowed()) return;
+            if (!Path.IsPathFullyQualified(selectedPath)) throw new InvalidDataException("A local image path is required.");
+            string path = Path.GetFullPath(selectedPath);
+            if (path.StartsWith(@"\\", StringComparison.Ordinal)
+                || new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)
+                || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("Redirected or network images are not rotated here.");
+            for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
+                if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException("The selected image directory is redirected.");
+
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (file.Length is <= 0 or > 32L * 1024 * 1024) throw new InvalidDataException("Image exceeds the rotation limit.");
+            using var stream = file.AsRandomAccessStream();
+            BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
+            if (decoder.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
+                && decoder.DecoderInformation.CodecId != BitmapDecoder.JpegDecoderId)
+                throw new InvalidDataException("Rotation supports PNG and JPEG files.");
+            if (decoder.OrientedPixelWidth > int.MaxValue || decoder.OrientedPixelHeight > int.MaxValue
+                || !ChatImageCropGeometry.IsSupportedSize((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight))
+                throw new InvalidDataException("Image dimensions exceed the rotation limit.");
+
+            int width = (int)decoder.OrientedPixelWidth, height = (int)decoder.OrientedPixelHeight;
+            if (!StillAllowed()) return;
+            var provider = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                new BitmapTransform(), ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+            byte[] original = provider.DetachPixelData();
+            if (original.Length != width * height * 4 || !StillAllowed()) return;
+
+            double scale = Math.Min(1, 310.0 / Math.Max(width, height));
+            int previewWidth = Math.Max(1, (int)Math.Round(width * scale));
+            int previewHeight = Math.Max(1, (int)Math.Round(height * scale));
+            byte[] thumbnail = new byte[previewWidth * previewHeight * 4];
+            for (int y = 0; y < previewHeight; y++)
+            {
+                ct.ThrowIfCancellationRequested();
+                for (int x = 0; x < previewWidth; x++)
+                {
+                    int from = ((y * height / previewHeight) * width + x * width / previewWidth) * 4;
+                    Buffer.BlockCopy(original, from, thumbnail, (y * previewWidth + x) * 4, 4);
+                }
+            }
+
+            int turns = 0;
+            var image = new Image { Stretch = Stretch.Uniform, MaxHeight = 310, MaxWidth = 440 };
+            AutomationProperties.SetAutomationId(image, "Chat_ImageRotation_Preview");
+            var details = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var left = new Button { Content = T("Rotate left", "Ruota a sinistra") };
+            var right = new Button { Content = T("Rotate right", "Ruota a destra") };
+            AutomationProperties.SetAutomationId(left, "Chat_ImageRotation_Left");
+            AutomationProperties.SetAutomationId(right, "Chat_ImageRotation_Right");
+            var content = new StackPanel { Spacing = 8, MaxWidth = 440 };
+            content.Children.Add(image);
+            content.Children.Add(ArrangeImageViewerCommands(2, left, right));
+            content.Children.Add(details);
+            var dialog = new ContentDialog
+            {
+                Title = T("Rotate an image copy", "Ruota una copia dell’immagine"),
+                XamlRoot = root,
+                Content = new ScrollViewer { Content = content, MaxHeight = 450 },
+                PrimaryButtonText = T("Save rotated copy", "Salva copia ruotata"),
+                CloseButtonText = T("Cancel", "Annulla"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            AutomationProperties.SetAutomationId(dialog, "Chat_ImageRotation_Dialog");
+            left.Click += (_, _) => Step(3);
+            right.Click += (_, _) => Step(1);
+            Refresh();
+            if (!StillAllowed()) return;
+            showing = dialog;
+            ContentDialogResult choice = await dialog.ShowAsync();
+            showing = null;
+            if (choice != ContentDialogResult.Primary || turns == 0 || !StillAllowed()) return;
+
+            var result = await Task.Run(() => ChatImageQuarterTurn.CopyBgra(original, width, height, turns, ct), ct);
+            if (!StillAllowed()) return;
+            using var output = new MemoryStream();
+            using (var outputStream = output.AsRandomAccessStream())
+            {
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outputStream);
+                encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                    (uint)result.Width, (uint)result.Height, 96, 96, result.Pixels);
+                await encoder.FlushAsync();
+            }
+            if (!StillAllowed()) return;
+            if (!await session.SaveRotatedImageCopyAsync(owner, source, selectedPath, output.ToArray(), result.Width, result.Height, ct))
+                ShowTransientStatus(T("The rotated copy was not added to this chat.", "La copia ruotata non è stata aggiunta alla chat."));
+
+            void Step(int delta)
+            {
+                if (!StillAllowed()) return;
+                turns = (turns + delta) % 4;
+                Refresh();
+            }
+
+            void Refresh()
+            {
+                var preview = turns == 0
+                    ? (Pixels: thumbnail, Width: previewWidth, Height: previewHeight)
+                    : ChatImageQuarterTurn.CopyBgra(thumbnail, previewWidth, previewHeight, turns);
+                var bitmap = new WriteableBitmap(preview.Width, preview.Height);
+                using (Stream pixels = bitmap.PixelBuffer.AsStream())
+                    pixels.Write(preview.Pixels, 0, preview.Pixels.Length);
+                bitmap.Invalidate();
+                image.Source = bitmap;
+                int outputWidth = (turns & 1) == 0 ? width : height;
+                int outputHeight = (turns & 1) == 0 ? height : width;
+                details.Text = T($"{turns * 90}° clockwise · {outputWidth} × {outputHeight} px. The original is unchanged.",
+                    $"{turns * 90}° in senso orario · {outputWidth} × {outputHeight} px. L’originale non cambia.");
+                dialog.IsPrimaryButtonEnabled = turns != 0;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            ShowTransientStatus(T("This image could not be rotated locally.", "Non è stato possibile ruotare l’immagine in locale."));
+        }
+        finally
+        {
+            showing = null;
+            GamingManager.Current.StateChanged -= gaming;
+        }
+    }
+}
