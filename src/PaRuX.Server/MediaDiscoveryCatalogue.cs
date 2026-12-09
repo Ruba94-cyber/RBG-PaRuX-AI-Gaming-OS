@@ -145,10 +145,27 @@ internal static class MediaDiscoveryLive
         (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) status,
         DateTime? nowUtc = null, Func<bool>? internetEnabled = null)
     {
-        if (ModelNetworkPolicy.IsOffline() || !(internetEnabled ?? (() => new InternetSettingsService().GetEnabled()))()) return false;
-        DateTime now = nowUtc ?? DateTime.UtcNow;
-        return status.Error is null && status.LastSuccess is { } last
-            && last <= now && now - last <= TimeSpan.FromHours(24);
+        return NetworkAllowsDiscovery(internetEnabled) && IsCurrentDiscovery(status, nowUtc ?? DateTime.UtcNow);
+    }
+
+    internal static bool NetworkAllowsDiscovery(Func<bool>? internetEnabled) =>
+        !ModelNetworkPolicy.IsOffline() && (internetEnabled ?? (() => new InternetSettingsService().GetEnabled()))();
+
+    internal static bool IsCurrentDiscovery(
+        (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) status, DateTime nowUtc) =>
+        status.Error is null && status.LastSuccess is { } last
+        && last <= nowUtc && nowUtc - last <= TimeSpan.FromHours(24);
+
+    /// <summary>Read-only wording and date for the owner; never authorizes offers.</summary>
+    internal static (string Status, DateTime? LastSuccess) DescribeSnapshot(
+        (DateTime? LastSuccess, DateTime? LastAttempt, string? Error, string Status) status,
+        DateTime nowUtc, bool networkAllowed)
+    {
+        DateTime? valid = status.LastSuccess is { Kind: DateTimeKind.Utc } last && last != default && last <= nowUtc
+            ? last : null;
+        if (!networkAllowed) return (valid is null ? "offline_unavailable" : "offline_cached", valid);
+        if (valid is null) return (status.Status == "never_refreshed" ? "never_refreshed" : "unavailable", null);
+        return (status.Status == "ok" && !IsCurrentDiscovery(status, nowUtc) ? "stale_cached" : status.Status, valid);
     }
 
     [ThreadStatic] private static string? _directory;
@@ -276,13 +293,16 @@ internal static class MediaDiscoveryEndpoints
             var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
             var status = snapshot.Status;
             MediaCatalogue effective = snapshot.Catalogue;
+            DateTime now = DateTime.UtcNow;
+            bool networkAllowed = MediaDiscoveryLive.NetworkAllowsDiscovery(internet.GetEnabled);
+            var shown = MediaDiscoveryLive.DescribeSnapshot(status, now, networkAllowed);
             var response = new MediaDiscoveryResponse
             {
-                LastAttemptUtc = status.LastAttempt, LastSuccessUtc = status.LastSuccess, LastErrorCode = status.Error,
-                Status = status.Status, HardwareSummary = summary
+                LastAttemptUtc = status.LastAttempt, LastSuccessUtc = shown.LastSuccess, LastErrorCode = status.Error,
+                Status = shown.Status, HardwareSummary = summary
             };
             string? laneFilter = lane is null ? null : string.Equals(lane, "uncensored", StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
-            bool discoveredUsable = MediaDiscoveryLive.IsDiscoveryUsable(status, internetEnabled: internet.GetEnabled);
+            bool discoveredUsable = networkAllowed && MediaDiscoveryLive.IsCurrentDiscovery(status, now);
             MediaCatalogueResponse full = MediaCatalogueView.Build(effective, hw, summary, laneFilter ?? "standard", MediaCatalogueLive.InstalledFiles(),
                 _ => null, null, discoveredUsable, status.LastSuccess);
             foreach (MediaCatalogueCapabilityDto cap in full.Capabilities)

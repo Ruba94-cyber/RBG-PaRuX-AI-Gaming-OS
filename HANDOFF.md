@@ -1,3 +1,23 @@
+## 2026-12-09 -- Show dated offline media listings without offering a download
+
+- This commit (base `3b233916`) projects the current Internet
+  gate and the existing freshness window into Model Hub's
+  read-only discovery status. A valid saved list shows its
+  date. With no valid snapshot, the UI says so rather than
+  describing a nonexistent earlier refresh.
+- Historical discoveries are listings, not bundled checkpoints
+  or enabled downloads. Guided Setup and actual download,
+  placement, runtime and routing eligibility are unchanged.
+- 164 focused Release managed tests passed with 3 opt-in
+  live cases outside the default run. The dedicated live
+  Hugging Face smoke then passed on the managed Linux host:
+  real listings and the bounded header of the pinned Z-Image
+  file identified 993 tensors, family z-image, precision nvfp4.
+  No full model file was downloaded or executed.
+- The other two live cases and Windows Model Hub online/offline
+  transition remain NOT RUN. Seven exact plan contracts passed;
+  the changed WinUI source was syntax-checked.
+
 ## 2026-12-09 -- Close a character storyboard without losing its chat history
 
 - This commit (base `4bb53745`) adds an exact bilingual normal

@@ -35,6 +35,9 @@ public static class MediaHubPresenter
     public const string BestForThisPcBadge = "Best for this PC";
     public const string DiscoveredNote = "discovered, not curated";
 
+    private static bool CanShowSavedDiscovery(MediaCatalogueResponse catalogue) =>
+        catalogue.DiscoveryStatus is not ("offline_unavailable" or "unavailable");
+
     public static string LaneLabel(string lane) => lane == Uncensored ? "Uncensored" : "Standard";
 
     /// <summary>The Model Hub tab to open first for the global content lane (Standard / Uncensored / Automatic): Uncensored opens the
@@ -46,7 +49,7 @@ public static class MediaHubPresenter
     /// uncensored-capable family such as Chroma is never invisible. Empty when the catalogue lists none.</summary>
     public static string UncensoredPointer(MediaCatalogueResponse catalogue, string globalLane)
     {
-        List<MediaCatalogueEntryDto> entries = catalogue.Capabilities.SelectMany(c => c.Entries).Where(e => e.Lane == Uncensored).ToList();
+        List<MediaCatalogueEntryDto> entries = catalogue.Capabilities.SelectMany(c => c.Entries).Where(e => e.Lane == Uncensored && (!e.Discovered || CanShowSavedDiscovery(catalogue))).ToList();
         if (entries.Count == 0) return string.Empty;
         List<string> names = entries.Where(e => !e.Discovered).Select(e => e.Title).Distinct(StringComparer.Ordinal).Take(4).ToList();
         int discovered = entries.Count(e => e.Discovered);
@@ -67,8 +70,10 @@ public static class MediaHubPresenter
         {
             List<MediaCatalogueEntryDto> inLane = cap.Entries.Where(e => e.Lane == l && !e.Discovered).ToList();
             // Discovered entries are listed apart, the best proposed one first; the server's order is kept within the rest.
-            List<MediaCatalogueEntryDto> found = cap.Entries.Where(e => e.Lane == l && e.Discovered)
-                .OrderBy(e => e.IsBestProposed ? 0 : 1).ToList();
+            List<MediaCatalogueEntryDto> found = CanShowSavedDiscovery(catalogue)
+                ? cap.Entries.Where(e => e.Lane == l && e.Discovered)
+                    .OrderBy(e => e.IsBestProposed ? 0 : 1).ToList()
+                : new List<MediaCatalogueEntryDto>();
             // Entries arrive ranked best-first, so the first runnable one that fits is the best for this lane.
             MediaCatalogueEntryDto? best = inLane.FirstOrDefault(e => e.Support == "supported" && e.FitClass != "too_large");
             List<MediaHubCard> alternatives = inLane.Where(e => !ReferenceEquals(e, best)).Select(e => Card(e, false)).ToList();
@@ -81,7 +86,9 @@ public static class MediaHubPresenter
             string foundMessage = found.Count > 0 ? string.Empty
                 : catalogue.DiscoveryStatus == "never_refreshed"
                     ? "Nothing discovered yet. Press \"Refresh from Hugging Face\" to look for " + cap.Label.ToLowerInvariant() + " models PaRuX can run."
-                    : "No " + l + " " + cap.Label.ToLowerInvariant() + " model that PaRuX can run was found on Hugging Face at the last refresh.";
+                    : catalogue.DiscoveryLastSuccessUtc is null && catalogue.DiscoveryStatus != "ok"
+                        ? "No successful discovery is available for " + cap.Label.ToLowerInvariant() + "."
+                        : "No " + l + " " + cap.Label.ToLowerInvariant() + " model is in the saved discovery results.";
             result.Add(new MediaHubCapabilityModel(cap.CapabilityId, cap.Label, AutomaticLine(cap), best is null ? null : Card(best, true), alternatives, empty,
                 found.Select(e => Card(e, false)).ToList(), foundMessage));
         }
@@ -100,7 +107,8 @@ public static class MediaHubPresenter
         {
             MediaHubAction.Download => "Download (review licence first)",
             MediaHubAction.Installed => e.UsedAutomatically ? "Installed - used automatically" : "Installed",
-            _ => e.Support != "supported" ? "Not runnable by PaRuX yet" : "Bundled with PaRuX workflows"
+            _ => e.Support != "supported" ? "Not runnable by PaRuX yet"
+                : e.Discovered ? "Listing only · download not offered" : "Bundled with PaRuX workflows"
         };
         string status = e.Support != "supported"
             ? "Listed only. " + e.SupportReason
@@ -130,18 +138,34 @@ public static class MediaHubPresenter
     }
 
     /// <summary>One line under the "Refresh from Hugging Face" button: how current the discovered list is.</summary>
-    public static string DiscoveryStatusLine(MediaCatalogueResponse catalogue)
+    public static string DiscoveryStatusLine(MediaCatalogueResponse catalogue, bool italian = false)
     {
         string when = catalogue.DiscoveryLastSuccessUtc is { } t
             ? t.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) : string.Empty;
+        if (when.Length == 0 && catalogue.DiscoveryStatus == "offline_cached")
+            return italian ? "Offline: nessuna ricerca valida salvata." : "Offline: no successful discovery is saved.";
         string since = when.Length > 0 ? when : "an earlier refresh";
-        return catalogue.DiscoveryStatus switch
+        return (catalogue.DiscoveryStatus, italian) switch
         {
-            "ok" => "Discovered models last refreshed " + when + ".",
-            "offline_cached" => "Offline: showing the list from " + since + ". Nothing was changed.",
-            "refresh_required" => "Showing the previous list from " + since + ". Refresh from Hugging Face before downloading a discovered model.",
-            "newer_catalogue" => "The list from " + since + " was verified by a newer PaRuX version. Update PaRuX before downloading a discovered model.",
-            "failed_cached" => "Hugging Face could not be read at the last attempt; showing the list from " + since + ".",
+            ("ok", false) => "Discovered models last refreshed " + when + ".",
+            ("ok", true) => "Modelli scoperti: ultimo aggiornamento " + when + ".",
+            ("offline_cached", false) => "Offline: showing the saved list from " + since + ". Discovered downloads are unavailable.",
+            ("offline_cached", true) => "Offline: elenco salvato del " + since + ". I download dei modelli scoperti non sono disponibili.",
+            ("offline_unavailable", false) => "Offline: no successful discovery is saved.",
+            ("offline_unavailable", true) => "Offline: nessuna ricerca valida salvata.",
+            ("stale_cached", false) => "Showing the saved list from " + since + ". Refresh it before downloading a discovered model.",
+            ("stale_cached", true) => "Elenco salvato del " + since + ". Aggiornalo prima di scaricare un modello scoperto.",
+            ("unavailable", false) => "No successful discovery is available. The bundled catalogue is separate.",
+            ("unavailable", true) => "Nessuna ricerca valida disponibile. Il catalogo integrato è separato.",
+            ("refresh_required", true) => "Elenco precedente del " + since + ". Aggiorna da Hugging Face prima di scaricare un modello scoperto.",
+            ("refresh_required", _) => "Showing the previous list from " + since + ". Refresh from Hugging Face before downloading a discovered model.",
+            ("newer_catalogue", true) => "L’elenco del " + since + " è stato verificato da una versione più recente di PaRuX. Aggiorna PaRuX prima di scaricare.",
+            ("newer_catalogue", _) => "The list from " + since + " was verified by a newer PaRuX version. Update PaRuX before downloading a discovered model.",
+            ("failed_cached", true) when when.Length > 0 => "Hugging Face non ha risposto all’ultimo tentativo. Elenco salvato del " + since + ".",
+            ("failed_cached", _) when when.Length > 0 => "Hugging Face could not be read at the last attempt; showing the list from " + since + ".",
+            ("failed_cached", true) => "Nessuna ricerca valida disponibile. Il catalogo integrato è separato.",
+            ("failed_cached", _) => "No successful discovery is available. The bundled catalogue is separate.",
+            (_, true) => "Nessun aggiornamento su questo PC. La ricerca elenca i modelli, senza scaricarli.",
             _ => "Not refreshed yet on this PC. Discovery only lists models; it never downloads one."
         };
     }

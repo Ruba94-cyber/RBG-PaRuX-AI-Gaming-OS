@@ -129,11 +129,14 @@ internal static class MediaCatalogueLive
         var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
         MediaCatalogue catalogue = snapshot.Catalogue;
         var disc = snapshot.Status;
-        bool discoveredUsable = MediaDiscoveryLive.IsDiscoveryUsable(disc, internetEnabled: internetEnabled);
+        DateTime now = DateTime.UtcNow;
+        bool networkAllowed = MediaDiscoveryLive.NetworkAllowsDiscovery(internetEnabled);
+        bool discoveredUsable = networkAllowed && MediaDiscoveryLive.IsCurrentDiscovery(disc, now);
+        var shown = MediaDiscoveryLive.DescribeSnapshot(disc, now, networkAllowed);
         MediaCatalogueResponse response = MediaCatalogueView.Build(
             catalogue, hw, summary, lane, installed, _ => null, null, discoveredUsable, disc.LastSuccess);
-        response.DiscoveryLastSuccessUtc = disc.LastSuccess;
-        response.DiscoveryStatus = disc.Status;
+        response.DiscoveryLastSuccessUtc = shown.LastSuccess;
+        response.DiscoveryStatus = shown.Status;
         // Overlay eligibility for each capability locally.
         foreach (MediaCatalogueCapabilityDto capDto in response.Capabilities)
         {

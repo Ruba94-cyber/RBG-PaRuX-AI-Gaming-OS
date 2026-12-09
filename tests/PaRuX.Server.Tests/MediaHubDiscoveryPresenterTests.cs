@@ -1,5 +1,6 @@
 using PaRuX.Contracts;
 using PaRuX.Services;
+using PaRuX.Server;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -45,10 +46,65 @@ public sealed class MediaHubDiscoveryPresenterTests
         var never = MediaHubPresenter.Build(Resp("never_refreshed"), "standard").Single();
         Assert.Contains("Refresh from Hugging Face", never.DiscoveredMessage);
         var after = MediaHubPresenter.Build(Resp("ok"), "uncensored").Single();
-        Assert.Contains("found on Hugging Face", after.DiscoveredMessage);
+        Assert.Contains("saved discovery results", after.DiscoveredMessage);
         Assert.Contains("never downloads", MediaHubPresenter.DiscoveryStatusLine(new MediaCatalogueResponse()));
         Assert.StartsWith("Offline", MediaHubPresenter.DiscoveryStatusLine(new MediaCatalogueResponse { DiscoveryStatus = "offline_cached" }));
         Assert.Contains("kept", MediaHubPresenter.RefreshResultLine(new MediaDiscoveryRefreshResultDto { Outcome = "offline_cached" }));
         Assert.Contains("3 model(s)", MediaHubPresenter.RefreshResultLine(new MediaDiscoveryRefreshResultDto { Outcome = "ok", CandidateCount = 3 }));
+    }
+    [Theory]
+    [InlineData(true, 23, "ok")]
+    [InlineData(true, 24, "ok")]
+    [InlineData(true, 25, "stale_cached")]
+    [InlineData(false, 1, "offline_cached")]
+    [InlineData(false, -1, "offline_unavailable")]
+    [InlineData(true, -1, "unavailable")]
+    public void The_visible_discovery_snapshot_reflects_current_network_policy_and_age(
+        bool networkAllowed, int ageHours, string expected)
+    {
+        var now = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
+        DateTime seen = now.AddHours(-ageHours);
+        var shown = MediaDiscoveryLive.DescribeSnapshot((seen, seen, null, "ok"), now, networkAllowed);
+
+        Assert.Equal(expected, shown.Status);
+        Assert.Equal(ageHours < 0 ? (DateTime?)null : seen, shown.LastSuccess);
+    }
+
+    [Theory]
+    [InlineData(false, "offline_unavailable")]
+    [InlineData(true, "unavailable")]
+    public void A_failed_first_attempt_does_not_claim_there_is_a_saved_catalogue(bool networkAllowed, string expected)
+    {
+        var now = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
+        var shown = MediaDiscoveryLive.DescribeSnapshot((null, now, "offline", "offline_cached"), now, networkAllowed);
+        Assert.Equal(expected, shown.Status);
+        Assert.Null(shown.LastSuccess);
+
+        var response = Resp(shown.Status, E("unwitnessed", "standard", false));
+        var capability = MediaHubPresenter.Build(response, "standard").Single();
+        Assert.Empty(capability.DiscoveredCards);
+        Assert.Contains("No successful", capability.DiscoveredMessage);
+        Assert.DoesNotContain("earlier refresh", MediaHubPresenter.DiscoveryStatusLine(response));
+    }
+
+    [Theory]
+    [InlineData("offline_cached")]
+    [InlineData("stale_cached")]
+    public void Visible_historical_cards_are_dated_and_cannot_look_bundled_or_downloadable(string status)
+    {
+        var historical = E("previous", "standard", false);
+        historical.Downloadable = false;
+        historical.DownloadUrl = string.Empty;
+        var response = Resp(status, historical);
+        DateTime date = new(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc);
+        response.DiscoveryLastSuccessUtc = date;
+
+        var card = Assert.Single(MediaHubPresenter.Build(response, "standard").Single().DiscoveredCards);
+        Assert.Equal(MediaHubAction.None, card.Action);
+        Assert.Contains("Listing only", card.ActionLabel);
+        Assert.Null(MediaHubPresenter.ToDownload(card.Entry));
+        string when = date.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains(when, MediaHubPresenter.DiscoveryStatusLine(response));
+        Assert.Contains(when, MediaHubPresenter.DiscoveryStatusLine(response, italian: true));
     }
 }

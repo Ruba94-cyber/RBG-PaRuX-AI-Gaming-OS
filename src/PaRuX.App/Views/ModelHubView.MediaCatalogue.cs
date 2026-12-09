@@ -107,7 +107,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(refresh, "ModelHub_MediaDiscoveryRefresh");
             var refreshLine = new TextBlock
             {
-                Text = MediaHubPresenter.DiscoveryStatusLine(_mediaCatalogue), TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72,
+                Text = MediaHubPresenter.DiscoveryStatusLine(_mediaCatalogue, PaRuX.Services.UiText.IsItalian), TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72,
                 VerticalAlignment = VerticalAlignment.Center
             };
             AutomationProperties.SetAutomationId(refreshLine, "ModelHub_MediaDiscoveryStatus");
