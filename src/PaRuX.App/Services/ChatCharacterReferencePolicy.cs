@@ -38,6 +38,7 @@ internal static class ChatCharacterReferencePolicy
     private const int MaximumSceneTextLength = 2300;
     internal const int MaximumNarrationTextLength = 220;
     internal const int MaximumNewScenesPerRender = 3;
+    internal const string RenderWholeBoard = "render-all";
     internal const long MaximumBytes = 20L * 1024 * 1024;
 
     private static readonly Regex SameCharacter = new(
@@ -177,6 +178,7 @@ internal static class ChatCharacterReferencePolicy
                 ? FormattableString.Invariant($"narration-clear {narrationScene}") : "invalid";
         return text.ToLowerInvariant() switch
         {
+            "render all storyboard scenes" or "genera tutte le scene dello storyboard" => RenderWholeBoard,
             "check the storyboard clips" or "controlla le clip dello storyboard" => "check",
             "export the storyboard without narration" or "esporta lo storyboard senza narrazione" => "assemble",
             _ => null
@@ -369,7 +371,9 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
-        if ((command is "show" or "check" or "assemble" or "assemble-narrated" or "runtime" or "render" or "restore") && value.Length == 0) return new(command, string.Empty);
+        if ((command is "show" or "check" or "assemble" or "assemble-narrated" or "runtime"
+            or "render" or RenderWholeBoard or "restore") && value.Length == 0)
+            return new(command, string.Empty);
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command is "edit" or "move")
@@ -561,6 +565,11 @@ internal static class ChatCharacterReferencePolicy
         if (HasActiveStoryJobs(chat)) return StoryStartAdmission.Busy;
         return board != null && !allowReplace ? StoryStartAdmission.ExistingBoard : StoryStartAdmission.Allowed;
     }
+
+    // The existing command stays a small batch. Only the exact whole-board command
+    // can spend up to the board's bounded scene count in this interactive run.
+    internal static int StoryRenderSceneBudget(string operation, int sceneCount) => Math.Clamp(sceneCount, 0,
+        operation switch { "render" => MaximumNewScenesPerRender, RenderWholeBoard => MaximumScenes, _ => 0 });
 
     internal enum SceneRenderStage { Image, Video, Verify, Busy, Ambiguous }
 

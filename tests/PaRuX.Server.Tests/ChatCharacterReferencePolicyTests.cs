@@ -351,6 +351,8 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     [InlineData("/character story render", "render", 0)]
     [InlineData("/character story render unexpected", "invalid", 0)]
     [InlineData("/character story runtime", "runtime", 0)]
+    [InlineData("/character story render-all", "render-all", 0)]
+    [InlineData("/character story render-all now", "invalid", 0)]
     [InlineData("/character story runtime C:/untrusted/file.whl", "invalid", 0)]
     [InlineData("/character story check unexpected", "invalid", 0)]
     [InlineData("/character story new The lighthouse", "new", 0)]
@@ -373,6 +375,32 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Render all storyboard scenes.")]
+    [InlineData("Genera tutte le scene dello storyboard")]
+    public void Whole_board_command_stays_local_even_before_a_reference_is_pinned(string input)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var route = ChatCharacterReferencePolicy.Parse(input, RouterService.Classify(input), hasPin);
+            Assert.Equal("story", route.Action);
+            Assert.Equal(ChatCharacterReferencePolicy.RenderWholeBoard,
+                ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+        }
+    }
+
+    [Theory]
+    [InlineData("render", 12, 3)]
+    [InlineData("render", 2, 2)]
+    [InlineData("render-all", 8, 8)]
+    [InlineData("render-all", 30, 12)]
+    [InlineData("render-all", 0, 0)]
+    [InlineData("invalid", 12, 0)]
+    public void Only_the_explicit_whole_board_command_can_extend_the_batch(string operation, int scenes, int expected)
+    {
+        Assert.Equal(expected, ChatCharacterReferencePolicy.StoryRenderSceneBudget(operation, scenes));
+    }
+
+    [Theory]
     [InlineData("Show the character storyboard.", "show")]
     [InlineData("Mostra lo storyboard del personaggio", "show")]
     [InlineData("Render the missing storyboard scenes", "render")]
@@ -389,6 +417,8 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
 
     [Theory]
     [InlineData("How do I render the missing storyboard scenes?")]
+    [InlineData("How do I render all storyboard scenes?")]
+    [InlineData("Do not render all storyboard scenes.")]
     [InlineData("«Mostra lo storyboard del personaggio»")]
     [InlineData("Export the storyboard with narration?")]
     [InlineData("Mostra lo storyboard del personaggio e spiegami cos’è")]

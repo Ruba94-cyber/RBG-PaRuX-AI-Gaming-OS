@@ -1,3 +1,19 @@
+## 2026-12-09 -- Let normal Chat render every scene of the current storyboard
+
+- This commit (base `5eda1b95`) adds the explicit normal Chat commands
+  “Render all storyboard scenes” and “Genera tutte le scene dello
+  storyboard”, plus `/character story render-all`. The usual command
+  still admits three new scenes; this separate action admits up to
+  the storyboard limit in one interactive, serial run.
+- The current chat, pinned reference, scene order and revisions still
+  gate each job. Already verified clips are kept, Stop/Gaming still
+  stop submission, and unclear prior results are not overwritten.
+  Export remains separate and there is no automatic background restart.
+- 207 focused Linux-managed policy, media receipt and release-plan
+  tests passed with no failures or skips. The Desktop Chat wiring was
+  syntax-checked; native WinUI, device inference, assembly in the
+  Windows app and durable background orchestration remain NOT RUN.
+
 ## 2026-12-09 -- Track native Chat Code startup resources precisely
 
 - This commit (base `d072bf2f`) uses the SID supplied by successful
