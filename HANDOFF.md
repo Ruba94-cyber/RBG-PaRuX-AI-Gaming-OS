@@ -1,3 +1,16 @@
+## 2026-12-09 -- Do not report a launch as observed on missing process status
+
+- This commit (base `5bac7e88`) keeps the existing allowlist and Windows
+  dispatch. If the returned process handle cannot report its lifecycle
+  state, the launcher no longer says the process was verified. Known
+  built-in handoff after a process exit still reports acceptance, not
+  continued execution. PaRuX disposes only its own process handle after
+  checking it; this does not terminate the user application.
+- 568 focused managed policy and regression cases passed, with 0
+  opt-in or native cases not run in this slice. No real application was
+  started. Native Windows process readback, WinUI and direct-launch
+  receipts remain NOT RUN.
+
 ## 2026-12-09 -- Keep bare app launch approval bound to the reviewed arguments
 
 - This commit (base `bfb0b384`) refuses a configured application launch

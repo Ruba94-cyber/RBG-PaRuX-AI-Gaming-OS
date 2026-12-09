@@ -8,6 +8,17 @@ namespace PaRuX.Server.Tests;
 public sealed class ComputerUseAppLaunchPolicyTests
 {
     [Theory]
+    [InlineData(true, false, "Running")]
+    [InlineData(true, true, "Running")]
+    [InlineData(false, false, "Exited")]
+    [InlineData(false, true, "AcceptedBuiltIn")]
+    [InlineData(null, false, "Unavailable")]
+    [InlineData(null, true, "Unavailable")]
+    public void Process_observation_does_not_convert_missing_readback_to_verified(bool? alive, bool builtIn, string expected) =>
+        Assert.Equal(expected, ComputerUseAppLaunchPolicy.ClassifyLaunchObservation(alive, builtIn).ToString());
+
+
+    [Theory]
     [InlineData(null, "", true)]
     [InlineData("", null, true)]
     [InlineData("notes.txt", "notes.txt", true)]

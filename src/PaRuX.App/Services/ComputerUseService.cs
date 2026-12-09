@@ -259,17 +259,24 @@ namespace PaRuX.Services
                 // untrusted deserialized payload directly.
                 var info = new ProcessStartInfo { FileName = plan.Executable, UseShellExecute = true }; // parux:shell-execute-reviewed
                 if (!string.IsNullOrWhiteSpace(plan.Arguments)) info.Arguments = plan.Arguments;
-                Process? process = Process.Start(info);
+                // Disposing the diagnostic handle does not close the launched application.
+                using Process? process = Process.Start(info);
                 if (process == null) return new ComputerActionResult { Message = plan.Name + " did not start." };
                 await Task.Delay(900, cancellationToken).ConfigureAwait(false);
-                bool alive;
-                try { alive = !process.HasExited; } catch { alive = true; }
-                return new ComputerActionResult
+                bool? alive;
+                try { alive = !process.HasExited; }
+                catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException
+                    or System.ComponentModel.Win32Exception) { alive = null; }
+                return ComputerUseAppLaunchPolicy.ClassifyLaunchObservation(alive, plan.BuiltIn) switch
                 {
-                    Success = alive || plan.BuiltIn,
-                    Message = alive ? plan.Name + " opened and its process was verified."
-                        : plan.BuiltIn ? "Windows accepted the " + plan.Name + " launch request."
-                        : plan.Name + " closed immediately."
+                    ComputerUseAppLaunchPolicy.LaunchObservation.Running => new ComputerActionResult
+                    { Success = true, Message = plan.Name + " opened and its process was verified." },
+                    ComputerUseAppLaunchPolicy.LaunchObservation.AcceptedBuiltIn => new ComputerActionResult
+                    { Success = true, Message = "Windows accepted the " + plan.Name + " launch request." },
+                    ComputerUseAppLaunchPolicy.LaunchObservation.Exited => new ComputerActionResult
+                    { Message = plan.Name + " closed immediately." },
+                    _ => new ComputerActionResult
+                    { Message = "Windows returned a launch handle for " + plan.Name + ", but its process status could not be verified." }
                 };
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

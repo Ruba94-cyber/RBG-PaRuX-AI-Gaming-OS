@@ -21,6 +21,16 @@ namespace PaRuX.Services
         internal static bool MatchesReviewedArguments(string? reviewed, string? current) =>
             string.Equals(reviewed ?? string.Empty, current ?? string.Empty, StringComparison.Ordinal);
 
+        internal enum LaunchObservation { Running, AcceptedBuiltIn, Exited, Unavailable }
+
+        internal static LaunchObservation ClassifyLaunchObservation(bool? alive, bool builtIn) => alive switch
+        {
+            true => LaunchObservation.Running,
+            false when builtIn => LaunchObservation.AcceptedBuiltIn,
+            false => LaunchObservation.Exited,
+            null => LaunchObservation.Unavailable
+        };
+
 
         private static readonly HashSet<string> CommandRunners =
             new(StringComparer.OrdinalIgnoreCase)
