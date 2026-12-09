@@ -1,3 +1,21 @@
+## 2026-12-09 -- Bound local warm speech worker response frames
+
+- This commit (base `b3a8106d`) bounds resident transcribe/synthesize
+  stdout responses to the existing 512 Ki-character line budget,
+  checks for a delimiter and one duplicate-free JSON object,
+  and reuses the buffered reader for the exact process lifetime.
+  Only transcript and result metadata use this channel; synthesized
+  WAV bytes still travel through the existing output file.
+- Oversized, incomplete or malformed stdout is a worker failure;
+  the existing reset and one-shot fallback policy is unchanged.
+  Worker startup no longer echoes the raw response or retained stderr.
+  This change does not bound continuous TTS or one-shot transports.
+- 76 focused managed tests passed; six Windows process cases and
+  the optional allocation diagnostic were NOT RUN in this slice. Fixtures covered CRLF/LF, read-ahead,
+  duplicate and incomplete objects, cancellation and exact limits.
+  Native Windows process behavior, local speech inference and audio
+  quality remain NOT RUN.
+
 ## 2026-12-09 -- Reduce allocations in automatic speech voice selection
 
 - This commit (base `90b408f4`) precomputes the existing marker table,

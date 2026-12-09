@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -19,8 +21,10 @@ internal sealed class SpeechWarmWorker : IDisposable
     private readonly InternetSettingsService _internet;
     private readonly bool _cacheOnlyInference;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    // A buffered reader belongs to the exact child. Reuse it for readiness and
+    // all subsequent turns so already buffered bytes are never discarded.
+    private readonly ConditionalWeakTable<Process, BoundedSseLineReader> _outputReaders = new();
     private volatile Process? _process;
-    private readonly StringBuilder _stderr = new();
     private bool _disposed;
 
     private readonly Func<CancellationToken> _gamingToken;
@@ -72,11 +76,7 @@ internal sealed class SpeechWarmWorker : IDisposable
                 await process.StandardInput.WriteLineAsync(command.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
                 await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
 
-                string? line = await process.StandardOutput.ReadLineAsync().WaitAsync(timeoutCts.Token).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(line))
-                    throw new InvalidDataException("Speech warm worker closed its response stream unexpectedly.");
-
-                using JsonDocument document = JsonDocument.Parse(line);
+                using JsonDocument document = await ReadOutputAsync(process, timeoutCts.Token).ConfigureAwait(false);
                 JsonElement root = document.RootElement;
                 if (!root.TryGetProperty("ok", out JsonElement ok) || !ok.GetBoolean())
                 {
@@ -194,7 +194,8 @@ internal sealed class SpeechWarmWorker : IDisposable
         var network = MediaModelChildEnvironment.Capture(_internet, onlyLocalProbe: _cacheOnlyInference);
         MediaModelChildEnvironment.Apply(info, network.CacheOnly);
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
-        process.ErrorDataReceived += (_, args) => AppendStderr(args.Data);
+        // Drain stderr, but do not retain worker output containing local paths or text.
+        process.ErrorDataReceived += static (_, _) => { };
         bool registered = false;
         try
         {
@@ -223,32 +224,50 @@ internal sealed class SpeechWarmWorker : IDisposable
             throw;
         }
 
-        string? ready = await process.StandardOutput.ReadLineAsync().WaitAsync(ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(ready))
-            throw new InvalidDataException("Speech warm worker exited before reporting readiness: " + Trim(ReadStderr()));
-        using JsonDocument document = JsonDocument.Parse(ready);
+        using JsonDocument document = await ReadOutputAsync(process, ct).ConfigureAwait(false);
         JsonElement root = document.RootElement;
-        if (!root.TryGetProperty("ready", out JsonElement readyElement) || !readyElement.GetBoolean())
-            throw new InvalidDataException("Speech warm worker returned an invalid readiness frame: " + Trim(ready));
+        if (!root.TryGetProperty("ready", out JsonElement readyElement) || readyElement.ValueKind != JsonValueKind.True)
+            throw new InvalidDataException("Speech warm worker returned an invalid readiness frame.");
         MediaModelProcessRevocation.ThrowIfRevoked(process);
         // A spawn that completed after a hard-off began must not be left resident: BlockForGaming already
         // killed every registered child, and this ticket check turns the late readiness into a typed refusal.
         _admission.Check(generation);
     }
 
-    private void AppendStderr(string? line)
+    private async ValueTask<JsonDocument> ReadOutputAsync(Process process, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(line)) return;
-        lock (_stderr)
-        {
-            if (_stderr.Length > 6000) _stderr.Remove(0, Math.Min(3000, _stderr.Length));
-            _stderr.AppendLine(line);
-        }
+        BoundedSseLineReader reader = _outputReaders.GetValue(process, static child => new(child.StandardOutput));
+        return await ReadOutputAsync(reader, ct).ConfigureAwait(false);
     }
 
-    private string ReadStderr()
+    internal static async ValueTask<JsonDocument> ReadOutputAsync(BoundedSseLineReader reader, CancellationToken ct)
     {
-        lock (_stderr) return _stderr.ToString();
+        try
+        {
+            var frame = await reader.ReadFramedLineAsync(ct).ConfigureAwait(false);
+            if (frame is not { IsTerminated: true, Text: var json } || string.IsNullOrWhiteSpace(json))
+                throw new InvalidDataException("Speech warm worker did not return a complete response frame.");
+
+            // This channel carries metadata and STT text; synthesized WAV data is
+            // written separately. Never accept ambiguous duplicate JSON fields.
+            JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions
+            {
+                MaxDepth = 16,
+                AllowDuplicateProperties = false
+            });
+            if (document.RootElement.ValueKind == JsonValueKind.Object)
+                return document;
+            document.Dispose();
+            throw new InvalidDataException("Speech warm worker returned a non-object response.");
+        }
+        catch (SseLineTooLongException ex)
+        {
+            throw new InvalidDataException("Speech warm worker response exceeded the transport limit.", ex);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("Speech warm worker returned invalid response JSON.", ex);
+        }
     }
 
     private void StopProcess()
