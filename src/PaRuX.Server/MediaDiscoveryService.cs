@@ -343,15 +343,20 @@ internal sealed class MediaDiscoveryService
         {
             if (!first) await _pause(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
             first = false;
-            MediaSearchCacheEntry? cached = catalog.SearchCache.FirstOrDefault(e => e.Key == query.CacheKey);
+            // Older cached pages could have defaulted missing access flags to public. Do not send
+            // their validators or reuse the resulting 304 under the stricter admission rule.
+            string cacheKey = query.CacheKey + "|access-proof-v2";
+            MediaSearchCacheEntry? cached = catalog.SearchCache.FirstOrDefault(e => e.Key == cacheKey);
             MediaSearchPage page = await _provider.SearchAsync(query, cached?.ETag, ct).ConfigureAwait(false);
             IReadOnlyList<MediaRepoSummary> repos;
+            if (page.NotModified && cached?.ETag is null)
+                throw new MediaDiscoveryFetchException("unverified_search_not_modified");
             if (page.NotModified && cached is not null) { repos = cached.Repos; cached.FetchedUtc = now; }
             else
             {
                 repos = page.Repos;
-                catalog.SearchCache.RemoveAll(e => e.Key == query.CacheKey);
-                catalog.SearchCache.Add(new MediaSearchCacheEntry { Key = query.CacheKey, ETag = page.ETag, FetchedUtc = now, Repos = repos.Take(100).ToList() });
+                catalog.SearchCache.RemoveAll(e => e.Key == query.CacheKey || e.Key == cacheKey);
+                catalog.SearchCache.Add(new MediaSearchCacheEntry { Key = cacheKey, ETag = page.ETag, FetchedUtc = now, Repos = repos.Take(100).ToList() });
             }
             foreach (MediaRepoSummary repo in repos)
             {

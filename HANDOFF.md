@@ -1,3 +1,22 @@
+## 2026-12-09 -- Require explicit publisher access metadata for media discovery
+
+- This commit (base `b968bae2`) requires well-typed publisher privacy,
+  disabled and gating values before treating a search row as public.
+  Duplicate JSON fields cannot supply a conflicting last value. The
+  stricter search-cache namespace does not send previously unverified
+  ETags or turn an unsolicited 304 into an empty successful listing.
+- 276 managed tests passed; 3 opt-in provider tests skipped in the
+  targeted run. A separate read-only query to the
+  [Hugging Face model search API](https://huggingface.co/docs/hub/api)
+  observed explicit access flags across nine image, video and audio rows.
+  A separate harness used the same compiled Core SearchAsync against
+  50 live text-to-image and 50 text-to-video rows; 39 and 47 respectively
+  had explicit ungated/public/enabled flags. That does not establish
+  workflow fit or licence eligibility. No model file was downloaded.
+- No installed files changed, no AUTO permission changed, no candidate
+  loaded or promoted. Guided WinUI and native Windows refresh remain
+  NOT RUN.
+
 ## 2026-12-09 -- Retract conflicting media discovery offers
 
 - This commit (base `5c11418c`) separates popularity from admission.

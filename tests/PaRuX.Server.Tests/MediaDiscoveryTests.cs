@@ -20,11 +20,11 @@ public sealed class MediaDiscoveryTests : IDisposable
     public MediaDiscoveryTests() => Directory.CreateDirectory(_dir);
     public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
 
-    // ---- real-shaped JSON (captured from the live API) ----
+    // ---- publisher-shaped JSON (including explicit access fields returned by expand) ----
 
     private const string SearchJson = """
-        [{"_id":"64bfcd5ff462a99a04fd1ec8","id":"stabilityai/stable-diffusion-xl-base-1.0","cardData":{"license":"openrail++","tags":["text-to-image"]},"gated":false,"lastModified":"2023-10-30T16:03:47.000Z","likes":8395,"private":false,"sha":"462165984030d82259a11f4367a4eed129e94a7b","downloads":4282392,"tags":["diffusers","safetensors","text-to-image","license:openrail++"],"pipeline_tag":"text-to-image"},
-         {"_id":"x","id":"someone/gated-thing","cardData":{"license":"other","license_name":"custom"},"gated":"manual","likes":3,"private":false,"sha":"ac93e0dda1f6d448cae19bbfab8c5e720a5e48bc","downloads":9,"tags":["license:other"]},
+        [{"_id":"64bfcd5ff462a99a04fd1ec8","id":"stabilityai/stable-diffusion-xl-base-1.0","cardData":{"license":"openrail++","tags":["text-to-image"]},"gated":false,"lastModified":"2023-10-30T16:03:47.000Z","likes":8395,"private":false,"disabled":false,"sha":"462165984030d82259a11f4367a4eed129e94a7b","downloads":4282392,"tags":["diffusers","safetensors","text-to-image","license:openrail++"],"pipeline_tag":"text-to-image"},
+         {"_id":"x","id":"someone/gated-thing","cardData":{"license":"other","license_name":"custom"},"gated":"manual","likes":3,"private":false,"disabled":false,"sha":"ac93e0dda1f6d448cae19bbfab8c5e720a5e48bc","downloads":9,"tags":["license:other"]},
          {"id":"../evil","downloads":1}]
         """;
 
@@ -49,6 +49,30 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Equal("462165984030d82259a11f4367a4eed129e94a7b", sdxl.Sha);
         Assert.Equal("manual", repos[1].Gated);
         Assert.Throws<MediaDiscoveryFetchException>(() => HuggingFaceMediaDiscoveryProvider.ParseSearch("{not json"));
+    }
+
+    [Theory]
+    [InlineData("\"private\":false,\"gated\":false")]
+    [InlineData("\"disabled\":false,\"gated\":false")]
+    [InlineData("\"private\":false,\"disabled\":false")]
+    [InlineData("\"private\":false,\"disabled\":false,\"gated\":\"false\"")]
+    [InlineData("\"private\":\"false\",\"disabled\":false,\"gated\":false")]
+    [InlineData("\"private\":false,\"disabled\":false,\"gated\":false,\"Private\":true")]
+    public void SearchParserDoesNotTreatOmittedOrIllTypedAccessFlagsAsPublic(string fields)
+    {
+        string payload = "[{\"id\":\"synthetic/image\",\"cardData\":{\"license\":\"apache-2.0\"}," + fields + "}]";
+        var row = Assert.Single(HuggingFaceMediaDiscoveryProvider.ParseSearch(payload));
+        Assert.Equal(MediaDiscoveryPolicy.UnverifiedAccessFlags, MediaDiscoveryPolicy.RepoRefusal(row));
+    }
+
+    [Fact]
+    public void SearchParserDiscardsAnAmbiguousPageInsteadOfChoosingTheLastAccessFlag()
+    {
+        const string payload = """
+            [{"id":"synthetic/image","private":true,"private":false,"disabled":false,"gated":false}]
+            """;
+        Assert.Equal("bad_json", Assert.Throws<MediaDiscoveryFetchException>(
+            () => HuggingFaceMediaDiscoveryProvider.ParseSearch(payload)).Code);
     }
 
     [Fact]
@@ -232,6 +256,7 @@ public sealed class MediaDiscoveryTests : IDisposable
         public Dictionary<string, string?> Cards = new();
         public string? ETag = "W/\"abc\"";
         public Exception? SearchFailure;
+        public bool ReturnUnsolicitedNotModified;
         public Func<CancellationToken, Task>? BeforeSearch;
         public List<MediaRepoSummary>? SearchByText;
         public Func<string, CancellationToken, Task>? BeforeTree;
@@ -245,6 +270,7 @@ public sealed class MediaDiscoveryTests : IDisposable
             Interlocked.Increment(ref SearchCalls);
             if (BeforeSearch is not null) await BeforeSearch(ct);
             if (SearchFailure is not null) throw SearchFailure;
+            if (ReturnUnsolicitedNotModified) return new MediaSearchPage(true, ETag, []);
             if (!string.IsNullOrEmpty(query.Search) && SearchByText is not null) return new MediaSearchPage(false, null, SearchByText);
             if (knownETag is not null && knownETag == ETag) { NotModifiedServed++; return new MediaSearchPage(true, knownETag, Array.Empty<MediaRepoSummary>()); }
             if (SearchOverrides.TryGetValue((query.PipelineTag, query.Sort), out var overridden))
@@ -665,6 +691,42 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Equal(headers, fake.HeaderCalls);
         Assert.True(fake.NotModifiedServed > 0);
         Assert.Equal(2, store.Load().Candidates.Count);
+    }
+
+    [Fact]
+    public async Task RefreshDoesNotSendOldEtagsWhoseAccessFlagsWereNotProven()
+    {
+        var (svc, fake, store, _, _) = Make();
+        Seed(fake);
+        var query = new MediaSearchQuery("text-to-image", "downloads", ["safetensors"], 1);
+        store.Save(new MediaDiscoveryCatalog
+        {
+            SearchCache =
+            [
+                new MediaSearchCacheEntry
+                {
+                    Key = query.CacheKey, ETag = fake.ETag, FetchedUtc = Now,
+                    Repos = [Repo("legacy/unchecked-image", 99_999, "apache-2.0")]
+                }
+            ]
+        });
+        Assert.Equal("ok", (await svc.RefreshAsync(false, default)).Outcome);
+        Assert.Equal(0, fake.NotModifiedServed);
+        MediaDiscoveryCatalog refreshed = store.Load();
+        Assert.DoesNotContain(refreshed.SearchCache, row => row.Key == query.CacheKey);
+        Assert.Contains(refreshed.Candidates, candidate => candidate.RepoId == "good/z-image-fine");
+        Assert.DoesNotContain(refreshed.Candidates, candidate => candidate.RepoId == "legacy/unchecked-image");
+    }
+
+    [Fact]
+    public async Task Unsolicited304DoesNotCreateAnEmptySuccessfulCatalogue()
+    {
+        var (svc, fake, store, _, _) = Make();
+        fake.ReturnUnsolicitedNotModified = true;
+        MediaDiscoveryRefreshResultDto result = await svc.RefreshAsync(false, default);
+        Assert.Equal("unverified_search_not_modified", result.ErrorCode);
+        Assert.Null(store.Load().LastSuccessUtc);
+        Assert.Empty(store.Load().Candidates);
     }
 
     [Fact]

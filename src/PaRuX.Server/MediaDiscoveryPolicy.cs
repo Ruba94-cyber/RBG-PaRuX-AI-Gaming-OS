@@ -15,11 +15,14 @@ internal static class MediaDiscoveryPolicy
     private static readonly string[] BlockedLicenseMarkers =
         { "proprietary", "no-redist", "noredist", "research-only", "unknown", "none", "all-rights-reserved", "no-license" };
 
+    internal const string UnverifiedAccessFlags = "unverified_access_flags";
+
     /// <summary>Refusal reason for a repository, or null when it may be inspected.</summary>
     internal static string? RepoRefusal(MediaRepoSummary repo)
     {
         if (repo.Private) return "private";
         if (repo.Disabled) return "disabled";
+        if (repo.Gated == UnverifiedAccessFlags) return UnverifiedAccessFlags;
         if (!string.Equals(repo.Gated, "false", StringComparison.OrdinalIgnoreCase)) return "gated";
         return LicenseRefusal(repo.License, repo.LicenseName);
     }

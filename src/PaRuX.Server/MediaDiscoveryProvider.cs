@@ -299,7 +299,7 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
     {
         var list = new List<MediaRepoSummary>();
         JsonDocument doc;
-        try { doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16 }); }
+        try { doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false }); }
         catch (JsonException) { throw new MediaDiscoveryFetchException("bad_json"); }
         using (doc)
         {
@@ -309,15 +309,30 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
                 if (e.ValueKind != JsonValueKind.Object) continue;
                 string? id = Text(e, "id") ?? Text(e, "modelId");
                 if (id is null || !ModelDiscoveryIdentity.IsSafeRepoId(id)) continue;
+                bool privateKnown = e.TryGetProperty("private", out JsonElement privacy)
+                    && privacy.ValueKind is JsonValueKind.True or JsonValueKind.False;
+                bool disabledKnown = e.TryGetProperty("disabled", out JsonElement disabled)
+                    && disabled.ValueKind is JsonValueKind.True or JsonValueKind.False;
+                string gate = MediaDiscoveryPolicy.UnverifiedAccessFlags;
+                bool conflictingCase = e.EnumerateObject().Any(p => p.Name is not ("private" or "disabled" or "gated")
+                    && (p.Name.Equals("private", StringComparison.OrdinalIgnoreCase)
+                        || p.Name.Equals("disabled", StringComparison.OrdinalIgnoreCase)
+                        || p.Name.Equals("gated", StringComparison.OrdinalIgnoreCase)));
+                if (privateKnown && disabledKnown && !conflictingCase && e.TryGetProperty("gated", out JsonElement observedGate))
+                    gate = observedGate.ValueKind switch
+                    {
+                        JsonValueKind.False => "false",
+                        JsonValueKind.True => "true",
+                        JsonValueKind.String when observedGate.GetString() is "auto" or "manual" => observedGate.GetString()!,
+                        _ => MediaDiscoveryPolicy.UnverifiedAccessFlags
+                    };
                 var s = new MediaRepoSummary
                 {
                     Id = id, Sha = Text(e, "sha"), Downloads = Num(e, "downloads"), Likes = Num(e, "likes"),
                     PipelineTag = Text(e, "pipeline_tag"),
-                    Private = e.TryGetProperty("private", out JsonElement pv) && pv.ValueKind == JsonValueKind.True,
-                    Disabled = e.TryGetProperty("disabled", out JsonElement dv) && dv.ValueKind == JsonValueKind.True,
-                    Gated = e.TryGetProperty("gated", out JsonElement g)
-                        ? (g.ValueKind == JsonValueKind.False ? "false" : g.ValueKind == JsonValueKind.True ? "true" : g.ValueKind == JsonValueKind.String ? g.GetString() ?? "true" : "true")
-                        : "false"
+                    Private = privateKnown && privacy.ValueKind == JsonValueKind.True,
+                    Disabled = disabledKnown && disabled.ValueKind == JsonValueKind.True,
+                    Gated = gate
                 };
                 if (Text(e, "lastModified") is { } lm && DateTime.TryParse(lm, System.Globalization.CultureInfo.InvariantCulture,
                         System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out DateTime dt))
