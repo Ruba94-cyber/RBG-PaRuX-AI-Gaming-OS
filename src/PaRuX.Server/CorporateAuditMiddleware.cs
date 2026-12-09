@@ -47,6 +47,16 @@ internal static class CorporateAuditMiddleware
         ["DELETE /api/v1/ai/backends/cloud-fallback"] = "provider.cloud.delete",
         ["POST /api/v1/web/access"] = "browser.access.policy",
         ["DELETE /api/v1/web/access/sessions"] = "browser.sessions.revoke",
+        // A successful HTTP control request does not certify a background run.
+        ["POST /api/v1/automations"] = "automation.create.request",
+        ["POST /api/v1/automations/{id}/enabled"] = "automation.policy.request",
+        ["DELETE /api/v1/automations/{id}"] = "automation.delete.request",
+        ["POST /api/v1/automations/tick"] = "automation.tick.request",
+        ["POST /api/v1/workflows"] = "workflow.create.request",
+        ["DELETE /api/v1/workflows/{id}"] = "workflow.delete.request",
+        ["POST /api/v1/workflows/{id}/run"] = "workflow.run.request",
+        ["POST /api/v1/system/stop-all"] = "automation.stop_all.request",
+        ["POST /api/v1/system/resume-automations"] = "automation.resume_all.request",
         // These routes record an authorization/control request, not a research run or publication.
         ["POST /api/v1/workflows/goal-research/approvals"] = "goal.scope.approve.request",
         ["POST /api/v1/workflows/goal-research/draft-approvals"] = "goal.draft.approve.request",

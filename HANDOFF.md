@@ -1,3 +1,14 @@
+## 2026-12-09 -- Audit generic workflow controls without recording private content
+
+- Corporate HTTP audit now includes reviewed generic workflow creation,
+  deletion and run, legacy automation controls, and stop-all/resume.
+  Outcomes describe the HTTP request, not completion of a background run.
+  Read-only workflow views, request/response bodies and resource IDs are
+  excluded. No authorization or runtime behavior changed.
+- All nine missing control records reproduced on the previous build. 105 targeted
+  Linux-managed Release tests passed (0 failures or skips), including the actual
+  registered route table. Native Windows Corporate audit and retention were NOT RUN.
+
 ## 2026-12-09 -- Resume a local goal draft from its exact saved sources
 
 - Before local drafting, save one private and bounded checkpoint for the

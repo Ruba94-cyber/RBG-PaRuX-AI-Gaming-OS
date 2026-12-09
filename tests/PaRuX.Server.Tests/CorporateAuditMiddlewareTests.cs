@@ -112,11 +112,50 @@ public sealed class CorporateAuditMiddlewareTests
         Assert.Equal(0, ctx.Request.Body.Position);
     }
 
+    [Theory]
+    [InlineData("POST", "/api/v1/automations", "automation.create.request", 200)]
+    [InlineData("POST", "/api/v1/automations/{id}/enabled", "automation.policy.request", 403)]
+    [InlineData("DELETE", "/api/v1/automations/{id}", "automation.delete.request", 204)]
+    [InlineData("POST", "/api/v1/automations/tick", "automation.tick.request", 204)]
+    [InlineData("POST", "/api/v1/workflows", "workflow.create.request", 400)]
+    [InlineData("DELETE", "/api/v1/workflows/{id}", "workflow.delete.request", 404)]
+    [InlineData("POST", "/api/v1/workflows/{id}/run", "workflow.run.request", 202)]
+    [InlineData("POST", "/api/v1/system/stop-all", "automation.stop_all.request", 200)]
+    [InlineData("POST", "/api/v1/system/resume-automations", "automation.resume_all.request", 403)]
+    public async Task Generic_workflow_controls_log_only_http_outcomes(
+        string method, string route, string action, int status)
+    {
+        var ctx = Context(method, route, "device:private-id");
+        ctx.Request.RouteValues["id"] = "private-workflow";
+        var entries = new List<(string Action, string Actor, string Detail)>();
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return status == 204 ? Task.CompletedTask : c.Response.WriteAsync("private result");
+        }, (a, s, d) => entries.Add((a, s, d)));
+
+        var entry = Assert.Single(entries);
+        Assert.Equal("http." + action, entry.Action);
+        Assert.Equal(CorporateAuditMiddleware.Actor("device:private-id"), entry.Actor);
+        Assert.Equal(status switch
+        {
+            202 => "accepted http=202", 403 => "denied http=403",
+            _ => (status < 300 ? "success" : "rejected") + " http=" + status,
+        }, entry.Detail);
+        Assert.DoesNotContain("private", entry.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", entry.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
     [Fact]
-    public async Task Ordinary_goal_discovery_and_reads_are_not_in_the_control_audit()
+    public async Task Read_only_workflow_views_and_goal_discovery_are_not_in_the_control_audit()
     {
         foreach (var (method, route) in new[]
         {
+            ("GET", "/api/v1/automations"),
+            ("GET", "/api/v1/automations/{id}"),
+            ("GET", "/api/v1/workflows"),
+            ("GET", "/api/v1/workflows/{id}"),
             ("POST", "/api/v1/workflows/goal-research/discover"),
             ("POST", "/api/v1/workflows/goal-research/read"),
             ("GET", "/api/v1/workflows/goal-research/schedules/{revision}"),
