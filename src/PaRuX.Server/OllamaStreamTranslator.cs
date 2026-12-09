@@ -22,8 +22,7 @@ internal sealed class OllamaStreamTranslator : Stream
     private readonly bool _includeThinking;
     private readonly StringBuilder _pending = new();
     private string? _doneReason;
-    private int? _promptEvalCount;
-    private int? _evalCount;
+    private OllamaReportedTokenUsage _usage;
 
     internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking = false)
     {
@@ -69,8 +68,7 @@ internal sealed class OllamaStreamTranslator : Stream
             StreamEvent? parsed = ExtractEvent(line);
             if (parsed == null) continue;
             if (!string.IsNullOrWhiteSpace(parsed.DoneReason)) _doneReason = parsed.DoneReason;
-            if (parsed.PromptTokens.HasValue) _promptEvalCount = parsed.PromptTokens;
-            if (parsed.CompletionTokens.HasValue) _evalCount = parsed.CompletionTokens;
+            _usage = _usage.Merge(parsed.Usage);
 
             if (parsed.Content is { Length: > 0 })
             {
@@ -131,8 +129,8 @@ internal sealed class OllamaStreamTranslator : Stream
         if (done)
         {
             if (!string.IsNullOrWhiteSpace(_doneReason)) payload["done_reason"] = _doneReason;
-            if (_promptEvalCount.HasValue) payload["prompt_eval_count"] = _promptEvalCount.Value;
-            if (_evalCount.HasValue) payload["eval_count"] = _evalCount.Value;
+            if (_usage is { Conflict: false, Prompt: int prompt }) payload["prompt_eval_count"] = prompt;
+            if (_usage is { Conflict: false, Completion: int completion }) payload["eval_count"] = completion;
         }
 
         byte[] bytes = Encoding.UTF8.GetBytes(payload.ToJsonString(JsonOptions) + "\n");
@@ -157,14 +155,7 @@ internal sealed class OllamaStreamTranslator : Stream
             using JsonDocument document = JsonDocument.Parse(data);
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
-            int? promptTokens = null;
-            int? completionTokens = null;
-            if (root.TryGetProperty("usage", out JsonElement usage) && usage.ValueKind == JsonValueKind.Object)
-            {
-                // Missing or unmeasurable telemetry must not discard valid answer text or replace a measured count.
-                promptTokens = ReadTokenCount(usage, "prompt_tokens");
-                completionTokens = ReadTokenCount(usage, "completion_tokens");
-            }
+            OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.Read(root);
 
             string? content = null;
             string? thinking = null;
@@ -197,22 +188,13 @@ internal sealed class OllamaStreamTranslator : Stream
             }
 
             if (content == null && thinking == null && doneReason == null
-                && !promptTokens.HasValue && !completionTokens.HasValue)
+                && !usage.HasEvidence)
                 return null;
 
-            return new StreamEvent(content, thinking, doneReason, promptTokens, completionTokens);
+            return new StreamEvent(content, thinking, doneReason, usage);
         }
         catch (JsonException) { return null; }
     }
 
-    private static int? ReadTokenCount(JsonElement usage, string name) =>
-        usage.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number
-            && value.TryGetInt32(out int count) && count >= 0 ? count : null;
-
-    internal sealed record StreamEvent(
-        string? Content,
-        string? Thinking,
-        string? DoneReason,
-        int? PromptTokens,
-        int? CompletionTokens);
+    internal sealed record StreamEvent(string? Content, string? Thinking, string? DoneReason, OllamaReportedTokenUsage Usage);
 }

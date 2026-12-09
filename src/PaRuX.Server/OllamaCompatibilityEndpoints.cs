@@ -1001,19 +1001,18 @@ public static class OllamaCompatibilityEndpoints
     private static string FrameFromOpenAi(
         string model, string createdAt, string openAiBody, bool generate, bool includeThinking)
     {
-        JsonNode? parsed;
-        try { parsed = JsonNode.Parse(openAiBody); }
-        catch (JsonException) { throw new OllamaCompatibilityException("local model returned unparseable OpenAI response JSON"); }
-        if (parsed is not JsonObject root || root["choices"] is not JsonArray choices || choices.Count == 0
-            || choices[0] is not JsonObject choice)
+        using JsonDocument document = ParseBufferedReply(openAiBody);
+        JsonElement root = document.RootElement;
+        JsonElement choices = ReadResponseProperty(root, "choices");
+        if (choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0
+            || choices[0].ValueKind != JsonValueKind.Object)
             throw new OllamaCompatibilityException("local model returned an unexpected OpenAI response shape");
 
-        JsonObject? message = choice["message"] as JsonObject;
-        string content = message?["content"] is JsonValue contentValue && contentValue.TryGetValue(out string? text)
-            ? text ?? string.Empty : string.Empty;
+        JsonElement choice = choices[0];
+        JsonElement message = ReadResponseProperty(choice, "message");
+        string content = ReadResponseString(message, "content") ?? string.Empty;
         string? thinking = includeThinking ? ReadReasoning(message) : null;
-        string? doneReason = choice["finish_reason"] is JsonValue finishValue && finishValue.TryGetValue(out string? finish)
-            ? finish : null;
+        string? doneReason = ReadResponseString(choice, "finish_reason");
 
         var payload = new JsonObject
         {
@@ -1032,8 +1031,9 @@ public static class OllamaCompatibilityEndpoints
         {
             var ollamaMessage = new JsonObject { ["role"] = "assistant", ["content"] = content };
             if (!string.IsNullOrEmpty(thinking)) ollamaMessage["thinking"] = thinking;
-            if (message?["tool_calls"] is JsonArray openAiCalls && openAiCalls.Count > 0)
-                ollamaMessage["tool_calls"] = TranslateOpenAiToolCalls(openAiCalls);
+            JsonElement toolCalls = ReadResponseProperty(message, "tool_calls");
+            if (toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0)
+                ollamaMessage["tool_calls"] = TranslateOpenAiToolCalls(JsonNode.Parse(toolCalls.GetRawText())!.AsArray());
             payload["message"] = ollamaMessage;
         }
 
@@ -1070,24 +1070,43 @@ public static class OllamaCompatibilityEndpoints
         return result;
     }
 
-    private static string? ReadReasoning(JsonObject? message)
+    private static JsonDocument ParseBufferedReply(string body)
     {
-        if (message == null) return null;
+        try { return JsonDocument.Parse(body); }
+        catch (JsonException) { throw new OllamaCompatibilityException("local model returned unparseable OpenAI response JSON"); }
+    }
+
+    private static JsonElement ReadResponseProperty(JsonElement obj, string name)
+    {
+        JsonElement result = default;
+        if (obj.ValueKind != JsonValueKind.Object) return result;
+        foreach (JsonProperty property in obj.EnumerateObject())
+        {
+            if (!property.NameEquals(name)) continue;
+            if (result.ValueKind != JsonValueKind.Undefined)
+                throw new OllamaCompatibilityException("local model returned an ambiguous OpenAI response field");
+            result = property.Value;
+        }
+        return result;
+    }
+
+    private static string? ReadResponseString(JsonElement obj, string name) =>
+        ReadResponseProperty(obj, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+    private static string? ReadReasoning(JsonElement message)
+    {
         foreach (string key in new[] { "reasoning_content", "reasoning", "thinking" })
         {
-            if (message[key] is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrEmpty(text))
-                return text;
+            if (ReadResponseString(message, key) is { Length: > 0 } text) return text;
         }
         return null;
     }
 
-    private static void CopyUsage(JsonObject root, JsonObject payload)
+    private static void CopyUsage(JsonElement root, JsonObject payload)
     {
-        if (root["usage"] is not JsonObject usage) return;
-        if (usage["prompt_tokens"] is JsonValue prompt && prompt.TryGetValue(out int promptTokens))
-            payload["prompt_eval_count"] = promptTokens;
-        if (usage["completion_tokens"] is JsonValue completion && completion.TryGetValue(out int completionTokens))
-            payload["eval_count"] = completionTokens;
+        OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.Read(root);
+        if (usage is { Conflict: false, Prompt: int prompt }) payload["prompt_eval_count"] = prompt;
+        if (usage is { Conflict: false, Completion: int completion }) payload["eval_count"] = completion;
     }
 
     internal static string ExtractAnswer(string openAiResponseBody)

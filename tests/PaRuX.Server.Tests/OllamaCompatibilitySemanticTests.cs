@@ -265,6 +265,58 @@ public sealed class OllamaCompatibilitySemanticTests
         Assert.False(terminal.RootElement.TryGetProperty("eval_duration", out _));
     }
 
+    [Theory]
+    [InlineData(""" "usage":{"prompt_tokens":9,"completion_tokens":2,"total_tokens":99} """, null)]
+    [InlineData(""" "usage":{"prompt_tokens":9,"prompt_tokens":11,"completion_tokens":2} """, null)]
+    [InlineData(""" "usage":{"prompt_tokens":9},"usage":{"completion_tokens":2} """, null)]
+    [InlineData(""" "usage":{"prompt_tokens":-1,"completion_tokens":2} """, 2)]
+    public void Buffered_reply_preserves_text_but_omits_uncertified_usage(string metadata, int? completion)
+    {
+        MethodInfo frame = EndpointType.GetMethod("FrameFromOpenAi", BindingFlags.NonPublic | BindingFlags.Static)!;
+        string body = """{"choices":[{"finish_reason":"stop","message":{"content":"answer"}}],""" + metadata + "}";
+        string translated = (string)frame.Invoke(null, new object[] { "parux-main", "test-clock", body, false, false })!;
+        using JsonDocument document = JsonDocument.Parse(translated);
+        JsonElement result = document.RootElement;
+        Assert.Equal("answer", result.GetProperty("message").GetProperty("content").GetString());
+        Assert.False(result.TryGetProperty("prompt_eval_count", out _));
+        Assert.Equal(completion, result.TryGetProperty("eval_count", out JsonElement actual) ? actual.GetInt32() : null);
+    }
+
+    [Theory]
+    [InlineData("""{"prompt_tokens":9,"completion_tokens":2,"total_tokens":99}""", """{"completion_tokens":2}""", false)]
+    [InlineData("""{"prompt_tokens":9,"total_tokens":11}""", """{"completion_tokens":3}""", false)]
+    [InlineData("""{"prompt_tokens":9,"total_tokens":11}""", """{"completion_tokens":2}""", true)]
+    [InlineData("""{"prompt_tokens":9,"completion_tokens":2}""", """{"completion_tokens":2,"completion_tokens":2}""", false)]
+    [InlineData("""{"prompt_tokens":9,"completion_tokens":2}""", """{"prompt_tokens":8}""", false)]
+    public async Task Streamed_reply_preserves_text_but_requires_coherent_provider_usage(
+        string firstUsage, string laterUsage, bool countsValid)
+    {
+        await using var destination = new MemoryStream();
+        var stream = (Stream)Activator.CreateInstance(
+            StreamTranslatorType, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
+            binder: null, args: new object[] { destination, "parux-main", false, false }, culture: null)!;
+        string sse = "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}],\"usage\":" + firstUsage + "}\n\n" +
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":" + laterUsage + "}\n\n" +
+            "data: [DONE]\n\n";
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(sse));
+        MethodInfo done = StreamTranslatorType.GetMethod("WriteDoneAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        await (Task)done.Invoke(stream, new object[] { CancellationToken.None })!;
+
+        string[] lines = Encoding.UTF8.GetString(destination.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using var content = JsonDocument.Parse(lines[0]);
+        Assert.Equal("answer", content.RootElement.GetProperty("message").GetProperty("content").GetString());
+        using var terminal = JsonDocument.Parse(lines[1]);
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal(countsValid, terminal.RootElement.TryGetProperty("prompt_eval_count", out JsonElement prompt));
+        Assert.Equal(countsValid, terminal.RootElement.TryGetProperty("eval_count", out JsonElement completion));
+        if (countsValid)
+        {
+            Assert.Equal(9, prompt.GetInt32());
+            Assert.Equal(2, completion.GetInt32());
+        }
+    }
+
     [Fact]
     public void Compatibility_discovery_is_versioned_and_keeps_control_plane_closed()
     {

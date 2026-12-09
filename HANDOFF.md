@@ -1,3 +1,17 @@
+## 2026-12-09 -- Do not certify contradictory Ollama token reports
+
+- This commit (base `fe75a0d`) keeps buffered and streamed answer text
+  when optional usage is unknown. A duplicate property, incompatible
+  provider snapshots or contradictory totals cannot produce terminal
+  counters. Consistent partial reports can complete a count only when
+  the missing field is itself reported; the total never fills it in.
+- Eight pre-change failures were reproduced, including duplicated
+  buffered usage that previously prevented a valid answer from being
+  returned. 181 targeted Linux-managed tests passed (0 failures or skips),
+  including adjacent HTTP streaming and cancellation regressions.
+  Native SDK inference, Windows and actual runtime cancellation were
+  NOT RUN in this slice.
+
 ## 2026-12-09 -- Validate live PDH evidence before using dedicated VRAM
 
 - This commit (base `5cd63f5`) accepts both valid PDH counter statuses,
