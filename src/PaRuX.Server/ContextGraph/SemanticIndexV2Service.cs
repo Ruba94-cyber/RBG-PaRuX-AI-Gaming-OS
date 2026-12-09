@@ -353,7 +353,7 @@ ON CONFLICT(alias) DO UPDATE SET
             snapshot.RequireCurrent();
             using SqliteConnection connection = Open();
             RefuseLegacySyncForFreshIntent(connection, repository.Alias, root, cancellationToken);
-            previous = ReadManifest(connection, repository.Alias);
+            previous = ReadManifest(connection, repository.Alias, forceFull);
             pending = ReadPending(connection, repository.Alias);
             // A snapshot may be captured during an earlier publication. Read its final marker
             // under the scope along with the manifest, not from the earlier DTO.
@@ -373,11 +373,16 @@ ON CONFLICT(alias) DO UPDATE SET
             || (!javaScriptProjectionCurrent && JavaScriptDeclarationIndex.SupportsExtension(Path.GetExtension(path).ToLowerInvariant()));
 
         var current = new Dictionary<string, FileFingerprint>(StringComparer.OrdinalIgnoreCase);
+        // The semantic graph and journal use Windows-style case-insensitive identities.
+        // Observe names before the size gate so a skipped alias cannot shadow a small file.
+        var observedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int added = 0, changed = 0, unchanged = 0;
         foreach (string file in EnumerateIndexableFiles(root))
         {
             cancellationToken.ThrowIfCancellationRequested();
             string relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+            if (!observedPaths.Add(relative))
+                throw new InvalidDataException("Repository scan contains ambiguous case-insensitive file paths.");
             FileInfo info = new(file);
             if (info.Length > MaximumIndexedFileBytes) continue;
             if (!previous.TryGetValue(relative, out FileFingerprint? old))
@@ -697,7 +702,7 @@ FROM semantic_repositories r ORDER BY r.alias COLLATE NOCASE;";
     private static SemanticRepositoryRegistrationDto? GetInternal(SqliteConnection connection, string alias) =>
         ListInternal(connection).FirstOrDefault(x => string.Equals(x.Alias, alias, StringComparison.OrdinalIgnoreCase));
 
-    private static Dictionary<string, FileFingerprint> ReadManifest(SqliteConnection connection, string alias)
+    private static Dictionary<string, FileFingerprint> ReadManifest(SqliteConnection connection, string alias, bool forceFull)
     {
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT relative_path,length_bytes,last_write_ticks,sha256 FROM semantic_files WHERE alias=$alias;";
@@ -705,7 +710,14 @@ FROM semantic_repositories r ORDER BY r.alias COLLATE NOCASE;";
         using SqliteDataReader reader = command.ExecuteReader();
         var result = new Dictionary<string, FileFingerprint>(StringComparer.OrdinalIgnoreCase);
         while (reader.Read())
-            result[reader.GetString(0)] = new FileFingerprint(reader.GetInt64(1), reader.GetInt64(2), reader.GetString(3));
+        {
+            if (result.TryAdd(reader.GetString(0), new FileFingerprint(reader.GetInt64(1), reader.GetInt64(2), reader.GetString(3))))
+                continue;
+            // An explicit full rebuild can replace this cache, but it must not use a partial or
+            // arbitrary historical identity. The fresh scan still has to be unambiguous.
+            if (forceFull) return new(StringComparer.OrdinalIgnoreCase);
+            throw new InvalidDataException("Semantic manifest contains ambiguous paths; a verified full rebuild is required.");
+        }
         return result;
     }
 

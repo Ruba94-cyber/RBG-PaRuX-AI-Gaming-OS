@@ -75,6 +75,72 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         Assert.DoesNotContain(index.SearchContext(_repoOne, "old name").RelevantSymbols, value => value.Contains("OldName"));
     }
 
+    public sealed class LinuxCaseAliasTheoryAttribute : TheoryAttribute
+    {
+        public LinuxCaseAliasTheoryAttribute()
+        {
+            if (!OperatingSystem.IsLinux()) Skip = "Requires the case-sensitive Linux repository fixture.";
+        }
+    }
+
+    [LinuxCaseAliasTheory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Scan_refuses_case_aliased_files_before_publishing_any_changes(bool forceFull, bool oversizedAlias)
+    {
+        Write(_repoOne, "src/Widget.cs", "public sealed class PreviouslyIndexedWidget {}");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "one", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "one" } };
+        service.Sync(request);
+        string previousId = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "PreviouslyIndexedWidget").Id;
+
+        if (oversizedAlias)
+        {
+            using var alias = File.Create(Path.Combine(_repoOne, "src", "widget.cs"));
+            alias.SetLength(SemanticIndexV2Service.MaximumIndexedFileBytes + 1);
+        }
+        else Write(_repoOne, "src/widget.cs", "public sealed class ConflictingAlias {}");
+        Write(_repoOne, "src/Unrelated.cs", "public sealed class UnrelatedNewSymbol {}");
+        var effects = new List<string>();
+        index.AfterFileProjectedForTest = effects.Add;
+        request.ForceFull = forceFull;
+        Assert.Contains("ambiguous case-insensitive file paths",
+            Assert.Throws<InvalidDataException>(() => service.Sync(request)).Message);
+        Assert.Empty(effects);
+        Assert.Equal(previousId, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "PreviouslyIndexedWidget").Id);
+        Assert.DoesNotContain(graph.ListEntities("symbol"), item => item.Name is "ConflictingAlias" or "UnrelatedNewSymbol");
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_pending;"));
+        Assert.Equal(1, service.ListRepositories().Single().IndexedFiles);
+    }
+
+    [Fact]
+    public void An_explicit_full_rebuild_replaces_ambiguous_historical_manifest_rows_only_from_a_unique_scan()
+    {
+        Write(_repoOne, "src/Widget.cs", "public sealed class VerifiedWidget {}");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "one", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "one" } };
+        service.Sync(request);
+        ExecuteSemanticSql("INSERT INTO semantic_files SELECT alias,'src/widget.cs',length_bytes,last_write_ticks,sha256 FROM semantic_files;");
+        Assert.Equal(2, service.ListRepositories().Single().IndexedFiles);
+
+        Assert.Contains("a verified full rebuild is required",
+            Assert.Throws<InvalidDataException>(() => service.Sync(request)).Message);
+        Assert.Equal(2, service.ListRepositories().Single().IndexedFiles);
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_pending;"));
+
+        request.ForceFull = true;
+        Assert.True(service.Sync(request).Repositories.Single().FullRebuild);
+        Assert.Equal(1, service.ListRepositories().Single().IndexedFiles);
+        Assert.Single(graph.ListEntities("symbol"), item => item.Name == "VerifiedWidget");
+    }
+
     [Fact]
     public void Missing_parser_witness_projects_unchanged_CSharp_without_reprojecting_other_languages()
     {

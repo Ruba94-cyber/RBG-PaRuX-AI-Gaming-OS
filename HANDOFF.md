@@ -1,3 +1,17 @@
+## 2026-12-09 -- Reject ambiguous file identities before semantic publication
+
+- Case-colliding live paths fail before publishing that repository's index, even when
+  one alias exceeds the indexable byte limit. Normal sync also refuses a
+  case-ambiguous historical manifest instead of selecting an arbitrary row.
+  An explicit full rebuild may replace those cache rows only after a unique
+  live scan. The original workspace files are never modified.
+- Three negative cases reproduced on the previous build. 75 targeted Linux
+  Release tests passed (0 failures or skips). A separate 50,000-file synthetic
+  six-language benchmark passed: 53.083 s initial, 3.324 s incremental for
+  500 edits plus 50 additions and removals each, 0.259 s no-op, and 25/25
+  preplanted queries at both top 1 and top 5. This is not a comparative
+  claim. Native NTFS and case-only rename acceptance were NOT RUN.
+
 ## 2026-12-09 -- Score exact structured answers and retire older qualification authority
 
 - General Chat qualification v4 uses [exact JSON numeric equivalence](https://learn.microsoft.com/en-us/dotnet/api/system.text.json.jsonelement.deepequals?view=net-10.0)
