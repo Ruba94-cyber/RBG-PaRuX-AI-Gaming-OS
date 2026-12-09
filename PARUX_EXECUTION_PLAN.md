@@ -227,7 +227,9 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 - Server xUnit: `tools\validation-runs\run-server-tests-throttled.ps1` (this PC has powered off under full load).
   Run it alone in native Windows x64 PowerShell 7. The runner caps inherited CPU affinity, build and xUnit
   workers, checks free RAM before building and each batch, and only reuses progress markers from the same
-  full commit and a clean checkout. Dirty runs are isolated diagnostics. Verify the native wrapper under
+  full commit and a clean checkout, with a passing TRX and matching digest. Only nonempty batches
+  from the compiled discovery snapshot are executed; a zero exit without evidence cannot advance progress.
+  Dirty runs are isolated diagnostics. Verify the native wrapper under
   restricted affinity and after interruption; the portable policy fixtures do not execute Windows tests.
   The testhost owns one fresh receipt-marked data root; it does not sweep shared TEMP. A crash may leave that root.
 - Claude Desktop is an MSIX app: processes it starts have `%LOCALAPPDATA%` writes redirected into its package folder.

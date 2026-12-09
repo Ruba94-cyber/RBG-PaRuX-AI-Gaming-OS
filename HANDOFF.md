@@ -1,3 +1,16 @@
+## 2026-12-09 -- Recheck passing TRX before resuming throttled tests
+
+- Discover fully qualified methods from the built assembly using the
+  [VSTest inventory command](https://github.com/microsoft/vstest/blob/main/docs/commandline.md).
+  Count repeated theory methods once and run only nonempty batches. A
+  zero exit without admissible results cannot mark a batch passed.
+  Clean-source resume rechecks the bound TRX digest and positive report;
+  this is a diagnostic checkpoint, not method-level or native certification.
+- Portable PowerShell discovery, resume, source-scope and TRX fixtures
+  passed. The actual compiled Linux assembly supplied 13,120 distinct
+  methods across 24 nonempty batches. Native Windows execution, sleep
+  or shutdown recovery, and the broad test suite remain NOT RUN.
+
 ## 2026-12-09 -- Validate the bounded Google Desktop loopback response
 
 - The internal adapter accepts only the owned IPv4 loopback target, the
