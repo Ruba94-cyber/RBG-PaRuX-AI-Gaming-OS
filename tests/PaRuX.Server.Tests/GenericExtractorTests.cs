@@ -451,18 +451,11 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Contains("log.txt.gz!log.txt", Headings(g));
     }
 
-    [Fact]
+    [WindowsFact("The two-member solid 7z fixture requires the native Windows contained worker.")]
     public void SevenZip_lists_and_reads_multiple_entries_with_virtual_citations()
     {
         const string archiveName = "notes.7z";
-        // Valid 7z generated from two synthetic text files using libarchive.
-        // Keep the 7z bytes inline so the regression never needs an archiver installed.
-        byte[] archive = Convert.FromBase64String(
-            "N3q8ryccAAP/20TotAAAAAAAAAAgAAAAAAAAALhBsBUAEYgG55oIw6zmB9G/HwPS6HI8H104Hiz61j+fQl6I9g2rMRtVSr0b" +
-            "4oNL5y6YbjkIgheWoIe9JJjHcBFK47k/NCv3vhB2f/7FpIAAAIEzB64P0oDrvUDAkNNDxOH56LIAWSk2gkumQWawsSOI7xls" +
-            "OOS+zIwmanIwxOWBOsOFSEmMogTQLKrgOzWA38wVQRDGORD8+8rRVpNqxrzK8kIXHfdoPkfGCr3B3abRH1P//1tUAAAXBksB" +
-            "CWkABwsBAAEjAwEBBV0AAIAADHYKASK7Kj0AAA==");
-        File.WriteAllBytes(P(archiveName), archive);
+        File.WriteAllBytes(P(archiveName), TwoMemberSolidArchive());
 
         var doc = StructuredDocumentExtractor.Extract(P(archiveName));
 
@@ -500,17 +493,11 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
     }
 
-    [Fact]
+    [WindowsFact("The solid 7z truncation fixture requires the native Windows contained worker.")]
     public void Solid_SevenZip_stops_at_an_unread_member_and_preserves_accepted_entries()
     {
         const string archiveName = "solid.7z";
-        // Solid 7z generated with libarchive from the harmless agenda, cover marker and final note.
-        byte[] archive = Convert.FromBase64String(
-            "N3q8ryccAANyZGgq2wAAAAAAAAAhAAAAAAAAAFgo+eEAIJnIpxCTB5BhPSbRiKu3FYI4tF1zkJv/vw8R6CqqryVMJ3ESKKi8" +
-            "+Vvy7V8qW5dHU4hMLSmuPg/Fpj7z1eygAAi5gbPISKU5ZprwWEkpr78In4c7cW3fsHz+D/ifaHcvjNUB//C+6AAAAIEzB64P" +
-            "1AQFPUDAkNNDxOH56FHVd/gNZCYha605uZ928ZKFKC7RXF0hbof+/uh3lTeC2/62fbcQraqcpMAT8FkB6SksuAfpA0TbEroQ" +
-            "GRFiVJIFt4l/gNypuIzmn3NoqbCV0cR1ClGGn6wf//6eNAAXBmkBCXIABwsBAAEjAwEBBV0AAIAADICFCgHLw7JdAAA=");
-        File.WriteAllBytes(P(archiveName), archive);
+        File.WriteAllBytes(P(archiveName), ThreeMemberSolidArchive());
         using (var metadata = SevenZipArchive.OpenArchive(P(archiveName)))
             Assert.True(metadata.IsSolid);
 
@@ -526,6 +513,53 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.DoesNotContain("later.txt", doc.FullText);
         Assert.DoesNotContain("Later solid entry was not indexed", doc.FullText);
         Assert.Equal(P(archiveName), Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
+    }
+
+    // These are actual solid archives produced by libarchive from synthetic
+    // text, kept inline so no archive creation tool or worker is needed.
+    private static byte[] TwoMemberSolidArchive() => Convert.FromBase64String(
+            "N3q8ryccAAP/20TotAAAAAAAAAAgAAAAAAAAALhBsBUAEYgG55oIw6zmB9G/HwPS6HI8H104Hiz61j+fQl6I9g2rMRtVSr0b" +
+            "4oNL5y6YbjkIgheWoIe9JJjHcBFK47k/NCv3vhB2f/7FpIAAAIEzB64P0oDrvUDAkNNDxOH56LIAWSk2gkumQWawsSOI7xls" +
+            "OOS+zIwmanIwxOWBOsOFSEmMogTQLKrgOzWA38wVQRDGORD8+8rRVpNqxrzK8kIXHfdoPkfGCr3B3abRH1P//1tUAAAXBksB" +
+            "CWkABwsBAAEjAwEBBV0AAIAADHYKASK7Kj0AAA==");
+
+    private static byte[] ThreeMemberSolidArchive() => Convert.FromBase64String(
+            "N3q8ryccAANyZGgq2wAAAAAAAAAhAAAAAAAAAFgo+eEAIJnIpxCTB5BhPSbRiKu3FYI4tF1zkJv/vw8R6CqqryVMJ3ESKKi8" +
+            "+Vvy7V8qW5dHU4hMLSmuPg/Fpj7z1eygAAi5gbPISKU5ZprwWEkpr78In4c7cW3fsHz+D/ifaHcvjNUB//C+6AAAAIEzB64P" +
+            "1AQFPUDAkNNDxOH56FHVd/gNZCYha605uZ928ZKFKC7RXF0hbof+/uh3lTeC2/62fbcQraqcpMAT8FkB6SksuAfpA0TbEroQ" +
+            "GRFiVJIFt4l/gNypuIzmn3NoqbCV0cR1ClGGn6wf//6eNAAXBmkBCXIABwsBAAEjAwEBBV0AAIAADICFCgHLw7JdAAA=");
+
+    private sealed class NonWindowsSolidArchiveTheoryAttribute : TheoryAttribute
+    {
+        public NonWindowsSolidArchiveTheoryAttribute()
+        {
+            if (OperatingSystem.IsWindows()) Skip = "This checks the containment-unavailable path on non-Windows.";
+        }
+    }
+
+    [NonWindowsSolidArchiveTheory]
+    [InlineData(false, "Water the basil on Fridays.")]
+    [InlineData(true, "read the library minutes")]
+    public void A_solid_7z_without_Windows_containment_does_not_index_member_contents(
+        bool threeMembers, string privateMemberText)
+    {
+        byte[] source = threeMembers ? ThreeMemberSolidArchive() : TwoMemberSolidArchive();
+        string path = P("protected.7z");
+        File.WriteAllBytes(path, source);
+        using (var metadata = SevenZipArchive.OpenArchive(path))
+            Assert.True(metadata.IsSolid);
+
+        var doc = StructuredDocumentExtractor.Extract(path);
+
+        Assert.Equal(DocumentTier.MetadataOnly, doc.Tier);
+        Assert.True(doc.Truncated);
+        Assert.Contains("Solid 7z archive requires Windows contained worker.", doc.Note, StringComparison.Ordinal);
+        Assert.DoesNotContain(doc.Segments, segment => segment.Position?.ArchiveMemberPath.IsDefaultOrEmpty == false
+            || segment.Position?.Heading?.Contains('!') == true);
+        Assert.DoesNotContain(privateMemberText, doc.FullText, StringComparison.Ordinal);
+        Assert.DoesNotContain("An ordinary unsupported cover marker", doc.FullText, StringComparison.Ordinal);
+        Assert.Equal(source, File.ReadAllBytes(path));
+        Assert.Equal(path, Assert.Single(Directory.EnumerateFileSystemEntries(_dir)));
     }
 
     [Fact]

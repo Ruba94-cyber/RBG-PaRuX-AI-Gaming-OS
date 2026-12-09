@@ -1,3 +1,23 @@
+## 2026-12-09 -- Restore reliable platform and parser coverage contracts
+
+- Exact Linux critical diagnostic on `56ea1ca5` recorded 4,098 / 4,755
+  instrumented branches (86.18%, below 90%), 2,944 passed, four failed
+  and 25 skipped. Raw Coverlet method counts agree, and both assemblies
+  were restored byte-for-byte. This is neither a pass nor native scope.
+- This commit (base `56ea1ca5`) separates three Windows-only archive
+  command/contained-worker cases from portable checks without dropping
+  their native assertions. Real solid fixtures verify metadata-only
+  refusal without decoding or publishing members when containment is
+  unavailable. Portable command fixtures exercise packaged/fallback
+  selection and quoting without replacing or launching the native app.
+- The graph source contract now checks the actual typed-parser wiring,
+  exact fingerprints and that only stable files with available optional
+  workers get additional declarations. It still rejects unchecked
+  incremental writers; no index implementation was weakened.
+- 106 focused managed tests passed, with 3 explicitly skipped;
+  native contained archive processing remains NOT RUN. The unchanged
+  critical instrumented partition still needs an exact-source rerun.
+
 ## 2026-12-09 -- Withhold inconsistent publisher evidence in explicit media search
 
 - This commit (base `e1562546`) refuses duplicate observations of a

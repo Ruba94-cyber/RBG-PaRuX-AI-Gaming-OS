@@ -159,16 +159,48 @@ public sealed class CriticalBranchCoverageWave1Tests : IDisposable
     // -------------------------------------------------------------------------
 
     [Fact]
-    public void WindowsContainedArchiveWorkerLauncher_scrubs_environment_and_resolves_command()
+    public void WindowsContainedArchiveWorkerLauncher_scrubs_environment_without_resolving_a_host()
     {
         Dictionary<string, string> env = WindowsContainedArchiveWorkerLauncher.BuildScrubbedEnvironmentMap();
         Assert.Equal("0", env["DOTNET_EnableDiagnostics"]);
         Assert.Equal("1", env["PARUX_CORPORATE"]);
         Assert.Equal("1", env["PARUX_ARCHIVE_WORKER"]);
         Assert.False(env.ContainsKey("OPENAI_API_KEY"));
+    }
+
+    [WindowsFact("The installed Windows archive worker command must be confirmed on a native Windows host.")]
+    public void WindowsContainedArchiveWorkerLauncher_resolves_the_native_command()
+    {
         Assert.True(WindowsContainedArchiveWorkerLauncher.TryResolveWorkerCommand(out string exe, out string args));
-        Assert.False(string.IsNullOrWhiteSpace(exe));
+        Assert.True(File.Exists(exe));
         Assert.Contains("--archive-worker", args);
+    }
+
+    [Fact]
+    public void Archive_worker_command_selection_quotes_the_dll_and_prefers_a_self_contained_host()
+    {
+        string baseDir = Path.Combine(_root, "staged worker");
+        Directory.CreateDirectory(baseDir);
+        string dll = Path.Combine(baseDir, "PaRuX.Server.dll");
+        string selfContained = Path.Combine(baseDir, "PaRuX.Server.exe");
+        string dotnet = Path.Combine(_root, "dotnet.exe");
+        // These are inert fixtures for argument selection, never executables.
+        File.WriteAllText(dll, "test marker");
+        Assert.False(WindowsContainedArchiveWorkerLauncher.TryResolveWorkerCommand(baseDir, () => null,
+            out string missingExe, out string missingArgs));
+        Assert.Empty(missingExe);
+        Assert.Empty(missingArgs);
+        Assert.True(WindowsContainedArchiveWorkerLauncher.TryResolveWorkerCommand(baseDir, () => dotnet,
+            out string argsHost, out string quotedArgs));
+        Assert.Equal(dotnet, argsHost);
+        Assert.Equal("\"" + dll + "\" --archive-worker", quotedArgs);
+
+        File.WriteAllText(selfContained, "test marker");
+        Assert.True(WindowsContainedArchiveWorkerLauncher.TryResolveWorkerCommand(baseDir,
+            () => throw new InvalidOperationException("The standalone app does not search for dotnet."),
+            out string localHost, out string localArgs));
+        Assert.Equal(selfContained, localHost);
+        Assert.Equal("--archive-worker", localArgs);
     }
 
     [Fact]

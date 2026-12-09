@@ -201,9 +201,14 @@ internal sealed class WindowsContainedArchiveWorkerLauncher : IArchiveWorkerSupe
                     _ => ArchiveWorkerExitObservation.Unknown
                 }, cleanupDeadline);
 
-    internal static bool TryResolveWorkerCommand(out string executable, out string arguments)
+    internal static bool TryResolveWorkerCommand(out string executable, out string arguments) =>
+        TryResolveWorkerCommand(AppContext.BaseDirectory, FindDotnetHost, out executable, out arguments);
+
+    // Keep host discovery at the Windows entry point while allowing the
+    // command selection and quoting rules to be exercised without a launch.
+    internal static bool TryResolveWorkerCommand(string baseDir, Func<string?> findDotnetHost,
+        out string executable, out string arguments)
     {
-        string baseDir = AppContext.BaseDirectory;
         string serverExe = Path.Combine(baseDir, "PaRuX.Server.exe");
         if (File.Exists(serverExe))
         {
@@ -214,7 +219,7 @@ internal sealed class WindowsContainedArchiveWorkerLauncher : IArchiveWorkerSupe
         string serverDll = Path.Combine(baseDir, "PaRuX.Server.dll");
         if (File.Exists(serverDll))
         {
-            string? dotnetExe = FindDotnetHost();
+            string? dotnetExe = findDotnetHost();
             if (!string.IsNullOrEmpty(dotnetExe))
             {
                 executable = dotnetExe;

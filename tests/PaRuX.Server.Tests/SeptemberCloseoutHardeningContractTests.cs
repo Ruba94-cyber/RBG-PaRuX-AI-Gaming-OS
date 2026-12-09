@@ -69,15 +69,16 @@ public sealed class SeptemberCloseoutHardeningContractTests
         string normalizedSemantic = string.Join(' ', semantic.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         Assert.Contains("string? ExpectedHash(string path) => current.TryGetValue(path, out var fingerprint) ? fingerprint.Sha256 : null;",
             normalizedSemantic, StringComparison.Ordinal);
-        Assert.Contains("_index.ReindexVerifiedFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved, cancellationToken, ExpectedHash);",
+        Assert.Contains("_index.ReindexVerifiedFiles(root, graphChangedPaths.Where(current.ContainsKey), graphRemoved, cancellationToken, ExpectedHash, typeScript, python);",
             normalizedSemantic, StringComparison.Ordinal);
-        // The parser refresh covers C# and JavaScript. Changed or pending files
-        // still go through replacement; append-only refresh is only for stable bytes.
-        Assert.Contains("csharpProjectionCurrent && javaScriptProjectionCurrent ? Array.Empty<string>() : current",
+        // Changed or pending files still use fingerprint-bound replacement.
+        // Stable files refresh only the required declarations; optional
+        // syntax cannot be credited if the corresponding worker is unavailable.
+        Assert.Contains("bool refreshAnyDeclarations = !csharpProjectionCurrent || !javaScriptProjectionCurrent || (mayHaveTypeScript && !typeScriptProjectionCurrent) || (mayHavePython && !pythonProjectionCurrent);",
             normalizedSemantic, StringComparison.Ordinal);
         Assert.Contains(".Where(pair => NeedsProjectionRefresh(pair.Key) && !pending.Contains(pair.Key) && !BytesChanged(pair))",
             normalizedSemantic, StringComparison.Ordinal);
-        Assert.Contains("if (!full && declarationRefresh.Length > 0) _index.AppendVerifiedDeclarations(root, declarationRefresh, cancellationToken, ExpectedHash);",
+        Assert.Contains("if (!full && declarationRefresh.Length > 0) _index.AppendVerifiedDeclarations(root, declarationRefresh.Where(path => (!IsTypeScript(path) || typeScript?.IsAvailable == true) && (!IsPython(path) || python?.IsAvailable == true)), cancellationToken, ExpectedHash, typeScript, python);",
             normalizedSemantic, StringComparison.Ordinal);
         // The legacy full-rebuild branch still projects current.Keys. The
         // incremental batch must not switch back to the unchecked overload.

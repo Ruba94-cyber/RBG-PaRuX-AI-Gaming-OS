@@ -17,6 +17,12 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
 - **Published:** `v5.0.0` (2026-12-08), tag on `24aaa1fe`: signed MSI, signed update manifest, signed APK, Windows SBOM.
   Every gate passed on that exact commit (numbers in HANDOFF.md); the release notes list every owner-only check as NOT
   RUN. Corporate Lite (3.5 GB ZIP) passed acceptance but is not a GitHub asset (over the 2 GB limit).
+- **Current managed diagnostic (not a Windows gate):** on `56ea1ca5`, the six-pattern critical scope recorded
+  4,098 / 4,755 branches (86.18%, below 90%) with 2,944 passed, 4 failed and 25 skipped. Three failures assumed
+  Windows archive capabilities on Linux and one asserted superseded repository-index source wiring. The focused
+  repairs retain native cases and exercise explicit portable refusal; remeasure the identical scope on the next
+  exact revision. This is diagnostic only and does not replace Windows tests or release coverage.
+
 - **Reference PC:** Windows 11 Home, RTX 5080 16 GB (USB4 eGPU) + Radeon 780M, 26 GB RAM, Stadia pad, Playnite.
   No Hyper-V/Sandbox, no Android phone or emulator attached.
 
