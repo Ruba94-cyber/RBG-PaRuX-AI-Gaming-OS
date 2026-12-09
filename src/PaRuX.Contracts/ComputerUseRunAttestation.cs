@@ -40,7 +40,11 @@ internal static class ComputerUseRunAttestation
         Verify(trustedKey, taskId, resultJson, now, out _);
 
     internal static bool Verify(ECDsa trustedKey, string taskId, string resultJson, DateTimeOffset now,
-        out bool hasActionSet, Guid? expectedRunId = null)
+        out bool hasActionSet, Guid? expectedRunId = null) =>
+        VerifyCore(trustedKey, taskId, resultJson, now, out hasActionSet, expectedRunId, requireActionSetShape: false);
+
+    private static bool VerifyCore(ECDsa trustedKey, string taskId, string resultJson, DateTimeOffset now,
+        out bool hasActionSet, Guid? expectedRunId, bool requireActionSetShape)
     {
         hasActionSet = false;
         if (trustedKey.KeySize != 256 || !CanonicalTaskId(taskId)
@@ -79,13 +83,22 @@ internal static class ComputerUseRunAttestation
                 || !string.Equals(receiptText, JsonSerializer.Serialize(typed, WireOptions), StringComparison.Ordinal))
                 return false;
 
+            bool actionsSupplied = root.TryGetProperty("guiActionAttestations", out JsonElement actions)
+                && actions.ValueKind != JsonValueKind.Null;
+            bool boundedActionArray = actionsSupplied && actions.ValueKind == JsonValueKind.Array
+                && actions.GetArrayLength() is > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals;
+            // A missing or explicit null set is historical run-only evidence. Any supplied
+            // set must belong to the signed run's exact ordinal context before admission;
+            // a malformed set must not be silently reclassified as historical evidence.
+            if (requireActionSetShape && actionsSupplied && (!boundedActionArray
+                    || typed.ActionDeliveryOrdinalMask is not uint || actions.GetArrayLength() != typed.ActionsAttempted))
+                return false;
+
             Span<byte> signature = stackalloc byte[64];
-            bool verified = Convert.TryFromBase64String(encoded, signature, out int bytes) && bytes == signature.Length
+            bool verified = TryDecodeCanonicalSignature(encoded, signature)
                 && trustedKey.VerifyData(Message(taskId, runId, seconds, receiptText), signature,
                     HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-            hasActionSet = verified && root.TryGetProperty("guiActionAttestations", out JsonElement actions)
-                && actions.ValueKind == JsonValueKind.Array
-                && actions.GetArrayLength() is > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals;
+            hasActionSet = verified && boundedActionArray;
             return verified;
         }
         catch (Exception ex) when (ex is JsonException or CryptographicException or FormatException or ArgumentException or InvalidOperationException)
@@ -101,7 +114,7 @@ internal static class ComputerUseRunAttestation
     {
         if (expectedRun == Guid.Empty || expectedActionCount is <= 0 or > ComputerUseActionDeliveryPolicy.MaximumActionOrdinals)
             return false;
-        return Verify(trustedKey, taskId, resultJson, now, out bool actionsPresent, expectedRun)
+        return VerifyCore(trustedKey, taskId, resultJson, now, out bool actionsPresent, expectedRun, requireActionSetShape: true)
             && actionsPresent == expectedActionCount.HasValue
             && (expectedActionCount is null || VerifyActions(trustedKey, taskId, resultJson, now, expectedRun) == expectedActionCount);
     }
@@ -136,7 +149,8 @@ internal static class ComputerUseRunAttestation
     internal static int? VerifyActions(ECDsa key, string taskId, string resultJson, DateTimeOffset now,
         Guid? expectedRunId = null)
     {
-        if (!Verify(key, taskId, resultJson, now, out _, expectedRunId)) return null;
+        if (!VerifyCore(key, taskId, resultJson, now, out bool actionsPresent, expectedRunId, requireActionSetShape: true)
+            || !actionsPresent) return null;
         try
         {
             using JsonDocument document = JsonDocument.Parse(resultJson);
@@ -170,7 +184,7 @@ internal static class ComputerUseRunAttestation
                         (dispatched ? JsonValueKind.True : JsonValueKind.False)
                     || !row.TryGetProperty("signature", out JsonElement s) || s.ValueKind != JsonValueKind.String
                     || s.GetString() is not { Length: 88 } encoded
-                    || !Convert.TryFromBase64String(encoded, signature, out int bytes) || bytes != signature.Length)
+                    || !TryDecodeCanonicalSignature(encoded, signature))
                     return null;
                 int fields = 0;
                 foreach (JsonProperty _ in row.EnumerateObject()) fields++;
@@ -185,6 +199,14 @@ internal static class ComputerUseRunAttestation
         {
             return null;
         }
+    }
+
+    private static bool TryDecodeCanonicalSignature(string encoded, Span<byte> signature)
+    {
+        Span<char> canonical = stackalloc char[88];
+        return Convert.TryFromBase64String(encoded, signature, out int bytes) && bytes == signature.Length
+            && Convert.TryToBase64Chars(signature, canonical, out int written) && written == canonical.Length
+            && encoded.AsSpan().SequenceEqual(canonical);
     }
 
     private static string ReceiptDigest(string receipt) =>

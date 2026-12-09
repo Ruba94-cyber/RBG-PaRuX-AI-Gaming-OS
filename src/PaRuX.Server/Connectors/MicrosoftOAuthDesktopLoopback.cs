@@ -1,7 +1,43 @@
 namespace PaRuX.Server.Connectors;
 
-internal sealed record MicrosoftOAuthDesktopLoopbackResult(MicrosoftOAuthCallbackStatus Status,
-    MicrosoftOAuthCallbackAuthorization? Authorization = null);
+internal sealed class MicrosoftOAuthDesktopLoopbackResult(MicrosoftOAuthCallbackStatus status,
+    MicrosoftOAuthDesktopLoopbackResult.Handoff? handoff = null)
+{
+    internal MicrosoftOAuthCallbackStatus Status { get; } = status;
+
+    // The callback status is a browser receipt, not permission to exchange a code.
+    internal MicrosoftOAuthCallbackAuthorization? TryTakeAuthorization(Guid verifiedOwnerSession,
+        CancellationToken verifiedOwnerEpoch) => handoff?.TryTake(verifiedOwnerSession, verifiedOwnerEpoch);
+
+    internal sealed class Handoff(MicrosoftOAuthCallbackAuthorization authorization, Guid ownerSession,
+        CancellationToken ownerEpoch, CancellationToken internetEpoch, CancellationToken caller,
+        TimeProvider clock, long started)
+    {
+        private MicrosoftOAuthCallbackAuthorization? _authorization = authorization;
+
+        private bool IsCurrent()
+        {
+            TimeSpan elapsed = clock.GetElapsedTime(started);
+            return !ownerEpoch.IsCancellationRequested && !internetEpoch.IsCancellationRequested
+                && !caller.IsCancellationRequested && elapsed >= TimeSpan.Zero
+                && elapsed < MicrosoftOAuthTransactions.Lifetime;
+        }
+
+        internal MicrosoftOAuthCallbackAuthorization? TryTake(Guid requestedOwner, CancellationToken requestedEpoch)
+        {
+            if (requestedOwner != ownerSession || requestedEpoch != ownerEpoch) return null;
+            if (!IsCurrent())
+            {
+                Interlocked.Exchange(ref _authorization, null);
+                return null;
+            }
+            // Only the exact owner can consume this handoff, once. The exchange
+            // adapter must still use the same epochs to fence any later network work.
+            MicrosoftOAuthCallbackAuthorization? value = Interlocked.Exchange(ref _authorization, null);
+            return IsCurrent() ? value : null;
+        }
+    }
+}
 
 /// <summary>One reviewed Microsoft native authorization callback. The caller must pass a
 /// verified local owner/role epoch and publisher-approved registration; this has no public
@@ -11,19 +47,22 @@ internal static class MicrosoftOAuthDesktopLoopback
     internal static async Task<MicrosoftOAuthDesktopLoopbackResult> ReadOnceAsync(
         MicrosoftOAuthTransactions.Binding binding, Guid verifiedOwnerSession, CancellationToken ownerEpoch,
         bool reviewed, InternetSettingsService internet, Action<Uri> reviewAuthorization,
-        CancellationToken caller = default)
+        CancellationToken caller = default, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(reviewAuthorization);
+        TimeProvider time = clock ?? TimeProvider.System;
+        long startedAt = time.GetTimestamp();
         CancellationToken internetEpoch = internet.SwitchOffToken;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(caller, ownerEpoch, internetEpoch);
         lifetime.CancelAfter(MicrosoftOAuthTransactions.Lifetime);
         CancellationToken ct = lifetime.Token;
         if (ct.IsCancellationRequested) return new(MicrosoftOAuthCallbackStatus.Cancelled);
-        if (!reviewed || verifiedOwnerSession != binding.OwnerSessionId || !internet.GetEnabled() ||
+        if (!reviewed || verifiedOwnerSession != binding.OwnerSessionId || !ownerEpoch.CanBeCanceled ||
+            !internet.GetEnabled() ||
             !MicrosoftOAuthTransactions.ValidBinding(binding))
             return new(MicrosoftOAuthCallbackStatus.Rejected);
         int expectedPort = new Uri(binding.RedirectUri).Port;
-        using var transactions = new MicrosoftOAuthTransactions();
+        using var transactions = new MicrosoftOAuthTransactions(time);
         await using WebApplication app = DesktopOAuthLoopbackHost.Create(expectedPort);
         var completion = new TaskCompletionSource<MicrosoftOAuthDesktopLoopbackResult>(
             TaskCreationOptions.RunContinuationsAsynchronously);
@@ -88,7 +127,9 @@ internal static class MicrosoftOAuthDesktopLoopback
             {
                 await DesktopOAuthLoopbackHost.FinishBrowserReplyAsync(context, request.Token).ConfigureAwait(false);
                 completion.TrySetResult(request.IsCancellationRequested
-                    ? new(MicrosoftOAuthCallbackStatus.Cancelled) : new(status, code));
+                    ? new(MicrosoftOAuthCallbackStatus.Cancelled)
+                    : new(status, code is null ? null : new MicrosoftOAuthDesktopLoopbackResult.Handoff(
+                        code, verifiedOwnerSession, ownerEpoch, internetEpoch, caller, time, startedAt)));
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException)
             {

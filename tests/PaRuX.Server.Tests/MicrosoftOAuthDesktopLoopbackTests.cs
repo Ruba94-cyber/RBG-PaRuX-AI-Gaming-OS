@@ -48,8 +48,13 @@ public sealed class MicrosoftOAuthDesktopLoopbackTests : IDisposable
 
         MicrosoftOAuthDesktopLoopbackResult outcome = await run.WaitAsync(limit.Token);
         Assert.Equal(MicrosoftOAuthCallbackStatus.CodeAccepted, outcome.Status);
-        Assert.Equal("synthetic-code", outcome.Authorization?.Code);
-        Assert.Equal(43, outcome.Authorization?.Exchange.CodeVerifier.Length);
+        using var wrongEpoch = new CancellationTokenSource();
+        Assert.Null(outcome.TryTakeAuthorization(Guid.NewGuid(), _role.Token));
+        Assert.Null(outcome.TryTakeAuthorization(_owner, wrongEpoch.Token));
+        MicrosoftOAuthCallbackAuthorization? handoff = outcome.TryTakeAuthorization(_owner, _role.Token);
+        Assert.Equal("synthetic-code", handoff?.Code);
+        Assert.Equal(43, handoff?.Exchange.CodeVerifier.Length);
+        Assert.Null(outcome.TryTakeAuthorization(_owner, _role.Token));
         Assert.DoesNotContain("synthetic-code", outcome.ToString());
         using var replay = Client(callback);
         await Assert.ThrowsAsync<HttpRequestException>(() => replay.GetAsync(receipt, limit.Token));
@@ -66,7 +71,7 @@ public sealed class MicrosoftOAuthDesktopLoopbackTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         MicrosoftOAuthDesktopLoopbackResult outcome = await run.WaitAsync(limit.Token);
         Assert.Equal(MicrosoftOAuthCallbackStatus.ProviderDenied, outcome.Status);
-        Assert.Null(outcome.Authorization);
+        Assert.Null(outcome.TryTakeAuthorization(_owner, _role.Token));
     }
 
     [Theory]
@@ -79,7 +84,7 @@ public sealed class MicrosoftOAuthDesktopLoopbackTests : IDisposable
         if (ownerChanged) _role.Cancel(); else _internet.SetEnabled(false);
         var outcome = await run.WaitAsync(limit.Token);
         Assert.Equal(MicrosoftOAuthCallbackStatus.Cancelled, outcome.Status);
-        Assert.Null(outcome.Authorization);
+        Assert.Null(outcome.TryTakeAuthorization(_owner, _role.Token));
         using var client = Client(callback);
         await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(callback.AbsolutePath, limit.Token));
     }
@@ -97,9 +102,48 @@ public sealed class MicrosoftOAuthDesktopLoopbackTests : IDisposable
             var result = await MicrosoftOAuthDesktopLoopback.ReadOnceAsync(binding, owner, _role.Token,
                 reviewed, _internet, _ => shown = true, limit.Token);
             Assert.Equal(MicrosoftOAuthCallbackStatus.Rejected, result.Status);
-            Assert.Null(result.Authorization);
+            Assert.Null(result.TryTakeAuthorization(_owner, _role.Token));
         }
         Assert.False(shown);
+    }
+
+    [Theory]
+    [InlineData("role")]
+    [InlineData("internet")]
+    [InlineData("caller")]
+    [InlineData("expiry")]
+    public async Task Accepted_but_unclaimed_callback_is_unavailable_after_its_scope_ends(string boundary)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var flow = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+        TestClock time = new();
+        var (run, callback, state) = await OpenAsync(flow.Token, time);
+        using var client = Client(callback);
+        using HttpResponseMessage response = await client.GetAsync(
+            callback.AbsolutePath + "?code=withheld-fixture&state=" + state, limit.Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var outcome = await run.WaitAsync(limit.Token);
+        Assert.Equal(MicrosoftOAuthCallbackStatus.CodeAccepted, outcome.Status);
+        switch (boundary)
+        {
+            case "role": _role.Cancel(); break;
+            case "internet":
+                _internet.SetEnabled(false);
+                _internet.SetEnabled(true); // A new network approval cannot restore this code.
+                break;
+            case "caller": flow.Cancel(); break;
+            case "expiry": time.Advance(MicrosoftOAuthTransactions.Lifetime); break;
+        }
+        Assert.Null(outcome.TryTakeAuthorization(_owner, _role.Token));
+        Assert.Null(outcome.TryTakeAuthorization(_owner, _role.Token));
+    }
+
+    private sealed class TestClock : TimeProvider
+    {
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+        internal void Advance(TimeSpan elapsed) => Interlocked.Add(ref _ticks, elapsed.Ticks);
     }
 
     [Fact]
@@ -122,7 +166,7 @@ public sealed class MicrosoftOAuthDesktopLoopbackTests : IDisposable
         MicrosoftOAuthTransactions.MailReadBasicScope);
 
     private async Task<(Task<MicrosoftOAuthDesktopLoopbackResult> Run, Uri Callback, string State)> OpenAsync(
-        CancellationToken ct)
+        CancellationToken ct, TimeProvider? clock = null)
     {
         int port;
         using (var reservation = new TcpListener(IPAddress.Loopback, 0))
@@ -133,7 +177,7 @@ public sealed class MicrosoftOAuthDesktopLoopbackTests : IDisposable
         var binding = MakeBinding(port);
         var ready = new TaskCompletionSource<Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<MicrosoftOAuthDesktopLoopbackResult> run = MicrosoftOAuthDesktopLoopback.ReadOnceAsync(
-            binding, _owner, _role.Token, true, _internet, uri => ready.TrySetResult(uri), ct);
+            binding, _owner, _role.Token, true, _internet, uri => ready.TrySetResult(uri), ct, clock);
         if (await Task.WhenAny(ready.Task, run).WaitAsync(ct) == run && !ready.Task.IsCompleted)
             throw new InvalidOperationException("The private synthetic listener did not start.");
         Uri intent = await ready.Task;

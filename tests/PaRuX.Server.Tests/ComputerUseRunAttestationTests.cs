@@ -194,6 +194,32 @@ public sealed class ComputerUseRunAttestationTests
             changed.ToJsonString(Wire), Stamp, 3));
     }
 
+    [Theory]
+    [InlineData("legacy-null", true)]
+    [InlineData("legacy-absent", true)]
+    [InlineData("empty", false)]
+    [InlineData("wrong-type", false)]
+    [InlineData("wrong-length", false)]
+    public void Accepted_run_only_envelope_requires_an_actually_absent_action_set(string shape, bool admitted)
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt receipt = ThreeAttempts(cancelled: false);
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt));
+        JsonObject payload = JsonNode.Parse(ActionEnvelope(receipt, run, null))!.AsObject();
+        switch (shape)
+        {
+            case "legacy-absent": payload.Remove("guiActionAttestations"); break;
+            case "empty": payload["guiActionAttestations"] = new JsonArray(); break;
+            case "wrong-type": payload["guiActionAttestations"] = new JsonObject(); break;
+            case "wrong-length": payload["guiActionAttestations"] = new JsonArray(new JsonObject()); break;
+        }
+        string json = payload.ToJsonString(Wire);
+        Assert.True(ComputerUseRunAttestation.Verify(signer, TaskId, json, Stamp));
+        Assert.Equal(admitted, ComputerUseRunAttestation.VerifyAcceptedEnvelope(signer, TaskId, RunId, json, Stamp, null));
+        Assert.Null(ComputerUseRunAttestation.VerifyActions(signer, TaskId, json, Stamp, RunId));
+    }
+
     [Fact]
     public void Valid_action_signatures_do_not_override_the_separate_core_completion_gate()
     {

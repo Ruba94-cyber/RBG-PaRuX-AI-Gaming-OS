@@ -1,3 +1,23 @@
+## 2026-12-09 -- Bind Microsoft callback handoff and Computer Use envelope checks
+
+- This commit (base `b80910e8`) makes the internal Microsoft
+  loopback callback a one-shot authorization handoff for the
+  initiating owner and exact role epoch. Expiry, cancellation
+  and Internet revocation invalidate pending material, including
+  after Internet is re-enabled. The fixture exercises the real
+  local listener; no provider requests, token exchange, account
+  link, real secret or production registration was used.
+- A Desktop accepted Computer Use envelope can no longer
+  disguise malformed or empty action data as a historical
+  absent set. A supplied set must match the signed count and
+  mask, and run/action signature text requires canonical Base64.
+  This authenticates recorded dispatch observations rather than
+  independently proving effects in an application.
+- 140 focused Release managed tests passed, zero failed/skipped;
+  seven exact plan contract cases passed on repeat. Native
+  Windows CNG, real Microsoft sign-in and independent OS
+  receipts are NOT RUN.
+
 ## 2026-12-09 -- Require exact local Goal route and MCP usage evidence
 
 - This commit (base `5754e1f2`) checks that the local Goal router
