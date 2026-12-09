@@ -579,13 +579,17 @@ def synthesize(KPipeline, sf, np, pipelines, text_path, voice, output_path):
         start = time.monotonic()
         with contextlib.redirect_stdout(sys.stderr):
             for _, _, audio in pipelines[lang_code](text, voice=voice):
-                chunks.append(audio)
+                values = kokoro_mono_waveform(audio, np)
+                if values is not None and values.size:
+                    chunks.append(values)
     except Exception as exc:
         if not is_local_kokoro_asset_failure(exc):
             raise
         raise RuntimeError('The selected voice or its local dependencies are unavailable. '
                            'No speech assets were downloaded.') from None
-    full = np.concatenate(chunks) if chunks else np.zeros(0, dtype='float32')
+    if not chunks:
+        raise ValueError('The selected voice returned no playable audio.')
+    full = np.concatenate(chunks)
     sf.write(output_path, full, 24000)
     # 'duration' is the audio length (SynthesizeResponse.DurationSeconds); generation time is separate.
     return {'duration': len(full) / 24000.0, 'generationSeconds': time.monotonic() - start}

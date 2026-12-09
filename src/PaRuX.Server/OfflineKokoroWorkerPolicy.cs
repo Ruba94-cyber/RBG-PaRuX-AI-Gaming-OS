@@ -20,6 +20,23 @@ def require_local_kokoro_phonemizer(lang_code):
             raise LocalKokoroAssetsUnavailable('The local English speech package is unavailable.')
 
 
+def kokoro_mono_waveform(audio, np):
+    if audio is None:
+        return None
+    if hasattr(audio, 'detach'):
+        audio = audio.detach().cpu().numpy()
+    values = np.asarray(audio)
+    # The speech contract is one mono floating waveform, never flattened
+    # channels or an invented sample for an invalid model output.
+    if values.ndim != 1 or values.dtype.kind != 'f':
+        raise ValueError('The selected voice returned a non-mono waveform.')
+    with np.errstate(over='ignore', invalid='ignore'):
+        values = values.astype(np.float32, copy=False)
+    if not np.isfinite(values).all():
+        raise ValueError('The selected voice returned invalid PCM samples.')
+    return values
+
+
 def is_local_kokoro_asset_failure(error):
     from huggingface_hub.errors import LocalEntryNotFoundError, OfflineModeIsEnabled
     return isinstance(error, (LocalKokoroAssetsUnavailable, LocalEntryNotFoundError, OfflineModeIsEnabled))

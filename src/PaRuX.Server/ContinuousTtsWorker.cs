@@ -357,9 +357,9 @@ def pipeline_for(voice):
 
 
 def pcm16(audio):
-    if hasattr(audio, "detach"):
-        audio = audio.detach().cpu().numpy()
-    values = np.asarray(audio, dtype=np.float32).reshape(-1)
+    values = kokoro_mono_waveform(audio, np)
+    if values is None or not values.size:
+        return b""
     values = np.clip(values, -1.0, 1.0)
     return (values * 32767.0).astype("<i2", copy=False).tobytes()
 
@@ -420,6 +420,8 @@ for raw in sys.stdin:
             })
             sequence += 1
 
+        if total_samples == 0:
+            raise ValueError("The selected voice returned no playable audio.")
         emit({
             "id": request_id,
             "type": "done",

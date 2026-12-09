@@ -1,3 +1,17 @@
+## 2026-12-09 -- Validate the buffered and streamed Kokoro waveform
+
+- This commit (base `e5cf7257`) shares one finite, mono floating-sample
+  check between the buffered and continuous speech workers. No audio,
+  nonfinite data and an invalid channel shape cannot produce a successful
+  completion. Valid generated PCM is unchanged; an error after an earlier
+  streamed chunk still ends as an error, not a completed clip.
+- Four NumPy waveform cases and three existing offline-policy cases passed.
+  These run the embedded Python with controlled model-output fixtures;
+  they do not synthesize speech or load Kokoro.
+- 74 focused Release managed tests passed, zero failed, seven skipped
+  (six native Gaming/speech cases and the opt-in voice benchmark).
+  Native Kokoro generation, Windows playback and story export are NOT RUN.
+
 ## 2026-12-09 -- Exclude software GPUs from physical VRAM admission
 
 - This commit (base `1353b25c`) keeps software adapters and their reported
