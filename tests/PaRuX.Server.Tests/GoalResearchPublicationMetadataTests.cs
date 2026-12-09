@@ -12,6 +12,8 @@ public sealed class GoalResearchPublicationMetadataTests
     [InlineData("<META CONTENT='2026-12-01' ITEMPROP='datePublished' />", "2026-12-01", "date")]
     [InlineData("<meta content='2026-12-02T16:15:00Z' property='article:published_time'><meta itemprop='datePublished' content='2026-12-02T18:15:00+02:00'>", "2026-12-02T16:15:00.0000000Z", "instant")]
     [InlineData("<meta property='article:published_time' content='2026-12-0&#50;'>", "2026-12-02", "date")]
+    [InlineData("<meta itemprop='datePublished' content='2026-12-02'><meta property='article:published_time' content='2026-12-02T18:15:00+02:00'>", "2026-12-02", "date")]
+    [InlineData("<meta property='article:published_time' content='2026-12-02T18:15:00+02:00'><meta itemprop='datePublished' content='2026-12-02'>", "2026-12-02", "date")]
     public void Reads_only_canonical_explicit_publication(string head, string value, string precision)
     {
         var date = GoalResearchPublicationMetadata.Read("<!doctype html><html><head>" + head + "</head><body>Article</body></html>", Retrieved, default);
@@ -36,6 +38,8 @@ public sealed class GoalResearchPublicationMetadataTests
     [InlineData("<meta itemprop='datePublished' content='2026-12-05T11:00:00-00:00'>")]
     [InlineData("<meta itemprop='datePublished' content='2026-02-31'>")]
     [InlineData("<meta itemprop='datePublished' content='2026-12-01' content='2026-12-02'>")]
+    [InlineData("<meta itemprop='datePublished' content='2026-12-02'><meta property='article:published_time' content='2026-12-02T00:15:00+02:00'>")]
+    [InlineData("<meta property='article:published_time' content='2026-12-02T09:00:00Z'><meta itemprop='datePublished' content='2026-12-02'><meta property='article:published_time' content='2026-12-02T10:00:00Z'>")]
     public void Does_not_invent_publication_from_other_markup_or_ambiguous_values(string head) =>
         Assert.Null(GoalResearchPublicationMetadata.Read("<html><head>" + head + "</head><body>Article</body></html>", Retrieved, default));
 

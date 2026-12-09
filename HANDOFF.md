@@ -1,3 +1,15 @@
+## 2026-12-09 -- Retain conservative precision for matching source declarations
+
+- This commit (base `3e8ea7ce`) accepts an explicit publisher date and
+  zoned timestamp when they name the same UTC day, keeping only the date.
+  Conflicting dates, different exact timestamps, cross-day declarations
+  and unsupported or future metadata still yield no publication evidence.
+- 248 focused Release managed tests passed, zero failed or skipped,
+  including both declaration orders, different exact times on one day,
+  the UTC boundary, research admission, draft and phone regressions.
+- No new source or external host was enabled. Native clients, live provider
+  metadata and physical research acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Preserve real document headings in corpus scans
 
 - This commit (base `e62fdd3e`) excludes only the reserved synthetic

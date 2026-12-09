@@ -23,7 +23,7 @@ internal static partial class GoalResearchPublicationMetadata
         ReadOnlySpan<char> prefix = html.AsSpan(0, Math.Min(html.Length, MaximumHeadCharacters));
         int position = 0;
         bool insideHead = false;
-        GoalResearchDeclaredPublication? found = null;
+        GoalResearchDeclaredPublication? day = null, instant = null;
         while (position < prefix.Length)
         {
             ct.ThrowIfCancellationRequested();
@@ -43,7 +43,15 @@ internal static partial class GoalResearchPublicationMetadata
             var token = TakeTag(tail, out int consumed);
             if (consumed == 0) return null;
             position += consumed;
-            if (token.Equals("/head", StringComparison.OrdinalIgnoreCase)) return insideHead ? found : null;
+            if (token.Equals("/head", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!insideHead) return null;
+                if (day is not null && instant is not null
+                    && !instant.Value.StartsWith(day.Value + "T", StringComparison.Ordinal)) return null;
+                // An explicit day and timestamp can agree at day precision.
+                // Keep the conservative day; do not make a boundary source newer.
+                return day ?? instant;
+            }
             if (token.StartsWith("!doctype ", StringComparison.OrdinalIgnoreCase))
             {
                 if (insideHead) return null;
@@ -64,10 +72,18 @@ internal static partial class GoalResearchPublicationMetadata
             if (name.Equals("meta", StringComparison.OrdinalIgnoreCase))
             {
                 if (!ReadMeta(attributes, retrieved, out var publication)) return null;
-                if (publication is not null)
+                if (publication is null) continue;
+                // Compare equal-precision declarations separately so a day-only
+                // declaration cannot conceal two different exact timestamps.
+                if (publication.Precision == "date")
                 {
-                    if (found is not null && found != publication) return null;
-                    found = publication;
+                    if (day is not null && day != publication) return null;
+                    day = publication;
+                }
+                else
+                {
+                    if (instant is not null && instant != publication) return null;
+                    instant = publication;
                 }
             }
             else if (IsRaw(name))
