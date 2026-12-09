@@ -1,3 +1,18 @@
+## 2026-12-09 — Vectorize the CPU grid built from a depth raster
+
+- The image-to-3D worker validates the depth shape and finite samples, then constructs vertices,
+  UVs and triangles in NumPy arrays. Synthetic parity is byte-exact to the previous scalar grid,
+  including triangle order and winding. The locked Trimesh 5.2.1 exporter produced an identical
+  8,631,860-byte textured GLB on a synthetic 384×512 depth raster.
+- Linux, Python 3.12 and locked NumPy 2.4.6, `tools/test-threed-relief-grid.py --benchmark`,
+  nine alternating matched pairs per shape. Grid-only median (min–max), in milliseconds:
+  384×512: 1,047.421 (986.297–1,323.078) to 5.221 (4.161–8.332);
+  512×373: 1,122.016 (995.136–1,276.855) to 5.887 (4.071–7.993).
+  The timed block excludes inference, file export, load and viewport rendering.
+- Linux: three Python cases and 56 Release xUnit tests (including 7 plan contracts) passed,
+  no failures or skips. Real depth inference, full Windows processing time, 3D viewport and
+  output quality remain NOT RUN.
+
 ## 2026-12-09 — Keep the desktop credential out of competitor benchmark routes
 
 - Both local comparison entry points admit the credential-bearing PaRuX endpoint only on a

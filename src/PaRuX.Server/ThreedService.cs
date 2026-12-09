@@ -248,6 +248,9 @@ device = 0 if torch.cuda.is_available() else -1
 depth_pipe = pipeline(task='depth-estimation', model='depth-anything/Depth-Anything-V2-Small-hf', device=device)
 result = depth_pipe(image)
 depth = np.array(result['depth'], dtype=np.float32)
+# PARUX_RELIEF_GRID_BEGIN
+if depth.shape != (h, w) or not np.isfinite(depth).all():
+    raise ValueError('The depth worker returned a grid that does not match the source raster.')
 depth_range = depth.max() - depth.min()
 depth = (depth - depth.min()) / depth_range if depth_range > 1e-6 else np.zeros_like(depth)
 
@@ -258,25 +261,27 @@ gw, gh = len(xs), len(ys)
 scale_dim = max(w, h)
 relief_strength = 0.35
 
-vertices = np.zeros((gh * gw, 3), dtype=np.float32)
-uvs = np.zeros((gh * gw, 2), dtype=np.float32)
-for j, y in enumerate(ys):
-    for i, x in enumerate(xs):
-        z = float(depth[min(int(y), h - 1), min(int(x), w - 1)]) * relief_strength
-        idx = j * gw + i
-        vertices[idx] = [(x - w / 2) / scale_dim, -(y - h / 2) / scale_dim, z]
-        uvs[idx] = [x / w, 1 - y / h]
+# Preserve row-major vertices, the existing UVs and the triangle order. The
+# float64 intermediates reproduce the scalar calculation before float32 storage.
+vertices = np.empty((gh, gw, 3), dtype=np.float32)
+vertices[:, :, 0] = (xs - w / 2) / scale_dim
+vertices[:, :, 1] = (-(ys - h / 2) / scale_dim)[:, None]
+vertices[:, :, 2] = depth[np.ix_(ys, xs)].astype(np.float64) * relief_strength
+vertices = vertices.reshape(-1, 3)
 
-faces = []
-for j in range(gh - 1):
-    for i in range(gw - 1):
-        a = j * gw + i
-        b = j * gw + i + 1
-        c = (j + 1) * gw + i
-        d = (j + 1) * gw + i + 1
-        faces.append([a, b, c])
-        faces.append([b, d, c])
-faces = np.array(faces, dtype=np.int64)
+uvs = np.empty((gh, gw, 2), dtype=np.float32)
+uvs[:, :, 0] = xs / w
+uvs[:, :, 1] = (1 - ys / h)[:, None]
+uvs = uvs.reshape(-1, 2)
+
+indices = np.arange(gw * gh, dtype=np.int64).reshape(gh, gw)
+a, b = indices[:-1, :-1], indices[:-1, 1:]
+c, d = indices[1:, :-1], indices[1:, 1:]
+faces = np.empty((gh - 1, gw - 1, 2, 3), dtype=np.int64)
+faces[:, :, 0, 0], faces[:, :, 0, 1], faces[:, :, 0, 2] = a, b, c
+faces[:, :, 1, 0], faces[:, :, 1, 1], faces[:, :, 1, 2] = b, d, c
+faces = faces.reshape(-1, 3)
+# PARUX_RELIEF_GRID_END
 
 material = trimesh.visual.material.PBRMaterial(baseColorTexture=image)
 visual = trimesh.visual.TextureVisuals(uv=uvs, material=material)
