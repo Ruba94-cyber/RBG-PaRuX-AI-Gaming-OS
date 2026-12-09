@@ -129,6 +129,7 @@ public sealed class RuntimeTokenCounter
     /// time, so a swap/restart produces a different key. When the backend process cannot be
     /// resolved (<c>backend=unresolved</c>/<c>backend=unknown</c>) or the identity itself failed,
     /// nothing distinguishes generations and counts are priced for the current call only.
+    /// An external provider's model alias can be reused after a server or model swap.
     /// </summary>
     internal static bool IsStableTokenizerIdentity(string? identity) =>
         !string.IsNullOrWhiteSpace(identity)
@@ -339,7 +340,7 @@ public sealed class RuntimeTokenCounter
         string endpoint = (providerEndpoint ?? string.Empty).Trim().TrimEnd('/');
         string alias = (model ?? string.Empty).Trim();
         if (!string.Equals(endpoint, LocalRuntimeService.CurrentManagedProviderEndpoint, StringComparison.OrdinalIgnoreCase))
-            return "provider-model:" + alias;
+            return "provider-model:" + alias + "|backend=unresolved";
 
         try
         {

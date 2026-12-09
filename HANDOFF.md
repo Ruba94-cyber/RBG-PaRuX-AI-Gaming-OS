@@ -1,3 +1,15 @@
+## 2026-12-09 -- Do not share token counts for an unresolved provider generation
+
+- An unmanaged provider may change the tokenizer while keeping the
+  same endpoint and model alias. Its per-text measurements now remain
+  scoped to a single preparation; duplicate input within that call is
+  still measured once. Managed generation-scoped reuse is unchanged.
+- 173 Linux-managed Release tests passed with no failures or skips,
+  including a synthetic tokenizer swap under the same API alias and
+  adjacent final-prompt/MCP/token accounting. Live third-party
+  tokenizer swaps, real MCP provider usage, and native Windows remain
+  NOT RUN.
+
 ## 2026-12-09 -- Keep native DPI navigation evidence tied to real input
 
 - The reachability test reads the rendered pane state instead of

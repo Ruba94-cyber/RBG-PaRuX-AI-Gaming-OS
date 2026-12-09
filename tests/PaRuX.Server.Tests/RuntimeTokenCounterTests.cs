@@ -171,6 +171,34 @@ public sealed class RuntimeTokenCounterTests
         Assert.Contains("model-a", first, StringComparison.Ordinal);
         Assert.Contains("model-b", second, StringComparison.Ordinal);
         Assert.NotEqual(first, second);
+        Assert.False(RuntimeTokenCounter.IsStableTokenizerIdentity(first));
+        Assert.False(RuntimeTokenCounter.IsStableTokenizerIdentity(second));
+    }
+
+    [Fact]
+    public async Task Same_unowned_provider_alias_is_measured_again_after_an_unobservable_tokenizer_swap()
+    {
+        int responseCount = 6;
+        using var handler = new StubHandler(_ => Tokens(responseCount));
+        using var http = new HttpClient(handler);
+        var counter = new RuntimeTokenCounter(http);
+        const string endpoint = "http://127.0.0.1:18951";
+        const string text = "a prompt sent to the same API alias";
+        const string alias = "model";
+        string[] duplicateText = [text, text];
+
+        var first = await counter.PrepareWithBasisAsync(endpoint, alias, duplicateText, CancellationToken.None, explicitModelPath: null);
+        int overhead = RuntimeTokenCounter.PerMessageTemplateOverheadTokens;
+        Assert.Equal(6 + overhead, first.Count(text));
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, first.Basis);
+        Assert.Equal(1, handler.Requests);
+
+        responseCount = 17;
+        var second = await counter.PrepareWithBasisAsync(endpoint, alias, duplicateText, CancellationToken.None, explicitModelPath: null);
+        Assert.Equal(17 + overhead, second.Count(text));
+        Assert.Equal(6 + overhead, first.Count(text));
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, second.Basis);
+        Assert.Equal(2, handler.Requests);
     }
 
     /// <summary>
