@@ -1,3 +1,17 @@
+## 2026-12-09 -- Propagate cancellation through generated STL previews
+
+- This commit (base `210850d1`) connects the active design token to
+  preview projection, rasterization, PNG encoding and result
+  assembly for normal design, reference templates and revisions,
+  including their use from scheduled printable drafts. Rendering
+  stops cooperatively; an interrupted response is not published.
+- A real synthetic box exercised cancellation after projection and
+  a subsequent complete, repeatable 520-by-520 PNG. A pre-cancelled
+  request stops before reading the binary geometry.
+- 137 focused Release managed tests passed, with no failures or
+  skips. Native Chat, Stop/Gaming evidence, remaining long meshing
+  checks and individual artifact recovery are NOT RUN or open.
+
 ## 2026-12-09 -- Enforce the elapsed display confirmation deadline
 
 - This commit (base `5c29fe22`) counts the confirmation interval

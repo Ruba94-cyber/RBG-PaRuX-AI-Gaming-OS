@@ -54,7 +54,7 @@ public sealed class PrintableDesignService
             if (template == null) return Fail("invalid_request", templateError!);
             var (referenceMesh, referenceError) = await Task.Run(() => PrintableStlBuilder.Build(template.Parts, ct), ct).ConfigureAwait(false);
             if (referenceMesh == null) return Fail("not_printable", "The reference shape was refused: " + referenceError + ".");
-            var result = Complete(template, referenceMesh, string.Empty, "reference_template");
+            var result = Complete(template, referenceMesh, string.Empty, ct, "reference_template");
             result.DesignObservation = new("reference_template");
             return result;
         }
@@ -79,7 +79,7 @@ public sealed class PrintableDesignService
             var (mesh, reason) = await Task.Run(() => PrintableStlBuilder.Build(design.Parts, ct), ct).ConfigureAwait(false);
             if (mesh is null) { problem = reason; continue; }
             var result = Complete(new(PrintableRecipe.CurrentVersion, design.Title, design.Use, design.Parts, 1),
-                mesh, output.ModelFile);
+                mesh, output.ModelFile, ct);
             if (GoalResearchLocalStage.StageRoute(GoalResearchStage.DesignObject, output) is { } route)
             {
                 var observation = new GoalResearchDesignObservation("local_model", output.ModelFile, output.UsedStandardFallback, route);
@@ -119,7 +119,7 @@ public sealed class PrintableDesignService
                 return Fail("hole_verification_failed",
                     "The new opening, material removal or exterior dimensions could not be verified. The original STL was not changed.");
             ct.ThrowIfCancellationRequested();
-            return Complete(revised, mesh, string.Empty, "deterministic_revision");
+            return Complete(revised, mesh, string.Empty, ct, "deterministic_revision");
         }, ct).ConfigureAwait(false);
     }
 
@@ -156,19 +156,27 @@ public sealed class PrintableDesignService
             if (exact && Math.Abs(mesh.HeightMm - requestedHeight) > tolerance)
                 return Fail("not_printable", "The requested STL height could not be verified. The original was not changed.");
             ct.ThrowIfCancellationRequested();
-            return Complete(revised, mesh, string.Empty, "deterministic_revision");
+            return Complete(revised, mesh, string.Empty, ct, "deterministic_revision");
         }, ct).ConfigureAwait(false);
     }
 
     private static PrintableModelResponse Complete(PrintableRecipe recipe, PrintableMesh mesh, string modelFile,
-        string generationKind = "local_model") => new()
+        CancellationToken ct, string generationKind = "local_model")
     {
-        Title = recipe.Title, Use = recipe.Use, RecipeJson = recipe.Serialize(),
-        StlBase64 = Convert.ToBase64String(mesh.Stl),
-        PreviewPngBase64 = Convert.ToBase64String(PrintablePreview.RenderPng(mesh.Stl)),
-        WidthMm = mesh.WidthMm, DepthMm = mesh.DepthMm, HeightMm = mesh.HeightMm, VolumeCm3 = mesh.VolumeCm3,
-        NeedsSupports = mesh.NeedsSupports, GenerationKind = generationKind, ModelFile = modelFile
-    };
+        byte[] preview = PrintablePreview.RenderPng(mesh.Stl, ct);
+        ct.ThrowIfCancellationRequested();
+        string stlBase64 = Convert.ToBase64String(mesh.Stl);
+        ct.ThrowIfCancellationRequested();
+        var response = new PrintableModelResponse
+        {
+            Title = recipe.Title, Use = recipe.Use, RecipeJson = recipe.Serialize(),
+            StlBase64 = stlBase64, PreviewPngBase64 = Convert.ToBase64String(preview),
+            WidthMm = mesh.WidthMm, DepthMm = mesh.DepthMm, HeightMm = mesh.HeightMm, VolumeCm3 = mesh.VolumeCm3,
+            NeedsSupports = mesh.NeedsSupports, GenerationKind = generationKind, ModelFile = modelFile
+        };
+        ct.ThrowIfCancellationRequested();
+        return response;
+    }
 
     private static PrintableModelResponse Fail(string code, string message) => new() { ErrorCode = code, Error = message };
 
