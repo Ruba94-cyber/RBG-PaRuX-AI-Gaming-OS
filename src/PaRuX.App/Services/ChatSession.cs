@@ -522,6 +522,11 @@ namespace PaRuX.Services
                 await SendCharacterStoryAsync(prompt, input);
                 return;
             }
+            if (action is ChatCharacterReferencePolicy.PinSet or ChatCharacterReferencePolicy.UseSetReference)
+            {
+                await SendCharacterReferenceSetTurnAsync(owner, action, prompt, input);
+                return;
+            }
             if (action == ChatCharacterReferencePolicy.Pin)
             {
                 // A plain-language first pin must not silently replace an existing reference or its storyboard.
@@ -1174,6 +1179,82 @@ namespace PaRuX.Services
             if (!ReferenceEquals(owner, Conversation) || IsBusy || source == null || digest == null) return false;
             RecordCharacterPin(source, digest);
             return true;
+        }
+
+            private async Task SendCharacterReferenceSetTurnAsync(Conversation owner, string action, string prompt, IReadOnlyList<ChatAttachment>? input)
+        {
+            if (action == ChatCharacterReferencePolicy.PinSet)
+            {
+                if (ChatCharacterReferencePolicy.HasPin(owner))
+                {
+                    RecordCharacterNotice(T("Clear this chat's existing reference before pinning a set.",
+                        "Rimuovi il riferimento di questa chat prima di fissarne un gruppo."), error: true);
+                    return;
+                }
+                IReadOnlyList<ChatAttachment>? images = ChatCharacterReferencePolicy.SelectPinImages(prompt, input, CharacterImageLimit);
+                var digests = new List<string>();
+                if (images is not null && images.All(IsManagedCharacterImage))
+                {
+                    _characterIntake = true;
+                    try
+                    {
+                        foreach (ChatAttachment image in images)
+                        {
+                            if (!ReferenceEquals(owner, Conversation)) return;
+                            digests.Add(await ChatCharacterReferencePolicy.CaptureDigestAsync(image, CharacterImageLimit, CancellationToken.None));
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+                    {
+                        digests.Clear();
+                    }
+                    finally { _characterIntake = false; }
+                }
+                if (!ReferenceEquals(owner, Conversation) || IsBusy || ChatCharacterReferencePolicy.HasPin(owner)) return;
+                if (images is null || digests.Count != images.Count
+                    || digests.Distinct(StringComparer.OrdinalIgnoreCase).Count() != images.Count)
+                {
+                    RecordCharacterNotice(T("Choose two or three distinct supported local image attachments in this message.",
+                        "Scegli due o tre immagini locali distinte e supportate tra gli allegati di questo messaggio."), error: true);
+                    return;
+                }
+                RecordCharacterReferenceSet(images, digests, 1);
+                return;
+            }
+
+            ChatMessage? marker = ChatCharacterReferencePolicy.CurrentReferenceSet(owner);
+            if (input is { Count: > 0 } || marker is null || !ChatCharacterReferencePolicy.MaySwitchReferenceSet(owner, marker))
+            {
+                RecordCharacterNotice(T("Choose a saved reference without attachments and before starting a storyboard.",
+                    "Scegli un riferimento già salvato, senza allegati e prima di avviare uno storyboard."), error: true);
+                return;
+            }
+            var (source, expectedDigest, index) = ChatCharacterReferencePolicy.SelectStoredReference(marker, prompt, CharacterImageLimit);
+            string? actualDigest = source is null ? null : await CaptureCharacterImageAsync(source);
+            if (!ReferenceEquals(owner, Conversation) || IsBusy || !ChatCharacterReferencePolicy.MaySwitchReferenceSet(owner, marker)) return;
+            if (actualDigest is null || !string.Equals(actualDigest, expectedDigest, StringComparison.OrdinalIgnoreCase))
+            {
+                RecordCharacterNotice(T("That reference number is invalid, or the saved local image is missing or changed. Nothing was switched.",
+                    "Il numero del riferimento non è valido, oppure l’immagine locale manca o è cambiata. Il riferimento attivo non è cambiato."), error: true);
+                return;
+            }
+            RecordCharacterReferenceSet(marker.Attachments, marker.CharacterReferenceDigests!, index);
+        }
+
+        private void RecordCharacterReferenceSet(IReadOnlyList<ChatAttachment> images, IReadOnlyList<string> digests, int index)
+        {
+            var marker = new ChatMessage
+            {
+                Role = "user", Content = "/character references",
+                Attachments = images.ToList(), CharacterReferenceAction = ChatCharacterReferencePolicy.Pin,
+                CharacterReferenceOwnerId = Conversation.Id, CharacterReferenceDigest = digests[index - 1],
+                CharacterReferenceDigests = digests.ToList(), CharacterReferenceIndex = index
+            };
+            Conversation.Messages.Add(marker);
+            MessageAdded?.Invoke(marker);
+            RecordCharacterNotice(T(
+                FormattableString.Invariant($"Saved {images.Count} references for this chat. Reference {index} is active; PaRuX uses one image at a time. To switch before creating a storyboard, say Use character reference 2."),
+                FormattableString.Invariant($"Salvati {images.Count} riferimenti per questa chat. Il riferimento {index} è attivo: PaRuX usa un’immagine alla volta. Per cambiarlo prima di creare uno storyboard, scrivi Usa il riferimento 2 del personaggio.")));
         }
 
         private void RecordCharacterPin(ChatAttachment image, string digest)

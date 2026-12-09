@@ -64,6 +64,8 @@ namespace PaRuX.Services
                     // A new conversation does not carry the source chat's private reference or derived image.
                     clone.Attachments?.Clear();
                     clone.CharacterReferenceDigest = null;
+                    clone.CharacterReferenceDigests = null;
+                    clone.CharacterReferenceIndex = null;
                     ClearMediaMetadata(clone);
                 }
                 else

@@ -1,3 +1,16 @@
+## 2026-12-09 -- Save and select a private same-chat character reference set
+
+- Normal Chat can save two or three explicitly numbered local images, in
+  the chosen order, and select an active reference by number before
+  starting a storyboard. Only one image conditions a job. A change to a
+  saved source refuses the switch, and an existing storyboard is not rebound.
+- Local workers verify reference bytes, the set is excluded from normal
+  model context, and forks do not inherit its attachments or digest list.
+- 194 targeted Linux-managed Release tests passed (0 failures or skips),
+  and all five changed application C# files parsed without syntax errors.
+  Native WinUI build and actual media conditioning were NOT RUN; simultaneous
+  multi-image conditioning remains open.
+
 ## 2026-12-09 -- Require an unambiguous checkpoint for explicit media jobs
 
 - A per-job selection checks matching raw filenames in both model folders,

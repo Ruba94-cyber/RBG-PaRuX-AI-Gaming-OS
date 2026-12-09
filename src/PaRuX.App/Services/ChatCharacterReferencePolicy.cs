@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -14,6 +15,9 @@ internal static class ChatCharacterReferencePolicy
     internal const string Pin = "pin";
     internal const string FirstAttachedPin = "attached-reference";
     private const string NumberedAttachmentPinPrefix = "attached-reference:";
+    internal const string PinSet = "pin-set";
+    internal const string UseSetReference = "use-set-reference";
+    internal const int MaximumReferenceSetCount = 3;
     internal const string Clear = "clear";
     internal const string Edit = "edit";
     internal const string Notice = "notice";
@@ -55,6 +59,14 @@ internal static class ChatCharacterReferencePolicy
         {
             string prompt = trimmed[command.Length..].Trim();
             if (prompt.Equals(Pin, StringComparison.OrdinalIgnoreCase)) return (Pin, string.Empty);
+            const string setPrefix = "references ";
+            const string selectPrefix = "reference ";
+            if (prompt.Equals("references", StringComparison.OrdinalIgnoreCase)) return (PinSet, string.Empty);
+            if (prompt.Equals("reference", StringComparison.OrdinalIgnoreCase)) return (UseSetReference, string.Empty);
+            if (prompt.StartsWith(setPrefix, StringComparison.OrdinalIgnoreCase))
+                return (PinSet, prompt[setPrefix.Length..]);
+            if (prompt.StartsWith(selectPrefix, StringComparison.OrdinalIgnoreCase))
+                return (UseSetReference, prompt[selectPrefix.Length..]);
             if (prompt.Equals(Clear, StringComparison.OrdinalIgnoreCase)) return (Clear, string.Empty);
             if (prompt.Equals(Video, StringComparison.OrdinalIgnoreCase)) return (Video, string.Empty);
             if (prompt.Length > Video.Length && char.IsWhiteSpace(prompt[Video.Length])
@@ -71,6 +83,7 @@ internal static class ChatCharacterReferencePolicy
         // Do not infer an ambiguous storyboard operation in a chat that has no pinned character.
         if (IsExplicitAttachmentPin(trimmed)) return (Pin, FirstAttachedPin);
         if (ParseNumberedAttachmentPin(trimmed) is { } numberedPin) return (Pin, numberedPin);
+        if (ParseReferenceSetTurn(trimmed) is { } referenceTurn) return referenceTurn;
         // An explicitly addressed scene is never a generic media prompt. The storyboard handler
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
@@ -105,6 +118,29 @@ internal static class ChatCharacterReferencePolicy
         if (length is < 1 or > 10 || !TryAttachmentIndex(text.AsSpan(start, length), out int number))
             return NumberedAttachmentPinPrefix + "invalid";
         return FormattableString.Invariant($"{NumberedAttachmentPinPrefix}{number}");
+    }
+
+    private static (string Action, string Prompt)? ParseReferenceSetTurn(string text)
+    {
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        var forms = new[]
+        {
+            ("use attachments ", " as the character references", PinSet),
+            ("usa gli allegati ", " come riferimenti del personaggio", PinSet),
+            ("use character reference ", "", UseSetReference),
+            ("usa il riferimento ", " del personaggio", UseSetReference)
+        };
+        foreach (var (prefix, suffix, action) in forms)
+        {
+            if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                || !text.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+            int length = text.Length - prefix.Length - suffix.Length;
+            if (length is < 1 or > 48) return (action, "invalid");
+            string argument = text.Substring(prefix.Length, length);
+            if (action == UseSetReference && !argument.All(char.IsAsciiDigit)) return null;
+            return (action, argument);
+        }
+        return null;
     }
 
     private static bool TryAttachmentIndex(ReadOnlySpan<char> value, out int number) =>
@@ -235,7 +271,7 @@ internal static class ChatCharacterReferencePolicy
             : text.StartsWith(italian, StringComparison.OrdinalIgnoreCase) ? italian.Length : 0;
 
     internal static bool IsLocalTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is Pin or Clear or Edit or Notice or Render or Video or VideoRender
+        message.CharacterReferenceAction is Pin or PinSet or UseSetReference or Clear or Edit or Notice or Render or Video or VideoRender
             or StoryStart or StoryScene or StoryEdit or StoryMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
@@ -735,6 +771,49 @@ internal static class ChatCharacterReferencePolicy
         return SingleImage([input[number - 1]], limit);
     }
 
+    private static readonly Regex ReferenceSetSeparator = new(@" *, *| +(?:and|e) +",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal static IReadOnlyList<ChatAttachment>? SelectPinImages(
+        string command, IReadOnlyList<ChatAttachment>? input, long limit)
+    {
+        if (input is null || command.Length is < 1 or > 48 || command.Any(char.IsControl)) return null;
+        string[] fields = ReferenceSetSeparator.Split(command.Trim());
+        if (fields.Length is < 2 or > MaximumReferenceSetCount) return null;
+        var seen = new HashSet<int>();
+        var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var selected = new List<ChatAttachment>(fields.Length);
+        foreach (string field in fields)
+        {
+            if (!TryAttachmentIndex(field.AsSpan(), out int number) || number > input.Count || !seen.Add(number)
+                || SingleImage([input[number - 1]], limit) is not { } image || !paths.Add(image.LocalPath))
+                return null;
+            selected.Add(image);
+        }
+        return selected;
+    }
+
+    internal static ChatMessage? CurrentReferenceSet(Conversation chat) =>
+        LastPin(chat) is { } pin && HasValidReferenceSet(pin) ? pin : null;
+
+    internal static bool MaySwitchReferenceSet(Conversation chat, ChatMessage marker) =>
+        ReferenceEquals(CurrentReferenceSet(chat), marker) && ReadStoryboard(chat) is null;
+
+    internal static (ChatAttachment? Image, string? Digest, int Index) SelectStoredReference(
+        ChatMessage marker, string command, long limit)
+    {
+        if (!HasValidReferenceSet(marker) || !TryAttachmentIndex(command.Trim().AsSpan(), out int number)
+            || number > marker.Attachments.Count) return default;
+        return (SingleImage([marker.Attachments[number - 1]], limit), marker.CharacterReferenceDigests![number - 1], number);
+    }
+
+    private static bool HasValidReferenceSet(ChatMessage marker) =>
+        marker.CharacterReferenceDigests is { Count: >= 2 and <= MaximumReferenceSetCount } digests
+        && marker.Attachments?.Count == digests.Count && marker.CharacterReferenceIndex is int index
+        && index >= 1 && index <= digests.Count && digests.All(IsDigest)
+        && digests.Distinct(StringComparer.OrdinalIgnoreCase).Count() == digests.Count
+        && string.Equals(marker.CharacterReferenceDigest, digests[index - 1], StringComparison.OrdinalIgnoreCase);
+
     internal static (ChatAttachment? Image, string? Digest) ChooseEditSource(
         Conversation chat, IReadOnlyList<ChatAttachment>? input, long limit)
     {
@@ -742,8 +821,13 @@ internal static class ChatCharacterReferencePolicy
         // never falls back to the pin and never implicitly changes it.
         if (input is { Count: > 0 }) return (SingleImage(input, limit), null);
         ChatMessage? pin = LastPin(chat);
-        return pin != null && IsDigest(pin.CharacterReferenceDigest)
-            ? (SingleImage(pin.Attachments, limit), pin.CharacterReferenceDigest) : (null, null);
+        if (pin == null || !IsDigest(pin.CharacterReferenceDigest)) return default;
+        if (pin.CharacterReferenceDigests is not null || pin.CharacterReferenceIndex is not null)
+        {
+            if (!HasValidReferenceSet(pin)) return default;
+            return (SingleImage([pin.Attachments[pin.CharacterReferenceIndex!.Value - 1]], limit), pin.CharacterReferenceDigest);
+        }
+        return (SingleImage(pin.Attachments, limit), pin.CharacterReferenceDigest);
     }
 
     private static ChatMessage? LastPin(Conversation chat)

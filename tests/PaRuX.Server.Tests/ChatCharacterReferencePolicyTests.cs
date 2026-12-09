@@ -31,6 +31,84 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         string text, RouteKind route, bool hasPin, string? action, string prompt) =>
         Assert.Equal((action, prompt), ChatCharacterReferencePolicy.Parse(text, route, hasPin));
 
+    [Theory]
+    [InlineData("Use attachments 1 and 3 as the character references.", "pin-set", "1 and 3")]
+    [InlineData("Usa gli allegati 3, 1 e 2 come riferimenti del personaggio", "pin-set", "3, 1 e 2")]
+    [InlineData("/character references 2,1", "pin-set", "2,1")]
+    [InlineData("Use character reference 2.", "use-set-reference", "2")]
+    [InlineData("Usa il riferimento 3 del personaggio", "use-set-reference", "3")]
+    public void Reference_set_commands_stay_local(string input, string action, string prompt) =>
+        Assert.Equal((action, prompt), ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal));
+
+    [Theory]
+    [InlineData("1,1")]
+    [InlineData("1,,3")]
+    [InlineData("1,2")]
+    [InlineData("1,4")]
+    [InlineData("1,2,3,4")]
+    public void A_reference_set_does_not_replace_invalid_numbers_or_non_image_attachments(string values)
+    {
+        ChatAttachment one = CreateImage();
+        ChatAttachment nonImage = CreateImage();
+        nonImage.MediaType = "text/plain";
+        ChatAttachment three = CreateImage();
+        Assert.Null(ChatCharacterReferencePolicy.SelectPinImages(values, [one, nonImage, three], Limit));
+        var selected = ChatCharacterReferencePolicy.SelectPinImages("3 e 1", [one, nonImage, three], Limit)!;
+        Assert.Equal(new[] { three.Id, one.Id }, selected.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task A_reference_set_survives_only_its_chat_and_uses_one_exact_active_image()
+    {
+        Conversation original = new();
+        ChatAttachment first = CreateImage();
+        ChatAttachment second = CreateImage();
+        byte[] otherView = ImageHeader.ToArray();
+        otherView[^1]++;
+        File.WriteAllBytes(second.LocalPath, otherView);
+        string firstDigest = await ChatCharacterReferencePolicy.CaptureDigestAsync(first, Limit, default);
+        string secondDigest = await ChatCharacterReferencePolicy.CaptureDigestAsync(second, Limit, default);
+        original.Messages.Add(new ChatMessage { Role = "assistant", Attachments = [first, second] });
+        ChatMessage pin = Action(original, ChatCharacterReferencePolicy.Pin, digest: secondDigest);
+        pin.Attachments = [first, second];
+        pin.CharacterReferenceDigests = [firstDigest, secondDigest];
+        pin.CharacterReferenceIndex = 2;
+        original.Messages.Add(pin);
+
+        Conversation reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(original))!;
+        var stored = ChatCharacterReferencePolicy.CurrentReferenceSet(reopened)!;
+        Assert.True(ChatCharacterReferencePolicy.MaySwitchReferenceSet(reopened, stored));
+        var choice = ChatCharacterReferencePolicy.ChooseEditSource(reopened, null, Limit);
+        Assert.Equal(second.Id, choice.Image?.Id);
+        Assert.Equal(secondDigest, choice.Digest);
+        var alternate = ChatCharacterReferencePolicy.SelectStoredReference(stored, "1", Limit);
+        Assert.Equal(first.Id, alternate.Image?.Id);
+        Assert.Equal(firstDigest, alternate.Digest);
+        Assert.Equal(1, alternate.Index);
+        Assert.Null(ChatCharacterReferencePolicy.SelectStoredReference(stored, "4", Limit).Image);
+
+        foreach (var fork in new[] { ConversationBranching.Duplicate(original), ConversationBranching.BranchAt(original, 1)! })
+        {
+            Assert.Null(ChatCharacterReferencePolicy.CurrentReferenceSet(fork));
+            Assert.All(fork.Messages, item =>
+            {
+                Assert.Empty(item.Attachments);
+                Assert.Null(item.CharacterReferenceDigests);
+                Assert.Null(item.CharacterReferenceIndex);
+            });
+        }
+        Assert.DoesNotContain(pin, DesktopChatWireHistory.Select(original.Messages, continueFinalMessage: false));
+        AddStoryRecord(reopened, ChatCharacterReferencePolicy.StoryStart, "Protected storyboard");
+        Assert.False(ChatCharacterReferencePolicy.MaySwitchReferenceSet(reopened, stored));
+        otherView[^1]++;
+        File.WriteAllBytes(second.LocalPath, otherView);
+        await Assert.ThrowsAsync<IOException>(() => ChatCharacterReferencePolicy.ReadSourceAsync(choice.Image!, choice.Digest, Limit, default));
+
+        reopened.Messages.Add(Action(reopened, ChatCharacterReferencePolicy.Clear));
+        Assert.Null(ChatCharacterReferencePolicy.CurrentReferenceSet(reopened));
+        Assert.Null(ChatCharacterReferencePolicy.ChooseEditSource(reopened, null, Limit).Image);
+    }
+
     [Fact]
     public async Task Verified_pin_survives_same_chat_reopen_but_does_not_follow_a_branch_or_copy()
     {

@@ -44,6 +44,12 @@ namespace PaRuX.Models
         /// <summary>SHA-256 of the local image explicitly captured for this pin or edit.</summary>
         public string? CharacterReferenceDigest { get; set; }
 
+        /// <summary>Local ordered reference-set receipts, never sent as model chat context.</summary>
+        public List<string>? CharacterReferenceDigests { get; set; }
+
+        /// <summary>The one-based active image in the reference set, when a set was explicitly pinned.</summary>
+        public int? CharacterReferenceIndex { get; set; }
+
         /// <summary>Local storyboard scene identity; never sent as model chat context.</summary>
         public string? CharacterStorySceneId { get; set; }
 
