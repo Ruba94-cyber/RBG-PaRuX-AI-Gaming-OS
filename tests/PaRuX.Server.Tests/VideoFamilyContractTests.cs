@@ -56,6 +56,49 @@ public sealed class VideoFamilyContractTests
         Assert.Contains("output rate", error.Message);
     }
 
+    [Theory]
+    [InlineData("wan2.2-ti2v-5b", "wan-video-smoke-api.json", "1", "UNETLoader", "unet_name")]
+    [InlineData("ltx-video", "ltxv-i2v-api.json", "1", "CheckpointLoaderSimple", "ckpt_name")]
+    public void Continuation_keeps_the_explicit_same_family_checkpoint_and_attaches_the_previous_frame(
+        string family, string template, string loader, string loaderClass, string loaderInput)
+    {
+        var contract = VideoFamilyContracts.ForFamilyId(family)!;
+        var chosen = Effective(template, "saved.safetensors") with
+        {
+            FamilyId = family, LoaderNode = loader, LoaderClass = loaderClass, LoaderInput = loaderInput
+        };
+        MediaCheckpointEffective resolved = ComfyWorkflowRunner.ResolveVideoContinuationCheckpoint("saved-variant", contract,
+            id => { Assert.Equal("saved-variant", id); return chosen; },
+            () => throw new InvalidOperationException("The active model must not replace the saved selection."));
+
+        JsonObject graph = Template(template);
+        contract.ApplyClip(graph, new("sample", 123, 512, 352, 17, 20, 16, "fixture", 1, "previous.png"));
+        contract.ApplyCheckpoint(graph, resolved);
+        JsonObject nodes = graph["prompt"]!.AsObject();
+        Assert.Equal("saved.safetensors", (string?)nodes[loader]!["inputs"]![loaderInput]);
+        Assert.Contains(nodes, pair => (string?)pair.Value?["class_type"] == "LoadImage"
+            && (string?)pair.Value?["inputs"]?["image"] == "previous.png" && Feeds(nodes, pair.Key, contract.OutputNode));
+    }
+
+    [Fact]
+    public void Continuation_refuses_an_unavailable_explicit_checkpoint_without_falling_back()
+    {
+        InvalidDataException failure = Assert.Throws<InvalidDataException>(() =>
+            ComfyWorkflowRunner.ResolveVideoContinuationCheckpoint("saved-variant", VideoFamilyContracts.Wan,
+                _ => null, () => throw new InvalidOperationException("The active route must not be read.")));
+        Assert.Contains("No replacement was selected", failure.Message);
+    }
+
+    [Fact]
+    public void Continuation_refuses_an_automatic_route_in_a_different_video_family()
+    {
+        var active = Effective("ltxv-t2v-api.json") with { FamilyId = "ltx-video" };
+        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() =>
+            ComfyWorkflowRunner.ResolveVideoContinuationCheckpoint(null, VideoFamilyContracts.Wan,
+                _ => throw new InvalidOperationException("No explicit model was stored."), () => active));
+        Assert.Contains("No remaining clips were submitted", failure.Message);
+    }
+
     [Fact]
     public async Task The_job_journal_uses_the_rendered_clock_and_dimensions_before_the_first_submission()
     {

@@ -183,6 +183,19 @@ internal sealed class PrintableStlViewport
         return new(Math.Clamp(pan.X, -width * 0.4f, width * 0.4f), Math.Clamp(pan.Y, -height * 0.4f, height * 0.4f));
     }
 
+    internal static Vector2 PanForAnchoredZoom(int width, int height, Vector2 pan, Vector2 anchor,
+        float previousZoom, float nextZoom)
+    {
+        pan = ClampPan(width, height, pan);
+        if (width <= 0 || height <= 0 || !float.IsFinite(anchor.X) || !float.IsFinite(anchor.Y)
+            || anchor.X < 0 || anchor.X >= width || anchor.Y < 0 || anchor.Y >= height
+            || !float.IsFinite(previousZoom) || !float.IsFinite(nextZoom)) return pan;
+        float scaleRatio = Math.Clamp(nextZoom, 0.65f, 2.5f) / Math.Clamp(previousZoom, 0.65f, 2.5f);
+        if (scaleRatio == 1) return pan; // A wheel tick at the zoom limit must not drift.
+        var center = new Vector2(width * 0.5f, height * 0.5f);
+        return ClampPan(width, height, pan + (anchor - center - pan) * (1 - scaleRatio));
+    }
+
     private float Scale(int width, int height, float zoom) =>
         Math.Min(width, height) * 0.67f / _span * Math.Clamp(zoom, 0.65f, 2.5f);
 

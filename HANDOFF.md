@@ -1,3 +1,20 @@
+## 2026-12-09 -- Retain the selected video model and zoom an STL at the pointer
+
+- This commit (base `98cc3fd2`) uses the journaled explicit
+  model selection when continuing video after restart. A missing
+  or incompatible choice is refused before submitting a clip.
+  Initial and continued clips use the same graph patch and GGUF
+  checks, including the previous frame as input for continuation.
+  Legacy automatic jobs retain only their previous family fence;
+  a selection ID alone does not establish exact-byte provenance.
+- The interactive Chat STL view zooms toward the pointer within
+  existing pan limits. Pan, rotation, top view and hole picking
+  remain available, and referenced geometry is not mutated.
+- 177 focused Release managed tests passed, zero failed or skipped,
+  including the shipped Wan 5B/LTX graph checks and STL projection
+  and picking. The Desktop view was syntax-checked. Native ComfyUI
+  resume/GGUF, actual generation, pointer input and DPI are NOT RUN.
+
 ## 2026-12-09 -- Complete callable-field indexing and visible exact coding review
 
 - This commit (base `4eee4e1c`) indexes ordinary callable

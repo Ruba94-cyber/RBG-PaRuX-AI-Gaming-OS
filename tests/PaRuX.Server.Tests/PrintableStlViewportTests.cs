@@ -107,6 +107,36 @@ public sealed class PrintableStlViewportTests
         Assert.Equal(Vector2.Zero, PrintableStlViewport.ClampPan(420, 288, new(float.PositiveInfinity, 50)));
     }
 
+    [Theory]
+    [InlineData(1f, 1.4f)]
+    [InlineData(1.6f, 1f)]
+    public void Anchored_zoom_preserves_a_mesh_point_and_its_hole_pick(float from, float to)
+    {
+        const int width = 420, height = 288;
+        var scene = PrintableStlViewport.Read(Mesh().Stl);
+        Vector2 target = new(scene.SizeMm.X * 0.25f, scene.SizeMm.Y * 0.25f);
+        Vector2 pan = new(22f, -12f);
+        Vector2 anchor = scene.ProjectTop(width, height, from, target, pan);
+        Vector2 nextPan = PrintableStlViewport.PanForAnchoredZoom(width, height, pan, anchor, from, to);
+        Assert.NotEqual(pan, nextPan);
+        Vector2 after = scene.ProjectTop(width, height, to, target, nextPan);
+        Assert.InRange(Vector2.Distance(anchor, after), 0, 0.001f);
+        Vector2 picked = Assert.IsType<Vector2>(scene.PickTop(width, height, to, anchor.X, anchor.Y, nextPan));
+        Assert.InRange(Vector2.Distance(target, picked), 0, 0.11f);
+    }
+
+    [Fact]
+    public void Anchored_zoom_keeps_existing_pan_limits_and_ignores_invalid_anchors()
+    {
+        const int width = 420, height = 288;
+        Vector2 pan = new(10f, 15f);
+        Assert.Equal(pan, PrintableStlViewport.PanForAnchoredZoom(width, height, pan, new(float.NaN, 20), 1, 2));
+        Assert.Equal(pan, PrintableStlViewport.PanForAnchoredZoom(width, height, pan, new(width, 20), 1, 2));
+        Assert.Equal(pan, PrintableStlViewport.PanForAnchoredZoom(width, height, pan, new(1, 1), 2.5f, 3f));
+        Vector2 clamped = PrintableStlViewport.PanForAnchoredZoom(width, height, pan, new(0, 0), 0.65f, 2.5f);
+        Assert.Equal(PrintableStlViewport.ClampPan(width, height, new(999, 999)), clamped);
+    }
+
     [Fact]
     public void A_historical_or_changed_stl_does_not_authorize_point_picking()
     {

@@ -180,9 +180,13 @@ public sealed partial class ChatView
         };
         image.PointerWheelChanged += (_, e) =>
         {
-            int delta = e.GetCurrentPoint(image).Properties.MouseWheelDelta;
+            var pointer = e.GetCurrentPoint(image);
+            int delta = pointer.Properties.MouseWheelDelta;
             if (delta == 0) return;
-            zoom.Value = Math.Clamp(zoom.Value * (delta > 0 ? 1.1 : 1 / 1.1), zoom.Minimum, zoom.Maximum);
+            double previousZoom = zoom.Value;
+            zoom.Value = Math.Clamp(previousZoom * (delta > 0 ? 1.1 : 1 / 1.1), zoom.Minimum, zoom.Maximum);
+            pan = PrintableStlViewport.PanForAnchoredZoom(width, height, pan,
+                new((float)pointer.Position.X, (float)pointer.Position.Y), (float)previousZoom, (float)zoom.Value);
             e.Handled = true;
         };
         image.PointerReleased += EndDrag;

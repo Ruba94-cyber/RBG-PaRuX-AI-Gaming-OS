@@ -355,15 +355,8 @@ public sealed class ComfyWorkflowRunner
                 // Clip one starts from the user's image when one was given. Later clips continue from the previous last frame.
                 string? conditioningImage = i == 0 ? startImageName : previousImageName;
                 var clipSettings = new VideoClipSettings(videoPrompt, clipSeeds[i], width, height, clipFrameCounts[i], steps, fps, jobId, i, conditioningImage);
-                string clipPath = await SubmitAndWaitAsync(VideoTemplatePath(contract, videoFamily, conditioningImage != null), request =>
-                {
-                    contract.ApplyClip(request, clipSettings);
-                    contract.ApplyCheckpoint(request, effective);
-                    ApplyGgufLoaderIfNeeded(request, effective);
-                }, saveNode: contract.OutputNode, timeout: TimeSpan.FromMinutes(25), ct, clipProgress,
-                    (filename, subfolder) => ValidateOwnedWanClipOutput(filename, subfolder, jobId, i + 1),
-                    submittedClientIds: clientIds, mediaType: "video", videoClipIndex: i,
-                    observeSubmission: request => submittedModels.Observe(request, contract));
+                string clipPath = await RunVideoClipAsync(contract, videoFamily, effective, clipSettings,
+                    ct, clipProgress, clientIds, request => submittedModels.Observe(request, contract)).ConfigureAwait(false);
                 paths.Add(clipPath);
                 VideoClipObserver.Value?.Invoke(i, null, null, clipPath);
 
@@ -455,11 +448,10 @@ public sealed class ComfyWorkflowRunner
             RegistryFamily? videoFamily = null;
             if (paths.Count < intent.VideoClips.Count)
             {
-                effective = MediaCheckpointResolution.ResolveForJob("video");
-                if (!string.Equals(VideoFamilyContracts.For(effective).FamilyId, contract.FamilyId, StringComparison.Ordinal))
-                    throw new InvalidOperationException("The active video checkpoint is no longer a " + contract.FamilyId
-                        + " model, so the remaining clips of this job cannot continue from the saved ones.");
-                videoFamily = VideoFamilyContracts.RegistryFamilyOf(contract);
+                effective = ResolveVideoContinuationCheckpoint(intent.MediaModelId, contract,
+                    id => MediaJobModelSelection.Resolve("video", id),
+                    () => MediaCheckpointResolution.ResolveForJob("video"));
+                videoFamily = ResolveVideoRegistryFamily(effective, contract);
             }
             for (int i = paths.Count; i < intent.VideoClips.Count; i++)
             {
@@ -497,6 +489,24 @@ public sealed class ComfyWorkflowRunner
         }
     }
 
+    internal static MediaCheckpointEffective ResolveVideoContinuationCheckpoint(
+        string? savedModelId, VideoFamilyContract contract, Func<string, MediaCheckpointEffective?> resolveExplicit,
+        Func<MediaCheckpointEffective> resolveActive)
+    {
+        // Older and automatically routed jobs do not name a model. Preserve
+        // their family fence, but never substitute the active route for an
+        // explicitly selected checkpoint that can no longer be admitted.
+        string? explicitId = MediaJobModelSelection.Normalize(savedModelId);
+        MediaCheckpointEffective effective = explicitId is null ? resolveActive()
+            : resolveExplicit(explicitId) ?? throw new InvalidDataException(
+                "The saved video model is no longer available. No replacement was selected.");
+        effective = VideoFamilyContracts.RequireStartImageCheckpoint(effective);
+        if (!string.Equals(VideoFamilyContracts.For(effective).FamilyId, contract.FamilyId, StringComparison.Ordinal))
+            throw new InvalidOperationException("The resolved video checkpoint no longer matches the saved "
+                + contract.FamilyId + " family. No remaining clips were submitted.");
+        return effective;
+    }
+
     internal static VideoFamilyContract ValidateRecoveredVideoClock(MediaJobRecord intent)
     {
         // An older intent may have recorded the caller's FPS instead of the native graph's.
@@ -522,15 +532,17 @@ public sealed class ComfyWorkflowRunner
 
     private async Task<string> RunVideoClipAsync(VideoFamilyContract contract, RegistryFamily family,
         MediaCheckpointEffective effective, VideoClipSettings clip, CancellationToken ct,
-        IProgress<int>? progressPercent, List<string>? submittedClientIds)
+        IProgress<int>? progressPercent, List<string>? submittedClientIds, Action<JsonObject>? observeSubmission = null)
     {
         return await SubmitAndWaitAsync(VideoTemplatePath(contract, family, clip.StartImageName != null), request =>
         {
             contract.ApplyClip(request, clip);
             contract.ApplyCheckpoint(request, effective);
+            ApplyGgufLoaderIfNeeded(request, effective);
         }, saveNode: contract.OutputNode, timeout: TimeSpan.FromMinutes(25), ct, progressPercent,
             (filename, subfolder) => ValidateOwnedWanClipOutput(filename, subfolder, clip.JobId, clip.ClipIndex + 1, MediaOutputRoot),
-            submittedClientIds: submittedClientIds, mediaType: "video", videoClipIndex: clip.ClipIndex).ConfigureAwait(false);
+            submittedClientIds: submittedClientIds, mediaType: "video", videoClipIndex: clip.ClipIndex,
+            observeSubmission: observeSubmission).ConfigureAwait(false);
     }
 
     private static string VideoTemplatePath(VideoFamilyContract contract, RegistryFamily family, bool hasStartImage) =>
