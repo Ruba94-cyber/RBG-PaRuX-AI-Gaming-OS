@@ -361,7 +361,7 @@ public static class OllamaCompatibilityEndpoints
         }
     }
 
-    private static IResult HandleEmbed(string body, LocalApiEmbeddingsService embeddingsApi)
+    internal static IResult HandleEmbed(string body, LocalApiEmbeddingsService embeddingsApi)
     {
         if (RejectUnsupportedEmbeddingFields(body) is IResult rejected) return rejected;
         string? model = null;
@@ -423,19 +423,16 @@ public static class OllamaCompatibilityEndpoints
                 }
             }
 
-            int promptTokens = 0;
-            if (responseDoc.RootElement.TryGetProperty("usage", out JsonElement usage)
-                && usage.TryGetProperty("prompt_tokens", out JsonElement pt))
-            {
-                promptTokens = pt.GetInt32();
-            }
+            int? promptTokens = responseDoc.RootElement.TryGetProperty("usage", out JsonElement usage)
+                && usage.ValueKind == JsonValueKind.Object
+                && usage.TryGetProperty("prompt_tokens", out JsonElement pt)
+                && pt.ValueKind == JsonValueKind.Number && pt.TryGetInt32(out int count) && count >= 0
+                ? count : null;
 
             return Results.Ok(new
             {
                 model = string.IsNullOrWhiteSpace(model) ? LocalApiEmbeddingsService.ModelId : model,
                 embeddings = embeddingsList,
-                total_duration = 0L,
-                load_duration = 0L,
                 prompt_eval_count = promptTokens
             });
         }

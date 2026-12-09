@@ -307,8 +307,13 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
     /// installed/loadable or inference otherwise fails. Callers MUST treat null as "fall back
     /// to keyword search", never as an error - this is the hard graceful-degradation contract.
     /// </summary>
-    public float[]? TryEmbed(string? text)
+    public float[]? TryEmbed(string? text) => TryEmbed(text, out _);
+
+    /// <summary>Reports the exact number of input IDs supplied to a successful inference, including
+    /// special tokens and after the same truncation used to construct the model tensor.</summary>
+    internal float[]? TryEmbed(string? text, out int encodedTokenCount)
     {
+        encodedTokenCount = 0;
         if (string.IsNullOrWhiteSpace(text)) return null;
         lock (_loadGate)
             if (_switchDrain != null || !InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed))
@@ -353,6 +358,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
             for (int d = 0; d < Dimensions; d++) pooled[d] /= n;
 
             Normalize(pooled);
+            encodedTokenCount = n;
             return pooled;
         }
         catch

@@ -1,3 +1,15 @@
+## 2026-12-09 -- Count exact local embedding input IDs
+
+- The MiniLM inference path counts the same tokenizer IDs supplied to
+  the session, including special tokens and after truncation. OpenAI
+  and Ollama responses use that value rather than a character estimate.
+  Ollama embed no longer emits invented zero durations.
+- Linux Release: 42 tests passed, zero failures; three optional vendor
+  engine cases remained NOT RUN because its assets were absent. An
+  authored ONNX graph and real WordPiece tokenizer verified that two
+  inputs used seven IDs, reported identically by both public formats.
+  Windows/vendor model and authoritative tool/MCP chat counts remain open.
+
 ## 2026-12-09 -- Report only known Ollama inventory metadata
 
 - Reject missing, malformed, repeated or conflicting model selectors

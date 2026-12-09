@@ -902,7 +902,7 @@ public sealed class LocalApiEmbeddingsService
         int totalTokens = 0;
         for (int index = 0; index < inputs.Count; index++)
         {
-            float[]? vector = _embeddings.TryEmbed(inputs[index]);
+            float[]? vector = _embeddings.TryEmbed(inputs[index], out int encodedTokenCount);
             if (vector == null)
             {
                 return new LocalApiCompletionResult(
@@ -926,7 +926,7 @@ public sealed class LocalApiEmbeddingsService
                 ["index"] = index,
                 ["embedding"] = embedding
             });
-            totalTokens += EstimateTokens(inputs[index]);
+            totalTokens = checked(totalTokens + encodedTokenCount);
         }
 
         var response = new JsonObject
@@ -979,10 +979,6 @@ public sealed class LocalApiEmbeddingsService
                 return false;
         }
     }
-
-    /// <summary>Reported usage is an explicit approximation of this engine's tokenizer, not a
-    /// billing figure; it exists because OpenAI-compatible clients read the field.</summary>
-    private static int EstimateTokens(string text) => Math.Max(1, (text.Length + 3) / 4);
 }
 
 public enum LocalApiOutcome { Ok, BadRequest, UpstreamFailure }

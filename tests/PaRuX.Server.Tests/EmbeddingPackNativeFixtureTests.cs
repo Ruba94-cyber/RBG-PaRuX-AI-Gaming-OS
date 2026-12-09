@@ -54,6 +54,35 @@ public sealed class EmbeddingPackNativeFixtureTests : IDisposable
         CheckSign(service.TryEmbed("query"), 1.0f);
     }
 
+    [Fact]
+    public void Successful_native_embeddings_report_the_actual_wordpiece_ids_to_both_wire_shapes()
+    {
+        byte[] fixture = Convert.FromBase64String(PositiveModel);
+        using var engine = CreateService(fixture, fixture, out _, out _, out _);
+        var service = new LocalApiEmbeddingsService(engine);
+        Assert.NotNull(engine.TryEmbed("query", out int singleCount));
+        Assert.Equal(3, singleCount); // [CLS], query, [SEP]
+        Assert.Null(engine.TryEmbed(" ", out int notEvaluated));
+        Assert.Equal(0, notEvaluated);
+
+        const string input = "{\"model\":\"parux-embedding\",\"input\":[\"query\",\"query document\"]}";
+        LocalApiCompletionResult openAi = service.CreateEmbeddings(input);
+        Assert.Equal(200, openAi.StatusCode);
+        using var output = System.Text.Json.JsonDocument.Parse(openAi.Body);
+        Assert.Equal(2, output.RootElement.GetProperty("data").GetArrayLength());
+        var usage = output.RootElement.GetProperty("usage");
+        Assert.Equal(7, usage.GetProperty("prompt_tokens").GetInt32());
+        Assert.Equal(7, usage.GetProperty("total_tokens").GetInt32());
+
+        var ollama = Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IValueHttpResult>(
+            OllamaCompatibilityEndpoints.HandleEmbed(input, service));
+        using var payload = System.Text.Json.JsonSerializer.SerializeToDocument(ollama.Value);
+        Assert.Equal(7, payload.RootElement.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(2, payload.RootElement.GetProperty("embeddings").GetArrayLength());
+        Assert.False(payload.RootElement.TryGetProperty("total_duration", out _));
+        Assert.False(payload.RootElement.TryGetProperty("load_duration", out _));
+    }
+
     private EmbeddingService CreateService(byte[] flat, byte[] staged, out string runtimeRoot,
         out Func<string, RetrievalPackGenerationStore> storeFor, out string workspace)
     {
