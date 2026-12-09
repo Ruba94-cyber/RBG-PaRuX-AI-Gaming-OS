@@ -1,3 +1,16 @@
+## 2026-12-09 -- Keep measured shortlist challengers in the Standard lane
+
+- This commit (base `f48a2e74`) gates both the ordinary and Trending
+  measured shortlist on current Standard classification and a declared
+  licence that needs no separate review. The gate runs before ranking
+  and again after exact model-file hashing. A changed tag or separate
+  licence review returns a bilingual NoWinner reason; the incumbent,
+  individual manual review and AUTO authority are unchanged.
+- 282 focused Release managed tests passed, zero failed or skipped,
+  including plan contracts and the rights/metadata fences. Native
+  Windows Model Hub, an end-to-end live cohort and a hardware-backed
+  promotion are NOT RUN. No files were downloaded or models started.
+
 ## 2026-12-09 -- Rotate a separate image copy from the same chat
 
 - This commit (base `aa7e0765`) adds local left/right quarter-turn

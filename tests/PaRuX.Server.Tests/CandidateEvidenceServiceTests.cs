@@ -577,6 +577,9 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("scope-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("future-speed", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("clock-reversed", "NoWinner", "measurement_time_inconsistent")]
+    [InlineData("uncensored", "NoWinner", "shortlist_requires_standard_candidate")]
+    [InlineData("custom-licence", "NoWinner", "shortlist_requires_standard_candidate")]
+    [InlineData("changed-lane", "NoWinner", "shortlist_requires_standard_candidate")]
     [InlineData("trending-match", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("trending-digest-changed", "NoWinner", "trending_publisher_pin_mismatch")]
     [InlineData("trending-size-changed", "NoWinner", "trending_publisher_pin_mismatch")]
@@ -614,6 +617,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             provenance.IntegrityStatus = "verified";
             provenance.FileLastWriteUtc = File.GetLastWriteTimeUtc(Path.Combine(_models, identity.ManagedFileName));
             ModelDownloadProvenanceManifestStore.Upsert(_models, identity.ManagedFileName, provenance);
+            if (identity == challenger && scenario is ("uncensored" or "custom-licence"))
+                ChangeChallengerAdmission(scenario);
             if (identity == second && scenario == "missing-row") continue;
             for (int run = 1; run <= 5; run++)
             {
@@ -635,6 +640,28 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             Host = new("text-cuda", scenario == "mixed-host" ? "other-gpu" : quality.HardwareFingerprint,
                 quality.RuntimeFingerprint, quality.BinaryFingerprint)
         };
+        if (scenario == "changed-lane")
+            fence.OnRead = read => { if (read == 2) ChangeChallengerAdmission("uncensored"); };
+
+        void ChangeChallengerAdmission(string change)
+        {
+            ModelDiscoveryCatalog catalog = _catalog.Load();
+            ModelDiscoveryCandidate candidate = catalog.Candidates.Single(item => item.Key == challenger.CandidateKey);
+            if (change == "uncensored") candidate.DeclaredTags.Add("uncensored");
+            else
+            {
+                candidate.DeclaredLicense = "custom-terms";
+                ModelDownloadProvenance provenance =
+                    ModelDownloadProvenanceManifestStore.Get(_models, challenger.ManagedFileName)!;
+                provenance.PublisherDeclaredLicense = candidate.DeclaredLicense;
+                provenance.ReviewRequired = true;
+                provenance.ReviewAcknowledged = true;
+                provenance.ReviewAcknowledgedUtc = Now;
+                ModelDownloadProvenanceManifestStore.Upsert(_models, challenger.ManagedFileName, provenance);
+            }
+            _catalog.Save(catalog);
+        }
+
         var selection = new List<CandidateUtilityComparisonRequest> { new(challenger.CandidateKey, challenger.ManagedFileName) };
         if (second is not null) selection.Add(new(second.CandidateKey, second.ManagedFileName));
         CandidateTrendingShortlist? trending = scenario.StartsWith("trending-", StringComparison.Ordinal)

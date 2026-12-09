@@ -50,6 +50,18 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Theory]
+    [InlineData(false, "Choose a Standard-lane model")]
+    [InlineData(true, "Scegli un modello della corsia Standard")]
+    public void Shortlist_explains_custom_or_nonstandard_exclusion_without_showing_speed(bool italian, string explanation)
+    {
+        var result = new CandidateMeasuredShortlistRead("NoWinner", "shortlist_requires_standard_candidate",
+            [], null, null, null, null);
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(result, new string('a', 64), DateTimeOffset.UtcNow, italian);
+        Assert.Contains(explanation, text);
+        Assert.DoesNotContain("tok/s", text);
+    }
+
+    [Theory]
     [InlineData(false, "inconsistent with the local clock")]
     [InlineData(true, "non sono coerenti con l’orologio")]
     public void Shortlist_explains_inconsistent_measurement_times_without_showing_speed(bool italian, string explanation)

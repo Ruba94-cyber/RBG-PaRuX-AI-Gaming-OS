@@ -332,6 +332,9 @@ public static class ModelDiscoverPolicy
             "trending_publisher_pin_mismatch" =>
                 Text(" The installed model does not match the publisher file currently listed in Trending.",
                     " Il modello installato non corrisponde al file del publisher attualmente in Tendenze."),
+            "shortlist_requires_standard_candidate" =>
+                Text(" Choose a Standard-lane model whose licence does not require separate review.",
+                    " Scegli un modello della corsia Standard con una licenza che non richiede una revisione separata."),
             "installed_candidate_unavailable" or "publisher_pin_unavailable" or "comparison_identity_changed" =>
                 Text(" The installed model could not be verified.", " Non è stato possibile verificare il modello installato."),
             "measurement_time_inconsistent" => Text(" Measurement times are inconsistent with the local clock.", " Gli orari delle misurazioni non sono coerenti con l’orologio del PC."),

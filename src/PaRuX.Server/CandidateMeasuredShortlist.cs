@@ -23,6 +23,18 @@ internal sealed partial class CandidateEvidenceService
         && selection.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() == selection.Count
         && selection.Select(item => item.ManagedFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == selection.Count;
 
+    private bool IsStandardShortlistChallenger(CandidateEvidenceIdentity identity)
+    {
+        // A previously acknowledged custom licence or a manually installed model can
+        // still be reviewed individually; neither is a default shortlist candidate.
+        ModelDiscoveryCandidate? candidate = _catalog.Load().Candidates.SingleOrDefault(item =>
+            item.Key == identity.CandidateKey && item.Lifecycle == "Candidate" && item.Disposition == "active");
+        return candidate is not null
+            && ModelLaneClassifier.Assign(candidate.RepoId, identity.ManagedFileName, candidate.DeclaredTags).Lane
+                == ModelLaneClassifier.Standard
+            && !ModelLicenseReviewRules.RequiresReview(candidate.DeclaredLicense, metadataRetrieved: true);
+    }
+
     /// <summary>Point-in-time, read-only proof over one cohort. Never launches, writes or reserves
     /// promotion. The caller applies a single-flight deadline and request/Gaming cancellation.</summary>
     internal async Task<CandidateMeasuredShortlistResult> ReadMeasuredShortlistAsync(
@@ -73,6 +85,8 @@ internal sealed partial class CandidateEvidenceService
                 // an intermediate catalogue epoch to the approved Trending publisher observation.
                 if (trending is not null && !trending.Attests(identity))
                     return CandidateMeasuredShortlistResult.Refuse("trending_publisher_pin_mismatch");
+                if (!IsStandardShortlistChallenger(identity))
+                    return CandidateMeasuredShortlistResult.Refuse("shortlist_requires_standard_candidate");
                 identities.Add(identity);
             }
             if (identities.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() != identities.Count
@@ -157,6 +171,8 @@ internal sealed partial class CandidateEvidenceService
                     || CandidateUtilityProofDigest.Ledger(_ledger.Load()) != ledgerDigest
                     || !scopeStillCurrent())
                     return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
+                if (identities.Skip(1).Any(identity => !IsStandardShortlistChallenger(identity)))
+                    return CandidateMeasuredShortlistResult.Refuse("shortlist_requires_standard_candidate");
                 DateTimeOffset verified = _utcNow();
                 if (verified.UtcDateTime < observed)
                     return CandidateMeasuredShortlistResult.Refuse("measurement_time_inconsistent");
