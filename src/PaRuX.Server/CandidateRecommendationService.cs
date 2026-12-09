@@ -282,6 +282,9 @@ internal sealed class CandidateRecommendationService
             if (snapshot.Pending is not null) return Refuse("pending_unreconciled", snapshot.Generation);
             if (snapshot.Active is null || snapshot.Previous is null) return Refuse("no_previous_winner", snapshot.Generation);
             CandidateUtilityComparisonProof active = snapshot.Active.Proof, target = snapshot.Previous.Proof;
+            if (!CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(active)
+                || !CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(target))
+                return Refuse("policy_requires_current_quality_evidence", snapshot.Generation);
 
             await using IAsyncDisposable writer = await _runtime.AcquireWriterAsync(cancellationToken).ConfigureAwait(false);
             if (_runtime.StopRequested) return Refuse("server_stopping", expectedGeneration);
@@ -403,8 +406,23 @@ internal sealed class CandidateRecommendationService
             catch (Exception ex) when (ex is InvalidDataException or UnauthorizedAccessException)
             { return Refuse("store_unreadable", -1); }
 
+            if (snapshot.Pending is { } retiredPending
+                && !CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(retiredPending.Proof))
+            {
+                // A retired proof can authorize neither the candidate nor a recovery launch.
+                // Keep the live process untouched, and retire only this exact pending intent.
+                bool aborted;
+                try { aborted = _store.TryAbortPending(snapshot.Generation, retiredPending.TransactionId); }
+                catch (IOException) { return RetryLater("store_io_retry_later", snapshot.Generation); }
+                if (!aborted) return RetryLater("store_changed_during_reconcile", snapshot.Generation);
+                return new(RecommendationTransitionResult.Refused, "policy_requires_current_quality_evidence",
+                    snapshot.Generation + 1);
+            }
+
             if (snapshot.Pending is not { } pending)
             {
+                if (snapshot.Active is not null && snapshot.GetActiveRecord() is null)
+                    return Refuse("policy_requires_current_quality_evidence", snapshot.Generation);
                 bool? activeCurrent = snapshot.Active is null ? true : _proofs.IsSideCurrent(snapshot.Active.Proof.Challenger);
                 if (activeCurrent is null) // unknown (transient): keep authority, decide next time
                     return new(RecommendationTransitionResult.Refused, "active_winner_unverified_kept", snapshot.Generation);

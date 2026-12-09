@@ -118,6 +118,8 @@ internal sealed class RecommendationRouteConsult
         if (snapshot.Pending is not null) return (null, "recommendation_transition_pending");
         if (snapshot.Active is not { } active) return (null, null);
         CandidateUtilityComparisonProof proof = active.Proof;
+        if (!CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(proof))
+            return (null, "policy_requires_current_quality_evidence");
         if (proof.RouteRole != CandidateGeneralChatQualitySuite.RouteRole
             || proof.AutoProfile != CandidateGeneralChatQualitySuite.AutoProfile)
             return (null, "recommendation_scope_mismatch");

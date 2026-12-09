@@ -46,6 +46,7 @@ public static class CandidateReasonText
         {
             case "promotion_policy_requires_confirmation": return "Your promotion setting asks before replacing the active model, so PaRuX did not switch automatically. Review the candidate in Model Hub and confirm the change yourself.";
             case "consent_required": return "Confirm the change to continue; nothing was changed.";
+            case "policy_requires_current_quality_evidence": return "This comparison used an older quality check. Configure the policy again and rerun evaluation before comparing models.";
             case "stale_generation": return "The recommendation state changed since you looked. Refresh and try again; nothing was changed.";
             case "pending_unreconciled": return "A previous change did not finish. PaRuX will settle it on its own; try again afterwards.";
             case "transition_in_progress": return "Another model change is already running. Try again when it finishes.";

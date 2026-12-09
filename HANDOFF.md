@@ -1,3 +1,17 @@
+## 2026-12-09 -- Score exact structured answers and retire older qualification authority
+
+- General Chat qualification v4 uses [exact JSON numeric equivalence](https://learn.microsoft.com/en-us/dotnet/api/system.text.json.jsonelement.deepequals?view=net-10.0)
+  for numeric leaves without weakening key uniqueness or array ordering.
+  Four inaccurate answers reproduced as false passes in the old evaluator.
+  An out-of-range JSON exponent now fails its case rather than aborting evaluation.
+- Exact v3 evidence and saved policies stay readable as history. Retired proofs
+  cannot route, roll back or commit; startup can retire their exact pending
+  intent without acquiring a runtime writer, starting a model or stopping one.
+  Model Hub tells the owner to configure and evaluate again. AUTO was not enabled.
+- 165 targeted Linux-managed Release tests passed, with no failures or skips.
+  Windows interprocess file locking, live native models, the Windows UI and
+  measured promotion were NOT RUN.
+
 ## 2026-12-09 -- Serialize cooperating full server validations before work starts
 
 - The Windows full server diagnostic takes a machine-wide nonblocking lease

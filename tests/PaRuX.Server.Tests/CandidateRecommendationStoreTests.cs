@@ -36,6 +36,69 @@ public sealed class CandidateRecommendationStoreTests : IDisposable
         Assert.Equal(proof.Incumbent.Identity, active.Fallback!.Identity);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Retired_proofs_are_readable_but_never_selectable_or_committed(bool pending)
+    {
+        CandidateUtilityComparisonProof active = Proof("org/challenger", "challenger.gguf", 'a',
+            "org/baseline", "baseline.gguf", 'b');
+        CandidateUtilityComparisonProof old = active with
+        {
+            QualitySuiteVersion = 3,
+            QualitySuiteSha256 = "e10658c152e6cdbd0e2cb13f9740ad59743ec21cce733f6067815a047271855f",
+            QualityEnvironment = active.QualityEnvironment with
+            { WorkloadFingerprint = "quality-workload-sha256:6fb2bf78966694aa22bc32328928a3461343cf4747e77fd3e95fc9f062fcdcee" }
+        };
+        old = old with { ProofSha256 = CandidateUtilityProofDigest.Proof(old) };
+        Guid transaction = Guid.NewGuid();
+        CandidateRecommendationStore store = new(_root);
+        Assert.Throws<InvalidDataException>(() => store.TryBeginPending(0, transaction, old));
+        long generation = pending ? 1 : 2;
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+            { WriteIndented = true };
+        var body = new
+        {
+            SchemaVersion = 1, Generation = generation,
+            Active = pending ? null : new CandidateRecommendationRecord(old, Now),
+            Previous = (CandidateRecommendationRecord?)null,
+            Fallback = (CandidateRecommendationFallback?)null,
+            Pending = pending ? new CandidateRecommendationPending(transaction, 0, old, Now) : null,
+            DocumentSha256 = string.Empty
+        };
+        byte[] manifest = System.Text.Encoding.UTF8.GetBytes("parux-candidate-recommendation-v1\n"
+            + System.Text.Json.JsonSerializer.Serialize(body, options));
+        var json = JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(body, options))!.AsObject();
+        json["documentSha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(manifest)).ToLowerInvariant();
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(PathToDocument, json.ToJsonString(options));
+
+        CandidateRecommendationSnapshot stored = store.Load();
+        Assert.Null(stored.GetActiveRecord());
+        var status = CandidateRecommendationEndpoints.BuildStatus(stored, null, false);
+        Assert.False(status.CanRollback);
+        if (pending)
+        {
+            Assert.NotNull(stored.Pending);
+            Assert.False(store.TryCommitPending(1, transaction));
+            var runtime = new FakeRecRuntime();
+            runtime.Serve(active.Challenger);
+            var service = new CandidateRecommendationService(store, runtime, new FakeRecProofs(active),
+                new FakeRecFence(runtime), RecFx.Models, null, TimeSpan.FromMilliseconds(300), _root);
+            RecommendationTransitionResult result = await service.ReconcileAsync(CancellationToken.None);
+            Assert.Equal("policy_requires_current_quality_evidence", result.Reason);
+            Assert.Null(store.Load().Pending);
+            Assert.Empty(runtime.Loads);
+            Assert.Equal(0, runtime.Stops);
+            Assert.Equal(0, runtime.MaxWritersHeld);
+        }
+        else
+        {
+            Assert.NotNull(stored.Active);
+            Assert.True(store.TryBeginPending(2, transaction, active));
+        }
+    }
+
     [Fact]
     public void Later_commit_keeps_one_previous_winner_and_rejects_mismatched_incumbent()
     {

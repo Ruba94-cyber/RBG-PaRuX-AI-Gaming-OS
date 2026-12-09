@@ -1272,6 +1272,14 @@ namespace PaRuX.Views
                 return;
             }
 
+            if (_candidateUtilityPolicy is { Readiness: "RetiredEvidence" })
+            {
+                _candidateUtilityStatus.Text = StartItalian
+                    ? "I criteri salvati usano una verifica di qualità precedente. Riconfigura i criteri e ripeti la valutazione prima di confrontare i modelli. Lo storico resta disponibile."
+                    : "The saved policy uses an older quality check. Configure the policy again and rerun evaluation before comparing models. History remains available.";
+                return;
+            }
+
             if (_candidateUtilityPolicy is not { Configured: true, Readiness: "WellFormed", Policy: not null } status)
             {
                 string? reason = _candidateUtilityPolicy?.ReasonCode;

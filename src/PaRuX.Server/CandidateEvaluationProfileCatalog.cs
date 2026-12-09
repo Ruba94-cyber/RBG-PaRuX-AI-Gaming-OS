@@ -89,6 +89,10 @@ internal static class CandidateEvaluationProfileCatalog
     private const string GeneralChatV2SuiteSha256 = "780def6e90be8cd80a17fd857868550a714c7050f5ab1c1c3855c49b3af76c17";
     private const string GeneralChatV2WorkloadFingerprint = "quality-workload-sha256:788f3c14eafb4c99cafa8df239d45f08bc99ee8cc3421bf47e06272863bd8c13";
     private const string GeneralChatV2ProfileSha256 = "ce279f61d12fe3729ae722767f78bf2f85b301be9c4f87e9daef079a0b22a13b";
+    // Suite v3 used finite-precision decimal evaluation. It is readable history, not qualification.
+    private const string GeneralChatV3SuiteSha256 = "e10658c152e6cdbd0e2cb13f9740ad59743ec21cce733f6067815a047271855f";
+    private const string GeneralChatV3WorkloadFingerprint = "quality-workload-sha256:6fb2bf78966694aa22bc32328928a3461343cf4747e77fd3e95fc9f062fcdcee";
+    private const string GeneralChatV3ProfileSha256 = "6557d93a22d0abeac6ae16da1588e2f65258280fa2b5c5ddf3095d03a064e0fa";
     // Storage compatibility only: performance workload v2 (temperature 0, seed 23).
     private const string PerformanceV2Sha256 = "fe27546dc5907c249d519d3fc4923b7a5c4eb991be99f594f61822e75e152ef6";
 
@@ -227,6 +231,15 @@ internal static class CandidateEvaluationProfileCatalog
         QualityWorkloadFingerprint = GeneralChatV2WorkloadFingerprint
     };
 
+    private static CandidateEvaluationProfileDefinition GeneralChatV3Historical { get; } = GeneralChat with
+    {
+        QualitySuiteVersion = 3,
+        QualitySuiteSha256 = GeneralChatV3SuiteSha256,
+        QualityProfileVersion = 2,
+        QualityProfileSha256 = GeneralChatV3ProfileSha256,
+        QualityWorkloadFingerprint = GeneralChatV3WorkloadFingerprint
+    };
+
     private static CandidateEvaluationProfileDefinition PerformanceV2Historical { get; } = ChatInstructionFollowingSmoke with
     {
         PerformanceWorkloadVersion = 2,
@@ -262,6 +275,11 @@ internal static class CandidateEvaluationProfileCatalog
         if (GeneralChat.MatchesQualitySuiteIdentity(evidence))
         {
             profile = GeneralChat;
+            return true;
+        }
+        if (GeneralChatV3Historical.MatchesQualitySuiteIdentity(evidence))
+        {
+            profile = GeneralChatV3Historical;
             return true;
         }
         if (GeneralChatV2Historical.MatchesQualitySuiteIdentity(evidence))
@@ -318,6 +336,32 @@ internal static class CandidateEvaluationProfileCatalog
         ConfigurationFingerprint = environment.ConfigurationFingerprint,
         WorkloadFingerprint = profile.QualityWorkloadFingerprint
     };
+
+    internal static bool IsCurrentGeneralChatProof(CandidateUtilityComparisonProof proof) =>
+        MatchesGeneralChatProof(GeneralChat, proof);
+
+    internal static bool TryResolveStoredGeneralChatProof(CandidateUtilityComparisonProof proof,
+        out CandidateEvaluationProfileDefinition profile)
+    {
+        profile = IsCurrentGeneralChatProof(proof) ? GeneralChat : GeneralChatV3Historical;
+        return MatchesGeneralChatProof(profile, proof);
+    }
+
+    private static bool MatchesGeneralChatProof(CandidateEvaluationProfileDefinition profile,
+        CandidateUtilityComparisonProof proof) =>
+        proof.QualitySuiteId == profile.QualitySuiteId
+        && proof.QualitySuiteVersion == profile.QualitySuiteVersion
+        && proof.QualitySuiteSha256 == profile.QualitySuiteSha256
+        && proof.QualityProfileId == profile.QualityProfileId
+        && proof.QualityProfileVersion == profile.QualityProfileVersion
+        && proof.QualityProfileSha256 == profile.QualityProfileSha256;
+
+    internal static bool TryResolveRetiredPolicy(CandidateUtilityPolicyDefinition policy,
+        out CandidateEvaluationProfileDefinition profile)
+    {
+        profile = GeneralChatV3Historical;
+        return profile.MatchesPolicy(policy);
+    }
 
     internal static bool TryResolve(CandidateUtilityPolicyDefinition policy,
         out CandidateEvaluationProfileDefinition profile)

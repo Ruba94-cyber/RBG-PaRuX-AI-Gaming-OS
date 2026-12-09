@@ -259,6 +259,28 @@ public sealed class CandidateEvidenceStoreTests : IDisposable
     }
 
     [Fact]
+    public void General_chat_v3_rounded_numeric_records_remain_historical_without_disabling_current_evidence()
+    {
+        CandidateEvidenceIdentity identity = Identity();
+        CandidateQualityEvidence old = CandidateEvidenceServiceTests.GeneralChatQuality(identity);
+        string currentWorkload = old.Environment!.WorkloadFingerprint;
+        old.SuiteVersion = 3;
+        old.SuiteSha256 = "e10658c152e6cdbd0e2cb13f9740ad59743ec21cce733f6067815a047271855f";
+        old.Environment.WorkloadFingerprint = "quality-workload-sha256:6fb2bf78966694aa22bc32328928a3461343cf4747e77fd3e95fc9f062fcdcee";
+        Store.AddQuality(old);
+        Store.AddQuality(CandidateEvidenceServiceTests.GeneralChatQuality(identity));
+        CandidateEvidenceLedger reopened = new CandidateEvidenceStore(_directory).Load();
+
+        CandidateQualityEvidence historical = Assert.Single(reopened.Quality, item => item.SuiteVersion == 3);
+        CandidateQualityEvidence current = Assert.Single(reopened.Quality, item => item.SuiteVersion == 4);
+        Assert.False(CandidateEvaluationProfileCatalog.TryResolveQualityEvidence(historical, out _));
+        Assert.False(CandidateEvaluationProfileCatalog.TryResolveQualityWorkload(historical.Environment!.WorkloadFingerprint, out _));
+        Assert.True(CandidateEvaluationProfileCatalog.TryResolveQualityEvidence(current, out _));
+        historical.Environment.WorkloadFingerprint = currentWorkload;
+        Assert.Throws<InvalidDataException>(() => Store.AddQuality(historical));
+    }
+
+    [Fact]
     public void Retained_fixed_request_v2_general_chat_and_v2_performance_records_load_but_are_never_current()
     {
         CandidateEvidenceIdentity identity = Identity();

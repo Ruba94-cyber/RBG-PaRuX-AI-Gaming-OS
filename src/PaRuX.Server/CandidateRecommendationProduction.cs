@@ -76,8 +76,13 @@ internal sealed class ProductionRecommendationProofSource(CandidateEvidenceServi
 
     public bool? IsSideCurrent(CandidateProofSide side) => evidence.IsProofSideCurrent(side);
 
-    public bool IsPolicyCurrent(CandidateUtilityComparisonProof proof) =>
-        policies.Load().Policy is { } policy && CandidateUtilityProofDigest.Policy(policy) == proof.PolicySha256;
+    public bool IsPolicyCurrent(CandidateUtilityComparisonProof proof)
+    {
+        CandidateUtilityPolicySnapshot snapshot = policies.Load();
+        return snapshot.Validation.Readiness == CandidateUtilityPolicyReadiness.WellFormed
+            && CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(proof)
+            && snapshot.Policy is { } policy && CandidateUtilityProofDigest.Policy(policy) == proof.PolicySha256;
+    }
 }
 
 /// <summary>Reconciles a durable Pending (a crash mid-transition) once at startup, off the startup path.

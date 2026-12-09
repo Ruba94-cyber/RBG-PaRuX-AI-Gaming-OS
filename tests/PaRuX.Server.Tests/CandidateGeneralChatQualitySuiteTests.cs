@@ -9,7 +9,7 @@ public sealed class CandidateGeneralChatQualitySuiteTests
     public void Suite_is_frozen_versioned_and_scoped_to_standard_balanced()
     {
         Assert.Equal("chat.general.v1", CandidateGeneralChatQualitySuite.Capability);
-        Assert.Equal(3, CandidateGeneralChatQualitySuite.Version);
+        Assert.Equal(4, CandidateGeneralChatQualitySuite.Version);
         Assert.Equal("standard", CandidateGeneralChatQualitySuite.RouteRole);
         Assert.Equal("balanced", CandidateGeneralChatQualitySuite.AutoProfile);
         Assert.Equal(30, CandidateGeneralChatQualitySuite.Cases.Count);
@@ -24,7 +24,7 @@ public sealed class CandidateGeneralChatQualitySuiteTests
         Assert.Equal(5, CandidateGeneralChatQualitySuite.MinimumFreshProcessRuns);
         Assert.Equal(27, CandidateGeneralChatQualitySuite.MinimumPassCount);
         Assert.Equal(5, CandidateGeneralChatQualitySuite.MinimumPassesPerCategory);
-        Assert.Equal(2, CandidateGeneralChatQualitySuite.EvaluatorSemanticsRevision);
+        Assert.Equal(3, CandidateGeneralChatQualitySuite.EvaluatorSemanticsRevision);
         Assert.Equal(64, CandidateGeneralChatQualitySuite.Sha256.Length);
         Assert.Equal(64, CandidateGeneralChatQualitySuite.ProfileSha256.Length);
         Assert.StartsWith("quality-workload-sha256:", CandidateGeneralChatQualitySuite.WorkloadFingerprint);
@@ -34,7 +34,7 @@ public sealed class CandidateGeneralChatQualitySuiteTests
     }
 
     [Fact]
-    public void V3_request_shape_is_production_parity_with_frozen_reasoning_decisions()
+    public void Request_shape_retains_production_parity_with_frozen_reasoning_decisions()
     {
         string configuration = CandidateGeneralChatQualitySuite.RequestConfiguration;
         Assert.StartsWith("request-parity=" + CandidateRequestParity.Version, configuration);
@@ -99,6 +99,23 @@ public sealed class CandidateGeneralChatQualitySuiteTests
         Assert.True(Validate("struct-array", "[2,4,6]"));
         Assert.False(Validate("struct-array", "[2,6,4]"));
     }
+
+    [Theory]
+    [InlineData("3.000000000000000000000000000000001", false)]
+    [InlineData("2.999999999999999999999999999999999", false)]
+    [InlineData("3.000000000000000000000000000000000", true)]
+    [InlineData("300000000000000000000000000000000e-32", true)]
+    [InlineData("3e9999999999999999999999", false)]
+    public void Structured_counts_compare_without_rounding(string number, bool expected) =>
+        Assert.Equal(expected, Validate("struct-object", "{\"ok\":true,\"count\":" + number + "}"));
+
+    [Theory]
+    [InlineData("1e-100", false)]
+    [InlineData("-0.000000000000000000000000000001", false)]
+    [InlineData("0.0", true)]
+    [InlineData("-0e-100", true)]
+    public void Structured_zero_is_not_inferred_from_underflow(string number, bool expected) =>
+        Assert.Equal(expected, Validate("struct-bool", "{\"ready\":false,\"retries\":" + number + "}"));
 
     [Fact]
     public void Instruction_answers_accept_only_the_formats_the_prompts_require()

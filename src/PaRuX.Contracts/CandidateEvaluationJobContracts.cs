@@ -33,7 +33,7 @@ public static class CandidateEvaluationScope
     // deliberately one existing text role/profile pair; it makes no coding, vision, or best-in-class claim.
     public const string GeneralChatCapability = "chat.general.v1";
     public const string GeneralChatSuiteId = "parux.chat.general.heldout";
-    public const int GeneralChatSuiteVersion = 3;
+    public const int GeneralChatSuiteVersion = 4;
     public const string GeneralChatQualityProfileId = "parux.candidate-quality.general-chat";
     public const int GeneralChatQualityProfileVersion = 2;
     public const string GeneralChatRouteRole = "standard";

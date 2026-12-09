@@ -43,16 +43,18 @@ internal static class CandidateRecommendationEndpoints
         string? pinReason, bool gaming, CandidateRecommendationService.AutomaticPromotionAttempt? lastAutomatic = null)
     {
         CandidateRecommendationRecord? active = snapshot.GetActiveRecord();
-        string state = snapshot.Pending is not null ? "Pending" : snapshot.Active is not null ? "Active" : "None";
+        string state = snapshot.Pending is not null ? "Pending" : active is not null ? "Active"
+            : snapshot.Active is not null ? "Historical" : "None";
+        bool previousAvailable = active is not null && snapshot.Previous is { } previous
+            && CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(previous.Proof);
         return new CandidateRecommendationStatusResponse(snapshot.Generation, state,
             active?.Proof.Challenger.Identity.CandidateKey, active?.Proof.Challenger.Identity.ManagedFileName,
             active?.Proof.Challenger.Identity.Revision, active?.PromotedUtc,
-            PreviousAvailable: snapshot.Pending is null && snapshot.Previous is not null,
+            PreviousAvailable: previousAvailable,
             FallbackAvailable: snapshot.Fallback is not null, pinReason,
             pinReason is null ? null : CandidateReasonText.Explain(pinReason), gaming,
             CanPromote: snapshot.Pending is null && pinReason is null && !gaming,
-            CanRollback: snapshot.Pending is null && snapshot.Active is not null && snapshot.Previous is not null
-                && pinReason is null && !gaming,
+            CanRollback: previousAvailable && pinReason is null && !gaming,
             lastAutomatic?.ReasonCode, lastAutomatic?.Outcome, lastAutomatic?.AtUtc);
     }
 

@@ -29,12 +29,12 @@ internal static class CandidateGeneralChatQualitySuite
     internal const string SystemPrompt = "Answer accurately and concisely. Follow the requested format. Use only supplied context when the question is grounded in context.";
     // Bump this revision whenever Validate, NormalizeLabel or JsonEqual changes meaning. Evidence
     // from an older evaluator must not be reinterpreted under the same suite/workload identity.
-    internal const int EvaluatorSemanticsRevision = 2;
+    internal const int EvaluatorSemanticsRevision = 3;
     internal const string EvaluatorSemanticsDescription =
         "input=known-case+reject-null-or-whitespace;exact=ordinal;" +
         "normalized=NFC+trim+strip-one-final-period-exclamation-question+collapse-whitespace+ordinal-ignore-case;" +
         "json=parse+same-kind+objects-exact-unique-keys-order-independent+arrays-order-dependent+" +
-        "strings-ordinal+numbers-invariant-decimal-value+true-false-null-same-token;" +
+        "strings-ordinal+numbers-exact-decimal-equivalence-without-rounding-reject-out-of-range-exponents+true-false-null-same-token;" +
         "ocean=one-physical-line+optional-the+normalized-label;" +
         "colors=one-physical-line+one-terminal-mark+exactly-two-comma-fields+trim+ordinal-ignore-case;" +
         "affirmative=normalized-single-yes;french-days=normalized-sept-or-7";
@@ -187,14 +187,17 @@ internal static class CandidateGeneralChatQualitySuite
         return actual.ValueKind switch
         {
             JsonValueKind.String => actual.GetString() == expected.GetString(),
-            JsonValueKind.Number => decimal.TryParse(actual.GetRawText(), NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out decimal actualNumber)
-                && decimal.TryParse(expected.GetRawText(), NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out decimal expectedNumber)
-                && actualNumber == expectedNumber,
+            // Match mathematically equal JSON number spellings; never round near misses.
+            JsonValueKind.Number => JsonNumbersEqual(actual, expected),
             JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null => actual.GetRawText() == expected.GetRawText(),
             _ => false
         };
+    }
+
+    private static bool JsonNumbersEqual(JsonElement actual, JsonElement expected)
+    {
+        try { return JsonElement.DeepEquals(actual, expected); }
+        catch (ArgumentOutOfRangeException) { return false; } // A JSON exponent outside the comparator's range is not a match.
     }
 
     private static string NormalizeLabel(string value)

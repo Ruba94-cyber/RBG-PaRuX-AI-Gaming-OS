@@ -84,6 +84,47 @@ public sealed class CandidateUtilityPolicyStoreTests : IDisposable
         Assert.Equal(CandidateUtilityPolicyReadiness.UnsupportedVersion, snapshot.Validation.Readiness);
     }
 
+    [Fact]
+    public void Retired_general_chat_policy_remains_visible_but_cannot_validate_an_old_active_proof()
+    {
+        CandidateEvaluationProfileDefinition profile = CandidateEvaluationProfileCatalog.GeneralChat;
+        CandidateUtilityPolicyDefinition old = CreatePolicy();
+        old.Capability = profile.Capability;
+        old.QualitySuiteId = profile.QualitySuiteId;
+        old.QualitySuiteVersion = 3;
+        old.QualityEvidenceProfileId = profile.QualityProfileId;
+        old.QualityEvidenceProfileVersion = profile.QualityProfileVersion;
+        old.QualityEvidenceProfileSha256 = profile.QualityProfileSha256;
+        old.MinimumQualityRunCount = profile.MinimumPolicyRunCount;
+        string path = Path.Combine(_root, CandidateUtilityPolicyStore.FileName);
+        string json = System.Text.Json.JsonSerializer.Serialize(new { SchemaVersion = 1, Policy = old },
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        File.WriteAllText(path, json);
+
+        CandidateUtilityPolicySnapshot snapshot = _store.Load();
+        Assert.Equal(CandidateUtilityPolicyReadiness.RetiredEvidence, snapshot.Validation.Readiness);
+        Assert.Equal("policy_requires_current_quality_evidence", snapshot.Validation.ReasonCode);
+        Assert.Equal(3, snapshot.Policy!.QualitySuiteVersion);
+        Assert.Throws<InvalidDataException>(() => _store.Save(old));
+        Assert.Equal(json, File.ReadAllText(path));
+
+        var proofSource = new ProductionRecommendationProofSource(null!, _store, null!, null!, null!);
+        CandidateUtilityComparisonProof proof = RecFx.Proof("org/challenger", "challenger.gguf", 'a',
+            "org/incumbent", "incumbent.gguf", 'b') with
+        {
+            PolicySha256 = CandidateUtilityProofDigest.Policy(old), QualitySuiteVersion = old.QualitySuiteVersion
+        };
+        Assert.False(proofSource.IsPolicyCurrent(proof));
+
+        old.QualitySuiteVersion = profile.QualitySuiteVersion;
+        _store.Save(old);
+        Assert.False(proofSource.IsPolicyCurrent(proof));
+        Assert.True(proofSource.IsPolicyCurrent(proof with
+        {
+            PolicySha256 = CandidateUtilityProofDigest.Policy(old), QualitySuiteVersion = old.QualitySuiteVersion
+        }));
+    }
+
     public void Dispose()
     {
         try { if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true); } catch { }

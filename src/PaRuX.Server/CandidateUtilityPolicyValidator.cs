@@ -8,7 +8,8 @@ internal enum CandidateUtilityPolicyReadiness
     UnsupportedVersion,
     UnsupportedScope,
     Invalid,
-    WellFormed
+    WellFormed,
+    RetiredEvidence
 }
 
 internal readonly record struct CandidateUtilityPolicyValidation(
@@ -26,8 +27,13 @@ internal static class CandidateUtilityPolicyValidator
         if (policy.SchemaVersion != CandidateUtilityPolicyDefinition.CurrentSchemaVersion)
             return new(CandidateUtilityPolicyReadiness.UnsupportedVersion, "unsupported_policy_schema");
 
+        bool retired = false;
         if (!CandidateEvaluationProfileCatalog.TryResolve(policy, out CandidateEvaluationProfileDefinition profile))
-            return new(CandidateUtilityPolicyReadiness.UnsupportedScope, "unsupported_evidence_scope");
+        {
+            retired = CandidateEvaluationProfileCatalog.TryResolveRetiredPolicy(policy, out profile);
+            if (!retired)
+                return new(CandidateUtilityPolicyReadiness.UnsupportedScope, "unsupported_evidence_scope");
+        }
 
         if (!ValidToken(policy.PolicyId)
             || !ValidFingerprint(policy.HardwareFingerprint)
@@ -62,7 +68,9 @@ internal static class CandidateUtilityPolicyValidator
             || !IsSupportedMetric(policy))
             return new(CandidateUtilityPolicyReadiness.Invalid, "incomplete_or_invalid_policy");
 
-        return new(CandidateUtilityPolicyReadiness.WellFormed, "policy_contract_well_formed");
+        return retired
+            ? new(CandidateUtilityPolicyReadiness.RetiredEvidence, "policy_requires_current_quality_evidence")
+            : new(CandidateUtilityPolicyReadiness.WellFormed, "policy_contract_well_formed");
     }
 
     private static bool ValidToken(string? value) => value is { Length: > 0 and <= 128 }

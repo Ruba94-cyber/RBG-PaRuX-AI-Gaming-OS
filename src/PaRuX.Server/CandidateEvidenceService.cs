@@ -824,7 +824,9 @@ internal sealed partial class CandidateEvidenceService
     internal bool IsProofSnapshotCurrent(CandidateUtilityComparisonProof proof, CandidateUtilityPolicyDefinition? policy)
     {
         ArgumentNullException.ThrowIfNull(proof);
-        if (policy is null || proof.ProofVersion != 1 || proof.ProofSha256 != CandidateUtilityProofDigest.Proof(proof)
+        if (policy is null || proof.ProofVersion != 1
+            || !CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(proof)
+            || proof.ProofSha256 != CandidateUtilityProofDigest.Proof(proof)
             || CandidateUtilityProofDigest.Policy(policy) != proof.PolicySha256)
             return false;
         try

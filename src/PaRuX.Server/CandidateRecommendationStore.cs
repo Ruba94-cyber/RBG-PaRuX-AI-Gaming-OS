@@ -38,7 +38,9 @@ internal sealed record CandidateRecommendationSnapshot(long Generation,
 {
     // A Pending transition may already have changed the live process. Mask all automatic
     // authority until the transition is reconciled; never select Pending.Proof.Challenger.
-    internal CandidateRecommendationRecord? GetActiveRecord() => Pending is null ? Active : null;
+    internal CandidateRecommendationRecord? GetActiveRecord() =>
+        Pending is null && Active is { } active
+            && CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(active.Proof) ? active : null;
 }
 
 internal interface ICandidateRecommendationStore
@@ -144,6 +146,9 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
             if (!FenceStillAdmitted(admission, checks.ReadFence)
                 || !checks.LiveModelIsExact(admission.ModelPath, proof.Incumbent.Identity.LocalSha256)
                 || !checks.ProofSnapshotCurrent(proof) || !checks.NoManualPin()) return false;
+            if (current.Active is { } stored
+                && !CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(stored.Proof))
+                current = current with { Active = null, Previous = null, Fallback = null };
             if (current.Active is not null && !SameSide(current.Active.Proof.Challenger, proof.Incumbent))
                 return false;
             Document next = current with
@@ -170,7 +175,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
             if (current.Generation != expectedGeneration || current.Pending?.TransactionId != transactionId)
                 return false;
             CandidateUtilityComparisonProof proof = current.Pending.Proof;
-            if (!AdmissionMatches(admission, proof, proof.Challenger) || !FenceStillAdmitted(admission, checks.ReadFence)
+            if (!ValidProof(proof) || !AdmissionMatches(admission, proof, proof.Challenger) || !FenceStillAdmitted(admission, checks.ReadFence)
                 || !checks.LiveModelIsExact(admission.ModelPath, proof.Challenger.Identity.LocalSha256)
                 || !checks.ProofSnapshotCurrent(proof) || !checks.NoManualPin())
                 return false;
@@ -220,7 +225,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
             if (current.Generation != expectedGeneration || current.Pending is not null
                 || current.Active is null || current.Previous is null) return false;
             CandidateUtilityComparisonProof live = current.Active.Proof, target = current.Previous.Proof;
-            if (!ValidProof(target) || !AdmissionMatches(liveAdmission, live, live.Challenger)
+            if (!ValidProof(target) || !ValidProof(live) || !AdmissionMatches(liveAdmission, live, live.Challenger)
                 || !FenceStillAdmitted(liveAdmission, checks.ReadFence)
                 || !checks.LiveModelIsExact(liveAdmission.ModelPath, live.Challenger.Identity.LocalSha256)
                 || !checks.ProofSnapshotCurrent(target) || !checks.NoManualPin()) return false;
@@ -384,12 +389,12 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
 
     private static bool ValidPending(CandidateRecommendationPending? value) => value is not null
         && value.TransactionId != Guid.Empty && value.ExpectedGeneration >= 0
-        && Utc(value.CreatedUtc) && ValidProof(value.Proof);
+        && Utc(value.CreatedUtc) && ValidProof(value.Proof, allowRetired: true);
 
     private static bool ValidRecord(CandidateRecommendationRecord? value) => value is not null
-        && Utc(value.PromotedUtc) && ValidProof(value.Proof);
+        && Utc(value.PromotedUtc) && ValidProof(value.Proof, allowRetired: true);
 
-    private static bool ValidProof(CandidateUtilityComparisonProof? proof)
+    private static bool ValidProof(CandidateUtilityComparisonProof? proof, bool allowRetired = false)
     {
         if (proof is null || proof.ProofVersion != 1
             || proof.Capability != CandidateGeneralChatQualitySuite.Capability
@@ -397,17 +402,13 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
             || proof.AutoProfile != CandidateGeneralChatQualitySuite.AutoProfile
             || proof.PolicySchemaVersion != CandidateUtilityPolicyDefinition.CurrentSchemaVersion
             || !Sha(proof.PolicySha256)
-            || proof.QualitySuiteId != CandidateGeneralChatQualitySuite.Id
-            || proof.QualitySuiteVersion != CandidateGeneralChatQualitySuite.Version
-            || proof.QualitySuiteSha256 != CandidateGeneralChatQualitySuite.Sha256
-            || proof.QualityProfileId != CandidateGeneralChatQualitySuite.ProfileId
-            || proof.QualityProfileVersion != CandidateGeneralChatQualitySuite.ProfileVersion
-            || proof.QualityProfileSha256 != CandidateGeneralChatQualitySuite.ProfileSha256
+            || !CandidateEvaluationProfileCatalog.TryResolveStoredGeneralChatProof(proof, out var profile)
+            || (!allowRetired && !CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(proof))
             || proof.PerformanceWorkloadId != CandidateTextPerformanceWorkload.Id
             || proof.PerformanceWorkloadVersion != CandidateTextPerformanceWorkload.Version
             || proof.PerformanceWorkloadSha256 != CandidateTextPerformanceWorkload.Sha256
             || !ValidEnvironment(proof.QualityEnvironment,
-                CandidateGeneralChatQualitySuite.WorkloadFingerprint)
+                profile.QualityWorkloadFingerprint)
             || !ValidEnvironment(proof.PerformanceEnvironment,
                 CandidateTextPerformanceWorkload.WorkloadFingerprint)
             // Durable intent may only carry evidence measured under one actual (ld1) launch descriptor.
