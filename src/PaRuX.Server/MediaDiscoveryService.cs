@@ -105,7 +105,8 @@ internal sealed class MediaDiscoveryService
 
         // Phase 1: one search request per query variant (stops as soon as enough repositories are known).
         List<(MediaRepoSummary Repo, string Tag)> eligible;
-        try { eligible = await CollectLiveRepositoriesAsync(query, linked.Token).ConfigureAwait(false); }
+        int conflicts;
+        try { (eligible, conflicts) = await CollectLiveRepositoriesAsync(query, linked.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (internetSwitchOffToken.IsCancellationRequested && !ct.IsCancellationRequested) { return InternetOff(); }
         catch (OperationCanceledException) when (BudgetExpired())
         {
@@ -119,7 +120,10 @@ internal sealed class MediaDiscoveryService
         }
 
         if (eligible.Count == 0)
+        {
+            if (conflicts > 0) return new("search_incomplete", ConflictsMessage(conflicts), Array.Empty<MediaDiscoveredCandidate>());
             return Remember(cacheKey, now, new("empty", "No runnable media checkpoints matched the query.", Array.Empty<MediaDiscoveredCandidate>()));
+        }
 
         // Phase 2: inspect only the most relevant repositories, a few at a time, all under the same global deadline.
         // The old loop inspected every search hit (up to 50) one after another, so a popular query never finished.
@@ -169,10 +173,17 @@ internal sealed class MediaDiscoveryService
             return results.Count > 0
                 ? new("partial", "Search incomplete: " + failures + " repositories could not be read, " + scope + ".", results)
                 : new("search_incomplete", "Search incomplete: " + failures + " repositories could not be read, " + scope + ". This is not a \"no results\" answer.", results);
+        if (conflicts > 0)
+            return new(results.Count > 0 ? "partial" : "search_incomplete",
+                ConflictsMessage(conflicts) + " " + scope + ".", results);
         return Remember(cacheKey, now, results.Count == 0
             ? new("empty", "No runnable media checkpoints matched the query (" + scope + ").", results)
             : new("ok", scope + ".", results));
     }
+
+    private static string ConflictsMessage(int conflicts) =>
+        "Search incomplete: publisher metadata disagreed for " + conflicts +
+        (conflicts == 1 ? " repository; it was withheld." : " repositories; they were withheld.");
 
     private LiveSearchResult Remember(string key, DateTime now, LiveSearchResult result)
     {
@@ -186,10 +197,12 @@ internal sealed class MediaDiscoveryService
         return result;
     }
 
-    private async Task<List<(MediaRepoSummary Repo, string Tag)>> CollectLiveRepositoriesAsync(string query, CancellationToken ct)
+    private async Task<(List<(MediaRepoSummary Repo, string Tag)> Eligible, int Conflicts)>
+        CollectLiveRepositoriesAsync(string query, CancellationToken ct)
     {
         IReadOnlyList<string> queryVariants = ModelDownloadService.BuildSearchQueryVariants(query);
-        var byRepo = new Dictionary<string, MediaRepoSummary>(StringComparer.OrdinalIgnoreCase);
+        var byRepo = new Dictionary<string, (MediaRepoSummary Repo, string Tag)>(StringComparer.OrdinalIgnoreCase);
+        var conflicting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string variant in queryVariants.Take(MaxLiveQueryVariants))
         {
             ct.ThrowIfCancellationRequested();
@@ -201,7 +214,19 @@ internal sealed class MediaDiscoveryService
             }
             // A later spelling variant failing must not throw away what the earlier variants already found.
             catch (MediaDiscoveryFetchException) when (byRepo.Count > 0) { break; }
-            foreach (MediaRepoSummary repo in page.Repos) byRepo.TryAdd(repo.Id, repo);
+            foreach (MediaRepoSummary repo in page.Repos)
+            {
+                if (conflicting.Contains(repo.Id)) continue;
+                string tag = repo.PipelineTag is { } declared && MediaDiscoveryPolicy.CapabilitiesForPipelineTag(declared).Count > 0
+                    ? declared : InferPipelineTagFromRepo(repo) ?? string.Empty;
+                if (!byRepo.TryGetValue(repo.Id, out var previous)) byRepo.Add(repo.Id, (repo, tag));
+                else if (!SameAdmissionObservation(previous.Repo, previous.Tag, repo, tag))
+                {
+                    byRepo.Remove(repo.Id);
+                    conflicting.Add(repo.Id);
+                }
+                else if (repo.Downloads > previous.Repo.Downloads) byRepo[repo.Id] = (repo, tag);
+            }
             if (byRepo.Count >= 3) break;
         }
 
@@ -210,20 +235,18 @@ internal sealed class MediaDiscoveryService
             .Select(Normalize).Where(t => t.Length > 0).Distinct().ToArray();
         string joined = Normalize(query);
         var eligible = new List<(MediaRepoSummary Repo, string Tag, int Score)>();
-        foreach (MediaRepoSummary repo in byRepo.Values)
+        foreach (var (repo, tag) in byRepo.Values)
         {
             if (MediaDiscoveryPolicy.RepoRefusal(repo) is not null) continue;
-            if (string.IsNullOrEmpty(repo.Sha) || repo.Sha.Length != 40) continue;
-            string? tag = repo.PipelineTag;
-            if (string.IsNullOrWhiteSpace(tag) || MediaDiscoveryPolicy.CapabilitiesForPipelineTag(tag).Count == 0) tag = InferPipelineTagFromRepo(repo);
-            if (string.IsNullOrWhiteSpace(tag) || MediaDiscoveryPolicy.CapabilitiesForPipelineTag(tag).Count == 0) continue;
+            if (repo.Sha is not { Length: 40 } revision || !ModelRevisionIdentity.IsValid(revision)) continue;
+            if (MediaDiscoveryPolicy.CapabilitiesForPipelineTag(tag).Count == 0) continue;
             string id = Normalize(repo.Id);
             int score = (joined.Length > 0 && id.Contains(joined, StringComparison.Ordinal) ? 100 : 0)
                 + tokens.Count(t => id.Contains(t, StringComparison.Ordinal));
             eligible.Add((repo, tag, score));
         }
-        return eligible.OrderByDescending(e => e.Score).ThenByDescending(e => e.Repo.Downloads)
-            .Select(e => (e.Repo, e.Tag)).ToList();
+        return (eligible.OrderByDescending(e => e.Score).ThenByDescending(e => e.Repo.Downloads)
+            .Select(e => (e.Repo, e.Tag)).ToList(), conflicting.Count);
     }
 
     /// <summary>Saves verified live results into the catalogue when the store is free. A long feed refresh holds the store gate;

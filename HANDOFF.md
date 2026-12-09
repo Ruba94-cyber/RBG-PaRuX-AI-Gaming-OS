@@ -1,3 +1,19 @@
+## 2026-12-09 -- Withhold inconsistent publisher evidence in explicit media search
+
+- This commit (base `e1562546`) refuses duplicate observations of a
+  repository when access, revision, licence, lane or pipeline disagree,
+  rather than favoring the first row or the most popular one. It
+  retains consistent siblings and reports incomplete search coverage.
+  Non-hexadecimal revisions do not enter file inspection.
+- Six new regressions failed against the exact prior Core. The
+  integrated slice passed 165 managed checks; three live opt-in
+  cases were NOT RUN. Synthetic fixtures verify no affected
+  repository was inspected or written by this explicit search.
+- This change does not withdraw older feed entries through keyword
+  search, change the normal refresh policy, install/download a model
+  or alter promotion authority. Current Windows Model Hub and new
+  live-provider conflict checks were NOT RUN.
+
 ## 2026-12-09 -- Resume goal synthesis from a completed private extraction
 
 - This commit (base `08b47051`) checkpoints only validated source passages

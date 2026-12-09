@@ -503,6 +503,51 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Equal(1, fake.HeaderCalls);
     }
 
+    [Theory]
+    [InlineData("license")]
+    [InlineData("access")]
+    [InlineData("revision")]
+    [InlineData("lane")]
+    [InlineData("pipeline")]
+    public async Task Explicit_live_search_withholds_conflicting_publisher_rows_but_preserves_the_consistent_sibling(string conflict)
+    {
+        var (svc, fake, store) = MakeLive(TimeSpan.FromSeconds(30));
+        const string rejected = "synthetic/z-image-turbo";
+        const string kept = "synthetic/z-image-current";
+        var first = Repo(rejected, downloads: 100);
+        var second = Repo(rejected, downloads: 1000, license: conflict == "license" ? "proprietary" : "apache-2.0",
+            gated: conflict == "access" ? "manual" : "false", sha: conflict == "revision" ? 'c' : 'a');
+        if (conflict == "lane") second.Tags.Add("uncensored");
+        if (conflict == "pipeline") second.PipelineTag = "image-to-image";
+        fake.SearchByText = new() { first, second, Repo(kept, downloads: 2) };
+        fake.Trees[rejected] = OneFile("z_image_turbo_bf16.safetensors");
+        fake.Trees[kept] = OneFile("z_image_current_bf16.safetensors");
+        fake.HeaderTensors[rejected] = ZImageTensors;
+        fake.HeaderTensors[kept] = ZImageTensors;
+
+        var result = await svc.SearchLiveDetailedAsync("z image", default);
+        Assert.Equal("partial", result.Status);
+        Assert.Contains("publisher metadata disagreed", result.Message, StringComparison.Ordinal);
+        Assert.Equal(kept, Assert.Single(result.Candidates).RepoId);
+        Assert.Equal(kept, Assert.Single(fake.TreeRepos));
+        Assert.Equal(kept, Assert.Single(store.Load().Candidates).RepoId);
+    }
+
+    [Fact]
+    public async Task Explicit_live_search_does_not_inspect_a_non_hex_revision_even_if_its_length_matches()
+    {
+        var (svc, fake, store) = MakeLive(TimeSpan.FromSeconds(30));
+        const string repo = "synthetic/z-image";
+        fake.SearchByText = new() { Repo(repo, downloads: 1, sha: 'g') };
+        fake.Trees[repo] = OneFile("z_image_bf16.safetensors");
+        fake.HeaderTensors[repo] = ZImageTensors;
+
+        var result = await svc.SearchLiveDetailedAsync("z image", default);
+        Assert.Empty(result.Candidates);
+        Assert.Equal(0, fake.TreeCalls);
+        Assert.Empty(store.Load().Candidates);
+    }
+
     [Fact]
     public async Task Live_search_inspects_a_bounded_relevant_subset_in_parallel_and_reuses_the_answer_for_the_other_lane()
     {
