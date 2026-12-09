@@ -326,7 +326,7 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Vector3[] positions,
         int[] indices,
         Vector3[]? normals = null,
-        bool useUint32Indices = false)
+        bool useUint32Indices = false, int triangleMode = 4, object[]? nodes = null)
     {
         using var binMs = new MemoryStream();
         Span<byte> scratch = stackalloc byte[12];
@@ -408,14 +408,14 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
             asset = new { version = "2.0" },
             scene = 0,
             scenes = new[] { new { nodes = new[] { 0 } } },
-            nodes = new[] { new { mesh = 0 } },
+            nodes = nodes ?? [new { mesh = 0 }],
             meshes = new[]
             {
                 new
                 {
                     primitives = new[]
                     {
-                        new { attributes, indices = idxAccIdx, mode = 4 }
+                        new { attributes, indices = idxAccIdx, mode = triangleMode }
                     }
                 }
             },
@@ -450,6 +450,47 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
     }
 
     // ---- 1. GLB -> OBJ / STL / USDZ round-trip tests ----
+
+    [Theory]
+    [InlineData(4, true)]
+    [InlineData(4, false)]
+    [InlineData(5, true)]
+    [InlineData(5, false)]
+    [InlineData(6, true)]
+    [InlineData(6, false)]
+    public void Flattening_mirrored_instances_preserves_outward_normals_in_mesh_and_stl(int mode, bool explicitNormals)
+    {
+        // One parent mirrors X. Its first child remains mirrored, while
+        // the second child mirrors again and is therefore not reversed.
+        object[] nodes =
+        [
+            new { scale = new[] { -2, 1, 1 }, children = new[] { 1, 2 } },
+            new { mesh = 0 },
+            new { mesh = 0, scale = new[] { -1, 1, 1 }, translation = new[] { 0, 0, 2 } }
+        ];
+        Vector3[] positions = [Vector3.Zero, Vector3.UnitX, Vector3.UnitY, new(1, 1, 0)];
+        int[] indices = mode switch { 4 => [0, 1, 2, 2, 1, 3], 5 => [0, 1, 2, 3], _ => [0, 1, 3, 2] };
+        byte[] fixture = BuildMinimalGlb(positions, indices,
+            explicitNormals ? Enumerable.Repeat(Vector3.UnitZ, 4).ToArray() : null, triangleMode: mode, nodes: nodes);
+        GlbMeshData mesh = GlbMeshConverter.ParseGlb(fixture);
+        Assert.Equal(4, mesh.TriangleCount);
+        Assert.Equal(-2f, mesh.Positions[1].X);
+        Assert.Equal(2f, mesh.Positions[5].X);
+        Assert.All(mesh.Normals, normal => Assert.Equal(Vector3.UnitZ, normal));
+        for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
+        {
+            int index = triangle * 3;
+            Vector3 a = mesh.Positions[mesh.TriangleIndices[index]];
+            Vector3 b = mesh.Positions[mesh.TriangleIndices[index + 1]];
+            Vector3 c = mesh.Positions[mesh.TriangleIndices[index + 2]];
+            Assert.True(Vector3.Cross(b - a, c - a).Z > 0);
+        }
+
+        byte[] stl = GlbMeshConverter.ExportStlBinary(mesh);
+        Assert.Equal(4u, BinaryPrimitives.ReadUInt32LittleEndian(stl.AsSpan(80, 4)));
+        for (int triangle = 0; triangle < mesh.TriangleCount; triangle++)
+            Assert.Equal(1f, BinaryPrimitives.ReadSingleLittleEndian(stl.AsSpan(84 + triangle * 50 + 8, 4)));
+    }
 
     [Fact]
     public void Glb_to_Obj_exports_vertices_normals_and_faces_deterministically()

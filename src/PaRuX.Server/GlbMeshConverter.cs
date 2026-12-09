@@ -151,6 +151,9 @@ public static class GlbMeshConverter
 
             bool hasNormalMatrix = Matrix4x4.Invert(worldTransform, out Matrix4x4 invTransform);
             Matrix4x4 normalMatrix = hasNormalMatrix ? Matrix4x4.Transpose(invTransform) : Matrix4x4.Identity;
+            // glTF mirrored instances are clockwise in world space. Flattening
+            // discards the transform, so keep the exported geometry counterclockwise.
+            bool reverseWinding = HasMirroredOrientation(worldTransform);
 
             foreach (JsonElement prim in primitivesEl.EnumerateArray())
             {
@@ -212,7 +215,7 @@ public static class GlbMeshConverter
                     }
                 }
 
-                AppendTriangles(rawIndices, mode, baseVertex, allIndices);
+                AppendTriangles(rawIndices, mode, baseVertex, allIndices, reverseWinding);
             }
         }
 
@@ -510,18 +513,31 @@ public static class GlbMeshConverter
         return (buffer, (int)totalBaseOffset, stride, count, componentType, type);
     }
 
-    private static void AppendTriangles(int[] rawIndices, int mode, int baseVertex, List<int> dest)
+    private static bool HasMirroredOrientation(Matrix4x4 matrix)
     {
+        // Use the affine linear part. Double avoids underflow/overflow
+        // in the determinant for finite single-precision scale values.
+        double a = matrix.M11, b = matrix.M12, c = matrix.M13;
+        double d = matrix.M21, e = matrix.M22, f = matrix.M23;
+        double g = matrix.M31, h = matrix.M32, i = matrix.M33;
+        return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) < 0;
+    }
+
+    private static void AppendTriangles(int[] rawIndices, int mode, int baseVertex, List<int> dest, bool reverse)
+    {
+        void AddTriangle(int a, int b, int c)
+        {
+            dest.Add(baseVertex + a);
+            dest.Add(baseVertex + (reverse ? c : b));
+            dest.Add(baseVertex + (reverse ? b : c));
+        }
+
         if (mode == ModeTriangles)
         {
             int triCount = rawIndices.Length / 3;
             EnsureTriangleBudget(dest.Count / 3 + triCount);
             for (int i = 0; i + 2 < rawIndices.Length; i += 3)
-            {
-                dest.Add(baseVertex + rawIndices[i]);
-                dest.Add(baseVertex + rawIndices[i + 1]);
-                dest.Add(baseVertex + rawIndices[i + 2]);
-            }
+                AddTriangle(rawIndices[i], rawIndices[i + 1], rawIndices[i + 2]);
         }
         else if (mode == ModeTriangleStrip && rawIndices.Length >= 3)
         {
@@ -529,18 +545,8 @@ public static class GlbMeshConverter
             EnsureTriangleBudget(dest.Count / 3 + triCount);
             for (int i = 0; i < triCount; i++)
             {
-                if ((i & 1) == 0)
-                {
-                    dest.Add(baseVertex + rawIndices[i]);
-                    dest.Add(baseVertex + rawIndices[i + 1]);
-                    dest.Add(baseVertex + rawIndices[i + 2]);
-                }
-                else
-                {
-                    dest.Add(baseVertex + rawIndices[i + 1]);
-                    dest.Add(baseVertex + rawIndices[i]);
-                    dest.Add(baseVertex + rawIndices[i + 2]);
-                }
+                if ((i & 1) == 0) AddTriangle(rawIndices[i], rawIndices[i + 1], rawIndices[i + 2]);
+                else AddTriangle(rawIndices[i + 1], rawIndices[i], rawIndices[i + 2]);
             }
         }
         else if (mode == ModeTriangleFan && rawIndices.Length >= 3)
@@ -548,11 +554,7 @@ public static class GlbMeshConverter
             int triCount = rawIndices.Length - 2;
             EnsureTriangleBudget(dest.Count / 3 + triCount);
             for (int i = 1; i + 1 < rawIndices.Length; i++)
-            {
-                dest.Add(baseVertex + rawIndices[0]);
-                dest.Add(baseVertex + rawIndices[i]);
-                dest.Add(baseVertex + rawIndices[i + 1]);
-            }
+                AddTriangle(rawIndices[0], rawIndices[i], rawIndices[i + 1]);
         }
     }
 

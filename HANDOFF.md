@@ -1,3 +1,18 @@
+## 2026-12-09 -- Preserve mirrored GLB face orientation on export
+
+- This commit (base `5b2878ff`) fixes local GLB conversion to OBJ, STL and
+  USDZ. The [glTF instancing rule](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#instantiation)
+  makes a negatively oriented world transform clockwise in the scene.
+  Flattening that transform now reverses each resulting face exactly once,
+  keeping geometric and smooth normals consistent. A reflected ancestor
+  followed by a second reflection keeps its original order.
+- The old converter failed the reflected-face fixture. Six isolated
+  triangle, strip and fan cases with prescribed and generated normals
+  pass against the fixed converter, including normal bytes written to STL.
+  187 managed regression checks passed; 0 skipped. Native Windows
+  views, external CAD/slicer acceptance and real generated assets were
+  NOT RUN. The original GLB is not modified.
+
 ## 2026-12-09 -- Use optional verified Python AST in V2 repository sync
 
 - This commit (base `f38b9f8c`) projects Python AST declarations during a
