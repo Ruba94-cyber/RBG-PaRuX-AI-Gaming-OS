@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Nodes;
 using PaRuX.Server;
 using Xunit;
@@ -13,6 +14,39 @@ public sealed class ComfyCalibrationOutputTests : IDisposable
 
     public ComfyCalibrationOutputTests() => Directory.CreateDirectory(Path.Combine(_output, "calibration"));
     public void Dispose() => Directory.Delete(_output, recursive: true);
+
+    [Fact]
+    public void Private_calibration_client_uses_only_the_exact_owned_loopback_endpoint_and_identity()
+    {
+        const int ownedPort = 54321;
+        var identity = new ExpectedPeerIdentity(123, 456, "fixture-python.exe");
+        var owned = new IPEndPoint(IPAddress.Loopback, ownedPort);
+        using var http = ComfyCalibrationHarness.CreateOwnedCalibrationHttpClient(ownedPort, identity);
+
+        Assert.Equal(new Uri("http://127.0.0.1:54321/"), http.BaseAddress);
+        Assert.Equal(identity, Assert.Single(ComfyCalibrationHarness.ExpectedCalibrationPeers(owned,
+            new IPEndPoint(IPAddress.Loopback, ownedPort), identity)));
+        Assert.Empty(ComfyCalibrationHarness.ExpectedCalibrationPeers(owned,
+            new IPEndPoint(IPAddress.Loopback, ownedPort + 1), identity));
+        Assert.Empty(ComfyCalibrationHarness.ExpectedCalibrationPeers(owned,
+            new IPEndPoint(IPAddress.IPv6Loopback, ownedPort), identity));
+        Assert.Empty(ComfyCalibrationHarness.ExpectedCalibrationPeers(owned,
+            new IPEndPoint(IPAddress.Any, ownedPort), identity));
+    }
+
+    [Fact]
+    public void Private_calibration_refuses_an_uncaptured_or_incomplete_process_identity()
+    {
+        Assert.Throws<InvalidOperationException>(() => ComfyCalibrationHarness.CreateOwnedCalibrationHttpClient(54321, null));
+        Assert.Throws<InvalidOperationException>(() => ComfyCalibrationHarness.CreateOwnedCalibrationHttpClient(54321,
+            new ExpectedPeerIdentity(0, 456, "fixture-python.exe")));
+        Assert.Throws<InvalidOperationException>(() => ComfyCalibrationHarness.CreateOwnedCalibrationHttpClient(54321,
+            new ExpectedPeerIdentity(123, 0, "fixture-python.exe")));
+        Assert.Throws<InvalidOperationException>(() => ComfyCalibrationHarness.CreateOwnedCalibrationHttpClient(54321,
+            new ExpectedPeerIdentity(123, 456, "")));
+        Assert.Throws<InvalidOperationException>(() => ComfyCalibrationHarness.CreateOwnedCalibrationHttpClient(0,
+            new ExpectedPeerIdentity(123, 456, "fixture-python.exe")));
+    }
 
     [Fact]
     public void Exact_owned_saved_image_is_attributed_to_the_current_sample()

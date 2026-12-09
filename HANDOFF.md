@@ -1,3 +1,17 @@
+## 2026-12-09 -- Attest the private Comfy calibration HTTP peer
+
+- This commit (base `5d5c16df`) binds the private calibration
+  HTTP client to the exact launched process ID, start time,
+  image and IPv4 loopback endpoint. Readiness, object-info,
+  prompt submission and history use the same owned client.
+  There is no unattested fallback, proxy or redirect.
+- 106 focused Release managed tests passed, zero failed, with
+  22 native connected-peer cases NOT RUN. The exact seven plan
+  contracts also passed. The new fixtures exercise address and
+  process identity admission without opening a socket or
+  starting ComfyUI. Native private-runtime and executing
+  accelerator acceptance remain NOT RUN.
+
 ## 2026-12-09 -- Retain observed calibration inputs with successful media timings
 
 - This commit (base `1b6a5ec7`) keeps the opt-in graph and

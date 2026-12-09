@@ -36,7 +36,6 @@ internal sealed class ComfyHarnessOptions
 internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
 {
     private const string Prompt = "a photograph of a lighthouse on a rocky coast at sunrise, detailed, natural light";
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private readonly ComfyHarnessOptions _o;
     private ComfyEngineSnapshot? _snapshot;
     private DateTime _snapshotUtc;
@@ -599,10 +598,15 @@ print(json.dumps(out))";
             process.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (log) { if (log.Length < 6000) log.AppendLine(e.Data); } };
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            await WaitReadyAsync(process, port, log, ct).ConfigureAwait(false);
+
+            // A released port is not a reservation. Trust only connections
+            // whose exact server peer is this newly launched private process.
+            ExpectedPeerIdentity? launched = ConnectedPeerAttestation.TryCaptureIdentity(process.Id);
+            using HttpClient http = CreateOwnedCalibrationHttpClient(port, launched);
+            await WaitReadyAsync(http, process, log, ct).ConfigureAwait(false);
             double startup = startClock.Elapsed.TotalSeconds;
             if (expected is not null) target = ResolveInspectedTarget(expected);
-            await VerifyWorkflowModelsInComfyAsync(port, target, ct).ConfigureAwait(false);
+            await VerifyWorkflowModelsInComfyAsync(http, target, ct).ConfigureAwait(false);
 
             var samples = new List<ComfyRunSample>();
             for (int i = 0; i <= warmRuns; i++)
@@ -611,7 +615,7 @@ print(json.dumps(out))";
                 if (_o.IsGamingActive()) throw new InvalidOperationException("Gaming Mode started during the calibration.");
                 if (process.HasExited) throw new InvalidOperationException("ComfyUI exited during the run: " + Tail(log));
                 long seed = ComfyMediaOptimizer.SeedFor(i);
-                ComfyRunSample sample = await RunJobAsync(process, port, target, seed, output, log, ct).ConfigureAwait(false);
+                ComfyRunSample sample = await RunJobAsync(http, process, target, seed, output, log, ct).ConfigureAwait(false);
                 // Cold is elapsed from process start through first output. Warm samples time only the individual jobs.
                 samples.Add(i == 0 ? sample with { Seconds = startClock.Elapsed.TotalSeconds } : sample);
             }
@@ -628,23 +632,43 @@ print(json.dumps(out))";
         }
     }
 
-    private async Task VerifyWorkflowModelsInComfyAsync(int port, CalibrationWorkflowTarget target, CancellationToken ct)
+    internal static HttpClient CreateOwnedCalibrationHttpClient(int port, ExpectedPeerIdentity? launched)
     {
-        await VerifyNodeInputInObjectInfoAsync(port, target.MainLoaderClass, target.MainLoaderInput, target.MainLoaderName, target.Workflow, ct).ConfigureAwait(false);
+        if (port is <= 0 or > 65535 || launched is not { ProcessId: > 0, StartTimeUtcTicks: > 0 } identity
+            || string.IsNullOrWhiteSpace(identity.ImagePath))
+            throw new InvalidOperationException("Could not verify the identity of the private ComfyUI calibration process.");
+
+        var endpoint = new IPEndPoint(IPAddress.Loopback, port);
+        return new HttpClient(AttestedLoopbackHttp.CreateHandler(
+            candidate => ExpectedCalibrationPeers(endpoint, candidate, identity),
+            allowUnattestedWhenPlatformUnsupported: false))
+        {
+            BaseAddress = new Uri("http://" + endpoint + "/"),
+            Timeout = TimeSpan.FromSeconds(30)
+        };
+    }
+
+    internal static IReadOnlyList<ExpectedPeerIdentity> ExpectedCalibrationPeers(
+        IPEndPoint ownedEndpoint, IPEndPoint connectedEndpoint, ExpectedPeerIdentity identity) =>
+        ownedEndpoint.Equals(connectedEndpoint) ? new[] { identity } : Array.Empty<ExpectedPeerIdentity>();
+
+    private async Task VerifyWorkflowModelsInComfyAsync(HttpClient http, CalibrationWorkflowTarget target, CancellationToken ct)
+    {
+        await VerifyNodeInputInObjectInfoAsync(http, target.MainLoaderClass, target.MainLoaderInput, target.MainLoaderName, target.Workflow, ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(target.TextEncoderFileName))
-            await VerifyNodeInputInObjectInfoAsync(port, "CLIPLoader", "clip_name", target.TextEncoderFileName, target.Workflow, ct).ConfigureAwait(false);
+            await VerifyNodeInputInObjectInfoAsync(http, "CLIPLoader", "clip_name", target.TextEncoderFileName, target.Workflow, ct).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(target.VaeFileName))
-            await VerifyNodeInputInObjectInfoAsync(port, "VAELoader", "vae_name", target.VaeFileName, target.Workflow, ct).ConfigureAwait(false);
+            await VerifyNodeInputInObjectInfoAsync(http, "VAELoader", "vae_name", target.VaeFileName, target.Workflow, ct).ConfigureAwait(false);
     }
 
     private static async Task VerifyNodeInputInObjectInfoAsync(
-        int port, string nodeClass, string inputName, string wantedFile, JsonObject workflow, CancellationToken ct)
+        HttpClient http, string nodeClass, string inputName, string wantedFile, JsonObject workflow, CancellationToken ct)
     {
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(20));
-            using HttpResponseMessage r = await Http.GetAsync($"http://127.0.0.1:{port}/object_info/{Uri.EscapeDataString(nodeClass)}", cts.Token).ConfigureAwait(false);
+            using HttpResponseMessage r = await http.GetAsync($"object_info/{Uri.EscapeDataString(nodeClass)}", cts.Token).ConfigureAwait(false);
             if (!r.IsSuccessStatusCode)
                 throw new InvalidOperationException($"ComfyUI could not describe the {nodeClass} node (HTTP {(int)r.StatusCode}); the workflow was not sent.");
             JsonNode? root = JsonNode.Parse(await r.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
@@ -683,7 +707,7 @@ print(json.dumps(out))";
             .Where(s => !string.IsNullOrWhiteSpace(s)).Cast<string>().ToList();
     }
 
-    private async Task WaitReadyAsync(Process process, int port, StringBuilder log, CancellationToken ct)
+    private async Task WaitReadyAsync(HttpClient http, Process process, StringBuilder log, CancellationToken ct)
     {
         DateTime deadline = DateTime.UtcNow + _o.StartupTimeout;
         while (DateTime.UtcNow < deadline)
@@ -694,7 +718,7 @@ print(json.dumps(out))";
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(TimeSpan.FromSeconds(2));
-                using HttpResponseMessage r = await Http.GetAsync($"http://127.0.0.1:{port}/system_stats", cts.Token).ConfigureAwait(false);
+                using HttpResponseMessage r = await http.GetAsync("system_stats", cts.Token).ConfigureAwait(false);
                 if (r.IsSuccessStatusCode) return;
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
@@ -705,7 +729,7 @@ print(json.dumps(out))";
     }
 
     private async Task<ComfyRunSample> RunJobAsync(
-        Process process, int port, CalibrationWorkflowTarget target, long seed, string output, StringBuilder log, CancellationToken ct)
+        HttpClient http, Process process, CalibrationWorkflowTarget target, long seed, string output, StringBuilder log, CancellationToken ct)
     {
         JsonObject req = CloneWorkflow(target.Workflow);
         // Even candidates with the same seed use different artifact identities.
@@ -715,7 +739,7 @@ print(json.dumps(out))";
         string saveNodeId = PatchWorkflowForRun(nodes, seed, basename, _o.DataRoot);
         var clock = Stopwatch.StartNew();
         using var content = new StringContent(req.ToJsonString(), Encoding.UTF8, "application/json");
-        using HttpResponseMessage queued = await Http.PostAsync($"http://127.0.0.1:{port}/prompt", content, ct).ConfigureAwait(false);
+        using HttpResponseMessage queued = await http.PostAsync("prompt", content, ct).ConfigureAwait(false);
         string body = await queued.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!queued.IsSuccessStatusCode) throw new InvalidOperationException("ComfyUI rejected the calibration workflow: " + DescribePromptRejection(body));
         if (JsonNode.Parse(body) is not JsonObject queuedPrompt
@@ -728,7 +752,7 @@ print(json.dumps(out))";
             ct.ThrowIfCancellationRequested();
             if (process.HasExited) throw new InvalidOperationException("ComfyUI exited mid-job: " + Tail(log));
             await Task.Delay(100, ct).ConfigureAwait(false);
-            using HttpResponseMessage h = await Http.GetAsync($"http://127.0.0.1:{port}/history/{promptId}", ct).ConfigureAwait(false);
+            using HttpResponseMessage h = await http.GetAsync($"history/{promptId}", ct).ConfigureAwait(false);
             if (!h.IsSuccessStatusCode) continue;
             JsonNode? entry = JsonNode.Parse(await h.Content.ReadAsStringAsync(ct).ConfigureAwait(false))?[promptId];
             if (entry is null) continue;
