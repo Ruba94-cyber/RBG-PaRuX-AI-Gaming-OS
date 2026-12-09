@@ -1,3 +1,20 @@
+## 2026-12-09 -- Bind calibration timing to the current job's image
+
+- A calibration submits a unique SaveImage prefix per sample and accepts
+  one [saved PNG](https://github.com/Comfy-Org/docs/blob/main/built-in-nodes/SaveImage.mdx)
+  from that exact node and job, under the managed calibration output. Previews, prior artifacts and redirected outputs do not count.
+- Output-bound timing has a new workload and launch-evidence version.
+  Previous rows remain historical and are not reused for new launch
+  decisions. The opt-in GPU pilot reports NOT RUN without Windows or its
+  local configuration, and must produce a valid run once started. AUTO
+  authority is unchanged.
+- Linux Release: 139 calibration, launch and plan tests passed with zero
+  failures or skips after correcting a new test that assumed the wrong
+  default launch preset. Two additional filesystem checks admitted an
+  ordinary local output and refused a redirected one. The separately
+  selected CUDA pilot reported NOT RUN on Linux. Native ComfyUI image
+  generation and RTX cold/warm performance remain NOT RUN.
+
 ## 2026-12-09 -- Exclude confirmed hardware refusals before automatic model ranking
 
 - Smart, Quality, Performance, Low VRAM and AUTO start from candidates

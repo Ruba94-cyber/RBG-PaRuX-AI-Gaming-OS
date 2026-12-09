@@ -187,8 +187,8 @@ internal sealed record ComfyOptimizationStatus(string Phase, string? Message, in
 internal sealed class ComfyMediaOptimizer
 {
     internal const string WorkloadId = "z-image-turbo-1024x1024-8steps";
-    internal const int TimingContractVersion = 2;
-    internal const string TimingWorkloadId = "cold-to-first-output-v2";
+    internal const int TimingContractVersion = 3;
+    internal const string TimingWorkloadId = "cold-to-owned-first-output-v3";
     internal const long BaseSeed = 20261025;
     internal const int WarmRuns = 3;
     /// <summary>A candidate must beat the baseline warm time by at least this much; smaller differences are run-to-run noise.</summary>

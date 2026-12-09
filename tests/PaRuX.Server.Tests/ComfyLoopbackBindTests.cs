@@ -103,6 +103,24 @@ public sealed class ComfyLoopbackBindTests : IDisposable
     }
 
     [Fact]
+    public void Previous_timing_records_without_owned_output_are_not_used_for_launch()
+    {
+        var store = new ComfyOptimizationStore(_dir);
+        ComfyLaunchArguments.Resolution untreated = ComfyLaunchArguments.Resolve(store, "stack", null);
+        store.Save(new ComfyOptimizationRecord
+        {
+            Fingerprint = "legacy", StackKey = "stack", TimingContractVersion = 2,
+            Outcome = "improved", CompletedUtc = DateTime.UtcNow, ChosenId = "fast",
+            ChosenArguments = new List<string> { "--enable-dynamic-vram", "--fast" }
+        });
+        ComfyLaunchArguments.Resolution actual = ComfyLaunchArguments.Resolve(store, "stack", null);
+        Assert.Equal(untreated.Source, actual.Source);
+        Assert.Equal(untreated.Arguments, actual.Arguments);
+        Assert.Null(actual.Fingerprint);
+        Assert.NotNull(store.Find("legacy")); // Keep historical evidence; do not silently migrate it.
+    }
+
+    [Fact]
     public void Every_ComfyUI_listen_literal_in_the_server_source_is_loopback()
     {
         string src = Path.Combine(RepoRoot(), "src");

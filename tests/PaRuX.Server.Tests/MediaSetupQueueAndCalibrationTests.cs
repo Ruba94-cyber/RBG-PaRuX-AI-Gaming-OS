@@ -557,8 +557,9 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
         Assert.NotNull(klein);
         Assert.Equal("flux2-klein", klein!.FamilyId);
         Assert.Null(klein.Workflow["prompt"]!["4"]); // LoadImage removed for lightweight calibration
-        string saveNode = ComfyCalibrationHarness.PatchWorkflowForRun((JsonObject)klein.Workflow["prompt"]!, 42, 0, Path.Combine(_dir, "cal-data"));
+        string saveNode = ComfyCalibrationHarness.PatchWorkflowForRun((JsonObject)klein.Workflow["prompt"]!, 42, "run-test", Path.Combine(_dir, "cal-data"));
         Assert.Equal("19", saveNode);
+        Assert.Equal("calibration/run-test", klein.Workflow["prompt"]!["19"]!["inputs"]!["filename_prefix"]!.GetValue<string>());
         Assert.Equal(42L, klein.Workflow["prompt"]!["13"]!["inputs"]!["noise_seed"]!.GetValue<long>());
 
         // Add ae.safetensors so Z-Image is now complete -> Z-Image wins with exact bf16 filename.

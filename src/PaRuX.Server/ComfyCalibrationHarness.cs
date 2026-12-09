@@ -611,7 +611,7 @@ print(json.dumps(out))";
                 if (_o.IsGamingActive()) throw new InvalidOperationException("Gaming Mode started during the calibration.");
                 if (process.HasExited) throw new InvalidOperationException("ComfyUI exited during the run: " + Tail(log));
                 long seed = ComfyMediaOptimizer.SeedFor(i);
-                ComfyRunSample sample = await RunJobAsync(process, port, target, seed, i, output, log, ct).ConfigureAwait(false);
+                ComfyRunSample sample = await RunJobAsync(process, port, target, seed, output, log, ct).ConfigureAwait(false);
                 // Cold is elapsed from process start through first output. Warm samples time only the individual jobs.
                 samples.Add(i == 0 ? sample with { Seconds = startClock.Elapsed.TotalSeconds } : sample);
             }
@@ -705,18 +705,23 @@ print(json.dumps(out))";
     }
 
     private async Task<ComfyRunSample> RunJobAsync(
-        Process process, int port, CalibrationWorkflowTarget target, long seed, int index, string output, StringBuilder log, CancellationToken ct)
+        Process process, int port, CalibrationWorkflowTarget target, long seed, string output, StringBuilder log, CancellationToken ct)
     {
         JsonObject req = CloneWorkflow(target.Workflow);
-        req["client_id"] = "parux-calibration-" + Guid.NewGuid().ToString("N");
+        // Even candidates with the same seed use different artifact identities.
+        string basename = "run-" + Guid.NewGuid().ToString("N");
+        req["client_id"] = "parux-calibration-" + basename;
         JsonObject nodes = (JsonObject)req["prompt"]!;
-        string saveNodeId = PatchWorkflowForRun(nodes, seed, index, _o.DataRoot);
+        string saveNodeId = PatchWorkflowForRun(nodes, seed, basename, _o.DataRoot);
         var clock = Stopwatch.StartNew();
         using var content = new StringContent(req.ToJsonString(), Encoding.UTF8, "application/json");
         using HttpResponseMessage queued = await Http.PostAsync($"http://127.0.0.1:{port}/prompt", content, ct).ConfigureAwait(false);
         string body = await queued.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!queued.IsSuccessStatusCode) throw new InvalidOperationException("ComfyUI rejected the calibration workflow: " + DescribePromptRejection(body));
-        string promptId = JsonNode.Parse(body)?["prompt_id"]?.GetValue<string>() ?? throw new InvalidOperationException("no prompt id");
+        if (JsonNode.Parse(body) is not JsonObject queuedPrompt
+            || ReadCalibrationText(queuedPrompt, "prompt_id") is not { Length: 36 } promptId
+            || !Guid.TryParseExact(promptId, "D", out _))
+            throw new InvalidDataException("The calibration runtime did not acknowledge a valid prompt ID.");
         DateTime deadline = DateTime.UtcNow + _o.JobTimeout;
         while (DateTime.UtcNow < deadline)
         {
@@ -732,19 +737,53 @@ print(json.dumps(out))";
                 throw new InvalidOperationException("ComfyUI generation failed: " + Clip(entry["status"]?.ToJsonString()) + " " + Tail(log));
             if (entry["status"]?["completed"]?.GetValue<bool>() != true) continue;
             double seconds = clock.Elapsed.TotalSeconds;
-            JsonNode? image = entry["outputs"]?[saveNodeId]?["images"]?[0];
-            string file = image?["filename"]?.GetValue<string>() ?? throw new InvalidOperationException("no image output");
-            string sub = image["subfolder"]?.GetValue<string>() ?? string.Empty;
-            string path = Path.Combine(output, sub, file);
-            if (!File.Exists(path)) throw new FileNotFoundException("calibration output missing", path);
-            return new ComfyRunSample(seed, seconds, path);
+            return new ComfyRunSample(seed, seconds,
+                RequireCalibrationImage(entry["outputs"], saveNodeId, output, basename));
         }
         throw new TimeoutException("calibration job timed out");
     }
 
-    internal static string PatchWorkflowForRun(JsonObject nodes, long seed, int index, string dataRoot)
+    private static string? ReadCalibrationText(JsonObject node, string key) =>
+        node[key] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+
+    internal static string RequireCalibrationImage(JsonNode? outputs, string saveNodeId, string outputRoot, string basename)
     {
-        string saveNodeId = "10";
+        if (outputs is not JsonObject nodes || nodes[saveNodeId] is not JsonObject save
+            || save["images"] is not JsonArray { Count: 1 } children || children[0] is not JsonObject image
+            || ReadCalibrationText(image, "type") != "output"
+            || ReadCalibrationText(image, "subfolder") != "calibration"
+            || ReadCalibrationText(image, "filename") is not { } filename
+            || filename.Length < basename.Length + 11
+            || !filename.StartsWith(basename + "_", StringComparison.Ordinal)
+            || !filename.EndsWith("_.png", StringComparison.Ordinal))
+            throw new InvalidDataException("The calibration sample was not saved by this job.");
+
+        // SaveImage appends a numeric counter. Neither a preview nor a
+        // previous job's artifact can satisfy this sample.
+        ReadOnlySpan<char> counter = filename.AsSpan((basename.Length + 1)..^5);
+        if (counter.Length < 5 || counter.Length > 10 || counter.IndexOfAnyExceptInRange('0', '9') >= 0)
+            throw new InvalidDataException("The calibration sample name is invalid.");
+
+        string path = ComfySavedOutputValidator.ResolvePath(filename, "calibration", outputRoot);
+        try
+        {
+            for (DirectoryInfo? parent = new(Path.GetDirectoryName(path)!); parent is not null; parent = parent.Parent)
+                if ((File.GetAttributes(parent.FullName) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    throw new InvalidDataException("The calibration output folder is not an ordinary local directory.");
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0
+                || new FileInfo(path).Length <= 0)
+                throw new InvalidDataException("The calibration output must be a nonempty ordinary file.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException("The owned calibration output is unavailable.", ex);
+        }
+        return path;
+    }
+
+    internal static string PatchWorkflowForRun(JsonObject nodes, long seed, string basename, string dataRoot)
+    {
+        string? saveNodeId = null;
         bool promptPatched = false;
         foreach (KeyValuePair<string, JsonNode?> kv in nodes)
         {
@@ -797,12 +836,14 @@ print(json.dumps(out))";
                     inputs["image"] = "calibration-seed.png";
                     break;
                 case "SaveImage":
-                    inputs["filename_prefix"] = "calibration/run" + index.ToString(CultureInfo.InvariantCulture);
+                    if (saveNodeId is not null)
+                        throw new InvalidDataException("A calibration workflow must have one SaveImage node.");
+                    inputs["filename_prefix"] = "calibration/" + basename;
                     saveNodeId = kv.Key;
                     break;
             }
         }
-        return saveNodeId;
+        return saveNodeId ?? throw new InvalidDataException("The calibration workflow has no SaveImage node.");
     }
 
     private static void EnsureCalibrationSeedImage(string dataRoot, string fileName)
