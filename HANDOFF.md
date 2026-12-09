@@ -1,3 +1,15 @@
+## 2026-12-09 -- Keep bare app launch approval bound to the reviewed arguments
+
+- This commit (base `bfb0b384`) refuses a configured application launch
+  when its saved approval no longer matches the configured arguments.
+  It never silently replaces the reviewed arguments. Before spending a
+  direct approval, the Chat button also verifies that its original
+  conversation and approval message are still active.
+- 562 focused managed policy and regression cases passed, with 0
+  opt-in or native cases not run in this slice. Native WinUI and a
+  real configured app launch are NOT RUN. Direct-launch receipts and
+  independent effect evidence remain open.
+
 ## 2026-12-09 -- Check real generation from the Ollama JavaScript SDK
 
 - This commit (base `b499df06`) repeats the authenticated localhost-only

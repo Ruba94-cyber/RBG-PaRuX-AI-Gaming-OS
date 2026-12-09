@@ -244,9 +244,9 @@ namespace PaRuX.Services
                 if (matching.Length != 1
                     || !ComputerUseAppSelectionPolicy.IsValidName(matching[0].Name)
                     || !ComputerUseAppLaunchPolicy.IsAllowedConfiguredExecutable(matching[0].ExecutablePath)
-                    || !File.Exists(matching[0].ExecutablePath))
-                    return new ComputerActionResult { Message = "That exact app approval is no longer valid." };
-                plan.Arguments = matching[0].Arguments;
+                    || !File.Exists(matching[0].ExecutablePath)
+                    || !ComputerUseAppLaunchPolicy.MatchesReviewedArguments(plan.Arguments, matching[0].Arguments))
+                    return new ComputerActionResult { Message = "That exact app approval is no longer valid. Request a new launch." };
             }
 
             try

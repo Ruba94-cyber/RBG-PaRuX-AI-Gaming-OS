@@ -16,6 +16,12 @@ namespace PaRuX.Services
     /// </summary>
     internal static class ComputerUseAppLaunchPolicy
     {
+        // A stored launch is the exact reviewed argument text, not permission
+        // to use whichever arguments happen to be configured at execution.
+        internal static bool MatchesReviewedArguments(string? reviewed, string? current) =>
+            string.Equals(reviewed ?? string.Empty, current ?? string.Empty, StringComparison.Ordinal);
+
+
         private static readonly HashSet<string> CommandRunners =
             new(StringComparer.OrdinalIgnoreCase)
             {

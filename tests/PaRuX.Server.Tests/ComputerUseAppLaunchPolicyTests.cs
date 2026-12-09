@@ -7,6 +7,19 @@ namespace PaRuX.Server.Tests;
 
 public sealed class ComputerUseAppLaunchPolicyTests
 {
+    [Theory]
+    [InlineData(null, "", true)]
+    [InlineData("", null, true)]
+    [InlineData("notes.txt", "notes.txt", true)]
+    [InlineData("notes.txt", "other.txt", false)]
+    [InlineData("notes.txt", "NOTES.TXT", false)]
+    [InlineData("notes.txt", " notes.txt", false)]
+    [InlineData(null, "notes.txt", false)]
+    public void Configured_launch_arguments_must_still_match_the_reviewed_text(
+        string? reviewed, string? current, bool expected) =>
+        Assert.Equal(expected, ComputerUseAppLaunchPolicy.MatchesReviewedArguments(reviewed, current));
+
+
     private static string AbsoluteApp(string name) =>
         Path.Combine(Path.GetTempPath(), "parux-disposable-apps", name);
 

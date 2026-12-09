@@ -1563,6 +1563,7 @@ namespace PaRuX.Views
 
             if (message.ActionKind == "computer-launch" && !string.IsNullOrWhiteSpace(message.ActionPayload))
             {
+                Conversation approvalConversation = ChatSession.Current.Conversation;
                 // "Allow once": the card authorizes exactly one execution, consumed by its first click.
                 bool spent = new ComputerUseApprovalState(message.ActionConsumed).Consumed;
                 var runComputerAction = new Button
@@ -1575,6 +1576,8 @@ namespace PaRuX.Views
                 };
                 runComputerAction.Click += async (s, e) =>
                 {
+                    if (!ReferenceEquals(approvalConversation, ChatSession.Current.Conversation)
+                        || !approvalConversation.Messages.Contains(message)) return;
                     // Gaming Mode refuses before the approval is spent, so a refused click leaves the card usable.
                     string? gamingRefusal = ComputerUseAuthorizationPolicy.GamingRefusal(GamingManager.Current.IsActive);
                     if (gamingRefusal != null)
