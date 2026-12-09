@@ -32,7 +32,7 @@ namespace PaRuX.Services
             string preimage = Hash(originalText);
             CodingHunkPreviewResult Refuse(string message) => new(false, null, preimage, null, message);
 
-            if (!SafePath(relativePath))
+            if (!CodingHunkReviewDiffReader.SafePath(relativePath))
                 return Refuse("Select one safe workspace-relative file path.");
             if (originalText.Length > MaximumSourceCharacters || hunks.Count > MaximumHunks)
                 return Refuse("File or diff is too large for a selective preview.");
@@ -124,12 +124,5 @@ namespace PaRuX.Services
 
         private static string Hash(string text) =>
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-
-        private static bool SafePath(string? path) =>
-            !string.IsNullOrWhiteSpace(path) && path.Length <= 512
-            && !path.StartsWith("/", StringComparison.Ordinal)
-            && !path.Contains('\\') && !path.Contains(':') && !path.Contains('\0')
-            && path.Split('/').All(part => part.Length > 0 && part != "." && part != ".."
-                && !part.Any(char.IsControl) && !part.Any(char.IsWhiteSpace));
     }
 }

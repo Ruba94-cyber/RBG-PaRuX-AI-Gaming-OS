@@ -1,3 +1,15 @@
+## 2026-12-09 -- Refuse ambiguous Windows file identities in selective editor review
+
+- Git's NUL-delimited tracked file list now rejects empty records and
+  case aliases instead of silently constructing a partial or ambiguous
+  inventory. Preview uses the same path admission as the Git reader
+  and rejects trailing-period segments. The existing hash, human
+  approval and transactional apply checks remain unchanged.
+- 91 Linux-managed tests passed with no failures or skips, covering
+  valid inventories, malformed records, aliases and adjacent review,
+  diff and plan contracts. Native Windows Git, WinUI review and
+  transactional recovery remain NOT RUN.
+
 ## 2026-12-09 -- Cancel model verification when a GLB preview closes
 
 - Closing the edit dialog stops queued model verification and cancels

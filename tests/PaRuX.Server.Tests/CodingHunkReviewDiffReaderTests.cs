@@ -30,6 +30,8 @@ public sealed class CodingHunkReviewDiffReaderTests
     [InlineData("two words.cs")]
     [InlineData("tab\tpath.cs")]
     [InlineData("a//b.cs")]
+    [InlineData("src./ordinary.cs")]
+    [InlineData("src/ordinary.cs.")]
     public void Untrusted_paths_are_rejected_before_git_execution(string path) =>
         Assert.False(CodingHunkReviewDiffReader.SafePath(path));
 
@@ -39,6 +41,10 @@ public sealed class CodingHunkReviewDiffReaderTests
         Assert.Null(CodingHunkReviewDiffReader.ParsePathList(null));
         Assert.Null(CodingHunkReviewDiffReader.ParsePathList("src/file.cs"));
         Assert.Null(CodingHunkReviewDiffReader.ParsePathList("src/file.cs\0src/file.cs\0"));
+        Assert.Null(CodingHunkReviewDiffReader.ParsePathList("src/file.cs\0SRC/File.cs\0"));
+        Assert.Null(CodingHunkReviewDiffReader.ParsePathList("src/file.cs\0\0tests/other.cs\0"));
+        Assert.Null(CodingHunkReviewDiffReader.ParsePathList("src/file.cs\0\0"));
+        Assert.Null(CodingHunkReviewDiffReader.ParsePathList("\0"));
         Assert.Null(CodingHunkReviewDiffReader.ParsePathList(
             string.Join("", Enumerable.Range(0, 101).Select(i => "src/f" + i + ".cs\0"))));
         Assert.Null(CodingHunkReviewDiffReader.ParsePathList(new string('a', 65_537) + "\0"));

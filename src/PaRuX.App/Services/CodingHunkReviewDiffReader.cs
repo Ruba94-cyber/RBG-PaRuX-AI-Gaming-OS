@@ -28,8 +28,11 @@ namespace PaRuX.Services
                 return null;
             if (nameOnlyZ.Length == 0) return Array.Empty<string>();
             if (nameOnlyZ[^1] != '\0') return null;
-            string[] paths = nameOnlyZ.Split('\0', StringSplitOptions.RemoveEmptyEntries);
-            if (paths.Length > MaximumFiles || paths.Distinct(StringComparer.Ordinal).Count() != paths.Length
+            // Strip only the required terminator. An empty record is malformed, not
+            // an extra terminator that can be discarded. Distinct Git names that
+            // can name the same Windows file are ambiguous in an editor review.
+            string[] paths = nameOnlyZ[..^1].Split('\0');
+            if (paths.Length > MaximumFiles || paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length
                 || paths.Any(p => !SafePath(p)))
                 return null;
             return paths;
@@ -85,6 +88,7 @@ namespace PaRuX.Services
                 || path.Contains('\\') || path.Contains(':') || path.Any(char.IsControl))
                 return false;
             return path.Split('/').All(part => part.Length > 0
+                && part[^1] != '.' // A trailing period is not a distinct Win32 name.
                 && part is not ("." or "..")
                 && !part.Any(char.IsWhiteSpace)
                 && !string.Equals(part, ".git", StringComparison.OrdinalIgnoreCase));
