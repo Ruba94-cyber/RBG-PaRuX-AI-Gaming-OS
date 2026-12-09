@@ -61,6 +61,7 @@ internal sealed class WindowsContainedArchiveWorkerLauncher : IArchiveWorkerSupe
         SafeFileHandle? nulStderr = null;
         PROCESS_INFORMATION process = default;
         bool processCreated = false;
+        bool attributeListInitialized = false;
         bool transferred = false;
 
         try
@@ -88,6 +89,7 @@ internal sealed class WindowsContainedArchiveWorkerLauncher : IArchiveWorkerSupe
             attributes = Marshal.AllocHGlobal(size);
             if (!InitializeProcThreadAttributeList(attributes, 1, 0, ref size))
                 return ArchiveWorkerLaunchOutcome.RefusedCleanly;
+            attributeListInitialized = true;
 
             handleList = Marshal.AllocHGlobal(IntPtr.Size * 3);
             Marshal.WriteIntPtr(handleList, 0, childStdinRead.DangerousGetHandle());
@@ -127,15 +129,10 @@ internal sealed class WindowsContainedArchiveWorkerLauncher : IArchiveWorkerSupe
             nulStderr.Dispose(); nulStderr = null;
 
             if (!AssignProcessToJobObject(job, process.hProcess))
-            {
-                TerminateProcess(process.hProcess, 1);
-                return ArchiveWorkerLaunchOutcome.RefusedCleanly;
-            }
-            if (ResumeThread(process.hThread) == uint.MaxValue)
-            {
-                TerminateJobObject(job, 1);
-                return ArchiveWorkerLaunchOutcome.RefusedCleanly;
-            }
+                return await StopProvisionalAsync(process.hProcess, assignedJob: IntPtr.Zero, cleanupDeadline).ConfigureAwait(false);
+            if (workCancellation.IsCancellationRequested || (gamingScope?.IsClosed ?? false)
+                || (gamingScope?.Token.IsCancellationRequested ?? false) || ResumeThread(process.hThread) == uint.MaxValue)
+                return await StopProvisionalAsync(process.hProcess, assignedJob: job, cleanupDeadline).ConfigureAwait(false);
 
             CloseHandle(process.hThread);
             process.hThread = IntPtr.Zero;
@@ -180,13 +177,29 @@ internal sealed class WindowsContainedArchiveWorkerLauncher : IArchiveWorkerSupe
             if (job != IntPtr.Zero) CloseHandle(job);
             if (attributes != IntPtr.Zero)
             {
-                DeleteProcThreadAttributeList(attributes);
+                if (attributeListInitialized) DeleteProcThreadAttributeList(attributes);
                 Marshal.FreeHGlobal(attributes);
             }
             if (handleList != IntPtr.Zero) Marshal.FreeHGlobal(handleList);
             if (environment != IntPtr.Zero) Marshal.FreeHGlobal(environment);
         }
     }
+
+    private static Task<ArchiveWorkerLaunchOutcome> StopProvisionalAsync(IntPtr process, IntPtr assignedJob,
+        CancellationToken cleanupDeadline)
+        => ArchiveWorkerProvisionalCleanup.StopAndObserveAsync(
+            () =>
+            {
+                if (assignedJob == IntPtr.Zero || !TerminateJobObject(assignedJob, 1))
+                    _ = TerminateProcess(process, 1);
+            },
+            () => process == IntPtr.Zero ? ArchiveWorkerExitObservation.Unknown :
+                WaitForSingleObject(process, 0) switch
+                {
+                    WaitObject0 => ArchiveWorkerExitObservation.Exited,
+                    WaitTimeout => ArchiveWorkerExitObservation.Pending,
+                    _ => ArchiveWorkerExitObservation.Unknown
+                }, cleanupDeadline);
 
     internal static bool TryResolveWorkerCommand(out string executable, out string arguments)
     {

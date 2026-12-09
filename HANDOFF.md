@@ -1,3 +1,20 @@
+## 2026-12-09 -- Require confirmed exit for a provisional archive worker
+
+- This commit (base `70511f8`) corrects the native Windows 7z launcher
+  refusal after process creation. A termination request does not
+  prove exit. The launcher retains and polls the exact process handle
+  for a bounded interval; an unknown observation leaves the
+  supervisor quarantined rather than freeing the admission slot.
+- It rechecks work cancellation and Gaming before resuming the
+  suspended child and does not delete a native attribute list that was
+  never initialized. It does not expand archive formats or change the
+  existing Job Object, application policy or archive extraction routes.
+- 56 Linux-managed tests passed (no failures or skips), including
+  five provisional-cleanup decisions, existing supervisor and pipe
+  contracts, local 7z helper round-trip and environment scrub. Native
+  launch, termination, Gaming transition, 7z child and OS containment
+  remain NOT RUN.
+
 ## 2026-12-09 -- Read only the fields needed for repository ranking
 
 - This commit (base `45cdb81`) uses a slim SQLite projection for
