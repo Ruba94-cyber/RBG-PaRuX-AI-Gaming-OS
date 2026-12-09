@@ -1,3 +1,17 @@
+## 2026-12-09 -- Deduplicate canonical short research excerpts
+
+- This commit (base `e184d138`) applies Unicode canonical composition and
+  invariant case comparison only to the batch duplicate check. An otherwise
+  identical short excerpt with combining characters or different casing no
+  longer consumes a second cited-source slot. Accents and punctuation that
+  distinguish different excerpts are not removed. The retained original
+  source text, URL and publication date are not rewritten.
+- 240 managed tests passed; 0 skipped. Added composed/decomposed
+  syndication and distinct-text controls; previous long-copy, independent
+  detail, publication-date, scoped research and draft regression fixtures
+  were exercised. No new research host was approved or contacted by these
+  tests. Native Desktop/Android workflow and public run remain NOT RUN.
+
 ## 2026-12-09 -- Require explicit publisher access metadata for media discovery
 
 - This commit (base `b968bae2`) requires well-typed publisher privacy,

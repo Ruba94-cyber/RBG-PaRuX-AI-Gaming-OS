@@ -128,6 +128,26 @@ public sealed class GoalResearchBatchTests
     }
 
     [Fact]
+    public async Task Short_canonically_equivalent_copies_are_counted_once_without_rewriting_the_evidence()
+    {
+        const string first = "Café fixtures improved visibility in the field trial.";
+        // The second host uses decomposed text, different casing and wrapping.
+        const string second = "CAFE\u0301 FIXTURES IMPROVED\nVISIBILITY IN THE FIELD TRIAL.";
+        var result = await CollectPair(first, second);
+        Assert.Equal(1, result.DuplicateExcerpts);
+        Assert.Equal(first, Assert.Single(result.Pages).Excerpt);
+    }
+
+    [Fact]
+    public async Task Canonical_comparison_does_not_strip_accents_or_punctuation_from_distinct_sources()
+    {
+        var accents = await CollectPair("The Café trial was successful.", "The Cafe trial was successful.");
+        Assert.Equal(0, accents.DuplicateExcerpts);
+        var punctuation = await CollectPair("The field trial was successful.", "The field trial was successful?");
+        Assert.Equal(0, punctuation.DuplicateExcerpts);
+    }
+
+    [Fact]
     public async Task Independent_detail_with_a_short_shared_quote_remains_in_the_collection()
     {
         var result = await CollectPair(Report, "The conservation team used lightweight replica supports to display " +

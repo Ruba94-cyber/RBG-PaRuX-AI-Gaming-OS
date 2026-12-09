@@ -107,10 +107,14 @@ internal static class GoalResearchBatch
 
         internal static ExcerptComparison Create(string excerpt)
         {
-            string text = string.Join(' ', excerpt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            string comparisonText = string.Join(' ', excerpt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            // Canonical composition is comparison-only. Keep the chosen publisher's
+            // original characters and timestamp on the returned evidence.
+            try { comparisonText = comparisonText.Normalize(NormalizationForm.FormC); }
+            catch (ArgumentException) { /* Unexpected ill-formed UTF-16: keep the original comparison text. */ }
             var words = new List<string>();
             var word = new StringBuilder();
-            foreach (Rune rune in text.EnumerateRunes())
+            foreach (Rune rune in comparisonText.EnumerateRunes())
             {
                 if (Rune.IsLetterOrDigit(rune))
                     word.Append(Rune.ToLowerInvariant(rune).ToString());
@@ -124,12 +128,12 @@ internal static class GoalResearchBatch
             var sequences = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i + WordsPerSequence <= words.Count; i++)
                 sequences.Add(string.Join(" ", words.GetRange(i, WordsPerSequence)));
-            return new(text, sequences);
+            return new(comparisonText, sequences);
         }
 
         internal bool LooksCopiedFrom(ExcerptComparison other)
         {
-            if (string.Equals(Text, other.Text, StringComparison.Ordinal)) return true;
+            if (string.Equals(Text, other.Text, StringComparison.OrdinalIgnoreCase)) return true;
 
             var (shorter, longer) = Sequences.Count <= other.Sequences.Count
                 ? (Sequences, other.Sequences)
