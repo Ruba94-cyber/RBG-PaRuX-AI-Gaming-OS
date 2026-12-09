@@ -293,23 +293,27 @@ namespace PaRuX.Services
 
             using Stream stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var reader = new StreamReader(stream, Encoding.UTF8);
+            var replyStream = new PaRuX.Intelligence.ChatReplyStreamReader(reader);
             while (true)
             {
-                ct.ThrowIfCancellationRequested();
-                string? line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
-                if (line == null)
-                    throw new LocalAiException("The response stream ended before its completion marker.");
-                if (line.Length == 0 || !line.StartsWith("data:", StringComparison.Ordinal)) continue;
-
-                string data = line.Substring(5).Trim();
-                if (data.Length == 0) continue;
-                if (data == "[DONE]")
+                string? data;
+                try
                 {
-                    // Core finalizes the turn after writing [DONE]. Keep the response open until
-                    // EOF so its completion (including pending workbook proposals) is observable.
-                    // Drain through the same reader because it may already buffer trailing bytes.
-                    var drainBuffer = new char[4096];
-                    while (await reader.ReadAsync(drainBuffer.AsMemory(), ct).ConfigureAwait(false) != 0) { }
+                    data = await replyStream.ReadPayloadAsync(ct).ConfigureAwait(false);
+                }
+                catch (PaRuX.Intelligence.ChatReplyStreamException failure)
+                {
+                    bool italian = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it";
+                    string message = !italian ? failure.Message :
+                        failure.Failure == PaRuX.Intelligence.ChatReplyStreamFailure.ProviderError
+                            ? "Il provider del modello ha segnalato un errore durante la generazione."
+                            : "Lo stream si è interrotto prima della conferma di completamento.";
+                    throw new LocalAiException(message);
+                }
+                if (data is null)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (onUsage != null && replyStream.CompletedUsage is { } usage) onUsage(usage);
                     break;
                 }
 
@@ -368,10 +372,6 @@ namespace PaRuX.Services
                     if (onSkillSelected != null) onSkillSelected(skillSelected.displayName ?? "General", skillSelected.mode ?? "auto");
                     continue;
                 }
-
-                // Terminal usage/timings frames from the model server. Not consumed: a final content frame may carry both.
-                if (onUsage != null && PaRuX.Intelligence.ChatTokenUsageParser.TryParse(data) is { } usageFrame)
-                    onUsage(usageFrame);
 
                 string? reasoningFragment = ExtractReasoning(data);
                 if (!string.IsNullOrEmpty(reasoningFragment) && onReasoningDelta != null)

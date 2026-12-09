@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace PaRuX.Server;
+namespace PaRuX.Intelligence;
 
 /// <summary>
 /// Read SSE text with a strict in-flight memory bound. StreamReader.ReadLineAsync
@@ -8,9 +8,9 @@ namespace PaRuX.Server;
 /// local provider could therefore send a multi-megabyte token/tool-argument line.
 /// This reader checks each chunk BEFORE appending and recognizes LF, CRLF and CR.
 /// </summary>
-internal sealed class BoundedSseLineReader
+public sealed class BoundedSseLineReader
 {
-    internal const int MaximumLineCharacters = 512 * 1024;
+    public const int MaximumLineCharacters = 512 * 1024;
     private readonly TextReader _reader;
     private readonly char[] _buffer = new char[4 * 1024];
     private int _position;
@@ -19,14 +19,14 @@ internal sealed class BoundedSseLineReader
 
     public BoundedSseLineReader(TextReader reader) => _reader = reader;
 
-    internal readonly record struct SseLine(string Text, bool IsTerminated);
+    public readonly record struct SseLine(string Text, bool IsTerminated);
 
     // Keep legacy consumers unchanged. Callers that interpret a terminal
     // signal can ask whether an actual line delimiter was observed.
     public async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) =>
         (await ReadFramedLineAsync(cancellationToken).ConfigureAwait(false))?.Text;
 
-    internal async ValueTask<SseLine?> ReadFramedLineAsync(CancellationToken cancellationToken)
+    public async ValueTask<SseLine?> ReadFramedLineAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var line = new StringBuilder();
@@ -59,7 +59,21 @@ internal sealed class BoundedSseLineReader
             }
         }
     }
+    /// <summary>Discards buffered trailing data and drains the transport within the existing buffer.</summary>
+    internal async ValueTask DrainToEndAsync(CancellationToken cancellationToken)
+    {
+        _position = _available;
+        do
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _available = await _reader.ReadAsync(_buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            _position = _available;
+        }
+        while (_available != 0);
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
 }
 
-internal sealed class SseLineTooLongException() : IOException("The model emitted an oversized SSE message.") { }
+public sealed class SseLineTooLongException() : IOException("The model emitted an oversized SSE message.") { }
 

@@ -225,8 +225,12 @@ public sealed class ChatTokenUsageSourceContractTests
     [Fact]
     public void Client_parses_usage_session_stores_it_and_slash_usage_never_reaches_the_model()
     {
-        Assert.Contains("ChatTokenUsageParser.TryParse(data)", Read("src", "PaRuX.App", "Services", "ChatClient.cs"), StringComparison.Ordinal);
-        Assert.Contains("reply.Usage = PaRuX.Intelligence.ChatTokenUsageParser.Merge(reply.Usage, usage)", Read("src", "PaRuX.App", "Services", "ChatSession.cs"), StringComparison.Ordinal);
+        string client = Read("src", "PaRuX.App", "Services", "ChatClient.cs");
+        Assert.Contains("new PaRuX.Intelligence.ChatReplyStreamReader(reader)", client, StringComparison.Ordinal);
+        Assert.Contains("replyStream.CompletedUsage", client, StringComparison.Ordinal);
+        string session = Read("src", "PaRuX.App", "Services", "ChatSession.cs");
+        Assert.Contains("reply.Usage = usage", session, StringComparison.Ordinal);
+        Assert.Contains("!reply.IsError && reply.TextInterruption == null", session, StringComparison.Ordinal);
         string chat = Read("src", "PaRuX.App", "Views", "ChatView.xaml.cs");
         int usageCommand = chat.IndexOf("\"/usage\"", StringComparison.Ordinal);
         int send = chat.IndexOf("ChatSession.Current.SendAsync(", usageCommand, StringComparison.Ordinal);

@@ -1,3 +1,4 @@
+using PaRuX.Intelligence;
 using Microsoft.AspNetCore.Http;
 using System.Text;
 using Xunit;

@@ -1,3 +1,18 @@
+## 2026-12-09 -- Publish Desktop token usage only after a completed stream
+
+- This commit (base `e0dd2fe`) reuses the bounded SSE reader in Desktop.
+  Usage stays pending until a line-delimited completion marker and clean
+  transport closure; an explicit provider error, interrupted drain or
+  truncated marker cannot publish it. Structured provider errors are
+  reported without displaying raw diagnostics.
+- A route change clears pending usage from the previous model/provider;
+  control-plane metadata is not provider usage. A failed reply cannot
+  hand off Computer Use. Already saved replies are not rewritten.
+- 230 targeted Linux-managed Release tests passed (0 failures or skips),
+  including bounded transport, local providers, MCP, interrupted and
+  changed-route fixtures. Both changed Desktop files parsed with no
+  C# syntax errors. Native WinUI and actual provider counts were NOT RUN.
+
 ## 2026-12-09 -- Refuse ambiguous local media companion matches
 
 - This commit (base `3d0ee13`) preserves the actual inventory name for a

@@ -2371,7 +2371,7 @@ namespace PaRuX.Services
                         onComputerUseHandoff: task => computerUseHandoffTask = string.IsNullOrWhiteSpace(task) ? modalityTask : task,
                         onUsage: usage =>
                         {
-                            reply.Usage = PaRuX.Intelligence.ChatTokenUsageParser.Merge(reply.Usage, usage);
+                            reply.Usage = usage;
                             Action<ChatMessage>? upd = MessageUpdated;
                             if (upd != null) upd(reply);
                         }).ConfigureAwait(false);
@@ -2480,7 +2480,7 @@ namespace PaRuX.Services
             }
 
             if (computerUseHandoffTask != null && !cts.IsCancellationRequested &&
-                reply.TextInterruption == null && ReferenceEquals(turnConversation, Conversation))
+                !reply.IsError && reply.TextInterruption == null && ReferenceEquals(turnConversation, Conversation))
             {
                 // Consent was given in this turn (the request carried ComputerUseConsent), so the run holds an explicit
                 // per-task approval. The agent itself still refuses when Gaming mode is active or the input gate is taken.
