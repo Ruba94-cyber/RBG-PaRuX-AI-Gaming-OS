@@ -1,3 +1,16 @@
+## 2026-12-09 — Keep printable research assets complete
+
+- An idea only receives an STL reference after both new files have been written.
+  Missing or malformed assets leave the text idea available. An interrupted or
+  colliding pair cleans only its own new files; a Stop during design discards this
+  attempt's complete pairs without touching previous files. Budget expiry can return
+  earlier complete pairs. Stop after design returns but before draft save remains open.
+- The canonical plan separates PaRuX's product-wide feature coverage from the
+  overlapping workflows used in a competitor comparison. Distinct outcomes count once.
+- Linux Release: 193 xUnit tests passed, including three new artifact
+  regressions and all 7 plan contracts. Native Windows design, physical printability
+  and live Stop remain NOT RUN.
+
 ## 2026-12-09 — Show the local route used to build a research draft
 
 - New saved drafts keep each extraction and synthesis stage's requested/resolved role and

@@ -85,6 +85,49 @@ public sealed class GoalResearchObjectsTests : IDisposable
     }
 
     [Fact]
+    public async Task Missing_or_malformed_artifact_keeps_the_idea_without_publishing_a_file()
+    {
+        var draft = await GoalResearchObjects.AddAsync(Draft("empty", "broken", "tray"), _folder,
+            (idea, _) => Task.FromResult(idea switch
+            {
+                "empty" => new PrintableModelResponse { StlBase64 = "", PreviewPngBase64 = "cG5n" },
+                "broken" => new PrintableModelResponse { StlBase64 = "c3Rs", PreviewPngBase64 = "!invalid" },
+                _ => Made()
+            }), () => { }, TimeSpan.FromMinutes(1), default);
+        Assert.Equal([false, false, true], draft.Ideas.Select(idea => idea.StlFile is not null));
+        Assert.Equal(2, Directory.GetFiles(_folder).Length);
+    }
+
+    [Fact]
+    public async Task A_preview_name_collision_preserves_the_other_file_and_removes_only_the_new_stl()
+    {
+        Directory.CreateDirectory(_folder);
+        string preview = Path.Combine(_folder, "idea-1-12345678.png");
+        await File.WriteAllTextAsync(preview, "previous file");
+        await Assert.ThrowsAsync<IOException>(() => GoalResearchObjects.WritePairAsync(
+            _folder, "idea-1-12345678.stl", new byte[] { 1 }, new byte[] { 2 }, default));
+        Assert.Equal(preview, Assert.Single(Directory.GetFiles(_folder)));
+        Assert.Equal("previous file", await File.ReadAllTextAsync(preview));
+    }
+
+    [Fact]
+    public async Task Explicit_stop_discards_only_pairs_created_by_the_interrupted_run()
+    {
+        var prior = await GoalResearchObjects.AddAsync(Draft("saved"), _folder,
+            (_, _) => Task.FromResult(Made()), () => { }, TimeSpan.FromMinutes(1), default);
+        string[] oldFiles = Directory.GetFiles(_folder).OrderBy(path => path, StringComparer.Ordinal).ToArray();
+        using var stop = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => GoalResearchObjects.AddAsync(
+            Draft("new", "stopped"), _folder, (idea, _) =>
+            {
+                if (idea == "stopped") stop.Cancel();
+                return Task.FromResult(Made());
+            }, () => { }, TimeSpan.FromMinutes(1), stop.Token));
+        Assert.Equal(oldFiles, Directory.GetFiles(_folder).OrderBy(path => path, StringComparer.Ordinal).ToArray());
+        Assert.NotNull(prior.Ideas[0].StlFile);
+    }
+
+    [Fact]
     public async Task Running_out_of_time_keeps_the_files_already_made_but_a_stop_cancels_the_run()
     {
         var draft = await GoalResearchObjects.AddAsync(Draft("hook", "tray"), _folder,

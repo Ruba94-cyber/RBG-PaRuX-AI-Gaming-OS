@@ -25,28 +25,97 @@ internal static class GoalResearchObjects
         string tag = Guid.NewGuid().ToString("N")[..8];
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(budget);
+        var created = new List<string>(ideas.Length);
+        bool returningDraft = false;
         try
         {
-            Directory.CreateDirectory(folder);
-            for (int index = 0; index < ideas.Length; index++)
+            try
             {
-                checkAdmission();
-                PrintableModelResponse model = await design(ideas[index].Idea, limit.Token).ConfigureAwait(false);
-                // A design that ran out of time looks like an unavailable model; the next idea still gets its chance and the
-                // overall budget ends the loop. Only a model too small for design stops it at once.
-                if (model.ErrorCode == "needs_larger_model") break;
-                if (!string.IsNullOrEmpty(model.ErrorCode)) continue;
-                string name = $"idea-{index + 1}-{tag}.stl";
-                await File.WriteAllBytesAsync(Path.Combine(folder, name), Convert.FromBase64String(model.StlBase64), limit.Token)
-                    .ConfigureAwait(false);
-                await File.WriteAllBytesAsync(Path.Combine(folder, Path.ChangeExtension(name, ".png")),
-                    Convert.FromBase64String(model.PreviewPngBase64), limit.Token).ConfigureAwait(false);
-                ideas[index] = ideas[index] with { StlFile = name };
+                ct.ThrowIfCancellationRequested();
+                Directory.CreateDirectory(folder);
+                for (int index = 0; index < ideas.Length; index++)
+                {
+                    checkAdmission();
+                    PrintableModelResponse model = await design(ideas[index].Idea, limit.Token).ConfigureAwait(false);
+                    limit.Token.ThrowIfCancellationRequested();
+                    // A timed-out design leaves the idea in the draft; only the distinct
+                    // small-model result stops further attempts for this run.
+                    if (model.ErrorCode == "needs_larger_model") break;
+                    if (!string.IsNullOrEmpty(model.ErrorCode)
+                        || string.IsNullOrWhiteSpace(model.StlBase64) || string.IsNullOrWhiteSpace(model.PreviewPngBase64))
+                        continue;
+
+                    byte[] stl, preview;
+                    try
+                    {
+                        stl = Convert.FromBase64String(model.StlBase64);
+                        preview = Convert.FromBase64String(model.PreviewPngBase64);
+                    }
+                    catch (FormatException) { continue; }
+                    if (stl.Length == 0 || preview.Length == 0) continue;
+                    string name = $"idea-{index + 1}-{tag}.stl";
+                    await WritePairAsync(folder, name, stl, preview, limit.Token).ConfigureAwait(false);
+                    created.Add(name);
+                    ideas[index] = ideas[index] with { StlFile = name };
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
+            // The local design budget can return complete earlier pairs. A real Stop/revocation
+            // returns no draft and must not leave new pairs or touch any previously saved ones.
+            ct.ThrowIfCancellationRequested();
+            returningDraft = true;
+            return draft with { Ideas = ideas };
+        }
+        finally
+        {
+            if (!returningDraft)
+                foreach (string file in created)
+                {
+                    DeleteOwned(Path.Combine(folder, file));
+                    DeleteOwned(Path.Combine(folder, Path.ChangeExtension(file, ".png")));
+                }
+        }
+    }
+
+    internal static async Task WritePairAsync(string folder, string name, byte[] stl, byte[] preview, CancellationToken ct)
+    {
+        if (!IsFileName(name)) throw new InvalidDataException("A plain generated STL file name is required.");
+        ct.ThrowIfCancellationRequested();
+        string stlPath = Path.Combine(folder, name);
+        string previewPath = Path.Combine(folder, Path.ChangeExtension(name, ".png"));
+        bool ownsStl = false, ownsPreview = false, bothWritten = false;
+        try
+        {
+            await using (var file = new FileStream(stlPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsStl = true;
+                await file.WriteAsync(stl, ct).ConfigureAwait(false);
+            }
+            ct.ThrowIfCancellationRequested();
+            await using (var file = new FileStream(previewPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsPreview = true;
+                await file.WriteAsync(preview, ct).ConfigureAwait(false);
+            }
+            ct.ThrowIfCancellationRequested();
+            bothWritten = true;
+        }
+        finally
+        {
+            if (!bothWritten)
+            {
+                if (ownsStl) DeleteOwned(stlPath);
+                if (ownsPreview) DeleteOwned(previewPath);
             }
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+    }
+
+    private static void DeleteOwned(string path)
+    {
+        try { File.Delete(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return draft with { Ideas = ideas };
     }
 
     /// <summary>After the draft is saved, removes the files no saved idea points to.</summary>
