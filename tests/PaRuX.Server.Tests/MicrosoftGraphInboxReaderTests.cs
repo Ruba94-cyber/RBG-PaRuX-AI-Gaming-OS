@@ -75,6 +75,41 @@ public sealed class MicrosoftGraphInboxReaderTests
         using var reader = MicrosoftGraphInboxReader.CreateGlobal(From(null));
     }
 
+    [Theory]
+    [InlineData("method")]
+    [InlineData("host")]
+    [InlineData("other-folder")]
+    [InlineData("query")]
+    [InlineData("host-header")]
+    [InlineData("body")]
+    [InlineData("existing-credential")]
+    public void GrantAttachesOnlyToTheExactUnusedInboxRequest(string change)
+    {
+        const string inbox =
+            "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=25&$select=id,subject,receivedDateTime";
+        string destination = change switch
+        {
+            "host" => inbox.Replace("graph.microsoft.com", "fixture.invalid"),
+            "other-folder" => inbox.Replace("/inbox/", "/archive/"),
+            "query" => inbox.Replace("$top=25", "$top=26"),
+            _ => inbox
+        };
+        // Deliberately never send these inert request objects.
+        using var request = new HttpRequestMessage(change == "method" ? HttpMethod.Head : HttpMethod.Get, destination);
+        if (change == "host-header") request.Headers.Host = "fixture.invalid";
+        if (change == "body") request.Content = new StringContent("synthetic-body");
+        if (change == "existing-credential") request.Headers.Authorization = new AuthenticationHeaderValue("Basic", "synthetic");
+
+        Assert.False(Grant().TryApply(request, Owner, Now));
+        if (change == "existing-credential")
+            Assert.Equal("Basic", request.Headers.Authorization?.Scheme);
+        else Assert.Null(request.Headers.Authorization);
+
+        using var valid = new HttpRequestMessage(HttpMethod.Get, inbox);
+        Assert.True(Grant().TryApply(valid, Owner, Now));
+        Assert.Equal("Bearer", valid.Headers.Authorization?.Scheme);
+    }
+
     [Fact]
     public async Task Inbox_reads_one_exact_projected_page_without_retaining_body_addresses_links_or_tokens()
     {

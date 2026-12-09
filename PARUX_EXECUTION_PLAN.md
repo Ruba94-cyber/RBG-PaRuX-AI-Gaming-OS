@@ -130,7 +130,10 @@ The code exists and its automated tests pass; the real check needs the owner, ha
    publisher must provision supported native app registrations and complete required provider verification;
    users should not need their own app registrations. No personal configuration, client secrets, or
    pre-linked accounts ship. Corporate Strict stays offline; external writes and cross-app actions require
-   separate explicit authorization. Live provider and multi-profile native validation remain NOT RUN.
+   separate explicit authorization. The internal Microsoft Inbox grant now attaches only to the exact fixed read-only
+   Inbox request and rejects malformed bearer values before the second local confirmation. Graph access tokens
+   remain opaque at the native SDK boundary. No provider registration or browser sign-in is enabled.
+   Live provider and multi-profile native validation remain NOT RUN.
 3. Gaming: per-game controller routing outside the proven Playnite/manual cases in section 3 (including unowned or store-mediated Playnite launches), native glyph coverage outside the diagnostic view, runtime remap, transactional HDR/VRR.
    Native library, store, emulator and torrent items are SUPERSEDED by the 2026-11-22 direction (Playnite optional).
 4. Platforms: Linux/macOS; a physical 2+ GPU training host.

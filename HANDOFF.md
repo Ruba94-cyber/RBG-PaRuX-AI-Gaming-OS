@@ -1,3 +1,18 @@
+## 2026-12-09 -- Fence delegated Microsoft Inbox credentials to the exact request
+
+- This commit (base `12ffbf70`) limits the internal Inbox grant to the
+  fixed bodyless read-only GET and rejects a different destination, method,
+  query, Host override or already-authenticated request before attaching a
+  credential. A malformed opaque bearer cannot reach the second local
+  confirmation. Microsoft's [native token guidance](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)
+  keeps Graph bearer contents opaque to PaRuX; a supported SDK provides
+  metadata and Graph validates its own token.
+- 183 managed checks passed; 0 skipped. Added direct request-shape
+  refusals using unsent inert request objects and refused malformed
+  acquisitions; existing provider-fake and loopback tests were exercised.
+  No credentials, real accounts, browser login, token exchange or
+  Microsoft/Google provider calls. Live integration remains NOT RUN.
+
 ## 2026-12-09 -- Record local signed outcomes for direct Chat Computer Use
 
 - This commit (base `c363994c`) applies to the direct Chat agent, including

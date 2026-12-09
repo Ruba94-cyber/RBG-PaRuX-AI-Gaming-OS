@@ -19,9 +19,12 @@ internal sealed record MicrosoftInboxAccount(
 }
 
 /// <summary>
-/// Trusted internal acquisition boundary. An eventual supported provider adapter must validate the application,
-/// issuer/signature as appropriate, Graph audience, delegated token type, tenant/account/home-account, scopes,
-/// and real expiry before attesting a result. This trusted call must return its task promptly (no synchronous
+/// Trusted internal acquisition boundary. An eventual supported native SDK adapter must bind the acquisition
+/// to the configured public application, approved authority and requested Graph resource. Compare signed-in
+/// tenant/account/home-account and scopes/expiry using provider SDK metadata; Graph validates its opaque
+/// access token, not this native client. Do not decode Graph bearer claims or accept an imported token.
+/// https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens
+/// This trusted call must return its task promptly (no synchronous
 /// waiting or callbacks into the coordinator before return). Never implement it with browser input or a bearer import.
 /// </summary>
 internal interface IMicrosoftInboxTrustedAcquirer
@@ -34,7 +37,7 @@ internal sealed class MicrosoftInboxAttestation(
 {
     internal DateTimeOffset ExpiresUtc => expiresUtc;
     internal bool Matches(MicrosoftInboxAccount selected, DateTimeOffset now) =>
-        selected == account && delegated && expiresUtc > now && bearer is { Length: > 0 and <= 8192 }
+        selected == account && delegated && expiresUtc > now && MicrosoftGraphInboxGrant.IsValidBearer(bearer)
         && string.Equals(audience, MicrosoftGraphInboxGrant.GlobalAudience, StringComparison.Ordinal)
         && string.Equals(scope, MicrosoftGraphInboxGrant.BasicScope, StringComparison.Ordinal);
 

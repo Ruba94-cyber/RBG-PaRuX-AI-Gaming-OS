@@ -195,6 +195,7 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
     [InlineData("audience")]
     [InlineData("application")]
     [InlineData("expiry")]
+    [InlineData("malformed-bearer")]
     public async Task Nonmatching_or_expired_trusted_attestations_cannot_be_published(string mismatch)
     {
         var reported = mismatch switch
@@ -209,7 +210,8 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
             reported, delegated: mismatch != "application",
             mismatch == "audience" ? "another-audience" : MicrosoftGraphInboxGrant.GlobalAudience,
             mismatch == "scope" ? "Mail.ReadBasic Mail.Read" : MicrosoftGraphInboxGrant.BasicScope,
-            _clock.GetUtcNow().AddHours(mismatch == "expiry" ? 0 : 1), "synthetic-fixture")));
+            _clock.GetUtcNow().AddHours(mismatch == "expiry" ? 0 : 1),
+            mismatch == "malformed-bearer" ? "synthetic=invalid" : "synthetic-fixture")));
         Assert.Null(await PrepareAfterOwnerApprovalAsync(coordinator));
         Assert.Null(await coordinator.ReadAsync(_owner, GrantRead));
     }

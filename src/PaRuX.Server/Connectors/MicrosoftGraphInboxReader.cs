@@ -27,15 +27,17 @@ internal sealed class MicrosoftGraphInboxGrant(
         if (!ownerAuthorized || !delegated || tenantId != approval.TenantId || accountObjectId != approval.AccountObjectId ||
             !string.Equals(audience, GlobalAudience, StringComparison.Ordinal) ||
             !string.Equals(scope, BasicScope, StringComparison.Ordinal) || expiresUtc <= now ||
-            bearer is not { Length: > 0 and <= 8192 } || !IsToken68(bearer))
+            !IsValidBearer(bearer) || !MicrosoftGraphInboxReader.IsExactInboxRequest(request)
+            || request.Content != null || request.Headers.Host != null || request.Headers.Authorization != null)
             return false;
 
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         return true;
     }
 
-    private static bool IsToken68(string value)
+    internal static bool IsValidBearer(string? value)
     {
+        if (value is not { Length: > 0 and <= 8192 }) return false;
         bool dataSeen = false, paddingSeen = false;
         foreach (char c in value)
         {
@@ -71,8 +73,14 @@ internal sealed class MicrosoftGraphInboxReader : IDisposable
 {
     internal const int MaximumMessages = 25;
     internal const int MaximumResponseBytes = 128 * 1024;
-    private static readonly Uri Inbox = new(
-        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=25&$select=id,subject,receivedDateTime");
+    private const string InboxUrl =
+        "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$top=25&$select=id,subject,receivedDateTime";
+    private static readonly Uri Inbox = new(InboxUrl);
+
+    internal static bool IsExactInboxRequest(HttpRequestMessage request)
+        => string.Equals(request.Method.Method, "GET", StringComparison.Ordinal)
+            && request.RequestUri is { IsAbsoluteUri: true } target
+            && string.Equals(target.OriginalString, InboxUrl, StringComparison.Ordinal);
     private static readonly GraphInboxProvenance Provenance = new("microsoft-graph-global-v1", "inbox");
     private static readonly TimeSpan MaximumTimeout = TimeSpan.FromSeconds(10);
     private readonly IMicrosoftGraphInboxGrantSource _grants;
@@ -144,8 +152,7 @@ internal sealed class MicrosoftGraphInboxReader : IDisposable
             using HttpResponseMessage response = await AwaitWithinBudget(
                 _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct), ct, static late => late.Dispose())
                 .ConfigureAwait(false);
-            if (response.RequestMessage is not null &&
-                (response.RequestMessage.Method != HttpMethod.Get || response.RequestMessage.RequestUri != Inbox))
+            if (response.RequestMessage is { } observed && !IsExactInboxRequest(observed))
                 return Result(GraphInboxReadStatus.InvalidResponse);
             if (response.StatusCode != HttpStatusCode.OK)
                 return Result(response.StatusCode switch
