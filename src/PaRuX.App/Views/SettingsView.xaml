@@ -2237,6 +2237,7 @@
                     <StackPanel Spacing="{StaticResource PaRuXSpaceM}">
                         <TextBlock x:Name="DiffusersEngineStatusText" AutomationProperties.AutomationId="Settings_Diffusers_Status" TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" Text="Checking the Diffusers engine…" loc:Loc.ItText="Controllo del motore Diffusers…" />
                         <Button x:Name="DiffusersInstallButton" AutomationProperties.AutomationId="Settings_Diffusers_Install" Content="Install engine" loc:Loc.ItContent="Installa il motore" Click="DiffusersInstall_Click" HorizontalAlignment="Left" Visibility="Collapsed" />
+                        <Button x:Name="DiffusersValidateJudgeButton" AutomationProperties.AutomationId="Settings_Diffusers_ValidateLocalJudge" Content="Verify local image judge" loc:Loc.ItContent="Verifica il valutatore immagini locale" Click="DiffusersValidateJudge_Click" HorizontalAlignment="Left" Visibility="Collapsed" />
                         <ProgressRing x:Name="DiffusersInstallProgress" IsActive="False" Visibility="Collapsed" HorizontalAlignment="Left" Width="20" Height="20" />
                     </StackPanel>
                 </Border>

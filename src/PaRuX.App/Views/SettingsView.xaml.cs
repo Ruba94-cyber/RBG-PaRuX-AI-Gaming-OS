@@ -5505,28 +5505,54 @@ namespace PaRuX.Views
                 ManagedMediaEngineStatus status = await DiffusersEngineClient.Current.GetStatusAsync(CancellationToken.None);
                 DiffusersEngineStatusText.Text = DiffusersEngineStatusPresenter.Describe(status, T);
                 DiffusersInstallButton.Visibility = DiffusersEngineStatusPresenter.CanInstall(status) ? Visibility.Visible : Visibility.Collapsed;
+                DiffusersValidateJudgeButton.Visibility = DiffusersEngineStatusPresenter.CanValidateLocalJudge(status)
+                    ? Visibility.Visible : Visibility.Collapsed;
             }
             catch (Exception ex)
             {
                 Log.Write("RefreshDiffusersEngineStatusAsync failed: " + ex.Message);
                 DiffusersEngineStatusText.Text = T("Could not reach the Diffusers engine.", "Impossibile raggiungere il motore Diffusers.");
+                DiffusersInstallButton.Visibility = Visibility.Collapsed;
+                DiffusersValidateJudgeButton.Visibility = Visibility.Collapsed;
             }
         }
 
-        private async void DiffusersInstall_Click(object sender, RoutedEventArgs e)
+        private async void DiffusersInstall_Click(object sender, RoutedEventArgs e) =>
+            await UpdateDiffusersEngineAsync(localJudgeOnly: false);
+
+        private async void DiffusersValidateJudge_Click(object sender, RoutedEventArgs e) =>
+            await UpdateDiffusersEngineAsync(localJudgeOnly: true);
+
+        private async Task UpdateDiffusersEngineAsync(bool localJudgeOnly)
         {
+            if (DiffusersInstallProgress.IsActive) return;
             DiffusersInstallButton.IsEnabled = false;
+            DiffusersValidateJudgeButton.IsEnabled = false;
             DiffusersInstallProgress.IsActive = true;
             DiffusersInstallProgress.Visibility = Visibility.Visible;
-            DiffusersEngineStatusText.Text = T("Installing (this downloads several GB and can take a while)…", "Installazione in corso (scarica diversi GB e può richiedere un po' di tempo)…");
-            try { await DiffusersEngineClient.Current.InstallAsync(CancellationToken.None); }
-            catch (Exception ex) { Log.Write("DiffusersInstall failed: " + ex.Message); }
+            DiffusersEngineStatusText.Text = localJudgeOnly
+                ? T("Verifying the existing local image judge. No files are downloaded…", "Verifica del valutatore immagini locale. Non verranno scaricati file…")
+                : T("Installing (this downloads several GB and can take a while)…", "Installazione in corso (scarica diversi GB e può richiedere un po' di tempo)…");
+            bool failed = false;
+            try
+            {
+                if (localJudgeOnly) await DiffusersEngineClient.Current.ValidateLocalJudgeAsync(CancellationToken.None);
+                else await DiffusersEngineClient.Current.InstallAsync(CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                failed = true;
+                Log.Write("Diffusers setup failed: " + ex.Message);
+            }
             finally
             {
+                await RefreshDiffusersEngineStatusAsync();
+                if (failed && localJudgeOnly)
+                    DiffusersEngineStatusText.Text += " " + T("Local validation did not complete.", "La verifica locale non è stata completata.");
                 DiffusersInstallProgress.IsActive = false;
                 DiffusersInstallProgress.Visibility = Visibility.Collapsed;
                 DiffusersInstallButton.IsEnabled = true;
-                await RefreshDiffusersEngineStatusAsync(); // the status code carries the true reason for a refusal
+                DiffusersValidateJudgeButton.IsEnabled = true;
             }
         }
 

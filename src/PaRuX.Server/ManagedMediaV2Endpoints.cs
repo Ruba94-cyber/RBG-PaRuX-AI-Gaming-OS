@@ -69,21 +69,41 @@ public static class ManagedMediaV2Endpoints
         }).RequireDesktopOwner();
 
         app.MapGet("/api/v2/media/engines/diffusers", (LocalRuntimeService runtime) =>
-            Results.Ok(new ManagedDiffusersImageEngine(runtime).GetStatus()));
+        {
+            ManagedMediaEngineStatus status = new ManagedDiffusersImageEngine(runtime).GetStatus();
+            status.SemanticJudgeStatusCode = new ManagedClipImageJudge().GetStatus().StatusCode;
+            return Results.Ok(status);
+        });
 
         app.MapGet("/api/v2/media/engine-race/judge", () =>
             Results.Ok(new ManagedClipImageJudge().GetStatus()));
 
         app.MapPost("/api/v2/media/engines/diffusers/install", async (
-            LocalRuntimeService runtime, CancellationToken ct) =>
+            bool? localJudgeOnly, LocalRuntimeService runtime, CancellationToken ct) =>
         {
             try
             {
-                ManagedMediaEngineInstallResult result = await new ManagedDiffusersImageEngine(runtime)
-                    .InstallAsync(null, ct).ConfigureAwait(false);
-
+                var renderer = new ManagedDiffusersImageEngine(runtime);
                 await using var semanticJudge = new ManagedClipImageJudge(runtime);
-                string judgeValidation = await semanticJudge.InstallAsync(null, ct).ConfigureAwait(false);
+                ManagedMediaEngineInstallResult result;
+                if (localJudgeOnly == true)
+                {
+                    ManagedMediaEngineStatus installed = renderer.GetStatus();
+                    if (!installed.Ready || semanticJudge.GetStatus().StatusCode is not ("validation_required" or "ready"))
+                        return Results.Conflict(new { error = "Local image-judge validation is not available for the current engine state." });
+                    result = new ManagedMediaEngineInstallResult { Status = installed };
+                }
+                else
+                {
+                    result = await renderer.InstallAsync(null, ct).ConfigureAwait(false);
+                }
+
+                string judgeValidation = semanticJudge.GetStatus().Ready
+                    ? "Previously validated local image judge."
+                    : await semanticJudge.InstallAsync(null, ct).ConfigureAwait(false);
+                result.Status.SemanticJudgeStatusCode = semanticJudge.GetStatus().StatusCode;
+                if (localJudgeOnly == true && result.Status.SemanticJudgeStatusCode != "ready")
+                    return Results.Conflict(new { error = "The local image-judge snapshot could not be validated." });
                 result.Validation = string.IsNullOrWhiteSpace(result.Validation)
                     ? "semanticJudge=" + judgeValidation
                     : result.Validation + "; semanticJudge=" + judgeValidation;

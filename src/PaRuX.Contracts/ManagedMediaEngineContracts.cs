@@ -12,6 +12,8 @@ public sealed class ManagedMediaEngineStatus
     public string? Detail { get; set; }
     /// <summary>Stable reason code ("runtime_missing", "model_missing", "cuda_unavailable", "install_failed", "ready") so each UI localizes the state itself.</summary>
     public string? StatusCode { get; set; }
+    /// <summary>Optional local image-judge admission state, separate from renderer readiness.</summary>
+    public string? SemanticJudgeStatusCode { get; set; }
 }
 
 public sealed class ManagedMediaEngineInstallResult

@@ -14,7 +14,21 @@ namespace PaRuX.Services
         {
             if (status == null) throw new ArgumentNullException(nameof(status));
             if (status.Ready || status.StatusCode == "ready")
-                return t("Diffusers engine ready (offline, local only).", "Motore Diffusers pronto (offline, solo in locale).");
+            {
+                string renderer = t("Diffusers engine ready (offline, local only).", "Motore Diffusers pronto (offline, solo in locale).");
+                string? detail = status.SemanticJudgeStatusCode switch
+                {
+                    "validation_required" => t(
+                        "Verify the existing local image judge before using Engine Race.",
+                        "Verifica il valutatore immagini locale prima di usare Engine Race."),
+                    "local_snapshot_unavailable" => t(
+                        "Engine Race needs the complete local image judge. Automatic download is not available.",
+                        "Engine Race richiede il valutatore immagini locale completo. Il download automatico non è disponibile."),
+                    "ready" => t("Local image judge validated.", "Valutatore immagini locale verificato."),
+                    _ => null
+                };
+                return detail == null ? renderer : renderer + " " + detail;
+            }
             return status.StatusCode switch
             {
                 "runtime_missing" => t(
@@ -34,6 +48,10 @@ namespace PaRuX.Services
                     : status.Detail!
             };
         }
+
+        /// <summary>Only the complete local snapshot can be validated without installing the renderer.</summary>
+        public static bool CanValidateLocalJudge(ManagedMediaEngineStatus status) =>
+            status.Ready && status.SemanticJudgeStatusCode == "validation_required";
 
         /// <summary>The install button makes sense for every state except ready and the hardware refusal that a reinstall cannot fix.</summary>
         public static bool CanInstall(ManagedMediaEngineStatus status) =>

@@ -1,3 +1,17 @@
+## 2026-12-09 -- Offer offline image-judge validation from Settings
+
+- Settings shows Diffusers renderer readiness independently from the local
+  image judge. When the exact-shaped local snapshot is available but not
+  validated, a separate English/Italian action requests local verification
+  through the existing desktop-owner endpoint. That action never goes through
+  the renderer installer, even if the state became stale.
+- Missing files show an explicit no-download explanation. Neither web nor
+  paired clients gained permission to repair the judge.
+- Linux Release: 400 tests passed (including the endpoint with a missing
+  installation, browser/desktop policy and plan contracts); zero failures or
+  skips. Settings XAML and changed C# parsed. Real CLIP inference, native
+  control interaction and the GPU Engine Race remain NOT RUN.
+
 ## 2026-12-09 -- Validate the local image judge without bulk downloads
 
 - The fixed CLIP Engine Race fixture no longer downloads an entire snapshot.

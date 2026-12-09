@@ -79,6 +79,7 @@ public sealed class ManagedClipImageJudge : IAsyncDisposable
             JudgeId = JudgeId,
             JudgeVersion = JudgeVersion,
             Ready = ready,
+            StatusCode = ready ? "ready" : !modelReady ? "local_snapshot_unavailable" : "validation_required",
             ModelId = ModelId,
             ModelRevision = ModelRevision,
             Detail = ready
@@ -487,6 +488,7 @@ public sealed class ManagedClipJudgeStatus
     public string JudgeId { get; set; } = string.Empty;
     public string JudgeVersion { get; set; } = string.Empty;
     public bool Ready { get; set; }
+    public string StatusCode { get; set; } = string.Empty;
     public string ModelId { get; set; } = string.Empty;
     public string ModelRevision { get; set; } = string.Empty;
     public string? Detail { get; set; }

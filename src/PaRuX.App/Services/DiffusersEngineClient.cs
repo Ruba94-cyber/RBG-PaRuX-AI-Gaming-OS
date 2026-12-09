@@ -27,10 +27,15 @@ namespace PaRuX.Services
         }
 
         /// <summary>Runs the install; a refusal throws, and the caller re-reads the status for the truthful reason code.</summary>
-        public async Task InstallAsync(CancellationToken ct)
+        public Task InstallAsync(CancellationToken ct) => UpdateAsync(localJudgeOnly: false, ct);
+
+        public Task ValidateLocalJudgeAsync(CancellationToken ct) => UpdateAsync(localJudgeOnly: true, ct);
+
+        private async Task UpdateAsync(bool localJudgeOnly, CancellationToken ct)
         {
             ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
-            using var request = new HttpRequestMessage(HttpMethod.Post, server.Endpoint.TrimEnd('/') + "/api/v2/media/engines/diffusers/install");
+            string route = "/api/v2/media/engines/diffusers/install" + (localJudgeOnly ? "?localJudgeOnly=true" : string.Empty);
+            using var request = new HttpRequestMessage(HttpMethod.Post, server.Endpoint.TrimEnd('/') + route);
             request.Headers.Add("X-PaRuX-Token", server.Token);
             using HttpResponseMessage response = await LongRunningHttp.SendAsync(request, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)

@@ -50,4 +50,21 @@ public sealed class DiffusersEngineStatusPresenterTests
     [InlineData("ready", false)]
     public void Install_is_offered_only_when_it_can_help(string code, bool offered) =>
         Assert.Equal(offered, DiffusersEngineStatusPresenter.CanInstall(new ManagedMediaEngineStatus { StatusCode = code, Ready = code == "ready" }));
+
+    [Theory]
+    [InlineData("validation_required", "Verify the existing", "Verifica il valutatore", true)]
+    [InlineData("local_snapshot_unavailable", "Automatic download is not available", "download automatico non è disponibile", false)]
+    [InlineData("ready", "Local image judge validated", "Valutatore immagini locale verificato", false)]
+    public void Renderer_readiness_and_judge_setup_are_independent(string code, string english, string italian, bool validate)
+    {
+        var status = new ManagedMediaEngineStatus { Ready = true, StatusCode = "ready", SemanticJudgeStatusCode = code };
+        Assert.Contains("Diffusers engine ready", DiffusersEngineStatusPresenter.Describe(status, En));
+        Assert.Contains(english, DiffusersEngineStatusPresenter.Describe(status, En));
+        Assert.Contains(italian, DiffusersEngineStatusPresenter.Describe(status, It));
+        Assert.Equal(validate, DiffusersEngineStatusPresenter.CanValidateLocalJudge(status));
+        Assert.False(DiffusersEngineStatusPresenter.CanInstall(status));
+        status.Ready = false;
+        status.StatusCode = "install_failed";
+        Assert.False(DiffusersEngineStatusPresenter.CanValidateLocalJudge(status));
+    }
 }
