@@ -1,3 +1,16 @@
+## 2026-12-09 -- Use one native output clock for video planning and recovery
+
+- The selected graph's fixed FPS now determines requested frames, trim and
+  output metadata. The durable clip plan records the fitted dimensions and
+  actual FPS, not the unused caller values. A one-second 16-FPS job plans
+  16 output frames and generates a legal 17-frame clip for trimming.
+- Invalid plans are rejected before exclusive media runtime admission, and
+  legacy native-rate mismatches cannot silently become recovered video.
+  The measured Wan A14B resource cap, supported workflows and defaults are
+  unchanged. 132 targeted Linux-managed Release tests passed (0 failures
+  or skips), including the durable plan and adjacent recovery tests. Native
+  ComfyUI, encoded output and Windows recovery were NOT RUN.
+
 ## 2026-12-09 -- Audit generic workflow controls without recording private content
 
 - Corporate HTTP audit now includes reviewed generic workflow creation,

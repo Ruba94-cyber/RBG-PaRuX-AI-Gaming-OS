@@ -869,10 +869,12 @@ public sealed class MediaJobService
         PersistNow();
     }
 
-    private void RecordVideoClipPlan(Entry entry, string runId, string prompt, int requestedFrames, IReadOnlyList<int> frameCounts)
+    private void RecordVideoClipPlan(Entry entry, string runId, string prompt, VideoRenderPlan plan)
     {
+        IReadOnlyList<int> frameCounts = plan.ClipFrameCounts;
         if (entry.Status.Type != "video" || !Guid.TryParseExact(runId, "N", out _)
-            || requestedFrames < 1 || frameCounts.Count is < 1 or > MediaJobStore.MaximumVideoClips
+            || plan.RequestedFrames < 1 || plan.Fps is < 1 or > 60 || plan.Width < 1 || plan.Height < 1
+            || frameCounts.Count is < 1 or > MediaJobStore.MaximumVideoClips
             || frameCounts.Any(count => count < 1) || entry.Intent.VideoClipSeeds.Count != frameCounts.Count)
             throw new InvalidDataException("The video clip plan is invalid and was not submitted.");
 
@@ -880,7 +882,11 @@ public sealed class MediaJobService
         {
             entry.Intent.VideoRunId = runId;
             entry.Intent.VideoPrompt = prompt;
-            entry.Intent.VideoRequestedFrames = requestedFrames;
+            entry.Intent.VideoRequestedFrames = plan.RequestedFrames;
+            entry.Intent.Width = plan.Width;
+            entry.Intent.Height = plan.Height;
+            entry.Intent.Fps = plan.Fps;
+            entry.Intent.DurationSeconds = plan.OutputDurationSeconds;
             entry.Intent.VideoFinalPath = null;
             entry.Intent.VideoClips = frameCounts.Select(count => new MediaVideoClipRecord { FrameCount = count }).ToList();
         }
@@ -915,8 +921,8 @@ public sealed class MediaJobService
         ComfyWorkflowRunner.SubmissionObserver.Value = (clientId, promptId, saveNodeId) =>
             RecordSubmission(entry, clientId, promptId, saveNodeId);
         ComfyWorkflowRunner.VideoPlanObserver.Value = (prompt, seeds) => RecordVideoPlan(entry, prompt, seeds);
-        ComfyWorkflowRunner.VideoClipPlanObserver.Value = (runId, prompt, requestedFrames, frameCounts) =>
-            RecordVideoClipPlan(entry, runId, prompt, requestedFrames, frameCounts);
+        ComfyWorkflowRunner.VideoClipPlanObserver.Value = (runId, prompt, plan) =>
+            RecordVideoClipPlan(entry, runId, prompt, plan);
         ComfyWorkflowRunner.VideoFamilyObserver.Value = familyId => { lock (entry.Gate) entry.Intent.VideoFamilyId = familyId; };
         ComfyWorkflowRunner.VideoClipObserver.Value = (index, clientId, promptId, outputPath) =>
             RecordVideoClip(entry, index, clientId, promptId, outputPath);

@@ -20,6 +20,79 @@ public sealed class VideoFamilyContractTests
     private static MediaCheckpointEffective Effective(string templateFile, string file = "model.safetensors", bool overridden = true) =>
         new("video", templateFile, file, overridden, new[] { "loader" }, null);
 
+    [Fact]
+    public void Fixed_rate_video_plans_and_trims_one_second_at_the_native_rate()
+    {
+        VideoRenderPlan plan = VideoFamilyContracts.Wan14B.PlanJob(640, 352, 1, 24, hasStartImage: false);
+        Assert.Equal(16, plan.Fps);
+        Assert.Equal(16, plan.RequestedFrames);
+        Assert.Equal(17, Assert.Single(plan.ClipFrameCounts));
+        Assert.Equal(1d, plan.OutputDurationSeconds);
+        Assert.Equal(24, VideoFamilyContracts.Wan.PlanJob(640, 352, 1, 24, hasStartImage: true).Fps);
+    }
+
+    [Fact]
+    public async Task Unsupported_text_only_length_fails_before_the_runner_starts_runtime_services()
+    {
+        var runner = new ComfyWorkflowRunner(new Uri("http://127.0.0.1:8188"));
+        var model = Effective("wan-video-14b-api.json") with { FamilyId = "wan2.2-14b" };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.RunVideoWithCheckpointAsync("sample", 1, 640, 352, 2, 24, 20, default, null, null, true, null, model));
+        Assert.Contains("one clip", error.Message);
+    }
+
+    [Fact]
+    public async Task Legacy_recovery_refuses_a_mismatched_native_rate_before_inspecting_output_files()
+    {
+        var runner = new ComfyWorkflowRunner(new Uri("http://127.0.0.1:8188"));
+        var intent = new MediaJobRecord
+        {
+            Fps = 24, VideoFamilyId = "wan2.2-14b",
+            VideoRunId = Guid.NewGuid().ToString("N"), VideoPrompt = "sample", VideoRequestedFrames = 16,
+            VideoClips = [new() { FrameCount = 17 }]
+        };
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            runner.ResumeVideoAfterRestartAsync(intent, 0, "fixture", "unused.mp4", default));
+        Assert.Contains("output rate", error.Message);
+    }
+
+    [Fact]
+    public async Task The_job_journal_uses_the_rendered_clock_and_dimensions_before_the_first_submission()
+    {
+        string work = Directory.CreateTempSubdirectory("parux-video-clock-").FullName;
+        try
+        {
+            var store = new MediaJobStore(work);
+            var captured = new TaskCompletionSource<MediaJobRecord>(TaskCreationOptions.RunContinuationsAsynchronously);
+            VideoRenderPlan plan = VideoFamilyContracts.Wan14B.PlanJob(1280, 720, 1, 24, hasStartImage: false);
+            var jobs = new MediaJobService(null!, store, generateOverride: (_, _, _) =>
+            {
+                ComfyWorkflowRunner.VideoPlanObserver.Value!.Invoke("sample", new long[] { 1 });
+                ComfyWorkflowRunner.VideoFamilyObserver.Value!.Invoke("wan2.2-14b");
+                ComfyWorkflowRunner.VideoClipPlanObserver.Value!.Invoke(Guid.NewGuid().ToString("N"), "sample", plan);
+                captured.SetResult(Assert.Single(store.Load()));
+                return Task.FromResult(new MediaAsset { FileName = "fixture.mp4", MediaType = "video/mp4" });
+            });
+            MediaJobStatus created = jobs.Create(new MediaJobRequest
+                { Type = "video", Prompt = "sample", Width = 1280, Height = 720, Fps = 24, DurationSeconds = 1 });
+            var record = await captured.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal((plan.Width, plan.Height, 16, 16, 1d),
+                (record.Width, record.Height, record.Fps, record.VideoRequestedFrames, record.DurationSeconds));
+            Assert.Equal(17, Assert.Single(record.VideoClips).FrameCount);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            MediaJobRecord settled;
+            do
+            {
+                settled = Assert.Single(store.Load(), item => item.Id == created.Id);
+                if (settled.Status is "running" or "queued")
+                    await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+            }
+            while (settled.Status is "running" or "queued");
+            Assert.Equal("completed", settled.Status);
+        }
+        finally { Directory.Delete(work, recursive: true); }
+    }
+
     // ---- selection by the family of the active checkpoint ----
 
     [Fact]

@@ -316,9 +316,16 @@ public sealed class ComfyWorkflowRunner
         double durationSeconds, int fps, int steps, CancellationToken ct, IProgress<int>? progressPercent,
         byte[]? startImage, bool skipPromptRefinement, string? mediaModelId, MediaCheckpointEffective? startImageCheckpoint)
     {
-        if (startImage != null)
-            startImageCheckpoint = VideoFamilyContracts.RequireStartImageCheckpoint(startImageCheckpoint
-                ?? MediaJobModelSelection.Resolve("video", mediaModelId) ?? MediaCheckpointResolution.ResolveForJob("video"));
+        // Freeze the exact job family and reject impossible plans before starting the media runtime.
+        MediaCheckpointEffective effective = startImageCheckpoint
+            ?? MediaJobModelSelection.Resolve("video", mediaModelId) ?? MediaCheckpointResolution.ResolveForJob("video");
+        if (startImage != null) effective = VideoFamilyContracts.RequireStartImageCheckpoint(effective);
+        VideoFamilyContract contract = ResolveVideoContract(effective);
+        RegistryFamily videoFamily = ResolveVideoRegistryFamily(effective, contract);
+        VideoRenderPlan plan = contract.PlanJob(width, height, durationSeconds, fps, startImage != null);
+        (width, height, fps) = (plan.Width, plan.Height, plan.Fps);
+        int requestedFrames = plan.RequestedFrames;
+        IReadOnlyList<int> clipFrameCounts = plan.ClipFrameCounts;
         await EnsureMediaReadyAsync(ct);
         string frameTempDir = Path.Combine(MediaTempRoot, Guid.NewGuid().ToString("N"));
         var paths = new List<string>();
@@ -330,18 +337,9 @@ public sealed class ComfyWorkflowRunner
         try
         {
             string refinedPrompt = await RefineUnlessReviewedAsync(skipPromptRefinement, prompt, RefinePromptAsync, ct);
-            // One resolution per job picks the checkpoint AND the video family of that checkpoint (its graph and node contract).
-            MediaCheckpointEffective effective = startImageCheckpoint
-                ?? MediaJobModelSelection.Resolve("video", mediaModelId) ?? MediaCheckpointResolution.ResolveForJob("video");
-            VideoFamilyContract contract = ResolveVideoContract(effective);
-            RegistryFamily videoFamily = ResolveVideoRegistryFamily(effective, contract);
-            (width, height) = contract.FitSize(width, height);
-            int requestedFrames = Math.Max(1, (int)Math.Ceiling(durationSeconds * fps));
-            int[] clipFrameCounts = contract.PlanClipFrameCounts(requestedFrames);
-            EnsureClipPlanRunnable(contract, clipFrameCounts, startImage != null, fps);
-            (string videoPrompt, long[] clipSeeds) = BuildVideoPlanAndNotifyObserver(refinedPrompt, seed, clipFrameCounts.Length);
+            (string videoPrompt, long[] clipSeeds) = BuildVideoPlanAndNotifyObserver(refinedPrompt, seed, clipFrameCounts.Count);
             VideoFamilyObserver.Value?.Invoke(contract.FamilyId);
-            VideoClipPlanObserver.Value?.Invoke(jobId, videoPrompt, requestedFrames, clipFrameCounts);
+            VideoClipPlanObserver.Value?.Invoke(jobId, videoPrompt, plan);
             Directory.CreateDirectory(frameTempDir);
             // Optional user start image: uploaded once, then attached to clip one the same way clip chaining attaches
             // the previous clip's last frame (AddWanStartImage). Its format and size were checked before queueing.
@@ -349,11 +347,11 @@ public sealed class ComfyWorkflowRunner
                 : await UploadImageAsync(startImage, "parux-start-" + Guid.NewGuid().ToString("N") + MediaStartImageValidator.Inspect(startImage).Extension, ct);
             string? previousImageName = null;
             var submittedModels = new VideoSubmissionModels();
-            for (int i = 0; i < clipFrameCounts.Length; i++)
+            for (int i = 0; i < clipFrameCounts.Count; i++)
             {
                 int clipIndex = i;
                 IProgress<int>? clipProgress = progressPercent == null ? null
-                    : new Progress<int>(clipRaw => progressPercent.Report(Math.Min(99, (clipIndex * 100 + clipRaw) / clipFrameCounts.Length)));
+                    : new Progress<int>(clipRaw => progressPercent.Report(Math.Min(99, (clipIndex * 100 + clipRaw) / clipFrameCounts.Count)));
                 // Clip one starts from the user's image when one was given. Later clips continue from the previous last frame.
                 string? conditioningImage = i == 0 ? startImageName : previousImageName;
                 var clipSettings = new VideoClipSettings(videoPrompt, clipSeeds[i], width, height, clipFrameCounts[i], steps, fps, jobId, i, conditioningImage);
@@ -369,7 +367,7 @@ public sealed class ComfyWorkflowRunner
                 paths.Add(clipPath);
                 VideoClipObserver.Value?.Invoke(i, null, null, clipPath);
 
-                if (i + 1 < clipFrameCounts.Length)
+                if (i + 1 < clipFrameCounts.Count)
                 {
                     string framePath = Path.Combine(frameTempDir, "continuity-" + (i + 1) + ".png");
                     await ExtractLastVideoFrameAsync(clipPath, framePath, ct);
@@ -383,7 +381,7 @@ public sealed class ComfyWorkflowRunner
 
             completed = true;
             progressPercent?.Report(100);
-            return new MediaResult(resultPath, seed, width, height, durationSeconds, fps, steps)
+            return new MediaResult(resultPath, seed, width, height, plan.OutputDurationSeconds, fps, steps)
             {
                 SubmittedPrimaryModel = submittedModels.Confirmed?.Primary,
                 SubmittedSecondaryModel = submittedModels.Confirmed?.Secondary
@@ -419,6 +417,13 @@ public sealed class ComfyWorkflowRunner
             || completedClipIndex < 0 || completedClipIndex >= intent.VideoClips.Count)
             throw new InvalidDataException("The saved video clip plan is incomplete.");
 
+        // An older intent may have recorded the caller's FPS instead of the native graph's.
+        // Never retime or report that recovered artifact under inconsistent metadata.
+        VideoFamilyContract contract = VideoFamilyContracts.ForFamilyId(intent.VideoFamilyId ?? VideoFamilyContracts.Wan.FamilyId)
+            ?? throw new InvalidDataException("The saved video job names a video family this build does not know.");
+        if (intent.Fps is < 1 or > 60 || contract.NativeFps > 0 && intent.Fps != contract.NativeFps)
+            throw new InvalidDataException("The saved video frame rate does not match the workflow's output rate.");
+
         if (!string.IsNullOrWhiteSpace(intent.VideoFinalPath) && File.Exists(intent.VideoFinalPath))
             return ValidateRecoveredVideoFinalPath(intent.VideoFinalPath);
 
@@ -451,9 +456,6 @@ public sealed class ComfyWorkflowRunner
         try
         {
             Directory.CreateDirectory(tempDir);
-            // The family the job started with decides the graph. A job saved before families existed was a Wan job.
-            VideoFamilyContract contract = VideoFamilyContracts.ForFamilyId(intent.VideoFamilyId ?? VideoFamilyContracts.Wan.FamilyId)
-                ?? throw new InvalidDataException("The saved video job names a video family this build does not know.");
             MediaCheckpointEffective? effective = null;
             RegistryFamily? videoFamily = null;
             if (paths.Count < intent.VideoClips.Count)
@@ -1293,7 +1295,7 @@ public sealed class ComfyWorkflowRunner
     internal static readonly AsyncLocal<Action<string, string?, string>?> SubmissionObserver = new();
     // Persist the exact clip prompt and seeds before the first video clip is submitted.
     internal static readonly AsyncLocal<Action<string, IReadOnlyList<long>>?> VideoPlanObserver = new();
-    internal static readonly AsyncLocal<Action<string, string, int, IReadOnlyList<int>>?> VideoClipPlanObserver = new();
+    internal static readonly AsyncLocal<Action<string, string, VideoRenderPlan>?> VideoClipPlanObserver = new();
     /// <summary>Told which video family the job runs, before the clip plan is saved, so a restart continues with the same graph.</summary>
     internal static readonly AsyncLocal<Action<string>?> VideoFamilyObserver = new();
     internal static readonly AsyncLocal<Action<int, string?, string?, string?>?> VideoClipObserver = new();

@@ -108,11 +108,20 @@ public sealed class MediaGenerationService
         MediaCheckpointEffective? selected = MediaJobModelSelection.Resolve(type, request.MediaModelId);
         if (MediaNegativePrompt.Normalize(request.NegativePrompt) != null)
             MediaNegativePrompt.ValidateForImage(selected ?? MediaCheckpointResolution.ResolveForJob("image"), request.NegativePrompt);
-        // A queued request may have outlived a route change; repeat admission
-        // before grabbing GPU resources, then pass that exact choice to the runner.
-        MediaCheckpointEffective? startImageCheckpoint = type == "video" && !string.IsNullOrWhiteSpace(request.SourceImageBase64)
-            ? VideoFamilyContracts.RequireStartImageCheckpoint(selected ?? MediaCheckpointResolution.ResolveForJob("video"))
-            : null;
+        int width = NormalizeDimension(request.Width, type == "video" ? 1280 : 1024);
+        int height = NormalizeDimension(request.Height, type == "video" ? 720 : 1024);
+        double duration = NormalizeDuration(request.DurationSeconds);
+        int fps = Math.Clamp(request.Fps <= 0 ? 24 : request.Fps, 8, 60);
+        int steps = Math.Clamp(request.Steps <= 0 ? 30 : request.Steps, 8, 60);
+        // Resolve and validate the same exact video family before taking the GPU lease.
+        MediaCheckpointEffective? videoCheckpoint = null;
+        if (type == "video")
+        {
+            bool hasStartImage = !string.IsNullOrWhiteSpace(request.SourceImageBase64);
+            videoCheckpoint = selected ?? MediaCheckpointResolution.ResolveForJob("video");
+            if (hasStartImage) videoCheckpoint = VideoFamilyContracts.RequireStartImageCheckpoint(videoCheckpoint);
+            _ = VideoFamilyContracts.For(videoCheckpoint).PlanJob(width, height, duration, fps, hasStartImage);
+        }
         progress?.Report(("Waiting for exclusive media GPU", 1, null));
         await using MediaExecutionCoordinator.Lease executionLease = await MediaExecutionCoordinator.Current
             .AcquireAsync("media:" + type, ct).ConfigureAwait(false);
@@ -142,11 +151,6 @@ public sealed class MediaGenerationService
         budgetCts.CancelAfter(TimeSpan.FromMinutes(maxWallClockMinutes));
         CancellationToken runCt = budgetCts.Token;
 
-        int width = NormalizeDimension(request.Width, type == "video" ? 1280 : 1024);
-        int height = NormalizeDimension(request.Height, type == "video" ? 720 : 1024);
-        double duration = NormalizeDuration(request.DurationSeconds);
-        int fps = Math.Clamp(request.Fps <= 0 ? 24 : request.Fps, 8, 60);
-        int steps = Math.Clamp(request.Steps <= 0 ? 30 : request.Steps, 8, 60);
         int estimated = type == "video" ? Math.Max(60, (int)Math.Ceiling(duration * 100)) : 90;
         progress?.Report(("Preparing media generation", 5, estimated));
 
@@ -177,7 +181,7 @@ public sealed class MediaGenerationService
                     startImage: string.IsNullOrWhiteSpace(request.SourceImageBase64)
                         ? null
                         : MediaStartImageValidator.DecodePayload(request.SourceImageBase64), mediaModelId: request.MediaModelId,
-                    startImageCheckpoint: startImageCheckpoint),
+                    startImageCheckpoint: videoCheckpoint),
                 "edit" => await _comfy.RunEditAsync(request.Prompt.Trim(), seed,
                     Convert.FromBase64String(request.SourceImageBase64), "source.png", runCt, mediaModelId: request.MediaModelId),
                 "img2img" => await _comfy.RunImg2ImgAsync(request.Prompt.Trim(), seed,

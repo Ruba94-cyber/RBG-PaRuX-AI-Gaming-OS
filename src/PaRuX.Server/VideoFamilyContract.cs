@@ -16,6 +16,11 @@ internal enum VideoStartImageMode
     None
 }
 
+internal sealed record VideoRenderPlan(int Width, int Height, int Fps, int RequestedFrames, IReadOnlyList<int> ClipFrameCounts)
+{
+    internal double OutputDurationSeconds => RequestedFrames / (double)Fps;
+}
+
 /// <summary>What one clip of a video job is made of, so the runner can fill any family's graph.</summary>
 internal sealed record VideoClipSettings(
     string Prompt, long Seed, int Width, int Height, int FrameCount, int Steps, int Fps,
@@ -66,6 +71,22 @@ internal sealed record VideoFamilyContract(
     {
         int bounded = Math.Clamp(requested, MinClipFrames, MaxClipFrames);
         return 1 + (int)(FrameQuantum * Math.Ceiling((bounded - 1) / (double)FrameQuantum));
+    }
+
+    /// <summary>Builds the one actual output clock before any runtime or GPU admission.</summary>
+    internal VideoRenderPlan PlanJob(int width, int height, double durationSeconds, int requestedFps, bool hasStartImage)
+    {
+        int fps = NativeFps > 0 ? NativeFps : requestedFps;
+        double frames = Math.Ceiling(durationSeconds * fps);
+        if (fps is < 1 or > 60 || !double.IsFinite(frames) || frames < 1
+            || frames > (long)MediaJobStore.MaximumVideoClips * MaxClipFrames)
+            throw new InvalidDataException("The requested video frame count or frame rate is outside the supported plan.");
+        (width, height) = FitSize(width, height);
+        int[] clipFrames = PlanClipFrameCounts((int)frames);
+        ComfyWorkflowRunner.EnsureClipPlanRunnable(this, clipFrames, hasStartImage, fps);
+        if (clipFrames.Length > MediaJobStore.MaximumVideoClips)
+            throw new InvalidDataException("The video needs more clips than can be recovered. Shorten it or reduce its frame rate.");
+        return new VideoRenderPlan(width, height, fps, (int)frames, clipFrames);
     }
 
     /// <summary>Clip lengths for a video of <paramref name="requestedFrames"/> unique frames. Clips after the first repeat the
