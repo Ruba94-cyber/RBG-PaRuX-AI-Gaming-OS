@@ -31,18 +31,8 @@ internal sealed class ModelDiscoveryCatalogStore
         if (!File.Exists(_path)) return new ModelDiscoveryCatalog();
         try
         {
-            using var input = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            long length = input.Length;
-            if (length is <= 0 or > MaximumDocumentBytes)
-                throw new InvalidDataException("The model discovery catalog is empty or exceeds its size limit.");
-            byte[] snapshot = GC.AllocateUninitializedArray<byte>((int)length);
-            input.ReadExactly(snapshot);
-            if (input.ReadByte() != -1)
-                throw new InvalidDataException("The model discovery catalog changed size during the read.");
-            // Preserve existing BOM handling, but only decode the byte-bounded snapshot.
-            using var buffer = new MemoryStream(snapshot, writable: false);
-            using var reader = new StreamReader(buffer, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            ModelDiscoveryCatalog? catalog = JsonSerializer.Deserialize<ModelDiscoveryCatalog>(reader.ReadToEnd(), JsonOptions);
+            ModelDiscoveryCatalog? catalog = JsonSerializer.Deserialize<ModelDiscoveryCatalog>(
+                DiscoveryCatalogueSnapshot.ReadText(_path, MaximumDocumentBytes), JsonOptions);
             Validate(catalog);
             return catalog!;
         }

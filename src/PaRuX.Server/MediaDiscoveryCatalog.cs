@@ -85,7 +85,7 @@ internal sealed class MediaDiscoveryStore
     private const int MaximumDocumentBytes = 8 * 1024 * 1024;
     private static readonly Regex Sha256Pattern = new("^[0-9a-f]{64}$", RegexOptions.CultureInvariant);
     private static readonly Regex RevisionPattern = new("^[0-9a-f]{40}$", RegexOptions.CultureInvariant);
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true, MaxDepth = 32 };
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true, MaxDepth = 32, AllowDuplicateProperties = false };
     private static readonly object WriteLock = new();
     private readonly string _path;
 
@@ -111,12 +111,12 @@ internal sealed class MediaDiscoveryStore
         if (!File.Exists(_path)) return new MediaDiscoveryCatalog();
         try
         {
-            if (new FileInfo(_path).Length > MaximumDocumentBytes) throw new InvalidDataException("The media discovery catalogue exceeds its size limit.");
-            MediaDiscoveryCatalog? catalog = JsonSerializer.Deserialize<MediaDiscoveryCatalog>(File.ReadAllText(_path), JsonOptions);
+            MediaDiscoveryCatalog? catalog = JsonSerializer.Deserialize<MediaDiscoveryCatalog>(
+                DiscoveryCatalogueSnapshot.ReadText(_path, MaximumDocumentBytes), JsonOptions);
             Validate(catalog);
             return catalog!;
         }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or EndOfStreamException)
         {
             throw new InvalidDataException("The media discovery catalogue is corrupt or has an unsupported schema.", ex);
         }

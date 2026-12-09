@@ -1075,6 +1075,18 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Equal("ok", (await svc.RefreshAsync(true, default)).Outcome); // an explicit user refresh may go earlier
     }
 
+    [Theory]
+    [InlineData("{\"schemaVersion\":99,\"schemaVersion\":1}")]
+    [InlineData("{\"schemaVersion\":1,\"accessProofVersion\":1,\"accessProofVersion\":1}")]
+    public void Ambiguous_media_catalogue_is_not_available_or_replaced(string json)
+    {
+        var store = new MediaDiscoveryStore(_dir);
+        File.WriteAllText(store.FilePath, json);
+        Assert.Throws<InvalidDataException>(() => store.Load());
+        Assert.Throws<InvalidDataException>(() => store.Save(new MediaDiscoveryCatalog()));
+        Assert.Equal(json, File.ReadAllText(store.FilePath));
+    }
+
     [Fact]
     public async Task Corrupt_store_is_reported_not_reset()
     {

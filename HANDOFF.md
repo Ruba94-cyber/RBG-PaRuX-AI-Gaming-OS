@@ -1,3 +1,15 @@
+## 2026-12-09 -- Use one bounded snapshot reader for media and text discovery
+
+- This commit (base `26f735f8`) extends the text discovery
+  reader's existing byte and EOF bounds to the media
+  catalogue. Repeated JSON fields in a media document are
+  refused; the existing file is kept instead of being reset
+  or used to authorize an offer.
+- 199 focused Release managed tests and seven exact plan
+  contract cases passed, zero failed. Three live Hugging
+  Face opt-ins and native Windows catalogue acceptance
+  were NOT RUN. No model was downloaded or started.
+
 ## 2026-12-09 -- Require explicit UTC for guided media offer freshness
 
 - This commit (base `1c0c6878`) uses the same UTC observation
