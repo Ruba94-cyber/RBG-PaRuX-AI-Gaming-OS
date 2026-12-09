@@ -1,3 +1,21 @@
+## 2026-12-09 -- Add a bounded TypeScript syntax worker
+
+- This commit (base `3f93985`) adds an offline worker for .ts, .tsx,
+  .mts and .cts source strings. It verifies the pinned Microsoft
+  TypeScript 6.0.3 compiler bytes before loading them, projects syntax
+  declarations with locations, and does not resolve imports or run
+  indexed source. IPC and source sizes and parser work are bounded.
+- The npm archive SHA-512 matched the publisher listing. Six real Node
+  tests passed, including type syntax, IPC limits and refusal of a
+  same-size changed compiler. Only source and the pinned dependency
+  manifest are stored in the repository.
+- The Linux x64 Node v24.22.3 warmed syntax-only benchmark verified
+  50,000 generated files and 362,500 declarations in 12.257 seconds;
+  initialization took 0.326 seconds and process peak RSS was 140,431,360
+  bytes. This is not a Core index, IPC, language-service or comparative
+  benchmark. Runtime packaging, Core integration and native Windows
+  were NOT RUN.
+
 ## 2026-12-09 -- Do not certify contradictory Ollama token reports
 
 - This commit (base `fe75a0d`) keeps buffered and streamed answer text

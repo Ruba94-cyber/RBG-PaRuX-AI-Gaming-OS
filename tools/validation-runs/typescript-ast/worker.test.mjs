@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { makeExtractor } from './worker.mjs';
+
+const extract = await makeExtractor();
+const file = fileURLToPath(new URL('./worker.mjs', import.meta.url));
+const options = { encoding: 'utf8', timeout: 15_000, maxBuffer: 8 * 1024 * 1024 };
+
+test('reads actual typed TSX declarations without executing imports, statements or nested bodies', () => {
+    const source = [
+        "import { widget } from './not-an-installed-dependency';",
+        '// class NotADeclaration {}',
+        'export interface Widget<T> { value: T; render(input: T): JSX.Element }',
+        'export type Result = { ok: true };',
+        'enum Colour { Blue, Red }',
+        'namespace Tool { export const build = (x: number) => x + 1; }',
+        'export class Viewer { item: string; render(): void {} }',
+        'export const Component = () => <article>{widget.name}</article>;',
+        'function outer() { function nested() {} }',
+        'throw new Error("this is source text, not a program to run");',
+    ].join('\n');
+
+    const result = extract(source, '.tsx');
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(result.declarations.map(row => row.signature), [
+        'interface Widget', 'property value', 'method render', 'type Result', 'enum Colour',
+        'namespace Tool', 'function build', 'class Viewer', 'property item', 'method render',
+        'function Component', 'function outer',
+    ]);
+    assert.deepEqual(result.declarations[0], {
+        name: 'Widget', signature: 'interface Widget', lineNumber: 3, column: 18
+    });
+});
+
+test('accepts all four declared TS extensions and preserves source locations', () => {
+    for (const extension of ['.ts', '.tsx', '.mts', '.cts']) {
+        const result = extract('\nexport type Payload = Readonly<string[]>;', extension);
+        assert.equal(result.status, 'ok');
+        assert.equal(result.declarations[0].name, 'Payload');
+        assert.equal(result.declarations[0].lineNumber, 2);
+    }
+});
+
+test('refuses incomplete types, unsupported extensions and unrepresentable or over-budget source', () => {
+    assert.equal(extract('interface Broken { value:', '.ts').status, 'invalid_syntax');
+    assert.equal(extract('const x = 1;', '.js').status, 'invalid_request');
+    assert.equal(extract('\uD800', '.ts').status, 'invalid_request');
+    assert.equal(extract(' '.repeat(256 * 1024 + 1), '.tsx').status, 'source_too_large');
+    const many = Array.from({ length: 1025 }, (_, i) => 'type Element' + i + ' = string;').join('\n');
+    assert.equal(extract(many, '.ts').status, 'declaration_limit');
+});
+
+test('command associates results with the exact request and rejects a missing final delimiter', () => {
+    const input = JSON.stringify({ schema: 1, id: 21, extension: '.ts', source: 'export type Local = string;' }) +
+        '\n' + JSON.stringify({ schema: 2, id: 22, extension: '.ts', source: '' }) +
+        '\n' + JSON.stringify({ schema: 1, id: 23, extension: '.cts', source: 'type NotRead = string;' });
+    const child = spawnSync(process.execPath, [file], { ...options, input });
+    assert.equal(child.status, 2);
+    assert.equal(child.stderr, '');
+    const rows = child.stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(rows.map(row => [row.schema, row.id, row.status]), [
+        [1, 21, 'ok'], [1, 22, 'invalid_request'], [1, null, 'truncated_frame']
+    ]);
+    assert.equal(rows[0].declarations[0].name, 'Local');
+    assert.ok(!child.stdout.includes('NotRead'));
+});
+
+test('an oversized IPC frame fails without consuming the next request', () => {
+    const valid = JSON.stringify({ schema: 1, id: 30, extension: '.ts', source: 'type NotRead = string;' });
+    const child = spawnSync(process.execPath, [file],
+        { ...options, input: ' '.repeat(2 * 1024 * 1024 + 1) + '\n' + valid + '\n' });
+    assert.equal(child.status, 2);
+    assert.equal(child.stderr, '');
+    assert.deepEqual(JSON.parse(child.stdout), { schema: 1, id: null, status: 'frame_too_large' });
+});
+
+test('refuses a same-size modified compiler before evaluating it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'parux-ts-compiler-fixture-'));
+    try {
+        const dependency = join(root, 'node_modules', 'typescript', 'lib');
+        await mkdir(dependency, { recursive: true });
+        const childScript = join(root, 'worker.mjs');
+        await copyFile(file, childScript);
+        const original = await readFile(new URL('./node_modules/typescript/lib/typescript.js', import.meta.url));
+        original[original.length - 1] ^= 1;
+        await writeFile(join(dependency, 'typescript.js'), original);
+        const child = spawnSync(process.execPath, [childScript], { ...options, input: '' });
+        assert.equal(child.status, 2);
+        assert.equal(child.stderr, '');
+        assert.deepEqual(JSON.parse(child.stdout), { schema: 1, id: null, status: 'compiler_unavailable' });
+    } finally { await rm(root, { recursive: true, force: true }); }
+});
