@@ -1,3 +1,15 @@
+## 2026-12-09 -- Expand the measurable Windows workflow inventory
+
+- This commit adds ten distinct acceptance outcomes to the canonical
+  scope: 29 planned workflows across ten areas. It separates creating,
+  editing and recovering work, and does not count equivalent entry points
+  twice. The cases include direct media edits, image- and speech-driven
+  video, app/session recovery, Corporate roles and Gaming handoff.
+- The expanded manifest starts unscored and does not modify any frozen
+  prior comparison. Fourteen Python checks and seven release-plan
+  contract tests passed. Native and competitor cases remain NOT RUN;
+  these counts are scope, not working features or competitive wins.
+
 ## 2026-12-09 -- Publish owned speech scripts atomically
 
 - One-shot, resident and continuous speech use one guarded writer for

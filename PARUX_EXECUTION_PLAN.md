@@ -265,6 +265,10 @@ down for workflows outside their supported scope.
 
 ### Initial Windows breadth cohort
 
+The additional outcomes below fill distinct workflow gaps in the starting scope without changing an
+already frozen comparison. For an expanded run, freeze a new manifest and retain the previous cohort
+and its results. Do not combine counts from different cohort fingerprints.
+
 Use these outcome IDs when preparing the first private manifest. This is a fixed starting scope, not the
 whole product inventory and not a count of working features. All native outcomes below start as
 **NOT RUN**; vendor documentation establishes which tests to attempt, not a result or an exclusion.
@@ -295,6 +299,16 @@ are intentional; fill the actual workload hashes, versions and run profile befor
 | corporate-offline-start | corporate | BIC-15 | In the same clean standard-user Windows environment, use the agreed offline local runtime and open a synthetic document with no unapproved network traffic or administrative change. |
 | gaming-tv-controller | gaming | PRX-GAM | With separately authorized launch, confirm Playnite behavior both with TV connected at login and on hot-plug; navigate with a controller and verify session return without losing user settings. |
 | android-paired-control | android | PRX-AUTO-003 | From a physically paired authorized phone, review a private run, stop it and verify state; revoke pairing and confirm subsequent control is refused. |
+| chat-interrupt-reopen | local-ai | BIC-16 | Stop a streaming response, reopen its conversation after restart, and resume with the same prior context without duplicating turns. Verify that stopping releases the active generation slot. |
+| media-video-from-reference | media | BIC-13 | Animate one pinned still image using a supported local video graph. Verify that the reference input reached the graph, and examine duration, identity, peak VRAM and export separately from text-to-video. |
+| media-video-from-speech | media | BIC-13 | Generate a local video from a pinned image and speech clip. Check audio alignment and output duration against the reference, not merely whether a video file opens. |
+| media-interactive-artifact-edit | media | BIC-13 | Open a pinned self-contained GLB, pan and rotate the view, then set the object to 150% size and export a copy. Verify the exported bounds and topology while the original stays intact; moving the camera or revising from chat alone does not satisfy this case. |
+| media-image-crop-copy | media | BIC-13 | From a pinned local image, select a crop visually, refine its bounds from the keyboard, and save a separate file. Compare the exact rectangle and decoded pixels; keep the original and refuse to reuse an invalid selection. |
+| media-video-trim-copy | media | BIC-13 | Open a pinned local MP4, review and refine a bounded in/out interval, then export a separate clip. Verify output duration and that invalid marks cannot reuse prior selection; keep the source bytes unchanged. |
+| automation-visual-editor | automation | PRX-AUTO-001…004 | Reorder and edit steps of an existing local workflow in the editor, save as a new version, and execute that exact version. Confirm the previous version and run history remain reproducible. |
+| corporate-role-revoke | corporate | UAI-07 | Change the role of a synthetic account during a local session, verify subsequent actions enforce the new role and confirm the audit records who changed it and what changed without including credentials. |
+| gaming-ai-resource-handoff | gaming | PRX-GAM | With separately authorized launch, begin AI activity before the game, confirm queued background work pauses and unused model VRAM returns to baseline, then close the game and verify safe restoration without duplicate work. |
+| android-paired-recover | android | PRX-AUTO-003 | Reopen the companion after temporary connection loss and verify that it reconciles the already running workflow and its results without scheduling a duplicate run or regaining revoked access. |
 
 The native ASR candidate preview, `python tools/validation-runs/preview-native-speech-assets.py --live`,
 reads official release and Hub metadata only. It reports stable Windows CPU/Vulkan/CUDA artifact choices where

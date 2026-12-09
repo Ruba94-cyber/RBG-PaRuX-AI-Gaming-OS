@@ -164,6 +164,29 @@ class CompetitiveCoverageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.report()
 
+    def test_canonical_scope_keeps_distinct_creation_editing_and_recovery_outcomes(self):
+        plan = module_path.resolve().parents[2] / "PARUX_EXECUTION_PLAN.md"
+        scope = mod.planned_scope(plan)
+        areas = {row["id"]: row["area"] for row in scope["starterScenarios"]}
+        expected = {
+            "chat-interrupt-reopen": "local-ai",
+            "media-image-local": "media",
+            "media-mask-local": "media",
+            "media-image-crop-copy": "media",
+            "media-video-from-reference": "media",
+            "media-video-from-speech": "media",
+            "media-video-trim-copy": "media",
+            "media-print-revision": "media",
+            "media-interactive-artifact-edit": "media",
+            "automation-visual-editor": "automation",
+            "automation-stop-recover": "automation",
+            "corporate-role-revoke": "corporate",
+            "gaming-ai-resource-handoff": "gaming",
+            "android-paired-control": "android",
+            "android-paired-recover": "android",
+        }
+        self.assertEqual(expected, {identifier: areas.get(identifier) for identifier in expected})
+
     def test_planned_scope_refuses_duplicates_and_trailing_rows_after_a_gap(self):
         header = "### Initial Windows breadth cohort\n| Outcome ID | Area | Plan | Comparable outcome |\n|---|---|---|---|\n"
         row = "| feature-one | media | BIC-13 | Produce an exact image. |\n"
