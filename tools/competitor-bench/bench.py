@@ -29,6 +29,38 @@ PROMPTS = {
     "big": lambda n: make_text(13000, n) + "\n\nSummarize the notes above in exactly two sentences.",
 }
 
+MAX_LINE_BYTES = 512 * 1024
+MAX_STREAM_BYTES = 8 * 1024 * 1024
+
+class StreamFramingError(Exception):
+    pass
+
+
+def stream_lines(response):
+    """Retain the actual SSE delimiter and let HTTP decode transfer chunks."""
+    pending = bytearray()
+    total = 0
+    # read1 avoids stalling first-token measurement to fill a read buffer.
+    # Unlike HTTPResponse.readline's chunked peek(), it propagates IncompleteRead.
+    while block := response.read1(4096):
+        total += len(block)
+        if total > MAX_STREAM_BYTES:
+            raise StreamFramingError("stream_limit")
+        start = 0
+        while start < len(block):
+            marker = block.find(b"\n", start)
+            end = len(block) if marker < 0 else marker + 1
+            if len(pending) + end - start > MAX_LINE_BYTES:
+                raise StreamFramingError("stream_limit")
+            pending.extend(block[start:end])
+            if marker >= 0:
+                yield bytes(pending)
+                pending.clear()
+            start = end
+    if pending or response.length not in (0, None):
+        raise StreamFramingError("stream_incomplete")
+
+
 def one(url, token, model, prompt, max_tokens, extra):
     u = urllib.parse.urlparse(url)
     conn = http.client.HTTPConnection(u.hostname, u.port, timeout=300)
@@ -39,34 +71,68 @@ def one(url, token, model, prompt, max_tokens, extra):
     h = {"Content-Type": "application/json"}
     if token: h["Authorization"] = "Bearer " + token
     t0 = time.perf_counter()
-    conn.request("POST", u.path, json.dumps(body), h)
-    r = conn.getresponse()
-    if r.status != 200:
-        return {"error": f"HTTP {r.status}", "body": r.read()[:200].decode("utf8", "replace")}
     t_first_event = t_first_tok = t_last = None
     chunks = 0; timings = None; usage = None; ptxt = []
-    buf = b""
-    while True:
-        line = r.fp.readline()
-        if not line: break
-        line = line.strip()
-        if not line.startswith(b"data:"): continue
-        data = line[5:].strip()
-        now = time.perf_counter()
-        if data == b"[DONE]": break
-        try: j = json.loads(data)
-        except Exception: continue
-        if t_first_event is None: t_first_event = now
-        if "timings" in j: timings = j["timings"]
-        if "usage" in j and j["usage"]: usage = j["usage"]
-        for c in j.get("choices", []):
-            d = c.get("delta", {})
-            piece = d.get("content") or d.get("reasoning_content")
-            if piece:
-                chunks += 1
-                if t_first_tok is None: t_first_tok = now
-                t_last = now
-                if len(ptxt) < 40: ptxt.append(piece)
+    done = False
+    try:
+        conn.request("POST", u.path, json.dumps(body), h)
+        with conn.getresponse() as r:
+            if r.status != 200:
+                return {"error": f"HTTP {r.status}"}
+            for line in stream_lines(r):
+                line = line.strip()
+                if not line:
+                    continue
+                if done:
+                    return {"error": "trailing_stream_data"}
+                if not line.startswith(b"data:"):
+                    continue
+                data = line[5:].strip()
+                if data == b"[DONE]":
+                    done = True
+                    continue
+                now = time.perf_counter()
+                try:
+                    j = json.loads(data)
+                    if not isinstance(j, dict):
+                        return {"error": "stream_malformed"}
+                    if j.get("error") is not None:
+                        return {"error": "stream_provider_error"}
+                    if t_first_event is None:
+                        t_first_event = now
+                    if j.get("timings") is not None:
+                        if not isinstance(j["timings"], dict):
+                            return {"error": "stream_malformed"}
+                        timings = j["timings"]
+                    if j.get("usage") is not None:
+                        if not isinstance(j["usage"], dict):
+                            return {"error": "stream_malformed"}
+                        if j["usage"]:
+                            usage = j["usage"]
+                    for c in j.get("choices", []):
+                        d = c.get("delta", {})
+                        piece = d.get("content") or d.get("reasoning_content")
+                        if piece:
+                            if not isinstance(piece, str):
+                                return {"error": "stream_malformed"}
+                            chunks += 1
+                            if t_first_tok is None:
+                                t_first_tok = now
+                            t_last = now
+                            if len(ptxt) < 40:
+                                ptxt.append(piece)
+                except (ValueError, TypeError, AttributeError, RecursionError):
+                    return {"error": "stream_malformed"}
+            if not done:
+                return {"error": "stream_incomplete"}
+            if t_first_tok is None:
+                return {"error": "stream_no_output"}
+    except StreamFramingError as exc:
+        return {"error": str(exc)}
+    except (OSError, http.client.HTTPException):
+        return {"error": "stream_transport_failed"}
+    finally:
+        conn.close()
     t_end = time.perf_counter()
     res = {"ttft_ms": None if t_first_tok is None else (t_first_tok - t0) * 1000,
            "first_event_ms": None if t_first_event is None else (t_first_event - t0) * 1000,

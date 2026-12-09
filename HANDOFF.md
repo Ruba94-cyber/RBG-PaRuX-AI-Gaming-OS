@@ -1,3 +1,20 @@
+## 2026-12-09 -- Reject incomplete HTTP transfers in the engine benchmark
+
+- This commit (base `d042db44`) consumes decoded HTTP chunks rather than
+  the raw socket, bounds the SSE line and body, requires a received final
+  marker, drains to observed transport completion, and refuses provider
+  errors or a run with no generated output. Invalid attempts are excluded
+  from the existing summary by its error filter.
+- Ten loopback Python cases passed. Positive chunked fixtures split SSE
+  lines across HTTP chunks; negative cases cover the missing terminal
+  chunk, incomplete Content-Length, unterminated marker, trailing data,
+  malformed event, provider error and line bound.
+- The standalone benchmark accepted one closed stream against a
+  hash-verified b13099/SmolLM2 Linux CPU fixture. This validates transport,
+  not decoding superiority, Windows behavior or a multi-provider result.
+- Windows-owned engine, matched multi-provider and physical performance
+  evidence remain NOT RUN.
+
 ## 2026-12-09 -- Do not guess a Playnite pad profile across an observation gap
 
 - This commit (base `916de506`) leaves controller adoption undecided when
