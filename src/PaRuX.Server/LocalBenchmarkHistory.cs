@@ -29,6 +29,10 @@ internal sealed class LocalBenchmarkEntry
     public double? LoadMs { get; set; }
     /// <summary>Warm (second and later) job time in ms for media workloads; LoadMs then holds the cold first-job time.</summary>
     public double? WarmMs { get; set; }
+    /// <summary>Input files and template observed by an explicit verified calibration.
+    /// This is not proof of the bytes loaded or of the adapter that rendered.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ComfyCalibrationInputReceipt? CalibrationInputsObserved { get; set; }
     /// <summary>Always "measured_locally"; kept explicit so an exported row cannot be mistaken for a published figure.</summary>
     public string Provenance { get; set; } = LocalBenchmarkHistoryStore.MeasuredLocally;
 }
@@ -185,9 +189,33 @@ internal sealed class LocalBenchmarkHistoryStore
             PeakMemoryBytes = e.PeakMemoryBytes is long b && b >= 0 ? b : null,
             Provenance = MeasuredLocally
         };
+        if (clean.RuntimeBackend == "media-comfyui" && clean.Workload == "comfy-calibration:" + ComfyMediaOptimizer.TimingWorkloadId
+            && clean.LoadMs is > 0 && clean.WarmMs is > 0)
+            clean.CalibrationInputsObserved = SanitizeCalibrationInputs(e.CalibrationInputsObserved);
+
         bool any = clean.TtftMs is not null || clean.PrefillTokensPerSecond is not null || clean.DecodeTokensPerSecond is not null
             || clean.PeakMemoryBytes is not null || clean.LoadMs is not null || clean.WarmMs is not null;
         return any ? clean : null;
+    }
+
+    private static ComfyCalibrationInputReceipt? SanitizeCalibrationInputs(ComfyCalibrationInputReceipt? observed)
+    {
+        if (observed?.Files is not { Count: >= 1 and <= 3 } files
+            || ModelDiscoveryIdentity.NormalizeSha256(observed.GraphSha256) is not { } graph)
+            return null;
+        var roles = new HashSet<string>(StringComparer.Ordinal);
+        var canonical = new List<ComfyCalibrationFileReceipt>(files.Count);
+        long remaining = ComfyCalibrationInputLease.MaximumInputBytes;
+        foreach (var file in files)
+        {
+            if (file is null || file.Role is not ("checkpoint" or "text_encoder" or "vae")
+                || !roles.Add(file.Role) || file.Length <= 0 || file.Length > remaining
+                || ModelDiscoveryIdentity.NormalizeSha256(file.Sha256) is not { } sha)
+                return null;
+            remaining -= file.Length;
+            canonical.Add(new(file.Role, file.Length, sha));
+        }
+        return roles.Contains("checkpoint") ? new(graph, canonical.ToArray()) : null;
     }
 
     private static string Clip(string? s, int max = MaximumText) =>

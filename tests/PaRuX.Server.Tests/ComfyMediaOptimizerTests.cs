@@ -226,11 +226,12 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         var target = ComfyCalibrationInputLeaseTests.FixtureAt(_dir);
         FakeHarness h = Scripted();
         h.CaptureInputs = async ct => await ComfyCalibrationInputLease.OpenAsync(target, ct);
-        var (opt, store, _) = Make(h);
+        var (opt, store, hist) = Make(h);
 
         ComfyOptimizationRecord regular = await opt.RunAsync(true, default);
         Assert.Null(regular.InputReceipt);
         Assert.Equal(0, h.InputCaptures);
+        Assert.All(hist.List(), row => Assert.Null(row.CalibrationInputsObserved));
 
         ComfyOptimizationRecord verified = await opt.RunAsync(true, default, verifyInputs: true);
         Assert.Equal("improved", verified.Outcome);
@@ -239,6 +240,20 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         Assert.Equal(verified.InputReceipt.GraphSha256, store.Find(h.Snapshot.Fingerprint)!.InputReceipt!.GraphSha256);
         Assert.Equal("done", opt.Status.Phase);
         Assert.Contains("SHA-256 receipt saved", opt.Status.Message, StringComparison.Ordinal);
+        var measuredWithInputs = hist.List().Where(row => row.CalibrationInputsObserved is not null).ToArray();
+        Assert.NotEmpty(measuredWithInputs);
+        Assert.All(measuredWithInputs, row =>
+        {
+            Assert.Equal(verified.InputReceipt.GraphSha256.ToLowerInvariant(), row.CalibrationInputsObserved!.GraphSha256);
+            Assert.Equal(3, row.CalibrationInputsObserved.Files.Count);
+            Assert.Equal("comfy-calibration:" + ComfyMediaOptimizer.TimingWorkloadId, row.Workload);
+            Assert.True(row.LoadMs is > 0 && row.WarmMs is > 0);
+        });
+
+        await opt.RunAsync(true, default); // Replaces the latest optimization record, not earlier measurements.
+        Assert.Null(store.Find(h.Snapshot.Fingerprint)!.InputReceipt);
+        Assert.Equal(measuredWithInputs.Select(row => row.Id), hist.List()
+            .Where(row => row.CalibrationInputsObserved is not null).Select(row => row.Id));
     }
 
     [Fact]

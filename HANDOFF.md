@@ -1,3 +1,31 @@
+## 2026-12-09 -- Retain observed calibration inputs with successful media timings
+
+- This commit (base `1b6a5ec7`) keeps the opt-in graph and
+  input SHA/size receipt in successful fixed-workload calibration
+  history. Earlier valid observations survive a later ordinary
+  calibration. Invalid, mismatched or out-of-budget observations
+  are discarded without rewriting the underlying timing row.
+- This is a path-free input observation, not proof of the bytes
+  loaded by a model or the adapter that rendered it. Model Hub
+  ranking, download authority, and runtime behavior are unchanged.
+- 80 focused Release managed tests passed, zero failed/skipped;
+  seven exact plan contracts passed separately. Native Comfy
+  calibration and exact rendering GPU proof remain NOT RUN.
+
+## 2026-12-09 -- Cross-slice managed regression on exact main
+
+- On clean `1b6a5ec77596aa871e983eeba8fc63bfc687ba08`,
+  the focused cross-slice Release matrix covering the recent
+  changes and adjacent critical cases passed 2,608 tests, zero
+  failed, with 19 NOT RUN in that matrix. The explicit local
+  TypeScript and FFmpeg fixtures were enabled.
+- TRX SHA-256:
+  `e79784dbc8c9ab2b164890135b93c51b1a9fdd780717767a85cdbf350e1e7af8`.
+  The nonexecuted cases include native Playnite/AMD or Intel
+  telemetry, Windows native archive behavior, and standalone
+  live or scale fixtures. This is not a release coverage
+  recalculation or native Windows acceptance.
+
 ## 2026-12-09 -- Reject incomplete MCP framing as token or completion evidence
 
 - This commit (base `3e9da790`) uses the bounded framed reader

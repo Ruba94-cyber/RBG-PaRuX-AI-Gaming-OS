@@ -38,6 +38,49 @@ public sealed class LocalBenchmarkHistoryAndArenaTests : IDisposable
         Assert.Empty(store.List());
     }
 
+    [Theory]
+    [InlineData("valid", true)]
+    [InlineData("foreign-backend", false)]
+    [InlineData("foreign-workload", false)]
+    [InlineData("zero-warm", false)]
+    [InlineData("missing-cold", false)]
+    [InlineData("duplicate-role", false)]
+    [InlineData("no-checkpoint", false)]
+    [InlineData("unsafe-role", false)]
+    [InlineData("bad-graph", false)]
+    [InlineData("bad-asset-hash", false)]
+    [InlineData("overflow-budget", false)]
+    public void Raw_calibration_timing_remains_but_only_bounded_matching_input_observations_roundtrip(string defect, bool kept)
+    {
+        string sha = new('A', 64);
+        var checkpoint = new ComfyCalibrationFileReceipt("checkpoint", 4, sha);
+        var row = new LocalBenchmarkEntry
+        {
+            HardwareDigest = "fixture-inventory",
+            ModelId = "fixture-header",
+            RuntimeBackend = defect == "foreign-backend" ? "text-cuda" : "media-comfyui",
+            Workload = defect == "foreign-workload" ? "comfy-calibration:arbitrary" : "comfy-calibration:" + ComfyMediaOptimizer.TimingWorkloadId,
+            LoadMs = defect == "missing-cold" ? (double?)null : 50,
+            WarmMs = defect == "zero-warm" ? 0 : 15,
+            CalibrationInputsObserved = new(defect == "bad-graph" ? "invalid" : sha, defect switch
+            {
+                "duplicate-role" => [checkpoint, checkpoint],
+                "no-checkpoint" => [checkpoint with { Role = "vae" }],
+                "unsafe-role" => [checkpoint with { Role = "../fixture" }],
+                "bad-asset-hash" => [checkpoint with { Sha256 = "invalid" }],
+                "overflow-budget" => [checkpoint, new("vae", ComfyCalibrationInputLease.MaximumInputBytes, sha)],
+                _ => [checkpoint]
+            })
+        };
+        var history = new LocalBenchmarkHistoryStore(_dir);
+        Assert.True(history.Append(row));
+        LocalBenchmarkEntry loaded = Assert.Single(new LocalBenchmarkHistoryStore(_dir).List());
+        Assert.Equal(row.WarmMs, loaded.WarmMs);
+        Assert.Equal(row.LoadMs, loaded.LoadMs);
+        Assert.Equal(kept, loaded.CalibrationInputsObserved is not null);
+        if (kept) Assert.Equal(sha.ToLowerInvariant(), Assert.Single(loaded.CalibrationInputsObserved!.Files).Sha256);
+    }
+
     [Fact]
     public void History_is_bounded_dropping_oldest()
     {

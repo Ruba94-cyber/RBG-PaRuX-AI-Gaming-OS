@@ -725,7 +725,7 @@ internal sealed class ComfyMediaOptimizer
             if (record.InputReceipt is not null)
                 record.Summary += " Input file SHA-256 receipt saved.";
             if (_lastFacts is not null) _lastFacts = _lastFacts with { PeakVramBytes = baseline.PeakVramBytes, BaselineWarmSeconds = baseline.WarmSeconds };
-            AppendHistory(snap, results, record.ChosenId);
+            AppendHistory(snap, results, record.ChosenId, record.InputReceipt);
             return Finish(record, persist: true);
         }
         catch (ComfyCalibrationTargetChangedException ex)
@@ -767,7 +767,8 @@ internal sealed class ComfyMediaOptimizer
         return record;
     }
 
-    private void AppendHistory(ComfyEngineSnapshot s, IEnumerable<ComfyCandidateResult> results, string chosenId)
+    private void AppendHistory(ComfyEngineSnapshot s, IEnumerable<ComfyCandidateResult> results, string chosenId,
+        ComfyCalibrationInputReceipt? observedInputs)
     {
         foreach (ComfyCandidateResult r in results.Where(r => r.WarmSeconds is not null && (r.Status is "baseline" or "ok")))
         {
@@ -777,7 +778,8 @@ internal sealed class ComfyMediaOptimizer
                 RuntimeBackend = "media-comfyui", RuntimeBuild = "comfyui " + s.ComfyVersion + " / torch " + s.TorchVersion,
                 LaunchPlan = (r.Id + (r.Id == chosenId ? " [adopted]" : "") + ": " + r.Arguments).Clip(160),
                 Workload = "comfy-calibration:" + TimingWorkloadId,
-                LoadMs = r.ColdSeconds * 1000.0, WarmMs = r.WarmSeconds * 1000.0, PeakMemoryBytes = r.PeakVramBytes
+                LoadMs = r.ColdSeconds * 1000.0, WarmMs = r.WarmSeconds * 1000.0, PeakMemoryBytes = r.PeakVramBytes,
+                CalibrationInputsObserved = observedInputs
             });
         }
     }
