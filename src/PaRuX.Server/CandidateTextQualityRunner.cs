@@ -582,7 +582,7 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
             cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) throw new IOException("Local quality runtime request failed.");
         byte[] bytes = await ReadBoundedAsync(response, cancellationToken).ConfigureAwait(false);
-        return ParseCompletion(bytes);
+        return ParseCompletion(bytes, _alias);
     }
 
     public async Task<TextPerformanceCompletion> MeasureAsync(CancellationToken cancellationToken)
@@ -640,22 +640,50 @@ internal sealed class LlamaTextQualitySession : ITextQualitySession, ITextPerfor
         return _supportedEfforts;
     }
 
-    internal static TextQualityCompletion ParseCompletion(byte[] bytes)
+    internal static TextQualityCompletion ParseCompletion(byte[] bytes, string? expectedAlias = null)
     {
-        using JsonDocument doc = JsonDocument.Parse(bytes);
-        JsonElement root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("choices", out JsonElement choices)
-            || choices.ValueKind != JsonValueKind.Array
-            || choices.GetArrayLength() != 1) throw new InvalidDataException("Invalid local quality response.");
-        JsonElement choice = choices[0];
-        if (choice.ValueKind != JsonValueKind.Object || !choice.TryGetProperty("message", out JsonElement message)
-            || message.ValueKind != JsonValueKind.Object
-            || !message.TryGetProperty("content", out JsonElement content) || content.ValueKind != JsonValueKind.String
-            || string.IsNullOrWhiteSpace(content.GetString())) throw new InvalidDataException("Empty local quality response.");
-        string reason = choice.TryGetProperty("finish_reason", out JsonElement finish)
-            && finish.ValueKind == JsonValueKind.String ? finish.GetString() ?? "" : "";
-        return new TextQualityCompletion(content.GetString()!, reason);
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(bytes,
+                new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
+                || !root.TryGetProperty("choices", out JsonElement choices)
+                || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() != 1)
+                throw InvalidCompletion();
+            // The owned runtime establishes process identity. Older responses can omit model metadata,
+            // but an explicitly different alias is never accepted as evidence for this candidate.
+            if (root.TryGetProperty("model", out JsonElement model)
+                && (model.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(model.GetString())
+                    || (expectedAlias is not null && !string.Equals(model.GetString(), expectedAlias, StringComparison.Ordinal))))
+                throw InvalidCompletion();
+            JsonElement choice = choices[0];
+            if (choice.ValueKind != JsonValueKind.Object
+                || (choice.TryGetProperty("index", out JsonElement index)
+                    && (index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int ordinal) || ordinal != 0))
+                || !choice.TryGetProperty("message", out JsonElement message) || message.ValueKind != JsonValueKind.Object
+                || (message.TryGetProperty("role", out JsonElement role)
+                    && (role.ValueKind != JsonValueKind.String || role.GetString() != "assistant"))
+                || !message.TryGetProperty("content", out JsonElement content) || content.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(content.GetString()))
+                throw InvalidCompletion();
+            string reason = "";
+            if (choice.TryGetProperty("finish_reason", out JsonElement finish))
+            {
+                if (finish.ValueKind == JsonValueKind.String) reason = finish.GetString()!;
+                else if (finish.ValueKind != JsonValueKind.Null) throw InvalidCompletion();
+            }
+            return new TextQualityCompletion(content.GetString()!, reason);
+        }
+        catch (JsonException)
+        {
+            // Do not surface runtime response text, which may contain model output.
+            throw InvalidCompletion();
+        }
     }
+
+    private static InvalidDataException InvalidCompletion() => new("Invalid local quality response.");
 
     private static async Task<byte[]> ReadBoundedAsync(HttpResponseMessage response, CancellationToken ct)
     {

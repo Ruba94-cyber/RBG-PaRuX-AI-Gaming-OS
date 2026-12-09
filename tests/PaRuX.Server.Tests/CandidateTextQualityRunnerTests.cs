@@ -87,6 +87,32 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
     }
 
     [Theory]
+    [InlineData("""{"choices":[{"index":0,"index":1,"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"choices":[{"message":{"content":"another answer","content":"PARUX"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"error":{"message":"failed"},"choices":[{"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"model":"other","choices":[{"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"model":false,"choices":[{"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"choices":[{"index":1,"message":{"content":"PARUX"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"choices":[{"message":{"role":"user","content":"PARUX"},"finish_reason":"stop"}]}""")]
+    [InlineData("""{"choices":[{"message":{"content":"PARUX"},"finish_reason":true}]}""")]
+    [InlineData("""{"choices":""")]
+    public void AmbiguousOrContradictoryQualityEnvelopesCannotScore(string json)
+    {
+        Assert.Throws<InvalidDataException>(() =>
+            LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes(json), "candidate"));
+    }
+
+    [Fact]
+    public void ExactRuntimeAliasAndAssistantChoiceCanStillScore()
+    {
+        var result = LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes(
+            """{"model":"candidate","choices":[{"index":0,"message":{"role":"assistant","content":"PARUX"},"finish_reason":"stop"}]}"""),
+            "candidate");
+        Assert.Equal("PARUX", result.Content);
+        Assert.Equal("stop", result.FinishReason);
+    }
+
+    [Theory]
     [InlineData(true, "Failed", "error", "error")]
     [InlineData(false, "Completed", "fail", "stop")]
     public async Task LastCaseRuntimeErrorIsDistinctFromALastCaseWrongAnswer(
@@ -96,7 +122,7 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
         var runtime = new FakeRuntime((item, _) => Task.FromResult(item.Id != finalCase
             ? new TextQualityCompletion(item.Expected, "stop")
             : malformed
-                ? LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes("""{"choices":[null]}"""))
+                ? LlamaTextQualitySession.ParseCompletion(Encoding.UTF8.GetBytes("""{"choices":[{"message":{"content":"first","content":"second"},"finish_reason":"stop"}]}"""))
                 : new TextQualityCompletion("{}", "stop")));
 
         CandidateTextQualityRunResult run = await Runner(runtime).RunAsync(_candidate.Key, "model.gguf", CancellationToken.None);

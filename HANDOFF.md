@@ -1,3 +1,14 @@
+## 2026-12-09 — Refuse contradictory candidate quality completions
+
+- A non-streaming quality answer must have one valid choice. Duplicate JSON fields, a concurrent
+  error, or contradictory reported model, index or role refuse the observation before scoring.
+  If model metadata is omitted, the owned process readiness fence still applies.
+- Reproduced the previous parser's last-value behavior on a synthetic duplicate answer and
+  checked refusal with the same bytes. Linux Release xUnit: 233 passed, no failures or skips,
+  including 10 new envelope cases, ledger failure on a malformed final answer, and 7 plan
+  contracts. Historical records and AUTO authority are unchanged. Pinned Windows runtimes and
+  live competitive evaluation are NOT RUN.
+
 ## 2026-12-09 — Undo the most recent storyboard scene removal
 
 - Normal Chat and `/character story restore` can undo the most recent removal before another
