@@ -1,3 +1,18 @@
+## 2026-12-09 -- Parse a bounded discovery catalogue snapshot
+
+- This commit (base `3ab9f879`) reads the declared bytes of
+  one open catalogue file within the existing 8 MiB budget.
+  It rejects empty, truncated, oversized and repeated JSON
+  properties instead of using ambiguous model metadata.
+  A legacy BOM remains readable. A corrupt file is neither
+  reset nor used to start a refresh.
+- 97 focused Release managed tests and seven exact plan
+  contract cases passed, zero failed/skipped. New fixtures
+  cover repeated schema and candidate members, preserved
+  oversized bytes and UTF-16 BOM compatibility. No model
+  was downloaded, started or promoted; native Model Hub
+  acceptance remains NOT RUN.
+
 ## 2026-12-09 -- Check Trending freshness inside the shortlist evidence read
 
 - This commit (base `eb9cc558`) shares one 24-hour UTC freshness

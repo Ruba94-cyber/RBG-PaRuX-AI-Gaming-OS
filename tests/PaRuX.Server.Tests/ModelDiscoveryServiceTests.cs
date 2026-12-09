@@ -633,6 +633,8 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
     [Theory]
     [InlineData("{not-json")]
     [InlineData("{\"schemaVersion\":99,\"candidates\":[]}")]
+    [InlineData("{\"schemaVersion\":99,\"schemaVersion\":1,\"candidates\":[]}")]
+    [InlineData("{\"schemaVersion\":1,\"candidates\":[],\"candidates\":[]}")]
     public async Task CorruptOrFutureCatalogFailsClosedBeforeNetwork(string json)
     {
         Directory.CreateDirectory(_directory);
@@ -645,6 +647,28 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => service.RefreshAsync(CancellationToken.None));
         Assert.Empty(handler.Requests);
         Assert.Equal(json, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Discovery_catalogue_retains_bom_compatibility()
+    {
+        Directory.CreateDirectory(_directory);
+        string path = Path.Combine(_directory, ModelDiscoveryCatalogStore.FileName);
+        File.WriteAllText(path, "{\"schemaVersion\":1,\"candidates\":[]}", System.Text.Encoding.Unicode);
+        Assert.Empty(new ModelDiscoveryCatalogStore(_directory).Load().Candidates);
+    }
+
+    [Fact]
+    public void Discovery_catalogue_refuses_an_oversized_snapshot_without_replacing_it()
+    {
+        Directory.CreateDirectory(_directory);
+        string path = Path.Combine(_directory, ModelDiscoveryCatalogStore.FileName);
+        const int excessiveLength = 8 * 1024 * 1024 + 1;
+        using (var file = File.Create(path)) file.SetLength(excessiveLength);
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        Assert.Throws<InvalidDataException>(() => store.Load());
+        Assert.Throws<InvalidDataException>(() => store.Save(new ModelDiscoveryCatalog()));
+        Assert.Equal(excessiveLength, new FileInfo(path).Length);
     }
 
     [Theory]
