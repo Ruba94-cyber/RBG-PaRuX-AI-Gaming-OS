@@ -1,5 +1,6 @@
 using System;
 using System.Text.Json;
+using PaRuX.Contracts;
 using PaRuX.Services;
 using Xunit;
 
@@ -71,6 +72,16 @@ public sealed class ComputerUseGuiReceiptPresenterTests
             "computer-use", Receipt(), "completed", "unverified");
         Assert.NotNull(unverified);
         Assert.DoesNotContain("reports PASS", unverified);
+    }
+
+    [Theory]
+    [InlineData(AgentTaskStatus.Queued)]
+    [InlineData(AgentTaskStatus.Waiting)]
+    [InlineData(AgentTaskStatus.Running)]
+    public void Live_task_does_not_display_a_preceding_receipt(string status)
+    {
+        Assert.Null(ComputerUseGuiReceiptPresenter.BuildLine(
+            "computer-use", Receipt(), status, null));
     }
 
     [Theory]

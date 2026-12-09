@@ -870,6 +870,7 @@ WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
     status = $running,
     stage = $stage,
     progress_percent = 0,
+    result_json = CASE WHEN role COLLATE NOCASE = 'computer-use' THEN NULL ELSE result_json END,
     verification_status = NULL,
     error = NULL,
     finish_condition_satisfied = NULL,

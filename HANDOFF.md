@@ -1,3 +1,16 @@
+## 2026-12-09 -- Retire stale Computer Use evidence on restart
+
+- This commit (base `70cac724`) clears the previous Computer Use result
+  in Core's manual-resume and automatic-repair transactions. The
+  verifier feedback and normal task history are retained. The Desktop
+  history does not show a receipt while the task is queued, waiting or
+  running, including when paired with a Core that predates the reset.
+  Other task roles' result retention and authority do not change.
+- 105 focused Linux-managed orchestration, signing/parser and plan
+  tests passed with no failures or skips. Windows UI/native receipts,
+  cryptographic current-attempt replay binding and independent
+  event-level effects remain NOT RUN.
+
 ## 2026-12-09 -- Distinguish matched Windows results from product breadth
 
 - This commit (base `068921b3`) adds per-competitor and per-area native

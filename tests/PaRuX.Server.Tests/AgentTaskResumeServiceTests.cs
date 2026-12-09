@@ -111,6 +111,45 @@ public sealed class AgentTaskResumeServiceTests : IDisposable
         Assert.Equal(status, tasks.Get(task.Id)!.Status);
     }
 
+    [Theory]
+    [InlineData("computer-use", false)]
+    [InlineData("Computer-Use", true)]
+    [InlineData("review", false)]
+    [InlineData("review", true)]
+    public void New_attempt_discards_only_prior_computer_use_result(string role, bool repair)
+    {
+        var tasks = new TaskStore(_root);
+        AgentTaskDto task = tasks.Create(new CreateAgentTaskRequest
+        {
+            Goal = "Test an inert fixture",
+            Role = role,
+            MaxRepairAttempts = 1
+        });
+        const string previous = """{"guiRunReceipt":{"schemaVersion":1},"response":"prior fixture"}""";
+        Assert.True(tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = repair ? AgentTaskStatus.Verifying : AgentTaskStatus.Failed,
+            ResultJson = previous
+        }));
+
+        if (repair)
+            Assert.True(tasks.TryBeginRepair(task.Id, "Synthetic verifier feedback"));
+        else
+            Assert.True(new AgentTaskResumeService(tasks).Resume(task.Id, "test").Success);
+
+        AgentTaskDto restarted = tasks.Get(task.Id)!;
+        Assert.Equal(AgentTaskStatus.Running, restarted.Status);
+        Assert.Equal(role.Equals("computer-use", StringComparison.OrdinalIgnoreCase) ? null : previous,
+            restarted.ResultJson);
+        Assert.Equal(repair ? "Synthetic verifier feedback" : null, restarted.RepairContext);
+        Assert.True(tasks.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Verifying,
+            ResultJson = """{"response":"current fixture"}"""
+        }));
+        Assert.Equal("""{"response":"current fixture"}""", tasks.Get(task.Id)!.ResultJson);
+    }
+
     public void Dispose()
     {
         try { if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true); } catch { }

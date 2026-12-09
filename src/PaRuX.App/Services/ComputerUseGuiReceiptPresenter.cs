@@ -19,6 +19,8 @@ namespace PaRuX.Services
             string? taskStatus = null, string? verificationStatus = null)
         {
             if (!string.Equals(role, "computer-use", StringComparison.OrdinalIgnoreCase)
+                // Older Core builds may retain a preceding run receipt while a retry is active.
+                || taskStatus is AgentTaskStatus.Queued or AgentTaskStatus.Waiting or AgentTaskStatus.Running
                 || string.IsNullOrWhiteSpace(resultJson)
                 || resultJson.Length > MaxResultCharacters)
                 return null;

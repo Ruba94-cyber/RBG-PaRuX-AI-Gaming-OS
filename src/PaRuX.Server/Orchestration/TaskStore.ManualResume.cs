@@ -9,6 +9,7 @@ public sealed partial class TaskStore
     /// Compare-and-set manual resume used only after AgentTaskResumeService has accepted the policy.
     /// Unlike the generic status updater this intentionally clears stale failure/verifier evidence
     /// so a running task never simultaneously advertises the previous attempt's terminal state.
+    /// Computer Use also clears its result, because it contains per-attempt receipts.
     /// </summary>
     internal bool TryManualResume(string id, string expectedStatus, string stage)
     {
@@ -20,6 +21,7 @@ public sealed partial class TaskStore
     status = $running,
     stage = $stage,
     progress_percent = 0,
+    result_json = CASE WHEN role COLLATE NOCASE = 'computer-use' THEN NULL ELSE result_json END,
     error = NULL,
     verification_status = NULL,
     finish_condition_satisfied = NULL,
