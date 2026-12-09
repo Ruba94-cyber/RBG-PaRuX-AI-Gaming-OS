@@ -67,6 +67,9 @@ data class ResearchDraftQuoteDto(val sourceIndex: Int, val quote: String)
 data class ResearchDraftIdeaDto(val idea: String, val uncertainty: String, val evidenceIds: List<Int>)
 
 @Serializable
+data class ResearchStageRouteDto(val requestedRole: String, val resolvedRole: String, val runtimeBackend: String)
+
+@Serializable
 data class ResearchSavedDraftDto(
     val runId: String,
     val outcome: String,
@@ -75,7 +78,9 @@ data class ResearchSavedDraftDto(
     val extractionModel: String? = null,
     val synthesisModel: String? = null,
     val extractionUsedFallback: Boolean = false,
-    val synthesisUsedFallback: Boolean = false
+    val synthesisUsedFallback: Boolean = false,
+    val extractionRoute: ResearchStageRouteDto? = null,
+    val synthesisRoute: ResearchStageRouteDto? = null
 )
 
 @Serializable

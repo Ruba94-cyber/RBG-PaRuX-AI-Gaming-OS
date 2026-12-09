@@ -714,4 +714,5 @@
     <string name="research_proposal_invalid">The PC rejected the proposal. Review the fields before entering a new one.</string>
     <string name="research_proposal_unknown">No confirmed receipt. Check the proposal inbox on that PC before sending another one.</string>
     <string name="research_proposal_lan">Connect to the same local network as the PC to send this proposal. Its private goal is never sent through the Internet tunnel.</string>
+    <string name="research_schedule_draft_route">Role %1$s → %2$s · %3$s runtime</string>
 </resources>

@@ -727,6 +727,14 @@ namespace PaRuX.Views
             && string.Equals(observed.Scope.SearchPhrase, reviewed.Scope.SearchPhrase, StringComparison.Ordinal)
             && observed.Scope.ApprovedHosts.SequenceEqual(reviewed.Scope.ApprovedHosts, StringComparer.Ordinal);
 
+        private static string FormatDraftRoute(GoalResearchStageRouteView? route)
+        {
+            if (route is null) return string.Empty;
+            string backend = route.RuntimeBackend switch { "text-cuda" => "CUDA", "text-vulkan" => "Vulkan", _ => "" };
+            return backend.Length == 0 ? string.Empty
+                : $" · {route.RequestedRole} → {route.ResolvedRole} · " + "runtime " + backend;
+        }
+
         private void AddDraftResult(GoalResearchSavedDraft draft, Action<string> add)
         {
             add(draft.Outcome switch
@@ -739,8 +747,10 @@ namespace PaRuX.Views
             });
             if (draft.Outcome != "ready" || draft.Ideas is not { } ideas || draft.Evidence is not { } evidence) return;
             add(T("Extraction model: ", "Modello per l’estrazione: ") + draft.ExtractionModel
+                + FormatDraftRoute(draft.ExtractionRoute)
                 + (draft.ExtractionUsedFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty)
                 + "\n" + T("Draft model: ", "Modello per la bozza: ") + draft.SynthesisModel
+                + FormatDraftRoute(draft.SynthesisRoute)
                 + (draft.SynthesisUsedFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty));
             // A printing draft names the ideas that got no STL, so a missing file is never silent.
             bool printing = ideas.Any(idea => idea.StlPath is not null);

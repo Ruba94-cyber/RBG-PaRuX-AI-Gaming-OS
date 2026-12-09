@@ -709,4 +709,5 @@
     <string name="research_proposal_invalid">Il PC ha rifiutato la proposta. Controlla i campi prima di inserirne una nuova.</string>
     <string name="research_proposal_unknown">Ricevuta non confermata. Controlla le proposte sul PC prima di inviarne un’altra.</string>
     <string name="research_proposal_lan">Collegati alla stessa rete locale del PC per inviare la proposta. L’obiettivo privato non viene inviato tramite il tunnel Internet.</string>
+    <string name="research_schedule_draft_route">Ruolo %1$s → %2$s · runtime %3$s</string>
 </resources>

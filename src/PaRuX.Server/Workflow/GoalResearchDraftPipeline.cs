@@ -13,7 +13,8 @@ internal sealed record GoalResearchDraftIdea(string Idea, string Uncertainty, IR
     string? StlFile = null, GoalResearchSocialPostView? SocialPost = null);
 internal sealed record GoalResearchDraft(
     IReadOnlyList<GoalResearchDraftQuote> Evidence, IReadOnlyList<GoalResearchDraftIdea> Ideas,
-    string ExtractionModel, string SynthesisModel, bool ExtractionUsedFallback, bool SynthesisUsedFallback);
+    string ExtractionModel, string SynthesisModel, bool ExtractionUsedFallback, bool SynthesisUsedFallback,
+    GoalResearchStageRouteView? ExtractionRoute = null, GoalResearchStageRouteView? SynthesisRoute = null);
 internal sealed record GoalResearchDraftResult(GoalResearchDraftOutcome Outcome, GoalResearchDraft? Draft = null);
 
 /// <summary>Produces suggestions for review, not verified claims. Source/model content is never executable.</summary>
@@ -124,13 +125,17 @@ internal sealed class GoalResearchDraftPipeline
         if (ideas is null) return new(GoalResearchDraftOutcome.RejectedOutput);
         if (ideas.Count == 0) return new(GoalResearchDraftOutcome.NoEvidence);
         return new(GoalResearchDraftOutcome.Ready, new(evidence, ideas, extracted.ModelFile, synthesized.ModelFile,
-            extracted.UsedStandardFallback, synthesized.UsedStandardFallback));
+            extracted.UsedStandardFallback, synthesized.UsedStandardFallback,
+            GoalResearchLocalStage.StageRoute(GoalResearchStage.ExtractEvidence, extracted),
+            GoalResearchLocalStage.StageRoute(GoalResearchStage.SynthesizeDraft, synthesized)));
     }
 
     internal static bool IsValidDraftReceipt(GoalResearchDraft draft, GoalResearchDraftRecipe recipe,
         GoalResearchBatchResult sources)
     {
         if (!ModelName(draft.ExtractionModel) || !ModelName(draft.SynthesisModel)
+            || !GoalResearchLocalStage.ValidStageRoute(draft.ExtractionRoute, GoalResearchStage.ExtractEvidence)
+            || !GoalResearchLocalStage.ValidStageRoute(draft.SynthesisRoute, GoalResearchStage.SynthesizeDraft)
             || draft.Evidence is not { Count: > 0 and <= MaxEvidence }
             || draft.Ideas is not { Count: > 0 } || draft.Ideas.Count > recipe.MaximumIdeas)
             return false;

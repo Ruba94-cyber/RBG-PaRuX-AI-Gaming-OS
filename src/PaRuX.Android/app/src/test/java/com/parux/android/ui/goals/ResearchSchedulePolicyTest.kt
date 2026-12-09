@@ -90,7 +90,8 @@ class ResearchSchedulePolicyTest {
               }},
               "lastDraft":{"runId":"run","outcome":"ready","evidence":[{"sourceIndex":1,"quote":"Tested lightweight mounts on replicas."}],
                 "ideas":[{"idea":"Try a lightweight mount.","uncertainty":"Weight not reported.","evidenceIds":[1]}],
-                "extractionModel":"small.gguf","synthesisModel":"draft.gguf"}
+                "extractionModel":"small.gguf","synthesisModel":"draft.gguf",
+                "synthesisRoute":{"requestedRole":"reasoning","resolvedRole":"standard","runtimeBackend":"text-cuda"}}
             }
         """.trimIndent()
         val detail = Json.decodeFromString<MobileResearchDetailsDto>(payload)
@@ -98,6 +99,10 @@ class ResearchSchedulePolicyTest {
         val draft = detail.sharedDraft()!!
         assertEquals("Try a lightweight mount.", draft.ideas!!.single().idea)
         assertEquals("draft.gguf", draft.synthesisModel)
+        assertEquals("reasoning", draft.synthesisRoute?.requestedRole)
+        assertEquals("standard", draft.synthesisRoute?.resolvedRole)
+        assertEquals("text-cuda", draft.synthesisRoute?.runtimeBackend)
+        assertEquals(null, draft.extractionRoute)
         assertEquals(null, detail.copy(overview = detail.overview.copy(canReadDraft = false)).sharedDraft())
         assertEquals(null, detail.copy(lastDraft = draft.copy(runId = "other run")).sharedDraft())
         assertEquals(null, detail.copy(lastCollection = null).sharedDraft())

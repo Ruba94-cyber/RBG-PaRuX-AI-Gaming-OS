@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.parux.android.R
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchSavedDraftDto
+import com.parux.android.core.network.ResearchStageRouteDto
 import java.util.UUID
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -227,6 +228,20 @@ private fun ResearchProposalDialog(
 }
 
 @Composable
+private fun draftRouteText(route: ResearchStageRouteDto?): String {
+    if (route == null || route.requestedRole !in setOf("standard", "reasoning", "coding") ||
+        route.resolvedRole !in setOf("standard", "reasoning", "coding", "fast")
+    ) return ""
+    val backend = when (route.runtimeBackend) {
+        "text-cuda" -> "CUDA"
+        "text-vulkan" -> "Vulkan"
+        else -> return ""
+    }
+    return " · " + stringResource(R.string.research_schedule_draft_route,
+        route.requestedRole, route.resolvedRole, backend)
+}
+
+@Composable
 private fun SharedDraft(draft: ResearchSavedDraftDto) {
     val label = when (draft.outcome) {
         "ready" -> R.string.research_schedule_draft_review
@@ -238,10 +253,12 @@ private fun SharedDraft(draft: ResearchSavedDraftDto) {
     if (draft.outcome != "ready") return
     draft.extractionModel?.let {
         Text(stringResource(R.string.research_schedule_draft_extraction, it) +
+            draftRouteText(draft.extractionRoute) +
             if (draft.extractionUsedFallback) " " + stringResource(R.string.research_schedule_draft_fallback) else "")
     }
     draft.synthesisModel?.let {
         Text(stringResource(R.string.research_schedule_draft_synthesis, it) +
+            draftRouteText(draft.synthesisRoute) +
             if (draft.synthesisUsedFallback) " " + stringResource(R.string.research_schedule_draft_fallback) else "")
     }
     val evidence = draft.evidence.orEmpty()

@@ -112,6 +112,16 @@ public sealed class GoalResearchLocalStageTests
         Assert.Null(GoalResearchLocalStage.ParseResponse(Encoding.UTF8.GetBytes(wire), "local-compare"));
     }
 
+    [Theory]
+    [InlineData("unknown", "text-cuda")]
+    [InlineData("standard", "external")]
+    [InlineData("standard", null)]
+    public void Unrecognized_local_route_metadata_is_not_projected(string role, string? backend)
+    {
+        Assert.Null(GoalResearchLocalStage.StageRoute(GoalResearchStage.SynthesizeDraft,
+            new GoalResearchStageOutput("result", "fixture.gguf", role, false, backend)));
+    }
+
     [Fact]
     public void Invalid_utf8_in_an_unused_field_cannot_supply_a_stage()
     {

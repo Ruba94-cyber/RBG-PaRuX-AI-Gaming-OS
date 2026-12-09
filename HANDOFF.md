@@ -1,3 +1,16 @@
+## 2026-12-09 — Show the local route used to build a research draft
+
+- New saved drafts keep each extraction and synthesis stage's requested/resolved role and
+  managed runtime backend after its exact local launch answers. Desktop and sharing-authorized
+  Android views show that trace with the model filename and existing fallback notice. It is
+  not a weight-hash, accelerator utilization or measured speed claim.
+- Older drafts remain valid without a trace, unknown route metadata is omitted, and the phone
+  needs the existing explicit draft-sharing grant. Linux Release: 190 xUnit tests passed
+  including 7 plan contracts, current receipt/projection guards and earlier regression cases.
+  The source-linked Kotlin/Compose JVM gate checked EN/IT resources and passed 12 tests.
+  No failures or skips. Native WinUI, a physical phone, live model routing and printable-design
+  route receipts remain NOT RUN or open.
+
 ## 2026-12-09 — Keep local research evidence unambiguous
 
 - The research stage accepts one complete answer from the exact attested model alias.

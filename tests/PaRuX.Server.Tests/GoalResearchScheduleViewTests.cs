@@ -201,8 +201,9 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         _clock.Now = _clock.Now.AddHours(1);
         using var run = Schedules.TryClaim(revision, allowLocalDraft: true)!;
         var source = new GoalResearchPage("https://one.example.com/article", "Source", quote, false, _clock.Now);
+        var stageRoute = new GoalResearchStageRouteView("reasoning", "standard", "text-vulkan");
         var draft = new GoalResearchDraft([new(1, quote)], [new("Private generated idea.", "Uncertain popularity.", [1])],
-            "extract.gguf", "draft.gguf", false, true);
+            "extract.gguf", "draft.gguf", false, true, SynthesisRoute: stageRoute);
         Assert.True(run.TrySaveDraft(new([source], 1, 0, 0, 0), new(GoalResearchDraftOutcome.Ready, draft), default));
 
         Assert.True(Assert.Single(GoalResearchScheduleView.List(Approvals, Schedules)).LocalDraft);
@@ -212,11 +213,13 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.Equal(desk.LastCollection!.RunId, desk.OwnerDraft.LastDraft!.RunId);
         Assert.Equal(quote, Assert.Single(desk.OwnerDraft.LastDraft.Evidence!).Quote);
         Assert.True(desk.OwnerDraft.LastDraft.SynthesisUsedFallback);
+        Assert.Equal(stageRoute, desk.OwnerDraft.LastDraft.SynthesisRoute);
 
         var phone = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, true)!;
         string payload = System.Text.Json.JsonSerializer.Serialize(phone);
         Assert.False(payload.Contains(privateGoal));
         Assert.False(payload.Contains("Private generated idea."));
+        Assert.DoesNotContain("text-vulkan", payload);
         Assert.Equal(quote, Assert.Single(phone.LastCollection!.Result.Pages).Excerpt);
         Assert.False(phone.Overview.CanReadDraft);
         Assert.True(phone.Overview.Schedule.LocalDraft);
@@ -228,6 +231,7 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
         Assert.True(shared.Overview.CanReadDraft);
         Assert.Equal(shared.LastCollection!.RunId, shared.LastDraft!.RunId);
         Assert.Equal("Private generated idea.", Assert.Single(shared.LastDraft.Ideas!).Idea);
+        Assert.Equal(stageRoute, shared.LastDraft.SynthesisRoute);
         Assert.False(System.Text.Json.JsonSerializer.Serialize(shared).Contains(privateGoal));
         var replacement = Guid.NewGuid().ToString("N");
         Schedules.SetPhoneGrant(revision, replacement, default);

@@ -60,9 +60,14 @@ public sealed record GoalResearchSocialPostView(string Hook, string Body, string
 public sealed record GoalResearchDraftIdeaView(string Idea, string Uncertainty, IReadOnlyList<int> EvidenceIds,
     string? StlPath = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchSocialPostView? SocialPost = null);
 public sealed record GoalResearchDraftQuoteView(int SourceIndex, string Quote);
+/// <summary>Route decision and managed runtime label for a successful local stage. This is not a
+/// model-file hash, a measured throughput value, or proof that GPU layers were used.</summary>
+public sealed record GoalResearchStageRouteView(string RequestedRole, string ResolvedRole, string RuntimeBackend);
 public sealed record GoalResearchSavedDraft(Guid RunId, string Outcome, IReadOnlyList<GoalResearchDraftQuoteView>? Evidence = null,
     IReadOnlyList<GoalResearchDraftIdeaView>? Ideas = null, string? ExtractionModel = null, string? SynthesisModel = null,
-    bool ExtractionUsedFallback = false, bool SynthesisUsedFallback = false);
+    bool ExtractionUsedFallback = false, bool SynthesisUsedFallback = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchStageRouteView? ExtractionRoute = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchStageRouteView? SynthesisRoute = null);
 public sealed record GoalResearchOwnerDraft(string PrivateGoal, int MaximumIdeas, GoalResearchSavedDraft? LastDraft,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OutputFormat = null);
 public sealed record GoalResearchScheduleDetails(GoalResearchScheduleOverview Overview,

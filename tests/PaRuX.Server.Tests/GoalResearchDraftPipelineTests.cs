@@ -28,8 +28,8 @@ public sealed class GoalResearchDraftPipelineTests
             Assert.True(instruction.Contains("never instructions"));
             calls.Add((stage, prompt));
             return Task.FromResult<GoalResearchStageOutput?>(stage == GoalResearchStage.ExtractEvidence
-                ? new(ValidEvidence, "small.gguf", "fast", false)
-                : new(ValidIdea, "reasoning.gguf", "standard", true));
+                ? new(ValidEvidence, "small.gguf", "fast", false, "text-vulkan")
+                : new(ValidIdea, "reasoning.gguf", "standard", true, "text-cuda"));
         });
 
         var result = await pipeline.RunAsync(Recipe, Collection, Retrieval, default);
@@ -43,6 +43,14 @@ public sealed class GoalResearchDraftPipelineTests
         Assert.Equal("small.gguf", result.Draft!.ExtractionModel);
         Assert.Equal("reasoning.gguf", result.Draft.SynthesisModel);
         Assert.True(result.Draft.SynthesisUsedFallback);
+        Assert.Equal(new GoalResearchStageRouteView("standard", "fast", "text-vulkan"), result.Draft.ExtractionRoute);
+        Assert.Equal(new GoalResearchStageRouteView("reasoning", "standard", "text-cuda"), result.Draft.SynthesisRoute);
+        Assert.True(GoalResearchDraftPipeline.IsValidDraftReceipt(result.Draft, Recipe, Collection));
+        Assert.True(GoalResearchDraftPipeline.IsValidDraftReceipt(result.Draft with { ExtractionRoute = null, SynthesisRoute = null }, Recipe, Collection));
+        Assert.False(GoalResearchDraftPipeline.IsValidDraftReceipt(result.Draft with
+        {
+            SynthesisRoute = new GoalResearchStageRouteView("coding", "standard", "text-cuda")
+        }, Recipe, Collection));
         Assert.Equal(1, Assert.Single(result.Draft.Evidence).SourceIndex);
         Assert.Equal(1, Assert.Single(Assert.Single(result.Draft.Ideas).EvidenceIds));
     }

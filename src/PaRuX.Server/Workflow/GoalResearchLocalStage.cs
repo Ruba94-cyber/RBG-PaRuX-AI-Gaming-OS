@@ -74,7 +74,8 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             string? content = ParseResponse(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false), alias);
             token.ThrowIfCancellationRequested();
             return content is not null && StillCurrent()
-                ? new(content, Path.GetFileName(launch.Descriptor!.ModelPath), route.ResolvedRole, route.FellBackToStandard)
+                ? new(content, Path.GetFileName(launch.Descriptor!.ModelPath), route.ResolvedRole, route.FellBackToStandard,
+                    launch.Descriptor.Backend)
                 : null;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
@@ -87,14 +88,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
     // worker will actually perform. The private goal can refine difficulty, not the text role.
     internal static RouteRequest BuildRoute(GoalResearchStage stage, string goal)
     {
-        string task = stage switch
-        {
-            GoalResearchStage.ExtractEvidence => "standard",
-            GoalResearchStage.SynthesizeDraft => "reasoning",
-            GoalResearchStage.DesignObject => "coding",
-            _ => throw new ArgumentOutOfRangeException(nameof(stage))
-        };
-        RouteRequest request = AgentStepRouteRequest.Create(task, goal);
+        RouteRequest request = AgentStepRouteRequest.Create(ExpectedRole(stage), goal);
         request.AutoProfile = AutoIntelligenceProfile.MaxIntelligence;
         return request;
     }
@@ -139,6 +133,26 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
            "depth":{"type":"number"},"height":{"type":"number"},"rx":{"type":"number"},"ry":{"type":"number"},
            "rz":{"type":"number"}}}}}}
         """;
+
+    internal static GoalResearchStageRouteView? StageRoute(GoalResearchStage stage, GoalResearchStageOutput output)
+    {
+        if (output.Backend is not { } backend) return null;
+        var trace = new GoalResearchStageRouteView(ExpectedRole(stage), output.Role, backend);
+        return ValidStageRoute(trace, stage) ? trace : null;
+    }
+
+    internal static bool ValidStageRoute(GoalResearchStageRouteView? trace, GoalResearchStage stage) =>
+        trace is null || (trace.RequestedRole == ExpectedRole(stage)
+            && trace.ResolvedRole is "standard" or "reasoning" or "coding" or "fast"
+            && trace.RuntimeBackend is "text-cuda" or "text-vulkan");
+
+    private static string ExpectedRole(GoalResearchStage stage) => stage switch
+    {
+        GoalResearchStage.ExtractEvidence => "standard",
+        GoalResearchStage.SynthesizeDraft => "reasoning",
+        GoalResearchStage.DesignObject => "coding",
+        _ => throw new ArgumentOutOfRangeException(nameof(stage))
+    };
 
     internal static bool TryAdmit(RouteDecisionDto route, TextLaunchBinding? launch, out string alias)
     {
@@ -199,4 +213,5 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
     }
 }
 
-internal sealed record GoalResearchStageOutput(string Content, string ModelFile, string Role, bool UsedStandardFallback);
+internal sealed record GoalResearchStageOutput(string Content, string ModelFile, string Role, bool UsedStandardFallback,
+    string? Backend = null);
