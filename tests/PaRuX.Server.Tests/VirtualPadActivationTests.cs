@@ -42,8 +42,13 @@ public sealed class VirtualPadActivationTests : IDisposable
     {
         public readonly List<Xbox360Report> Reports = new();
         public int Disposals;
+        public Action? BeforeDispose;
         public bool Submit(Xbox360Report report) { lock (Reports) Reports.Add(report); return true; }
-        public void Dispose() => Interlocked.Increment(ref Disposals);
+        public void Dispose()
+        {
+            BeforeDispose?.Invoke();
+            Interlocked.Increment(ref Disposals);
+        }
         public Xbox360Report? Last { get { lock (Reports) return Reports.Count == 0 ? null : Reports[^1]; } }
     }
 
@@ -630,7 +635,7 @@ public sealed class VirtualPadActivationTests : IDisposable
         Assert.True(rig.Backend.Pad.Last == default(Xbox360Report), "last report is neutral");
         Assert.Equal(1, rig.Backend.Pad.Disposals);
 
-        rig.Service.OnDeviceAdded(Pad);
+        await rig.Service.OnDeviceAddedAsync(Pad);
         var offered = rig.Service.Status;
         Assert.Equal(VirtualPadPhase.PausedRemoved, offered.Phase); // never resumes by itself
         Assert.True(offered.CanRearm);
@@ -642,6 +647,62 @@ public sealed class VirtualPadActivationTests : IDisposable
         Assert.Equal(2, rig.Backend.Attempts);
         Assert.Equal(1, rig.Isolation.IsolateCalls); // re-arm never hides anything again
         await rig.Service.StopAsync();
+    }
+
+    [Fact]
+    public async Task Matching_reconnect_during_neutralization_is_offered_after_cleanup_only()
+    {
+        await using var rig = MakeRig();
+        Assert.Equal(VirtualPadPhase.Running, (await rig.Service.StartAsync(Identity(), true, null)).Phase);
+        var disposing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        rig.Backend.Pad.BeforeDispose = () =>
+        {
+            disposing.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(3));
+        };
+
+        Task removal = rig.Service.OnDeviceRemovedAsync(Pad);
+        Task? reconnect = null;
+        try
+        {
+            await disposing.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            reconnect = rig.Service.OnDeviceAddedAsync(Pad);
+            Assert.False(reconnect.IsCompleted);
+            Assert.False(rig.Service.Status.CanRearm);
+        }
+        finally
+        {
+            release.Set();
+            await removal;
+            if (reconnect is not null) await reconnect;
+            rig.Backend.Pad.BeforeDispose = null;
+        }
+
+        Assert.Equal(VirtualPadPhase.PausedRemoved, rig.Service.Status.Phase);
+        Assert.True(rig.Service.Status.CanRearm);
+        Assert.Equal(1, rig.Backend.Pad.Disposals);
+        Assert.Equal(default(Xbox360Report), rig.Backend.Pad.Last.GetValueOrDefault());
+        Assert.Equal(1, rig.Backend.Attempts);
+        Assert.Equal(VirtualPadPhase.Running, (await rig.Service.RearmAsync()).Phase);
+        Assert.Equal(2, rig.Backend.Attempts);
+    }
+
+    [Fact]
+    public async Task A_second_removal_clears_only_the_matching_pending_rearm_offer()
+    {
+        await using var rig = MakeRig();
+        await rig.Service.StartAsync(Identity(), true, null);
+        await rig.Service.OnDeviceRemovedAsync(Pad);
+        await rig.Service.OnDeviceAddedAsync(Pad);
+        Assert.True(rig.Service.Status.CanRearm);
+
+        await rig.Service.OnDeviceRemovedAsync("unrelated");
+        Assert.True(rig.Service.Status.CanRearm);
+        await rig.Service.OnDeviceRemovedAsync(Pad);
+        Assert.False(rig.Service.Status.CanRearm);
+        Assert.Equal(VirtualPadPhase.PausedRemoved, (await rig.Service.RearmAsync()).Phase);
+        Assert.Equal(1, rig.Backend.Attempts);
     }
 
     [Fact]
@@ -666,7 +727,7 @@ public sealed class VirtualPadActivationTests : IDisposable
         await WaitUntil(() => rig.Service.Status.Phase == VirtualPadPhase.PausedRemoved, "paused");
         Assert.Equal(1, rig.Backend.Pad.Disposals);
         rig.Source.Connected = true;
-        rig.Service.OnDeviceAdded(Pad);
+        await rig.Service.OnDeviceAddedAsync(Pad);
         Assert.True(rig.Service.Status.CanRearm);
         Assert.Equal(VirtualPadPhase.Running, (await rig.Service.RearmAsync()).Phase);
         await rig.Service.StopAsync();
@@ -678,7 +739,7 @@ public sealed class VirtualPadActivationTests : IDisposable
         await using var rig = MakeRig();
         await rig.Service.StartAsync(Identity(), true, null);
         await rig.Service.OnDeviceRemovedAsync(Pad);
-        rig.Service.OnDeviceAdded(Pad);
+        await rig.Service.OnDeviceAddedAsync(Pad);
         rig.Isolation.Still = false;
         var status = await rig.Service.RearmAsync();
         Assert.Equal(VirtualPadPhase.Failed, status.Phase);

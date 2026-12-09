@@ -138,7 +138,7 @@ public sealed class VirtualPadUnhiddenForwardingTests : IDisposable
         await rig.Service.StartAsync(Identity(), false, null, allowUnhidden: true);
         await rig.Service.OnDeviceRemovedAsync(Pad);
         Assert.Equal(VirtualPadPhase.PausedRemoved, rig.Service.Status.Phase);
-        rig.Service.OnDeviceAdded(Pad);
+        await rig.Service.OnDeviceAddedAsync(Pad);
         Assert.True(rig.Service.Status.CanRearm);
         var again = await rig.Service.RearmAsync();
         Assert.Equal(VirtualPadPhase.Running, again.Phase);

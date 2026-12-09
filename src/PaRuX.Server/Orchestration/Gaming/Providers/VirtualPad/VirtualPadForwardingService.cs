@@ -319,8 +319,8 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         try
         {
             if (!IsActiveDevice(deviceId)) return;
-            var ended = await TearDownAsync().ConfigureAwait(false);
             lock (_gate) { _rearmOffered = false; }
+            var ended = await TearDownAsync().ConfigureAwait(false);
             Set(VirtualPadPhase.PausedRemoved, ended is { Running: true }
                 ? "Controller removed, but the virtual pad did not stop in time. Do not start another."
                 : "Controller removed; the virtual pad was neutralised and removed. Reconnect it to re-arm.");
@@ -329,16 +329,25 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
     }
 
     /// <summary>The pad came back: only OFFERS a re-arm; forwarding never resumes by itself.</summary>
-    public void OnDeviceAdded(string deviceId)
+    public async Task OnDeviceAddedAsync(string deviceId)
     {
-        lock (_gate)
+        // A fast reconnect can arrive while the removal path is neutralizing
+        // the previous virtual pad. Wait for that transition before offering
+        // manual re-arm; never create another pad from an Added event.
+        await _op.WaitAsync().ConfigureAwait(false);
+        try
         {
-            _ = Status; // lets a worker that already ended on its own become "paused" first
-            if (_phase != VirtualPadPhase.PausedRemoved || _device is null ||
-                !string.Equals(_device.DeviceId, deviceId, StringComparison.Ordinal)) return;
-            _rearmOffered = true;
-            _message = "Controller is back. Press Re-arm to resume forwarding.";
+            lock (_gate)
+            {
+                _ = Status; // lets a worker that already ended on its own become "paused" first
+                if (_phase != VirtualPadPhase.PausedRemoved || _device is null ||
+                    !string.Equals(_device.DeviceId, deviceId, StringComparison.Ordinal)
+                    || _session?.Status.Running == true) return;
+                _rearmOffered = true;
+                _message = "Controller is back. Press Re-arm to resume forwarding.";
+            }
         }
+        finally { _op.Release(); }
     }
 
     /// <summary>Explicit owner re-arm after a removal. Re-uses the earlier hiding only if it is still in place; it never
@@ -439,7 +448,7 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
     {
         lock (_gate)
             return _device is not null && string.Equals(_device.DeviceId, deviceId, StringComparison.Ordinal) &&
-                   _phase is VirtualPadPhase.Running or VirtualPadPhase.Starting or VirtualPadPhase.Failed;
+                   _phase is VirtualPadPhase.Running or VirtualPadPhase.Starting or VirtualPadPhase.PausedRemoved or VirtualPadPhase.Failed;
     }
 
     private static bool SameDevice(PadDeviceIdentity? a, PadDeviceIdentity b) =>

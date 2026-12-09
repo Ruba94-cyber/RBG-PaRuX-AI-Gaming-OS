@@ -174,9 +174,13 @@ internal sealed class VirtualPadActivationController
         }
     }
 
-    private void OnAdded(object? sender, RawGameController controller)
+    private async void OnAdded(object? sender, RawGameController controller)
     {
-        try { Service.OnDeviceAdded(controller.NonRoamableId); Changed?.Invoke(); }
+        try
+        {
+            await Service.OnDeviceAddedAsync(controller.NonRoamableId).ConfigureAwait(false);
+            Changed?.Invoke();
+        }
         catch (Exception) { }
     }
 

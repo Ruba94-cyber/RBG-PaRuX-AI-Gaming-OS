@@ -1,3 +1,17 @@
+## 2026-12-09 -- Preserve manual pad re-arm across a fast reconnect
+
+- This commit (base `e5083ae7`) queues a matching Added event
+  behind neutral cleanup of the previous forwarding session.
+  It can offer manual re-arm only once the prior worker has
+  stopped. A second removal of that same device clears its
+  offer, while an unrelated device does not. No profile, driver
+  configuration or automatic re-arm was added.
+- 64 focused Release managed tests passed, zero failed/skipped,
+  with a deterministic fake-pad cleanup barrier and a neutral
+  last report; seven exact plan contract cases passed on repeat.
+  Desktop source syntax was checked. Native WinRT, physical pad,
+  ViGEm/HidHide and in-game reconnection are NOT RUN.
+
 ## 2026-12-09 -- Recheck live TV launch permission before starting Playnite
 
 - This commit (base `52a8ce94`) rechecks the saved Console
