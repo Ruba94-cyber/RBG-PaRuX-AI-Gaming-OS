@@ -993,6 +993,9 @@ public sealed class RepoIndexService
         var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         AddImportResolutionCandidates(root, sourcePath, new[] { spec }, scope, candidates);
         if (!candidates.Overlaps(targetPaths)) return false;
+        // An added source candidate can make a previously unique alias ambiguous.
+        // Rechecking only the winning target would leave the prior edge alive.
+        if (TypeScriptAliasExtensions(spec, Path.GetExtension(sourcePath).ToLowerInvariant()).Length > 0) return true;
 
         List<string> existingPaths = _graph.ListFilePathsByRelativePaths(scope, candidates);
         foreach (string path in existingPaths) RecordIndexedFilePathLoadedForTest(path);
@@ -1162,6 +1165,8 @@ public sealed class RepoIndexService
             if (canonical != null)
             {
                 candidates.Add(canonical);
+                foreach (string aliasExtension in TypeScriptAliasExtensions(spec, extension))
+                    candidates.Add(Path.ChangeExtension(canonical, aliasExtension));
                 if (string.IsNullOrEmpty(Path.GetExtension(canonical)))
                 {
                     if (!string.IsNullOrEmpty(extension)) candidates.Add(canonical + extension);
@@ -1336,6 +1341,18 @@ public sealed class RepoIndexService
         foreach (string candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
             if (allPaths.Contains(candidate)) return candidate;
 
+        // Preserve the exact emitted file's priority. In source-only snapshots,
+        // resolve a single known alias without reading config or running an LSP.
+        string? typedTarget = null;
+        foreach (string aliasExtension in TypeScriptAliasExtensions(spec, sourceExtension))
+        {
+            string candidate = Path.ChangeExtension(canonicalRelative, aliasExtension);
+            if (!allPaths.Contains(candidate)) continue;
+            if (typedTarget != null) return null;
+            typedTarget = candidate;
+        }
+        if (typedTarget != null) return typedTarget;
+
         // Quoted C/C++ includes are often repository-root relative rather than source-file relative.
         if (sourceExtension is ".c" or ".h" or ".cc" or ".cpp" or ".cxx" or ".hh" or ".hpp" or ".hxx")
         {
@@ -1343,6 +1360,26 @@ public sealed class RepoIndexService
             if (rootRelative != null && allPaths.Contains(rootRelative)) return rootRelative;
         }
         return null;
+    }
+
+    private static readonly string[] TsModuleSource = [".mts"];
+    private static readonly string[] TsCommonSource = [".cts"];
+    private static readonly string[] TsScriptSources = [".ts", ".tsx"];
+    private static readonly string[] TsJsxSource = [".tsx"];
+
+    private static string[] TypeScriptAliasExtensions(string spec, string sourceExtension)
+    {
+        if (!TypeScriptSyntaxProtocol.SupportsExtension(sourceExtension)
+            || !(spec.StartsWith("./", StringComparison.Ordinal) || spec.StartsWith("../", StringComparison.Ordinal))
+            || spec.Contains('?') || spec.Contains('#')) return Array.Empty<string>();
+        return Path.GetExtension(spec).ToLowerInvariant() switch
+        {
+            ".mjs" => TsModuleSource,
+            ".cjs" => TsCommonSource,
+            ".js" => TsScriptSources,
+            ".jsx" => TsJsxSource,
+            _ => Array.Empty<string>()
+        };
     }
 
     private static string? NormalizeWithinRoot(string root, string relative)

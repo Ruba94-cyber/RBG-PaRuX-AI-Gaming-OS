@@ -1,3 +1,16 @@
+## 2026-12-09 -- Reconcile TypeScript emitted imports with local sources
+
+- This commit (base `e4c9837d`) keeps an exact emitted file as the
+  preferred relative dependency. If it is absent, a bounded
+  TypeScript file extension mapping can link one unambiguous source.
+  Competing source files leave the edge unresolved. Changes to
+  candidates reconcile previously indexed importers without touching
+  the importer file or enabling project configuration or code execution.
+- 65 targeted Linux-managed tests passed (no failures or skips),
+  including added/removed source candidates, exact-file priority,
+  ambiguity, unsupported aliases, and detached-stage file edge parity.
+  Native Windows indexing and broader typed LSP remain NOT RUN.
+
 ## 2026-12-09 -- Require confirmed exit for a provisional archive worker
 
 - This commit (base `70511f8`) corrects the native Windows 7z launcher
