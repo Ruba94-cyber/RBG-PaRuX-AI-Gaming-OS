@@ -85,12 +85,21 @@ internal sealed class GoogleDriveDesktopConsent : IDisposable
     }
 
     internal ExchangeInputs? Consume(GoogleDriveOwnerContext owner, IPEndPoint boundListener, string? returnedState,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        TryFinish(owner, boundListener, returnedState, includeVerifier: true, out var exchange, ct) ? exchange : null;
+
+    internal bool Deny(GoogleDriveOwnerContext owner, IPEndPoint boundListener, string? returnedState,
+        CancellationToken ct = default) =>
+        TryFinish(owner, boundListener, returnedState, includeVerifier: false, out _, ct);
+
+    private bool TryFinish(GoogleDriveOwnerContext owner, IPEndPoint boundListener, string? returnedState,
+        bool includeVerifier, out ExchangeInputs? exchange, CancellationToken ct)
     {
-        if (!IPAddress.Loopback.Equals(boundListener.Address) || boundListener.Port != _port
+        exchange = null;
+        if (ct.IsCancellationRequested || !IPAddress.Loopback.Equals(boundListener.Address) || boundListener.Port != _port
             || returnedState is not { Length: 43 }
             || returnedState.Any(ch => !(char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_')))
-            return null;
+            return false;
         Span<byte> encoded = stackalloc byte[43];
         Span<byte> digest = stackalloc byte[32];
         Encoding.ASCII.GetBytes(returnedState, encoded);
@@ -99,10 +108,11 @@ internal sealed class GoogleDriveDesktopConsent : IDisposable
         {
             if (!IsLive() || owner != _owner || ct.IsCancellationRequested
                 || !CryptographicOperations.FixedTimeEquals(digest, _stateDigest))
-                return null;
-            var exchange = new ExchangeInputs(_clientId, _redirect, Base64Url.EncodeToString(_verifier));
+                return false;
+            if (includeVerifier)
+                exchange = new ExchangeInputs(_clientId, _redirect, Base64Url.EncodeToString(_verifier));
             Finish();
-            return exchange;
+            return true;
         }
     }
 

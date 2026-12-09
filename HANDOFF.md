@@ -1,3 +1,15 @@
+## 2026-12-09 -- Validate the bounded Google Desktop loopback response
+
+- The internal adapter accepts only the owned IPv4 loopback target, the
+  exact root GET, a matching one-time state, and an unambiguous code or
+  provider denial. An optional returned scope must match. A denial
+  retires state without returning a verifier. Microsoft and Google
+  share the same strict form-value decoder.
+- Linux Release: 104 connector and plan tests passed without failures or
+  skips. No listener, browser, provider request, credential or account
+  was used. Live Windows linking, provider identity validation and
+  token acquisition remain open.
+
 ## 2026-12-09 -- Retire only the owned WAV player
 
 - Reserve a buffered playback generation before awaiting the stream.
