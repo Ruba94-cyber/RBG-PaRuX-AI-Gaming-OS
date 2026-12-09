@@ -1,3 +1,14 @@
+## 2026-12-09 -- Use elapsed time for the routing GPU inventory
+
+- The routing inventory keeps its five-second cache but measures age
+  using a monotonic timestamp; a wall-clock change cannot keep a
+  detached GPU cached longer. Probe time counts toward the lifetime,
+  and a backward elapsed sample is not reused. No new polling,
+  allocation, or change to GPU selection and headroom policy.
+- 100 Linux-managed tests passed. The one opt-in native DXGI test was
+  skipped and is NOT RUN here. Real AMD/Intel dedicated VRAM probes,
+  eGPU disconnect and Windows driver behavior remain NOT RUN.
+
 ## 2026-12-09 -- Fail closed on ambiguous GUI history evidence
 
 - The Desktop task-history presenter now independently refuses

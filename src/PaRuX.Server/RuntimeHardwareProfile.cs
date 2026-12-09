@@ -32,11 +32,8 @@ public static class RuntimeHardwareProfileResolver
     private const uint IntelVendorId = 0x8086;
     private const long IntegratedDedicatedMemoryCeilingBytes = 2L * 1024 * 1024 * 1024;
     private const long MeaningfulSharedMemoryBytes = 2L * 1024 * 1024 * 1024;
-    private static readonly TimeSpan InventoryCacheDuration = TimeSpan.FromSeconds(5);
-    private static readonly object InventoryGate = new();
     private static readonly GpuInventoryService SharedInventory = new();
-    private static GpuInventoryStatus? _cachedInventory;
-    private static DateTime _cachedInventoryUtc;
+    private static readonly RuntimeGpuInventoryCache Inventory = new(SharedInventory.GetStatus, TimeProvider.System);
 
     /// <summary>
     /// Production resolver. DXGI enumeration is cached briefly so chat/context/routing hot paths do
@@ -46,7 +43,7 @@ public static class RuntimeHardwareProfileResolver
     public static RuntimeHardwareProfile Resolve(RuntimeManagerStatus status)
     {
         ArgumentNullException.ThrowIfNull(status);
-        return Resolve(status, GetCachedInventory());
+        return Resolve(status, Inventory.Get());
     }
 
     /// <summary>Deterministic overload used by tests and callers that already own an inventory snapshot.</summary>
@@ -59,7 +56,7 @@ public static class RuntimeHardwareProfileResolver
     internal static RuntimeHardwareProfile Resolve(RuntimeManagerStatus status, long systemRamBytes)
     {
         ArgumentNullException.ThrowIfNull(status);
-        return Resolve(status, GetCachedInventory(), systemRamBytes);
+        return Resolve(status, Inventory.Get(), systemRamBytes);
     }
 
     internal static RuntimeHardwareProfile Resolve(
@@ -193,20 +190,6 @@ public static class RuntimeHardwareProfileResolver
             && dedicated <= IntegratedDedicatedMemoryCeilingBytes
             && shared >= MeaningfulSharedMemoryBytes
             && shared > dedicated;
-    }
-
-    private static GpuInventoryStatus GetCachedInventory()
-    {
-        lock (InventoryGate)
-        {
-            DateTime now = DateTime.UtcNow;
-            if (_cachedInventory != null && now - _cachedInventoryUtc < InventoryCacheDuration)
-                return _cachedInventory;
-
-            _cachedInventory = SharedInventory.GetStatus();
-            _cachedInventoryUtc = now;
-            return _cachedInventory;
-        }
     }
 
     private static string VendorName(uint? vendorId) => vendorId switch
