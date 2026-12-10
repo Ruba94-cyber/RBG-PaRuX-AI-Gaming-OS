@@ -1,3 +1,16 @@
+## 2026-12-10 -- Preserve honest media search completeness
+
+- This commit (base `330b12b`) retains verified listings
+  when a later search variant fails, without reporting
+  a complete or empty answer. Incomplete results do not
+  enter the successful live-search cache. Retry queries again.
+- 19 compiled inert discovery checks and seven plan
+  contracts passed. The two new cases failed on baseline.
+  Three sources parsed cleanly. An unfiltered harness
+  invocation made live public metadata and header
+  requests from the cloud and was stopped. It is not
+  acceptance evidence. Native Windows was NOT RUN.
+
 ## 2026-12-10 -- Report deferred files in standard document indexing
 
 - This commit (base `1a3f864`) adds a per-run deferred file

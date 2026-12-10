@@ -490,7 +490,7 @@ namespace PaRuX.Views
                 "Ricerca incompleta: tempo limite raggiunto prima di verificare un modello. Non significa \"nessun risultato\"; riprova o affina la ricerca."),
             "partial_timeout" => T("Search incomplete: time limit reached. Only the shown listings passed the metadata checks; others may be missing.",
                 "Ricerca incompleta: tempo limite raggiunto. Solo gli elenchi mostrati hanno superato le verifiche dei metadati; potrebbero mancarne altri."),
-            "partial" or "search_incomplete" => T("Search incomplete: some repositories could not be read. ", "Ricerca incompleta: alcuni repository non sono leggibili. ") + result.Message,
+            "partial" or "search_incomplete" => T("Some results may be missing. ", "Potrebbero mancare alcuni risultati. ") + result.Message,
             "search_failed" => T("Search incomplete: Hugging Face could not be queried. This is not a \"no results\" answer.",
                 "Ricerca incompleta: impossibile interrogare Hugging Face. Non significa \"nessun risultato\"."),
             "ok" => T("Search complete. Metadata only; nothing was downloaded.", "Ricerca completata. Solo metadati; nessun download eseguito.")

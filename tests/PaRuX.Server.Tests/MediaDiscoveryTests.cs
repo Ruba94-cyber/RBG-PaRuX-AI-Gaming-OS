@@ -579,6 +579,31 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Empty(store.Load().Candidates);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_failed_alternate_term_is_incomplete_and_an_immediate_retry_runs_again(bool hasCandidate)
+    {
+        var (svc, fake, _) = MakeLive(TimeSpan.FromSeconds(30));
+        const string repo = "synthetic/z-image-turbo";
+        fake.SearchByText = new() { Repo(repo, downloads: 100) };
+        fake.Trees[repo] = hasCandidate ? OneFile("z_image_bf16.safetensors") : [];
+        fake.HeaderTensors[repo] = ZImageTensors;
+        fake.BeforeSearch = _ => fake.SearchCalls == 2
+            ? Task.FromException(new MediaDiscoveryFetchException("rate_limited"))
+            : Task.CompletedTask;
+
+        var incomplete = await svc.SearchLiveDetailedAsync("z image turbo", default);
+        Assert.Equal(hasCandidate ? "partial" : "search_incomplete", incomplete.Status);
+        Assert.Contains("alternate search term could not be checked", incomplete.Message, StringComparison.Ordinal);
+        Assert.Equal(hasCandidate ? 1 : 0, incomplete.Candidates.Count);
+        Assert.Equal(2, fake.SearchCalls);
+
+        var retry = await svc.SearchLiveDetailedAsync("z image turbo", default);
+        Assert.Equal(hasCandidate ? "ok" : "empty", retry.Status);
+        Assert.True(fake.SearchCalls > 2);
+    }
+
     [Fact]
     public async Task Live_search_inspects_a_bounded_relevant_subset_in_parallel_and_reuses_the_answer_for_the_other_lane()
     {
