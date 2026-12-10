@@ -1,3 +1,17 @@
+## 2026-12-10 -- Do not infer restored data from a backup archive reference
+
+- This commit (base `b5d1c564`) distinguishes the reported
+  complete, partial, failed and unconfirmed rollback
+  outcomes. It requires the current Core trailer before
+  labeling the outcome, and shows only a valid archive
+  basename for those summaries. The import operation,
+  backup authority and underlying restore are unchanged.
+- 41 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Twelve fixture
+  rows reproduced the baseline bug. Two C# files parsed
+  cleanly. No real backup or Windows rollback ran; the
+  dialog summarizes reported evidence, not native proof.
+
 ## 2026-12-10 -- Refresh start-image advice for requested video dimensions
 
 - This commit (base `99c6f23`) keeps only the selected

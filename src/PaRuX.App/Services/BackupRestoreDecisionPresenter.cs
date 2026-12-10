@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services
@@ -170,20 +172,105 @@ namespace PaRuX.Services
         /// Detects if an error outcome message indicates an automatic rollback took place.
         /// </summary>
         public static bool IsRollbackOutcome(string? message) =>
-            message != null && (
-                message.Contains("Rolled back automatically", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("Pre-restore archive", StringComparison.OrdinalIgnoreCase));
+            ClassifyRollback(message, out _) == RollbackOutcome.Complete;
+
+        private enum RollbackOutcome { None, Complete, Partial, Failed, Unconfirmed }
+
+        private static RollbackOutcome ClassifyRollback(string? message, out string? archive)
+        {
+            archive = null;
+            if (string.IsNullOrWhiteSpace(message)) return RollbackOutcome.None;
+
+            // The import client prefixes the HTTP status to Core's JSON error body.
+            if (message.StartsWith("Backup import failed (", StringComparison.Ordinal))
+            {
+                int separator = message.IndexOf("): ", StringComparison.Ordinal);
+                if (separator < 0 || !TryReadImportError(message.AsMemory(separator + 3), out message))
+                    return RollbackOutcome.Unconfirmed;
+            }
+
+            const string archiveMarker = "Pre-restore archive:";
+            int marker = message!.LastIndexOf(archiveMarker, StringComparison.OrdinalIgnoreCase);
+            if (marker >= 0)
+            {
+                string path = message[(marker + archiveMarker.Length)..].Trim();
+                string label = path[(path.LastIndexOfAny(new[] { '/', '\\' }) + 1)..];
+                if (label.Length is > 4 and <= 255 && !label.Any(char.IsControl)
+                    && label.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    archive = label;
+            }
+            string outcome = (marker >= 0 ? message[..marker] : message).TrimEnd();
+
+            if (archive is null)
+                return marker >= 0 ? RollbackOutcome.Unconfirmed : RollbackOutcome.None;
+
+            if (outcome.EndsWith("Rolled back automatically using the pre-restore snapshot.", StringComparison.Ordinal))
+                return RollbackOutcome.Complete;
+
+            const string failedStart = "AUTOMATIC ROLLBACK ALSO FAILED (";
+            const string failedEnd = "). Some parts may hold restored content; restore the pre-restore archive manually.";
+            int failed = outcome.LastIndexOf(failedStart, StringComparison.Ordinal);
+            if (failed >= 0 && outcome.Length >= failed + failedStart.Length + failedEnd.Length
+                && outcome.EndsWith(failedEnd, StringComparison.Ordinal))
+                return RollbackOutcome.Failed;
+
+            const string partialStart = "Rolled back automatically from a PARTIAL snapshot. These stores could not be snapshotted and CANNOT be rolled back: ";
+            int partial = outcome.LastIndexOf(partialStart, StringComparison.Ordinal);
+            if (partial >= 0 && outcome.Length > partial + partialStart.Length + 1
+                && outcome.EndsWith(".", StringComparison.Ordinal))
+            {
+                string stores = outcome[(partial + partialStart.Length)..^1];
+                if (stores.Split(", ", StringSplitOptions.None).All(IsStoreLabel))
+                    return RollbackOutcome.Partial;
+            }
+            return RollbackOutcome.Unconfirmed;
+        }
+
+        // Core joins simple store labels and .db names. A sentence, path or multiline
+        // exception detail after the marker is not a reported partial rollback.
+        private static bool IsStoreLabel(string value) =>
+            value.Length is > 0 and <= 128 && char.IsAsciiLetterOrDigit(value[0])
+            && value.Replace(".db", "", StringComparison.Ordinal)
+                .All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-' or '(' or ')');
+
+        private static bool TryReadImportError(ReadOnlyMemory<char> json, out string? message)
+        {
+            message = null;
+            if (json.Length > 32_768) return false;
+            try
+            {
+                using var document = JsonDocument.Parse(json);
+                if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+                foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                {
+                    if (!property.NameEquals("error")) continue;
+                    if (message is not null || property.Value.ValueKind != JsonValueKind.String) return false;
+                    message = property.Value.GetString();
+                }
+                return !string.IsNullOrWhiteSpace(message);
+            }
+            catch (JsonException) { return false; }
+        }
 
         /// <summary>
-        /// Maps an arbitrary restore failure message or exception to the appropriate dialog decision.
+        /// Maps a restore failure to its reported rollback state without treating an archive name as proof.
         /// </summary>
         public static BackupDialogDecision ForRestoreFailure(string? errorMessage)
         {
-            if (IsRollbackOutcome(errorMessage))
+            RollbackOutcome outcome = ClassifyRollback(errorMessage, out string? archive);
+            if (outcome == RollbackOutcome.None) return RestoreFailed(errorMessage);
+            if (outcome == RollbackOutcome.Complete) return RestoreFailedWithRollback(archive);
+
+            BackupDialogDecision decision = outcome switch
             {
-                return RestoreFailedWithRollback(errorMessage);
-            }
-            return RestoreFailed(errorMessage);
+                RollbackOutcome.Partial => RestoreFailed("Automatic rollback was partial. Stores missing from the safety snapshot could not be rolled back."),
+                RollbackOutcome.Failed => RestoreFailed("Automatic rollback also failed. Some data may still contain restored changes."),
+                _ => RestoreFailed("Automatic rollback was not confirmed. The archive reference alone does not confirm that your data was reverted.")
+            };
+            return string.IsNullOrWhiteSpace(archive) ? decision : decision with
+            {
+                Body = decision.Body + $" Reported pre-restore archive: \"{archive}\"."
+            };
         }
 
         /// <summary>

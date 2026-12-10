@@ -162,7 +162,7 @@ namespace PaRuX.Server.Tests
         [Fact]
         public void ForRestoreFailure_DispatchesBetweenRollbackAndPlainFailure()
         {
-            string rollbackMessage = "Step failed. Rolled back automatically: restored files reverted. Pre-restore archive: D:\\fixtures\\safety.zip";
+            string rollbackMessage = "Step failed. Rolled back automatically using the pre-restore snapshot. Pre-restore archive: D:\\fixtures\\safety.zip";
             var rollbackDecision = BackupRestoreDecisionPresenter.ForRestoreFailure(rollbackMessage);
 
             Assert.Equal("Restore rolled back", rollbackDecision.Title);
@@ -174,6 +174,87 @@ namespace PaRuX.Server.Tests
 
             Assert.Equal("Restore failed", plainDecision.Title);
             Assert.Contains("File format is invalid", plainDecision.Body);
+        }
+
+        [Theory]
+        [InlineData("Rolled back automatically from a PARTIAL snapshot. These stores could not be snapshotted and CANNOT be rolled back: orchestrator.db, Memory (memory.db).", "Automatic rollback was partial")]
+        [InlineData("AUTOMATIC ROLLBACK ALSO FAILED (Copy did not complete). Some parts may hold restored content; restore the pre-restore archive manually.", "Automatic rollback also failed")]
+        [InlineData("No corrective outcome was returned.", "Automatic rollback was not confirmed")]
+        [InlineData("Detail mentioned Rolled back automatically: without a confirmed outcome.", "Automatic rollback was not confirmed")]
+        public void Archive_reference_does_not_certify_a_complete_rollback(string outcome, string expected)
+        {
+            string message = $@"Step failed. {outcome} Pre-restore archive: D:\fixtures\private folder\safety.zip";
+
+            var decision = BackupRestoreDecisionPresenter.ForRestoreFailure(message);
+
+            Assert.False(BackupRestoreDecisionPresenter.IsRollbackOutcome(message));
+            Assert.Equal("Restore failed", decision.Title);
+            Assert.Contains(expected, decision.Body);
+            Assert.Contains("safety.zip", decision.Body);
+            Assert.DoesNotContain("private folder", decision.Body);
+            Assert.DoesNotContain("rolled back automatically to its previous state", decision.Body);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Client_JSON_error_only_reports_the_outcome_in_the_Core_error_field(bool fullyRecovered)
+        {
+            string outcome = fullyRecovered
+                ? "Rolled back automatically using the pre-restore snapshot."
+                : "AUTOMATIC ROLLBACK ALSO FAILED (Copy did not complete). Some parts may hold restored content; restore the pre-restore archive manually.";
+            string message = "Backup import failed (500): " + System.Text.Json.JsonSerializer.Serialize(new
+            {
+                error = $@"Step failed. {outcome} Pre-restore archive: D:\fixtures\private folder\safety.zip"
+            });
+
+            var decision = BackupRestoreDecisionPresenter.ForRestoreFailure(message);
+
+            Assert.Equal(fullyRecovered ? "Restore rolled back" : "Restore failed", decision.Title);
+            Assert.Contains("safety.zip", decision.Body);
+            Assert.DoesNotContain("private folder", decision.Body);
+        }
+
+        [Fact]
+        public void Unexpected_client_error_body_does_not_confirm_a_rollback()
+        {
+            const string message = "Backup import failed (500): {\"error\":\"missing\",\"status\":\"Rolled back automatically using the pre-restore snapshot. Pre-restore archive: safety.zip\"}";
+            Assert.False(BackupRestoreDecisionPresenter.IsRollbackOutcome(message));
+            Assert.Equal("Restore failed", BackupRestoreDecisionPresenter.ForRestoreFailure(message).Title);
+        }
+
+        [Theory]
+        [InlineData("Rolled back automatically using the pre-restore snapshot. Extra text.", "safety.zip")]
+        [InlineData("Rolled back automatically using the pre-restore snapshot.", "")]
+        [InlineData("Rolled back automatically using the pre-restore snapshot.", "not-a-backup")]
+        public void Completion_requires_the_Core_outcome_adjacent_to_a_valid_archive_label(string outcome, string archive)
+        {
+            string message = $"Step failed. {outcome} Pre-restore archive: {archive}";
+            Assert.False(BackupRestoreDecisionPresenter.IsRollbackOutcome(message));
+            Assert.Equal("Restore failed", BackupRestoreDecisionPresenter.ForRestoreFailure(message).Title);
+        }
+
+        [Theory]
+        [InlineData("A diagnostic mentioned AUTOMATIC ROLLBACK ALSO FAILED (details only). The actual outcome is missing.")]
+        [InlineData("A diagnostic mentioned Rolled back automatically from a PARTIAL snapshot. Some unrelated text.")]
+        [InlineData("A diagnostic mentioned Rolled back automatically from a PARTIAL snapshot. These stores could not be snapshotted and CANNOT be rolled back: orchestrator.db. The actual outcome is missing.")]
+        public void Earlier_exception_details_do_not_certify_partial_or_failed_rollback(string details)
+        {
+            string message = $@"{details} Pre-restore archive: D:\fixtures\safety.zip";
+            var decision = BackupRestoreDecisionPresenter.ForRestoreFailure(message);
+            Assert.Contains("Automatic rollback was not confirmed", decision.Body);
+            Assert.DoesNotContain(@"D:\fixtures", decision.Body);
+        }
+
+        [Fact]
+        public void Complete_Core_outcome_still_shows_rollback_with_redacted_archive()
+        {
+            const string message = @"Step failed. Rolled back automatically using the pre-restore snapshot. Pre-restore archive: D:\fixtures\safety.zip";
+            var decision = BackupRestoreDecisionPresenter.ForRestoreFailure(message);
+            Assert.True(BackupRestoreDecisionPresenter.IsRollbackOutcome(message));
+            Assert.Equal("Restore rolled back", decision.Title);
+            Assert.Contains("safety.zip", decision.Body);
+            Assert.DoesNotContain(@"D:\fixtures", decision.Body);
         }
 
         [Fact]
