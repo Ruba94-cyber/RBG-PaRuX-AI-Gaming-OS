@@ -1,3 +1,18 @@
+## 2026-12-10 -- Stop cancelled managed RAG query embeddings
+
+- This commit (base `f1217c4`) checks cancellation
+  before managed query embedding dispatch and as the
+  provider returns. An already cancelled query does not
+  enter that provider; a late returned vector cannot
+  reach ranking through this boundary. Valid queries
+  keep their existing instruction and embedding format.
+- 18 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Two focused
+  cancellation cases failed on baseline; eight adjacent
+  local formatter/evaluation cases passed. The sidecar
+  integration case, native runtime and actual inference
+  remain NOT RUN.
+
 ## 2026-12-10 -- Recheck bounded Windows acceptance report bytes
 
 - This commit (base `b33a54a`) remeasures bounded

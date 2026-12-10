@@ -27,10 +27,12 @@ internal static class RetrievalEmbeddingQueryFormatter
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(provider);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!provider.IsAvailable || string.IsNullOrWhiteSpace(query)) return null;
         IReadOnlyList<float[]?> result = await provider.EmbedBatchAsync(
             new[] { PrepareQuery(provider.Identity, query) },
             cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         return result.Count == 1 ? result[0] : null;
     }
 }
