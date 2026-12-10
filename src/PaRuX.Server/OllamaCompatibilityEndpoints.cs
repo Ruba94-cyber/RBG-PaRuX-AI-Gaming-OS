@@ -483,7 +483,7 @@ public static class OllamaCompatibilityEndpoints
         response.Headers["X-Accel-Buffering"] = "no";
 
         var translator = new OllamaStreamTranslator(response.Body, model, generate, includeThinking);
-        LocalApiCompletionResult streamed = await localApi.StreamAsync(WithStreaming(openAiRequest), translator, ct);
+        LocalApiCompletionResult streamed = await localApi.StreamOllamaAsync(WithStreaming(openAiRequest), translator, ct);
 
         if (streamed.StatusCode >= 400 && !translator.WroteAnyContent)
         {

@@ -436,8 +436,18 @@ public sealed class LocalApiServerService
     /// destination. Failures before a successful upstream response are returned as a normal JSON
     /// error result; once streaming starts, transport exceptions deliberately propagate because
     /// an HTTP status can no longer be honestly changed after bytes have reached the client.</summary>
-    public async Task<LocalApiCompletionResult> StreamAsync(
-        string rawBody, Stream destination, CancellationToken cancellationToken)
+    public Task<LocalApiCompletionResult> StreamAsync(
+        string rawBody, Stream destination, CancellationToken cancellationToken) =>
+        StreamCoreAsync(rawBody, destination, stopAtDoneMarker: false, cancellationToken);
+
+    // Ollama encodes its terminal NDJSON only when the upstream pump returns. A
+    // complete OpenAI terminal marker closes that turn even if the HTTP body stays open.
+    internal Task<LocalApiCompletionResult> StreamOllamaAsync(
+        string rawBody, Stream destination, CancellationToken cancellationToken) =>
+        StreamCoreAsync(rawBody, destination, stopAtDoneMarker: true, cancellationToken);
+
+    private async Task<LocalApiCompletionResult> StreamCoreAsync(
+        string rawBody, Stream destination, bool stopAtDoneMarker, CancellationToken cancellationToken)
     {
         (PreparedCompletion? prepared, LocalApiCompletionResult? error) =
             await PrepareAsync(rawBody, requireStreaming: true, cancellationToken);
@@ -474,7 +484,7 @@ public sealed class LocalApiServerService
 
             try
             {
-                await PumpSseAsync(response.Content, destination, prepared!.RequestedModel, cancellationToken);
+                await PumpSseAsync(response.Content, destination, prepared!.RequestedModel, stopAtDoneMarker, cancellationToken);
                 return LocalApiCompletionResult.Ok(string.Empty);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -766,26 +776,70 @@ public sealed class LocalApiServerService
     }
 
     private static async Task PumpSseAsync(
-        HttpContent content, Stream destination, string requestedModel, CancellationToken cancellationToken)
+        HttpContent content, Stream destination, string requestedModel, bool stopAtDoneMarker, CancellationToken cancellationToken)
     {
         await using Stream source = await content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(source, Encoding.UTF8);
         var bounded = new BoundedSseLineReader(reader);
         bool completed = false;
+        int eventDataLines = 0;
+        bool eventHasDone = false;
+        bool eventIsMessage = true;
 
         while (await bounded.ReadFramedLineAsync(cancellationToken) is { IsTerminated: true, Text: var line })
         {
             cancellationToken.ThrowIfCancellationRequested();
             ThrowIfProviderErrorEvent(line);
             (string rewritten, bool terminal) = RewriteSseDataLine(line, requestedModel);
-            completed |= terminal;
+            bool doneEvent = false;
+            if (stopAtDoneMarker)
+            {
+                bool doneLine = terminal && IsDoneMarker(line);
+                // Count even an empty SSE data field, but never let the counter grow.
+                if (line == "data" || line.StartsWith("data:", StringComparison.Ordinal))
+                {
+                    if (eventDataLines < 2) eventDataLines++;
+                    eventHasDone |= doneLine && HasExactDoneData(line.AsSpan(5));
+                }
+                else if (line == "event") eventIsMessage = true;
+                else if (line.StartsWith("event:", StringComparison.Ordinal))
+                {
+                    // The last event field names the event. An empty field restores the default.
+                    ReadOnlySpan<char> name = line.AsSpan(6);
+                    if (!name.IsEmpty && name[0] == ' ') name = name[1..];
+                    eventIsMessage = name.IsEmpty || name.SequenceEqual("message");
+                }
+                else if (line.Length == 0)
+                {
+                    doneEvent = eventDataLines == 1 && eventHasDone && eventIsMessage;
+                    eventDataLines = 0;
+                    eventHasDone = false;
+                    eventIsMessage = true;
+                }
+
+                // A line spelling [DONE] is not completion evidence until its whole
+                // event is dispatched. Do not stop on finish_reason: usage can follow.
+                completed |= (terminal && !doneLine) || doneEvent;
+            }
+            else completed |= terminal;
+
             byte[] bytes = Encoding.UTF8.GetBytes(rewritten + "\n");
             await destination.WriteAsync(bytes, cancellationToken);
             if (line.Length == 0) await destination.FlushAsync(cancellationToken);
+            if (doneEvent) break;
         }
 
         await destination.FlushAsync(cancellationToken);
         if (!completed) throw new IOException(IncompleteStreamMessage);
+    }
+
+    private static bool IsDoneMarker(string line) =>
+        line.StartsWith("data:", StringComparison.Ordinal) && line.AsSpan(5).Trim().SequenceEqual("[DONE]");
+
+    private static bool HasExactDoneData(ReadOnlySpan<char> data)
+    {
+        if (!data.IsEmpty && data[0] == ' ') data = data[1..];
+        return data.SequenceEqual("[DONE]");
     }
 
     private const string IncompleteStreamMessage = "the stream ended before the model finished its answer";

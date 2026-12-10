@@ -1,3 +1,16 @@
+## 2026-12-10 -- Finish an Ollama stream without waiting for upstream HTTP EOF
+
+- This commit (base `e06a48f7`) stops the simple Ollama
+  translation after a complete, exact single-data SSE DONE
+  event. It retains usage reported after the finish reason,
+  rejects unfinished or non-exact markers, and does not change
+  the raw OpenAI-compatible stream.
+- 156 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Both actual application
+  routes were exercised with a held synthetic provider tail:
+  terminal NDJSON and EOF arrived before release. Real client,
+  socket/provider and native runtime acceptance are NOT RUN.
+
 ## 2026-12-10 -- Inspect the front and side of a generated STL
 
 - This commit (base `ae9a8cdd`) adds exact orthographic front

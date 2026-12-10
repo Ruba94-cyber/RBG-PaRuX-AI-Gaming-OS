@@ -450,6 +450,97 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.True(forwarded.RootElement.GetProperty("stream").GetBoolean());
     }
 
+    [Theory]
+    [InlineData("/api/chat", false)]
+    [InlineData("/api/generate", true)]
+    public async Task Framed_done_finishes_ollama_stream_before_upstream_http_body_closes(string path, bool generate)
+    {
+        string done = generate ? "data:[DONE]\r\r" : ": heartbeat\r\nid: 7\r\nevent: message\r\ndata: [DONE]\r\n\r\n";
+        string terminalEvents =
+            "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n" +
+            done;
+        // It is impossible to read the next upstream chunk or reach physical EOF unless cleanup
+        // releases the gate. The terminator is fragmented across upstream reads, not idealized EOF.
+        const string postTerminal = "data: {\"choices\":[{\"delta\":{\"content\":\"must not escape\"}}]}\n\n";
+        using var provider = new GatedSseProviderHandler(terminalEvents, postTerminal);
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = JsonBody(OllamaStreamBody(generate))
+        };
+        HttpResponseMessage? response = null;
+        try
+        {
+            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("application/x-ndjson", response.Content.Headers.ContentType?.MediaType);
+            await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+            using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+
+            using JsonDocument first = JsonDocument.Parse(Assert.IsType<string>(
+                await reader.ReadLineAsync(deadline.Token)));
+            Assert.False(first.RootElement.GetProperty("done").GetBoolean());
+            Assert.Equal("answer", generate
+                ? first.RootElement.GetProperty("response").GetString()
+                : first.RootElement.GetProperty("message").GetProperty("content").GetString());
+
+            using JsonDocument terminal = JsonDocument.Parse(Assert.IsType<string>(
+                await reader.ReadLineAsync(deadline.Token)));
+            Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+            Assert.Equal("stop", terminal.RootElement.GetProperty("done_reason").GetString());
+            Assert.Equal(9, terminal.RootElement.GetProperty("prompt_eval_count").GetInt32());
+            Assert.Equal(2, terminal.RootElement.GetProperty("eval_count").GetInt32());
+            Assert.Null(await reader.ReadLineAsync(deadline.Token));
+            Assert.True(provider.UpstreamDisposed.Task.IsCompletedSuccessfully);
+            Assert.False(provider.UpstreamReadBlocked.Task.IsCompleted);
+        }
+        finally
+        {
+            // Ensure the old implementation fails on its deadline, never hangs the whole suite.
+            Task cancel = deadline.CancelAsync();
+            provider.ReleaseRemainingEvents();
+            try { await cancel; }
+            finally { response?.Dispose(); }
+        }
+    }
+
+    [Theory]
+    [InlineData("/api/chat", false, "data: [DONE]")]
+    [InlineData("/api/generate", true, "data: [DONE] extra\n\n")]
+    [InlineData("/api/chat", false, "data: [DONE]\ndata: x\n\n")]
+    [InlineData("/api/generate", true, "data: [DONE]\n")]
+    [InlineData("/api/chat", false, "data\ndata: [DONE]\n\n")]
+    [InlineData("/api/generate", true, "event: custom\ndata: [DONE]\n\n")]
+    [InlineData("/api/chat", false, "data: [DONE] \n\n")]
+    [InlineData("/api/generate", true, "data:  [DONE]\n\n")]
+    public async Task An_incomplete_or_inexact_ollama_done_marker_never_becomes_a_success(string path, bool generate, string marker)
+    {
+        using var provider = new RecordingProviderHandler(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"partial answer\"}}]}\n\n" + marker, "text/event-stream");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using HttpResponseMessage response = await client.PostAsync(path, JsonBody(OllamaStreamBody(generate)), deadline.Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode); // answer already started
+        string[] lines = (await response.Content.ReadAsStringAsync(deadline.Token)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using JsonDocument first = JsonDocument.Parse(lines[0]);
+        Assert.False(first.RootElement.GetProperty("done").GetBoolean());
+        using JsonDocument terminal = JsonDocument.Parse(lines[1]);
+        Assert.Equal("error", terminal.RootElement.GetProperty("done_reason").GetString());
+        Assert.Contains("before the model finished", terminal.RootElement.GetProperty("error").GetString());
+    }
+
+    private static string OllamaStreamBody(bool generate) => generate
+        ? """{"model":"parux-reasoning","prompt":"test","stream":true}"""
+        : """{"model":"parux-reasoning","messages":[{"role":"user","content":"test"}],"stream":true}""";
+
     [Fact]
     public async Task Closing_a_partial_ollama_response_cancels_the_blocked_upstream_body()
     {
@@ -989,6 +1080,7 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
 
         public TaskCompletionSource UpstreamReadBlocked => _stream.UpstreamReadBlocked;
         public TaskCompletionSource UpstreamCancellationObserved => _stream.UpstreamCancellationObserved;
+        public TaskCompletionSource UpstreamDisposed => _stream.UpstreamDisposed;
         public string? LastRequestBody { get; private set; }
         public void ReleaseRemainingEvents() => _stream.ReleaseRemainingEvents();
 
@@ -1018,6 +1110,7 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
 
         public TaskCompletionSource UpstreamReadBlocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource UpstreamCancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource UpstreamDisposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void ReleaseRemainingEvents() => Release.TrySetResult();
 
@@ -1052,6 +1145,12 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
             source.AsMemory(offset, count).CopyTo(destination);
             offset += count;
             return count;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) UpstreamDisposed.TrySetResult();
+            base.Dispose(disposing);
         }
 
         public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("Use asynchronous SSE reads.");
