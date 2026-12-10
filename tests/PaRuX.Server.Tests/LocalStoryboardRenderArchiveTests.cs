@@ -7,7 +7,7 @@ namespace PaRuX.Server.Tests;
 public sealed class LocalStoryboardRenderArchiveTests
 {
     [Fact]
-    public void One_local_ticket_per_live_chat_is_replaced_and_cleared_only_by_exact_attempt()
+    public void A_live_chat_ticket_cannot_be_replaced_or_cleared_by_an_unobserved_attempt()
     {
         using var db = Create();
         string chat = Guid.NewGuid().ToString("N");
@@ -20,10 +20,17 @@ public sealed class LocalStoryboardRenderArchiveTests
         Assert.True(LocalStoryboardRenderArchive.Save(db, chat, first));
         Assert.Null(LocalStoryboardRenderArchive.Read(db, other));
         Assert.Equal(first.AttemptId, LocalStoryboardRenderArchive.Read(db, chat)?.AttemptId);
-        Assert.True(LocalStoryboardRenderArchive.Save(db, chat, replacement));
+        Assert.False(LocalStoryboardRenderArchive.Save(db, chat, replacement));
+        Assert.False(LocalStoryboardRenderArchive.Save(db, chat, first with { BoardSha256 = new string('b', 64) }, first.AttemptId));
+        Assert.False(LocalStoryboardRenderArchive.Save(db, other, replacement, first.AttemptId));
+        Assert.Equal(first.AttemptId, LocalStoryboardRenderArchive.Read(db, chat)?.AttemptId);
+        Assert.True(LocalStoryboardRenderArchive.Save(db, chat, replacement, first.AttemptId));
+        Assert.False(LocalStoryboardRenderArchive.Save(db, chat, Ticket(), first.AttemptId));
+        Assert.False(LocalStoryboardRenderArchive.RemoveExact(db, other, replacement.AttemptId));
         Assert.False(LocalStoryboardRenderArchive.RemoveExact(db, chat, first.AttemptId));
         Assert.Equal(replacement.AllowedRevisions, LocalStoryboardRenderArchive.Read(db, chat)!.AllowedRevisions);
         Assert.True(LocalStoryboardRenderArchive.RemoveExact(db, chat, replacement.AttemptId));
+        Assert.False(LocalStoryboardRenderArchive.Save(db, chat, Ticket(), replacement.AttemptId));
         Assert.Null(LocalStoryboardRenderArchive.Read(db, chat));
         using var row = db.CreateCommand();
         row.CommandText = "SELECT DISTINCT document_json FROM conversations;";

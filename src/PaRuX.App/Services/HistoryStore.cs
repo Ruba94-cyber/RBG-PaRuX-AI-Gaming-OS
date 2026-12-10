@@ -731,7 +731,7 @@ ON CONFLICT(id) DO UPDATE SET
             }
         }
 
-        internal static bool SaveStoryRenderResume(Conversation conversation, StoryRenderResumeTicket ticket)
+        internal static bool SaveStoryRenderResume(Conversation conversation, StoryRenderResumeTicket ticket, string? observedStaleAttempt)
         {
             if (conversation.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(conversation.Id)
                 || !LocalStoryboardRenderArchive.IsValid(ticket)) return false;
@@ -740,7 +740,7 @@ ON CONFLICT(id) DO UPDATE SET
                 lock (Gate)
                 {
                     using SqliteConnection connection = Open();
-                    return LocalStoryboardRenderArchive.Save(connection, conversation.Id, ticket);
+                    return LocalStoryboardRenderArchive.Save(connection, conversation.Id, ticket, observedStaleAttempt);
                 }
             }
             catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
@@ -750,21 +750,22 @@ ON CONFLICT(id) DO UPDATE SET
             }
         }
 
-        internal static void ClearStoryRenderResume(Conversation conversation, string attemptId)
+        internal static bool ClearStoryRenderResume(Conversation conversation, string attemptId)
         {
             if (conversation.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(conversation.Id)
-                || !LocalStoryboardRenderArchive.IsCanonicalId(attemptId)) return;
+                || !LocalStoryboardRenderArchive.IsCanonicalId(attemptId)) return false;
             try
             {
                 lock (Gate)
                 {
                     using SqliteConnection connection = Open();
-                    LocalStoryboardRenderArchive.RemoveExact(connection, conversation.Id, attemptId);
+                    return LocalStoryboardRenderArchive.RemoveExact(connection, conversation.Id, attemptId);
                 }
             }
             catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
             {
                 Log.Write("The local storyboard resume selection could not be cleared.");
+                return false;
             }
         }
 

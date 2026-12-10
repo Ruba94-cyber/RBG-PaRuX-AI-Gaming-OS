@@ -48,18 +48,26 @@ internal static class LocalStoryboardRenderArchive
         return true;
     }
 
-    internal static bool Save(SqliteConnection connection, string conversationId, StoryRenderResumeTicket ticket)
+    internal static bool Save(SqliteConnection connection, string conversationId, StoryRenderResumeTicket ticket,
+        string? observedStaleAttempt = null)
     {
-        if (!IsCanonicalId(conversationId) || !IsValid(ticket)) return false;
+        if (!IsCanonicalId(conversationId) || !IsValid(ticket)
+            || (observedStaleAttempt is not null
+                && (!IsCanonicalId(observedStaleAttempt) || observedStaleAttempt == ticket.AttemptId))) return false;
         using var command = connection.CreateCommand();
-        command.CommandText = """
+        // Fresh renders may not replace an unobserved interruption, even if another writer
+        // saves one between the admission read and this write.
+        command.CommandText = observedStaleAttempt is null ? """
             INSERT INTO local_story_render_resume(conversation_id,attempt_id,board_sha256,selected_revisions_json,next_only)
             SELECT $chat,$attempt,$digest,$revisions,$next
             WHERE EXISTS(SELECT 1 FROM conversations WHERE id=$chat)
-            ON CONFLICT(conversation_id) DO UPDATE SET
-                attempt_id=excluded.attempt_id, board_sha256=excluded.board_sha256,
-                selected_revisions_json=excluded.selected_revisions_json, next_only=excluded.next_only;
+            ON CONFLICT(conversation_id) DO NOTHING;
+            """ : """
+            UPDATE local_story_render_resume
+            SET attempt_id=$attempt, board_sha256=$digest, selected_revisions_json=$revisions, next_only=$next
+            WHERE conversation_id=$chat AND attempt_id=$observed;
             """;
+        if (observedStaleAttempt is not null) command.Parameters.AddWithValue("$observed", observedStaleAttempt);
         command.Parameters.AddWithValue("$chat", conversationId);
         command.Parameters.AddWithValue("$attempt", ticket.AttemptId);
         command.Parameters.AddWithValue("$digest", ticket.BoardSha256);

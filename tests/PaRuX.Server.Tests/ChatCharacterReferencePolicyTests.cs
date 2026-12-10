@@ -1502,6 +1502,19 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
             ChatCharacterReferencePolicy.ParseStoryCommand(parsed.Prompt).Operation);
     }
 
+    [Theory]
+    [InlineData("Discard the saved storyboard render.")]
+    [InlineData("Scarta la generazione salvata dello storyboard.")]
+    [InlineData("/character story discard-resume")]
+    public void Explicit_discard_is_a_local_story_command(string text)
+    {
+        var parsed = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, parsed.Action);
+        Assert.Equal(ChatCharacterReferencePolicy.DiscardStoryboardResume,
+            ChatCharacterReferencePolicy.ParseStoryCommand(parsed.Prompt).Operation);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand("discard-resume other").Operation);
+    }
+
     [Fact]
     public void Batch_snapshot_is_invalidated_by_repin_or_edited_revision_or_order()
     {

@@ -623,6 +623,47 @@ namespace PaRuX.Services
             }
 
             var board = ChatCharacterReferencePolicy.ReadStoryboard(Conversation);
+            if (command.Operation == ChatCharacterReferencePolicy.DiscardStoryboardResume)
+            {
+                if (IsBusy || _characterIntake || ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))
+                {
+                    RecordStoryNotice(T("Wait for the current storyboard job to finish before discarding a saved render.",
+                        "Attendi la fine del lavoro sullo storyboard prima di scartare una generazione salvata."), error: true);
+                    return;
+                }
+                Conversation owner = Conversation;
+                var observed = HistoryStore.ReadStoryRenderResume(owner);
+                if (!ReferenceEquals(owner, Conversation)) return;
+                if (observed is null || !HistoryStore.ClearStoryRenderResume(owner, observed.AttemptId))
+                {
+                    RecordStoryNotice(T("No saved render was discarded. The selection is missing or changed; check the storyboard and retry.",
+                        "Nessuna generazione salvata è stata scartata. La selezione manca o è cambiata; controlla lo storyboard e riprova."), error: true);
+                    return;
+                }
+                RecordStoryNotice(T("Saved render selection discarded. Your storyboard, reference and generated media were kept.",
+                    "Selezione salvata scartata. Lo storyboard, il riferimento e i media generati sono rimasti invariati."));
+                return;
+            }
+
+            // Even a title-only scene edit follows the same conservative admission as board rename.
+            if (board is not null && command.Operation is ("new" or "scene" or "restore" or "edit" or "move" or "remove" or "image" or "video"))
+            {
+                var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
+                var admission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(Conversation, board, pin, digest,
+                    HistoryStore.ReadStoryRenderResume(Conversation));
+                if (admission == ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume)
+                {
+                    RecordStoryNotice(StoryResumePendingNotice(), error: true);
+                    return;
+                }
+                if (admission == ChatCharacterReferencePolicy.StoryboardChangeAdmission.Busy || IsBusy || _characterIntake)
+                {
+                    RecordStoryNotice(T("Wait for the current storyboard job to finish before making this change.",
+                        "Attendi la fine del lavoro sullo storyboard prima di proseguire."), error: true);
+                    return;
+                }
+            }
+
             if (command.Operation is "new" or "start")
             {
                 var admission = ChatCharacterReferencePolicy.AdmitStoryboardStart(Conversation, board, allowReplace: command.Operation == "new");
@@ -675,15 +716,10 @@ namespace PaRuX.Services
                         ChatCharacterReferencePolicy.StoryboardChangeAdmission.Busy when rename => T(
                             "Wait for the current storyboard job to finish before renaming the board.",
                             "Attendi la fine del lavoro sullo storyboard prima di rinominarlo."),
-                        ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume when rename => T(
-                            "This storyboard has a saved interrupted render. Resume it before renaming the board.",
-                            "Questo storyboard ha una generazione interrotta salvata. Riprendila prima di rinominarlo."),
                         ChatCharacterReferencePolicy.StoryboardChangeAdmission.Busy => T(
                             "Wait for the current storyboard job to finish before closing the board.",
                             "Attendi la fine del lavoro sullo storyboard prima di chiuderlo."),
-                        ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume => T(
-                            "This storyboard has a saved interrupted render. Resume it before closing the board.",
-                            "Questo storyboard ha una generazione interrotta salvata. Riprendila prima di chiuderlo."),
+                        ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume => StoryResumePendingNotice(),
                         _ => T("The active storyboard could not be confirmed; nothing was changed.",
                             "Impossibile confermare lo storyboard attivo; nessuna modifica è stata effettuata.")
                     }, error: true);
@@ -802,8 +838,8 @@ namespace PaRuX.Services
                     var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
                     if (pin != null && digest != null
                         && ChatCharacterReferencePolicy.MatchesStoryRenderResume(Conversation, board, pin, digest, paused))
-                        lines.Add(T("A render selection was saved on this device. Say Resume the storyboard render to continue those scenes.",
-                            "Su questo dispositivo è salvata una selezione di scene. Scrivi Riprendi la generazione dello storyboard per continuarle."));
+                        lines.Add(T("A render selection was saved on this device. Say Resume the storyboard render to continue those scenes, or Discard the saved storyboard render to clear only the selection.",
+                            "Su questo dispositivo è salvata una selezione di scene. Scrivi Riprendi la generazione dello storyboard per continuarle, oppure Scarta la generazione salvata dello storyboard per eliminare solo la selezione."));
                 }
                 RecordStoryNotice(string.Join("\n\n", lines));
                 return;
@@ -827,9 +863,7 @@ namespace PaRuX.Services
                         ChatCharacterReferencePolicy.StoryboardChangeAdmission.Busy => T(
                             "Wait for the current storyboard job to finish before undoing the move.",
                             "Attendi la fine del lavoro sullo storyboard prima di annullare lo spostamento."),
-                        ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume => T(
-                            "Resume this storyboard’s saved interrupted render before undoing the move.",
-                            "Riprendi la generazione interrotta salvata prima di annullare lo spostamento."),
+                        ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume => StoryResumePendingNotice(),
                         _ => T("The active storyboard could not be confirmed; nothing was changed.",
                             "Impossibile confermare lo storyboard attivo; nessuna modifica è stata effettuata.")
                     }, error: true);
@@ -890,9 +924,7 @@ namespace PaRuX.Services
                         ChatCharacterReferencePolicy.SceneDuplicateAdmission.Busy => T(
                             "Wait for the current storyboard job to finish before duplicating a scene.",
                             "Attendi la fine del lavoro sullo storyboard prima di duplicare una scena."),
-                        ChatCharacterReferencePolicy.SceneDuplicateAdmission.HasResume => T(
-                            "Resume the saved interrupted render before duplicating a scene.",
-                            "Riprendi la generazione interrotta salvata prima di duplicare una scena."),
+                        ChatCharacterReferencePolicy.SceneDuplicateAdmission.HasResume => StoryResumePendingNotice(),
                         ChatCharacterReferencePolicy.SceneDuplicateAdmission.MissingScene => T(
                             "That scene number does not exist in this storyboard.",
                             "Quel numero di scena non esiste in questo storyboard."),
@@ -1011,20 +1043,44 @@ namespace PaRuX.Services
                     "Per generare le scene serve un riferimento fissato e uno storyboard con almeno una scena."), error: true);
                 return;
             }
+            var observed = HistoryStore.ReadStoryRenderResume(owner);
             StoryRenderResumeTicket? checkpoint = resume;
-            if (resume != null && !ChatCharacterReferencePolicy.MatchesStoryRenderResume(owner, board, pin, pinDigest!, resume))
+            if (resume != null && (observed is null || observed.AttemptId != resume.AttemptId
+                || observed.BoardSha256 != resume.BoardSha256 || observed.NextOnly != resume.NextOnly
+                || !observed.AllowedRevisions.SequenceEqual(resume.AllowedRevisions, StringComparer.Ordinal)
+                || !ChatCharacterReferencePolicy.MatchesStoryRenderResume(owner, board, pin, pinDigest!, resume)))
             {
-                HistoryStore.ClearStoryRenderResume(owner, resume.AttemptId);
-                RecordStoryNotice(T("This saved render no longer matches the reference or scene revisions. Start a new render explicitly.",
-                    "La generazione salvata non corrisponde più al riferimento o alle revisioni delle scene. Avvia esplicitamente una nuova generazione."),
+                RecordStoryNotice(T("The saved render changed or no longer matches the reference and scene revisions. No render was started.",
+                    "La generazione salvata è cambiata o non corrisponde più al riferimento e alle revisioni delle scene. Nessuna generazione è stata avviata."),
                     error: true);
                 return;
             }
             if (checkpoint == null)
             {
+                var admission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(owner, board, pin, pinDigest, observed);
+                if (admission == ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume)
+                {
+                    RecordStoryNotice(StoryResumePendingNotice(), error: true);
+                    return;
+                }
+                if (admission != ChatCharacterReferencePolicy.StoryboardChangeAdmission.Allowed)
+                {
+                    RecordStoryNotice(T("Wait for current work and review the active storyboard before rendering.",
+                        "Attendi il lavoro in corso e controlla lo storyboard attivo prima di avviare una generazione."), error: true);
+                    return;
+                }
                 var selected = ChatCharacterReferencePolicy.SelectStoryRenderResume(owner, board, pin, pinDigest!,
                     newSceneLimit, nextOnly, CharacterImageLimit);
-                if (selected != null && HistoryStore.SaveStoryRenderResume(owner, selected)) checkpoint = selected;
+                if (selected != null)
+                {
+                    if (!HistoryStore.SaveStoryRenderResume(owner, selected, observed?.AttemptId))
+                    {
+                        RecordStoryNotice(T("The render selection could not be saved safely. Check the storyboard and retry; no render was started.",
+                            "Non è stato possibile salvare in sicurezza la selezione. Controlla lo storyboard e riprova; nessuna generazione è stata avviata."), error: true);
+                        return;
+                    }
+                    checkpoint = selected;
+                }
             }
 
             using var batch = new CancellationTokenSource();
@@ -1339,9 +1395,13 @@ namespace PaRuX.Services
             }
         }
 
+        private static string StoryResumePendingNotice() => T(
+            "This storyboard has a saved interrupted render. Resume the storyboard render or say Discard the saved storyboard render before making this change.",
+            "Questo storyboard ha una generazione interrotta salvata. Riprendi la generazione dello storyboard oppure scrivi Scarta la generazione salvata dello storyboard prima di proseguire.");
+
         private static string StoryHelp() => T(
-            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render for up to three missing scenes, or say Render the next storyboard scene for just one. Say Render all storyboard scenes to finish the current board in one interactive run without assembling a movie. After an interruption or restart, say Resume the storyboard render in the same saved chat to continue only the previously selected scenes. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV, or Narrate storyboard scene N: <text> for the offline voice. Add with voice if_sara before the colon to use that installed preset. Say Replace narration for storyboard scene N: <text> to keep the current track until its replacement is saved. Use /character story assemble-narrated to export with the attached tracks. Use /character story edit N with the same three scene fields or /character story move N M to change its position, or /character story remove N to remove it without deleting files. Say Restore the last removed storyboard scene before the next scene edit to undo the removal. In normal Chat, say Start a character storyboard: <title> to create a board when none is active. Then use Add storyboard scene: <title> | <still prompt> | <movement>, or say “Move storyboard scene 2 to position 1.” Say Undo the last storyboard move before making another scene change. Use Edit storyboard scene 1: followed by the same three fields to revise a scene. Say Generate the image for storyboard scene 1, then Animate storyboard scene 1, or Export the storyboard without narration. Say Duplicate storyboard scene N to copy its title and prompts without copying media. Say Rename the character storyboard: <title> to change its title without changing its scenes. Say Close the character storyboard to end the active board without deleting its files.",
-            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare fino a tre scene mancanti, oppure scrivi Genera la prossima scena dello storyboard per farne una sola. Scrivi Genera tutte le scene dello storyboard per completare lo storyboard corrente in un unico lavoro, senza montaggio. Dopo un’interruzione o un riavvio, scrivi Riprendi la generazione dello storyboard nella stessa chat salvata per continuare solo le scene già selezionate. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale, oppure Narra la scena N dello storyboard: <testo> (oppure aggiungi con la voce if_sara prima dei due punti per usare quel preset installato) per usare la voce offline installata. Scrivi Sostituisci la narrazione della scena N dello storyboard: <testo> per conservare la traccia corrente fino al salvataggio della nuova. Usa /character story assemble-narrated per esportare con le tracce allegate. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena, oppure /character story remove N per rimuoverla senza cancellare i file. Scrivi Ripristina l’ultima scena rimossa dallo storyboard prima della prossima modifica per annullare la rimozione. Nella chat normale, usa Inizia uno storyboard del personaggio: <titolo> per creare uno storyboard quando non ce n’è uno attivo. Poi usa Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>, oppure “Sposta la scena 2 dello storyboard in posizione 1.” Scrivi Annulla l’ultimo spostamento dello storyboard prima di un’altra modifica alle scene. Per modificare una scena, usa Modifica la scena 1 dello storyboard: seguito dagli stessi tre campi. Scrivi Genera l’immagine per la scena 1 dello storyboard, poi Anima la scena 1 dello storyboard, oppure Esporta lo storyboard senza narrazione. Scrivi Duplica la scena N dello storyboard per copiarne il titolo e le descrizioni senza copiare i media. Scrivi Rinomina lo storyboard del personaggio: <titolo> per cambiare il titolo senza modificare le scene. Scrivi Chiudi lo storyboard del personaggio per terminare quello attivo senza cancellarne i file.");
+            "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render for up to three missing scenes, or say Render the next storyboard scene for just one. Say Render all storyboard scenes to finish the current board in one interactive run without assembling a movie. After an interruption or restart, say Resume the storyboard render in the same saved chat to continue only the previously selected scenes. Say Discard the saved storyboard render to clear only the saved selection. Run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV, or Narrate storyboard scene N: <text> for the offline voice. Add with voice if_sara before the colon to use that installed preset. Say Replace narration for storyboard scene N: <text> to keep the current track until its replacement is saved. Use /character story assemble-narrated to export with the attached tracks. Use /character story edit N with the same three scene fields or /character story move N M to change its position, or /character story remove N to remove it without deleting files. Say Restore the last removed storyboard scene before the next scene edit to undo the removal. In normal Chat, say Start a character storyboard: <title> to create a board when none is active. Then use Add storyboard scene: <title> | <still prompt> | <movement>, or say “Move storyboard scene 2 to position 1.” Say Undo the last storyboard move before making another scene change. Use Edit storyboard scene 1: followed by the same three fields to revise a scene. Say Generate the image for storyboard scene 1, then Animate storyboard scene 1, or Export the storyboard without narration. Say Duplicate storyboard scene N to copy its title and prompts without copying media. Say Rename the character storyboard: <title> to change its title without changing its scenes. Say Close the character storyboard to end the active board without deleting its files.",
+            "Dopo aver fissato il personaggio usa /character story new <titolo>, /character story scene <titolo> | <descrizione immagine> | <movimento>, /character story show, /character story image N e /character story video N. Usa /character story render per generare fino a tre scene mancanti, oppure scrivi Genera la prossima scena dello storyboard per farne una sola. Scrivi Genera tutte le scene dello storyboard per completare lo storyboard corrente in un unico lavoro, senza montaggio. Dopo un’interruzione o un riavvio, scrivi Riprendi la generazione dello storyboard nella stessa chat salvata per continuare solo le scene già selezionate. Scrivi Scarta la generazione salvata dello storyboard per eliminare solo la selezione salvata. Usa /character story check per verificare le clip nell’ordine previsto o /character story assemble per esportare un MP4 senza audio. Usa /character story narration N per associare un WAV locale, oppure Narra la scena N dello storyboard: <testo> (oppure aggiungi con la voce if_sara prima dei due punti per usare quel preset installato) per usare la voce offline installata. Scrivi Sostituisci la narrazione della scena N dello storyboard: <testo> per conservare la traccia corrente fino al salvataggio della nuova. Usa /character story assemble-narrated per esportare con le tracce allegate. Usa /character story edit N con gli stessi tre campi o /character story move N M per spostare la scena, oppure /character story remove N per rimuoverla senza cancellare i file. Scrivi Ripristina l’ultima scena rimossa dallo storyboard prima della prossima modifica per annullare la rimozione. Nella chat normale, usa Inizia uno storyboard del personaggio: <titolo> per creare uno storyboard quando non ce n’è uno attivo. Poi usa Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>, oppure “Sposta la scena 2 dello storyboard in posizione 1.” Scrivi Annulla l’ultimo spostamento dello storyboard prima di un’altra modifica alle scene. Per modificare una scena, usa Modifica la scena 1 dello storyboard: seguito dagli stessi tre campi. Scrivi Genera l’immagine per la scena 1 dello storyboard, poi Anima la scena 1 dello storyboard, oppure Esporta lo storyboard senza narrazione. Scrivi Duplica la scena N dello storyboard per copiarne il titolo e le descrizioni senza copiare i media. Scrivi Rinomina lo storyboard del personaggio: <titolo> per cambiare il titolo senza modificare le scene. Scrivi Chiudi lo storyboard del personaggio per terminare quello attivo senza cancellarne i file.");
 
         private void RecordStoryNotice(string text, bool error = false)
         {

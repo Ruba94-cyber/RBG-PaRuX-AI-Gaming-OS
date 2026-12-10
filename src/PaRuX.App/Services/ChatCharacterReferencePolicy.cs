@@ -45,6 +45,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string RenderWholeBoard = "render-all";
     internal const string RenderNextScene = "render-next";
     internal const string ResumeStoryboard = "resume";
+    internal const string DiscardStoryboardResume = "discard-resume";
     internal const long MaximumBytes = 20L * 1024 * 1024;
 
     private static readonly Regex SameCharacter = new(
@@ -189,6 +190,7 @@ internal static class ChatCharacterReferencePolicy
             "render all storyboard scenes" or "genera tutte le scene dello storyboard" => RenderWholeBoard,
             "render the next storyboard scene" or "genera la prossima scena dello storyboard" => RenderNextScene,
             "resume the storyboard render" or "riprendi la generazione dello storyboard" => ResumeStoryboard,
+            "discard the saved storyboard render" or "scarta la generazione salvata dello storyboard" => DiscardStoryboardResume,
             "check the storyboard clips" or "controlla le clip dello storyboard" => "check",
             "export the storyboard without narration" or "esporta lo storyboard senza narrazione" => "assemble",
             _ => null
@@ -455,7 +457,7 @@ internal static class ChatCharacterReferencePolicy
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
         if ((command is "show" or "close" or "check" or "assemble" or "assemble-narrated" or "runtime"
-            or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or "restore" or "undo-move") && value.Length == 0)
+            or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or DiscardStoryboardResume or "restore" or "undo-move") && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
         if (command == "rename" && !input.Any(char.IsControl) && IsStoryboardRenameTitle(value))

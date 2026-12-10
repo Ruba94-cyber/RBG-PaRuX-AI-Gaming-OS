@@ -1,3 +1,19 @@
+## 2026-12-10 -- Preserve an exact saved storyboard render until resume or discard
+
+- This commit (base `a1450825`) prevents supported
+  structural edits and a fresh render from replacing a matching
+  saved selection. Admission writes use insert-only or an
+  observed stale attempt comparison; an attempt ID cannot be
+  reused. Resume checks the reread full selection. The explicit
+  same-chat discard command reports only a successful exact
+  removal and keeps the board, character reference and media.
+  It performs no rendering and does not repair malformed rows.
+- 261 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Isolated SQLite statements
+  passed 12 extra assertions, and six changed sources parsed.
+  Native WinUI, reopening a real interrupted render and local
+  video acceptance are NOT RUN.
+
 ## 2026-12-10 -- Use explicit request-bound EXL3 counts in direct Chat
 
 - This commit (base `f082b8ca`) forwards optional worker
