@@ -1,3 +1,14 @@
+## 2026-12-10 -- Show Android workflow step status only for the confirmed paired receipt
+
+- This commit (base `b6619a8`) binds the reviewed PC Studio
+  workflow to the exact current Android pairing and accepts only
+  matching ordered task receipts. Existing same-PC task snapshots
+  can display recorded status without replay or new monitoring.
+- Six new named receipt and status cases and two existing lifecycle
+  regressions passed, plus seven plan contracts. Kotlin and Compose
+  source slice compiled. Native Android, APK, actual Core and
+  real workflow/agent execution: NOT RUN.
+
 ## 2026-12-10 -- Require the recorded original before Aniki replacement rollback
 
 - This commit (base `41c3d8c`) refuses a managed replacement

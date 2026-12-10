@@ -513,6 +513,14 @@
     <string name="studio_answer_recorded">Risposta registrata. La stessa attività PaRuX riprende dal punto salvato.</string>
     <string name="studio_cancel_requested">Annullamento dell\'attività richiesto.</string>
     <string name="studio_starting_workflow">Avvio del workflow…</string>
+    <string name="studio_confirmed_workflow">Ultimo workflow confermato: %1$s · v%2$d</string>
+    <string name="studio_confirmed_workflow_note">Il Core ha confermato l’accodamento, non l’esecuzione. Gli stati provengono dall’ultimo elenco di attività osservato su questo PC associato dopo la conferma.</string>
+    <string name="studio_workflow_step_status">Passaggio %1$d: %2$s</string>
+    <string name="studio_workflow_step_unobserved">Non osservato</string>
+    <string name="studio_workflow_changed">Il workflow salvato o l’associazione è cambiato. Riaprilo prima di eseguirlo: non è stato richiesto nulla.</string>
+    <string name="studio_workflow_unconfirmed">Accodamento non confermato. Controlla Lavoro su questo PC prima di riprovare per evitare attività duplicate.</string>
+    <string name="studio_workflow_denied">Questa associazione non è autorizzata ad avviare il workflow esaminato. Controlla i permessi sul PC.</string>
+    <string name="studio_workflow_queued">Core ha confermato %1$d attività accodate. Questo non conferma l’esecuzione.</string>
     <string name="studio_workflow_started">Il workflow ha avviato %1$d attività.</string>
     <string name="studio_action_failed">Azione sul PC non riuscita.</string>
     <string name="goals_title">Modalità Obiettivo</string>

@@ -518,6 +518,14 @@
     <string name="studio_answer_recorded">Answer recorded. The same PaRuX task is resuming from its saved checkpoint.</string>
     <string name="studio_cancel_requested">Task cancellation requested.</string>
     <string name="studio_starting_workflow">Starting Workflow…</string>
+    <string name="studio_confirmed_workflow">Last confirmed workflow: %1$s · v%2$d</string>
+    <string name="studio_confirmed_workflow_note">Core confirmed queueing, not execution. Statuses come from the last task list observed on this paired PC after that confirmation.</string>
+    <string name="studio_workflow_step_status">Step %1$d: %2$s</string>
+    <string name="studio_workflow_step_unobserved">Not observed</string>
+    <string name="studio_workflow_changed">This saved workflow or pairing changed. Reopen it before running; nothing was requested.</string>
+    <string name="studio_workflow_unconfirmed">Queueing could not be confirmed. Check Work on this PC before trying again to avoid duplicate tasks.</string>
+    <string name="studio_workflow_denied">This pairing was not allowed to run the reviewed workflow. Check its permissions on the PC.</string>
+    <string name="studio_workflow_queued">Core confirmed %1$d queued tasks. This does not confirm execution.</string>
     <string name="studio_workflow_started">Workflow started %1$d task(s).</string>
     <string name="studio_action_failed">PC action failed.</string>
     <string name="goals_title">Goal Mode</string>

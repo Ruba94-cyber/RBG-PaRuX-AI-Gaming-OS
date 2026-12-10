@@ -26,6 +26,9 @@ import com.parux.android.core.supervision.PcTaskSupervisor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import retrofit2.HttpException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,6 +70,10 @@ data class PcStudioUiState(
     val userQuestionTask: AgentTaskDto? = null,
     val userQuestion: AgentUserQuestionDto? = null,
     val workflows: List<WorkflowDto> = emptyList(),
+    val workflowEpoch: Any = Any(),
+    val workflowSubmitting: Boolean = false,
+    val confirmedWorkflow: PcStudioConfirmedWorkflow? = null,
+    val confirmedWorkflowObserved: Boolean = false,
     val artifacts: List<MobileArtifactDto> = emptyList(),
     val knowledge: ProjectKnowledgePackDto? = null,
     val knowledgeLoading: Boolean = false,
@@ -119,6 +126,7 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
     private var pollingJob: Job? = null
     private var refreshJob: Job? = null
     private var knowledgeJob: Job? = null
+    private var workflowJob: Job? = null
     private val studioReads = PcStudioReadFence<PaRuXHttpClient.AuthenticatedClient, ActiveProjectSelection>()
     private val knowledgeReads = PcStudioReadFence<PaRuXHttpClient.AuthenticatedClient, Pair<String?, ActiveProjectSelection>>()
     private var observedClient = container.client.value
@@ -149,11 +157,14 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
         knowledgeReads.invalidate()
         refreshJob?.cancel()
         knowledgeJob?.cancel()
+        workflowJob?.cancel()
+        workflowJob = null
         // Route rotation for the same pairing can retain the last known snapshot while it refreshes.
         // A disconnect or another pairing must not display old remote status/approval prompts.
         // ActiveProjectStore is a separate owner preference and is not reset here.
         _state.value = if (client != null && oldClient?.deviceToken == client.deviceToken) {
-            _state.value.copy(loading = false, knowledgeLoading = false)
+            _state.value.copy(loading = false, knowledgeLoading = false, workflowEpoch = Any(),
+                workflowSubmitting = false, confirmedWorkflow = null, confirmedWorkflowObserved = false)
         } else {
             PcStudioUiState()
         }
@@ -165,6 +176,7 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
         if (client == null) return
         val selection = container.activeProjectStore.selection.value
         val read = studioReads.begin(client, selection)
+        val queuedAtStart = _state.value.confirmedWorkflow
         refreshJob?.cancel()
         if (!silent) _state.value = _state.value.copy(loading = true, error = null)
         fun currentSelection() = container.activeProjectStore.selection.value
@@ -199,6 +211,7 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
                     catch (_: Exception) { null }
                 } else emptyList()
 
+                if (!canPublish() || (queuedAtStart != null && !container.ownsCurrentClient(client))) return@launch
                 studioReads.publish(read, container.client.value, currentSelection()) {
                     // Copy the latest UI state rather than undoing changes made during these reads.
                     val current = _state.value
@@ -220,6 +233,8 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
                         userQuestionTask = refreshedQuestionTask,
                         userQuestion = current.userQuestion.takeIf { refreshedQuestionTask != null },
                         workflows = workflows,
+                        confirmedWorkflowObserved = current.confirmedWorkflowObserved ||
+                            (queuedAtStart != null && current.confirmedWorkflow === queuedAtStart),
                         artifacts = artifacts,
                         knowledge = current.knowledge?.takeIf { it.projectId == selectedProject },
                         timeline = timeline,
@@ -602,20 +617,62 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
     }
     fun dismissTaskResult() { _state.value = _state.value.copy(taskResult = null) }
 
-    fun runWorkflow(workflowId: String, input: String?) {
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            beginAction(container.appContext.getString(R.string.studio_starting_workflow))
+    internal fun reviewWorkflow(workflow: WorkflowDto): PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>? {
+        val client = container.client.value ?: return null
+        val state = _state.value
+        if (observedClient !== client || state.workflowSubmitting || workflow.steps.size !in 1..64 ||
+            !container.ownsCurrentClient(client)) return null
+        return PcStudioWorkflowReview(client, state.workflowEpoch, workflow).takeIf { it.matchesSavedVersion(state.workflows) }
+    }
+
+    internal fun runWorkflow(review: PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>, input: String?) {
+        val client = review.client
+        fun belongs() = observedClient === client && review.belongsTo(container.client.value, _state.value.workflowEpoch)
+            && container.ownsCurrentClient(client)
+        val prior = _state.value
+        if (!belongs() || prior.workflowSubmitting || workflowJob?.isActive == true) return
+        if (!review.matchesSavedVersion(prior.workflows)) {
+            _state.value = prior.copy(error = container.appContext.getString(R.string.studio_workflow_changed))
+            return
+        }
+        _state.value = prior.copy(workflowSubmitting = true, error = null,
+            message = container.appContext.getString(R.string.studio_starting_workflow))
+        workflowJob = viewModelScope.launch {
             try {
-                val result = client.api.runWorkflow(workflowId, RunWorkflowRequest(input?.takeIf { it.isNotBlank() }))
-                result.createdTaskIds.forEach { PcTaskSupervisor.monitor(container.appContext, it) }
-                _state.value = _state.value.copy(
-                    selectedTaskId = result.createdTaskIds.firstOrNull(),
-                    actionInFlight = false,
-                    message = container.appContext.getString(R.string.studio_workflow_started, result.createdTaskIds.size)
-                )
+                if (!belongs() || !review.claimSubmission(container.client.value, _state.value.workflowEpoch, _state.value.workflows))
+                    return@launch
+                val result = client.api.runWorkflow(review.workflow.id, RunWorkflowRequest(input?.takeIf { it.isNotBlank() }))
+                currentCoroutineContext().ensureActive()
+                if (!belongs()) return@launch
+                val confirmed = review.confirm(result)
+                if (confirmed == null) {
+                    _state.value = _state.value.copy(message = null,
+                        error = container.appContext.getString(R.string.studio_workflow_unconfirmed))
+                    return@launch
+                }
+                // Use only the existing admitted PC task snapshot for statuses. No receipt
+                // may register background work or cause a fresh per-task request.
+                _state.value = _state.value.copy(confirmedWorkflow = confirmed, confirmedWorkflowObserved = false,
+                    message = container.appContext.getString(R.string.studio_workflow_queued, confirmed.orderedIds.size))
                 refresh(silent = true)
-            } catch (e: Exception) { failAction(e) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (belongs()) {
+                    val denied = (e as? HttpException)?.code() in listOf(401, 403)
+                    _state.value = _state.value.copy(
+                        confirmedWorkflow = if (denied) null else _state.value.confirmedWorkflow,
+                        confirmedWorkflowObserved = !denied && _state.value.confirmedWorkflowObserved,
+                        message = null,
+                        error = container.appContext.getString(if (denied) R.string.studio_workflow_denied else R.string.studio_workflow_unconfirmed))
+                }
+            } finally {
+                if (review.belongsTo(container.client.value, _state.value.workflowEpoch)) {
+                    _state.value = if (belongs()) _state.value.copy(workflowSubmitting = false)
+                    else _state.value.copy(workflowSubmitting = false, confirmedWorkflow = null,
+                        confirmedWorkflowObserved = false, message = null)
+                }
+            }
         }
     }
 

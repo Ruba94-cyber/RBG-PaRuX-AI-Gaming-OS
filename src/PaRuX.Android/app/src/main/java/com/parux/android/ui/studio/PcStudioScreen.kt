@@ -47,6 +47,7 @@ import com.parux.android.core.network.PcComputerUseApproval
 import com.parux.android.core.network.ProjectDto
 import com.parux.android.core.network.TimelineEntry
 import com.parux.android.core.network.WorkflowDto
+import com.parux.android.core.network.PaRuXHttpClient
 
 /**
  * Mobile command center for the Windows PC. It is intentionally supervisory/orchestration-first:
@@ -62,7 +63,9 @@ fun PcStudioScreen(viewModel: PcStudioViewModel) {
     val context = LocalContext.current
     var section by remember { mutableStateOf("Work") }
     var showProjectDialog by remember { mutableStateOf(false) }
-    var workflowToRun by remember { mutableStateOf<WorkflowDto?>(null) }
+    var workflowToRun by remember(state.workflowEpoch) {
+        mutableStateOf<PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>?>(null)
+    }
     var pendingArtifact by remember { mutableStateOf<MobileArtifactDto?>(null) }
     val createDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         val artifact = pendingArtifact
@@ -91,7 +94,7 @@ fun PcStudioScreen(viewModel: PcStudioViewModel) {
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (state.loading || state.actionInFlight || (section == "Knowledge" && state.knowledgeLoading)) {
+            if (state.loading || state.actionInFlight || state.workflowSubmitting || (section == "Knowledge" && state.knowledgeLoading)) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
 
@@ -180,7 +183,8 @@ fun PcStudioScreen(viewModel: PcStudioViewModel) {
                         createDocument.launch(suggestedArtifactFileName(artifact))
                     }
                 )
-                stringResource(R.string.studio_workflows_title) -> WorkflowSection(state.workflows, onRun = { workflowToRun = it })
+                stringResource(R.string.studio_workflows_title) -> WorkflowSection(state,
+                    onRun = { workflowToRun = viewModel.reviewWorkflow(it) })
                 "Activity" -> ActivitySection(state.timeline)
                 else -> WorkSection(
                     state = state,
@@ -211,15 +215,15 @@ fun PcStudioScreen(viewModel: PcStudioViewModel) {
         )
     }
 
-    workflowToRun?.let { workflow ->
+    workflowToRun?.let { review ->
         TextInputDialog(
-            title = stringResource(R.string.studio_run_workflow, workflow.name, workflow.versionNumber),
+            title = stringResource(R.string.studio_run_workflow, review.workflow.name, review.workflow.versionNumber),
             label = stringResource(R.string.studio_input_optional),
             confirmLabel = stringResource(R.string.common_run),
             allowBlank = true,
             onDismiss = { workflowToRun = null },
             onConfirm = {
-                viewModel.runWorkflow(workflow.id, it)
+                viewModel.runWorkflow(review, it)
                 workflowToRun = null
             }
         )
@@ -673,7 +677,11 @@ private fun TaskCard(
 }
 
 @Composable
-private fun WorkflowSection(workflows: List<WorkflowDto>, onRun: (WorkflowDto) -> Unit) {
+private fun WorkflowSection(state: PcStudioUiState, onRun: (WorkflowDto) -> Unit) {
+    val confirmed = state.confirmedWorkflow
+    val observed = remember(confirmed, state.tasks, state.confirmedWorkflowObserved) {
+        confirmed?.observations(if (state.confirmedWorkflowObserved) state.tasks else emptyList()).orEmpty()
+    }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         item {
             Text(stringResource(R.string.studio_workflows_title), style = MaterialTheme.typography.titleMedium)
@@ -684,15 +692,43 @@ private fun WorkflowSection(workflows: List<WorkflowDto>, onRun: (WorkflowDto) -
                 modifier = Modifier.padding(bottom = 8.dp)
             )
         }
-        if (workflows.isEmpty()) item { Text(stringResource(R.string.studio_no_workflows)) }
-        items(workflows, key = { it.id }) { workflow ->
+        confirmed?.let { run ->
+            item {
+                Card(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(stringResource(R.string.studio_confirmed_workflow, run.name, run.versionNumber),
+                            style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.studio_confirmed_workflow_note), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            items(observed.withIndex().toList(), key = { "confirmed-step-${it.index}" }) { row ->
+                val status = when (row.value) {
+                    "queued" -> R.string.goals_task_status_queued
+                    "waiting" -> R.string.goals_task_status_waiting
+                    "running" -> R.string.goals_task_status_running
+                    "verifying" -> R.string.goals_task_status_verifying
+                    "blocked" -> R.string.goals_task_status_blocked
+                    "failed" -> R.string.goals_task_status_failed
+                    "completed" -> R.string.goals_task_status_completed
+                    "cancelled" -> R.string.goals_task_status_cancelled
+                    else -> R.string.studio_workflow_step_unobserved
+                }
+                Text(stringResource(R.string.studio_workflow_step_status, row.index + 1, stringResource(status)),
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 3.dp))
+            }
+        }
+        if (state.workflows.isEmpty()) item { Text(stringResource(R.string.studio_no_workflows)) }
+        items(state.workflows, key = { it.id }) { workflow ->
             Card(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                 Column(Modifier.padding(12.dp)) {
                     Text("${workflow.name} · v${workflow.versionNumber}", style = MaterialTheme.typography.titleSmall)
                     workflow.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     Text(stringResource(R.string.studio_steps_count, workflow.steps.size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { onRun(workflow) }) { Text(stringResource(R.string.common_run)) }
+                        TextButton(onClick = { onRun(workflow) }, enabled = !state.workflowSubmitting) {
+                            Text(stringResource(R.string.common_run))
+                        }
                     }
                 }
             }

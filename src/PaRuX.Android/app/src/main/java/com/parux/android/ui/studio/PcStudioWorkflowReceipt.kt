@@ -1,0 +1,63 @@
+package com.parux.android.ui.studio
+
+import com.parux.android.core.network.AgentTaskDto
+import com.parux.android.core.network.WorkflowDto
+import com.parux.android.core.network.WorkflowRunResult
+import java.util.Collections
+
+internal class PcStudioWorkflowReview<Client : Any>(
+    val client: Client,
+    val epoch: Any,
+    workflow: WorkflowDto,
+) {
+    private var submitted = false
+    val workflow = workflow.copy(steps = Collections.unmodifiableList(workflow.steps.map { step ->
+        step.copy(dependsOnStepIndexes = Collections.unmodifiableList(step.dependsOnStepIndexes.toList()))
+    }))
+
+    fun belongsTo(current: Client?, currentEpoch: Any): Boolean = client === current && epoch === currentEpoch
+
+    fun matchesSavedVersion(current: List<WorkflowDto>): Boolean =
+        isTaskId(workflow.id) && workflow.versionNumber > 0 && workflow.steps.size in 1..64 &&
+            current.singleOrNull { it.id == workflow.id } == workflow
+
+    // One UI review offers one legacy invocation. Failure does not permit silent replay.
+    fun claimSubmission(current: Client?, currentEpoch: Any, saved: List<WorkflowDto>): Boolean {
+        if (submitted || !belongsTo(current, currentEpoch) || !matchesSavedVersion(saved)) return false
+        submitted = true
+        return true
+    }
+
+    fun confirm(result: WorkflowRunResult): PcStudioConfirmedWorkflow? {
+        if (result.workflowId != workflow.id || result.createdTaskIds.size != workflow.steps.size ||
+            result.createdTaskIds.size !in 1..64 || !result.createdTaskIds.all(::isTaskId) ||
+            result.createdTaskIds.distinct().size != result.createdTaskIds.size)
+            return null
+        return PcStudioConfirmedWorkflow(workflow.name, workflow.versionNumber, Collections.unmodifiableList(result.createdTaskIds.toList()))
+    }
+
+    private fun isTaskId(value: String): Boolean =
+        value.length == 32 && value.all { it in '0'..'9' || it in 'a'..'f' } && value.any { it != '0' }
+}
+
+/** In-memory confirmed queue order. Task IDs never become labels or persistent workflow state. */
+class PcStudioConfirmedWorkflow internal constructor(
+    val name: String,
+    val versionNumber: Int,
+    internal val orderedIds: List<String>,
+) {
+    internal fun observations(byPc: List<AgentTaskDto>): List<String?> {
+        val expected = orderedIds.toSet()
+        val observed = mutableMapOf<String, String?>()
+        for (task in byPc)
+            if (task.id in expected) {
+                observed[task.id] = if (observed.containsKey(task.id)) null
+                else task.status.takeIf { it in acceptedStatuses }
+            }
+        return orderedIds.map { observed[it] }
+    }
+
+    private companion object {
+        val acceptedStatuses = setOf("queued", "waiting", "running", "verifying", "blocked", "failed", "completed", "cancelled")
+    }
+}
