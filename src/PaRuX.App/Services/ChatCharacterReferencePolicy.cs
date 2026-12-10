@@ -158,6 +158,10 @@ internal static class ChatCharacterReferencePolicy
         int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
             out number) && number > 0;
 
+    private static readonly Regex ShowSceneFollowUp = new(
+        @"^(?:show storyboard scene (?<number>-?[0-9]+)|mostra la scena (?<number>-?[0-9]+) dello storyboard)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex ImageSceneFollowUp = new(
         @"^(?:generate the image for storyboard scene (?<number>-?[0-9]+)|genera l['’]immagine per la scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -174,6 +178,10 @@ internal static class ChatCharacterReferencePolicy
     {
         if (text.Length > 96) return null;
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        Match show = ShowSceneFollowUp.Match(text);
+        if (show.Success)
+            return TrySceneNumber(show.Groups["number"].Value, out int sceneToShow)
+                ? FormattableString.Invariant($"show-scene {sceneToShow}") : "invalid";
         Match image = ImageSceneFollowUp.Match(text);
         if (image.Success)
             return TrySceneNumber(image.Groups["number"].Value, out int imageScene)
@@ -509,6 +517,8 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, narration[1].Trim(), scene);
             return new("invalid", string.Empty);
         }
+        if (command == "show-scene" && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
+            return new(command, string.Empty, sceneToShow);
         if ((command is "image" or "video" or "narration" or "narration-clear" or "remove") && TrySceneNumber(value, out int number))
             return new(command, string.Empty, number);
         return new("invalid", string.Empty);
@@ -521,6 +531,10 @@ internal static class ChatCharacterReferencePolicy
     private static bool TrySceneNumber(string value, out int number) =>
         int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out number)
         && number is >= 1 and <= MaximumScenes;
+
+    internal static Scene? NumberedScene(Storyboard board, int number) =>
+        number >= 1 && number <= board.Scenes.Count && number <= MaximumScenes
+            ? board.Scenes[number - 1] : null;
 
     internal static Storyboard? ReadStoryboard(Conversation chat)
     {

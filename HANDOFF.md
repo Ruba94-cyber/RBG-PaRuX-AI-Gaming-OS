@@ -1,3 +1,16 @@
+## 2026-12-10 -- Inspect one numbered storyboard scene from Chat
+
+- This commit (base `223d5e8`) adds a bilingual command
+  to inspect one current numbered scene. It uses the
+  same exact scene-and-media summary as the full board
+  and never starts a render or changes storyboard data.
+  Restored events from another chat cannot populate it.
+- Nine focused compiled policy/history and source-wiring
+  checks and seven plan contracts passed. The new
+  Desktop wiring check failed on baseline; three C#
+  sources parsed cleanly. Native WinUI and media
+  generation were NOT RUN.
+
 ## 2026-12-10 -- Track missing attempts in matched gaming evidence
 
 - This commit (base `6e35ebd`) adds an optional
