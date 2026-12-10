@@ -1,3 +1,16 @@
+## 2026-12-10 -- Project exact local JavaScript imports and re-exports
+
+- This commit (base `2a3b84a1`) adds bounded AST topology
+  for named imports and re-exports with explicit local JS-family
+  literals. The legacy same-line recognizer remains unchanged.
+  Its topology witness refresh uses verified source bytes
+  without replacing existing symbol identities or user edges.
+- 130 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. Thirteen linked
+  SQLite/Acornima tests and six C# syntax parses passed.
+  Native filesystem, full typed LSP and current large-corpus
+  performance remain NOT RUN.
+
 ## 2026-12-10 -- Share the cancellable Create model inventory reads
 
 - This commit (base `4a01be36`) shares one lane and one

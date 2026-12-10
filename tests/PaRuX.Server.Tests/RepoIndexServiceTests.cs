@@ -60,6 +60,61 @@ public sealed class RepoIndexServiceTests : IDisposable
         Assert.Empty(RepoIndexService.ExtractImportSpecs("src/main.cjs", ["import './not-a-module.js';"]));
     }
 
+    [Theory]
+    [InlineData(".js")]
+    [InlineData(".mjs")]
+    public void Named_imports_and_reexports_append_only_simple_explicit_js_specifiers(string extension)
+    {
+        string[] lines =
+        [
+            "import first from './old.js';",
+            "import './bare.js';",
+            "import { a as one, b } from",
+            "  './selected.js';",
+            "import { c } from './same-line.mjs';",
+            "export { first, b as second } from",
+            "  '../nested/named.mjs';",
+            "export * as ns from",
+            "  './star.cjs';",
+            "export * from",
+            "  './selected.js';",
+            "export { one };",
+            "import { thing } from",
+            "  'package.js';",
+            "export * from",
+            "  './extensionless';",
+            "export * from",
+            "  './not-JS.ts';",
+            "export * from",
+            "  './query.js?x';",
+            "export * from",
+            "  './hash.js#y';",
+            "export * from",
+            "  './esc\\u0061ped.js';",
+            "export * from",
+            "  './encoded%61.js';",
+            "export * from",
+            "  './double//slash.js';",
+            "const fake = `export * from",
+            "  './template.js';`;",
+            "const later = import(",
+            "  './dynamic.js');",
+            "const example = { source: './object.js' };",
+            "/* export { trap } from",
+            "  './comment.js'; */"
+        ];
+        Assert.Equal(new[] { "./old.js", "./same-line.mjs", "./bare.js", "./selected.js", "../nested/named.mjs", "./star.cjs" },
+            RepoIndexService.ExtractImportSpecs("src/main" + extension, lines));
+        Assert.Equal(new[] { "./old.js", "./same-line.mjs" }, RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
+        Assert.Equal(new[] { "./old.js", "./same-line.mjs" }, RepoIndexService.ExtractImportSpecs("src/main.ts", lines));
+        Assert.Equal(new[] { "./export-only.mjs" },
+            RepoIndexService.ExtractImportSpecs("src/out" + extension, ["export * from", " './export-only.mjs';"]));
+        Assert.Equal(new[] { "nested/named.mjs", "src/star.cjs" }, RepoIndexService.ResolveImportSpecs(
+            _repoDir, "src/main" + extension,
+            RepoIndexService.ExtractImportSpecs("src/main" + extension, lines),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "src/selected.ts", "src/star.cjs", "nested/named.mjs" }));
+    }
+
     // ---- Symbol extraction ----
 
     [Fact]

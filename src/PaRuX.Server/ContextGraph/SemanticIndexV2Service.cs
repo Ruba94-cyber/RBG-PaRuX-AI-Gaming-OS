@@ -57,7 +57,7 @@ public sealed partial class SemanticIndexV2Service
     // Increment independently whenever a language's declarations can change without a source-byte change.
     private const int CSharpProjectionEpoch = 1;
     private const int JavaScriptProjectionEpoch = 5;
-    private const int JavaScriptTopologyEpoch = 1;
+    private const int JavaScriptTopologyEpoch = 2;
     // Bump when the pinned optional compiler or its declaration projection changes.
     private const int TypeScriptProjectionEpoch = 3;
     private const int PythonTopologyEpoch = 1;
@@ -421,7 +421,7 @@ ON CONFLICT(alias) DO UPDATE SET
         bool IsPython(string path) => string.Equals(Path.GetExtension(path), ".py", StringComparison.OrdinalIgnoreCase);
         bool NeedsPythonTopologyRefresh(string path) => !pythonTopologyCurrent && IsPython(path);
         bool NeedsJavaScriptTopologyRefresh(string path) => !javaScriptTopologyCurrent &&
-            JavaScriptDeclarationIndex.SupportsBareRelativeImports(Path.GetExtension(path).ToLowerInvariant());
+            JavaScriptDeclarationIndex.SupportsStaticRelativeImports(Path.GetExtension(path).ToLowerInvariant());
         bool NeedsProjectionRefresh(string path) =>
             (!csharpProjectionCurrent && IsCSharp(path))
             || (!javaScriptProjectionCurrent && JavaScriptDeclarationIndex.SupportsExtension(Path.GetExtension(path).ToLowerInvariant()))

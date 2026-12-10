@@ -617,7 +617,7 @@ public sealed class RepoIndexService
                 StringComparison.OrdinalIgnoreCase)) throw SnapshotChanged();
             return new IndexedFile(relativePath, fullPath, existing.Id);
         }
-        var jsSyntax = !appendDeclarationsOnly && JavaScriptDeclarationIndex.SupportsBareRelativeImports(extension)
+        var jsSyntax = !appendDeclarationsOnly && JavaScriptDeclarationIndex.SupportsStaticRelativeImports(extension)
             ? new JavaScriptDeclarationIndex.FileSyntax(extension, lines, ct) : null;
         var declarations = syntax != null ? syntax.Select(x => (x.Name, x.Signature, x.LineNumber)).Distinct().ToList()
             : pythonSyntax != null ? pythonSyntax.Where(row => row.Kind is "class" or "function" or "async-function")
@@ -1280,7 +1280,7 @@ public sealed class RepoIndexService
             if (specs.Count >= MaximumImportSpecsPerFile) break;
         }
         if (specs.Count < MaximumImportSpecsPerFile)
-            foreach (string spec in JavaScriptDeclarationIndex.ReadBareRelativeImports(extension, lines, cancellationToken, jsSyntax))
+            foreach (string spec in JavaScriptDeclarationIndex.ReadStaticRelativeImports(extension, lines, cancellationToken, jsSyntax))
             {
                 if (seen.Add(spec)) specs.Add(spec);
                 if (specs.Count >= MaximumImportSpecsPerFile) break;

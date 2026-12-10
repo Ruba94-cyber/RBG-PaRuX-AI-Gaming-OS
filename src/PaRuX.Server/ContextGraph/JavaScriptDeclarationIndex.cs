@@ -161,19 +161,20 @@ internal static class JavaScriptDeclarationIndex
         }
     }
 
-    internal static bool SupportsBareRelativeImports(string extension) => extension is ".js" or ".mjs";
+    internal static bool SupportsStaticRelativeImports(string extension) => extension is ".js" or ".mjs";
 
-    internal static IEnumerable<string> ReadBareRelativeImports(string extension, string[] lines, CancellationToken ct,
+    internal static IEnumerable<string> ReadStaticRelativeImports(string extension, string[] lines, CancellationToken ct,
         FileSyntax? fileSyntax = null)
     {
-        if (!SupportsBareRelativeImports(extension)) yield break;
-        bool mightImport = false;
+        if (!SupportsStaticRelativeImports(extension)) yield break;
+        bool mightHaveModuleDeclaration = false;
         foreach (string line in lines)
         {
             ct.ThrowIfCancellationRequested();
-            if (line.Contains("import", StringComparison.Ordinal)) { mightImport = true; break; }
+            if (line.Contains("import", StringComparison.Ordinal) || line.Contains("export", StringComparison.Ordinal))
+            { mightHaveModuleDeclaration = true; break; }
         }
-        if (!mightImport || SyntaxFor(extension, lines, ct, fileSyntax) is not { } syntax) yield break;
+        if (!mightHaveModuleDeclaration || SyntaxFor(extension, lines, ct, fileSyntax) is not { } syntax) yield break;
         foreach (Statement statement in syntax.Body)
         {
             ct.ThrowIfCancellationRequested();
@@ -182,6 +183,53 @@ internal static class JavaScriptDeclarationIndex
                 && spec.Length <= 1024 && !spec.Any(char.IsControl))
                 yield return spec;
         }
+
+        // Append after the complete older bare-import projection. Do not replace
+        // its priority under a caller's bounded import-spec budget.
+        foreach (Statement statement in syntax.Body)
+        {
+            ct.ThrowIfCancellationRequested();
+            StringLiteral? literal = statement switch
+            {
+                ImportDeclaration import when HasNamedBindings(import, ct) => import.Source,
+                ExportNamedDeclaration named => named.Source,
+                ExportAllDeclaration star => star.Source,
+                _ => null
+            };
+            if (literal is not null && TryReadSimpleRelativeModule(literal, out string spec))
+                yield return spec;
+        }
+    }
+
+    private static bool HasNamedBindings(ImportDeclaration import, CancellationToken ct)
+    {
+        foreach (var specifier in import.Specifiers)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (specifier is ImportSpecifier) return true;
+        }
+        return false;
+    }
+
+    private static bool TryReadSimpleRelativeModule(StringLiteral literal, out string spec)
+    {
+        spec = literal.Value;
+        if (spec.Length is < 4 or > 1024
+            || !(spec.StartsWith("./", StringComparison.Ordinal) || spec.StartsWith("../", StringComparison.Ordinal))
+            || !SupportsExtension(Path.GetExtension(spec).ToLowerInvariant()))
+            return false;
+        string raw = literal.Raw;
+        if (raw.Length != spec.Length + 2 || raw[0] is not ('\'' or '"')
+            || raw[^1] != raw[0] || !raw.AsSpan(1, spec.Length).SequenceEqual(spec.AsSpan()))
+            return false; // no decoding/escape aliases
+        foreach (char c in spec)
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '/')) return false;
+        // Refuse redundant separators and trailing-dot alias segments instead
+        // of guessing at URL normalization or Windows alias spelling.
+        if (spec.Contains("//", StringComparison.Ordinal)) return false;
+        foreach (string segment in spec.Split('/'))
+            if (segment is not ("." or "..") && segment.EndsWith('.')) return false;
+        return true;
     }
 
     private static Acornima.Ast.Program? Parse(string extension, string[] lines, CancellationToken cancellationToken)

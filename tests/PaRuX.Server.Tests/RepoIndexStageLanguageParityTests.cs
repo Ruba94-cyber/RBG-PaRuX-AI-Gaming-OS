@@ -11,11 +11,15 @@ public sealed class RepoIndexStageLanguageParityTests : IDisposable
     private string State => Path.Combine(_temp.FullName, "state");
 
     [Fact]
-    public void Mixed_tsx_jsx_java_kotlin_go_use_same_live_projection_and_topology()
+    public void Mixed_javascript_tsx_jsx_java_kotlin_go_use_same_live_projection_and_topology()
     {
         string repository = _temp.CreateSubdirectory("repo").FullName;
         Dictionary<string, string> inputs = new(StringComparer.Ordinal)
         {
+            ["js/main.mjs"] = "import { named } from\n './other.js';\nexport * from\n './star.mjs';\nexport { last } from\n './reexport.cjs';\nexport function start() { return named(); }",
+            ["js/other.js"] = "export function named() {}",
+            ["js/star.mjs"] = "export function star() {}",
+            ["js/reexport.cjs"] = "function last() {}",
             ["ui/Widget.tsx"] = "export function RenderWidget() { return <span />; }\n",
             ["ui/Widget.test.tsx"] = "import { RenderWidget } from './Widget';\nexport function TestWidget() { return RenderWidget(); }\n",
             ["legacy/Panel.jsx"] = "export function RenderPanel() { return <div />; }\n",
@@ -73,6 +77,9 @@ public sealed class RepoIndexStageLanguageParityTests : IDisposable
         foreach (string name in new[] { "RenderWidget", "RenderPanel", "javaCompute", "kotlinCompute", "GoCompute" })
             Assert.Contains(detached.Entities, row => row.Kind == RepoIndexStageEvidence.EntityKind.Symbol && row.Name == name);
         var byId = detached.Entities.ToDictionary(row => row.StageId, StringComparer.Ordinal);
+        AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "js/main.mjs", "js/other.js");
+        AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "js/main.mjs", "js/star.mjs");
+        AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "js/main.mjs", "js/reexport.cjs");
         AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "ui/Widget.test.tsx", "ui/Widget.tsx");
         AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "legacy/Panel.test.jsx", "legacy/Panel.jsx");
         AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "java/JavaCaller.java", "java/MathBox.java");
