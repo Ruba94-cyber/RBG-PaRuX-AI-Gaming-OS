@@ -1,3 +1,17 @@
+## 2026-12-10 -- Require a dispatched Ollama finish event
+
+- This commit (base `a71439c8`) requires a fully dispatched
+  supported message event to prove Ollama completion. An
+  unfinished or non-message finish reason cannot turn EOF
+  into success. Valid finish events can still be followed by
+  usage; the raw OpenAI-compatible route is unchanged.
+- 13 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Three malformed
+  event cases failed on baseline. The actual gateway and
+  translator were exercised through inert streams. Three
+  sources parsed cleanly. The added TestServer route cases,
+  live Ollama client and native Windows remain NOT RUN.
+
 ## 2026-12-10 -- Display exact paths clearly during selective hunk review
 
 - This commit (base `81906f89`) displays the same bounded

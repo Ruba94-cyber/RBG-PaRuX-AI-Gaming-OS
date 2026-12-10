@@ -1,0 +1,63 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using PaRuX.Server;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class OllamaTerminalEventTests
+{
+    private const string Finish = "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}";
+    private const string Usage = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}";
+    private const string Partial = "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n";
+    private static readonly MethodInfo Pump = typeof(LocalApiServerService).GetMethod(
+        "PumpSseAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
+
+    [Theory]
+    [InlineData(Finish + "\n")]
+    [InlineData("event: custom\n" + Finish + "\n\n")]
+    [InlineData("data:\n" + Finish + "\n\n")]
+    public async Task Undispatched_finish_does_not_certify_ollama_success(string tail)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "local-default", generate: false);
+        var error = await Assert.ThrowsAsync<IOException>(() => FeedAsync(Partial + tail, translator, ollama: true));
+        Assert.Contains("before the model finished", error.Message);
+        using var frame = JsonDocument.Parse(Encoding.UTF8.GetString(output.ToArray()).TrimEnd());
+        Assert.False(frame.RootElement.GetProperty("done").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("\n", "")]
+    [InlineData("\r\n", "event: custom\r\nevent: message\r\n")]
+    public async Task Dispatched_finish_keeps_later_usage_before_natural_eof(string separator, string prefix)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "local-default", generate: true);
+        await FeedAsync(Partial + prefix + Finish + separator + separator + Usage + separator + separator,
+            translator, ollama: true);
+        await translator.WriteDoneAsync(CancellationToken.None);
+        string[] lines = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using var terminal = JsonDocument.Parse(lines[1]);
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal("stop", terminal.RootElement.GetProperty("done_reason").GetString());
+        Assert.Equal(9, terminal.RootElement.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(2, terminal.RootElement.GetProperty("eval_count").GetInt32());
+    }
+
+    [Fact]
+    public async Task Raw_proxy_behavior_is_unchanged()
+    {
+        using var output = new MemoryStream();
+        await FeedAsync(Partial + Finish + "\n", output, ollama: false);
+        Assert.Equal(Partial + Finish + "\n", Encoding.UTF8.GetString(output.ToArray()));
+    }
+
+    private static async Task FeedAsync(string data, Stream output, bool ollama)
+    {
+        using var body = new StringContent(data, Encoding.UTF8, "text/event-stream");
+        await (Task)Pump.Invoke(null, new object[] { body, output, "local-default", ollama, CancellationToken.None })!;
+    }
+}

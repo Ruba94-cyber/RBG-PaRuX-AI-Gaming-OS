@@ -514,7 +514,10 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     [InlineData("/api/generate", true, "event: custom\ndata: [DONE]\n\n")]
     [InlineData("/api/chat", false, "data: [DONE] \n\n")]
     [InlineData("/api/generate", true, "data:  [DONE]\n\n")]
-    public async Task An_incomplete_or_inexact_ollama_done_marker_never_becomes_a_success(string path, bool generate, string marker)
+    [InlineData("/api/chat", false, "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n")]
+    [InlineData("/api/generate", true, "event: custom\ndata: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n")]
+    [InlineData("/api/chat", false, "data:\ndata: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n")]
+    public async Task An_incomplete_or_inexact_ollama_terminal_event_never_becomes_a_success(string path, bool generate, string marker)
     {
         using var provider = new RecordingProviderHandler(
             "data: {\"choices\":[{\"delta\":{\"content\":\"partial answer\"}}]}\n\n" + marker, "text/event-stream");

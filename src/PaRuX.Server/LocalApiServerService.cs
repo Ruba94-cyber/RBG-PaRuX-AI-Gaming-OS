@@ -784,6 +784,7 @@ public sealed class LocalApiServerService
         bool completed = false;
         int eventDataLines = 0;
         bool eventHasDone = false;
+        bool eventHasFinish = false;
         bool eventIsMessage = true;
 
         while (await bounded.ReadFramedLineAsync(cancellationToken) is { IsTerminated: true, Text: var line })
@@ -800,6 +801,7 @@ public sealed class LocalApiServerService
                 {
                     if (eventDataLines < 2) eventDataLines++;
                     eventHasDone |= doneLine && HasExactDoneData(line.AsSpan(5));
+                    eventHasFinish |= terminal && !doneLine;
                 }
                 else if (line == "event") eventIsMessage = true;
                 else if (line.StartsWith("event:", StringComparison.Ordinal))
@@ -811,15 +813,16 @@ public sealed class LocalApiServerService
                 }
                 else if (line.Length == 0)
                 {
-                    doneEvent = eventDataLines == 1 && eventHasDone && eventIsMessage;
+                    bool dispatchedMessage = eventDataLines == 1 && eventIsMessage;
+                    doneEvent = dispatchedMessage && eventHasDone;
+                    // A finish event proves natural EOF is complete, but does not stop
+                    // the reader: providers can still report usage after finish_reason.
+                    completed |= (dispatchedMessage && eventHasFinish) || doneEvent;
                     eventDataLines = 0;
                     eventHasDone = false;
+                    eventHasFinish = false;
                     eventIsMessage = true;
                 }
-
-                // A line spelling [DONE] is not completion evidence until its whole
-                // event is dispatched. Do not stop on finish_reason: usage can follow.
-                completed |= (terminal && !doneLine) || doneEvent;
             }
             else completed |= terminal;
 
