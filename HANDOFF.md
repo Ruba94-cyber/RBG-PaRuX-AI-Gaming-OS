@@ -1,3 +1,17 @@
+## 2026-12-10 -- Support bounded native Ollama tool proposals without executing them
+
+- This commit (base `c019ad7`) implements a transport-only native
+  subset with explicit think:false and no logprobs. It binds
+  indexed fragments to the caller's exact offered names and checks
+  bounded arguments, the unambiguous finish and the dispatched
+  terminal marker before publishing any tool proposals. Cancelled,
+  incomplete, unoffered or ambiguous reports do not publish calls.
+- Fifty-four explicitly named inert proposal, native transport and
+  raw regression checks and seven plan contracts passed. Actual
+  Ollama clients, live provider, tool execution and Windows:
+  NOT RUN. The ordinary raw OpenAI path and authorizations remain
+  separate.
+
 ## 2026-12-10 -- Use the retained checkpoint handle for explicit Music Verify
 
 - This commit (base `ee8282a`) issues the Windows verification

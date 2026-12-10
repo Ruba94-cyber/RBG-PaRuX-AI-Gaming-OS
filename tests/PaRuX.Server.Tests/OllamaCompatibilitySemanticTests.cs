@@ -469,7 +469,8 @@ public sealed class OllamaCompatibilitySemanticTests
         Assert.Equal(1, document.RootElement.GetProperty("schema_version").GetInt32());
         Assert.Equal("supported-or-explicit-error", document.RootElement.GetProperty("behavior").GetString());
         Assert.Equal("buffered", document.RootElement.GetProperty("chat").GetProperty("tools").GetString());
-        Assert.False(document.RootElement.GetProperty("chat").GetProperty("streaming_tools").GetBoolean());
+        Assert.True(document.RootElement.GetProperty("chat").GetProperty("streaming_tools").GetBoolean());
+        Assert.True(document.RootElement.GetProperty("chat").GetProperty("streaming_tools_requires_think_false").GetBoolean());
         Assert.True(ProviderSurfaceProbe.Covers("/api/parux/capabilities"));
         Assert.False(ProviderSurfaceProbe.Covers("/api/v1/conversations"));
         Assert.True(document.RootElement.GetProperty("embeddings").GetBoolean());

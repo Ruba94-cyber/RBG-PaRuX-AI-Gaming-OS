@@ -25,6 +25,9 @@ internal sealed class OllamaStreamTranslator : Stream
     private readonly bool _includeThinking;
     private readonly bool _includeLogprobs;
     private readonly int? _requestedTopLogprobs;
+    private readonly OllamaStreamToolProposals? _toolProposals;
+    private JsonArray? _completedToolProposals;
+    private bool _confirmedToolStream;
     private int _logprobTokens;
     private readonly StringBuilder _pending = new();
     private string? _doneReason;
@@ -49,7 +52,7 @@ internal sealed class OllamaStreamTranslator : Stream
     {
     }
 
-    internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs)
+    internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs, HashSet<string>? offeredTools = null)
     {
         _destination = destination;
         _model = model;
@@ -57,6 +60,7 @@ internal sealed class OllamaStreamTranslator : Stream
         _includeThinking = includeThinking;
         _includeLogprobs = includeLogprobs;
         _requestedTopLogprobs = requestedTopLogprobs;
+        if (offeredTools != null) _toolProposals = new OllamaStreamToolProposals(offeredTools);
         _createdAt = DateTime.UtcNow.ToString("o");
     }
 
@@ -72,10 +76,11 @@ internal sealed class OllamaStreamTranslator : Stream
     public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
     public override void Flush()
     {
-        if (!_includeLogprobs || WroteAnyContent) _destination.Flush();
+        if (WroteAnyContent || (!_includeLogprobs && _toolProposals == null)) _destination.Flush();
     }
     public override Task FlushAsync(CancellationToken cancellationToken) =>
-        _includeLogprobs && !WroteAnyContent ? Task.CompletedTask : _destination.FlushAsync(cancellationToken);
+        !WroteAnyContent && (_includeLogprobs || _toolProposals != null)
+            ? Task.CompletedTask : _destination.FlushAsync(cancellationToken);
     public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
@@ -108,7 +113,16 @@ internal sealed class OllamaStreamTranslator : Stream
         cancellationToken.ThrowIfCancellationRequested();
         string? message = TakeDispatchedMessage(line);
         if (message == null) return SseSignal.None;
-        if (message == "[DONE]") return SseSignal.Done;
+        if (message == "[DONE]")
+        {
+            if (_toolProposals != null)
+            {
+                _completedToolProposals = _toolProposals.Complete();
+                _confirmedToolStream = true;
+            }
+            return SseSignal.Done;
+        }
+        _toolProposals?.Observe(message);
 
         StreamEvent? parsed = ExtractDispatchedPayload(message.Trim(), _includeLogprobs, _requestedTopLogprobs);
         if (parsed == null) return SseSignal.None;
@@ -133,7 +147,7 @@ internal sealed class OllamaStreamTranslator : Stream
             WroteAnyContent = true;
             await WriteFrameAsync(string.Empty, parsed.Thinking, done: false, cancellationToken).ConfigureAwait(false);
         }
-        return parsed.DoneReason is null ? SseSignal.None : SseSignal.Finish;
+        return _toolProposals != null || parsed.DoneReason is null ? SseSignal.None : SseSignal.Finish;
     }
 
     // The final event field owns the whole message. The JSON reader must see
@@ -149,6 +163,7 @@ internal sealed class OllamaStreamTranslator : Stream
             // protocol evidence. Only a genuine JSON continuation is supported.
             string? message = isMessage && !_eventOverflow && !(_eventFields > 1 && _eventHasEmptyField)
                 ? _eventData?.ToString() ?? _eventFirstData : null;
+            bool discardedToolMessage = _toolProposals != null && isMessage && _eventFields > 0 && message == null;
             _eventFirstData = null;
             _eventData = null;
             _eventFields = 0;
@@ -157,6 +172,7 @@ internal sealed class OllamaStreamTranslator : Stream
             _eventName = string.Empty;
             if (error) throw new IOException(ProviderStreamError);
             if (overflow) throw new IOException("The model emitted an oversized SSE message.");
+            if (discardedToolMessage) throw new IOException("the model returned unsupported or incomplete streaming tool proposals");
             return message;
         }
         if (line == "data" || line.StartsWith("data:", StringComparison.Ordinal))
@@ -212,8 +228,13 @@ internal sealed class OllamaStreamTranslator : Stream
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
         WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-    internal Task WriteDoneAsync(CancellationToken cancellationToken) =>
-        WriteFrameAsync(string.Empty, thinking: null, done: true, cancellationToken);
+    internal Task WriteDoneAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_toolProposals != null && !_confirmedToolStream)
+            throw new IOException("the stream ended before streaming tool proposals were confirmed");
+        return WriteFrameAsync(string.Empty, thinking: null, done: true, cancellationToken);
+    }
 
     internal async Task WriteErrorAsync(string errorMessage, CancellationToken cancellationToken)
     {
@@ -249,6 +270,7 @@ internal sealed class OllamaStreamTranslator : Stream
         {
             var message = new JsonObject { ["role"] = "assistant", ["content"] = content };
             if (_includeThinking && !string.IsNullOrEmpty(thinking)) message["thinking"] = thinking;
+            if (done && _completedToolProposals is { Count: > 0 } tools) message["tool_calls"] = tools.DeepClone();
             payload["message"] = message;
         }
 

@@ -133,7 +133,8 @@ public static class OllamaCompatibilityEndpoints
         {
             streaming = true,
             tools = "buffered",
-            streaming_tools = false,
+            streaming_tools = true,
+            streaming_tools_requires_think_false = true,
             vision_base64_images = true,
             format_json = true,
             format_json_schema = true,
@@ -428,6 +429,7 @@ public static class OllamaCompatibilityEndpoints
         bool includeLogprobs;
         int? requestedTopLogprobs;
         string openAiRequest;
+        HashSet<string>? offeredStreamTools = null;
         try
         {
             JsonObject request = ReadCompletionRequest(body);
@@ -437,8 +439,7 @@ public static class OllamaCompatibilityEndpoints
             includeThinking = ReadCompletionFlag(request, "think", defaultValue: false);
             includeLogprobs = ReadCompletionFlag(request, "logprobs", defaultValue: false);
             requestedTopLogprobs = request["top_logprobs"] is JsonValue top && top.TryGetValue(out int count) ? count : null;
-            if (stream && RequestContainsTools(openAiRequest))
-                throw Unsupported("streaming tool calls", "set stream=false for Ollama tool calling on this PaRuX version");
+            if (stream) offeredStreamTools = ReadOfferedStreamTools(openAiRequest, request, includeLogprobs);
         }
         catch (OllamaCompatibilityException ex)
         {
@@ -486,7 +487,7 @@ public static class OllamaCompatibilityEndpoints
         response.Headers.CacheControl = "no-cache";
         response.Headers["X-Accel-Buffering"] = "no";
 
-        var translator = new OllamaStreamTranslator(response.Body, model, generate, includeThinking, includeLogprobs, requestedTopLogprobs);
+        var translator = new OllamaStreamTranslator(response.Body, model, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredStreamTools);
         LocalApiCompletionResult streamed = await localApi.StreamOllamaAsync(WithStreaming(openAiRequest), translator, ct);
 
         if (streamed.StatusCode >= 400 && !translator.WroteAnyContent)
@@ -529,11 +530,21 @@ public static class OllamaCompatibilityEndpoints
             ? StatusCodes.Status400BadRequest
             : upstreamStatus;
 
-    private static bool RequestContainsTools(string openAiRequest)
+    internal static HashSet<string>? ReadOfferedStreamTools(string openAiRequest, JsonObject nativeRequest, bool includeLogprobs)
     {
         using JsonDocument document = JsonDocument.Parse(openAiRequest);
-        return document.RootElement.TryGetProperty("tools", out JsonElement tools)
-            && tools.ValueKind == JsonValueKind.Array && tools.GetArrayLength() > 0;
+        if (!document.RootElement.TryGetProperty("tools", out JsonElement tools) || tools.GetArrayLength() == 0) return null;
+        if (nativeRequest["think"] is not JsonValue think || !think.TryGetValue(out bool enabled) || enabled || includeLogprobs)
+            throw Unsupported("streaming tool calls", "set think=false without logprobs, or set stream=false");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement tool in tools.EnumerateArray())
+        {
+            string name = tool.GetProperty("function").GetProperty("name").GetString()!;
+            if (names.Count >= OllamaStreamToolProposals.MaximumCalls
+                || name.Length > OllamaStreamToolProposals.MaximumNameCharacters || !names.Add(name))
+                throw Unsupported("streaming tool definitions", "use distinct bounded function names or set stream=false");
+        }
+        return names;
     }
 
     private static string WithStreaming(string openAiRequest)
@@ -1055,7 +1066,7 @@ public static class OllamaCompatibilityEndpoints
         return payload.ToJsonString();
     }
 
-    private static JsonArray TranslateOpenAiToolCalls(JsonElement calls)
+    internal static JsonArray TranslateOpenAiToolCalls(JsonElement calls)
     {
         var result = new JsonArray();
         int index = 0;
