@@ -139,13 +139,63 @@ namespace PaRuX.Server.Tests
             var model = CodingTaskReviewModel.Parse(input);
             model.SetFileAccepted("fileB.cs", false);
 
-            string summary = model.FormatConfirmationSummary("MyProject", multiMode: false, isShadow: false);
+            string summary = model.CaptureSelection().FormatSingleRepositoryConfirmation("MyProject", isShadow: false);
 
             Assert.Contains("No git commit or push will be executed", summary);
             Assert.Contains("PaRuX will apply 1 accepted file(s) to repository 'MyProject'", summary);
             Assert.Contains("1 rejected file(s) skipped", summary);
             Assert.Contains("+ fileA.cs", summary);
             Assert.Contains("- fileB.cs", summary);
+        }
+
+        [Theory]
+        [InlineData(0, true, false)]
+        [InlineData(1, false, true)]
+        [InlineData(2, false, true)]
+        public void CapturedSelection_OnlyAllowsWholeSetWhenNoFileIsRejected(
+            int rejected, bool allowsWholeSet, bool selectionChanged)
+        {
+            var model = CodingTaskReviewModel.Parse(" a.cs | 2 +-\n b.cs | 3 ++-");
+            CodingReviewSelection original = model.CaptureSelection();
+            if (rejected >= 1) model.SetFileAccepted("a.cs", false);
+            if (rejected >= 2) model.SetFileAccepted("b.cs", false);
+            CodingReviewSelection current = model.CaptureSelection();
+
+            Assert.True(original.AllowsWholeSetApply);
+            Assert.Equal(new[] { "a.cs", "b.cs" }, original.AcceptedPaths);
+            Assert.Equal(allowsWholeSet, current.AllowsWholeSetApply);
+            Assert.Equal(rejected, current.RejectedPaths.Count);
+            Assert.Equal(!selectionChanged, original.Matches(current));
+            Assert.Throws<System.NotSupportedException>(() =>
+                ((IList<string>)original.AcceptedPaths)[0] = "changed.cs");
+        }
+
+        [Fact]
+        public void CapturedKnownEmptySelection_AllowsWholeReviewWithoutClaimingSelectedFiles()
+        {
+            var model = CodingTaskReviewModel.Parse(string.Empty);
+            CodingReviewSelection empty = model.CaptureSelection();
+            Assert.True(empty.AllowsWholeSetApply);
+            Assert.False(empty.HasFiles);
+            Assert.False(empty.Matches(null));
+            Assert.True(empty.Matches(model.CaptureSelection()));
+        }
+
+        [Fact]
+        public void CapturedSingleSelection_SummaryAndAcceptedPathsSurviveLiveCardMutation()
+        {
+            var model = CodingTaskReviewModel.Parse(" a.cs | 2 +-\n b.cs | 3 ++-");
+            model.SetFileAccepted("b.cs", false);
+            CodingReviewSelection selection = model.CaptureSelection();
+
+            model.SetFileAccepted("a.cs", false);
+            model.SetFileAccepted("b.cs", true);
+            string summary = selection.FormatSingleRepositoryConfirmation("Example", isShadow: true);
+            Assert.Equal(new[] { "a.cs" }, selection.AcceptedPaths);
+            Assert.Contains("+ a.cs", summary);
+            Assert.Contains("- b.cs", summary);
+            Assert.DoesNotContain("+ b.cs", summary);
+            Assert.False(selection.Matches(model.CaptureSelection()));
         }
 
         [Fact]

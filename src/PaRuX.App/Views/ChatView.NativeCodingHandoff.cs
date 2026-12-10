@@ -823,7 +823,7 @@ namespace PaRuX.Views
                 SetCodingActionHelp(undoButton, T(
                     "Undo the changes PaRuX applied if the affected files have not since changed.",
                     "Annulla le modifiche applicate da PaRuX se nel frattempo i file interessati non sono cambiati."));
-                applyButton.Click += async (_, _) => await ApplyReviewedChangesAsync(message, applyButton, undoButton);
+                applyButton.Click += async (_, _) => await ApplyReviewedChangesAsync(message, reviewModel, applyButton, undoButton);
                 undoButton.Click += async (_, _) => await UndoAppliedChangesAsync(message, applyButton, undoButton);
                 AutomationProperties.SetAutomationId(applyButton, "parux-coding-apply");
                 buttonRow.Children.Add(applyButton);
@@ -1302,7 +1302,7 @@ namespace PaRuX.Views
                 CodingTaskApplyAdmissionPolicy.TryGetVerifiedWorkspaceFingerprint(current, taskId));
         }
 
-        private async Task ApplyReviewedChangesAsync(ChatMessage message, Button applyButton, Button? undoButton = null)
+        private async Task ApplyReviewedChangesAsync(ChatMessage message, CodingTaskReviewModel reviewModel, Button applyButton, Button? undoButton = null)
         {
             ChatSession session = ChatSession.Current;
             if (message.CodeTaskId is not string taskId || string.IsNullOrWhiteSpace(taskId)
@@ -1312,6 +1312,12 @@ namespace PaRuX.Views
             XamlRoot? CurrentAnchor() => IsLoaded && applyButton.IsLoaded && ReferenceEquals(XamlRoot, applyButton.XamlRoot)
                 ? applyButton.XamlRoot : null;
             bool IsCurrent() => ownership.Matches(session.Conversation, CurrentAnchor());
+            bool ReviewModelStillCurrent() =>
+                _codingTaskReviewModels.TryGetValue(message, out CodingTaskReviewModel? current)
+                && ReferenceEquals(reviewModel, current);
+            void ShowReviewChanged() => ShowTransientStatus(T(
+                "The file review changed or is no longer available. Open it again before applying.",
+                "La revisione dei file è cambiata o non è più disponibile. Riaprila prima di applicare."));
             void OnAnchorUnloaded(object sender, RoutedEventArgs args) => ownership.Invalidate();
 
             // Navigation or an unloaded card invalidates this confirmation even if the user later returns.
@@ -1323,6 +1329,11 @@ namespace PaRuX.Views
             try
             {
                 if (!IsCurrent()) return;
+                if (!ReviewModelStillCurrent())
+                {
+                    ShowReviewChanged();
+                    return;
+                }
                 tookApplyLatch = true;
                 applyButton.IsEnabled = false;
                 bool admitted = await IsFreshCodingTaskApplyApprovedAsync(taskId);
@@ -1449,22 +1460,41 @@ namespace PaRuX.Views
                 }
 
                 if (!IsCurrent()) return;
-                CodingTaskReviewModel? reviewModel = _codingTaskReviewModels.TryGetValue(message, out CodingTaskReviewModel? rm) ? rm : null;
-                if (reviewModel != null && reviewModel.TotalFiles > 0 && reviewModel.NoneAccepted)
+                if (!ReviewModelStillCurrent())
+                {
+                    ShowReviewChanged();
+                    return;
+                }
+                CodingReviewSelection selection = reviewModel.CaptureSelection();
+                if (multiMode && !selection.AllowsWholeSetApply)
+                {
+                    ShowTransientStatus(T(
+                        "Applying across repositories requires all files. Accept all files or cancel without applying.",
+                        "Per applicare le modifiche a più repository devi accettare tutti i file. Accettali tutti oppure annulla senza applicare."));
+                    return;
+                }
+                if (selection.HasFiles && selection.AcceptedPaths.Count == 0)
                 {
                     ShowTransientStatus(T("No changes selected to apply.", "Nessuna modifica selezionata da applicare."));
                     return;
                 }
 
-                string confirmationText = reviewModel != null && reviewModel.TotalFiles > 0
-                    ? reviewModel.FormatConfirmationSummary(targetName, multiMode, isShadow)
-                    : (multiMode
-                        ? T("PaRuX will apply reviewed changes as uncommitted local modifications. No git commit or push will be executed.\n\n", "PaRuX applicherà le modifiche revisionate come modifiche locali non salvate su commit. Nessun git commit o push verrà eseguito.\n\n") + reviewText
+                bool SelectionStillCurrent()
+                {
+                    if (ReviewModelStillCurrent() && selection.Matches(reviewModel.CaptureSelection()))
+                        return true;
+                    ShowReviewChanged();
+                    return false;
+                }
+
+                string confirmationText = multiMode
+                    ? T("PaRuX will apply all reviewed changes across all repositories as uncommitted local modifications. No git commit or push will be executed.\n\n",
+                        "PaRuX applicherà tutte le modifiche revisionate in tutti i repository come modifiche locali non salvate su commit. Nessun git commit o push verrà eseguito.\n\n") + reviewText
+                    : selection.HasFiles
+                        ? selection.FormatSingleRepositoryConfirmation(targetName, isShadow)
                         : isShadow
-
-
                             ? T("Changes will be applied directly to folder '", "Le modifiche verranno applicate direttamente alla cartella '") + targetName + T("'. No git repository will be created in the folder.\n\n", "'. Nessun repository git verrà creato nella cartella.\n\n") + reviewText
-                            : T("Changes will be applied to the repository as uncommitted local modifications. No git commit or push will be executed.\n\n", "Le modifiche verranno applicate al repository come modifiche locali non salvate su commit. Nessun git commit o push verrà eseguito.\n\n") + reviewText);
+                            : T("Changes will be applied to the repository as uncommitted local modifications. No git commit or push will be executed.\n\n", "Le modifiche verranno applicate al repository come modifiche locali non salvate su commit. Nessun git commit o push verrà eseguito.\n\n") + reviewText;
 
                 var confirmation = new ContentDialog
                 {
@@ -1480,7 +1510,6 @@ namespace PaRuX.Views
                 if (!IsCurrent()) return;
                 Log.Write("Reviewed coding-task apply confirmation " + taskId + ": " + decision);
                 if (decision != ContentDialogResult.Primary) return;
-                var acceptedAtConfirmation = reviewModel != null && reviewModel.TotalFiles > 0 ? reviewModel.GetAcceptedPaths() : null;
                 (bool approvedNow, string? verifiedFingerprint) =
                     await GetFreshCodingTaskApplyApprovalAsync(taskId);
                 if (!IsCurrent()) return;
@@ -1501,6 +1530,7 @@ namespace PaRuX.Views
 
                 if (multiMode)
                 {
+                    if (!SelectionStillCurrent()) return;
                     if (!IsCurrent()) return;
                     MultiRepositoryApplyResult result = await MultiRepositoryApplyService.ApplyAsync(
                         repositories, worktree, CancellationToken.None, reviewedDiffFingerprint);
@@ -1530,10 +1560,11 @@ namespace PaRuX.Views
                         ShowTransientStatus(T("Repository authority is unavailable.", "Autorità del repository non disponibile."));
                         return;
                     }
+                    if (!SelectionStillCurrent()) return;
                     if (!IsCurrent()) return;
                     CodeApplyResult result = await CodeWorktreeApplyService.ApplyAsync(
                         repositoryRoot, worktree, CancellationToken.None, reviewedDiffFingerprint, verifiedFingerprint,
-                        acceptedAtConfirmation, taskId: taskId);
+                        selection.HasFiles ? selection.AcceptedPaths : null, taskId: taskId);
                     applied = result.Success;
                     if (!IsCurrent()) return;
                     Log.Write("Reviewed coding-task apply " + taskId + ": success=" + result.Success

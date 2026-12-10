@@ -62,6 +62,30 @@ class NativeCodingHandoffLocalizationTests(unittest.TestCase):
         )
         self.assertRegex(apply, r"if \(tookApplyLatch\)\s+\{\s+applyButton.IsEnabled = !applied;")
 
+    def test_full_confirmation_and_dispatch_share_selection_without_promising_partial_multi_apply(self):
+        apply = self.source.split("private async Task ApplyReviewedChangesAsync", 1)[1]
+        apply = apply.split("private async Task UndoAppliedChangesAsync", 1)[0]
+        self.assertIn("if (multiMode && !selection.AllowsWholeSetApply)", apply.split("new ContentDialog", 1)[0])
+        self.assertIn("ApplyReviewedChangesAsync(message, reviewModel, applyButton, undoButton)", self.source)
+        self.assertRegex(
+            apply,
+            r"TryGetValue\(message, out CodingTaskReviewModel\? current\)\s+&& ReferenceEquals\(reviewModel, current\);",
+        )
+        self.assertRegex(
+            apply,
+            r"if \(!ReviewModelStillCurrent\(\)\)\s+\{\s+ShowReviewChanged\(\);\s+return;\s+\}"
+            r"\s+CodingReviewSelection selection = reviewModel\.CaptureSelection\(\);",
+        )
+        self.assertIn("ReviewModelStillCurrent() && selection.Matches(reviewModel.CaptureSelection())", apply)
+        self.assertIn("all reviewed changes across all repositories", apply)
+        self.assertIn("selection.FormatSingleRepositoryConfirmation(targetName, isShadow)", apply)
+        self.assertIn("selection.HasFiles ? selection.AcceptedPaths : null, taskId: taskId", apply)
+        for service in ("MultiRepositoryApplyService", "CodeWorktreeApplyService"):
+            self.assertRegex(
+                apply,
+                rf"if \(!SelectionStillCurrent\(\)\) return;\s+if \(!IsCurrent\(\)\) return;\s+\w+ result = await {service}\.ApplyAsync\(",
+            )
+
     def test_existing_full_file_undo_is_bound_to_exact_typed_offer_and_chat(self):
         undo = self.source.split("private async Task UndoAppliedChangesAsync", 1)[1]
         undo = undo.split("private async Task ResolveUnresolvedShadowRecoveryAsync", 1)[0]

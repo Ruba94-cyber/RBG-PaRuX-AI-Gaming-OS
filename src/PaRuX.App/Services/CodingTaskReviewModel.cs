@@ -70,35 +70,7 @@ namespace PaRuX.Services
             return $"{AcceptedCount} of {TotalFiles} file(s) accepted ({RejectedCount} rejected).";
         }
 
-        public string FormatConfirmationSummary(string targetName, bool multiMode, bool isShadow)
-        {
-            int accepted = AcceptedCount;
-            int rejected = RejectedCount;
-            string targetDesc = multiMode
-                ? "across all repositories"
-                : isShadow
-                    ? $"to folder '{targetName}'"
-                    : $"to repository '{targetName}'";
-
-            string header = accepted == TotalFiles
-                ? $"PaRuX will apply all {accepted} reviewed file(s) {targetDesc} as uncommitted local modifications. No git commit or push will be executed."
-                : $"PaRuX will apply {accepted} accepted file(s) {targetDesc} as uncommitted local modifications ({rejected} rejected file(s) skipped). No git commit or push will be executed.";
-
-            IReadOnlyList<string> acceptedList = GetAcceptedPaths();
-            IReadOnlyList<string> rejectedList = GetRejectedPaths();
-
-            string body = string.Empty;
-            if (acceptedList.Count > 0)
-            {
-                body += "\n\nAccepted files:\n" + string.Join("\n", acceptedList.Select(p => "+ " + p));
-            }
-            if (rejectedList.Count > 0)
-            {
-                body += "\n\nRejected files (will not be modified):\n" + string.Join("\n", rejectedList.Select(p => "- " + p));
-            }
-
-            return header + body;
-        }
+        public CodingReviewSelection CaptureSelection() => new(Files);
 
         public static CodingTaskReviewModel Parse(string? reviewText)
         {
@@ -197,4 +169,46 @@ namespace PaRuX.Services
             return model;
         }
     }
+
+    /// <summary>Exact immutable selection displayed to the owner before they authorize a write.</summary>
+    public sealed class CodingReviewSelection
+    {
+        internal CodingReviewSelection(IEnumerable<CodingReviewFileItem> files)
+        {
+            var accepted = new List<string>();
+            var rejected = new List<string>();
+            foreach (CodingReviewFileItem file in files)
+                (file.IsAccepted ? accepted : rejected).Add(file.RelativePath);
+
+            AcceptedPaths = accepted.AsReadOnly();
+            RejectedPaths = rejected.AsReadOnly();
+        }
+
+        public IReadOnlyList<string> AcceptedPaths { get; }
+        public IReadOnlyList<string> RejectedPaths { get; }
+        public bool HasFiles => AcceptedPaths.Count > 0 || RejectedPaths.Count > 0;
+        public bool AllowsWholeSetApply => RejectedPaths.Count == 0;
+
+        public bool Matches(CodingReviewSelection? current) =>
+            current is not null
+            && AcceptedPaths.SequenceEqual(current.AcceptedPaths, StringComparer.Ordinal)
+            && RejectedPaths.SequenceEqual(current.RejectedPaths, StringComparer.Ordinal);
+
+        public string FormatSingleRepositoryConfirmation(string targetName, bool isShadow)
+        {
+            int accepted = AcceptedPaths.Count;
+            int rejected = RejectedPaths.Count;
+            string targetDesc = isShadow ? $"to folder '{targetName}'" : $"to repository '{targetName}'";
+
+            string header = rejected == 0
+                ? $"PaRuX will apply all {accepted} reviewed file(s) {targetDesc} as uncommitted local modifications. No git commit or push will be executed."
+                : $"PaRuX will apply {accepted} accepted file(s) {targetDesc} as uncommitted local modifications ({rejected} rejected file(s) skipped). No git commit or push will be executed.";
+            if (accepted > 0)
+                header += "\n\nAccepted files:\n" + string.Join("\n", AcceptedPaths.Select(path => "+ " + path));
+            if (rejected > 0)
+                header += "\n\nRejected files (will not be modified):\n" + string.Join("\n", RejectedPaths.Select(path => "- " + path));
+            return header;
+        }
+    }
+
 }

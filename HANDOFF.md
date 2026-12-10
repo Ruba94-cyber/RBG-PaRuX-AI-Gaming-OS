@@ -1,3 +1,17 @@
+## 2026-12-10 -- Use the exact confirmed file selection for coding apply
+
+- This commit (base `e29d9831`) binds the actual clicked card's
+  review model and exact immutable path selection to the dialog
+  and dispatch. A missing, replaced, or changed selection refuses.
+  Single-repository applies use the displayed accepted paths.
+  Multi-repository applies confirm the whole diff and refuse any
+  explicitly excluded file; partial multi-repository apply is
+  not implemented. Existing Git ownership and permissions are unchanged.
+- 58 managed Release tests passed; the Windows Git process-tree test
+  was NOT RUN. Seven plan contracts included. Twelve focused linked
+  selection tests and six Python source contracts passed; three
+  C# sources parsed. Native WinUI/FlaUI and user worktrees are NOT RUN.
+
 ## 2026-12-10 -- Audit Corporate publisher trust revocation
 
 - This commit (base `01fe3b51`) records the existing owner-only
