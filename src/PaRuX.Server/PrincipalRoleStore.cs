@@ -222,6 +222,58 @@ public sealed class PrincipalRoleStore
         return new(review.ReviewId, before.Expired, decision);
     }
 
+    internal CorporateUnpairedDeviceRules? ReviewUnpairedDeviceRules(RemoteAccessService remote) =>
+        ReviewUnpairedDeviceRules(remote.CaptureRoleReviewPairings, remote.IsRoleReviewPairingRevisionCurrent);
+
+    internal CorporateUnpairedDeviceRules? ReviewUnpairedDeviceRules(
+        Func<RemoteAccessService.RoleReviewPairings?> capture, Func<string, bool> remainsCurrent)
+    {
+        if (!_corporate || capture() is not { } before) return null;
+        CorporateUnpairedDeviceRules report;
+        lock (_gate)
+        {
+            if (!_healthy) return null;
+            var operators = new RuleReviewGroup();
+            var viewers = new RuleReviewGroup();
+            var blocked = new RuleReviewGroup();
+            DateTime now = DateTime.UtcNow;
+            foreach (PrincipalRoleEntry entry in _items)
+            {
+                if (!entry.PrincipalId.StartsWith("device:", StringComparison.Ordinal)
+                    || before.DeviceIds.Contains(entry.PrincipalId["device:".Length..])) continue;
+
+                RuleReviewGroup? group = entry.Role switch
+                {
+                    PrincipalRoles.Operator => operators,
+                    PrincipalRoles.Viewer => viewers,
+                    PrincipalRoles.Blocked => blocked,
+                    _ => null
+                };
+                if (group is null) return null;
+                group.Count++;
+                if (entry.GrantedUtc != default && entry.GrantedUtc.Kind == DateTimeKind.Utc && entry.GrantedUtc <= now)
+                {
+                    group.ConfirmedDates++;
+                    if (group.Earliest is null || entry.GrantedUtc < group.Earliest)
+                        group.Earliest = entry.GrantedUtc;
+                }
+            }
+            report = new(operators.Build(), viewers.Build(), blocked.Build());
+        }
+        // Same generation must bracket the policy read; do not nest store locks
+        // or turn an unknown inventory into a claim of absence.
+        return remainsCurrent(before.Revision) ? report : null;
+    }
+
+    private sealed class RuleReviewGroup
+    {
+        internal int Count;
+        internal int ConfirmedDates;
+        internal DateTime? Earliest;
+
+        internal CorporateUnpairedRuleGroup Build() => new(Count, ConfirmedDates, Earliest);
+    }
+
     private string RoleOfLocked(string principalId)
     {
         if (!_healthy || !ValidPrincipal(principalId)) return PrincipalRoles.Blocked;

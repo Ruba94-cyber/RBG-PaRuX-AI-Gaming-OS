@@ -1,3 +1,8 @@
+## 2026-12-10 -- Separate unpaired Corporate grants from protective blocks in owner review
+
+This commit (base `18ab806`) adds a local read-only Corporate owner review grouped by stored role, with the oldest confirmed date and unknown-date count per group. Existing and expired pairings remain known, non-device rules are excluded, and no identities or permissions change. A changed or unreadable registry gives no verified aggregate.
+Four named local store and wire cases, three adjacent Corporate device review regressions and seven plan contracts passed. Native WinUI, actual HTTP and physical Corporate acceptance: NOT RUN.
+
 ## 2026-12-10 -- Fit a chat image to a transparent canvas as a verified copy
 
 This commit (base `9e4638a`) adds explicit transparent canvas padding using the current exact local image and same-chat scope. It preserves the decoded pixel colors and alpha, refuses an oversized or unchanged canvas, and never modifies the original. Encoded PNG readback must match before the existing scoped copy publisher runs.

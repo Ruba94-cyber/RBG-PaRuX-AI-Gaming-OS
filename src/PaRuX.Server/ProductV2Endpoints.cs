@@ -178,6 +178,15 @@ public static class ProductV2Endpoints
             return explanation is null ? Results.Conflict() : Results.Ok(explanation);
         }).RequireDesktopOwner();
 
+        app.MapGet("/api/v2/roles/unpaired-rule-review", (
+            PrincipalRoleStore roles, RemoteAccessService remote, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!CorporateMode.IsActive) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var report = roles.ReviewUnpairedDeviceRules(remote);
+            return report is null ? Results.Conflict() : Results.Ok(report);
+        }).RequireDesktopOwner();
+
         app.MapPut("/api/v2/roles", (SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context) =>
             SetPrincipalRole(request, roles, context)).RequireDesktopOwner();
 

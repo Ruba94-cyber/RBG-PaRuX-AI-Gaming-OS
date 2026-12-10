@@ -67,6 +67,17 @@ namespace PaRuX.Services
                 ?? throw new LocalAiException("Device access explanation unavailable.");
         }
 
+        public async Task<CorporateUnpairedDeviceRules> ReviewUnpairedDeviceRulesAsync(CancellationToken ct)
+        {
+            using HttpRequestMessage request = await Build(HttpMethod.Get, "/api/v2/roles/unpaired-rule-review", null, ct).ConfigureAwait(false);
+            using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (response.StatusCode != System.Net.HttpStatusCode.OK)
+                throw new LocalAiException("Unpaired device rule review unavailable.");
+            await response.Content.LoadIntoBufferAsync(2048, ct).ConfigureAwait(false);
+            return await response.Content.ReadFromJsonAsync<CorporateUnpairedDeviceRules>(DeviceReviewJson, ct).ConfigureAwait(false)
+                ?? throw new LocalAiException("Unpaired device rule review unavailable.");
+        }
+
         public Task<RemoteAccessStatus> RemoteStatusAsync(CancellationToken ct) => Get<RemoteAccessStatus>("/api/v1/remote/status", ct);
 
         public Task<XInputShimStatus> XInputShimStatusAsync(CancellationToken ct) => Get<XInputShimStatus>("/api/v1/gaming/xinput-shim", ct);

@@ -537,6 +537,23 @@ public sealed class RemoteAccessService
         }
     }
 
+    internal sealed record RoleReviewPairings(string Revision, IReadOnlySet<string> DeviceIds);
+
+    internal RoleReviewPairings? CaptureRoleReviewPairings()
+    {
+        lock (_gate)
+        {
+            if (!CanReviewPairingRegistry()) return null;
+            return new(_pairingReviewRevision, _document.Devices.Select(row => row.Id).ToHashSet(StringComparer.Ordinal));
+        }
+    }
+
+    internal bool IsRoleReviewPairingRevisionCurrent(string revision)
+    {
+        lock (_gate) return string.Equals(_pairingReviewRevision, revision, StringComparison.Ordinal)
+            && CanReviewPairingRegistry();
+    }
+
     private bool CanReviewPairingRegistry()
     {
         if (_unreadableReason is not null || _document.Devices.Count > CorporateExpiredPairingInventory.MaxPairings)

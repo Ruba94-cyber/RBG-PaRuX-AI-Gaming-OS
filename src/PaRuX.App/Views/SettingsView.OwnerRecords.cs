@@ -98,6 +98,8 @@ namespace PaRuX.Views
         private StackPanel? _rolesSection;
         private long _rolesExplanationGeneration;
         private readonly List<Action> _retireDeviceExplanations = new();
+        private Button? _reviewUnpairedRules;
+        private TextBlock? _unpairedRuleReport;
 
         /// <summary>Read-only access for a paired device: the owner picks, per device, between full access and looking only.</summary>
         private StackPanel BuildRolesSection()
@@ -115,7 +117,10 @@ namespace PaRuX.Views
             });
             AutomationProperties.SetAutomationId(section, "Settings_Roles_Section");
             if (CorporateMode.IsActive)
+            {
                 section.Children.Add(BuildExpiredPairingReviewButton(section));
+                AddUnpairedRuleReview(section);
+            }
             _ = RefreshRolesAsync();
             return section;
         }
@@ -296,10 +301,75 @@ namespace PaRuX.Views
             }
         }
 
+        private void AddUnpairedRuleReview(StackPanel section)
+        {
+            var button = new Button
+            {
+                Content = T("Review rules without a pairing", "Rivedi le regole senza abbinamento")
+            };
+            var text = Line(string.Empty, 0.8);
+            text.Visibility = Visibility.Collapsed;
+            AutomationProperties.SetAutomationId(button, "Settings_Roles_ReviewUnpairedRules");
+            AutomationProperties.SetAutomationId(text, "Settings_Roles_UnpairedRuleReport");
+            AutomationProperties.SetLiveSetting(text, AutomationLiveSetting.Polite);
+            _reviewUnpairedRules = button;
+            _unpairedRuleReport = text;
+            section.Children.Add(button);
+            section.Children.Add(text);
+            button.Click += async (_, _) =>
+            {
+                if (!button.IsEnabled || !button.IsLoaded || section.Visibility != Visibility.Visible) return;
+                long generation = _rolesExplanationGeneration;
+                bool IsCurrent() => generation == _rolesExplanationGeneration && button.IsLoaded &&
+                    section.Visibility == Visibility.Visible && ReferenceEquals(_reviewUnpairedRules, button);
+                button.IsEnabled = false;
+                text.Text = T("Checking saved rules against the local pairing registry…",
+                    "Verifica delle regole salvate rispetto al registro locale degli abbinamenti…");
+                text.Visibility = Visibility.Visible;
+                try
+                {
+                    var report = await OwnerRecordsClient.Current.ReviewUnpairedDeviceRulesAsync(CancellationToken.None);
+                    if (!IsCurrent()) return;
+                    if (!report.IsValid()) throw new InvalidOperationException();
+                    text.Text = DescribeUnpairedRuleGroup("Operator", report.Operator)
+                        + "\n" + DescribeUnpairedRuleGroup("Viewer", report.Viewer)
+                        + "\n" + DescribeUnpairedRuleGroup(T("Explicit block", "Blocco esplicito"), report.Blocked)
+                        + "\n" + T("These rules have no matching record in the reviewed local pairing registry. They are not active connections; nothing was changed.",
+                            "Queste regole non corrispondono ad alcuna voce nel registro locale verificato. Non sono connessioni attive; nulla è stato modificato.");
+                }
+                catch (Exception)
+                {
+                    if (IsCurrent()) text.Text = T("Saved rules without a pairing could not be verified. Refresh and check again.",
+                        "Impossibile verificare le regole salvate senza abbinamento. Aggiorna e riprova.");
+                }
+                finally { if (IsCurrent()) button.IsEnabled = true; }
+            };
+        }
+
+        private static string DescribeUnpairedRuleGroup(string label, CorporateUnpairedRuleGroup group)
+        {
+            string line = $"{label}: {group.Count}";
+            if (group.EarliestConfirmedUtc is { } utc)
+            {
+                string date = utc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                line += T($" · earliest confirmed date: {date} UTC", $" · prima data confermata: {date} UTC");
+            }
+            if (group.ConfirmedDates < group.Count)
+                line += T($" · dates not confirmed: {group.Count - group.ConfirmedDates}",
+                    $" · date non confermate: {group.Count - group.ConfirmedDates}");
+            return line;
+        }
+
         private void RetireDeviceExplanations()
         {
             _rolesExplanationGeneration++;
             foreach (Action retire in _retireDeviceExplanations) retire();
+            if (_reviewUnpairedRules is { } button) button.IsEnabled = true;
+            if (_unpairedRuleReport is { } report)
+            {
+                report.Text = string.Empty;
+                report.Visibility = Visibility.Collapsed;
+            }
         }
 
         private Action<bool>? AddDeviceAccessExplanation(StackPanel controls, PairedDeviceInfo device, Func<bool> isCurrentRow)
