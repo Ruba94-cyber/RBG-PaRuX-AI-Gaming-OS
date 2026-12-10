@@ -57,6 +57,74 @@ public sealed class ExternalChatTokenUsageTests
     }
 
     [Fact]
+    public void External_accounting_waits_for_dispatch_and_reads_one_multiline_report()
+    {
+        var dispatch = new ExternalChatSseDispatch();
+        Assert.Null(dispatch.AcceptTerminatedLine("data: {\"choices\":[],"));
+        Assert.Null(dispatch.AcceptTerminatedLine(": provider heartbeat"));
+        Assert.Null(dispatch.AcceptTerminatedLine(
+            "data: \"usage\":{\"prompt_tokens\":24,\"completion_tokens\":3,\"total_tokens\":27}}"));
+        Assert.True(dispatch.HasPendingMessage);
+
+        string report = Assert.IsType<string>(dispatch.AcceptTerminatedLine(string.Empty));
+        Assert.False(dispatch.HasPendingMessage);
+        Assert.Equal(24, ExternalChatTokenUsage.ReadFinalReport(report)?.Prompt);
+        Assert.Null(dispatch.AcceptTerminatedLine("data: [DONE]"));
+        Assert.True(dispatch.HasPendingMessage);
+        Assert.Equal("[DONE]", dispatch.AcceptTerminatedLine(string.Empty));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Custom_event_cannot_supply_standard_usage_or_done_and_clears_on_dispatch(bool namedBeforeData)
+    {
+        var dispatch = new ExternalChatSseDispatch();
+        if (namedBeforeData) Assert.Null(dispatch.AcceptTerminatedLine("event: diagnostic"));
+        Assert.Null(dispatch.AcceptTerminatedLine("data: [DONE]"));
+        if (!namedBeforeData) Assert.Null(dispatch.AcceptTerminatedLine("event: diagnostic"));
+        Assert.False(dispatch.HasPendingMessage);
+        Assert.Null(dispatch.AcceptTerminatedLine(string.Empty));
+
+        Assert.Null(dispatch.AcceptTerminatedLine("event: message"));
+        Assert.Null(dispatch.AcceptTerminatedLine("data: " + Report("{\"cached_tokens\":7}")));
+        string report = Assert.IsType<string>(dispatch.AcceptTerminatedLine(string.Empty));
+        Assert.Equal(7, ExternalChatTokenUsage.ReadFinalReport(report)?.CachedPrompt);
+    }
+
+    [Fact]
+    public void A_dispatched_error_event_is_a_provider_failure_not_a_success_marker()
+    {
+        var dispatch = new ExternalChatSseDispatch();
+        Assert.Null(dispatch.AcceptTerminatedLine("event: error"));
+        Assert.Null(dispatch.AcceptTerminatedLine("data: [DONE]"));
+        Assert.True(dispatch.HasPendingMessage);
+        Assert.Throws<ExternalChatSseErrorEventException>(() => dispatch.AcceptTerminatedLine(string.Empty));
+    }
+
+    [Fact]
+    public void Multiple_json_values_in_one_event_cannot_certify_any_usage()
+    {
+        var dispatch = new ExternalChatSseDispatch();
+        Assert.Null(dispatch.AcceptTerminatedLine("data: " + Report("{\"cached_tokens\":7}")));
+        Assert.Null(dispatch.AcceptTerminatedLine("data: " + Report("{\"cached_tokens\":8}")));
+        string eventData = Assert.IsType<string>(dispatch.AcceptTerminatedLine(string.Empty));
+        Assert.Null(ExternalChatTokenUsage.ReadFinalReport(eventData));
+    }
+
+    [Fact]
+    public void External_sse_aggregate_character_and_field_bounds_cannot_be_bypassed_by_continuations()
+    {
+        var dispatch = new ExternalChatSseDispatch();
+        Assert.Null(dispatch.AcceptTerminatedLine("data: " + new string('x', BoundedSseLineReader.MaximumLineCharacters - 1)));
+        Assert.Throws<SseLineTooLongException>(() => dispatch.AcceptTerminatedLine("data: y"));
+        var many = new ExternalChatSseDispatch();
+        for (int i = 0; i < ExternalChatSseDispatch.MaximumDataFields; i++)
+            Assert.Null(many.AcceptTerminatedLine("data"));
+        Assert.Throws<SseLineTooLongException>(() => many.AcceptTerminatedLine("data"));
+    }
+
+    [Fact]
     public void External_stream_wires_only_its_validated_final_report_to_the_bridge()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
@@ -64,6 +132,8 @@ public sealed class ExternalChatTokenUsageTests
         Assert.NotNull(root);
         string server = Path.Combine(root.FullName, "src", "PaRuX.Server");
         string provider = File.ReadAllText(Path.Combine(server, "OpenAiCompatibleProviderService.cs"));
+        Assert.Contains("dispatch.AcceptTerminatedLine(line)", provider, StringComparison.Ordinal);
+        Assert.Contains("streamAccountingConsistent &= !dispatch.HasPendingMessage", provider, StringComparison.Ordinal);
         Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data)", provider, StringComparison.Ordinal);
         Assert.Contains("ExternalUsage = streamAccountingConsistent ? usage : null", provider, StringComparison.Ordinal);
         string bridge = File.ReadAllText(Path.Combine(server, "LocalInferenceChatBridge.cs"));

@@ -640,6 +640,7 @@ public sealed class OpenAiCompatibleProviderService
 
             using var reader = new StreamReader(body, Encoding.UTF8);
             var bounded = new BoundedSseLineReader(reader);
+            var dispatch = new ExternalChatSseDispatch();
             int total = 0;
             bool finished = false;
             bool usageSeen = false;
@@ -682,9 +683,24 @@ public sealed class OpenAiCompatibleProviderService
                 }
                 idle.CancelAfter(IdleTimeout);
 
-                if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
-                string data = line.Length > 5 ? line[5..].TrimStart() : string.Empty;
-                if (data.Length == 0) continue;
+                string? data;
+                try { data = dispatch.AcceptTerminatedLine(line); }
+                catch (SseLineTooLongException)
+                {
+                    data = null;
+                    readError = "The local server returned an answer frame larger than PaRuX accepts.";
+                }
+                catch (ExternalChatSseErrorEventException)
+                {
+                    data = null;
+                    readError = target.DisplayName + " reported an error while answering.";
+                }
+                if (readError != null)
+                {
+                    yield return new LocalInferenceChunk(null, null, false, readError);
+                    yield break;
+                }
+                if (string.IsNullOrWhiteSpace(data)) continue;
                 if (data == "[DONE]")
                 {
                     yield return new LocalInferenceChunk(null, null, true) { ExternalUsage = streamAccountingConsistent ? usage : null };
@@ -746,6 +762,9 @@ public sealed class OpenAiCompatibleProviderService
 
             // Some servers close the stream after the last chunk without "[DONE]". That is complete only when a
             // finish reason was seen; otherwise the answer was cut off and must not be shown as finished.
+            // Do not certify a completed reply's accounting if an undispatched
+            // message remains: it may have changed output or reported usage.
+            streamAccountingConsistent &= !dispatch.HasPendingMessage;
             yield return finished
                 ? new LocalInferenceChunk(null, null, true) { ExternalUsage = streamAccountingConsistent ? usage : null }
                 : new LocalInferenceChunk(null, null, false, target.DisplayName + " ended the answer before finishing it.");

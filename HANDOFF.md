@@ -1,3 +1,12 @@
+## 2026-12-10 -- Account for external Chat only from complete SSE messages
+
+- This commit (base `40b7e3d`) assembles a bounded SSE message
+  before parsing its text, finish or usage. Named custom events
+  cannot finish the answer or contribute counts, named errors
+  fail with a safe notice, and pending final reports are unverified.
+- Seventeen named source-linked checks and seven plan contracts
+  passed. Real provider, transport and native Windows: NOT RUN.
+
 ## 2026-12-10 -- Require complete HDR inventory for per-game readiness
 
 - This commit (base `6cbb94c`) refuses an unverified per-game HDR
