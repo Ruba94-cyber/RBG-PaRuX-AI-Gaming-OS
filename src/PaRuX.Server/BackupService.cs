@@ -1116,15 +1116,16 @@ public sealed class BackupService
         return Convert.ToInt32(command.ExecuteScalar());
     }
 
-    private static void BackupSqliteFileTo(string sourcePath, string destinationPath)
+    internal static void BackupSqliteFileTo(string sourcePath, string destinationPath)
     {
         using var source = CreateFileConnection(sourcePath, SqliteOpenMode.ReadOnly);
         source.Open();
         if (File.Exists(destinationPath)) File.Delete(destinationPath);
-        using var destination = CreateFileConnection(destinationPath, SqliteOpenMode.ReadWriteCreate, pooling: true);
+        // A unique staging file is never reused. Close its native handle even
+        // if SQLite throws midway through the backup; do not touch other pools.
+        using var destination = CreateFileConnection(destinationPath, SqliteOpenMode.ReadWriteCreate, pooling: false);
         destination.Open();
         source.BackupDatabase(destination);
-        SqlitePoolIsolation.ReleaseBackupDestination(destination);
     }
 
     private void ReplaceClientHistoryFile(string sourcePath)

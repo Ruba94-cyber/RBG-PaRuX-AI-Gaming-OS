@@ -1,3 +1,15 @@
+## 2026-12-10 -- Do not pool a one-shot client-history backup destination
+
+- This commit (base `1fb59dc5`) opens the client-history
+  staging destination without pooling so failure cannot retain
+  that staging handle in its pool. Source and unrelated pools
+  are unchanged. The fixture detects the previous lingering
+  descriptor on Linux and verifies a successful retry.
+- 65 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. The linked SQLite
+  failure/retry case and two C# syntax parses passed.
+  Windows file deletion and actual user backup are NOT RUN.
+
 ## 2026-12-10 -- Recheck the local design model size floor before loading
 
 - This commit (base `f1534800`) applies the existing positive
