@@ -614,9 +614,10 @@ namespace PaRuX.Views
 
         private void RefreshCodeFolderLabel()
         {
-            string? root = string.IsNullOrWhiteSpace(ProjectWorkspaceSession.Current.ProjectId)
-                ? SettingsStore.Current.Data.AgentCodingWorkspaceRoot
-                : ProjectWorkspaceSession.Current.RepositoryRoot;
+            string? root = SelectedSavedSymbolsRepository();
+            SavedRepoSymbolsButton.Visibility = !CorporateMode.IsActive && !ChatSession.Current.Conversation.IsIncognito
+                && SavedRepoSymbolSearchPolicy.RepositoryKey(root) != null
+                ? Visibility.Visible : Visibility.Collapsed;
             bool hasFolder = !string.IsNullOrWhiteSpace(root);
             string name = hasFolder ? Path.GetFileName(root!.TrimEnd(Path.DirectorySeparatorChar)) : string.Empty;
             CodeFolderLabel.Text = name.Length == 0 ? T("Choose code folder", "Scegli la cartella di codice") : name;

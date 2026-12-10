@@ -1,3 +1,15 @@
+## 2026-12-10 -- Browse saved repository symbols without starting a model or indexing
+
+- This commit (base `7977377`) adds explicit Desktop Owner
+  inspection of saved symbols in the exact selected repository.
+  It uses a read-only SQLite query, with no row write, schema
+  migration, workspace file open, or model/index execution. The
+  same view, scope and query must remain current.
+- Eight named local SQLite fixtures and seven plan contracts
+  passed. The scoped endpoint and client wiring compiled with
+  inert boundaries; UI syntax and XAML parsed. Actual Core route,
+  native WinUI, LSP and Windows 50,000-file acceptance: NOT RUN.
+
 ## 2026-12-10 -- Refuse unsupported GGUF training inputs without starting a job
 
 - This commit (base `fb319cb`) rejects a GGUF file selector in

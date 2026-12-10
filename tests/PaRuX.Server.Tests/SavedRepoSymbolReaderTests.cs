@@ -1,0 +1,153 @@
+using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
+using PaRuX.Contracts;
+using PaRuX.Server.ContextGraph;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class SavedRepoSymbolReaderTests : IDisposable
+{
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("parux-saved-symbols-");
+    private const string Exact = "fixture-root";
+    private string Database => Path.Combine(_root.FullName, "context-graph.db");
+
+    [Fact]
+    public void Missing_store_is_not_initialized()
+    {
+        Assert.Equal("not_indexed", Read("thing").Status);
+        Assert.False(File.Exists(Database));
+        Assert.Empty(_root.EnumerateFileSystemInfos());
+    }
+
+    [Fact]
+    public void Existing_store_never_migrates_an_unsupported_schema()
+    {
+        using (var db = OpenFixture())
+        {
+            using var command = db.CreateCommand();
+            command.CommandText = "CREATE TABLE other(id TEXT);";
+            command.ExecuteNonQuery();
+        }
+        string before = Hash();
+        var view = Read("thing");
+        Assert.Equal("unavailable", view.Status);
+        Assert.Empty(view.Symbols);
+        Assert.Equal(before, Hash());
+    }
+
+    [Fact]
+    public void Unicode_names_use_a_literal_match_inside_only_the_exact_saved_scope()
+    {
+        using (var db = CreateSchema())
+        {
+            Add(db, Exact, "src/one.cs", "Prüfen", """{"relativePath":"src/one.cs","line":9}""");
+            Add(db, Exact, "src/two.cs", "Prüfen%", """{"relativePath":"src/two.cs","line":10}""");
+            Add(db, Exact + "::other", "src/foreign.cs", "Prüfen%", null);
+            Add(db, Exact + "-other", "foreign.py", "Prüfen%", null);
+            Add(db, Exact, "../broken.cs", "Prüfen%", null);
+        }
+        string before = Hash();
+        var result = Read("PRÜFEN%");
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "PRÜFEN%"));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "stale-query"));
+        Assert.Equal(new("Prüfen%", "src/two.cs", 10), Assert.Single(result.Symbols));
+        Assert.False(result.Truncated);
+        Assert.Equal(before, Hash());
+    }
+
+    [Fact]
+    public void Ambiguous_or_foreign_line_metadata_is_never_displayed_as_a_location()
+    {
+        using (var db = CreateSchema())
+        {
+            Add(db, Exact, "x.cs", "SampleA", """{"relativePath":"x.cs","line":2,"line":4}""");
+            Add(db, Exact, "y.cs", "SampleB", """{"relativePath":"z.cs","line":3}""");
+            Add(db, Exact, "z.cs", "SampleC", """{"relativePath":"z.cs","line":5}""");
+        }
+        Assert.Equal(new int?[] { null, null, 5 }, Read("sample").Symbols.Select(symbol => symbol.IndexedLine));
+    }
+
+    [Fact]
+    public void Empty_matches_are_distinct_from_a_foreign_or_unindexed_scope()
+    {
+        using (var db = CreateSchema()) Add(db, Exact, "x.cs", "x", null, type: "file");
+        Assert.Equal("indexed", Read("absent").Status);
+        Assert.Empty(Read("absent").Symbols);
+        Assert.Equal("not_indexed", SavedRepoSymbolReader.Read(Database, Exact + "-other", "x", default).Status);
+    }
+
+    [Fact]
+    public void Result_count_and_scope_receipt_are_bounded()
+    {
+        using (var db = CreateSchema())
+            for (int i = 29; i >= 0; i--)
+                Add(db, Exact, $"s{i:00}.cs", $"Item{i:00}", null);
+        var result = Read("item");
+        Assert.True(result.Truncated);
+        Assert.Equal(25, result.Symbols.Count);
+        Assert.Equal("Item00", result.Symbols[0].Name);
+        Assert.Equal("Item24", result.Symbols[^1].Name);
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, "other", "item"));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result with { Symbols = [new("Item", "../x.cs", 5)] }, Exact, "item"));
+    }
+
+    [Fact]
+    public void Read_only_WAL_connection_sees_saved_index_without_rewriting_graph_rows()
+    {
+        using var db = CreateSchema();
+        using var pragma = db.CreateCommand();
+        pragma.CommandText = "PRAGMA journal_mode=WAL;";
+        Assert.Equal("wal", pragma.ExecuteScalar());
+        Add(db, Exact, "source.cs", "Seen", null);
+        string before = Hash();
+        string walBefore = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Database + "-wal")));
+        Assert.Equal("Seen", Assert.Single(Read("seen").Symbols).Name);
+        Assert.Equal(before, Hash());
+        Assert.Equal(walBefore, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Database + "-wal"))));
+    }
+
+    [Fact]
+    public void Invalid_or_cancelled_input_does_not_admit_a_read()
+    {
+        Assert.Null(SavedRepoSymbolSearchPolicy.NormalizeQuery("a\nb"));
+        Assert.Null(SavedRepoSymbolSearchPolicy.NormalizeQuery("abc\u202Edef"));
+        Assert.Null(SavedRepoSymbolSearchPolicy.RepositoryKey("relative/path"));
+        Assert.Throws<OperationCanceledException>(() => SavedRepoSymbolReader.Read(
+            Database, Exact, "item", new CancellationToken(canceled: true)));
+        Assert.False(File.Exists(Database));
+    }
+
+    private SavedRepoSymbolSearchResult Read(string query) => SavedRepoSymbolReader.Read(Database, Exact, query, default);
+    private string Hash() => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Database)));
+    private SqliteConnection OpenFixture()
+    {
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
+        db.Open();
+        return db;
+    }
+
+    private SqliteConnection CreateSchema()
+    {
+        SqliteConnection db = OpenFixture();
+        using var command = db.CreateCommand();
+        command.CommandText = "CREATE TABLE context_entities(id TEXT, entity_type TEXT, name TEXT, metadata_json TEXT, source TEXT);"
+            + "CREATE INDEX ix_context_entities_source ON context_entities(source);";
+        command.ExecuteNonQuery();
+        return db;
+    }
+
+    private static void Add(SqliteConnection db, string root, string file, string name, string? metadata, string type = "symbol")
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "INSERT INTO context_entities VALUES ($id,$type,$name,$metadata,$source);";
+        cmd.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("N"));
+        cmd.Parameters.AddWithValue("$type", type);
+        cmd.Parameters.AddWithValue("$name", name);
+        cmd.Parameters.AddWithValue("$metadata", (object?)metadata ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$source", "repo-index:" + root + "::" + file);
+        cmd.ExecuteNonQuery();
+    }
+
+    public void Dispose() => _root.Delete(recursive: true);
+}

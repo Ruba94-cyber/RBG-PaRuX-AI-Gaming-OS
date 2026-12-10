@@ -1,0 +1,109 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using PaRuX.Contracts;
+
+namespace PaRuX.Server.ContextGraph;
+
+/// <summary>Searches only the saved graph. Opening a missing or old store must not create or migrate it.</summary>
+internal static class SavedRepoSymbolReader
+{
+    private const string ExactSource = "source >= $lower AND source < $upper AND substr(source, 1, length($lower)) = $lower";
+    private const string Relative = "substr(source, length($lower) + 1)";
+
+    internal static SavedRepoSymbolSearchResult Read(string databasePath, string key, string query, CancellationToken ct)
+    {
+        string prefix = "repo-index:" + key + "::";
+        string tag = SavedRepoSymbolSearchPolicy.ScopeTag(key);
+        SavedRepoSymbolSearchResult Empty(string status) => new(tag, status, [], false);
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            FileAttributes attributes = File.GetAttributes(databasePath);
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                return Empty("unavailable");
+
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Cache = SqliteCacheMode.Private,
+                Pooling = false, DefaultTimeout = 1
+            }.ToString());
+            connection.Open();
+            ct.ThrowIfCancellationRequested();
+            // Use one read transaction for both the index-presence check and the result.
+            using var transaction = connection.BeginTransaction(deferred: true);
+            connection.CreateFunction<string, bool>("parux_saved_path", path =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return SavedRepoSymbolSearchPolicy.IsSafeRelativePath(path);
+            }, isDeterministic: true);
+            connection.CreateFunction<string, bool>("parux_saved_name", name =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return SavedRepoSymbolSearchPolicy.IsSafeName(name) && name.Contains(query, StringComparison.OrdinalIgnoreCase);
+            }, isDeterministic: true);
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.Parameters.AddWithValue("$lower", prefix);
+            command.Parameters.AddWithValue("$upper", prefix[..^1] + ";");
+            // Validate the suffix, not just a prefix: a different repository key can itself contain "::" on Unix.
+            command.CommandText = "SELECT EXISTS(SELECT 1 FROM context_entities WHERE +entity_type IN ('file','symbol') AND "
+                + ExactSource + " AND parux_saved_path(" + Relative + "));";
+            if (command.ExecuteScalar() is not long exists || exists != 1) return Empty("not_indexed");
+            ct.ThrowIfCancellationRequested();
+
+            command.Parameters.AddWithValue("$limit", SavedRepoSymbolSearchPolicy.MaximumResults + 1);
+            command.CommandText = "SELECT name, " + Relative
+                + ", CASE WHEN length(metadata_json) <= 65536 THEN metadata_json ELSE NULL END FROM context_entities"
+                + " WHERE +entity_type = 'symbol' AND " + ExactSource + " AND parux_saved_path(" + Relative + ")"
+                + " AND parux_saved_name(name) ORDER BY name COLLATE NOCASE, source COLLATE BINARY, id COLLATE BINARY LIMIT $limit;";
+            using var reader = command.ExecuteReader();
+            var results = new List<SavedRepoSymbol>(SavedRepoSymbolSearchPolicy.MaximumResults);
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                if (results.Count == SavedRepoSymbolSearchPolicy.MaximumResults)
+                    return new(tag, "indexed", results, true);
+                string path = reader.GetString(1);
+                results.Add(new(reader.GetString(0), path, reader.IsDBNull(2) ? null : ExactLine(reader.GetString(2), path)));
+            }
+            return new(tag, "indexed", results, false);
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return Empty("not_indexed");
+        }
+        catch (Exception error) when (error is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Empty("unavailable");
+        }
+    }
+
+    private static int? ExactLine(string metadata, string relativePath)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(metadata);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            int paths = 0, lines = 0;
+            int? observed = null;
+            foreach (JsonProperty property in document.RootElement.EnumerateObject())
+            {
+                if (property.NameEquals("relativePath"))
+                {
+                    if (++paths != 1 || property.Value.ValueKind != JsonValueKind.String ||
+                        property.Value.GetString() != relativePath) return null;
+                }
+                else if (property.NameEquals("line"))
+                {
+                    if (++lines != 1 || property.Value.ValueKind != JsonValueKind.Number ||
+                        !property.Value.TryGetInt32(out int line) ||
+                        line is <= 0 or > SavedRepoSymbolSearchPolicy.MaximumIndexedLine) return null;
+                    observed = line;
+                }
+            }
+            return paths == 1 ? observed : null;
+        }
+        catch (JsonException) { return null; }
+    }
+}

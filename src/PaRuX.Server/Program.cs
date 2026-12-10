@@ -2636,6 +2636,37 @@ app.MapPost("/api/v1/repo-index/search", (RepoContextSearchRequest request, Repo
     return Results.Ok(index.SearchContext(request.RepositoryPath, request.GoalText, request.MaxFiles, request.MaxSymbols));
 }).RequireDesktopOwner();
 
+app.MapPost("/api/v1/repo-index/saved-symbols", (SavedRepoSymbolSearchRequest request,
+    ContextGraphStore graph, LocalRuntimeService runtime, CancellationToken ct) =>
+{
+    ct.ThrowIfCancellationRequested();
+    if (CorporateMode.IsActive) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    CancellationToken gaming = runtime.GamingCancellationToken;
+    if (runtime.GamingMode || gaming.IsCancellationRequested)
+        return GamingHardOff.Conflict(new UnavailableDuringGamingException("Saved symbol search is unavailable during Gaming Mode."));
+    string? key = SavedRepoSymbolSearchPolicy.RepositoryKey(request.RepositoryPath);
+    string? query = SavedRepoSymbolSearchPolicy.NormalizeQuery(request.Query);
+    if (key is null || query is null) return Results.BadRequest(new { error = "invalid_saved_symbol_search" });
+    using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, gaming);
+    read.CancelAfter(TimeSpan.FromSeconds(2));
+    try
+    {
+        SavedRepoSymbolSearchResult result = graph.BrowseSavedSymbols(key, query, read.Token);
+        read.Token.ThrowIfCancellationRequested();
+        if (runtime.GamingMode)
+            return GamingHardOff.Conflict(new UnavailableDuringGamingException("Saved symbol search is unavailable during Gaming Mode."));
+        return Results.Ok(result);
+    }
+    catch (OperationCanceledException) when (gaming.IsCancellationRequested && !ct.IsCancellationRequested)
+    {
+        return GamingHardOff.Conflict(new UnavailableDuringGamingException("Saved symbol search is unavailable during Gaming Mode."));
+    }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+}).RequireDesktopOwner();
+
 app.MapPost("/api/v1/artifacts", (CreateArtifactRequest request, ArtifactStore artifacts) =>
 {
     try { return Results.Ok(artifacts.Create(request)); }

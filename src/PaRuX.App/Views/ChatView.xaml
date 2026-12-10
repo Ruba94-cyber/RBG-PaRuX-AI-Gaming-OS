@@ -813,6 +813,10 @@
                         <FontIcon Glyph="&#xE711;" FontSize="10" />
                     </Button>
                 </StackPanel>
+                <Button x:Name="SavedRepoSymbolsButton"
+                    AutomationProperties.AutomationId="Chat_CodeFolder_SavedSymbols"
+                    Content="Saved symbols" loc:Loc.ItContent="Simboli salvati"
+                    Visibility="Collapsed" Click="SavedRepoSymbolsButton_Click" />
                 <Button
                     x:Name="CodeTemplatesButton"
                     AutomationProperties.AutomationId="Chat_CodeTemplates_Button"

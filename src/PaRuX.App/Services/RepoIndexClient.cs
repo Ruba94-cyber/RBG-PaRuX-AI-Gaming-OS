@@ -29,6 +29,31 @@ namespace PaRuX.Services
             SendAsync<RepoContextPack>(HttpMethod.Post, "/api/v1/repo-index/search",
                 new RepoContextSearchRequest { RepositoryPath = repositoryPath, GoalText = goalText }, ct);
 
+        internal async Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseSavedSymbolsAsync(
+            string repositoryPath, string query, CancellationToken ct)
+        {
+            // Never start Core and never fall back to the semantic/embedding search.
+            ServerBootstrap core = PaRuXServerController.Current.GetCurrentBootstrap();
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                core.Endpoint.TrimEnd('/') + "/api/v1/repo-index/saved-symbols");
+            request.Headers.Add("X-PaRuX-Token", core.Token);
+            request.Content = JsonContent.Create(new SavedRepoSymbolSearchRequest(repositoryPath, query));
+            using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return (null, true);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > 192 * 1024)
+                return (null, false);
+            await response.Content.LoadIntoBufferAsync(192 * 1024, ct).ConfigureAwait(false);
+            SavedRepoSymbolSearchResult? result = await response.Content.ReadFromJsonAsync<SavedRepoSymbolSearchResult>(JsonOptions, ct)
+                .ConfigureAwait(false);
+            ServerBootstrap current = PaRuXServerController.Current.GetCurrentBootstrap();
+            if (current.ProcessId != core.ProcessId || current.StartedUtc != core.StartedUtc ||
+                current.Endpoint != core.Endpoint || current.Token != core.Token)
+                return (null, false);
+            return (result, false);
+        }
+
         public Task<ContextPackDto> BuildContextAsync(string repositoryPath, string goalText, CancellationToken ct) =>
             SendAsync<ContextPackDto>(HttpMethod.Post, "/api/v1/context/build", new ContextBuildRequest
             {

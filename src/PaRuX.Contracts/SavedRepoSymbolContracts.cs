@@ -1,0 +1,76 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace PaRuX.Contracts;
+
+public sealed record SavedRepoSymbolSearchRequest(string RepositoryPath, string Query);
+public sealed record SavedRepoSymbol(string Name, string RelativePath, int? IndexedLine);
+public sealed record SavedRepoSymbolSearchResult(string ScopeTag, string Status,
+    IReadOnlyList<SavedRepoSymbol> Symbols, bool Truncated);
+
+public static class SavedRepoSymbolSearchPolicy
+{
+    public const int MaximumQueryLength = 120;
+    public const int MaximumResults = 25;
+    public const int MaximumPathLength = 1_024;
+    public const int MaximumNameLength = 256;
+    public const int MaximumIndexedLine = 16 * 1024 * 1024;
+
+    public static string? NormalizeQuery(string? input)
+    {
+        if (input is not { Length: > 0 and <= MaximumQueryLength } || !IsSafeText(input)) return null;
+        string normalized = input.Trim();
+        return normalized.Length == 0 ? null : normalized;
+    }
+
+    public static string? RepositoryKey(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Length > 2_048 || !IsSafeText(path)
+            || !Path.IsPathFullyQualified(path) || (OperatingSystem.IsWindows() && path.StartsWith(@"\\", StringComparison.Ordinal)))
+            return null;
+        try
+        {
+            string key = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (key.Length == 0) return null;
+            return OperatingSystem.IsWindows() ? key.ToLowerInvariant() : key;
+        }
+        catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException) { return null; }
+    }
+
+    public static string ScopeTag(string key) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("repo-index:" + key + "::"))).ToLowerInvariant();
+
+    public static bool IsSafeName(string? name) =>
+        name is { Length: > 0 and <= MaximumNameLength } && !string.IsNullOrWhiteSpace(name) && IsSafeText(name);
+
+    public static bool IsSafeRelativePath(string? path) =>
+        path is { Length: > 0 and <= MaximumPathLength } && !path.Contains('\\') && !path.Contains(':')
+        && path.Split('/').All(part => !string.IsNullOrWhiteSpace(part) && part is not ("." or ".."))
+        && IsSafeText(path);
+
+    private static bool IsSafeText(string value)
+    {
+        ReadOnlySpan<char> remaining = value;
+        while (!remaining.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(remaining, out Rune rune, out int consumed) != System.Buffers.OperationStatus.Done
+                || Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format) return false;
+            remaining = remaining[consumed..];
+        }
+        return true;
+    }
+
+    public static bool ConfirmsResult(SavedRepoSymbolSearchResult? result, string key, string query) =>
+        NormalizeQuery(query) is { } exact && exact == query && result != null && result.ScopeTag == ScopeTag(key) &&
+        result.Symbols is { Count: <= MaximumResults } &&
+        (result.Status switch
+        {
+            "not_indexed" or "unavailable" => result.Symbols.Count == 0 && !result.Truncated,
+            "indexed" => (!result.Truncated || result.Symbols.Count == MaximumResults) &&
+                result.Symbols.All(row => row != null && IsSafeName(row.Name) && IsSafeRelativePath(row.RelativePath)
+                    && row.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    && row.IndexedLine is null or (> 0 and <= MaximumIndexedLine)),
+            _ => false
+        });
+}
