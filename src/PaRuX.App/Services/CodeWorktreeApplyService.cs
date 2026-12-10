@@ -52,7 +52,8 @@ namespace PaRuX.Services
             string? approvedWorkspaceFingerprint = null, string? verifiedWorkspaceFingerprint = null,
             IReadOnlyList<string>? acceptedFiles = null,
             string? undoStateDirectory = null,
-            string? taskId = null)
+            string? taskId = null,
+            string? reviewedOriginalPath = null)
         {
             if (acceptedFiles != null && acceptedFiles.Count == 0) return new CodeApplyResult(false, "No accepted files to apply. Nothing was applied."); string repository = CanonicalDirectory(repositoryRoot, "repository");
             string worktree = CanonicalDirectory(worktreeRoot, "worktree");
@@ -82,8 +83,13 @@ namespace PaRuX.Services
             if (ShadowWorkspaceService.IsShadowRepository(repository))
             {
                 return await ShadowWorkspaceService.ApplyToOriginalAsync(
-                    repository, worktree, ct, approvedWorkspaceFingerprint, acceptedFiles).ConfigureAwait(false);
+                    repository, worktree, ct, approvedWorkspaceFingerprint, acceptedFiles,
+                    reviewedOriginalPath).ConfigureAwait(false);
             }
+
+            if (reviewedOriginalPath != null &&
+                !string.Equals(Path.GetFullPath(reviewedOriginalPath), repository, StringComparison.Ordinal))
+                return new CodeApplyResult(false, "The original repository differs from the reviewed destination. Nothing was applied.");
 
             GitResult targetProbe = await GitAsync(repository, ct, "rev-parse", "--is-inside-work-tree").ConfigureAwait(false);
             GitResult sourceProbe = await GitAsync(worktree, ct, "rev-parse", "--is-inside-work-tree").ConfigureAwait(false);

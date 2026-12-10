@@ -176,12 +176,16 @@ namespace PaRuX.Services
         public static async Task<CodeApplyResult> ApplyToOriginalAsync(
             string shadowRepoRoot, string worktreeRoot, CancellationToken ct,
             string? approvedWorkspaceFingerprint = null,
-            IReadOnlyList<string>? acceptedFiles = null)
+            IReadOnlyList<string>? acceptedFiles = null,
+            string? reviewedOriginalPath = null)
         {
             if (acceptedFiles != null && acceptedFiles.Count == 0) return new CodeApplyResult(false, "No accepted files to apply. Nothing was applied."); string? originalPath = TryGetOriginalPath(shadowRepoRoot);
             if (string.IsNullOrWhiteSpace(originalPath))
                 return new CodeApplyResult(false,
                     "The repository is not a verified PaRuX shadow of a project folder. Nothing was applied.");
+            if (reviewedOriginalPath != null &&
+                !string.Equals(reviewedOriginalPath, originalPath, StringComparison.Ordinal))
+                return new CodeApplyResult(false, "The original folder differs from the reviewed destination. Nothing was applied.");
             if (!Directory.Exists(originalPath))
                 return new CodeApplyResult(false, "The target directory no longer exists: " + originalPath);
 

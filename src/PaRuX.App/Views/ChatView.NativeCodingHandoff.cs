@@ -1430,32 +1430,55 @@ namespace PaRuX.Views
                 bool isShadow = false;
                 string targetName = T("original repository", "repository originale");
                 string? repositoryRoot = null;
+                string? reviewedOriginal = null;
+                // The card's explicitly chosen destination is supported for sandbox
+                // adoption, but the same card may be rebound while a dialog is open.
+                string? reviewedCardWorkspace = message.CodeWorkspacePath;
                 if (!multiMode)
                 {
-                    if (!string.IsNullOrWhiteSpace(message.CodeWorkspacePath)
-                        && Directory.Exists(message.CodeWorkspacePath)
-                        && !CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(message.CodeWorkspacePath))
+                    if (!string.IsNullOrWhiteSpace(reviewedCardWorkspace)
+                        && Directory.Exists(reviewedCardWorkspace)
+                        && !CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(reviewedCardWorkspace))
                     {
-                        repositoryRoot = message.CodeWorkspacePath;
+                        repositoryRoot = reviewedCardWorkspace;
                     }
                     else
                     {
                         repositoryRoot = AgentRepositoryApplyAuthority.RequireSinglePrimaryRoot(repositories, taskId);
                     }
 
-                    if (Directory.Exists(repositoryRoot)
-                        && ShadowWorkspaceService.IsShadowRepository(repositoryRoot))
+                    if (!Directory.Exists(repositoryRoot))
                     {
-                        isShadow = true;
-                        string? orig = ShadowWorkspaceService.TryGetOriginalPath(repositoryRoot);
-                        targetName = !string.IsNullOrWhiteSpace(orig) ? System.IO.Path.GetFileName(orig) : T("target folder", "cartella di destinazione");
+                        ShowTransientStatus(T("Repository authority is unavailable.", "Autorità del repository non disponibile."));
+                        return;
                     }
-                    else if (Directory.Exists(repositoryRoot))
+
+                    isShadow = ShadowWorkspaceService.IsShadowRepository(repositoryRoot);
+                    reviewedOriginal = isShadow ? ShadowWorkspaceService.TryGetOriginalPath(repositoryRoot) : repositoryRoot;
+                    if (string.IsNullOrWhiteSpace(reviewedOriginal) || !Directory.Exists(reviewedOriginal))
                     {
-                        targetName = CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(repositoryRoot)
-                            ? T("sandbox workspace", "area di lavoro sandbox")
-                            : System.IO.Path.GetFileName(repositoryRoot.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar));
+                        ShowTransientStatus(T("The review destination is unavailable.", "La destinazione della revisione non è disponibile."));
+                        return;
                     }
+                    targetName = CodingTaskSandboxWorkspacePolicy.IsDefaultSandboxWorkspace(repositoryRoot) && !isShadow
+                        ? T("sandbox workspace", "area di lavoro sandbox")
+                        : System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(reviewedOriginal));
+                }
+
+                bool DestinationStillCurrent()
+                {
+                    if (multiMode) return true;
+                    if (repositoryRoot != null && Directory.Exists(repositoryRoot))
+                    {
+                        string? currentOriginal = ShadowWorkspaceService.IsShadowRepository(repositoryRoot)
+                            ? ShadowWorkspaceService.TryGetOriginalPath(repositoryRoot) : repositoryRoot;
+                        if (AgentRepositoryApplyAuthority.MatchesReviewedDestination(reviewedCardWorkspace,
+                            message.CodeWorkspacePath, reviewedOriginal, currentOriginal) && Directory.Exists(currentOriginal))
+                            return true;
+                    }
+                    ShowTransientStatus(T("The review destination changed. Open the review again before applying.",
+                        "La destinazione della revisione è cambiata. Riapri la revisione prima di applicare."));
+                    return false;
                 }
 
                 string verificationWarning = string.Empty;
@@ -1470,7 +1493,7 @@ namespace PaRuX.Views
                     verificationWarning = CodingVerificationPresentation.For(null).ApplyWarning;
                 }
 
-                if (!IsCurrent()) return;
+                if (!IsCurrent() || !DestinationStillCurrent()) return;
                 if (!ReviewModelStillCurrent())
                 {
                     ShowReviewChanged();
@@ -1574,10 +1597,10 @@ namespace PaRuX.Views
                         return;
                     }
                     if (!SelectionStillCurrent()) return;
-                    if (!IsCurrent()) return;
+                    if (!IsCurrent() || !DestinationStillCurrent()) return;
                     CodeApplyResult result = await CodeWorktreeApplyService.ApplyAsync(
                         repositoryRoot, worktree, CancellationToken.None, reviewedDiffFingerprint, verifiedFingerprint,
-                        selection.HasFiles ? selection.AcceptedPaths : null, taskId: taskId);
+                        selection.HasFiles ? selection.AcceptedPaths : null, taskId: taskId, reviewedOriginalPath: reviewedOriginal);
                     applied = result.Success;
                     if (!IsCurrent()) return;
                     Log.Write("Reviewed coding-task apply " + taskId + ": success=" + result.Success

@@ -1,3 +1,15 @@
+## 2026-12-10 -- Keep single-repository review bound to the reviewed destination
+
+- This commit (base `325387f`) links the exact card selection and
+  resolved original repository or shadow folder across review and
+  confirmation. A changed destination requires another review and
+  cannot inherit this approval. Both direct and shadow apply compare
+  the reviewed original before writes. Explicit sandbox adoption and
+  multi-repository boundaries are unchanged.
+- Nine explicitly named pure destination and authority cases and seven
+  plan contracts passed. Native modal, adoption, Git apply and rollback:
+  NOT RUN; no repository write was executed by the validation.
+
 ## 2026-12-10 -- Match ready GUI receipt counts to Core evidence rules
 
 - This commit (base `ef75e3f`) prevents the local signer and Chat/task
