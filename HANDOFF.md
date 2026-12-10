@@ -1,3 +1,14 @@
+## 2026-12-10 -- Index qualified C# enum member declarations
+
+- This commit (base `85d33c4`) adds exact token lines for qualified
+  enum values while retaining the existing declaration order and
+  budget. Initializers and attributes are not copied. The C# epoch
+  updates unchanged source without replacing existing symbol IDs or
+  owner links; a second local sync is a no-op.
+- Three explicitly named Roslyn and SQLite cases and seven plan
+  contracts passed. Native navigation, LSP and the 50,000-file
+  benchmark: NOT RUN.
+
 ## 2026-12-10 -- Restore the original height without discarding STL edits
 
 - This commit (base `9d3098f`) adds explicit English and Italian

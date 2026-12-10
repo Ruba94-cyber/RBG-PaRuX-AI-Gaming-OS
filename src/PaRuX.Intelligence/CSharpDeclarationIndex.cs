@@ -31,6 +31,7 @@ public static class CSharpDeclarationIndex
 
         var result = new List<(string, string, int)>();
         var operators = new List<OperatorDeclarationSyntax>();
+        List<EnumMemberDeclarationSyntax>? enumMembers = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -40,6 +41,12 @@ public static class CSharpDeclarationIndex
             {
                 // Keep the existing declaration budget/order; operators occupy only spare rows.
                 if (operators.Count < MaxDeclarations) operators.Add(op);
+                continue;
+            }
+
+            if (declaration is EnumMemberDeclarationSyntax member)
+            {
+                if ((enumMembers?.Count ?? 0) < MaxDeclarations) (enumMembers ??= new()).Add(member);
                 continue;
             }
 
@@ -89,6 +96,22 @@ public static class CSharpDeclarationIndex
             string name = op.CheckedKeyword.RawKind == 0
                 ? "operator " + op.OperatorToken.Text : "operator checked " + op.OperatorToken.Text;
             Add(op.OperatorToken, Signature(op, end, redactMemberDetails: true), name);
+        }
+        if (enumMembers != null)
+        {
+            foreach (EnumMemberDeclarationSyntax member in enumMembers)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (member.Parent is not EnumDeclarationSyntax owner || owner.Identifier.IsMissing
+                    || member.Identifier.IsMissing
+                    || owner.Identifier.Span.Length + 1 + member.Identifier.Span.Length > MaxSignatureCharacters)
+                    continue;
+                // Keep the older declarations and operators first. Qualifying members
+                // also prevents identifier-only CALLS heuristics from using enum values.
+                Add(member.Identifier, owner.Identifier.Text + "." + member.Identifier.Text,
+                    owner.Identifier.ValueText + "." + member.Identifier.ValueText);
+            }
         }
         cancellationToken.ThrowIfCancellationRequested();
         return result;
