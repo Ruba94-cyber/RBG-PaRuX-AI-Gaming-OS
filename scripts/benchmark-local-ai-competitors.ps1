@@ -262,7 +262,8 @@ function Measure-ChatLatencyBatch {
         $results[$target.Name] = New-CapabilityCell 'NOT RUN' 'no chat model advertised'
     }
     $eligible = @($Targets | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.Model) })
-    if ($eligible.Count -eq 0) { return ,$results }
+    $batch = [ordered]@{ results = $results; parityEvidence = $null }
+    if ($eligible.Count -eq 0) { return $batch }
 
     $referenceScript = Join-Path $PSScriptRoot 'benchmark-reference-stream.ps1'
     if (-not (Test-Path $referenceScript)) { throw "Reference streaming benchmark is missing: $referenceScript" }
@@ -296,6 +297,7 @@ function Measure-ChatLatencyBatch {
         & $referenceScript @referenceArguments
 
         $reference = Get-Content (Join-Path $referenceOutput 'reference-stream-benchmark.json') -Raw | ConvertFrom-Json
+        $batch.parityEvidence = $reference.parityEvidence
         foreach ($target in $eligible) {
             $property = $reference.providers.PSObject.Properties[$target.Name]
             if ($null -eq $property) {
@@ -315,7 +317,8 @@ function Measure-ChatLatencyBatch {
             $result.state = 'DIAGNOSTIC'
             $result.reason = 'streaming measurements only; independent output quality not assessed'
             $result.supported = $true
-            $result.comparable = [bool]$entry.exactTokenRateAvailableForAllRuns
+            $result['exactTokenRateAvailableForAllRuns'] = [bool]$entry.exactTokenRateAvailableForAllRuns
+            $result['exactDecodeRuns'] = $entry.comparableRuns
             $result['model'] = $target.Model
             $result['firstRequestMs'] = $entry.firstRequestMs
             $result['requestedRuns'] = $entry.requestedRuns
@@ -326,12 +329,11 @@ function Measure-ChatLatencyBatch {
             $result['p95LastVisibleMs'] = $entry.p95LastVisibleMs
             $result['latencyEvidence'] = $reference.latencyEvidence
             $result['parityEvidenceStatus'] = $reference.parityEvidence.status
-            $result['speedAssertionEligible'] = $reference.parityEvidence.speedAssertionEligible
             $result['parityManifestSha256'] = $reference.parityEvidence.manifestSha256
             $result['providerSchedule'] = $reference.providerSchedule.strategy
             $result['medianOutputCharsPerSecond'] = $entry.medianOutputCharsPerSecond
             $result['medianDecodeTokensPerSecond'] = $entry.medianDecodeTokensPerSecond
-            if (-not $result.comparable) {
+            if (-not $result.exactTokenRateAvailableForAllRuns) {
                 $result.state = 'INCONCLUSIVE'
                 $result.reason = 'exact non-reasoning token evidence was not available for every run; decode comparison is inconclusive'
             }
@@ -341,7 +343,54 @@ function Measure-ChatLatencyBatch {
             $results[$target.Name] = New-CapabilityCell 'FAILED' 'reference chat benchmark failed'
         }
     }
-    return ,$results
+    return $batch
+}
+
+function Get-ChatComparisonEvidence {
+    param([System.Collections.IDictionary]$Providers, [object[]]$ProviderEndpoints, [int]$RunCount, $ParityEvidence)
+
+    $reasons = [System.Collections.Generic.List[string]]::new()
+    if ($Providers.Count -lt 2) { $reasons.Add('At least two requested providers are required.') }
+    if ($RunCount -lt 20) { $reasons.Add('At least 20 measured repetitions per provider are required; this is smoke-only.') }
+
+    # BaseUrl has already passed Resolve-BenchmarkBaseUrl. Use ordinal equality so
+    # a meaningful case difference in a path is not erased.
+    $endpointKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($endpoint in $ProviderEndpoints) { $null = $endpointKeys.Add($endpoint.BaseUrl) }
+    $hasDuplicateBaseUrls = $endpointKeys.Count -lt $ProviderEndpoints.Count
+    if ($hasDuplicateBaseUrls) {
+        $reasons.Add('Multiple requested provider labels share the same normalized base URL.')
+    }
+
+    $unqualified = @(
+        foreach ($name in $Providers.Keys) {
+            $chat = $Providers[$name].chat
+            if (-not $Providers[$name].reachable -or -not $chat.supported -or
+                -not $chat.exactTokenRateAvailableForAllRuns -or
+                $chat.requestedRuns -ne $RunCount -or $chat.completedRuns -ne $RunCount -or
+                $chat.exactDecodeRuns -ne $RunCount -or $null -eq $chat.medianDecodeTokensPerSecond) {
+                $name
+            }
+        }
+    )
+    if ($unqualified.Count -gt 0) {
+        $reasons.Add("Missing completed exact chat evidence for requested providers: $($unqualified -join ', ').")
+    }
+
+    $referenceParityEligible = $null -ne $ParityEvidence -and
+        $ParityEvidence.speedAssertionEligible -eq $true -and $ParityEvidence.postRunIntegrityVerified -eq $true
+    if (-not $referenceParityEligible) {
+        $status = if ($null -eq $ParityEvidence) { 'no reference result' } else { [string]$ParityEvidence.status }
+        $reasons.Add("The reference parity gate did not qualify with verified post-run integrity ($status).")
+    }
+
+    return [ordered]@{
+        comparable = ($reasons.Count -eq 0)
+        reasons = @($reasons.ToArray())
+        unqualifiedRequestedProviders = $unqualified
+        referenceParityEligible = $referenceParityEligible
+        hasDuplicateBaseUrls = $hasDuplicateBaseUrls
+    }
 }
 
 $chatModelOverrides = @{}
@@ -384,7 +433,7 @@ $token = if ($null -ne $paruxEndpoint) {
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
 $report = [ordered]@{
-    schemaVersion = 5
+    schemaVersion = 6
     generatedUtc = (Get-Date).ToUniversalTime().ToString('o')
     machine = [ordered]@{
         os = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
@@ -423,7 +472,7 @@ $chatTargets = [System.Collections.Generic.List[object]]::new()
 foreach ($endpoint in $providerEndpoints) {
     $name = $endpoint.Name
     $baseUrl = $endpoint.BaseUrl
-    Write-Host "== $name ($baseUrl)" -ForegroundColor Cyan
+    Write-Host "== $name" -ForegroundColor Cyan
     $headers = New-Headers -Name $name -Token $token
     try { $models = @(Get-ProviderModels -BaseUrl $baseUrl -Headers $headers) }
     catch {
@@ -466,12 +515,16 @@ foreach ($endpoint in $providerEndpoints) {
     }
 }
 
-if ($chatTargets.Count -gt 0) {
-    $chatResults = Measure-ChatLatencyBatch -Targets $chatTargets.ToArray() -Token $token
-    foreach ($target in $chatTargets) {
-        $providerResult = $report.providers[$target.Name]
-        $providerResult['chat'] = $chatResults[$target.Name]
-    }
+$chatBatch = Measure-ChatLatencyBatch -Targets $chatTargets.ToArray() -Token $token
+foreach ($target in $chatTargets) {
+    $report.providers[$target.Name]['chat'] = $chatBatch.results[$target.Name]
+}
+$chatComparison = Get-ChatComparisonEvidence -Providers $report.providers -ProviderEndpoints $providerEndpoints -RunCount $Repetitions -ParityEvidence $chatBatch.parityEvidence
+$report.chatBenchmark['comparison'] = $chatComparison
+foreach ($name in $report.providers.Keys) {
+    $chat = $report.providers[$name].chat
+    $chat.comparable = $chatComparison.comparable
+    $chat['speedAssertionEligible'] = $chatComparison.comparable
 }
 
 $report['coverageMatrix'] = @(
@@ -517,6 +570,11 @@ foreach ($name in $report.providers.Keys) {
 }
 $null = $md.AppendLine()
 $null = $md.AppendLine('## Chat latency and decode throughput')
+$null = $md.AppendLine()
+$campaignComparable = if ($chatComparison.comparable) { 'yes' } else { 'no' }
+$null = $md.AppendLine("Whole requested chat campaign comparable: **$campaignComparable**.")
+foreach ($reason in $chatComparison.reasons) { $null = $md.AppendLine("- $reason") }
+$null = $md.AppendLine('Exact decode rates are diagnostic when the campaign is not comparable. Distinct base URLs do not prove separate runtimes; a comparable campaign alone does not establish a winner or output quality.')
 $null = $md.AppendLine()
 $null = $md.AppendLine('| Provider | Model | First request ms | Median TTFT ms | p95 TTFT ms | Median last visible ms | p95 last visible ms | Exact decode tok/s | Comparable |')
 $null = $md.AppendLine('|---|---|---:|---:|---:|---:|---:|---:|---|')

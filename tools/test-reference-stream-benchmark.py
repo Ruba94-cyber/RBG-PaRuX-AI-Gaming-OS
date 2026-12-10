@@ -409,12 +409,17 @@ try:
         expected_order = ['model-a', 'model-b', 'model-a', 'model-b',
                           'model-b', 'model-a', 'model-a', 'model-b']
         assert Handler.request_models == expected_order, Handler.request_models
-        assert competitor_report['schemaVersion'] == 5, competitor_report
+        assert competitor_report['schemaVersion'] == 6, competitor_report
         assert 'no parity manifest supplied' in competitor_report['chatBenchmark']['modelWeightParity']
+        assert competitor_report['chatBenchmark']['comparison']['comparable'] is False, competitor_report
+        assert competitor_report['chatBenchmark']['comparison']['referenceParityEligible'] is False, competitor_report
+        assert 'comparable: **no**' in (output / 'competitor-benchmark.md').read_text(encoding='utf-8-sig')
         for name in ('alpha', 'beta'):
             chat = competitor_report['providers'][name]['chat']
             assert chat['supported'] and chat['providerSchedule'] == 'paired-round-robin', chat
-            assert chat['requestedRuns'] == chat['completedRuns'] == 3, chat
+            assert chat['requestedRuns'] == chat['completedRuns'] == chat['exactDecodeRuns'] == 3, chat
+            assert chat['exactTokenRateAvailableForAllRuns'] is True, chat
+            assert chat['medianDecodeTokensPerSecond'] > 0 and chat['comparable'] is False, chat
         for payload in Handler.request_payloads:
             assert payload['messages'] == [{'role': 'user', 'content': 'Explain what a hash table is in three sentences.'}], payload
             assert payload['temperature'] == 0 and payload['top_p'] == 1, payload
@@ -446,6 +451,62 @@ try:
             assert chat['speedAssertionEligible'] is False, chat
             assert chat['parityManifestSha256'], chat
         print('PASS local_ai_competitor_parity_manifest')
+
+        for mode, requested_names, expected_comparable in (
+            ('plain', ('alpha',), False),
+            ('plain', ('alpha', 'beta'), True),
+            ('duplicate_endpoint', ('alpha', 'beta'), False),
+            ('plain', ('alpha', 'beta', 'missing'), False),
+            ('late_fail', ('alpha', 'beta'), False),
+            ('manifest_mutation', ('alpha', 'beta'), False),
+        ):
+            with Handler.request_lock:
+                Handler.request_models.clear()
+                Handler.request_payloads.clear()
+                Handler.request_counts.clear()
+            Handler.mode = mode
+            output = pathlib.Path(directory) / ('matrix-' + mode + '-' + str(len(requested_names)))
+            manifest = output / 'parity-manifest.json'
+            cases = [case for case in parity_cases if case.split('=')[0] in requested_names]
+            if mode == 'duplicate_endpoint':
+                # Both labels hit the same service and report valid per-provider evidence.
+                cases = [f'{name}=http://localhost:{server.server_port}/alpha|model-a'
+                         for name in requested_names]
+            write_parity_manifest(manifest, cases)
+            Handler.mutate_path = manifest if mode == 'manifest_mutation' else None
+            requested = ', '.join(
+                f"'{name}=http://127.0.0.1:{server.server_port}/{name}'" for name in requested_names)
+            if mode == 'duplicate_endpoint':
+                requested = (f"'alpha=HTTP://LOCALHOST:{server.server_port}/alpha/', "
+                             f"'beta=http://localhost:{server.server_port}/alpha'")
+            escaped_output = str(output).replace("'", "''")
+            escaped_manifest = str(manifest).replace("'", "''")
+            command = (f"& '{script}' -Providers @({requested}) -OutputDirectory '{escaped_output}' "
+                       f"-Repetitions 20 -ChatMaxTokens 16 -ChatParityManifestPath '{escaped_manifest}'")
+            result = subprocess.run([POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
+                                    capture_output=True, text=True, timeout=30)
+            assert result.returncode == 0, result.stdout + result.stderr
+            matrix = json.loads((output / 'competitor-benchmark.json').read_text(encoding='utf-8-sig'))
+            comparison = matrix['chatBenchmark']['comparison']
+            assert comparison['comparable'] is expected_comparable, comparison
+            assert comparison['hasDuplicateBaseUrls'] is (mode == 'duplicate_endpoint'), comparison
+            if mode == 'duplicate_endpoint':
+                assert comparison['reasons'] == ['Multiple requested provider labels share the same normalized base URL.'], comparison
+                for content in (result.stdout, result.stderr, json.dumps(matrix)):
+                    assert f'localhost:{server.server_port}' not in content.lower(), content
+            assert comparison['referenceParityEligible'] is (len(requested_names) >= 2 and mode != 'manifest_mutation'), comparison
+            unqualified = ['missing'] if 'missing' in requested_names else ['beta'] if mode == 'late_fail' else []
+            assert comparison['unqualifiedRequestedProviders'] == unqualified, comparison
+            assert bool(comparison['reasons']) is not expected_comparable, comparison
+            for name in requested_names:
+                chat = matrix['providers'][name]['chat']
+                assert chat['comparable'] is expected_comparable, chat
+                assert chat['speedAssertionEligible'] is expected_comparable, chat
+                if name not in unqualified:
+                    assert chat['exactDecodeRuns'] == 20 and chat['medianDecodeTokensPerSecond'] > 0, chat
+            label = 'yes' if expected_comparable else 'no'
+            assert f'comparable: **{label}**' in (output / 'competitor-benchmark.md').read_text(encoding='utf-8-sig')
+            print('PASS matrix_campaign', mode, requested_names)
 finally:
     server.shutdown()
     server.server_close()

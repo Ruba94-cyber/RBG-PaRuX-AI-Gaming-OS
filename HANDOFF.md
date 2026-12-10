@@ -1,3 +1,16 @@
+## 2026-12-10 -- Keep incomplete provider campaigns non-comparable
+
+- This commit (base `c15fa93f`) separates exact diagnostic
+  rates from schema-6 whole-campaign comparability. All
+  requested providers must complete at least 20 exact runs,
+  at least two must be present, endpoint aliases cannot count
+  twice, and parity must still pass after execution. Distinct
+  URLs alone do not prove independent runtimes or a winner.
+- 39 synthetic reference-stream cases, four capability
+  cases and all seven local plan contracts passed. No provider
+  outside the local fixture was queried. Native matched
+  provider and Windows performance remain NOT RUN.
+
 ## 2026-12-10 -- Distinguish GPU evidence from runtime claims in the advisor
 
 - This commit (base `cdd641ed`) separates unavailable,
