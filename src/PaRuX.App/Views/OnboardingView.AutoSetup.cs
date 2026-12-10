@@ -196,6 +196,9 @@ namespace PaRuX.Views
                 return advice;
             }
 
+            public async Task<ChatRoutingPreferenceDto?> ReadChatPreferenceAsync(CancellationToken ct) =>
+                await ModelRoutingClient.Current.GetChatPreferenceAsync(ct).ConfigureAwait(false);
+
             public async Task<AutoSetupRuntimeInfo> GetTextRuntimeAsync(CancellationToken ct)
             {
                 List<ComponentStatus> components = await RuntimeManagerClient.Current.GetComponentsAsync(ct);

@@ -30,7 +30,8 @@ namespace PaRuX.Server.Tests
             public bool VerifiedAlreadyInstalled;
             public bool BundledStarter;
             public bool FailQuantLookup;
-            public int QuantLookupCalls, AdmissionCalls, AdviceCalls;
+            public int QuantLookupCalls, AdmissionCalls, AdviceCalls, ManualPreferenceReads;
+            public ChatRoutingPreferenceDto? ChatPreference;
             public Action? OnRuntimeCheck;
             public bool FailAdviceLookup;
             public bool LicenceAccepted = true;
@@ -52,6 +53,8 @@ namespace PaRuX.Server.Tests
             }
             public Task<AutoSetupRuntimeInfo> GetTextRuntimeAsync(CancellationToken ct)
             { OnRuntimeCheck?.Invoke(); return Task.FromResult(Runtime); }
+            public Task<ChatRoutingPreferenceDto?> ReadChatPreferenceAsync(CancellationToken ct)
+            { ManualPreferenceReads++; return Task.FromResult(ChatPreference); }
             public Task<bool> ConfirmRuntimeInstallAsync(AutoSetupRuntimeOffer offer, CancellationToken ct)
             { RuntimeConfirmCalls++; return Task.FromResult(ConfirmRuntime); }
             public Task InstallRuntimeAsync(AutoSetupRuntimeOffer offer, IProgress<InstallProgressPresentation> progress, CancellationToken ct)
@@ -419,6 +422,106 @@ namespace PaRuX.Server.Tests
             Assert.Equal(0, host.AssignCalls);
             Assert.Equal(0, host.QuantLookupCalls);
         }
+
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, false)]
+        [InlineData(true, true)]
+        public async Task Existing_owner_manual_standard_chat_is_verified_without_download_or_assignment(bool offline, bool wrongAnswer)
+        {
+            var host = new FakeHost { Advice = ExistingStandardAdvice(offline), ChatPreference = ExistingManualChoice(),
+                VerifyFailure = wrongAnswer ? "The local model did not return the code." : null };
+            if (!offline)
+            {
+                var discovery = FreshDiscoveryAdvice();
+                host.Advice.CatalogFreshness = discovery.CatalogFreshness;
+                host.Advice.DiscoveryLastSuccessUtc = discovery.DiscoveryLastSuccessUtc;
+                host.Advice.Candidates.Add(discovery.Candidates[0]);
+                host.VerifiedAlreadyInstalled = true; // An inert legacy alternative would still try to change roles.
+            }
+            AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
+
+            Assert.Equal(wrongAnswer ? AutoSetupPhase.Failed : AutoSetupPhase.Ready, result.Phase);
+            Assert.Equal(1, host.ManualPreferenceReads);
+            Assert.Equal(1, host.VerifyCalls);
+            Assert.Equal(0, host.QuantLookupCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.RuntimeInstallCalls);
+        }
+
+        [Theory]
+        [InlineData("case-drift")]
+        [InlineData("unreadable")]
+        [InlineData("broken-selector")]
+        [InlineData("unsafe-basename")]
+        [InlineData("auto")]
+        [InlineData("ambiguous")]
+        [InlineData("unassigned")]
+        [InlineData("nonstandard")]
+        [InlineData("no-fit")]
+        [InlineData("unknown-runtime")]
+        public async Task Nonexact_or_unavailable_standard_assignment_never_bypasses_selection(string scenario)
+        {
+            var host = new FakeHost { Advice = ExistingStandardAdvice(offline: true), ChatPreference = ExistingManualChoice() };
+            var candidate = host.Advice.Candidates.Single();
+            switch (scenario)
+            {
+                case "case-drift": host.ChatPreference = ExistingManualChoice("MODEL.gguf"); break;
+                case "unreadable": host.ChatPreference.Unreadable = true; break;
+                case "broken-selector": host.ChatPreference.Selector = "parux-manual:other.gguf"; break;
+                case "unsafe-basename": host.ChatPreference = ExistingManualChoice("path\\model.gguf"); break;
+                case "auto": host.ChatPreference.Mode = RouteMode.Auto; break;
+                case "ambiguous": host.Advice.Candidates.Add(candidate); break;
+                case "unassigned": candidate.IsCurrentlyAssigned = false; break;
+                case "nonstandard": candidate.Model.ContentProfileId = ModelContentProfileIds.Uncensored; break;
+                case "no-fit": candidate.Suitability = "TooLarge"; break;
+                case "unknown-runtime": candidate.BackendAvailability = "unavailable"; break;
+            }
+            AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
+
+            Assert.Equal(AutoSetupPhase.NoModelFits, result.Phase);
+            Assert.Equal(0, host.VerifyCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Existing_manual_assignment_does_not_mask_a_prior_unfinished_transfer(bool unconfirmed)
+        {
+            var host = new FakeHost { Advice = ExistingStandardAdvice(offline: true), ChatPreference = ExistingManualChoice() };
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState
+            {
+                Phase = AutoSetupPhase.SelectingModel,
+                RepoId = unconfirmed ? null : "fixture/previous",
+                DownloadAdmissionUnconfirmed = unconfirmed
+            });
+            AutoSetupState result = await Make(host, store).RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.NoModelFits, result.Phase);
+            Assert.Equal(0, host.ManualPreferenceReads);
+            Assert.Equal(0, host.VerifyCalls);
+        }
+
+        private static FirstModelAdvice ExistingStandardAdvice(bool offline)
+        {
+            FirstModelAdvice advice = MakeAdvice("FitsOnGpu");
+            advice.DiscoveryFirst = true;
+            advice.OfflineMode = offline;
+            FirstModelCandidate candidate = advice.Candidates.Single();
+            candidate.Model.Id = "local:model";
+            candidate.Model.SourceKind = "installed";
+            candidate.Model.SizeBasis = "exact_local_file";
+            candidate.IsInstalled = true;
+            candidate.IsCurrentlyAssigned = true;
+            candidate.AssignedRole = "standard";
+            return advice;
+        }
+
+        private static ChatRoutingPreferenceDto ExistingManualChoice(string file = "model.gguf") => new()
+        { Mode = RouteMode.Manual, ManualModelFileName = file, Selector = "parux-manual:" + file };
 
         [Fact]
         public async Task Missing_portable_starter_keeps_catalog_path_and_does_not_claim_ready_offline()

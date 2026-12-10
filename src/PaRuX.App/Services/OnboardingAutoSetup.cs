@@ -114,6 +114,9 @@ namespace PaRuX.Services
     {
         Task<FirstModelAdvice> GetAdviceAsync(CancellationToken ct);
         Task<AutoSetupRuntimeInfo> GetTextRuntimeAsync(CancellationToken ct);
+        /// <summary>Read the owner's existing Chat choice without applying it.</summary>
+        Task<ChatRoutingPreferenceDto?> ReadChatPreferenceAsync(CancellationToken ct) =>
+            Task.FromResult<ChatRoutingPreferenceDto?>(null);
         /// <summary>Explicit user confirmation for a PaRuX-managed runtime install. False = declined.</summary>
         Task<bool> ConfirmRuntimeInstallAsync(AutoSetupRuntimeOffer offer, CancellationToken ct);
         Task InstallRuntimeAsync(AutoSetupRuntimeOffer offer, IProgress<InstallProgressPresentation> progress, CancellationToken ct);
@@ -226,6 +229,30 @@ namespace PaRuX.Services
                 ordered.Insert(0, recommended);
             }
             return ordered;
+        }
+
+        internal static FirstModelCandidate? FindExistingStandardAssignment(FirstModelAdvice? advice)
+        {
+            if (advice?.Candidates is not { } inventory) return null;
+            FirstModelCandidate[] assigned = inventory.Where(candidate => candidate is
+            {
+                IsCurrentlyAssigned: true,
+                AssignedRole: "standard"
+            }).Take(2).ToArray();
+            return assigned is [{ IsInstalled: true, BackendAvailability: "ready",
+                RuntimeRequirementState: null or "Satisfied",
+                Model: { SourceKind: "installed", SizeBasis: "exact_local_file", EstimatedSizeBytes: > 0 } model }]
+                && model.Id.StartsWith("local:", StringComparison.Ordinal)
+                && FirstModelStarterEligibility.CanRecommend(assigned[0]) ? assigned[0] : null;
+        }
+
+        internal static bool MatchesOwnerManualChat(FirstModelCandidate assigned, ChatRoutingPreferenceDto? preference)
+        {
+            if (preference is not { Mode: RouteMode.Manual, Unreadable: false, ManualModelFileName: { } file }
+                || file.Length is <= 5 or > 255 || !file.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+                || file.Any(ch => ch is '/' or '\\' or ':' || char.IsControl(ch)))
+                return false;
+            return preference.Selector == "parux-manual:" + file && assigned.Model.Id == "local:" + file[..^5];
         }
 
         internal static bool CanUseDiscoveryEvidence(
@@ -618,6 +645,26 @@ namespace PaRuX.Services
             // Internet or catalogue change even if its old measurements are within their age limit.
             FirstModelAdvice advice = await _host.GetAdviceAsync(ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            if (!_state.DownloadAdmissionUnconfirmed && _state.DownloadIds.Count == 0 && _state.RepoId is null
+                && AutoSetupModelPicker.FindExistingStandardAssignment(advice) is { } existing)
+            {
+                ChatRoutingPreferenceDto? preference = await _host.ReadChatPreferenceAsync(ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                if (AutoSetupModelPicker.MatchesOwnerManualChat(existing, preference))
+                {
+                    // The normal challenge verifies the actual local route, not
+                    // the identity or quality of this inventory entry.
+                    _state.ModelNote = "The existing Standard Chat choice was kept. No model or role changes were made.";
+                    Move(AutoSetupPhase.VerifyingChat, "Verifying the existing local Chat configuration...");
+                    return;
+                }
+                if (preference is { Mode: RouteMode.Manual } or { Unreadable: true })
+                {
+                    Move(AutoSetupPhase.NoModelFits, "The existing Chat choice could not be matched to the installed Standard model. "
+                        + "Review it in Model Hub or choose Verify local Chat. Nothing was changed.");
+                    return;
+                }
+            }
             if (!advice.DiscoveryFirst && !advice.OfflineMode)
             {
                 Move(AutoSetupPhase.NoModelFits, DiscoveryPinUnsupportedMessage);

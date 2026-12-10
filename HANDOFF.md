@@ -1,3 +1,15 @@
+## 2026-12-10 -- Verify an existing owner-selected Standard Chat model during setup
+
+- This commit (base `e10f4fa`) reuses a current compatible installed
+  Standard assignment only when it matches the durable exact manual
+  Chat preference and no earlier transfer awaits resolution. The
+  existing local challenge still has to pass. No model downloads,
+  role or route writes, or verified model-byte claim.
+- Twenty-three explicitly named inert setup and existing fallback
+  fixtures and seven plan contracts passed. WinUI, live runtime and
+  inference were NOT RUN. Changes remain local while the GitHub ref
+  update is unavailable.
+
 ## 2026-12-10 -- Offer an explicit second content hash before signing
 
 - This commit (base `756c501`) adds a full second artifact hash to
