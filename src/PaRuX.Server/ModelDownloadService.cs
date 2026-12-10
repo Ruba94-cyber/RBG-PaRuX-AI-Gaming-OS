@@ -876,8 +876,16 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
 
     public async Task<ModelRepoDetails> GetLicenseAsync(string repoId, CancellationToken ct)
     {
-        ModelRepoDetails details = await GetDetailsAsync(repoId, ct);
-        return new ModelRepoDetails { RepoId = details.RepoId, License = details.License, Revision = details.Revision };
+        if (string.IsNullOrWhiteSpace(repoId)) return new ModelRepoDetails();
+
+        // The license check needs publisher metadata, not the README displayed in full details.
+        HfModelDetail? detail = await FetchHfModelDetailAsync(repoId, ct);
+        return new ModelRepoDetails
+        {
+            RepoId = detail?.Id ?? repoId,
+            License = detail?.CardData != null ? DatasetDownloadService.NormalizeLicense(detail.CardData.License) : null,
+            Revision = ModelRevisionIdentity.Normalize(detail?.Sha)
+        };
     }
 
     /// <summary>The Hugging Face repository a managed file was downloaded from, or null when unknown (imported / user-placed files).</summary>

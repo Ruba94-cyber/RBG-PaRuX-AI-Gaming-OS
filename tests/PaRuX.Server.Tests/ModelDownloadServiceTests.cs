@@ -972,6 +972,50 @@ public sealed class ModelDownloadServiceTests : IDisposable
         Assert.False(service.Remove(Guid.NewGuid().ToString("N")));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetLicenseAsync_returns_publisher_metadata_without_requesting_the_readme(bool renamed)
+    {
+        const string canonical = "https://huggingface.co/api/models/test/canonical?blobs=true";
+        const string alias = "https://huggingface.co/api/models/test/alias?blobs=true";
+        var requests = new List<string>();
+        var handler = new FakeHandler
+        {
+            OnSend = (req, ct) =>
+            {
+                string uri = req.RequestUri!.AbsoluteUri;
+                requests.Add(uri);
+                if (uri == alias)
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect);
+                    redirect.Headers.Location = new Uri("/api/models/test/canonical?blobs=true", UriKind.Relative);
+                    return Task.FromResult(redirect);
+                }
+
+                const string json = """
+                    {"id":"test/canonical","sha":"ABCDEF0123456789ABCDEF0123456789ABCDEF01",
+                    "cardData":{"license":["apache-2.0",42,"mit"]},
+                    "siblings":[{"rfilename":"model-Q4_K_M.gguf","size":123}]}
+                    """;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+                });
+            }
+        };
+        var service = new ModelDownloadService(new HttpClient(handler), new HttpClient(handler));
+
+        ModelRepoDetails result = await service.GetLicenseAsync(renamed ? "test/alias" : "test/canonical", CancellationToken.None);
+
+        Assert.Equal(renamed ? new[] { alias, canonical } : new[] { canonical }, requests);
+        Assert.Equal("test/canonical", result.RepoId);
+        Assert.Equal("abcdef0123456789abcdef0123456789abcdef01", result.Revision);
+        Assert.Equal("apache-2.0, mit", result.License);
+        Assert.Null(result.Readme);
+        Assert.Empty(result.Files);
+    }
+
     // Physical-PC regression, 2026-09-09: confirmed live against the real Hugging Face API that
     // /api/models/{repoId} without blobs=true returns siblings with only rfilename - no size, no
     // lfs, nothing to estimate hardware fit from - which is exactly why every GGUF variant in the

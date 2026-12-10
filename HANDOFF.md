@@ -1,3 +1,17 @@
+## 2026-12-10 -- Avoid an unused README request during licence preview
+
+- This commit (base `1a41b7d9`) reads publisher metadata
+  directly for the existing licence preview. The canonical
+  repository, normalized revision and licence fields stay
+  the same; it no longer requests the README that it would
+  discard. Full details and the existing Internet gate are
+  unchanged. A publisher rename can still use its allowed API hop.
+- 26 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Fake HTTP fixtures observed one
+  ordinary metadata request and only metadata hops after a rename;
+  existing full-details README tests passed. No public publisher
+  I/O, native Windows or real request latency was measured.
+
 ## 2026-12-10 -- Keep citation-open feedback within the current document search
 
 - This commit (base `dbb19f64`) binds the status of an
