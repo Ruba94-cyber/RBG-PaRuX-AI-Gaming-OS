@@ -1023,8 +1023,38 @@ namespace PaRuX.Views
             var run = new Button { Content = T("Run v", "Esegui la v") + workflow.VersionNumber, FontSize = 12 };
             AutomationProperties.SetAutomationId(run, "Workflows_RunVersion_Button");
             run.Click += async (_, _) => await RunAsync(workflow);
-            Grid.SetColumn(run, 1); grid.Children.Add(run);
+            var inspect = new Button { Content = T("Inspect…", "Ispeziona…"), FontSize = 12 };
+            AutomationProperties.SetAutomationId(inspect, "Workflows_InspectVersion_Button");
+            AutomationProperties.SetName(inspect, T("Inspect saved workflow version ", "Ispeziona la versione salvata ") + workflow.VersionNumber);
+            inspect.Click += async (_, _) => await InspectSavedVersionAsync(workflow);
+            var actions = new StackPanel { Spacing = 4 };
+            actions.Children.Add(inspect);
+            actions.Children.Add(run);
+            Grid.SetColumn(actions, 1); grid.Children.Add(actions);
             return grid;
+        }
+
+        private async Task InspectSavedVersionAsync(WorkflowDto workflow)
+        {
+            string? snapshot = WorkflowStepEditor.InspectSavedSteps(workflow.Steps, T("en", "it") == "it");
+            var content = new TextBox
+            {
+                IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 440,
+                Header = T("Saved steps (read-only)", "Passaggi salvati (sola lettura)"),
+                Text = snapshot ?? T("The stored steps could not be displayed safely.",
+                    "Impossibile mostrare in sicurezza i passaggi salvati.")
+            };
+            ScrollViewer.SetVerticalScrollBarVisibility(content, ScrollBarVisibility.Auto);
+            AutomationProperties.SetAutomationId(content, "Workflows_InspectVersion_Steps");
+            var dialog = new ContentDialog
+            {
+                Title = workflow.Name + " · v" + workflow.VersionNumber,
+                Content = content,
+                CloseButtonText = T("Close", "Chiudi"),
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot
+            };
+            await dialog.ShowAsync();
         }
 
         private readonly record struct WorkflowStarter(string Title, string StepsJson);

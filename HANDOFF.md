@@ -1,3 +1,19 @@
+## 2026-12-10 -- Inspect exact saved workflow versions without running them
+
+- This commit (base `1cb32ea2`) adds a read-only Inspect
+  action for the exact saved version. It shows literal
+  goals, roles and numbered predecessors without running,
+  editing or publishing a workflow. A malformed snapshot
+  does not produce a partial review.
+- 48 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. This includes
+  existing workflow editing/versioning against the actual
+  SQLite store in a private fixture, and the new UI wiring
+  contract failed against the baseline. Three C# files parsed
+  cleanly. The independent local compiler runner did not
+  repeat the blocked broad coverage run or launch a worker.
+  Native WinUI, layout and keyboard acceptance are NOT RUN.
+
 ## 2026-12-10 -- Keep Model Hub media search on the active view
 
 - This commit (base `42354f1b`) retires media search

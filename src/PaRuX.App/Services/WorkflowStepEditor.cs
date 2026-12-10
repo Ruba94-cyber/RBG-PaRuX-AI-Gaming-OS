@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
@@ -23,6 +24,40 @@ internal static class WorkflowStepEditor
         string number = (italian ? "Passaggio " : "Step ") + (index + 1);
         string? title = step.Name?.Trim();
         return string.IsNullOrEmpty(title) ? number : number + ": " + title;
+    }
+
+    // A snapshot preview is literal text, never an editable draft or a rendered prompt.
+    internal static string? InspectSavedSteps(IReadOnlyList<WorkflowStepTemplate>? steps, bool italian)
+    {
+        if (steps is null || steps.Count is < 1 or > MaximumSteps) return null;
+        const int maximumLabelLength = 4096;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            WorkflowStepTemplate step = steps[i];
+            if (step is null || step.Name is null || step.Name.Length > maximumLabelLength ||
+                step.Role is { Length: > maximumLabelLength } ||
+                string.IsNullOrWhiteSpace(step.Goal) || step.Goal.Length > MaximumGoalCharacters ||
+                step.DependsOnStepIndexes is null || step.DependsOnStepIndexes.Count > i ||
+                step.DependsOnStepIndexes.Any(index => index < 0 || index >= i) ||
+                step.DependsOnStepIndexes.Distinct().Count() != step.DependsOnStepIndexes.Count)
+                return null;
+        }
+
+        string StepNumber(int index) => (italian ? "Passaggio " : "Step ") + (index + 1);
+        var text = new StringBuilder();
+        for (int i = 0; i < steps.Count; i++)
+        {
+            WorkflowStepTemplate step = steps[i];
+            if (i > 0) text.AppendLine().AppendLine();
+            text.Append(StepNumber(i)).Append(": ").AppendLine(step.Name);
+            text.Append(italian ? "Ruolo agente: " : "Agent role: ")
+                .AppendLine(string.IsNullOrEmpty(step.Role) ? (italian ? "Predefinito" : "Default") : step.Role);
+            text.Append(italian ? "Dipende da: " : "Depends on: ")
+                .AppendLine(step.DependsOnStepIndexes.Count == 0 ? (italian ? "Nessuno" : "None") :
+                    string.Join(", ", step.DependsOnStepIndexes.Select(StepNumber)));
+            text.AppendLine(italian ? "Obiettivo salvato:" : "Saved goal:").Append(step.Goal);
+        }
+        return text.ToString();
     }
 
     internal static IReadOnlyList<int> DirectDependentIndexes(IReadOnlyList<WorkflowStepTemplate> steps, int index)
