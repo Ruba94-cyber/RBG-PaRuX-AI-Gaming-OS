@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve the Internet permission for Hugging Face update checks
+
+- This commit (base `39994bcc`) binds the managed Hugging Face
+  source cohort to the original Update Manager Internet period.
+  A stale check cannot contact the provider or record a new local
+  revision under a later grant. Other update sources are unchanged.
+- 31 focused Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. The synthetic held
+  response was cancelled after OFF and stayed retired on ON.
+  An initial compiler process was killed; the serial retry passed.
+  No live provider, model download, or Windows egress test ran.
+
 ## 2026-12-10 -- Preserve the original Internet permission for model update staging
 
 - This commit (base `bb505c58`) captures the original

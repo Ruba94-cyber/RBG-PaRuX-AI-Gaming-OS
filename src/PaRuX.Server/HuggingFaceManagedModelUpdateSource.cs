@@ -17,11 +17,15 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
     private readonly ManagedModelInfo _model;
     private readonly ManagedModelRevisionStore _revisions;
     private readonly HttpClient _http;
+    private readonly InternetSettingsService _internet;
+    private readonly CancellationToken? _expectedInternetEpoch;
 
     public HuggingFaceManagedModelUpdateSource(
         ManagedModelInfo model,
         ManagedModelRevisionStore? revisions = null,
-        HttpClient? httpClient = null)
+        HttpClient? httpClient = null,
+        InternetSettingsService? internet = null,
+        CancellationToken? expectedInternetEpoch = null)
     {
         if (string.IsNullOrWhiteSpace(model.RepoId))
             throw new ArgumentException("A managed model RepoId is required for update discovery.", nameof(model));
@@ -29,6 +33,8 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         _model = model;
         _revisions = revisions ?? new ManagedModelRevisionStore();
         _http = httpClient ?? SharedHttp;
+        _internet = internet ?? new InternetSettingsService();
+        _expectedInternetEpoch = expectedInternetEpoch;
         Asset = new ManagedAiAssetIdentity(
             ManagedAiAssetKind.Model,
             model.RepoId,
@@ -45,10 +51,28 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
             return NoUpdate("Split model updates require a verified whole set.");
         if (!File.Exists(_model.FilePath))
             return NoUpdate("The managed model file no longer exists.");
-        if (ModelNetworkPolicy.IsOffline())
-            return NoUpdate("Offline mode is active; online update check deferred.");
+        RuntimeDependencyInternetAdmission? admission =
+            RuntimeDependencyInternetAdmission.Capture(_internet, _expectedInternetEpoch);
+        if (admission is null)
+            return NoUpdate("Current Internet permission is required for an online update check.");
 
-        Snapshot snapshot = await GetSnapshotAsync(_model.RepoId!, cancellationToken).ConfigureAwait(false);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, admission.Epoch);
+        try
+        {
+            return await CheckWithAdmissionAsync(admission, linked.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException
+            && !cancellationToken.IsCancellationRequested && !admission.IsCurrent)
+        {
+            return NoUpdate("Internet permission changed; online update check deferred.");
+        }
+    }
+
+    private async Task<ManagedAiUpdateCheckResult> CheckWithAdmissionAsync(
+        RuntimeDependencyInternetAdmission admission, CancellationToken cancellationToken)
+    {
+        Snapshot snapshot = await GetSnapshotAsync(_model.RepoId!, admission, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         List<SnapshotFile> sameBasename = snapshot.Files
             .Where(file => string.Equals(Path.GetFileName(file.Path.Replace('\\', '/')), _model.FileName, StringComparison.Ordinal))
             .ToList();
@@ -88,7 +112,8 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
 
         string upstreamSha = upstream.Sha256!.ToLowerInvariant();
         bool currentArtifact = string.Equals(localSha, upstreamSha, StringComparison.OrdinalIgnoreCase);
-        ManagedModelRevisionRecord stored = _revisions.Save(new ManagedModelRevisionRecord
+        cancellationToken.ThrowIfCancellationRequested();
+        ManagedModelRevisionRecord stored = admission.Start(() => _revisions.Save(new ManagedModelRevisionRecord
         {
             FileName = _model.FileName,
             RepoId = _model.RepoId!,
@@ -97,7 +122,10 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
             UpstreamArtifactSha256 = upstreamSha,
             SizeBytes = file.Length,
             LastWriteTimeUtc = file.LastWriteTimeUtc
-        });
+        }));
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!admission.IsCurrent)
+            return NoUpdate("Internet permission changed; online update check deferred.");
 
         if (currentArtifact)
             return NoUpdate("Installed artifact matches the current upstream LFS SHA-256.", snapshot.Revision);
@@ -130,12 +158,13 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         ExpectedSha256: null,
         Message: message);
 
-    private async Task<Snapshot> GetSnapshotAsync(string repoId, CancellationToken ct)
+    private async Task<Snapshot> GetSnapshotAsync(string repoId,
+        RuntimeDependencyInternetAdmission admission, CancellationToken ct)
     {
         string url = "https://huggingface.co/api/models/" + repoId + "?blobs=true";
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd("PaRuX-ModelUpdate/1.0");
-        using HttpResponseMessage response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+        using HttpResponseMessage response = await admission.Start(() => _http.SendAsync(request, ct)).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         HfInfo? info = await JsonSerializer.DeserializeAsync<HfInfo>(stream, JsonOptions, ct).ConfigureAwait(false);
@@ -220,11 +249,13 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
 
 public static class HuggingFaceManagedModelUpdateSources
 {
-    public static IReadOnlyList<IManagedAiUpdateSource> Build(ModelDownloadService models)
+    public static IReadOnlyList<IManagedAiUpdateSource> Build(ModelDownloadService models, InternetSettingsService internet)
     {
+        CancellationToken expectedEpoch = internet.SwitchOffToken;
         return models.ListManagedModels()
             .Where(model => !string.IsNullOrWhiteSpace(model.RepoId))
-            .Select(model => (IManagedAiUpdateSource)new HuggingFaceManagedModelUpdateSource(model))
+            .Select(model => (IManagedAiUpdateSource)new HuggingFaceManagedModelUpdateSource(model,
+                internet: internet, expectedInternetEpoch: expectedEpoch))
             .ToList();
     }
 }

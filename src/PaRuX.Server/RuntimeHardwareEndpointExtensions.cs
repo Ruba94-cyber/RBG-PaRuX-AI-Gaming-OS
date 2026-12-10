@@ -576,7 +576,8 @@ public static class RuntimeHardwareEndpointExtensions
         {
             if (!IsDesktopOwner(context)) return DesktopOnly();
             ManagedAiUpdateDiscoveryService discovery = BuildRuntimeUpdateDiscovery(
-                runtimeInstall, modelDownloads, updates, exLlamaPacks);
+                runtimeInstall, modelDownloads, updates, exLlamaPacks,
+                app.Services.GetRequiredService<InternetSettingsService>());
             return Results.Ok(await discovery.CheckAllAsync(ct));
         });
 
@@ -634,7 +635,8 @@ public static class RuntimeHardwareEndpointExtensions
         RuntimeInstallService runtimeInstall,
         ModelDownloadService modelDownloads,
         ManagedAiUpdateStore updates,
-        ExLlamaV3ManagedPackService exLlamaPacks)
+        ExLlamaV3ManagedPackService exLlamaPacks,
+        InternetSettingsService internet)
     {
         var sources = new List<IManagedAiUpdateSource>
         {
@@ -643,7 +645,7 @@ public static class RuntimeHardwareEndpointExtensions
             RuntimeUpdateSource(runtimeInstall, "media-comfyui", ManagedAiAssetKind.MediaEngine, "ComfyUI"),
             ExLlamaUpdateSource(exLlamaPacks)
         };
-        sources.AddRange(HuggingFaceManagedModelUpdateSources.Build(modelDownloads));
+        sources.AddRange(HuggingFaceManagedModelUpdateSources.Build(modelDownloads, internet));
         return new ManagedAiUpdateDiscoveryService(updates, sources);
     }
 

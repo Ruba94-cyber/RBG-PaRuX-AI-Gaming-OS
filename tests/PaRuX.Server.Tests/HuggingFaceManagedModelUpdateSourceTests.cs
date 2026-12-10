@@ -11,7 +11,14 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-model-update-" + Guid.NewGuid().ToString("N"));
 
-    public HuggingFaceManagedModelUpdateSourceTests() => Directory.CreateDirectory(_root);
+    private readonly InternetSettingsService _internet;
+
+    public HuggingFaceManagedModelUpdateSourceTests()
+    {
+        Directory.CreateDirectory(_root);
+        _internet = new InternetSettingsService(_root);
+        _internet.SetEnabled(true);
+    }
 
     public void Dispose()
     {
@@ -26,7 +33,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         string sha = Sha(bytes);
         var http = Client(Json("rev-new", model.FileName, sha));
         var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
-        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http);
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
 
         ManagedAiUpdateCheckResult result = await source.CheckAsync(CancellationToken.None);
 
@@ -47,7 +54,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         var source = new HuggingFaceManagedModelUpdateSource(
             model,
             new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json")),
-            Client(Json("rev-b", model.FileName, upstreamSha)));
+            Client(Json("rev-b", model.FileName, upstreamSha)), _internet);
 
         ManagedAiUpdateCheckResult result = await source.CheckAsync(CancellationToken.None);
 
@@ -69,7 +76,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         var source = new HuggingFaceManagedModelUpdateSource(
             model,
             new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json")),
-            Client(json));
+            Client(json), _internet);
 
         ManagedAiUpdateCheckResult result = await source.CheckAsync(CancellationToken.None);
 
@@ -86,7 +93,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
         var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
         using var http = Client(Json("rev-b", alternate, Sha(Encoding.UTF8.GetBytes("different"))));
-        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http);
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
 
         Assert.False((await source.CheckAsync(CancellationToken.None)).UpdateAvailable);
         Assert.Null(revisions.Find(model.FileName, model.RepoId!));
@@ -113,7 +120,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         });
         using var http = Client(json);
         var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
-        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http);
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
 
         var result = await source.CheckAsync(CancellationToken.None);
         Assert.Equal(expectedOffer, result.UpdateAvailable);
@@ -153,7 +160,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         ManagedModelInfo model = WriteModel("model-00001-of-00002.gguf", Encoding.UTF8.GetBytes("only one part"));
         using var http = Client("this would throw if requested");
         var source = new HuggingFaceManagedModelUpdateSource(model,
-            new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json")), http);
+            new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json")), http, _internet);
 
         Assert.False((await source.CheckAsync(CancellationToken.None)).UpdateAvailable);
         var update = new ManagedAiUpdateRecord { Asset = source.Asset };
@@ -243,6 +250,31 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
                 if (cancellationToken.IsCancellationRequested) Cancelled.TrySetResult();
             }
         }
+    }
+
+    [Fact]
+    public async Task Discovery_does_not_replace_the_original_permission_after_off_on()
+    {
+        using var policy = ModelNetworkPolicy.OverrideForTests(false);
+        var model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
+        var revisionStore = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
+        var transport = new PendingUpdateHandler();
+        using var http = new HttpClient(transport);
+
+        CancellationToken prior = _internet.SwitchOffToken;
+        _internet.SetEnabled(false);
+        _internet.SetEnabled(true);
+        var stale = new HuggingFaceManagedModelUpdateSource(model, revisionStore, http, _internet, prior);
+        Assert.False((await stale.CheckAsync(CancellationToken.None)).UpdateAvailable);
+        Assert.False(transport.Entered.Task.IsCompleted);
+
+        var current = new HuggingFaceManagedModelUpdateSource(model, revisionStore, http, _internet, _internet.SwitchOffToken);
+        var check = current.CheckAsync(CancellationToken.None);
+        await transport.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _internet.SetEnabled(false);
+        _internet.SetEnabled(true);
+        Assert.False((await check.WaitAsync(TimeSpan.FromSeconds(5))).UpdateAvailable);
+        Assert.Null(revisionStore.Find(model.FileName, model.RepoId!));
     }
 
     [Fact]
