@@ -1,3 +1,16 @@
+## 2026-12-10 -- Index exact locally awaited JavaScript imports
+
+- This commit (base `4d5e431`) adds late-priority local
+  dependency hints for plain literals directly awaited
+  at JavaScript module scope, without executing source.
+  Nested, conditional and ambiguous forms are not added
+  by this pass. Only the topology epoch changes.
+- Ten isolated compiled checks, six SQLite refresh
+  regressions and seven plan contracts passed. The
+  baseline missed both exact awaited-import fixtures.
+  The SQLite cases used an inert empty Git-history
+  provider. Windows, LSP and live Git history were NOT RUN.
+
 ## 2026-12-10 -- Inspect one numbered storyboard scene from Chat
 
 - This commit (base `223d5e8`) adds a bilingual command

@@ -197,6 +197,52 @@ public sealed class RepoIndexServiceTests : IDisposable
         Assert.DoesNotContain("./dependency.js", RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
     }
 
+    [Theory]
+    [InlineData(".js")]
+    [InlineData(".mjs")]
+    public void Awaited_import_hints_require_an_exact_literal_and_a_direct_module_body_await(string extension)
+    {
+        string[] lines =
+        [
+            "await import(",
+            "  './side.js');",
+            "export const entry = await import(",
+            "  '../lib/entry.mjs');",
+            "const bound = await import (",
+            "  './bound.cjs');",
+            "import first from './first.js';",
+            "import './bare.js';",
+            "import { x } from",
+            "  './named.js';",
+            "import fallback from",
+            "  './fallback.js';",
+            "async function deferred() { await import(",
+            "  './nested.js'); }",
+            "if (enabled) await import(",
+            "  './conditional.js');",
+            "const pending = import(",
+            "  './unawaited.js');",
+            "const computed = await import(",
+            "  './' + filename);",
+            "await import(",
+            "  './file.js', { with: { type: 'json' } });",
+            "await import(",
+            "  './esc\\u0061ped.js');",
+            "await import(",
+            "  './hash.js#v');",
+            "await import(",
+            "  './not-javascript.ts');",
+            "await import(",
+            "  'package.js');"
+        ];
+        Assert.Equal(new[]
+        {
+            "./first.js", "./bare.js", "./named.js", "./fallback.js", "./side.js", "../lib/entry.mjs", "./bound.cjs"
+        }, RepoIndexService.ExtractImportSpecs("src/main" + extension, lines));
+        Assert.Equal(new[] { "./first.js" }, RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
+        Assert.Equal(new[] { "./first.js" }, RepoIndexService.ExtractImportSpecs("src/main.ts", lines));
+    }
+
     // ---- Symbol extraction ----
 
     [Fact]

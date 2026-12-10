@@ -216,7 +216,33 @@ internal static class JavaScriptDeclarationIndex
                 && TryReadSimpleRelativeModule(import.Source, out string spec))
                 yield return spec;
         }
+
+        if (syntax.SourceType != SourceType.Module) yield break;
+
+        // The target can be known syntactically even though import() is a
+        // runtime operation. Append only direct module-body awaits of one
+        // exact local literal; this is a dependency hint, not execution proof.
+        foreach (Statement statement in syntax.Body)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (statement is ExpressionStatement { Expression: AwaitExpression awaitCall })
+            {
+                if (ReadAwaitedLiteralImport(awaitCall) is { } expressionSpec) yield return expressionSpec;
+            }
+            else if ((statement is ExportNamedDeclaration named ? named.Declaration : statement) is VariableDeclaration variables)
+                foreach (VariableDeclarator variable in variables.Declarations)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (variable is { Id: Identifier, Init: AwaitExpression initializer }
+                        && ReadAwaitedLiteralImport(initializer) is { } boundSpec)
+                        yield return boundSpec;
+                }
+        }
     }
+
+    private static string? ReadAwaitedLiteralImport(AwaitExpression awaited) =>
+        awaited.Argument is ImportExpression { Source: StringLiteral literal, Options: null, Phase: ImportPhase.None }
+            && TryReadSimpleRelativeModule(literal, out string spec) ? spec : null;
 
     private static IReadOnlyList<string> ReadCommonJsLiteralImports(Acornima.Ast.Program syntax, CancellationToken ct)
     {

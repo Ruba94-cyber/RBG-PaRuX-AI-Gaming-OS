@@ -279,19 +279,20 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(0, "import /* side effect */", false)]
-    [InlineData(1, "import { configure as init } from", false)]
-    [InlineData(2, "import configure from", false)]
-    [InlineData(2, "import * as configured from", false)]
-    [InlineData(3, "const configured = require(", true)]
+    [InlineData(0, "import /* side effect */", "mjs", "';")]
+    [InlineData(1, "import { configure as init } from", "mjs", "';")]
+    [InlineData(2, "import configure from", "mjs", "';")]
+    [InlineData(2, "import * as configured from", "mjs", "';")]
+    [InlineData(3, "const configured = require(", "cjs", "');")]
+    [InlineData(4, "const configured = await import(", "mjs", "');")]
     public void Missing_or_old_JavaScript_topology_witness_refreshes_exact_unchanged_bytes_without_replacing_symbols(
-        int priorEpoch, string moduleDeclaration, bool commonJs)
+        int priorEpoch, string moduleDeclaration, string importerExtension, string importSuffix)
     {
-        string importer = commonJs ? "src/main.cjs" : "src/main.mjs";
+        string importer = "src/main." + importerExtension;
         const string imported = "src/configure.mjs";
-        string sourceText = moduleDeclaration + (commonJs
-            ? "\n './configure.mjs');\nfunction retained() {}"
-            : "\n './configure.mjs';\nexport function retained() {}");
+        string sourceText = moduleDeclaration + "\n './configure.mjs" + importSuffix + (importerExtension == "cjs"
+            ? "\nfunction retained() {}"
+            : "\nexport function retained() {}");
         Write(_repoOne, importer, sourceText);
         Write(_repoOne, imported, "export function configure() {}");
         ContextGraphStore graph = new(_stateDir);
@@ -331,7 +332,7 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         };
         Assert.Throws<IOException>(() => raced.Sync(request));
         Assert.Equal("[]", ExecuteGraphSql("SELECT imports_json FROM repo_topology_inputs WHERE entity_id=$file;"));
-        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=4;"));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=5;"));
         Write(_repoOne, importer, sourceText);
         File.SetLastWriteTimeUtc(inputFile, scannedWriteTime);
 
@@ -340,7 +341,7 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
  WHEN NEW.relation_type='DEPENDS_ON' BEGIN SELECT RAISE(ABORT,'fixture refusal'); END;");
         Assert.Throws<SqliteException>(() => service.Sync(request));
         Assert.Equal("[]", ExecuteGraphSql("SELECT imports_json FROM repo_topology_inputs WHERE entity_id=$file;"));
-        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=4;"));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=5;"));
         ExecuteGraphSql("DROP TRIGGER fixture_abort_dependency;");
 
         SemanticRepositorySyncResult migrated = Assert.Single(service.Sync(request).Repositories);
@@ -349,7 +350,7 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         Assert.Empty(projected);
         Assert.Equal(symbolId, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "retained").Id);
         Assert.Equal("[\"./configure.mjs\"]", ExecuteGraphSql("SELECT imports_json FROM repo_topology_inputs WHERE entity_id=$file;"));
-        Assert.Equal(1L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=4;"));
+        Assert.Equal(1L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=5;"));
         Assert.Contains(graph.GetNeighborhood(source.Id)!.OutgoingRelations, relation => relation.Id == ownerEdge.Id);
         string restored = Assert.Single(graph.GetNeighborhood(source.Id)!.OutgoingRelations, relation =>
             relation.RelationType == "DEPENDS_ON" && relation.Source == scope && relation.ToEntityId == target.Id).Id;
