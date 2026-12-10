@@ -34,6 +34,7 @@ public sealed class OllamaShowCapabilityTests : IClassFixture<ApiSecurityTests.P
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         string[] embeddingCapabilities = ReadCapabilities(payload);
+        Assert.Equal("onnx", payload.RootElement.GetProperty("details").GetProperty("format").GetString());
         IReadOnlyList<string> chatCapabilities = OllamaCompatibilityEndpoints.BuildShowCapabilities(
             "parux-main",
             CreateModel("text-chat.gguf"));

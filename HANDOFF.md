@@ -1,3 +1,12 @@
+## 2026-12-10 -- Describe the configured Ollama route container accurately
+
+- This commit (base `859b61b`) no longer labels every logical Ollama
+  model as GGUF. The embedding route describes its ONNX container
+  and an unknown alias leaves format empty without exposing paths.
+- Six named serialization checks and seven plan contracts passed.
+  Endpoint and integration-test source parsed; native Ollama client
+  and endpoint integration test: NOT RUN.
+
 ## 2026-12-10 -- Explain saved research coverage in the Android companion
 
 - This commit (base `edb64a3`) shows exact saved collection coverage

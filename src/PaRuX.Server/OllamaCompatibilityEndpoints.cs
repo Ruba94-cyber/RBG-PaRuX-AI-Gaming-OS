@@ -63,7 +63,8 @@ public static class OllamaCompatibilityEndpoints
                 // Official SDKs require this key even when the logical alias has no exposed
                 // architecture metadata. Do not invent physical-model parameters for an alias.
                 model_info = new Dictionary<string, object>(),
-                details = new { family = "parux", format = "gguf", parameter_size = string.Empty },
+                details = OllamaShowDetails.ForConfiguredRoute(model.ModelPath,
+                    string.Equals(model.id, LocalApiEmbeddingsService.ModelId, StringComparison.Ordinal)),
                 capabilities = BuildShowCapabilities(name, model)
             });
         });
