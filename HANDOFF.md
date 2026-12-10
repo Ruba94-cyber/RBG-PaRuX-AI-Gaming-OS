@@ -1,3 +1,8 @@
+## 2026-12-10 -- Qualify Windows ML benchmarks only from exact terminal usage and elapsed output
+
+- This commit (base `f8555d7`) uses only exact same-request terminal totals and a nonempty first-visible frame with a valid token ordinal. It does not award decode rate without tokens after that frame and does not invent an interval when observed timing is zero. No comparison thresholds or activation changed.
+- Eighteen named source-linked worker/accounting fixtures and seven plan contracts passed. The former zero first-output interval passed incorrectly before this change. Actual Windows ML worker/runtime and measured comparison: NOT RUN.
+
 ## 2026-12-10 -- Reuse the current Create image in the Video workspace
 
 - This commit (base `4c6f959`) passes the exact current Create image to Video using the shared start-image and advisory path. The explicit action opens the Video tab without dispatching a job, downloading or changing a model, and refuses stale handoffs or unsupported image extensions.

@@ -206,47 +206,78 @@ public sealed class WindowsMlGenAiEngineBenchmarkAdapter : IRuntimeEngineBenchma
         Stopwatch wall = Stopwatch.StartNew();
         await process.StandardInput.WriteLineAsync(command.AsMemory(), cancellationToken).ConfigureAwait(false);
         await process.StandardInput.FlushAsync(cancellationToken).ConfigureAwait(false);
-        double? firstTokenMilliseconds = null;
-        int promptTokens = 0;
-        int generatedTokens = 0;
-        double firstTokenAt = 0;
-
+        var evidence = new PassEvidence(id, maxNewTokens);
         while (true)
         {
             string? line = await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false);
             if (line == null) throw new InvalidOperationException("Windows ML benchmark worker exited during generation.");
-            WindowsMlGenAiWorkerEvent evt = WindowsMlGenAiProtocol.ParseWorkerEvent(line);
-            if (!string.IsNullOrEmpty(evt.Id) && !string.Equals(evt.Id, id, StringComparison.Ordinal))
-                throw new InvalidDataException("Windows ML benchmark worker returned an event for another request.");
-            promptTokens = Math.Max(promptTokens, evt.PromptTokens);
-            generatedTokens = Math.Max(generatedTokens, evt.GeneratedTokens);
-            if (evt.Type == "error") throw new InvalidOperationException(evt.Error ?? "Windows ML benchmark generation failed.");
-            if (evt.Type == "delta" && !firstTokenMilliseconds.HasValue)
-            {
-                firstTokenMilliseconds = Math.Max(0.001, wall.Elapsed.TotalMilliseconds);
-                firstTokenAt = wall.Elapsed.TotalMilliseconds;
-            }
-            if (evt.Type == "done") break;
+            if (evidence.Observe(line, wall.Elapsed.TotalMilliseconds) is { } pass)
+                return pass;
         }
-        wall.Stop();
-        if (!firstTokenMilliseconds.HasValue || promptTokens <= 0 || generatedTokens <= 0)
-            throw new InvalidDataException("Windows ML benchmark did not return valid token/timing evidence.");
+    }
 
-        // TTFT includes prompt prefill plus the first decoded token. This is intentionally exposed as
-        // a conservative client-derived prompt-throughput estimate, never as a kernel prefill timer.
-        double promptTps = promptTokens / (firstTokenMilliseconds.Value / 1000d);
-        double decodeMilliseconds = Math.Max(0.001, wall.Elapsed.TotalMilliseconds - firstTokenAt);
-        int postFirstTokens = Math.Max(1, generatedTokens - 1);
-        double decodeTps = postFirstTokens / (decodeMilliseconds / 1000d);
-        if (!double.IsFinite(promptTps) || promptTps <= 0 || !double.IsFinite(decodeTps) || decodeTps <= 0)
-            throw new InvalidDataException("Windows ML benchmark produced invalid throughput evidence.");
-        return new BenchmarkPass(
-            promptTps,
-            decodeTps,
-            firstTokenMilliseconds.Value,
-            promptTokens,
-            postFirstTokens,
-            decodeMilliseconds);
+    internal sealed class PassEvidence(string requestId, int maximumOutputTokens)
+    {
+        private double? _firstTokenAt;
+        private int _firstVisibleTokenOrdinal;
+
+        internal BenchmarkPass? Observe(string line, double elapsedMilliseconds)
+        {
+            if (!double.IsFinite(elapsedMilliseconds) || elapsedMilliseconds < 0)
+                throw new InvalidDataException("Windows ML benchmark produced invalid timing evidence.");
+
+            WindowsMlGenAiWorkerEvent evt = WindowsMlGenAiProtocol.ParseWorkerEvent(
+                line, allowOptionalCompletionUsage: true);
+            if (!string.IsNullOrEmpty(evt.Id) && !string.Equals(evt.Id, requestId, StringComparison.Ordinal))
+                throw new InvalidDataException("Windows ML benchmark worker returned an event for another request.");
+            if (evt.Type == "error")
+                throw new InvalidOperationException(evt.Error ?? "Windows ML benchmark generation failed.");
+            if (evt.Type == "cancelled")
+                throw new InvalidDataException("Windows ML benchmark worker cancelled generation before completion.");
+            if (evt.Type == "delta" && !string.IsNullOrEmpty(evt.Content) && !_firstTokenAt.HasValue)
+            {
+                _firstVisibleTokenOrdinal = ReadFirstVisibleTokenOrdinal(line);
+                _firstTokenAt = elapsedMilliseconds;
+            }
+            if (evt.Type != "done") return null;
+
+            // Only the matched terminal report certifies total counts. Progress frames
+            // and counters from an earlier response cannot complete a benchmark pass.
+            OwnedChatTokenUsage? result = evt.GetCompletionUsage(requestId, maximumOutputTokens);
+            if (_firstTokenAt is not double firstTokenAt || firstTokenAt <= 0 || elapsedMilliseconds <= firstTokenAt
+                || result is not { } counters || counters.Completion <= _firstVisibleTokenOrdinal)
+                throw new InvalidDataException("Windows ML benchmark did not return valid token/timing evidence.");
+
+            // The existing TTFT field measures client-observed time to first visible
+            // output. The throughput estimate is not a kernel prefill timer.
+            double firstTokenMilliseconds = firstTokenAt;
+            double promptTps = counters.Prompt / (firstTokenMilliseconds / 1000d);
+            double decodeMilliseconds = elapsedMilliseconds - firstTokenAt;
+            // A tokenizer can buffer tokens before producing text. Measure only
+            // the tokens following the first nonempty delta, not that buffered prefix.
+            int postFirstTokens = counters.Completion - _firstVisibleTokenOrdinal;
+            double decodeTps = postFirstTokens / (decodeMilliseconds / 1000d);
+            if (!double.IsFinite(promptTps) || promptTps <= 0 || !double.IsFinite(decodeTps) || decodeTps <= 0)
+                throw new InvalidDataException("Windows ML benchmark produced invalid throughput evidence.");
+            return new BenchmarkPass(promptTps, decodeTps, firstTokenMilliseconds, counters.Prompt,
+                postFirstTokens, decodeMilliseconds);
+        }
+
+        private static int ReadFirstVisibleTokenOrdinal(string frame)
+        {
+            using JsonDocument document = JsonDocument.Parse(frame);
+            JsonElement root = document.RootElement;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty property in root.EnumerateObject())
+                if (!names.Add(property.Name))
+                    throw new InvalidDataException("Windows ML benchmark first visible token evidence was ambiguous.");
+            if (root.TryGetProperty("type", out _) && root.TryGetProperty("id", out _)
+                && root.TryGetProperty("apiVersion", out _)
+                && root.TryGetProperty("generatedTokens", out JsonElement value)
+                && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int ordinal) && ordinal > 0)
+                return ordinal;
+            throw new InvalidDataException("Windows ML benchmark did not report the first visible token position.");
+        }
     }
 
     private async Task SampleTelemetryAsync(List<GpuPerformanceTelemetryDto> samples, CancellationToken ct)
@@ -315,7 +346,7 @@ public sealed class WindowsMlGenAiEngineBenchmarkAdapter : IRuntimeEngineBenchma
         return builder.ToString();
     }
 
-    private sealed record BenchmarkPass(
+    internal sealed record BenchmarkPass(
         double PromptTokensPerSecond,
         double DecodeTokensPerSecond,
         double TimeToFirstTokenMilliseconds,
