@@ -50,6 +50,13 @@ internal class ResearchScheduleController(
     private var active: Job? = null
     private var stopObservation: Job? = null
 
+    private data class ReviewedRead(
+        val owner: ResearchScheduleSession,
+        val client: PaRuXHttpClient.AuthenticatedClient,
+        val details: MobileResearchDetailsDto,
+        val nonce: Any
+    )
+
     init {
         scope.launch {
             clients.collect { client ->
@@ -81,10 +88,22 @@ internal class ResearchScheduleController(
         }
     }
 
-    fun refreshDetails(reviewed: MobileResearchDetailsDto) {
-        if (session?.canRefreshDetails(clients.value, reviewed, _state.value.details) != true) return
+    fun refreshDetails(reviewed: MobileResearchDetailsDto) =
+        readReviewedDetails(reviewed, _state.value.reviewNonce, activeRun = false)
+
+    fun checkRun(reviewed: MobileResearchDetailsDto, reviewNonce: Any) =
+        readReviewedDetails(reviewed, reviewNonce, activeRun = true)
+
+    private fun readReviewedDetails(reviewed: MobileResearchDetailsDto, reviewNonce: Any, activeRun: Boolean) {
+        val owner = session ?: return
+        val client = current ?: return
+        val visible = _state.value
+        if (visible.reviewNonce !== reviewNonce) return
+        val allowed = if (activeRun) owner.canCheckRun(clients.value, reviewed, visible.details)
+            else owner.canRefreshDetails(clients.value, reviewed, visible.details)
+        if (!allowed) return
         val revision = reviewed.overview.schedule.approval.revision
-        start(mutation = false, detailsCall = true) { client ->
+        start(mutation = false, detailsCall = true, reviewedRead = ReviewedRead(owner, client, reviewed, reviewNonce)) { client ->
             val detail = client.api.getResearchSchedule(revision)
             check(detail.overview.schedule.approval.revision == revision)
             _state.value.copy(
@@ -211,30 +230,42 @@ internal class ResearchScheduleController(
         detailsCall: Boolean,
         proposalCall: Boolean = false,
         afterSuccess: ((PaRuXHttpClient.AuthenticatedClient) -> Unit)? = null,
+        reviewedRead: ReviewedRead? = null,
         block: suspend (PaRuXHttpClient.AuthenticatedClient) -> ResearchScheduleUiState
     ) {
-        val client = current ?: return
-        val owner = session ?: return
+        val client = reviewedRead?.client ?: current ?: return
+        val owner = reviewedRead?.owner ?: session ?: return
         fun stillCurrent(): Boolean =
             session === owner && owner.isCurrent(clients.value) && ownsPersistedClient(client)
+        fun ownsReadReview(): Boolean {
+            if (reviewedRead == null) return true
+            val visible = _state.value
+            return session === owner && current === client && owner.isCurrent(clients.value) &&
+                visible.details === reviewedRead.details && visible.reviewNonce === reviewedRead.nonce
+        }
 
         fun retireOldState() {
             // If the collector already adopted a new owner, its state is not ours to clear.
             if (session === owner) _state.value = ResearchScheduleUiState()
         }
 
+        if (!ownsReadReview()) return
         if (!stillCurrent()) {
             retireOldState()
             return
         }
-        if (_state.value.busy) return
+        if (!ownsReadReview() || _state.value.busy) return
         stopObservation?.cancel()
         stopObservation = null
-        _state.value = _state.value.copy(
+        val admitted = _state.value.copy(
             busy = true, message = null,
             pendingProposal = if (proposalCall) null else _state.value.pendingProposal,
             proposalMessage = if (proposalCall) null else _state.value.proposalMessage
         )
+        _state.value = admitted
+        fun finishRetiredReview() {
+            if (_state.value === admitted) _state.value = admitted.copy(busy = false)
+        }
         active = scope.launch {
             try {
                 // The credential can be replaced before its flow publishes a different client.
@@ -242,19 +273,32 @@ internal class ResearchScheduleController(
                     retireOldState()
                     return@launch
                 }
+                if (!ownsReadReview()) {
+                    finishRetiredReview()
+                    return@launch
+                }
                 val result = block(client)
                 currentCoroutineContext().ensureActive()
                 if (stillCurrent()) {
-                    _state.value = result.copy(busy = false)
-                    afterSuccess?.invoke(client)
+                    if (!ownsReadReview()) finishRetiredReview()
+                    else {
+                        _state.value = result.copy(busy = false)
+                        afterSuccess?.invoke(client)
+                    }
                 } else retireOldState()
             } catch (e: CancellationException) {
-                if (stillCurrent()) _state.value = _state.value.copy(busy = false, details = null)
-                else retireOldState()
+                if (stillCurrent()) {
+                    if (!ownsReadReview()) finishRetiredReview()
+                    else _state.value = _state.value.copy(busy = false, details = null)
+                } else retireOldState()
                 throw e
             } catch (e: Exception) {
                 if (!stillCurrent()) {
                     retireOldState()
+                    return@launch
+                }
+                if (!ownsReadReview()) {
+                    finishRetiredReview()
                     return@launch
                 }
                 if (proposalCall) {

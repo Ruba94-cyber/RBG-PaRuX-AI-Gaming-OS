@@ -76,10 +76,12 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
         })
     }
 
-    state.details?.let { details ->
+    val visibleReview = state
+    visibleReview.details?.let { details ->
+        val reviewNonce = visibleReview.reviewNonce
         val schedule = details.overview.schedule
         val approval = schedule.approval
-        var confirmEnable by remember(state.reviewNonce) { mutableStateOf(false) }
+        var confirmEnable by remember(reviewNonce) { mutableStateOf(false) }
         if (confirmEnable) {
             AlertDialog(
                 onDismissRequest = { confirmEnable = false },
@@ -114,8 +116,8 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                             TextButton(onClick = { controller.stopActiveRun(details) }, enabled = !state.busy) {
                                 Text(stringResource(R.string.research_schedule_stop))
                             }
-                        if (schedule.running)
-                            TextButton(onClick = { controller.open(approval.revision) }, enabled = !state.busy) {
+                        if (schedule.canCheckRun())
+                            TextButton(onClick = { controller.checkRun(details, reviewNonce) }, enabled = !state.busy) {
                                 Text(stringResource(R.string.research_schedule_check_run))
                             }
                         if (schedule.canRefreshDetails())

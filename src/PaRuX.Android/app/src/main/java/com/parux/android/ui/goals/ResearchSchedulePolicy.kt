@@ -22,6 +22,9 @@ internal class ResearchScheduleSession(private val owner: Any) {
     fun canRefreshDetails(current: Any?, reviewed: MobileResearchDetailsDto, selected: MobileResearchDetailsDto?): Boolean =
         isCurrent(current) && reviewed === selected && reviewed.overview.schedule.canRefreshDetails()
 
+    fun canCheckRun(current: Any?, reviewed: MobileResearchDetailsDto, selected: MobileResearchDetailsDto?): Boolean =
+        isCurrent(current) && reviewed === selected && reviewed.overview.schedule.canCheckRun()
+
     fun canApply(current: Any?, reviewed: MobileResearchDetailsDto, selected: MobileResearchDetailsDto?, enable: Boolean): Boolean =
         isCurrent(current) && reviewed === selected && reviewed.overview.canChangeSchedule &&
             enable != reviewed.overview.schedule.enabled
@@ -39,6 +42,9 @@ internal fun ResearchScheduleOverviewDto.statusLabel(): Int = when {
 
 internal fun ResearchScheduleOverviewDto.canRefreshDetails(): Boolean =
     !running && !waitingToResume && !stopRequested && activeRunId == null
+
+internal fun ResearchScheduleOverviewDto.canCheckRun(): Boolean =
+    running && !activeRunId.isNullOrBlank()
 
 internal enum class SavedCollectionOrigin { LATEST_SETTLED, PREVIOUS, UNVERIFIED }
 

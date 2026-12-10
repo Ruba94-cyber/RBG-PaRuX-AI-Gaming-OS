@@ -1,3 +1,16 @@
+## 2026-12-10 -- Bind paired run status to the exact phone review
+
+- This commit (base `82fda52`) ties the paired phone's
+  manual status GET to the current session, captured
+  client, exact detail and visible review nonce. Retired
+  controls cannot query a replacement PC. A request
+  already dispatched cannot be recalled. No mutation,
+  Stop replay or Core authorization changed.
+- 32 targeted inert JVM checks and seven plan contracts
+  passed. The baseline screen-wiring check failed.
+  Android build, native device pairing and live network
+  were NOT RUN.
+
 ## 2026-12-10 -- Bind single-card speed to the reviewed model bytes
 
 - This commit (base `b213a60`) requires Model Hub's

@@ -529,6 +529,108 @@ class ResearchScheduleControllerTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun activeRunCheckCannotReadFromTheReplacementPairingEvenForTheSameRevision() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val first = running()
+            val second = first.copy(overview = first.overview.copy(canChangeSchedule = false))
+            val settled = second.copy(overview = second.overview.copy(schedule =
+                second.overview.schedule.copy(running = false, activeRunId = null, lastSettledRunId = "run-one")))
+            var readsA = 0
+            var readsB = 0
+            val a = client("same-address", first, read = { readsA++; first }) { error("Unexpected update") }
+            val b = client("same-address", second, read = { args ->
+                assertEquals("revision-a", args.first())
+                if (++readsB == 1) second else settled
+            }) { error("Unexpected update") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(a)
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) {
+                it === clients.value
+            }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === first }
+            val originalSession = state.state.value.pcNonce
+            val originalReview = state.state.value.reviewNonce
+            clients.value = b
+            await { state.state.value.loaded && state.state.value.pcNonce !== originalSession }
+            state.open("revision-a")
+            await { state.state.value.details === second }
+
+            state.checkRun(first, originalReview)
+            state.checkRun(second, originalReview)
+            state.checkRun(second.copy(), state.state.value.reviewNonce)
+            yield()
+            assertEquals(1, readsA)
+            assertEquals(1, readsB)
+            assertTrue(state.state.value.details === second)
+            val review = state.state.value.reviewNonce
+            state.checkRun(second, review)
+            state.checkRun(second, review)
+            await { state.state.value.details === settled }
+            assertEquals(2, readsB)
+            assertEquals(settled.overview, state.state.value.entries.single())
+            assertFalse(review === state.state.value.reviewNonce)
+            state.checkRun(second, review)
+            state.checkRun(settled, state.state.value.reviewNonce)
+            yield()
+            assertEquals(2, readsB)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun activeRunCheckRechecksTheReviewAfterSynchronousPairingAdmission() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val first = running()
+            var reads = 0
+            var closeWhenOwnershipChecked = false
+            val pc = client("same-address", first, read = { reads++; first }) { error("Unexpected update") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            lateinit var controller: ResearchScheduleController
+            controller = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) {
+                if (closeWhenOwnershipChecked) {
+                    closeWhenOwnershipChecked = false
+                    controller.closeDetails()
+                }
+                true
+            }
+            await { controller.state.value.loaded }
+            controller.open("revision-a")
+            await { controller.state.value.details === first }
+            closeWhenOwnershipChecked = true
+            controller.checkRun(first, controller.state.value.reviewNonce)
+            yield()
+            assertFalse(closeWhenOwnershipChecked)
+            assertNull(controller.state.value.details)
+            assertFalse(controller.state.value.busy)
+            assertEquals(1, reads)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun activeRunCheckDoesNotDispatchIfPersistedPairingChangesBeforeLaunch() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val first = running()
+            var reads = 0
+            var persisted = true
+            val pc = client("same-address", first, read = { reads++; first }) { error("Unexpected update") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            val controller = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) {
+                persisted && it === pc
+            }
+            await { controller.state.value.loaded }
+            controller.open("revision-a")
+            await { controller.state.value.details === first }
+            controller.checkRun(first, controller.state.value.reviewNonce)
+            persisted = false
+            yield()
+            await { !controller.state.value.busy }
+            assertEquals(1, reads)
+            assertNull(controller.state.value.details)
+            assertFalse(controller.state.value.paired)
+        } finally { scope.cancel() }
+    }
+
     private val proposal = ResearchProposalForm(" Private context\nsecond line ", "public trend", "one.example.com")
     private fun receipt(requestId: String) = ResearchProposalReceiptDto(
         requestId, "a".repeat(64), "pending_review", "2026-12-07T04:00:00+00:00"

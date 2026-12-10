@@ -79,6 +79,23 @@ class ResearchSchedulePolicyTest {
         assertFalse(viewer.overview.schedule.copy(activeRunId = "active").canRefreshDetails())
     }
 
+    @Test fun manualRunCheckNeedsTheExactCurrentReviewAndAnObservedActiveClaim() {
+        val pc = listOf("same-address")
+        val lease = ResearchScheduleSession(pc)
+        val viewer = details(canChange = false)
+        val active = viewer.copy(overview = viewer.overview.copy(schedule =
+            viewer.overview.schedule.copy(running = true, activeRunId = "active")))
+        assertTrue(lease.canCheckRun(pc, active, active))
+        val stopPending = active.copy(overview = active.overview.copy(schedule =
+            active.overview.schedule.copy(stopRequested = true)))
+        assertTrue(lease.canCheckRun(pc, stopPending, stopPending))
+        assertFalse(lease.canCheckRun(listOf("same-address"), active, active))
+        assertFalse(lease.canCheckRun(pc, active, active.copy()))
+        assertFalse(lease.canCheckRun(pc, viewer, viewer))
+        assertFalse(active.overview.schedule.copy(activeRunId = null).canCheckRun())
+        assertFalse(active.overview.schedule.copy(activeRunId = " ").canCheckRun())
+    }
+
     @Test fun reviewOnlyAppliesToItsExactPcSessionAndCurrentDetail() {
         val pc = listOf("same-address")
         val review = details()
