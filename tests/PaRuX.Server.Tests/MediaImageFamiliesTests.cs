@@ -288,6 +288,56 @@ public sealed class MediaImageFamiliesTests : IDisposable
         Assert.Contains("Set up Create", error.Message);
     }
 
+    [Theory]
+    [InlineData("img2img", "wrong-family", true)]
+    [InlineData("img2img", "missing", true)]
+    [InlineData("img2img", "malformed", false)]
+    [InlineData("inpaint", "wrong-folder", true)]
+    [InlineData("inpaint", "wrong-folder", false)]
+    [InlineData("inpaint", "wrong-family", false)]
+    public void Editing_fallback_requires_a_compatible_header_in_the_graphs_model_folder(
+        string pipeline, string impostorKind, bool hasAlternate)
+    {
+        const string active = "sd_xl_base_1.0.safetensors";
+        WriteHeader(Path.Combine(LocalAiPaths.CheckpointsPath, active), SdxlNames);
+        LocalAiPaths.SetMediaCheckpointOverride("image", active);
+        string template = pipeline == "inpaint" ? LocalAiPaths.InpaintWorkflowTemplate : LocalAiPaths.Img2ImgWorkflowTemplate;
+        string preferred = (string)JsonNode.Parse(File.ReadAllText(template))!["prompt"]!["1"]!["inputs"]!["unet_name"]!;
+        string preferredPath = Path.Combine(impostorKind == "wrong-folder"
+            ? LocalAiPaths.CheckpointsPath : LocalAiPaths.DiffusionModelsPath, preferred);
+        if (impostorKind == "malformed") File.WriteAllBytes(preferredPath, "not a safetensors model"u8.ToArray());
+        else if (impostorKind != "missing") WriteHeader(preferredPath, SdxlNames);
+        byte[]? untouched = File.Exists(preferredPath) ? File.ReadAllBytes(preferredPath) : null;
+        const string alternate = "z_image_turbo_fixture_fp8.safetensors";
+        if (hasAlternate) WriteHeader(Path.Combine(LocalAiPaths.DiffusionModelsPath, alternate), ZImageNames);
+
+        if (hasAlternate)
+        {
+            MediaCheckpointEffective resolved = MediaCheckpointResolution.ResolveForPipeline(pipeline, template);
+            Assert.Equal(alternate, resolved.File);
+            JsonObject graph = JsonNode.Parse(File.ReadAllText(template))!.AsObject();
+            MediaImageGraph.ApplyEffective(graph, resolved, applySampling: false);
+            Assert.Equal(alternate, (string?)graph["prompt"]!["1"]!["inputs"]!["unet_name"]);
+            Assert.False(resolved.IsCheckpointPinned);
+        }
+        else
+            Assert.Throws<InvalidOperationException>(() => MediaCheckpointResolution.ResolveForPipeline(pipeline, template));
+
+        Assert.Equal(hasAlternate ? alternate : null, MediaCheckpointResolution.FileNameForImg2ImgProvenance(pipeline));
+        if (untouched is null) Assert.False(File.Exists(preferredPath));
+        else Assert.Equal(untouched, File.ReadAllBytes(preferredPath));
+        Assert.Equal(active, MediaCheckpointResolution.FileNameForProvenance("image"));
+    }
+
+
+    [Fact]
+    public void Cancelled_editing_resolution_does_not_inspect_or_select_fallback()
+    {
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => MediaCheckpointResolution.ResolveForImg2Img(cancelled.Token));
+    }
+
     // ---- catalogue pins and lanes ----
 
     private static readonly string[] NewFamilyIds = { "sdxl", "sdxl-anime", "realvisxl-v5", "flux1-schnell", "chroma" };

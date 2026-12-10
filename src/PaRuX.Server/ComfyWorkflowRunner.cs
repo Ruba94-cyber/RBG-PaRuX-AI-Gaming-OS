@@ -167,7 +167,7 @@ public sealed class ComfyWorkflowRunner
         {
             // Registered as the "inpaint" pipeline of the Z-Image family (pipelineTemplates); like img2img it falls back to the Z-Image default
             // when another family is active, and is refused by name when that default is not installed.
-            MediaCheckpointEffective effective = MediaCheckpointResolution.ResolveForPipeline("inpaint", LocalAiPaths.InpaintWorkflowTemplate);
+            MediaCheckpointEffective effective = MediaCheckpointResolution.ResolveForPipeline("inpaint", LocalAiPaths.InpaintWorkflowTemplate, ct);
             MediaLoraStackCheck loraStack = MediaLoraStack.ResolveOrRefuse(effective, loras);
             // The user's words describe only what goes into the painted area. The silent refinement rewrites a request into a whole-scene
             // prompt (subject, setting, lighting), which on a small mask buried "a blue butterfly" under the scene and the repaint ignored it
@@ -179,7 +179,7 @@ public sealed class ComfyWorkflowRunner
             string path = await SubmitAndWaitAsync(LocalAiPaths.InpaintWorkflowTemplate, request =>
             {
                 MediaInpaintMask.Patch(request, refinedPrompt, seed, uploadedSource, uploadedMask, MediaInpaintMask.NormalizeGrow(growPixels));
-                if (effective.IsOverridden) SetIn(request, MediaCheckpointResolution.UnetNode, "unet_name", effective.File);
+                MediaImageGraph.ApplyEffective(request, effective, applySampling: false);
                 MediaLoraStack.Inject(request, loraStack.Loras);
             }, saveNode: MediaInpaintMask.SaveNode, timeout: TimeSpan.FromMinutes(10), ct, progressPercent, mediaType: "inpaint",
                 observeSubmission: request => submittedModel = ReadSubmittedPrimaryModel(request, effective));
@@ -200,7 +200,7 @@ public sealed class ComfyWorkflowRunner
         {
             // The img2img graph is Z-Image's. An active SDXL / FLUX.1 / Chroma checkpoint has no img2img graph yet, so this resolves to
             // the Z-Image default (and refuses by name when it is not installed) instead of pushing a wrong-family file into the graph.
-            MediaCheckpointEffective effective = MediaCheckpointResolution.ResolveForImg2Img();
+            MediaCheckpointEffective effective = MediaCheckpointResolution.ResolveForImg2Img(ct);
             string refinedPrompt = await RefinePromptAsync(prompt, ct);
             string uploadedName = await UploadImageAsync(sourceImage, sourceFileName, ct);
             string? submittedModel = null;
@@ -211,7 +211,7 @@ public sealed class ComfyWorkflowRunner
                 SetIn(request, "9", "seed", seed);
                 SetIn(request, "9", "denoise", Math.Clamp(strength, 0.05, 1.0));
                 SetIn(request, "11", "filename_prefix", "LocalAI_images/AI_Studio_img2img");
-                if (effective.IsOverridden) SetIn(request, MediaCheckpointResolution.UnetNode, "unet_name", effective.File);
+                MediaImageGraph.ApplyEffective(request, effective, applySampling: false);
             }, saveNode: "11", timeout: TimeSpan.FromMinutes(10), ct, mediaType: "img2img",
                 observeSubmission: request => submittedModel = ReadSubmittedPrimaryModel(request, effective));
             return new MediaResult(path, seed, 0, 0, 0, 0, 0) { SubmittedPrimaryModel = submittedModel };
@@ -685,7 +685,7 @@ public sealed class ComfyWorkflowRunner
         string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
         if (MediaJobModelSelection.Normalize(request.MediaModelId) != null)
             return MediaJobModelSelection.Resolve(type, request.MediaModelId)?.File;
-        if (type is "img2img" or "inpaint") return MediaCheckpointResolution.FileNameForImg2ImgProvenance();
+        if (type is "img2img" or "inpaint") return MediaCheckpointResolution.FileNameForImg2ImgProvenance(type);
         if (type is "image" or "video" or "edit")
             return MediaCheckpointResolution.FileNameForProvenance(type);
 

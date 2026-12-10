@@ -1,3 +1,15 @@
+## 2026-12-10 -- Use compatible local checkpoints for image editing fallback
+
+- This commit (base `9c47edf`) validates bounded local
+  checkpoint headers in the editing graph's model
+  directory. A compatible alternative reaches the loader;
+  a corrupt, wrong-family or wrong-folder file cannot
+  stand in. This is format evidence, not hash or inference proof.
+- 11 explicitly allowlisted inert tests and seven
+  plan contracts passed. Seven cases failed on baseline.
+  Three sources parsed cleanly. Native filesystem behavior,
+  Comfy submission, model inference and codecs were NOT RUN.
+
 ## 2026-12-10 -- Keep current task reviews ahead of stale receipts
 
 - This commit (base `7056d5b`) retires older task-list

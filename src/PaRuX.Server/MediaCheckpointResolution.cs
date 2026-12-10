@@ -64,11 +64,13 @@ internal static class MediaCheckpointResolution
     /// the active image checkpoint is another family the job uses the img2img template's own Z-Image default. It is refused by name, never
     /// substituted silently, when that default is not installed.
     /// </summary>
-    public static MediaCheckpointEffective ResolveForImg2Img() => ResolveForPipeline("img2img", LocalAiPaths.Img2ImgWorkflowTemplate);
+    public static MediaCheckpointEffective ResolveForImg2Img(CancellationToken ct = default) =>
+        ResolveForPipeline("img2img", LocalAiPaths.Img2ImgWorkflowTemplate, ct);
 
     /// <summary>The same resolution for any Z-Image-only pipeline registered under pipelineTemplates (img2img, inpaint).</summary>
-    public static MediaCheckpointEffective ResolveForPipeline(string pipeline, string templatePath)
+    public static MediaCheckpointEffective ResolveForPipeline(string pipeline, string templatePath, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         MediaCheckpointEffective effective = ResolveForJob("image");
         if (effective.FamilyId is null) return effective;
         RegistryFamily? family = MediaCompanionRegistry.Shipped.FindFamily(effective.FamilyId);
@@ -76,7 +78,7 @@ internal static class MediaCheckpointResolution
 
         ConfigAssets.EnsureAll();
         string templateDefault = ReadTemplateUnet(templatePath);
-        string? defaultFile = FindInstalledZImageTurbo(templateDefault);
+        string? defaultFile = FindInstalledZImageTurbo(templateDefault, verifyFresh: true, ct);
         if (defaultFile is null)
         {
             string what = pipeline == "inpaint" ? "mask inpainting" : "image-to-image";
@@ -89,7 +91,9 @@ internal static class MediaCheckpointResolution
         }
         return effective with
         {
-            IsOverridden = false,
+            IsOverridden = !string.Equals(defaultFile, templateDefault, StringComparison.Ordinal),
+            IsCheckpointPinned = false,
+            PinnedFile = null,
             File = defaultFile,
             TemplateFile = Path.GetFileName(templatePath),
             FamilyId = null,
@@ -100,25 +104,61 @@ internal static class MediaCheckpointResolution
         };
     }
 
-    /// <summary>The Z-Image Turbo file a Z-Image-only pipeline can load: the template's own file when installed, else any installed
-    /// z_image_turbo variant, preferring bf16 (runs on every GPU), then fp8, then others by name. Null when none is installed.</summary>
-    internal static string? FindInstalledZImageTurbo(string templateDefault)
+    /// <summary>Finds a supported Z-Image header in the fallback graph's own diffusion_models folder.
+    /// Basenames are priority hints only. This is format compatibility, not a checkpoint-byte or inference proof.</summary>
+    internal static string? FindInstalledZImageTurbo(string templateDefault, bool verifyFresh = false, CancellationToken ct = default)
     {
-        if (!string.IsNullOrEmpty(templateDefault) && File.Exists(LocalAiPaths.MainModelPath(templateDefault))) return templateDefault;
+        const int MaximumAlternateHeaders = 16;
+        const int MaximumMatchingNames = 256;
+        string folder = LocalAiPaths.DiffusionModelsPath;
+        MediaCompanionRegistry registry = MediaCompanionRegistry.Shipped;
+
+        bool IsCompatible(string name)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (SubmittedMediaCheckpoint.ValidName(name) is null
+                || !name.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)) return false;
+            string path = Path.Combine(folder, name);
+            try
+            {
+                if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return false;
+                MediaFamilyDetection family = verifyFresh
+                    ? MediaFamilyDetector.DetectFile(path, registry) : DetectCached(path, registry);
+                ct.ThrowIfCancellationRequested();
+                return family is { FamilyId: "z-image", Support: "supported" };
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
+
         try
         {
-            string dir = LocalAiPaths.DiffusionModelsPath;
-            if (!Directory.Exists(dir)) return null;
-            return Directory.EnumerateFiles(dir, "z_image_turbo*.safetensors")
-                .Select(Path.GetFileName).OfType<string>()
-                .OrderBy(n => n.Contains("bf16", StringComparison.OrdinalIgnoreCase) ? 0 : n.Contains("fp8", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
-                .ThenBy(n => n, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+            if (!Directory.Exists(folder)) return null;
+            var names = new List<string>();
+            foreach (string path in Directory.EnumerateFiles(folder))
+            {
+                ct.ThrowIfCancellationRequested();
+                string name = Path.GetFileName(path);
+                if (!name.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+                    || (!name.StartsWith("z_image_turbo", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(name, templateDefault, StringComparison.OrdinalIgnoreCase))) continue;
+                if (names.Count == MaximumMatchingNames) return null;
+                names.Add(name);
+            }
+            // The loader identifies files by basename. Do not select either spelling when
+            // an NTFS case-sensitive directory exposes two files with the same loader identity.
+            IEnumerable<string> unique = names.GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() == 1).Select(group => group.Single());
+            return unique.OrderBy(n => string.Equals(n, templateDefault, StringComparison.Ordinal) ? -1
+                    : n.Contains("bf16", StringComparison.OrdinalIgnoreCase) ? 0
+                    : n.Contains("fp8", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+                .ThenBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .Take(MaximumAlternateHeaders + 1).FirstOrDefault(IsCompatible);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    /// <summary>The checkpoint file an image-to-image job reports as its model (see <see cref="ResolveForImg2Img"/>).</summary>
-    public static string? FileNameForImg2ImgProvenance()
+    /// <summary>The checkpoint basename the image editing pipeline can select, or no fallback provenance.</summary>
+    public static string? FileNameForImg2ImgProvenance(string pipeline = "img2img")
     {
         string? file = FileNameForProvenance("image");
         if (string.IsNullOrEmpty(file)) return file;
@@ -126,9 +166,9 @@ internal static class MediaCheckpointResolution
         if (!File.Exists(path)) return file;
         MediaFamilyDetection detection = DetectCached(path, MediaCompanionRegistry.Shipped);
         RegistryFamily? family = detection.FamilyId is null ? null : MediaCompanionRegistry.Shipped.FindFamily(detection.FamilyId);
-        if (family is null || family.Pipelines.Contains("img2img", StringComparer.Ordinal)) return file;
-        string defaultFile = ReadTemplateUnet(LocalAiPaths.Img2ImgWorkflowTemplate);
-        return FindInstalledZImageTurbo(defaultFile) ?? (string.IsNullOrEmpty(defaultFile) ? file : defaultFile);
+        if (family is null || family.Pipelines.Contains(pipeline, StringComparer.Ordinal)) return file;
+        string template = pipeline == "inpaint" ? LocalAiPaths.InpaintWorkflowTemplate : LocalAiPaths.Img2ImgWorkflowTemplate;
+        return FindInstalledZImageTurbo(ReadTemplateUnet(template));
     }
 
     /// <summary>The ComfyUI models folder (full path) a downloaded main model belongs in, by its family: a single-file checkpoint goes to
