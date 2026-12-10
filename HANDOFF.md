@@ -1,3 +1,8 @@
+## 2026-12-10 -- Draft and discuss a local illustrated story in the same chat
+
+This commit (base `14db4b2`) handles a normal Italian or English comic-story request with an exact number of panels. The already-running attested Core can use the existing managed local text route to draft readable prose, captions and distinct ordered prompts. Explicit discussion reads the exact current draft without changing it. Both local turns stay out of ordinary prompt history and generic Core retrieval; the local checkpoint does not initiate sync. Existing later authorized sync/export is unchanged.
+Twelve named offline cases, focused semantics with inert host bindings, seven application/Core syntax parses and seven plan contracts passed. Actual local inference, WinUI, panel rendering and revisions: NOT RUN.
+
 ## 2026-12-10 -- Track an exact Settings mode switch through the first Playnite close
 
 This commit (base `ef52b19`) checks the owned starting mode, captures its counter before closing, and admits return monitoring only on a matching confirmed opposite start from the same launcher lifetime. Ambiguous results never report success, replay, or seed the watcher. Existing launch authorization is unchanged.

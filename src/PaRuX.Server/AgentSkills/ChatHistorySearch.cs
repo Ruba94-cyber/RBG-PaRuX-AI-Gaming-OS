@@ -75,6 +75,7 @@ public static class ChatHistorySearch
             {
                 if (++seen > MaxMessagesPerConversation) break;
                 if (message.ValueKind != JsonValueKind.Object) continue;
+                if (ComicStoryDraft.IsLocalStoryTurn(Str(message, "CharacterReferenceAction"))) continue;
                 string role = (Str(message, "Role") ?? string.Empty).ToLowerInvariant();
                 if (role != "user" && role != "assistant") continue;
                 if (Bool(message, "IsError")) continue;

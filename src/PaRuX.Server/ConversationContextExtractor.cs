@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using PaRuX.Intelligence;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
@@ -100,6 +101,8 @@ internal static class ConversationContextExtractor
             {
                 JsonElement message = messages.Value[index];
                 if (message.ValueKind != JsonValueKind.Object) continue;
+                if (ComicStoryDraft.IsLocalStoryTurn(GetString(message, "CharacterReferenceAction")
+                    ?? GetString(message, "characterReferenceAction"))) continue;
                 string role = Normalize(GetString(message, "role") ?? GetString(message, "Role") ?? "message");
                 if (role.Length > 40) role = role[..40];
                 string content = Normalize(

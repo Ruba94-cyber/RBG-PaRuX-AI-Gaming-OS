@@ -874,7 +874,8 @@ ON CONFLICT(id) DO UPDATE SET
         public static string DeriveTitle(Conversation conversation)
         {
             if (conversation == null || conversation.Messages == null) return "New chat";
-            ChatMessage? first = conversation.Messages.FirstOrDefault(m => m.Role == "user");
+            ChatMessage? first = conversation.Messages.FirstOrDefault(m => m.Role == "user"
+                && !PaRuX.Contracts.ComicStoryDraft.IsLocalStoryTurn(m.CharacterReferenceAction));
             if (first == null || string.IsNullOrWhiteSpace(first.Content)) return "New chat";
 
             string text = first.Content.Trim().Replace("\r", " ").Replace("\n", " ");

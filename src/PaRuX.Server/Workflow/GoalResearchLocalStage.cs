@@ -7,7 +7,7 @@ using PaRuX.Server.Orchestration;
 
 namespace PaRuX.Server.Workflow;
 
-internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject, SynthesizeSocialDraft }
+internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject, SynthesizeSocialDraft, DraftComicStory, DiscussComicStory }
 
 /// <summary>Local text inference for a single research step. No tools, provider fallback or public requests.</summary>
 internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRuntimeService runtime)
@@ -110,11 +110,13 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             GoalResearchStage.SynthesizeDraft => IdeaSchema,
             GoalResearchStage.SynthesizeSocialDraft => SocialSchema,
             GoalResearchStage.DesignObject => DesignSchema,
+            GoalResearchStage.DraftComicStory => ComicDraftSchema,
+            GoalResearchStage.DiscussComicStory => ComicDiscussionSchema,
             _ => throw new ArgumentOutOfRangeException(nameof(stage))
         };
         return new
         {
-            model = alias, stream = false, max_tokens = picking ? 256 : stage == GoalResearchStage.DesignObject ? 4096 : 2560,
+            model = alias, stream = false, max_tokens = picking ? 256 : stage is GoalResearchStage.DesignObject or GoalResearchStage.DraftComicStory ? 4096 : 2560,
             temperature = picking ? 0.2 : 0.4,
             response_format = new
             {
@@ -144,6 +146,22 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
           "callToAction":{"type":"string","minLength":1,"maxLength":60},
           "uncertainty":{"type":"string","minLength":1,"maxLength":240},
           "evidence":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"integer","minimum":1,"maximum":12}}}}}
+        """;
+
+    private const string ComicDraftSchema = """
+        {"type":"object","additionalProperties":false,"required":["title","narrative","continuity","panels"],"properties":{
+         "title":{"type":"string","minLength":1,"maxLength":96},
+         "narrative":{"type":"string","minLength":1,"maxLength":2200},
+         "continuity":{"type":"string","minLength":1,"maxLength":400},
+         "panels":{"type":"array","minItems":1,"maxItems":12,"items":{
+          "type":"object","additionalProperties":false,"required":["number","caption","imagePrompt"],"properties":{
+           "number":{"type":"integer","minimum":1,"maximum":12},
+           "caption":{"type":"string","minLength":1,"maxLength":280},
+           "imagePrompt":{"type":"string","minLength":1,"maxLength":360}}}}}}
+        """;
+    private const string ComicDiscussionSchema = """
+        {"type":"object","additionalProperties":false,"required":["reply"],
+         "properties":{"reply":{"type":"string","minLength":1,"maxLength":1600}}}
         """;
 
     private const string DesignSchema = """
@@ -179,7 +197,8 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
     private static string ExpectedRole(GoalResearchStage stage) => stage switch
     {
         GoalResearchStage.ExtractEvidence => "standard",
-        GoalResearchStage.SynthesizeDraft or GoalResearchStage.SynthesizeSocialDraft => "reasoning",
+        GoalResearchStage.SynthesizeDraft or GoalResearchStage.SynthesizeSocialDraft
+            or GoalResearchStage.DraftComicStory or GoalResearchStage.DiscussComicStory => "reasoning",
         GoalResearchStage.DesignObject => "coding",
         _ => throw new ArgumentOutOfRangeException(nameof(stage))
     };

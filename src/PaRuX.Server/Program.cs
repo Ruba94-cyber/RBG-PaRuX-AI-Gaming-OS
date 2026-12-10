@@ -1358,6 +1358,8 @@ app.MapPost("/api/v1/jobs", (MediaJobRequest request, MediaJobService jobs, Loca
     return gamingRefused ? Results.Conflict(new { error = MediaJobService.GamingAdmissionRefusal }) : result;
 });
 
+app.MapPost("/api/v1/media/comic-story/draft", ComicStoryDraftEndpoints.Run)
+    .RequireDesktopOwner();
 app.MapPost("/api/v1/media/story-clips/validate", StoryClipValidationEndpoints.Validate)
     .RequireDesktopOwner();
 app.MapPost("/api/v1/media/story-clips/runtime",

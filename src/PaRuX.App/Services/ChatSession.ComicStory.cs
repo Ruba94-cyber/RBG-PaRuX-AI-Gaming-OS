@@ -1,0 +1,184 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using PaRuX.Contracts;
+using PaRuX.Models;
+using PaRuX.Server;
+
+namespace PaRuX.Services;
+
+public sealed partial class ChatSession
+{
+    private async Task RunComicStoryAsync(ComicStoryCommand command, bool incompatibleInput)
+    {
+        Conversation owner = Conversation;
+        if (owner.IsIncognito || !command.Valid || incompatibleInput)
+        {
+            RecordStoryNotice(T("In a saved chat, ask for a comic about a subject with 1–12 panels. Do not attach files to this draft request.",
+                "In una chat salvata, chiedi una storia su un tema con 1–12 immagini a fumetto. Non allegare file alla richiesta di bozza."), error: true);
+            return;
+        }
+        if (GamingManager.Current.IsActive || IsBusy || _characterIntake) return;
+
+        var pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
+        var (pinnedImage, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
+        if (pin is not null && (pinnedImage is null || !LocalStoryboardRenderArchive.IsCanonicalId(pinnedImage.Id)
+            || !ChatCharacterReferencePolicy.IsDigest(digest)))
+        {
+            RecordStoryNotice(T("The current reference could not be confirmed. Re-pin it before drafting.",
+                "Impossibile confermare il riferimento corrente. Fissalo di nuovo prima di creare la bozza."), error: true);
+            return;
+        }
+        string? pinId = pinnedImage?.Id;
+        var previous = command.Discuss ? owner.Messages.LastOrDefault(message =>
+            message.Role == "assistant" && message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
+            && ChatCharacterReferencePolicy.IsOwnedBy(owner, message)) : null;
+        ComicStoryDraft? draft = previous?.ComicStory;
+        if (command.Discuss && (draft is null || !draft.IsValid(draft.Panels?.Length ?? 0)
+            || previous!.CharacterStoryLifecycleParentId != pinId || previous.CharacterReferenceDigest != digest))
+        {
+            RecordStoryNotice(T("Draft a comic story for the current chat reference first.",
+                "Crea prima una bozza del fumetto con il riferimento corrente della chat."), error: true);
+            return;
+        }
+
+        using var work = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        _cts = work;
+        IsBusy = true;
+        Status = command.Discuss ? T("Discussing the comic locally…", "Discussione del fumetto in locale…")
+            : T("Drafting ordered comic panels locally…", "Creazione locale delle vignette in ordine…");
+        var gaming = GamingManager.Current;
+        EventHandler gamingChanged = (_, _) =>
+        {
+            if (gaming.IsActive)
+                try { work.Cancel(); } catch (ObjectDisposedException) { }
+        };
+        gaming.StateChanged += gamingChanged;
+        int count = owner.Messages.Count;
+        RaiseState();
+        bool ScopeCurrent() => ReferenceEquals(owner, Conversation) && !owner.IsIncognito
+            && owner.Messages.Count == count && ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
+            && pinId == pinnedImage?.Id && digest == pin?.CharacterReferenceDigest && !gaming.IsActive
+            && (!command.Discuss || (previous is not null && owner.Messages.Contains(previous)
+                && ReferenceEquals(draft, previous.ComicStory) && previous.CharacterStoryLifecycleParentId == pinId
+                && previous.CharacterReferenceDigest == digest));
+        bool MayPublish() => ScopeCurrent() && ReferenceEquals(_cts, work) && !work.IsCancellationRequested;
+        try
+        {
+            if (!MayPublish()) return;
+            var request = new ComicStoryRequest(Guid.NewGuid().ToString("N"), command.Text,
+                draft?.Panels?.Length ?? command.Count, draft);
+            ComicStoryResponse? result = await RequestComicStoryAsync(request, work.Token);
+            if (!MayPublish()) return;
+            if (result is null)
+            {
+                RecordStoryNotice(T("The exact draft was not returned by the managed local text model. Nothing was changed.",
+                    "Il modello di testo locale gestito non ha restituito la bozza richiesta. Nessuna modifica effettuata."), error: true);
+                return;
+            }
+            var answer = new ChatMessage
+            {
+                Role = "assistant",
+                Content = result.Draft is { } newDraft ? FormatComicDraft(newDraft) : result.Reply!,
+                MessageId = Guid.NewGuid().ToString("N"),
+                CharacterReferenceAction = command.Discuss ? ChatCharacterReferencePolicy.StoryComicDiscussion
+                    : ChatCharacterReferencePolicy.StoryComicDraft,
+                CharacterReferenceOwnerId = owner.Id,
+                CharacterStoryLifecycleParentId = pinId,
+                CharacterReferenceDigest = digest,
+                ComicStory = result.Draft
+            };
+            var user = new ChatMessage
+            {
+                Role = "user", Content = command.Discuss ? T("Discuss the comic story: ", "Parliamo del fumetto: ") + command.Text
+                    : T($"Create a comic story about {command.Text} with {command.Count} panels.",
+                        $"Crea una storia su {command.Text} con {command.Count} immagini a fumetto."),
+                MessageId = Guid.NewGuid().ToString("N"),
+                CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDiscussion,
+                CharacterReferenceOwnerId = owner.Id
+            };
+            lock (_persistGate)
+            {
+                if (!MayPublish()) return;
+                owner.Messages.Add(user);
+                owner.Messages.Add(answer);
+                bool saved = false;
+                try { saved = HistoryStore.Save(owner, localCheckpoint: true); }
+                finally
+                {
+                    if (!saved)
+                    {
+                        owner.Messages.Remove(answer);
+                        owner.Messages.Remove(user);
+                    }
+                }
+                if (!saved) return;
+            }
+            try
+            {
+                MessageAdded?.Invoke(user);
+                if (ReferenceEquals(owner, Conversation)) MessageAdded?.Invoke(answer);
+            }
+            catch (Exception) { }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidOperationException)
+        {
+            if (MayPublish())
+                RecordStoryNotice(T("The managed local comic draft could not be completed. Nothing was changed.",
+                    "Impossibile completare la bozza con il modello locale gestito. Nessuna modifica effettuata."), error: true);
+        }
+        finally
+        {
+            gaming.StateChanged -= gamingChanged;
+            if (ReferenceEquals(_cts, work))
+            {
+                _cts = null;
+                IsBusy = false;
+                Status = null;
+                RaiseState();
+            }
+        }
+    }
+
+    private static string FormatComicDraft(ComicStoryDraft draft)
+    {
+        var text = new StringBuilder().AppendLine(draft.Title).AppendLine()
+            .AppendLine(draft.Narrative).AppendLine()
+            .AppendLine(T("Visual continuity: ", "Continuità visiva: ") + draft.Continuity);
+        foreach (var panel in draft.Panels)
+            text.AppendLine().AppendLine($"{panel.Number}. {panel.Caption}")
+                .AppendLine(T("Image description: ", "Descrizione immagine: ") + panel.ImagePrompt);
+        return text.AppendLine().Append(T("Text draft only. No images were generated. Say “Discuss the comic story:” followed by your question.",
+            "Solo bozza testuale. Non sono state generate immagini. Scrivi «Parliamo del fumetto:» seguito dalla tua domanda.")).ToString();
+    }
+
+    private static async Task<ComicStoryResponse?> RequestComicStoryAsync(ComicStoryRequest input, CancellationToken ct)
+    {
+        var core = PaRuXServerController.TryReadReviewedCoreIdentity();
+        if (core is null) return null;
+        var peer = new ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
+        using var http = new HttpClient(AttestedLoopbackHttp.CreateHandler(
+            endpoint => endpoint.Port == core.Endpoint.Port && PaRuXServerController.TryReadReviewedCoreIdentity() == core
+                ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>(),
+            allowUnattestedWhenPlatformUnsupported: false))
+        { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = ComicStoryDraft.MaximumJsonBytes };
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            new Uri(core.Endpoint, "/api/v1/media/comic-story/draft")) { Content = JsonContent.Create(input) };
+        request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
+        using var response = await http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode || PaRuXServerController.TryReadReviewedCoreIdentity() != core) return null;
+        var exact = await response.Content.ReadFromJsonAsync<ComicStoryResponse>(
+            new JsonSerializerOptions(JsonSerializerDefaults.Web) { AllowDuplicateProperties = false }, ct);
+        if (exact?.RequestId != input.RequestId || PaRuXServerController.TryReadReviewedCoreIdentity() != core) return null;
+        return input.DiscussDraft is null
+            ? exact.Reply is null && exact.Draft?.IsValid(input.PanelCount) == true ? exact : null
+            : exact.Draft is null && ComicStoryDraft.ValidLine(exact.Reply, 1600) ? exact : null;
+    }
+}

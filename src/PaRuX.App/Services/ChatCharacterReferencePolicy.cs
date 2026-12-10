@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -27,6 +28,8 @@ internal static class ChatCharacterReferencePolicy
     internal const string VideoRender = "video-render";
     internal const string Story = "story";
     internal const string StoryStart = "story-start";
+    internal const string StoryComicDraft = ComicStoryDraft.LocalDraftTurn;
+    internal const string StoryComicDiscussion = ComicStoryDraft.LocalDiscussionTurn;
     internal const string StoryClose = "story-close";
     internal const string StoryReopen = "story-reopen";
     internal const string StoryRename = "story-rename";
@@ -560,11 +563,13 @@ internal static class ChatCharacterReferencePolicy
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or PinSet or UseSetReference or Clear or Edit or Notice or Render or Video or VideoRender
             or StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
-            or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
+            or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
+            or StoryComicDraft or StoryComicDiscussion;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
         message.CharacterReferenceAction is StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
-            or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
+            or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
+            or StoryComicDraft or StoryComicDiscussion || message.CharacterStorySceneId != null;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
@@ -1811,6 +1816,8 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal static bool HasPin(Conversation chat) => LastPin(chat) != null;
+
+    internal static ChatMessage? CurrentComicPin(Conversation chat) => LastPin(chat);
 
     internal static bool IsNumberedAttachmentPin(string command) =>
         command.StartsWith(NumberedAttachmentPinPrefix, StringComparison.Ordinal);

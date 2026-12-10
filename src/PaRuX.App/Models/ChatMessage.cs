@@ -98,6 +98,9 @@ namespace PaRuX.Models
         /// <summary>Opaque local story WAV evidence. The filename, source path and samples are not part of history.</summary>
         public StoryNarrationReceipt? CharacterStoryNarration { get; set; }
 
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public PaRuX.Contracts.ComicStoryDraft? ComicStory { get; set; }
+
         /// <summary>Bounded numeric geometry of a successfully saved local STL, never sent as chat prompt text.</summary>
         public string? PrintableRecipeJson { get; set; }
         /// <summary>Local receipt for the exact STL bytes produced from this recipe; not prompt content.</summary>

@@ -445,6 +445,9 @@ namespace PaRuX.Services
                 && TrySendPrintableFollowUp(text) is { } printableFollowUp)
                 return printableFollowUp;
 
+            if (ComicStoryChat.Parse(text) is { } comic)
+                return RunComicStoryAsync(comic, incompatibleInput: hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));
+
             RouteKind ordinaryRoute = RouterService.Classify(text);
             var character = ChatCharacterReferencePolicy.Parse(text, ordinaryRoute, ChatCharacterReferencePolicy.HasPin(Conversation));
             if (character.Action != null)
