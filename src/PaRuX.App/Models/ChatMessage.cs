@@ -69,6 +69,9 @@ namespace PaRuX.Models
         /// <summary>Opaque Core storyboard scope for desktop-owned scene video jobs.</summary>
         public string? CharacterStoryScopeId { get; set; }
 
+        /// <summary>The exact activation closed by this marker, or the exact close consumed by a reopen.</summary>
+        public string? CharacterStoryLifecycleParentId { get; set; }
+
         /// <summary>Exact local removal event targeted by an undo, not shown in the chat bubble.</summary>
         public string? CharacterStoryRemovalId { get; set; }
 

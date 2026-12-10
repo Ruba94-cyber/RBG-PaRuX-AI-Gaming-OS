@@ -1,3 +1,13 @@
+## 2026-12-10 -- Reopen the last closed storyboard in the same character chat
+
+- This commit (base `bff534a`) adds an explicit bilingual local Chat
+  command to reopen only the exact last closed board in the same
+  pin epoch. A new board retires the previous closure. Readback
+  must confirm the new activation before success is shown.
+- Eleven named direct local history cases and seven plan contracts
+  passed. C# source parsed; native WinUI, playback and rendering
+  remain NOT RUN.
+
 ## 2026-12-10 -- Identify the reported safety backup after a confirmed import
 
 - This commit (base `c7ab7af`) reads optional recovery metadata

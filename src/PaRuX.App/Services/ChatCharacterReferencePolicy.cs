@@ -28,6 +28,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string Story = "story";
     internal const string StoryStart = "story-start";
     internal const string StoryClose = "story-close";
+    internal const string StoryReopen = "story-reopen";
     internal const string StoryRename = "story-rename";
     internal const string StoryScene = "story-scene";
     internal const string StoryEdit = "story-edit";
@@ -104,6 +105,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardSceneTitleFollowUp(trimmed) is { } sceneTitle) return (Story, sceneTitle);
         if (TrySceneSwapFollowUp(trimmed) is { } swap) return (Story, swap);
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
+        if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
@@ -439,6 +441,14 @@ internal static class ChatCharacterReferencePolicy
             && (offset + suffix.Length == argument.Length || !char.IsLetterOrDigit(argument[offset + suffix.Length]));
     }
 
+    private static bool IsReopenStoryFollowUp(string text)
+    {
+        if (text.Length > 96) return false;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        return text.Equals("reopen the character storyboard", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("riapri lo storyboard del personaggio", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string? TryExplicitStoryFollowUp(string text)
     {
         int startLength = PrefixLength(text, "start a character storyboard:", "inizia uno storyboard del personaggio:");
@@ -497,10 +507,10 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or PinSet or UseSetReference or Clear or Edit or Notice or Render or Video or VideoRender
-            or StoryStart or StoryClose or StoryRename or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
+            or StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is StoryStart or StoryClose or StoryRename or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
+        message.CharacterReferenceAction is StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
@@ -705,7 +715,11 @@ internal static class ChatCharacterReferencePolicy
     {
         internal RemovedScene? UndoRemoval { get; init; }
         internal MovedScene? UndoMove { get; init; }
+        // Null for a board opened by its start marker. A reopened activation
+        // does not change the enduring scene/media scope.
+        internal string? ReopenedById { get; init; }
     }
+    internal sealed record ClosedStoryboard(string ScopeId, string CloseId, string PinDigest);
     internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null, int Milliseconds = 0, int StartMilliseconds = 0);
 
     internal static StoryCommand ParseStoryCommand(string input)
@@ -715,7 +729,7 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
-        if ((command is "show" or "close" or "check" or "assemble" or "assemble-narrated" or "runtime"
+        if ((command is "show" or "close" or "reopen" or "check" or "assemble" or "assemble-narrated" or "runtime"
             or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or DiscardStoryboardResume or "restore" or "undo-move") && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
@@ -792,24 +806,48 @@ internal static class ChatCharacterReferencePolicy
         number >= 1 && number <= board.Scenes.Count && number <= MaximumScenes
             ? board.Scenes[number - 1] : null;
 
-    internal static Storyboard? ReadStoryboard(Conversation chat)
+    internal static Storyboard? ReadStoryboard(Conversation chat) => ReadStoryboardHistory(chat).Active;
+
+    internal static ClosedStoryboard? PrepareStoryboardReopen(Conversation chat) =>
+        HasActiveStoryJobs(chat) ? null : ReadStoryboardHistory(chat).Closed;
+
+    private static (Storyboard? Active, ClosedStoryboard? Closed) ReadStoryboardHistory(Conversation chat)
     {
         ChatMessage? pin = LastPin(chat);
-        if (pin == null || !IsDigest(pin.CharacterReferenceDigest)) return null;
+        string? pinDigest = pin?.CharacterReferenceDigest;
+        if (pin == null || !IsDigest(pinDigest)) return default;
         string? title = null;
         string? scopeId = null;
+        string? closedBy = null;
+        string? reopenedBy = null;
+        var lifecycleIds = new HashSet<string>(StringComparer.Ordinal);
         var scenes = new List<Scene>();
         RemovedScene? removed = null;
         MovedScene? moved = null;
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        for (int i = chat.Messages.IndexOf(pin) + 1; i < chat.Messages.Count; i++)
+        int pinIndex = chat.Messages.IndexOf(pin);
+        // Remember prior lifecycle identities without rebuilding their scenes.
+        // Replaying an older Start after pinning the same bytes is not a new board.
+        for (int i = 0; i < pinIndex; i++)
+        {
+            ChatMessage prior = chat.Messages[i];
+            if (prior.Role == "user" && IsOwnedBy(chat, prior)
+                && prior.CharacterReferenceAction is StoryStart or StoryClose or StoryReopen
+                && LocalStoryboardRenderArchive.IsCanonicalId(prior.MessageId))
+                lifecycleIds.Add(prior.MessageId!);
+        }
+        for (int i = pinIndex + 1; i < chat.Messages.Count; i++)
         {
             ChatMessage message = chat.Messages[i];
             if (message.Role != "user" || !IsOwnedBy(chat, message)) continue;
             if (message.CharacterReferenceAction == StoryStart && IsBoundedLine(message.Content, 96))
             {
+                string? nextScope = Guid.TryParseExact(message.MessageId, "N", out _) ? message.MessageId : null;
+                if (nextScope is not null && !lifecycleIds.Add(nextScope)) continue; // An old Start must not revive its scope.
                 title = message.Content;
-                scopeId = Guid.TryParseExact(message.MessageId, "N", out _) ? message.MessageId : null;
+                scopeId = nextScope;
+                closedBy = null;
+                reopenedBy = null;
                 scenes.Clear();
                 ids.Clear();
                 removed = null;
@@ -818,21 +856,33 @@ internal static class ChatCharacterReferencePolicy
             if (title == null) continue;
             if (message.CharacterReferenceAction == StoryClose)
             {
-                // A close marker only retires its own active scope. File references and older
-                // messages stay intact, and a stale marker cannot retire a subsequent board.
-                if (message.Content == "close" && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId)
+                string? parent = message.CharacterStoryLifecycleParentId;
+                // Old Close markers were scope-bound only. They are valid only before this
+                // board is reopened, so delayed old markers cannot close a new activation.
+                bool matchesActivation = parent == (reopenedBy ?? scopeId)
+                    || (parent is null && reopenedBy is null);
+                if (closedBy is null && matchesActivation && message.Content == "close"
                     && LocalStoryboardRenderArchive.IsCanonicalId(scopeId) && scopeId == message.CharacterStoryScopeId
-                    && message.CharacterStorySceneId is null)
+                    && message.CharacterStorySceneId is null && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId)
+                    && !ids.Contains(message.MessageId!) && lifecycleIds.Add(message.MessageId!))
+                    closedBy = message.MessageId;
+                continue;
+            }
+            if (message.CharacterReferenceAction == StoryReopen)
+            {
+                if (closedBy is not null && message.CharacterStoryLifecycleParentId == closedBy
+                    && message.Content == "reopen" && scopeId == message.CharacterStoryScopeId
+                    && message.CharacterStorySceneId is null
+                    && string.Equals(message.CharacterReferenceDigest, pinDigest, StringComparison.OrdinalIgnoreCase)
+                    && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId) && !ids.Contains(message.MessageId!)
+                    && lifecycleIds.Add(message.MessageId!))
                 {
-                    title = null;
-                    scopeId = null;
-                    scenes.Clear();
-                    ids.Clear();
-                    removed = null;
-                    moved = null;
+                    closedBy = null;
+                    reopenedBy = message.MessageId;
                 }
                 continue;
             }
+            if (closedBy is not null) continue;
             if (message.CharacterReferenceAction == StoryRename)
             {
                 if (LocalStoryboardRenderArchive.IsCanonicalId(scopeId) && scopeId == message.CharacterStoryScopeId
@@ -961,7 +1011,10 @@ internal static class ChatCharacterReferencePolicy
                 moved = null;
             }
         }
-        return title == null ? null : new Storyboard(title, scopeId, scenes) { UndoRemoval = removed, UndoMove = moved };
+        if (title is null) return default;
+        if (closedBy is not null) return (null, new ClosedStoryboard(scopeId!, closedBy, pinDigest!));
+        return (new Storyboard(title, scopeId, scenes)
+        { UndoRemoval = removed, UndoMove = moved, ReopenedById = reopenedBy }, null);
     }
 
     // A single history marker binds both reviewed positions, identities and revisions.
@@ -1302,7 +1355,8 @@ internal static class ChatCharacterReferencePolicy
     {
         Storyboard? current = ReadStoryboard(chat);
         if (current == null || !Guid.TryParseExact(before.ScopeId, "N", out _)
-            || current.ScopeId != before.ScopeId || current.Scenes.Count != before.Scenes.Count)
+            || current.ScopeId != before.ScopeId || current.ReopenedById != before.ReopenedById
+            || current.Scenes.Count != before.Scenes.Count)
             return false;
         for (int i = 0; i < before.Scenes.Count; i++)
             if (current.Scenes[i].Id != before.Scenes[i].Id || current.Scenes[i].RevisionId != before.Scenes[i].RevisionId
