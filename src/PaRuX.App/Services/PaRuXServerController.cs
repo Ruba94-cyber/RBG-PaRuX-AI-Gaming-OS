@@ -100,6 +100,39 @@ namespace PaRuX.Services
                 ? current : null;
         }
 
+        // A workflow queue receipt must not reconnect to a newly discovered Core.
+        // Capture without launching Core or sending bootstrap credentials over a probe.
+        internal WorkflowQueueSession? TryCaptureWorkflowQueueSession()
+        {
+            var current = ReadWorkflowQueueIdentity();
+            return current is null ? null : new WorkflowQueueSession(current,
+                ReadWorkflowQueueIdentity, WorkflowQueueSession.SendAttestedAsync);
+        }
+
+        private static WorkflowQueueIdentity? ReadWorkflowQueueIdentity()
+        {
+            var current = ReadBootstrap();
+            if (current is null || string.IsNullOrEmpty(current.Token)
+                || current.ProcessId <= 0 || current.StartedUtc == default
+                || !TryParseLocalServerEndpoint(current.Endpoint, out Uri? endpoint) || endpoint is null
+                || endpoint.AbsolutePath != "/" || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
+                return null;
+            try
+            {
+                using var process = Process.GetProcessById(current.ProcessId);
+                if (process.HasExited || process.MainModule?.FileName is not string image) return null;
+                string path = Path.GetFullPath(image);
+                if (!string.Equals(path, Path.GetFullPath(FindServerExecutable()), StringComparison.OrdinalIgnoreCase))
+                    return null;
+                long start = process.StartTime.ToUniversalTime().Ticks;
+                if (process.HasExited || start <= 0 || start > current.StartedUtc.ToUniversalTime().Ticks)
+                    return null;
+                return new WorkflowQueueIdentity(endpoint, current.Token, current.ProcessId, start,
+                    current.StartedUtc.Ticks, path, BootstrapPath);
+            }
+            catch { return null; }
+        }
+
         public ServerBootstrap GetCurrentBootstrap()
         {
             ServerBootstrap? value = _bootstrap ?? ReadBootstrap();

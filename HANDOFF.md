@@ -1,3 +1,16 @@
+## 2026-12-10 -- Offer an exact workflow receipt check in Desktop
+
+- This commit (base `59476bc`) adds a separate opt-in
+  path with one frozen attempt and a manual receipt
+  check against the attested original local Core only.
+  It does not reconnect, replay, or fall back on refusal.
+  Closing retires the wait and cannot undo a prior write.
+  The existing deliberate legacy path remains default.
+- Five explicitly allowlisted inert tests and seven
+  plan contracts passed. Four C# sources parsed cleanly.
+  Native WinUI Close/Esc, connected-peer attestation
+  and live workflow scheduling were NOT RUN.
+
 ## 2026-12-10 -- Refuse incomplete or oversized Game Bar restore journals
 
 - This commit (base `ceffd63`) requires explicit

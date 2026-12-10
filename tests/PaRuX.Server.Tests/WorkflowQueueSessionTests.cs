@@ -1,0 +1,125 @@
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class WorkflowQueueSessionTests
+{
+    private static WorkflowQueueIdentity Identity() =>
+        new(new Uri("http://127.0.0.1:12345"), "inert-fixture", 123, 10, 11, "fixture-image", "fixture-bootstrap");
+
+    private static WorkflowQueueAttempt Attempt() => new(Guid.NewGuid().ToString("N"), "operator input", 2);
+
+    private static WorkflowQueueSession.Receipt Receipt(WorkflowQueueAttempt attempt) =>
+        new(attempt.Nonce, attempt.WorkflowId, [Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N")]);
+
+    [Fact]
+    public async Task Missing_confirmation_only_allows_an_explicit_read_for_the_original_attempt()
+    {
+        var original = Identity();
+        var attempt = Attempt();
+        var actions = new List<bool>();
+        var session = new WorkflowQueueSession(original, () => original, (peer, submitted, check, _) =>
+        {
+            Assert.Equal(original, peer);
+            Assert.Same(attempt, submitted);
+            actions.Add(check);
+            return Task.FromResult(check ? Receipt(submitted) : null);
+        });
+        Assert.False(await session.SendAsync(attempt, true, default));
+        Assert.False(await session.SendAsync(attempt, false, default));
+        Assert.False(await session.SendAsync(attempt, false, default));
+        Assert.False(await session.SendAsync(Attempt(), true, default));
+        Assert.Equal(new[] { false }, actions);
+        Assert.True(await session.SendAsync(attempt, true, default));
+        Assert.Equal(new[] { false, true }, actions);
+    }
+
+    [Fact]
+    public async Task Passive_check_refuses_replacement_identity_without_dispatch()
+    {
+        var original = Identity();
+        WorkflowQueueIdentity? current = original;
+        int calls = 0;
+        var session = new WorkflowQueueSession(original, () => current, (_, _, _, _) =>
+        {
+            calls++;
+            return Task.FromResult<WorkflowQueueSession.Receipt?>(null);
+        });
+        var attempt = Attempt();
+        Assert.False(await session.SendAsync(attempt, false, default));
+        foreach (var replacement in new WorkflowQueueIdentity?[]
+        {
+            null, original with { OwnerToken = "other-fixture" }, original with { ProcessId = 124 },
+            original with { ProcessStartUtcTicks = 12 }, original with { BootstrapUtcTicks = 12 },
+            original with { ImagePath = "other-image" }, original with { BootstrapPath = "other-bootstrap" },
+            original with { Endpoint = new Uri("http://127.0.0.1:12346") },
+        })
+        {
+            current = replacement;
+            Assert.False(await session.SendAsync(attempt, true, default));
+        }
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task Receipt_is_rejected_if_core_changes_during_read()
+    {
+        var original = Identity();
+        var current = original;
+        var session = new WorkflowQueueSession(original, () => current, (_, submitted, check, _) =>
+        {
+            if (!check) return Task.FromResult<WorkflowQueueSession.Receipt?>(null);
+            current = original with { OwnerToken = "other-fixture" };
+            return Task.FromResult<WorkflowQueueSession.Receipt?>(Receipt(submitted));
+        });
+        var attempt = Attempt();
+        Assert.False(await session.SendAsync(attempt, false, default));
+        Assert.False(await session.SendAsync(attempt, true, default));
+    }
+
+    [Fact]
+    public async Task Closed_review_suppresses_late_receipt_even_if_transport_returns_success()
+    {
+        var original = Identity();
+        var pending = new TaskCompletionSource<WorkflowQueueSession.Receipt?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempt = Attempt();
+        using var lifetime = new CancellationTokenSource();
+        int calls = 0;
+        var session = new WorkflowQueueSession(original, () => original, (_, _, _, token) =>
+        {
+            Assert.Equal(lifetime.Token, token);
+            calls++;
+            return pending.Task;
+        });
+        Task<bool> waiting = session.SendAsync(attempt, false, lifetime.Token);
+        lifetime.Cancel();
+        pending.SetResult(Receipt(attempt));
+        Assert.False(await waiting);
+        Assert.False(await session.SendAsync(attempt, true, lifetime.Token));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task Nonce_revision_and_ordered_distinct_ids_must_belong_to_submitted_review()
+    {
+        var original = Identity();
+        var attempt = Attempt();
+        var expected = Receipt(attempt);
+        var invalid = new WorkflowQueueSession.Receipt?[]
+        {
+            null, expected with { WorkflowId = Guid.NewGuid().ToString("N") },
+            expected with { Nonce = Guid.NewGuid().ToString("N") },
+            expected with { CreatedTaskIds = ["bad", "bad"] },
+            expected with { CreatedTaskIds = [expected.CreatedTaskIds![0]] },
+            expected with { CreatedTaskIds = [expected.CreatedTaskIds![0], expected.CreatedTaskIds![0]] },
+        };
+        var presented = new Queue<WorkflowQueueSession.Receipt?>(invalid.Append(expected));
+        var session = new WorkflowQueueSession(original, () => original,
+            (_, _, _, _) => Task.FromResult(presented.Dequeue()));
+        Assert.False(await session.SendAsync(attempt, false, default));
+        for (int i = 1; i < invalid.Length; i++)
+            Assert.False(await session.SendAsync(attempt, true, default));
+        Assert.True(await session.SendAsync(attempt, true, default));
+    }
+}

@@ -1587,16 +1587,109 @@ namespace PaRuX.Views
         {
             var input = new TextBox { PlaceholderText = T("Optional {{input}} value", "Valore {{input}} facoltativo"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90 };
             AutomationProperties.SetAutomationId(input, "Workflows_RunInput_TextBox");
+            var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var content = new StackPanel { Spacing = 8 };
+            var recoverable = new CheckBox { Content = T("Enable receipt check (requires a compatible local Core)",
+                "Abilita la verifica della ricevuta (richiede un Core locale compatibile)") };
+            content.Children.Add(input);
+            content.Children.Add(recoverable);
+            content.Children.Add(message);
             var dialog = new ContentDialog
             {
                 Title = T("Run ", "Esegui ") + workflow.Name + " · v" + workflow.VersionNumber,
-                Content = input,
+                Content = content,
                 PrimaryButtonText = T("Create tasks", "Crea le attività"),
-                CloseButtonText = T("Cancel", "Annulla"),
+                SecondaryButtonText = T("Check receipt", "Verifica la ricevuta"),
+                IsSecondaryButtonEnabled = false,
+                CloseButtonText = T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = XamlRoot
             };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            recoverable.Checked += (_, _) => dialog.DefaultButton = ContentDialogButton.Close;
+            recoverable.Unchecked += (_, _) => dialog.DefaultButton = ContentDialogButton.Primary;
+            using var lifetime = new CancellationTokenSource();
+            CancellationToken reviewToken = lifetime.Token;
+            bool closed = false;
+            WorkflowQueueSession? session = null;
+            WorkflowQueueAttempt? submitted = null;
+            bool busy = false;
+            bool confirmed = false;
+            bool legacy = false;
+            async Task SendAsync(bool check)
+            {
+                busy = true;
+                dialog.IsPrimaryButtonEnabled = false;
+                dialog.IsSecondaryButtonEnabled = false;
+                input.IsReadOnly = true;
+                message.Text = T("Waiting for Core. Closing cancels the local wait, not any tasks Core already accepted.",
+                    "In attesa di Core. Chiudere interrompe l’attesa locale, non annulla le attività già accettate da Core.");
+                if (!check) _status.Text = T("Queueing not yet confirmed. Closing the review won't undo an accepted run.",
+                    "Accodamento non ancora confermato. Chiudere la verifica non annulla un’esecuzione già accettata.");
+                try
+                {
+                    bool ok = session is not null && submitted is not null && await session.SendAsync(submitted, check, reviewToken);
+                    if (closed || reviewToken.IsCancellationRequested) return;
+                    if (ok)
+                    {
+                        confirmed = true;
+                        message.Text = T("Core confirmed the task graph was queued. This does not confirm that the tasks ran.",
+                            "Core ha confermato l’accodamento del grafo. Questo non conferma che le attività siano state eseguite.");
+                    }
+                    else
+                    {
+                        message.Text = T("Queueing not confirmed. This dialog will not submit again. Check the original Core before creating a new run to avoid duplicates.",
+                            "Accodamento non confermato. Questa finestra non invierà di nuovo l’esecuzione. Verifica il Core originale prima di avviare una nuova esecuzione per evitare duplicati.");
+                    }
+                    _status.Text = message.Text;
+                }
+                finally
+                {
+                    busy = false;
+                    if (!closed && !reviewToken.IsCancellationRequested)
+                        dialog.IsSecondaryButtonEnabled = !confirmed && session is not null && submitted is not null;
+                }
+            }
+
+            dialog.PrimaryButtonClick += async (_, args) =>
+            {
+                args.Cancel = true;
+                if (busy || submitted is not null) return;
+                if (recoverable.IsChecked != true)
+                {
+                    legacy = true;
+                    args.Cancel = false;
+                    return;
+                }
+                session = PaRuXServerController.Current.TryCaptureWorkflowQueueSession();
+                if (session is null)
+                {
+                    message.Text = T("The existing local Core could not be verified. No tasks were requested.",
+                        "Impossibile verificare il Core locale in esecuzione. Nessuna attività è stata richiesta.");
+                    return;
+                }
+                recoverable.IsEnabled = false;
+                submitted = new WorkflowQueueAttempt(workflow.Id, input.Text, workflow.Steps.Count);
+                // Cancel the automatic Primary close synchronously. Do not hold a
+                // dialog deferral while awaiting Core: Close remains available.
+                await SendAsync(check: false);
+            };
+            dialog.SecondaryButtonClick += async (_, args) =>
+            {
+                args.Cancel = true;
+                if (busy || confirmed || submitted is null) return;
+                await SendAsync(check: true);
+            };
+            void RetireReview()
+            {
+                if (closed) return;
+                closed = true;
+                lifetime.Cancel();
+            }
+            dialog.Closing += (_, _) => RetireReview();
+            ContentDialogResult resultOfDialog;
+            try { resultOfDialog = await dialog.ShowAsync(); }
+            finally { RetireReview(); }
+            if (resultOfDialog != ContentDialogResult.Primary || !legacy) return;
             try
             {
                 WorkflowRunResult result = await WorkflowClient.Current.RunAsync(workflow.Id, input.Text, CancellationToken.None);
