@@ -1,3 +1,14 @@
+## 2026-12-10 -- Bound Corporate audit row reads before materializing strings
+
+- This commit (base `567e374`) reads audit lines with
+  fixed-size buffers and applies the existing 16,384
+  character cap before constructing a string. Oversized
+  nonblank lines remain malformed without hiding later
+  rows. Hashes, checkpoints and authorization are unchanged.
+- Three explicitly named in-memory row checks and seven
+  plan contracts passed. Two sources parsed. Native
+  Corporate storage and full verification were NOT RUN.
+
 ## 2026-12-10 -- Count generated audio in the managed storage quota
 
 - This commit (base `c66a9c2`) includes the generated

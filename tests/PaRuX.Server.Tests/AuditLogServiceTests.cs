@@ -11,6 +11,31 @@ public sealed class AuditLogServiceTests : IDisposable
     public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
 
     [Fact]
+    public void Bounded_rows_keep_exact_limit_and_recover_after_oversized_row()
+    {
+        string exact = new('a', 16_384);
+        using var reader = new StringReader(exact + "\r\n" + exact + "x\rnext\nfinal");
+        Assert.Equal(new string?[] { exact, null, "next", "final" },
+            AuditLogService.ReadBoundedAuditLines(reader));
+    }
+
+    [Fact]
+    public void Bounded_rows_ignore_oversized_blank_lines_but_not_oversized_nonblank_tail()
+    {
+        string spaces = new(' ', 30_000);
+        using var reader = new StringReader(spaces + "\r\n\t\nnext\n" + spaces + "x");
+        Assert.Equal(new string?[] { "next", null }, AuditLogService.ReadBoundedAuditLines(reader));
+    }
+
+    [Fact]
+    public void Bounded_rows_handle_carriage_return_at_chunk_boundary()
+    {
+        string edge = new('a', 4_095);
+        using var reader = new StringReader(edge + "\r\nnext\r");
+        Assert.Equal(new[] { edge, "next" }, AuditLogService.ReadBoundedAuditLines(reader));
+    }
+
+    [Fact]
     public void Recent_keeps_the_bounded_newest_valid_window_without_claiming_integrity()
     {
         Directory.CreateDirectory(_dir);

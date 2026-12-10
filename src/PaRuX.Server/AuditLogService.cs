@@ -378,11 +378,40 @@ public sealed class AuditLogService
     {
         if (!ExistsSafe(_path)) yield break;
         if (new FileInfo(_path).Length > MaximumLogBytes) throw new IOException("Audit log exceeds the supported size.");
-        foreach (string line in File.ReadLines(_path, Utf8))
+        using var reader = new StreamReader(_path, Utf8);
+        foreach (string? line in ReadBoundedAuditLines(reader))
+            yield return line is null ? null : ReadEntry(line);
+    }
+
+    // Ignore blank lines and mark oversized nonblank rows without creating an
+    // unbounded string or losing the next record. CRLF and bare CR/LF are accepted.
+    internal static IEnumerable<string?> ReadBoundedAuditLines(TextReader reader)
+    {
+        const int maximumLineChars = 16_384;
+        char[] line = new char[maximumLineChars];
+        char[] chunk = new char[4_096];
+        int length = 0;
+        bool oversized = false, nonblank = false;
+        int read;
+        while ((read = reader.Read(chunk, 0, chunk.Length)) > 0)
         {
-            if (!string.IsNullOrWhiteSpace(line))
-                yield return line.Length <= 16_384 ? ReadEntry(line) : null;
+            for (int i = 0; i < read; i++)
+            {
+                char next = chunk[i];
+                if (next is '\r' or '\n')
+                {
+                    if (nonblank) yield return oversized ? null : new string(line, 0, length);
+                    length = 0;
+                    oversized = nonblank = false;
+                    continue;
+                }
+
+                if (!nonblank && !char.IsWhiteSpace(next)) nonblank = true;
+                if (length < line.Length) line[length++] = next;
+                else oversized = true;
+            }
         }
+        if (nonblank) yield return oversized ? null : new string(line, 0, length);
     }
 
     private static AuditEntry? ReadEntry(string line)
