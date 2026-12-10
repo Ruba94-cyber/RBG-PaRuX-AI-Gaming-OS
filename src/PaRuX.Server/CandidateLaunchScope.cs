@@ -14,35 +14,60 @@ internal static class CandidateLaunchHostAttestation
     /// distinguish a driver/OS/runtime change is never used as evidence or admission identity.
     /// Hashes runtime files (cached by file identity), never model files; not for the request hot path.
     /// </summary>
-    internal static async Task<CandidateLaunchHost?> CaptureAsync(string backend, GpuInventoryStatus inventory,
-        CancellationToken cancellationToken)
+    internal static Task<CandidateLaunchHost?> CaptureAsync(string backend, GpuInventoryStatus inventory,
+        string expectedExecutable, CancellationToken cancellationToken) =>
+        CaptureForSelectionAsync(backend, expectedExecutable,
+            () => backend switch
+            {
+                "text-cuda" => LocalAiPaths.RuntimeCudaPath,
+                "text-vulkan" => LocalAiPaths.RuntimeVulkanPath,
+                _ => null
+            },
+            () => EvaluationHardwareFingerprint.Build(inventory, HostEvaluationFacts.Current(), backend),
+            RuntimeDependencyFingerprint.ComputeWithExecutableAsync, cancellationToken);
+
+    private sealed record RuntimeSelection(string Directory, string Executable, string BuildTag);
+
+    internal static async Task<CandidateLaunchHost?> CaptureForSelectionAsync(string backend, string expectedExecutable,
+        Func<string?> readSelectedDirectory, Func<EvaluationHardwareAttestation> readHardware,
+        Func<string, string, CancellationToken, Task<string>> readDependencyManifest, CancellationToken cancellationToken)
     {
-        string? directory = backend switch
-        {
-            "text-cuda" => LocalAiPaths.RuntimeCudaPath,
-            "text-vulkan" => LocalAiPaths.RuntimeVulkanPath,
-            _ => null
-        };
-        if (directory is null) return null;
-        string executable = Path.Combine(directory, LocalAiPaths.LlamaServerExecutable);
-        if (!File.Exists(executable)) return null;
-        EvaluationHardwareAttestation hardware = EvaluationHardwareFingerprint.Build(inventory,
-            HostEvaluationFacts.Current(), backend);
-        if (!hardware.Complete) return null;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (backend is not ("text-cuda" or "text-vulkan")) return null;
         try
         {
-            string dependencies = await RuntimeDependencyFingerprint.ComputeWithExecutableAsync(directory,
-                executable, cancellationToken).ConfigureAwait(false);
-            return new CandidateLaunchHost(backend, hardware.Fingerprint,
-                backend + ":" + (LocalAiPaths.GetActiveRuntimeBuildTag(backend) ?? LocalAiPaths.DefaultRuntimeBuildTag(backend)),
+            RuntimeSelection? start = Observe(backend, readSelectedDirectory());
+            if (start is null || !CandidateLaunchScope.SamePath(start.Executable, expectedExecutable)) return null;
+            EvaluationHardwareAttestation hardware = readHardware();
+            if (!hardware.Complete) return null;
+            string dependencies = await readDependencyManifest(start.Directory, start.Executable, cancellationToken)
+                .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            RuntimeSelection? end = Observe(backend, readSelectedDirectory());
+            if (end is null || !CandidateLaunchScope.SamePath(start.Executable, end.Executable)
+                || start.BuildTag != end.BuildTag) return null;
+            return new CandidateLaunchHost(backend, hardware.Fingerprint, backend + ":" + start.BuildTag,
                 dependencies);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException)
         {
-            // An unobservable/incomplete manifest is not a comparable host identity.
+            // An unobservable/incomplete manifest or path is not a comparable host identity.
             cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
+    }
+
+    private static RuntimeSelection? Observe(string backend, string? selectedDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(selectedDirectory)) return null;
+        string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(selectedDirectory));
+        string leaf = Path.GetFileName(directory);
+        if (!LocalAiPaths.TryParseRuntimeFolder(backend, leaf, out string? tag, out string? toolkit)
+            || tag is not { Length: > 0 and <= 64 } || tag.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-'))
+            || LocalAiPaths.RuntimeFolderName(backend, tag, toolkit) != leaf)
+            return null;
+        return new RuntimeSelection(directory, Path.Combine(directory, LocalAiPaths.LlamaServerExecutable), tag);
     }
 }
 
@@ -96,8 +121,16 @@ internal sealed class ProcessCandidateLaunchFenceSource : ICandidateLaunchFenceS
 
     public TextLaunchDescriptor? ReadVerifiedFence() => _process.GetVerifiedCurrentTextLaunchDescriptor();
 
-    public Task<CandidateLaunchHost?> CaptureHostAsync(string backend, CancellationToken cancellationToken) =>
-        CandidateLaunchHostAttestation.CaptureAsync(backend, new GpuInventoryService().GetStatus(), cancellationToken);
+    public async Task<CandidateLaunchHost?> CaptureHostAsync(string backend, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        TextLaunchBinding? before = _process.GetVerifiedCurrentTextLaunchBinding();
+        if (before is null || before.Descriptor?.Backend != backend) return null;
+        CandidateLaunchHost? host = await CandidateLaunchHostAttestation.CaptureAsync(backend,
+            new GpuInventoryService().GetStatus(), before.Identity.ImagePath, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return host is not null && ReferenceEquals(before, _process.GetVerifiedCurrentTextLaunchBinding()) ? host : null;
+    }
 
     public bool IsLiveExactModel(string modelPath, string expectedSha256) =>
         _process.GetTextProcessId() is not null

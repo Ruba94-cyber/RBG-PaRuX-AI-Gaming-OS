@@ -1,3 +1,14 @@
+## 2026-12-10 -- Bind model evidence to the exact selected runtime build
+
+- This commit (base `7f7080d`) derives the build tag and manifest
+  from the same selected executable expected by the measurement or
+  live reference. A supported fallback reports its actual folder.
+  Changed selection or retired live binding refuses the evidence.
+  This is bounded re-observation, not a native process or file lease.
+- Ten explicitly named selection, fallback and cancellation cases
+  and seven plan contracts passed. Native attestation, hardware
+  measurements, runtime start and Model Hub UI: NOT RUN.
+
 ## 2026-12-10 -- Cancel only the exact pending Microsoft Inbox consent
 
 - This commit (base `3008833`) lets the internal Microsoft

@@ -927,13 +927,15 @@ public sealed class LocalAiProcessManager
     /// (and therefore the exact-bytes identity proof) currently names. Synchronous and in-memory apart
     /// from process identity queries; suitable for re-reading inside a CAS.
     /// </summary>
-    internal TextLaunchDescriptor? GetVerifiedCurrentTextLaunchDescriptor()
+    internal TextLaunchDescriptor? GetVerifiedCurrentTextLaunchDescriptor() => GetVerifiedCurrentTextLaunchBinding()?.Descriptor;
+
+    internal TextLaunchBinding? GetVerifiedCurrentTextLaunchBinding()
     {
         TextLaunchBinding? recorded = GetVerifiedTextLaunchBinding();
         if (recorded is null) return null;
         using Process? current = GetManagedProcess(LocalAiPaths.TextPidFile, "llama-server");
         return current is not null && current.Id == recorded.Identity.ProcessId
-            && ReferenceEquals(recorded, ReadTextLaunchBinding()) ? recorded.Descriptor : null;
+            && ReferenceEquals(recorded, ReadTextLaunchBinding()) ? recorded : null;
     }
     public int? GetMediaProcessId() => GetManagedProcess(LocalAiPaths.MediaPidFile, "python", "pythonw")?.Id;
 
