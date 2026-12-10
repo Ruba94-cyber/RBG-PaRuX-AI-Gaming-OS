@@ -4310,15 +4310,17 @@ app.MapPost("/api/v1/models/library/{fileName}/load", async (string fileName, Lo
 app.MapPost("/api/v1/models/library/unload", (RuntimeManagerService runtimeManager) =>
     Results.Ok(runtimeManager.Unload()));
 
-app.MapGet("/api/v1/runtime/builds/available", async (string backend, RuntimeInstallService installer, CancellationToken ct) =>
-{
-    try { return Results.Ok(await installer.ListAvailableAsync(backend, ct)); }
-    catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
-    catch (HttpRequestException ex)
+app.MapGet("/api/v1/runtime/builds/available", (string backend, RuntimeInstallService installer,
+    InternetSettingsService internet, HttpContext context, CancellationToken ct) =>
+    RuntimeReleaseCatalogueAdmission.RunAsync(context, internet, ct, async (admission, token) =>
     {
-        return Results.Json(new { error = "Could not reach the llama.cpp release catalog: " + ex.Message }, statusCode: StatusCodes.Status502BadGateway);
-    }
-});
+        try { return Results.Ok(await installer.ListAvailableAsync(backend, null, token, admission)); }
+        catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        catch (HttpRequestException ex)
+        {
+            return Results.Json(new { error = "Could not reach the llama.cpp release catalog: " + ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+        }
+    }));
 
 app.MapGet("/api/v1/runtime/builds/installed", (string backend, RuntimeInstallService installer) =>
 {

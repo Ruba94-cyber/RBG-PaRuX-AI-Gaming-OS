@@ -1,3 +1,20 @@
+## 2026-12-10 -- Bind manual runtime catalogues to the original Internet period
+
+- This commit (base `ae9129c8`) binds the explicit
+  runtime-build and ExLlamaV3 release catalogues to
+  the original PaRuX Internet period. A disabled or
+  retired lookup returns a typed non-cacheable refusal.
+  Response execution checks its epoch before starting
+  a prepared response; it does not attest traffic or
+  retract a response already begun. Installed listings
+  and install authority are unchanged.
+- 14 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Both existing
+  guarded services used inert transports; the Windows
+  route-wiring check failed on baseline. Four C# sources
+  parsed cleanly. Native Windows and live provider or
+  OS-egress validation were NOT RUN.
+
 ## 2026-12-10 -- Redact Local Sources Settings failure details
 
 - This commit (base `bb6a59e`) uses fixed bilingual

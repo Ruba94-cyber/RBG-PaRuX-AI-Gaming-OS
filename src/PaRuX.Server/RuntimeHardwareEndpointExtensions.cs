@@ -518,14 +518,18 @@ public static class RuntimeHardwareEndpointExtensions
             return Results.Ok(engines.CompatibleDescriptors(parsed, hardware, integratedOnly ?? false));
         });
 
-        app.MapGet("/api/v1/runtime/engines/exllamav3/available", async (HttpContext context, CancellationToken ct) =>
+        app.MapGet("/api/v1/runtime/engines/exllamav3/available", async (HttpContext context,
+            InternetSettingsService internet, CancellationToken ct) =>
         {
             if (!IsLoopback(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            try { return Results.Ok(await exLlamaPacks.ListAvailableAsync(ct)); }
-            catch (Exception ex) when (IsExpected(ex) || ex is HttpRequestException)
+            return await RuntimeReleaseCatalogueAdmission.RunAsync(context, internet, ct, async (admission, token) =>
             {
-                return Results.BadRequest(new { error = ex.Message });
-            }
+                try { return Results.Ok(await exLlamaPacks.ListAvailableAsync(token, admission)); }
+                catch (Exception ex) when (IsExpected(ex) || ex is HttpRequestException)
+                {
+                    return Results.BadRequest(new { error = ex.Message });
+                }
+            });
         });
 
         app.MapGet("/api/v1/runtime/engines/exllamav3/installed", (HttpContext context) =>
