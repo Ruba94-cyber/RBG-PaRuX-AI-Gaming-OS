@@ -1,3 +1,16 @@
+## 2026-12-10 -- Share the cancellable Create model inventory reads
+
+- This commit (base `4a01be36`) shares one lane and one
+  checkpoint-inventory read across Create's three rows for the
+  current visible workspace. Collapse, unload and current row
+  epochs fence stale callbacks. Editing modes reproject locally,
+  and a completed mutation requests a fresh pair. This is not
+  an atomic server snapshot or a global cache.
+- 99 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. Eight linked
+  coordinator tests and four C# syntax parses passed. Native
+  WinUI, network and end-to-end latency were NOT RUN.
+
 ## 2026-12-10 -- Show discovery scheduling only with an admitted online policy
 
 - This commit (base `e40de5ef`) clears the Model Hub's

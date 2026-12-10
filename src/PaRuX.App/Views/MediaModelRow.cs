@@ -20,6 +20,26 @@ namespace PaRuX.Views
         private readonly ComboBox _lane = new ComboBox { MinWidth = 150 };
         private readonly TextBlock _hint = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.7 };
         private bool _loading;
+        internal Func<string, Task>? WorkspaceWriteLane { get; set; }
+
+        internal void ApplyWorkspaceLane(CreateMediaModelRefresh.Read<MediaLaneStatus>? lane)
+        {
+            _lane.IsEnabled = lane?.Value is not null;
+            if (lane?.Value is { } status)
+                Apply(MediaModelPickerPresenter.NormalizeLane(status.Lane));
+            else
+            {
+                _loading = true;
+                try { _lane.SelectedIndex = -1; }
+                finally { _loading = false; }
+                _hint.Text = lane?.Error is { } cause
+                    ? T("The content lane could not be read: ", "Impossibile leggere la corsia dei contenuti: ") + cause.Message
+                    : string.Empty;
+            }
+        }
+
+        internal void ReportWorkspaceLaneError(Exception error) =>
+            _hint.Text = T("The content lane was not changed: ", "La corsia dei contenuti non è stata cambiata: ") + error.Message;
 
         public MediaLaneControl(string automationPrefix)
         {
@@ -63,6 +83,11 @@ namespace PaRuX.Views
         private async Task OnLaneChangedAsync()
         {
             if (_loading || _lane.SelectedItem is not string lane) return;
+            if (WorkspaceWriteLane is { } write)
+            {
+                await write(lane);
+                return;
+            }
             try
             {
                 MediaLaneStatus saved = await MediaCheckpointsClient.Current.SetLaneAsync(lane, CancellationToken.None);
@@ -94,10 +119,14 @@ namespace PaRuX.Views
         private readonly Button _detailsButton = new Button { Content = T("Details", "Dettagli") };
         private IReadOnlyList<MediaModelPickerItem> _items = Array.Empty<MediaModelPickerItem>();
         private string _type;
+        private CreateMediaModelRefresh? _workspace;
+        private long _kindEpoch;
         private bool _loading;
 
         /// <param name="type">Checkpoint type: "image", "video" or "edit".</param>
-        public MediaModelRow(string type, string idPrefix)
+        public MediaModelRow(string type, string idPrefix) : this(type, idPrefix, autoRefresh: true) { }
+
+        internal MediaModelRow(string type, string idPrefix, bool autoRefresh)
         {
             _type = type;
             _idPrefix = idPrefix;
@@ -132,7 +161,45 @@ namespace PaRuX.Views
             Children.Add(laneEditor);
             _model.Items.Add(MediaModelPickerPresenter.AutomaticLabel);
             _model.SelectedIndex = 0;
-            Loaded += async (_, _) => await RefreshAsync();
+            if (autoRefresh) Loaded += async (_, _) => await RefreshAsync();
+        }
+
+        internal void AttachWorkspaceRefresh(CreateMediaModelRefresh workspace)
+        {
+            _workspace = workspace;
+            _lane.WorkspaceWriteLane = lane =>
+            {
+                long kindEpoch = _kindEpoch;
+                return workspace.MutateAsync(() => MediaCheckpointsClient.Current.SetLaneAsync(lane, CancellationToken.None),
+                    error => { if (_kindEpoch == kindEpoch) _lane.ReportWorkspaceLaneError(error); });
+            };
+            ApplyWorkspaceInventory();
+        }
+
+        internal void ApplyWorkspaceInventory()
+        {
+            var batch = _workspace?.Current;
+            _lane.ApplyWorkspaceLane(batch?.Lane);
+            var status = batch?.ForKind(_type);
+            _model.IsEnabled = _detailsButton.IsEnabled = status != null;
+            if (status != null)
+            {
+                ApplyCheckpoint(status);
+                return;
+            }
+
+            _loading = true;
+            try
+            {
+                _items = Array.Empty<MediaModelPickerItem>();
+                _model.Items.Clear();
+            }
+            finally { _loading = false; }
+            _hint.Text = batch?.Checkpoints.Error is { } error
+                ? ModelReadError(error)
+                : batch is not null
+                    ? T("This model type is not reported by PaRuX Core.", "Questo tipo di modello non è segnalato da PaRuX Core.")
+                    : string.Empty;
         }
 
         /// <summary>The Edit tab runs instruction edits on the edit checkpoint and variations on the image checkpoint.</summary>
@@ -140,40 +207,51 @@ namespace PaRuX.Views
         {
             if (string.Equals(_type, type, StringComparison.Ordinal)) return;
             _type = type;
-            await RefreshAsync();
+            _kindEpoch++;
+            if (_workspace is not null) ApplyWorkspaceInventory();
+            else await RefreshAsync();
         }
 
         public async Task RefreshAsync()
         {
+            if (_workspace is not null) { ApplyWorkspaceInventory(); return; }
             await _lane.RefreshAsync();
             try
             {
                 List<MediaCheckpointStatus> all = await MediaCheckpointsClient.Current.GetCheckpointsAsync(CancellationToken.None);
                 MediaCheckpointStatus? status = all.Find(s => string.Equals(s.Type, _type, StringComparison.Ordinal));
                 if (status == null) { _hint.Text = T("This model type is not reported by PaRuX Core.", "Questo tipo di modello non è segnalato da PaRuX Core."); return; }
-                MediaModelPickerState state = MediaModelPickerPresenter.Build(status.CurrentFile, status.IsCheckpointPinned, status.CompatibleFiles,
-                    status.RoutingUsesOverride, status.RoutingMode, status.IsCheckpointPinned, status.PinnedFile);
-                _loading = true;
-                try
-                {
-                    _items = state.Items;
-                    _model.Items.Clear();
-                    foreach (MediaModelPickerItem item in state.Items)
-                    {
-                        var option = new ComboBoxItem { Content = MediaModelPickerPresenter.CompactDisplayLabel(item.Label) };
-                        ToolTipService.SetToolTip(option, item.Label);
-                        AutomationProperties.SetName(option, item.Label);
-                        _model.Items.Add(option);
-                    }
-                    _model.SelectedIndex = state.SelectedIndex;
-                }
-                finally { _loading = false; }
-                _hint.Text = state.Hint;
+                ApplyCheckpoint(status);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _hint.Text = T("The installed models could not be listed: ", "Impossibile elencare i modelli installati: ") + ex.Message;
+                _hint.Text = ModelReadError(ex);
             }
+        }
+
+        private static string ModelReadError(Exception error) =>
+            T("The installed models could not be listed: ", "Impossibile elencare i modelli installati: ") + error.Message;
+
+        private void ApplyCheckpoint(MediaCheckpointStatus status)
+        {
+            MediaModelPickerState state = MediaModelPickerPresenter.Build(status.CurrentFile, status.IsCheckpointPinned, status.CompatibleFiles,
+                status.RoutingUsesOverride, status.RoutingMode, status.IsCheckpointPinned, status.PinnedFile);
+            _loading = true;
+            try
+            {
+                _items = state.Items;
+                _model.Items.Clear();
+                foreach (MediaModelPickerItem item in state.Items)
+                {
+                    var option = new ComboBoxItem { Content = MediaModelPickerPresenter.CompactDisplayLabel(item.Label) };
+                    ToolTipService.SetToolTip(option, item.Label);
+                    AutomationProperties.SetName(option, item.Label);
+                    _model.Items.Add(option);
+                }
+                _model.SelectedIndex = state.SelectedIndex;
+            }
+            finally { _loading = false; }
+            _hint.Text = state.Hint;
         }
 
         private async Task ShowDetailsAsync()
@@ -211,6 +289,20 @@ namespace PaRuX.Views
         {
             if (_loading || _model.SelectedIndex < 0 || _model.SelectedIndex >= _items.Count) return;
             MediaModelPickerAction action = MediaModelPickerPresenter.ActionFor(_items[_model.SelectedIndex]);
+            if (_workspace is { } workspace)
+            {
+                string kind = _type;
+                long kindEpoch = _kindEpoch;
+                await workspace.MutateAsync(() => action.ClearOverride
+                    ? MediaCheckpointsClient.Current.ResetCheckpointAsync(kind, CancellationToken.None)
+                    : MediaCheckpointsClient.Current.SetCheckpointAsync(kind, action.FileName!, CancellationToken.None),
+                    error =>
+                    {
+                        if (_kindEpoch == kindEpoch)
+                            _hint.Text = T("The model was not changed: ", "Il modello non è stato cambiato: ") + error.Message;
+                    });
+                return;
+            }
             string? error = null;
             try
             {

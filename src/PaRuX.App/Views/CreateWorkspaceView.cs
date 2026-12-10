@@ -81,14 +81,28 @@ namespace PaRuX.Views
         private readonly TextBox _transcription = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90, PlaceholderText = T("Transcription appears here", "La trascrizione appare qui") };
         private string? _sttSourcePath;
 
+        private readonly CreateMediaModelRefresh _modelRefresh;
+        private bool _createLoaded;
+
         public CreateWorkspaceView()
         {
             _dispatcher = DispatcherQueue.GetForCurrentThread();
+            _modelRefresh = new(MediaCheckpointsClient.Current.GetLaneAsync,
+                MediaCheckpointsClient.Current.GetCheckpointsAsync, ApplyModelInventory);
+            foreach (MediaModelRow row in ModelRows()) row.AttachWorkspaceRefresh(_modelRefresh);
+            RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => ObserveModelInventory());
             Content = BuildUi();
             _runButtons.Add(_editRunButton);
-            Loaded += (_, _) => GamingManager.Current.StateChanged += OnCreateGamingStateChanged;
+            Loaded += (_, _) =>
+            {
+                GamingManager.Current.StateChanged += OnCreateGamingStateChanged;
+                _createLoaded = true;
+                ObserveModelInventory();
+            };
             Unloaded += (_, _) =>
             {
+                _createLoaded = false;
+                ObserveModelInventory();
                 GamingManager.Current.StateChanged -= OnCreateGamingStateChanged;
                 ReleaseInlineVideoPreview();
                 _operations.CancelActive();
@@ -102,8 +116,22 @@ namespace PaRuX.Views
             SetProvenance(null);
             UpdateCancelJobVisibility();
             PaRuX.Services.MediaPrewarmClient.Request("create-opened");
-            foreach (MediaModelRow row in new[] { _imageModelRow, _videoModelRow, _editModelRow }) _ = row.RefreshAsync();
+            ObserveModelInventory();
             foreach (MediaSetupCard card in _setupCards) card.StartPolling();
+        }
+
+        private void ObserveModelInventory() => _modelRefresh.Observe(_createLoaded && Visibility == Visibility.Visible);
+
+        private IEnumerable<MediaModelRow> ModelRows()
+        {
+            yield return _imageModelRow;
+            yield return _videoModelRow;
+            yield return _editModelRow;
+        }
+
+        private void ApplyModelInventory()
+        {
+            foreach (MediaModelRow row in ModelRows()) row.ApplyWorkspaceInventory();
         }
 
         private UIElement BuildUi()
@@ -289,9 +317,9 @@ namespace PaRuX.Views
         }
 
         // Model + content lane per generating tab. Edit follows its mode: instruction edits use the edit checkpoint, variations the image one.
-        private readonly MediaModelRow _imageModelRow = new MediaModelRow("image", "Create_Image");
-        private readonly MediaModelRow _videoModelRow = new MediaModelRow("video", "Create_Video");
-        private readonly MediaModelRow _editModelRow = new MediaModelRow("edit", "Create_Edit");
+        private readonly MediaModelRow _imageModelRow = new MediaModelRow("image", "Create_Image", autoRefresh: false);
+        private readonly MediaModelRow _videoModelRow = new MediaModelRow("video", "Create_Video", autoRefresh: false);
+        private readonly MediaModelRow _editModelRow = new MediaModelRow("edit", "Create_Edit", autoRefresh: false);
         private readonly CheckBox _enhanceImage = MediaPromptEnhancerUi.CreateToggle();
         private readonly CheckBox _enhanceVideo = MediaPromptEnhancerUi.CreateToggle("_Video");
         private IReadOnlyDictionary<string, string>? _pendingEnhancementDetails;
