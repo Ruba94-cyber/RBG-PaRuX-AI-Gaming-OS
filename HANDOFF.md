@@ -1,3 +1,18 @@
+## 2026-12-10 -- Increase reference STL height by an exact amount from Chat
+
+- This commit (base `403c5be9`) adds a bounded positive
+  millimetre increase in English and Italian for the exact
+  reference cable clip or phone stand. It uses the current
+  serialized Z extent, keeps X/Y and the flat base, checks
+  the resulting dimensions and manifold geometry, and saves
+  a new revision without overwriting the original. A recognizable
+  numeric edit without its recipe refuses before any model call.
+- 110 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Both reference geometries,
+  a prior height edit, unsupported syntax/shape and stateless
+  refusal were exercised. Native Chat and 3D viewport acceptance
+  remain NOT RUN.
+
 ## 2026-12-10 -- Require the original STL receipt before a Chat edit
 
 - This commit (base `7b8e813f`) requires the saved

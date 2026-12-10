@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Text.Json;
 using PaRuX.Contracts;
@@ -48,6 +49,8 @@ public sealed class PrintableDesignService
     {
         string text = (request ?? string.Empty).Trim();
         if (text.Length is 0 or > 4000) return Fail("invalid_request", "Describe the object in up to 4,000 characters.");
+        if (PrintableHeightRevision.LooksLikeRelativeHeightEdit(text))
+            return Fail("revision_target_required", "Select the original reference cable clip or phone stand to increase its height.");
 
         if (PrintableReferenceTemplates.TryInterpret(text, out PrintableRecipe? template, out string? templateError))
         {
@@ -127,7 +130,8 @@ public sealed class PrintableDesignService
     {
         ct.ThrowIfCancellationRequested();
         bool exact = PrintableHeightRevision.TryExactHeight(instruction, out double requestedHeight);
-        if (!exact && !PrintableHeightRevision.IsHeightIncrease(instruction))
+        bool relative = PrintableHeightRevision.TryRelativeHeightIncrease(instruction, out double increase);
+        if (!exact && !relative && !PrintableHeightRevision.IsHeightIncrease(instruction))
             return Fail("unsupported_revision", "Specify a vertical 4–20 mm through hole, ask to make the STL taller, or set an exact height in millimetres.");
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
             return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
@@ -135,8 +139,24 @@ public sealed class PrintableDesignService
         return await Task.Run(() =>
         {
             const double tolerance = 0.02; // Millimetres; output coordinates are binary STL floats.
+            const double relativeTolerance = 0.001;
             double scale = recipe.HeightScale * PrintableHeightRevision.ScaleFactor;
-            if (exact)
+            double previousExtent = 0;
+            if (relative)
+            {
+                if (!IsReferenceGeometry(recipe))
+                    return Fail("unsupported_revision", "A numeric height increase supports only the reference cable clip or phone stand.");
+                var (current, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
+                if (current is null)
+                    return Fail("not_printable", "The earlier geometry did not pass revalidation.");
+                // Displayed dimensions are rounded. Use the actual binary STL extent instead.
+                previousExtent = SerializedHeight(current, ct);
+                requestedHeight = previousExtent + increase;
+                if (previousExtent <= 0 || requestedHeight > PrintableStlBuilder.MaximumSizeMm)
+                    return Fail("not_printable", "The requested height exceeds the supported geometry bounds. The original was not changed.");
+                scale = recipe.HeightScale * requestedHeight / previousExtent;
+            }
+            else if (exact)
             {
                 var (unscaled, _) = PrintableStlBuilder.Build(recipe.Parts, ct);
                 if (unscaled is null || unscaled.HeightMm <= 0)
@@ -155,9 +175,53 @@ public sealed class PrintableDesignService
                 return Fail("not_printable", "The earlier STL was not changed. The revision was refused: " + problem + ".");
             if (exact && Math.Abs(mesh.HeightMm - requestedHeight) > tolerance)
                 return Fail("not_printable", "The requested STL height could not be verified. The original was not changed.");
+            if (relative)
+            {
+                double actual = SerializedHeight(mesh, ct);
+                if (actual <= previousExtent || actual > PrintableStlBuilder.MaximumSizeMm
+                    || Math.Abs(actual - requestedHeight) > relativeTolerance)
+                    return Fail("not_printable", "The requested STL height increase could not be verified. The original was not changed.");
+            }
             ct.ThrowIfCancellationRequested();
             return Complete(revised, mesh, string.Empty, ct, "deterministic_revision");
         }, ct).ConfigureAwait(false);
+    }
+
+    private static bool IsReferenceGeometry(PrintableRecipe recipe)
+    {
+        if (recipe.Parts is not [not null, { } middle, { } end]) return false;
+        // Recreate the allowlisted template by its original bounded inputs. Names are not proof.
+        string? reference = null;
+        if (middle.Shape == "cylinder_y" && double.IsFinite(middle.Width) && middle.Width is >= 4.5 and <= 14.7)
+            reference = FormattableString.Invariant($"Create a cable clip for a {middle.Width - 0.6:0.0} mm cable");
+        else if (middle.Shape == "box" && double.IsFinite(middle.Width) && double.IsFinite(end.Y)
+            && middle.Width is >= 55 and <= 100 && end.Y is >= -35 and <= -12)
+        {
+            // Recover the phone thickness from the template's lip translation, rather than the title.
+            const string baseline = "Create a tilted phone stand for a phone 55 mm wide and 5 mm thick";
+            if (PrintableReferenceTemplates.TryInterpret(baseline, out var stand, out _) && stand is not null)
+                reference = FormattableString.Invariant(
+                    $"Create a tilted phone stand for a phone {middle.Width:0.0} mm wide and {5 + stand.Parts[2].Y - end.Y:0.0} mm thick");
+        }
+        return reference is not null && PrintableReferenceTemplates.TryInterpret(reference, out var expected, out _)
+            && expected is not null && recipe.Parts.SequenceEqual(expected.Parts);
+    }
+
+    private static double SerializedHeight(PrintableMesh mesh, CancellationToken ct)
+    {
+        double bottom = double.MaxValue, top = double.MinValue;
+        for (int face = 0; face < mesh.Triangles; face++)
+        {
+            if ((face & 1023) == 0) ct.ThrowIfCancellationRequested();
+            for (int vertex = 0; vertex < 3; vertex++)
+            {
+                int offset = 84 + 50 * face + 12 * (vertex + 1) + 8;
+                double z = BinaryPrimitives.ReadSingleLittleEndian(mesh.Stl.AsSpan(offset, 4));
+                bottom = Math.Min(bottom, z);
+                top = Math.Max(top, z);
+            }
+        }
+        return top - bottom;
     }
 
     private static PrintableModelResponse Complete(PrintableRecipe recipe, PrintableMesh mesh, string modelFile,

@@ -101,6 +101,80 @@ public sealed class PrintableRevisionTests
     }
 
     [Theory]
+    [InlineData("Create a cable clip for a 5 mm cable", "Make it 5 mm taller", 5)]
+    [InlineData("Crea un supporto inclinato per un telefono largo 72,5 mm e spesso 8,5 mm", "Alzalo di 5,25 mm!", 5.25)]
+    public async Task Numeric_height_increase_uses_the_current_binary_extent_and_preserves_every_xy(
+        string design, string edit, double increase)
+    {
+        var designer = new PrintableDesignService((_, _) => throw new InvalidOperationException("The model must not be invoked."));
+        PrintableModelResponse original = await designer.DesignAsync(design, default);
+        Assert.Empty(original.ErrorCode);
+        var saved = PrintableRecipe.Read(original.RecipeJson!)! with { HeightScale = 1.10 };
+        var current = PrintableStlBuilder.Build(saved.Parts, default, saved.HeightScale).Mesh!;
+        PrintableModelResponse revised = await designer.ReviseAsync(edit, saved.Serialize(), default);
+        Assert.Empty(revised.ErrorCode);
+        Assert.Equal("deterministic_revision", revised.GenerationKind);
+        Assert.Equal(saved.Parts, PrintableRecipe.Read(revised.RecipeJson!)!.Parts);
+
+        byte[] source = current.Stl, result = Convert.FromBase64String(revised.StlBase64);
+        Assert.Equal(source.Length, result.Length);
+        int faces = BinaryPrimitives.ReadInt32LittleEndian(source.AsSpan(80, 4));
+        Assert.Equal(faces, BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(80, 4)));
+        float previousTop = float.MinValue, top = float.MinValue, bottom = float.MaxValue;
+        for (int face = 0; face < faces; face++)
+            for (int vertex = 0; vertex < 3; vertex++)
+            {
+                int offset = 84 + 50 * face + 12 * (vertex + 1);
+                Assert.True(source.AsSpan(offset, 8).SequenceEqual(result.AsSpan(offset, 8)));
+                previousTop = Math.Max(previousTop, BinaryPrimitives.ReadSingleLittleEndian(source.AsSpan(offset + 8, 4)));
+                float z = BinaryPrimitives.ReadSingleLittleEndian(result.AsSpan(offset + 8, 4));
+                top = Math.Max(top, z);
+                bottom = Math.Min(bottom, z);
+            }
+        Assert.Equal(0f, bottom);
+        Assert.InRange((double)top - bottom - previousTop, increase - 0.001, increase + 0.001);
+    }
+
+    [Theory]
+    [InlineData("Make it 5 mm taller")]
+    [InlineData("Alzalo di 5,25 mm!")]
+    [InlineData("Make it 123456 mm taller")]
+    [InlineData("Make it -5 mm taller")]
+    public async Task Stateless_design_never_sends_an_exact_relative_edit_to_the_model(string edit)
+    {
+        var designer = new PrintableDesignService((_, _) => throw new InvalidOperationException("The model must not be invoked."));
+        PrintableModelResponse result = await designer.DesignAsync(edit, default);
+        Assert.Equal("revision_target_required", result.ErrorCode);
+        Assert.Empty(result.StlBase64);
+        Assert.Null(result.RecipeJson);
+    }
+
+    [Theory]
+    [InlineData("Make it 0 mm taller")]
+    [InlineData("Make it -5 mm taller")]
+    [InlineData("Make it 201 mm taller")]
+    [InlineData("Make it 5.001 mm taller")]
+    [InlineData("Make it 5 mm taller and add a hole")]
+    [InlineData("Alzalo di 5 cm")]
+    public void Numeric_height_grammar_refuses_ambiguous_units_signs_or_bounds(string edit) =>
+        Assert.False(PrintableHeightRevision.IsSupported(edit));
+
+    [Fact]
+    public async Task Numeric_height_increase_refuses_unsupported_geometry_or_oversized_result()
+    {
+        var designer = new PrintableDesignService((_, _) => throw new InvalidOperationException("The model must not be invoked."));
+        string unrelated = new PrintableRecipe(PrintableRecipe.CurrentVersion, "Cable clip", "", [Base()], 1).Serialize();
+        PrintableModelResponse unknown = await designer.ReviseAsync("Make it 5 mm taller", unrelated, default);
+        Assert.Equal("unsupported_revision", unknown.ErrorCode);
+        Assert.Empty(unknown.StlBase64);
+
+        Assert.True(PrintableReferenceTemplates.TryInterpret("Create a cable clip for a 5 mm cable", out var known, out _));
+        PrintableModelResponse oversized = await designer.ReviseAsync("Make it 200 mm taller", known!.Serialize(), default);
+        Assert.Equal("not_printable", oversized.ErrorCode);
+        Assert.Empty(oversized.StlBase64);
+    }
+
+    [Theory]
     [InlineData("Set height to 4 mm", "height_unchanged")]
     [InlineData("Set the height to 2 mm", "not_printable")]
     [InlineData("Set height to 99 mm", "not_printable")]
@@ -346,6 +420,8 @@ public sealed class PrintableRevisionTests
 
     [Theory]
     [InlineData("Fallo più alto!", false)]
+    [InlineData("Alzalo di 5 mm", false)]
+    [InlineData("Make it 5 mm taller", false)]
     [InlineData("Make it taller", false)]
     [InlineData("Add a centered 5 mm through hole", false)]
     [InlineData("Aggiungi un foro passante centrato da 5,5 mm", false)]
