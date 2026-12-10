@@ -1,3 +1,14 @@
+## 2026-12-10 -- Settle an exact abandoned goal Stop while offline
+
+- This commit (base `7d0ef91`) reconciles an exact
+  persisted Stop on existing offline ticks, not just
+  at startup. The run must first release its execution
+  lease; unstopped checkpoints and due work are untouched.
+- Five direct allowlisted managed tests and seven
+  plan contracts passed. The new offline case reproduced
+  on baseline; three sources parsed. Native Windows
+  scheduling, UI Stop timing and cleanup were NOT RUN.
+
 ## 2026-12-10 -- Preserve the legacy graph after a partial listing
 
 - This commit (base `cc54a0e`) collects a complete

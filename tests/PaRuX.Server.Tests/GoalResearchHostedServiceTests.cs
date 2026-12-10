@@ -64,6 +64,50 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Equal("Bounded observation", Assert.Single(state.LastCollection.Result.Pages).Excerpt);
     }
 
+    [Fact]
+    public async Task Offline_ticks_settle_a_later_exact_stop_without_replaying_work_or_retiring_other_claims()
+    {
+        string stopped = ApproveDraft("First private test goal");
+        string unstopped = ApproveDraft("Second private test goal");
+        string due = Approve(true, "Ready but not admitted");
+        _clock.Now = _clock.Now.AddHours(1);
+        using var held = Assert.IsType<GoalResearchScheduleStore.ClaimedGoalResearchRun>(Schedules.TryClaim(stopped, allowLocalDraft: true));
+        using var other = Assert.IsType<GoalResearchScheduleStore.ClaimedGoalResearchRun>(Schedules.TryClaim(unstopped, allowLocalDraft: true));
+        var page = new GoalResearchPage("https://one.example.com/article", "Source", "Inert local observation", false, _clock.Now);
+        var batch = new GoalResearchBatchResult([page], 1, 0, 0, 0);
+        Assert.True(held.TryStageCollection(batch));
+        Assert.True(other.TryStageCollection(batch));
+        Assert.True(held.TryParkForAvailability());
+        Assert.True(other.TryParkForAvailability());
+        other.Dispose();
+
+        _available = false;
+        using var host = Host((_, _, _) => throw new Exception("Research must not start."),
+            (_, _) => throw new Exception("Page read must not start."));
+        await host.TickAsync(default); // Consume startup recovery before the operator presses Stop.
+        Assert.True(Schedules.RequestRunStop(stopped, held.Claim.RunId, null, default));
+        Assert.False(Schedules.RequestRunStop(unstopped, held.Claim.RunId, null, default));
+
+        await host.TickAsync(default);
+        Assert.Equal(held.Claim, Schedules.Read(stopped)!.ActiveRun);
+        Assert.Equal(held.Claim.RunId, Schedules.Read(stopped)!.StopRequestedRunId);
+        held.Dispose();
+
+        await host.TickAsync(default);
+        var settled = Schedules.Read(stopped)!;
+        Assert.Equal(held.Claim, settled.LastSettledRun);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, settled.LastOutcome);
+        Assert.Null(settled.ActiveRun);
+        Assert.Null(settled.StagedCollection);
+        Assert.Null(settled.StopRequestedRunId);
+        Assert.False(settled.ParkedForAvailability);
+        Assert.Equal(other.Claim, Schedules.Read(unstopped)!.ActiveRun);
+        Assert.True(Schedules.Read(unstopped)!.ParkedForAvailability);
+        Assert.NotNull(Schedules.Read(unstopped)!.StagedCollection);
+        Assert.Null(Schedules.Read(due)!.ActiveRun);
+        Assert.Equal(_clock.Now, Schedules.Read(due)!.NextDueUtc);
+    }
+
     [Theory]
     [InlineData("gaming")]
     [InlineData("internet")]

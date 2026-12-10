@@ -157,20 +157,23 @@ internal sealed class GoalResearchScheduleStore
         return changed;
     }
 
+    private enum ReconciliationMode { None, AllOrphans, StoppedOrphans }
+
     internal ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft = false) =>
-        TryClaim(revision, allowLocalDraft, recoverOnly: false);
+        TryClaim(revision, allowLocalDraft, ReconciliationMode.None);
 
     // Offline startup may settle an abandoned claim, never execute a due slot or a staged draft.
-    internal void ReconcileInterruptedRun(string revision) =>
-        TryClaim(revision, allowLocalDraft: false, recoverOnly: true);
+    internal void ReconcileInterruptedRun(string revision, bool stoppedOnly = false) =>
+        TryClaim(revision, allowLocalDraft: false,
+            stoppedOnly ? ReconciliationMode.StoppedOrphans : ReconciliationMode.AllOrphans);
 
-    private ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft, bool recoverOnly)
+    private ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft, ReconciliationMode reconciliation)
     {
         FileStream? cleanupLease = null;
         IReadOnlyList<GoalResearchPrintablePair>? cleanup = null;
         try
         {
-            var run = TryClaimWithSchedule(revision, allowLocalDraft, recoverOnly, (lease, pairs) =>
+            var run = TryClaimWithSchedule(revision, allowLocalDraft, reconciliation, (lease, pairs) =>
             {
                 cleanupLease = lease;
                 cleanup = pairs;
@@ -182,11 +185,14 @@ internal sealed class GoalResearchScheduleStore
         finally { cleanupLease?.Dispose(); }
     }
 
-    private ClaimedGoalResearchRun? TryClaimWithSchedule(string revision, bool allowLocalDraft, bool recoverOnly,
+    private ClaimedGoalResearchRun? TryClaimWithSchedule(string revision, bool allowLocalDraft, ReconciliationMode reconciliation,
         Action<FileStream, IReadOnlyList<GoalResearchPrintablePair>> deferCleanup) =>
         WithSchedule<ClaimedGoalResearchRun?>(revision, create: false, (approval, state) =>
         {
-            if (state is null || (recoverOnly && state.ActiveRun is null)) return null;
+            if (state is null || (reconciliation != ReconciliationMode.None && state.ActiveRun is null)) return null;
+            if (reconciliation == ReconciliationMode.StoppedOrphans
+                && (state.StopRequestedRunId is null || state.StopRequestedRunId != state.ActiveRun?.RunId))
+                return null;
             var now = _clock.GetUtcNow();
             bool due = state.Enabled && state.NextDueUtc <= now;
             // Do not mistake a different approval purpose for a collection-only run,
@@ -214,7 +220,7 @@ internal sealed class GoalResearchScheduleStore
                         // repeat its public requests or execute a staged draft while unavailable.
                         if (state.StagedDraft is { } draftStage) VerifySourceBinding(draftStage, stage);
                         if (state.StagedExtraction is { } extractionStage) VerifyStagedExtraction(extractionStage, stage, exact: true);
-                        if (recoverOnly || !allowLocalDraft)
+                        if (reconciliation != ReconciliationMode.None || !allowLocalDraft)
                         {
                             if (!state.ParkedForAvailability) Write(state with { ParkedForAvailability = true });
                             return null;
