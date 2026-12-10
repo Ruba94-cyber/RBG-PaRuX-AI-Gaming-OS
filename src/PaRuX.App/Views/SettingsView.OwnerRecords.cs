@@ -361,6 +361,9 @@ namespace PaRuX.Views
                             ? T("The displayed snapshot matches the local checkpoint.", "L’istantanea mostrata corrisponde al checkpoint locale.")
                             : T("The chain is intact, but the latest checkpoint is missing or outdated.",
                                 "La catena è intatta, ma il checkpoint più recente è mancante o non aggiornato.");
+                // Failure position is a reviewed numeric diagnostic, not stored text.
+                if (ActivityLogReviewWindow.FailurePositionNotice(v, UiText.IsItalian) is { } mismatch)
+                    _auditStatus.Text += " " + mismatch;
                 if (ActivityLogReviewWindow.OmittedEntriesNotice(v, snapshot.Recent.Count, UiText.IsItalian) is { } notice)
                     _auditStatus.Text += " " + notice;
                 if (v.ObservedWriteFailures > 0)

@@ -47,6 +47,16 @@ internal static class ActivityLogReviewWindow
 {
     internal const int Limit = 100;
 
+    internal static string? FailurePositionNotice(AuditVerification verification, bool italian)
+    {
+        if (verification.Intact || verification.Entries < 0
+            || verification.FirstBrokenSequence is not long position || position <= 0
+            // A truncated log first disagrees at the first missing entry.
+            || position > (long)verification.Entries + 1)
+            return null;
+        return italian ? $"Prima discrepanza alla voce {position}." : $"First mismatch at entry {position}.";
+    }
+
     internal static string? OmittedEntriesNotice(AuditVerification verification, int displayed, bool italian)
     {
         if (!verification.Intact || displayed <= 0 || displayed >= verification.Entries) return null;

@@ -54,5 +54,23 @@ public sealed class RoleAuditReviewTextTests
             new AuditVerification { Intact = intact, Entries = total }, shown, italian));
     }
 
+    [Theory]
+    [InlineData(false, 20, 7L, false, "First mismatch at entry 7.")]
+    [InlineData(false, 20, 21L, true, "Prima discrepanza alla voce 21.")]
+    [InlineData(false, 0, 1L, false, "First mismatch at entry 1.")]
+    [InlineData(false, 20, 22L, false, null)]
+    [InlineData(false, 20, 0L, false, null)]
+    [InlineData(false, 0, null, false, null)]
+    [InlineData(true, 20, 7L, false, null)]
+    public void Audit_failure_position_requires_a_bounded_mismatch_from_the_failed_snapshot(
+        bool intact, int total, long? position, bool italian, string? expected)
+    {
+        var result = new AuditVerification
+        {
+            Intact = intact, Entries = total, FirstBrokenSequence = position, Message = "synthetic private detail"
+        };
+        Assert.Equal(expected, ActivityLogReviewWindow.FailurePositionNotice(result, italian));
+    }
+
     private static AuditEntry Row(string detail) => new() { Action = "role.set", Subject = "desktop", Detail = detail };
 }

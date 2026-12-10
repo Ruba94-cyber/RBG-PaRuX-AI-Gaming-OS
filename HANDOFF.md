@@ -1,3 +1,13 @@
+## 2026-12-10 -- Identify the first bounded inconsistency in an owner audit review
+
+- This commit (base `81b7637`) shows the first validated mismatch
+  sequence from the failed checked snapshot, including the first
+  missing entry after truncation. Unknown or invalid positions
+  still use generic guidance. No failing contents, paths, report
+  claims or export authority are added.
+- Seven explicitly named presenter cases and seven plan contracts
+  passed. Native Windows and independent audit anchoring: NOT RUN.
+
 ## 2026-12-10 -- Preserve an unreadable Windows power restore point
 
 - This commit (base `0dd5693`) reads the bounded current restore
