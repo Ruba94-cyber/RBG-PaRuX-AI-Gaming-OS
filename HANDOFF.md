@@ -1,3 +1,15 @@
+## 2026-12-10 -- Use dispatched final evidence for reference stream accounting
+
+- This commit (base `3b9131d`) derives comparable decode evidence
+  only from dispatched unambiguous single-result SSE events, with
+  consistent final counts and a supported successful stop. Further
+  generated output invalidates the earlier tail; malformed,
+  conflicting, multi-result or hidden output cannot award decode
+  evidence. Visible diagnostics are retained without a speed claim.
+- Twenty-three explicitly named in-memory PowerShell cases and seven
+  plan contracts passed. No provider, HTTP, reference comparison or
+  native Windows benchmark ran.
+
 ## 2026-12-10 -- Do not attribute a PASS to an unbound Computer Use receipt
 
 - This commit (base `f007969`) binds the receipt line's reported

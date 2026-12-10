@@ -1,0 +1,103 @@
+# Runs only named, source-extracted SSE accounting functions. Never starts an HTTP server or benchmark.
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$script = Join-Path $PSScriptRoot '../../scripts/benchmark-reference-stream.ps1'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
+if ($errors.Count -ne 0) { throw 'Reference benchmark did not parse.' }
+foreach ($name in @('Has-Property', 'Test-ExactStreamCounter', 'Assert-ParityJsonUniqueProperties',
+                    'Assert-UnambiguousParityJson', 'Read-ReferenceSseEvidence', 'Build-ReferenceSample')) {
+    $definition = $ast.Find({ param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
+    }, $false)
+    if ($null -eq $definition) { throw "Missing accounting function $name." }
+    . ([ScriptBlock]::Create($definition.Extent.Text))
+}
+
+$visible = 'data: {"choices":[{"delta":{"content":"sample"}}]}' + "`n`n"
+$later = 'data: {"choices":[{"delta":{"content":" more"}}]}' + "`n`n"
+$stop = 'data: {"choices":[{"finish_reason":"stop","delta":{}}]}' + "`n`n"
+$usage = 'data: {"choices":[],"usage":{"completion_tokens":9,"completion_tokens_details":{"reasoning_tokens":0}}}' + "`n`n"
+$newUsage = $usage.Replace(':9', ':11')
+$done = "data: [DONE]`n`n"
+
+function Observe([string]$Source) {
+    $reader = [System.IO.StringReader]::new($Source)
+    try { Read-ReferenceSseEvidence $reader ([System.Diagnostics.Stopwatch]::StartNew()) 64 5 }
+    finally { $reader.Dispose() }
+}
+
+function Assert-Case([bool]$Pass, [string]$Name) {
+    if (-not $Pass) { throw "Failed accounting case: $Name" }
+    Write-Output "PASS $Name"
+}
+
+$r = Observe ($visible + $stop + $usage + $done)
+$sample = Build-ReferenceSample $r ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($sample.comparable -and $sample.exactTokensPerSecond -gt 0 -and
+    -not $r.invalidStream -and $r.finishReason -ceq 'stop' -and
+    $r.completionTokens -eq 9 -and $r.reasoningTokens -eq 0 -and $r.text.ToString() -ceq 'sample') 'valid complete fixture'
+$r = Observe ($visible + $stop + $usage + $later + $done)
+Assert-Case (-not $r.invalidStream -and $null -eq $r.finishReason -and
+    $null -eq $r.completionTokens -and $r.text.ToString() -ceq 'sample more') 'later text retires old metric'
+$r = Observe ($visible + $stop + $usage + $later + $stop + $newUsage + $done)
+Assert-Case (-not $r.invalidStream -and -not $r.usageConflict -and
+    $r.finishReason -ceq 'stop' -and $r.completionTokens -eq 11) 'fresh tail certifies longer output'
+$r = Observe ($visible + $stop + "event: custom`n" + $usage + $done)
+Assert-Case (-not $r.invalidStream -and $null -eq $r.completionTokens -and $r.finishReason -ceq 'stop') 'custom usage cannot count'
+$r = Observe ($visible + $stop + $usage.TrimEnd())
+Assert-Case ($r.invalidStream -and $null -eq $r.completionTokens) 'undispatched usage cannot count'
+$r = Observe ($visible + $stop + $usage.TrimEnd() + "`n" + $usage + $done)
+Assert-Case ($r.invalidStream -and $null -eq $r.completionTokens) 'multi-data usage cannot count'
+$r = Observe ($visible + $stop + $usage + 'data: {"error":{"message":"fixture refused"}}' + "`n`n" + $done)
+Assert-Case ($r.invalidStream -and $r.text.ToString() -ceq 'sample') 'explicit error keeps visible diagnostics but invalidates evidence'
+$r = Observe ($visible + $stop + $usage + $newUsage + $done)
+Assert-Case ($r.usageConflict) 'different totals for same output stay contradictory'
+$r = Observe ($visible + $stop + $usage + $stop.Replace('"stop"', '"length"') + $done)
+Assert-Case ($r.invalidStream) 'conflicting finish reasons cannot certify one completion'
+$r = Observe ($visible + $stop + $usage.Replace('"completion_tokens":9', '"completion_tokens":9,"completion_tokens":10') + $done)
+Assert-Case ($r.invalidStream -and $null -eq $r.completionTokens) 'duplicate exact counter fields are refused'
+
+$r = Observe ($visible + $stop + $usage + $later + $done)
+$sample = Build-ReferenceSample $r ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case (-not $sample.comparable -and $null -eq $sample.exactTokensPerSecond -and
+    $null -eq $sample.completionTokensPerSecondEndToEnd -and $sample.output -ceq 'sample more') 'stale counts never publish a rate'
+$r = Observe ($visible + $stop.Replace('"stop"', '"tool_calls"') + $usage + $done)
+$sample = Build-ReferenceSample $r ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case (-not $sample.comparable -and $null -eq $sample.exactTokensPerSecond) 'tool completion is not comparable visible generation'
+
+$cases = [ordered]@{
+    'multiple choices cannot credit aggregate usage' = '[{"index":0,"finish_reason":"stop"},{"index":1,"finish_reason":"stop"}]'
+    'different choice index cannot credit usage' = '[{"index":1,"finish_reason":"stop"}]'
+    'text index cannot credit usage' = '[{"index":"0","finish_reason":"stop"}]'
+    'null index cannot credit usage' = '[{"index":null,"finish_reason":"stop"}]'
+    'non-object choice cannot credit usage' = '[42]'
+    'null choice list cannot credit usage' = 'null'
+}
+foreach ($case in $cases.GetEnumerator()) {
+    $event = 'data: {"choices":' + $case.Value + '}' + "`n`n"
+    $r = Observe ($visible + $event + $usage + $done)
+    $sample = Build-ReferenceSample $r ([System.Diagnostics.Stopwatch]::StartNew())
+    Assert-Case ($r.invalidStream -and -not $sample.comparable -and
+        $null -eq $sample.exactTokensPerSecond -and $null -eq $sample.completionTokensPerSecondEndToEnd) $case.Key
+}
+$explicitZero = $stop.Replace('"finish_reason"', '"index":0,"finish_reason"')
+$sample = Build-ReferenceSample (Observe ($visible + $explicitZero + $usage + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($sample.comparable -and $sample.completionTokens -eq 9) 'explicit ordinal zero is accepted'
+
+$cases = [ordered]@{
+    'nonempty refusal cannot credit aggregate usage' = '{"refusal":"fixture refusal"}'
+    'audio cannot credit aggregate usage' = '{"audio":{"data":"fixture"}}'
+    'non-string content cannot credit aggregate usage' = '{"content":["fixture"]}'
+}
+foreach ($case in $cases.GetEnumerator()) {
+    $event = 'data: {"choices":[{"delta":' + $case.Value + '}]}' + "`n`n"
+    $r = Observe ($event + $visible + $stop + $usage + $done)
+    $sample = Build-ReferenceSample $r ([System.Diagnostics.Stopwatch]::StartNew())
+    Assert-Case ($r.invalidStream -and -not $sample.comparable -and
+        $null -eq $sample.exactTokensPerSecond -and $sample.output -ceq 'sample') $case.Key
+}
+$role = 'data: {"choices":[{"delta":{"role":"assistant","content":null,"refusal":"","audio":{}}}]}' + "`n`n"
+$sample = Build-ReferenceSample (Observe ($role + $visible + $stop + $usage + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($sample.comparable -and $sample.output -ceq 'sample') 'ordinary role delta and empty placeholders remain neutral'

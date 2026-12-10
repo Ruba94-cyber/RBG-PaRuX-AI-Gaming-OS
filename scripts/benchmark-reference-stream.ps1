@@ -90,6 +90,144 @@ function Get-ReferenceChatUri([object]$Case) {
     return [uri]("$($Case.BaseUrl)/v1/chat/completions")
 }
 
+# Decode only dispatched one-data OpenAI SSE message events. The transport is
+# supplied separately so this exact evidence path can be tested without sockets.
+function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
+    [System.Diagnostics.Stopwatch]$Clock, [int]$TokenLimit, [int]$DeadlineSeconds) {
+    $outcome = @{
+        firstMs = $null; lastVisibleMs = $null; completionTokens = $null; reasoningTokens = $null
+        reasoningObserved = $false; finishReason = $null; usageConflict = $false; invalidStream = $false
+        text = [System.Text.StringBuilder]::new()
+    }
+    $eventName = ''
+    $fields = 0
+    $data = ''
+    while ($true) {
+        $remainingMs = [int][Math]::Ceiling($DeadlineSeconds * 1000 - $Clock.Elapsed.TotalMilliseconds)
+        if ($remainingMs -le 0) { throw 'Streaming request exceeded its total deadline.' }
+        $read = $Reader.ReadLineAsync()
+        if (-not $read.Wait($remainingMs)) { throw 'Streaming request exceeded its total deadline.' }
+        $line = $read.GetAwaiter().GetResult()
+        if ($null -eq $line) {
+            if ($fields -ne 0) { $outcome.invalidStream = $true }
+            break
+        }
+        if ($line.Length -ne 0) {
+            if ($line -ceq 'event') { $eventName = '' }
+            elseif ($line.StartsWith('event:', [StringComparison]::Ordinal)) {
+                $eventName = $line.Substring(6) -creplace '^ ', ''
+            }
+            elseif ($line -ceq 'data' -or $line.StartsWith('data:', [StringComparison]::Ordinal)) {
+                if ($fields -eq 0) { $data = if ($line.Length -gt 4) { $line.Substring(5).Trim() } else { '' } }
+                $fields = [Math]::Min(2, 1 + $fields)
+            }
+            continue
+        }
+
+        $message = $eventName -ceq '' -or $eventName -ceq 'message'
+        if ($eventName -ceq 'error' -and $fields -gt 0) { $outcome.invalidStream = $true }
+        $eventName = ''
+        $eventFields = $fields
+        $fields = 0
+        if (-not $message -or $eventFields -eq 0) { continue }
+        if ($eventFields -ne 1 -or $data.Length -eq 0) { $outcome.invalidStream = $true; continue }
+        if ($data -ceq '[DONE]') { break }
+
+        try {
+            Assert-UnambiguousParityJson $data
+            $chunk = ConvertFrom-Json -InputObject $data -Depth 20 -ErrorAction Stop
+            if ($chunk -isnot [pscustomobject]) { $outcome.invalidStream = $true; continue }
+        } catch { $outcome.invalidStream = $true; continue }
+        if ((Has-Property $chunk 'error') -and $null -ne $chunk.error) {
+            $outcome.invalidStream = $true
+            continue
+        }
+
+        $choice = $null
+        if (Has-Property $chunk 'choices') {
+            $choices = $chunk.choices
+            # This request uses the default one completion. Counters covering
+            # more choices, or a different index, cannot price the visible sample.
+            if ($choices -isnot [array] -or $choices.Count -gt 1) {
+                $outcome.invalidStream = $true
+                continue
+            }
+            if ($choices.Count -eq 1) {
+                $choice = $choices[0]
+                if ($choice -isnot [pscustomobject] -or
+                    ((Has-Property $choice 'index') -and
+                        (-not (Test-ExactStreamCounter $choice.index) -or $choice.index -ne 0))) {
+                    $outcome.invalidStream = $true
+                    continue
+                }
+            }
+        }
+        $delta = if (Has-Property $choice 'delta') { $choice.delta } else { $null }
+        $content = if ((Has-Property $delta 'content') -and $delta.content -is [string]) { $delta.content } else { '' }
+        if ((Has-Property $delta 'content') -and $null -ne $delta.content -and $delta.content -isnot [string]) {
+            $outcome.invalidStream = $true
+        }
+        foreach ($field in @('refusal', 'audio')) {
+            if (-not (Has-Property $delta $field) -or $null -eq $delta.$field) { continue }
+            $unpriced = $delta.$field
+            # A role-only delta and empty placeholders are compatible; actual
+            # refusal/audio or malformed data are not visible text token evidence.
+            if ($unpriced -is [string] -and $unpriced.Length -eq 0) { continue }
+            if ($unpriced -is [array] -and $unpriced.Count -eq 0) { continue }
+            if ($unpriced -is [pscustomobject] -and @($unpriced.PSObject.Properties).Count -eq 0) { continue }
+            $outcome.invalidStream = $true
+        }
+        $reasoning = $false
+        foreach ($field in @('reasoning', 'reasoning_content', 'thinking')) {
+            if ((Has-Property $delta $field) -and $delta.$field) { $reasoning = $true }
+        }
+        $toolOutput = ((Has-Property $delta 'tool_calls') -and $delta.tool_calls) -or
+            ((Has-Property $delta 'function_call') -and $delta.function_call)
+        if ($content.Length -gt 0 -or $reasoning -or $toolOutput) {
+            # A count/finish observed before more generated output is not the final
+            # evidence; a new report must account for the longer reply itself.
+            $outcome.completionTokens = $null
+            $outcome.reasoningTokens = $null
+            $outcome.finishReason = $null
+        }
+        if ($toolOutput) { $outcome.invalidStream = $true }
+        if ($reasoning) { $outcome.reasoningObserved = $true }
+        if ($content.Length -gt 0) {
+            $visibleMs = $Clock.Elapsed.TotalMilliseconds
+            if ($null -eq $outcome.firstMs) { $outcome.firstMs = $visibleMs }
+            $outcome.lastVisibleMs = $visibleMs
+            $null = $outcome.text.Append($content)
+        }
+        if ((Has-Property $choice 'finish_reason') -and $null -ne $choice.finish_reason) {
+            $reported = $choice.finish_reason
+            if ($reported -isnot [string] -or [string]::IsNullOrWhiteSpace($reported) -or
+                ($null -ne $outcome.finishReason -and $outcome.finishReason -cne $reported)) {
+                $outcome.invalidStream = $true
+            } else { $outcome.finishReason = $reported }
+        }
+
+        if (Has-Property $chunk 'usage') {
+            $usage = $chunk.usage
+            if (Has-Property $usage 'completion_tokens') {
+                $reported = $usage.completion_tokens
+                if (-not (Test-ExactStreamCounter $reported) -or $reported -gt $TokenLimit -or
+                    ($null -ne $outcome.completionTokens -and $outcome.completionTokens -ne $reported)) {
+                    $outcome.usageConflict = $true
+                } else { $outcome.completionTokens = [int]$reported }
+            }
+            if ((Has-Property $usage 'completion_tokens_details') -and
+                (Has-Property $usage.completion_tokens_details 'reasoning_tokens')) {
+                $reported = $usage.completion_tokens_details.reasoning_tokens
+                if (-not (Test-ExactStreamCounter $reported) -or
+                    ($null -ne $outcome.reasoningTokens -and $outcome.reasoningTokens -ne $reported)) {
+                    $outcome.usageConflict = $true
+                } else { $outcome.reasoningTokens = [int]$reported }
+            }
+        }
+    }
+    return $outcome
+}
+
 function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$PromptText, [int]$TokenLimit) {
     $messages = [System.Collections.Generic.List[object]]::new()
     if (-not [string]::IsNullOrEmpty($SystemPrompt)) { $messages.Add(@{ role = 'system'; content = $SystemPrompt }) }
@@ -117,15 +255,6 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
     $client = [System.Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    $firstMs = $null
-    $lastVisibleMs = $null
-    $completionTokens = $null
-    $reasoningObserved = $false
-    $reasoningTokens = $null
-    $usageConflict = $false
-    $finishReason = $null
-    $text = [System.Text.StringBuilder]::new()
-
     try {
         $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
         try {
@@ -137,54 +266,7 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
             try {
                 $reader = [System.IO.StreamReader]::new($stream)
                 try {
-                    while ($true) {
-                        # ResponseHeadersRead stops HttpClient's timeout at the headers. Bound
-                        # each stream read by the remaining TOTAL deadline, including silent SSE.
-                        $remainingMs = [int][Math]::Ceiling($TimeoutSeconds * 1000 - $clock.Elapsed.TotalMilliseconds)
-                        if ($remainingMs -le 0) { throw 'Streaming request exceeded its total deadline.' }
-                        $read = $reader.ReadLineAsync()
-                        if (-not $read.Wait($remainingMs)) { throw 'Streaming request exceeded its total deadline.' }
-                        $line = $read.GetAwaiter().GetResult()
-                        if ($null -eq $line) { break }
-                        if ([string]::IsNullOrWhiteSpace($line) -or -not $line.StartsWith('data:')) { continue }
-                        $data = $line.Substring(5).Trim()
-                        if ($data -eq '[DONE]') { break }
-                        try { $chunk = $data | ConvertFrom-Json } catch { continue }
-
-                        if (Has-Property $chunk 'usage') {
-                            $usage = $chunk.usage
-                            if (Has-Property $usage 'completion_tokens') {
-                                $reported = $usage.completion_tokens
-                                if (-not (Test-ExactStreamCounter $reported) -or $reported -gt $TokenLimit -or
-                                    ($null -ne $completionTokens -and $completionTokens -ne $reported)) {
-                                    $usageConflict = $true
-                                } else { $completionTokens = [int]$reported }
-                            }
-                            if ((Has-Property $usage 'completion_tokens_details') -and
-                                (Has-Property $usage.completion_tokens_details 'reasoning_tokens')) {
-                                $reported = $usage.completion_tokens_details.reasoning_tokens
-                                if (-not (Test-ExactStreamCounter $reported) -or
-                                    ($null -ne $reasoningTokens -and $reasoningTokens -ne $reported)) {
-                                    $usageConflict = $true
-                                } else { $reasoningTokens = [int]$reported }
-                            }
-                        }
-                        if (-not (Has-Property $chunk 'choices') -or $null -eq $chunk.choices -or $chunk.choices.Count -eq 0) { continue }
-                        $delta = $chunk.choices[0].delta
-                        if ((Has-Property $chunk.choices[0] 'finish_reason') -and $chunk.choices[0].finish_reason) {
-                            $finishReason = [string]$chunk.choices[0].finish_reason
-                        }
-                        foreach ($field in @('reasoning', 'reasoning_content', 'thinking')) {
-                            if ((Has-Property $delta $field) -and $delta.$field) { $reasoningObserved = $true }
-                        }
-                        if (-not (Has-Property $delta 'content')) { continue }
-                        $content = [string]$delta.content
-                        if ([string]::IsNullOrEmpty($content)) { continue }
-                        $visibleMs = $clock.Elapsed.TotalMilliseconds
-                        if ($null -eq $firstMs) { $firstMs = $visibleMs }
-                        $lastVisibleMs = $visibleMs
-                        $null = $text.Append($content)
-                    }
+                    $evidence = Read-ReferenceSseEvidence $reader $clock $TokenLimit $TimeoutSeconds
                 } finally { $reader.Dispose() }
             } finally { $stream.Dispose() }
         } finally { $response.Dispose() }
@@ -194,10 +276,25 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
         $client.Dispose()
     }
 
+    return Build-ReferenceSample $evidence $clock
+}
+
+function Build-ReferenceSample([hashtable]$Evidence, [System.Diagnostics.Stopwatch]$Clock) {
+    $firstMs = $evidence.firstMs
+    $lastVisibleMs = $evidence.lastVisibleMs
+    $completionTokens = $evidence.completionTokens
+    $reasoningTokens = $evidence.reasoningTokens
+    $reasoningObserved = $evidence.reasoningObserved
+    $finishReason = $evidence.finishReason
+    $text = $evidence.text
     if ($null -eq $firstMs -or $null -eq $lastVisibleMs) { throw 'No streamed visible content delta was observed.' }
     $decodeSeconds = [Math]::Max(0.001, ($clock.Elapsed.TotalMilliseconds - [double]$firstMs) / 1000.0)
     $inconclusiveReason = $null
-    if ($usageConflict -or ($null -ne $completionTokens -and $null -ne $reasoningTokens -and
+    if ($evidence.invalidStream) {
+        $completionTokens = $null
+        $reasoningTokens = $null
+        $inconclusiveReason = 'provider stream did not contain unambiguous dispatched evidence'
+    } elseif ($evidence.usageConflict -or ($null -ne $completionTokens -and $null -ne $reasoningTokens -and
             $reasoningTokens -gt $completionTokens)) {
         $completionTokens = $null
         $reasoningTokens = $null
@@ -206,6 +303,8 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
         $inconclusiveReason = 'finish_reason was not observed'
     } elseif ($finishReason -eq 'length') {
         $inconclusiveReason = 'finish_reason=length; output was budget-truncated'
+    } elseif ($finishReason -cne 'stop') {
+        $inconclusiveReason = 'finish_reason is not supported as successful visible completion'
     } elseif ($reasoningObserved) {
         $inconclusiveReason = 'reasoning deltas were observed; visible decode interval is not comparable to total completion usage'
     } elseif ($null -eq $reasoningTokens) {
@@ -828,7 +927,7 @@ foreach ($name in $report.providers.Keys) {
     $null = $md.AppendLine("| $name | $($entry.model) | $($entry.firstRequestMs) | $($entry.medianTtftMs) | $($entry.p95TtftMs) | $($entry.medianLastVisibleMs) | $($entry.p95LastVisibleMs) | $($entry.medianOutputCharsPerSecond) | $($entry.medianCompletionTokensPerSecondEndToEnd) | $exactText | $comparableText |")
 }
 $null = $md.AppendLine()
-$null = $md.AppendLine("First request does not prove a cold model load, and this script does not independently unload or verify a provider's warm/cold cache state. TTFT is request-submit to the first non-empty visible content delta; last-visible is request-submit to the last non-empty visible content delta and is distinct from stream closure. p95 is smoke-only below 20 repeated samples; 20 is a minimum sample-count floor, not a statistical confidence guarantee, and AssertProvider requires at least 20 repetitions. The stream-derived decode rate uses provider-reported token totals, not individual token timestamps. It requires visible output, non-truncated finish_reason, consistent integer usage, explicit reasoning_tokens=0 and no reasoning deltas; otherwise it is withheld as inconclusive. End-to-end token throughput includes all valid reported completion tokens. Quality must be assessed separately from the saved outputs; this report alone cannot prove superiority.")
+$null = $md.AppendLine("First request does not prove a cold model load, and this script does not independently unload or verify a provider's warm/cold cache state. TTFT is request-submit to the first non-empty visible content delta; last-visible is request-submit to the last non-empty visible content delta and is distinct from stream closure. p95 is smoke-only below 20 repeated samples; 20 is a minimum sample-count floor, not a statistical confidence guarantee, and AssertProvider requires at least 20 repetitions. The stream-derived decode rate uses provider-reported token totals, not individual token timestamps. It requires visible output, a dispatched stop finish, consistent integer usage for the last generated output, explicit reasoning_tokens=0 and no reasoning deltas; otherwise it is withheld as inconclusive. End-to-end token throughput includes all valid reported completion tokens. Quality must be assessed separately from the saved outputs; this report alone cannot prove superiority.")
 $mdPath = Join-Path $OutputDirectory 'reference-stream-benchmark.md'
 $md.ToString() | Set-Content -Path $mdPath -Encoding UTF8
 
