@@ -3,6 +3,8 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server.Orchestration.Gaming;
 
+internal enum GameControllerProfileRemoval { Removed, NotFound, StorageRefused }
+
 /// <summary>
 /// Controller profiles that belong to one game (dead zones, inversion, A/B swap, slot), the per-game profiles Steam Input and
 /// Playnite's fullscreen mode offer. A game without its own profile uses the global one. Stored atomically in one small file;
@@ -58,29 +60,43 @@ public sealed class GameControllerProfileStore
         }
     }
 
-    public bool Remove(string titleKey)
+    internal GameControllerProfileRemoval Remove(string titleKey)
     {
         lock (_gate)
         {
-            if (!_profiles.ContainsKey(titleKey)) return false;
+            if (!_profiles.ContainsKey(titleKey)) return GameControllerProfileRemoval.NotFound;
             var next = new Dictionary<string, GamingControllerProfile>(_profiles, StringComparer.Ordinal);
             next.Remove(titleKey);
-            return Persist(next);
+            return Persist(next) ? GameControllerProfileRemoval.Removed : GameControllerProfileRemoval.StorageRefused;
         }
     }
 
     private bool Persist(Dictionary<string, GamingControllerProfile> next)
     {
+        string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        bool ownsTemp = false;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
-            string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(next, JsonOptions));
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsTemp = true;
+                JsonSerializer.Serialize(stream, next, JsonOptions);
+            }
             File.Move(temp, _path, overwrite: true);
+            ownsTemp = false;
             _profiles = next;
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        finally
+        {
+            if (ownsTemp)
+            {
+                try { File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     private void Load()

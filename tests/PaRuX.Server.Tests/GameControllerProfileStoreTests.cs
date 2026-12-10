@@ -52,9 +52,45 @@ public sealed class GameControllerProfileStoreTests : IDisposable
     {
         var store = new GameControllerProfileStore(FilePath);
         store.Save("gog:7", Inverted());
-        Assert.True(store.Remove("gog:7"));
-        Assert.False(store.Remove("gog:7"));
+        Assert.Equal(GameControllerProfileRemoval.Removed, store.Remove("gog:7"));
+        Assert.Equal(GameControllerProfileRemoval.NotFound, store.Remove("gog:7"));
         Assert.Null(new GameControllerProfileStore(FilePath).Get("gog:7"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_blocked_profile_replacement_preserves_active_overrides_and_cleans_the_stage(bool remove)
+    {
+        var store = new GameControllerProfileStore(FilePath);
+        Assert.Null(store.Save("gog:7", Inverted()));
+        Assert.Null(store.Save("gog:8", Inverted()));
+        byte[] previous = File.ReadAllBytes(FilePath);
+        string previousPath = FilePath + ".fixture";
+        File.Move(FilePath, previousPath);
+        Directory.CreateDirectory(FilePath);
+        string unrelatedTemp = FilePath + ".unrelated.tmp";
+        File.WriteAllText(unrelatedTemp, "unrelated");
+
+        if (remove)
+            Assert.Equal(GameControllerProfileRemoval.StorageRefused, store.Remove("gog:7"));
+        else
+            Assert.NotNull(store.Save("gog:7", GamingControllerProfile.Default));
+
+        Assert.True(store.Get("gog:7")!.InvertLeftY);
+        Assert.True(store.Get("gog:8")!.InvertLeftY);
+        Assert.True(Directory.Exists(FilePath));
+        Assert.Equal(previous, File.ReadAllBytes(previousPath));
+        Assert.Equal(unrelatedTemp, Assert.Single(Directory.GetFiles(_dir, "*.tmp")));
+        Assert.Equal("unrelated", File.ReadAllText(unrelatedTemp));
+
+        Directory.Delete(FilePath);
+        File.Move(previousPath, FilePath);
+        Assert.Equal(GameControllerProfileRemoval.Removed, store.Remove("gog:7"));
+        Assert.Equal(GameControllerProfileRemoval.NotFound, store.Remove("gog:7"));
+        var reopened = new GameControllerProfileStore(FilePath);
+        Assert.Null(reopened.Get("gog:7"));
+        Assert.True(reopened.Get("gog:8")!.InvertLeftY);
     }
 
     [Fact]

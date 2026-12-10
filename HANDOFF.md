@@ -1,3 +1,15 @@
+## 2026-12-10 -- Distinguish per-game profile removal refusal
+
+- This commit (base `8d2c0ef`) distinguishes missing,
+  removed and storage-refused overrides at the owner
+  endpoint. Failed writes keep the previous active
+  mapping and clean only the staging file they created.
+- Seven compiled store cases, one inert extracted
+  handler outcome check and seven plan contracts
+  passed. The baseline outcome was 404 instead of 409
+  on a storage refusal. Native Windows, real HTTP,
+  Playnite and pad validation were NOT RUN.
+
 ## 2026-12-10 -- Bind paired run status to the exact phone review
 
 - This commit (base `82fda52`) ties the paired phone's

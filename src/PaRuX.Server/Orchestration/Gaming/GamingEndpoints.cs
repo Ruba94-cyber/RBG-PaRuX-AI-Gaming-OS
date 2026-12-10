@@ -552,7 +552,12 @@ public static class GamingEndpoints
         {
             string? keyError = GameControllerProfileStore.ValidateKey(titleKey);
             if (keyError != null) return Results.BadRequest(new { error = keyError });
-            return perGame.Remove(titleKey) ? Results.NoContent() : Results.NotFound();
+            return perGame.Remove(titleKey) switch
+            {
+                GameControllerProfileRemoval.Removed => Results.NoContent(),
+                GameControllerProfileRemoval.NotFound => Results.NotFound(),
+                _ => Results.Conflict(new { error = "The saved game controller profile could not be removed." })
+            };
         }).RequireDesktopOwner();
 
         // Explicit, user-started ~0.6 s sampling of resting sticks; refused while Gaming owns the machine.
