@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Cross-check separate Windows package reports against exact candidate bytes.
 
-This reads bounded local inputs and emits a summary to stdout. It does not run
-installers, launch PaRuX, adjudicate the Windows host, or certify the release.
+This reads bounded local inputs and emits a summary to stdout. Producer receipt
+and plan bytes are rechecked, while final large-artifact checks observe metadata
+only; this is not an atomic snapshot. It does not run installers, launch PaRuX,
+adjudicate the Windows host, or certify the release.
 """
 from __future__ import annotations
 
@@ -118,8 +120,8 @@ def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, re
 
 def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None,
             corporate_wrapper_name=None, msi_cutoff=None):
-    inventory = INVENTORY["inventory"](plan)
-    root = plan.resolve(strict=True).parent
+    inventory, witness = INVENTORY["_inventory_with_observations"](plan)
+    root = witness.canonical_plan.parent
     eligible = {entry["distribution"]: checked_input(entry) for entry in inventory["artifacts"]}
     current = eligible["windows-msi"]
     corporate_zip = eligible["corporate-portable"]
@@ -206,6 +208,26 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             if not is_wrapper:
                 current_lane.pop("reportSha256", None)
                 current_lane["timestampEvidence"] = "NOT AVAILABLE"
+            if lane_key == corporate_lane and corporate_wrapper_name is not None:
+                wrapper_receipt = "NOT MATCHED"
+                wrapper_sha256 = None
+
+    # Keep the initial inventory observation through the last report read. A
+    # receipt or artifact drift invalidates only lanes that relied on it, while
+    # a different plan cannot establish any lane's candidate identity.
+    bound_lanes = {}
+    if current is not None and (clean_name is not None or upgrade_name is not None):
+        bound_lanes["windows-msi"] = [key for key, name in (("msiClean", clean_name), ("msiUpgrade", upgrade_name))
+                                      if name is not None]
+    if corporate_zip is not None and corporate_name is not None:
+        bound_lanes["corporate-portable"] = [corporate_lane]
+    for distribution, changed in INVENTORY["_reobserve_inventory"](witness, bound_lanes).items():
+        for lane_key in bound_lanes[distribution]:
+            result = lanes[lane_key]
+            result["status"] = "FAIL"
+            result["reasons"].extend(name + " changed before collection completed" for name in changed)
+            result.pop("reportSha256", None)
+            result["timestampEvidence"] = "NOT AVAILABLE"
             if lane_key == corporate_lane and corporate_wrapper_name is not None:
                 wrapper_receipt = "NOT MATCHED"
                 wrapper_sha256 = None

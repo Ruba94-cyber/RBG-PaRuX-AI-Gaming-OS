@@ -1,3 +1,16 @@
+## 2026-12-10 -- Reobserve Windows package inputs after reading reports
+
+- This commit (base `4e978dee`) retains private plan,
+  package and producer-receipt witnesses through the Windows
+  evidence collection pass. Late plan drift fails the
+  collection; observed receipt or package drift invalidates
+  only the applicable lanes. No private paths or witness
+  fields enter output. Large package checks are metadata
+  re-observation, not a second hash or an atomic snapshot.
+- 34 Python collector/inventory tests and seven Release
+  plan contracts passed. No actual MSI, Corporate package,
+  signing, installer or Windows validation was run.
+
 ## 2026-12-10 -- Bind Google OIDC nonce evidence to the exact consent attempt
 
 - This commit (base `7c9c44e6`) creates a distinct nonce for

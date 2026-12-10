@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import runpy
 from unittest.mock import patch
 from pathlib import Path
@@ -156,6 +157,129 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
                 else:
                     self.assertEqual("NOT MATCHED", result["corporateWrapperReceipt"])
                     self.assertIsNone(result.get("corporateWrapperSha256"))
+
+    def collect_after_final_report(self, mutation, *, ignore_change_time=False):
+        self.emit("wrapper.json", self.wrapper_receipt())
+        module = runpy.run_path(str(SCRIPT))
+        inventory = module["INVENTORY"]
+        measure = inventory["measure"]
+        touched = False
+
+        def measure_then_mutate(path, *args, **kwargs):
+            nonlocal touched
+            result = measure(path, *args, **kwargs)
+            if not touched and path.name == "wrapper.json":
+                mutation()
+                touched = True
+            return result
+
+        internal = inventory["_inventory_with_observations"].__globals__
+        replacements = {}
+        if ignore_change_time:
+            # Simulate a file system where creation, rather than change, time is
+            # observed and an in-place edit restores the original mtime.
+            fingerprint = internal["fingerprint"]
+            replacements["fingerprint"] = lambda info: fingerprint(info)[:-1]
+        with patch.dict(internal, **replacements), patch.dict(inventory, measure=measure_then_mutate, **replacements):
+            try:
+                return module["collect"](self.root / "candidate.json", "clean.json", "upgrade.json",
+                                         "corp.json", self.previous, corporate_wrapper_name="wrapper.json")
+            finally:
+                self.assertTrue(touched, "selected failure must happen after the wrapper was read")
+
+    def test_same_bytes_and_mtime_at_a_replaced_package_path_invalidate_only_its_lanes(self):
+        package = self.root / "candidate.msi"
+
+        def replace():
+            before = package.stat()
+            staged = self.root / "replacement.msi"
+            staged.write_bytes(package.read_bytes())
+            os.utime(staged, ns=(before.st_atime_ns, before.st_mtime_ns))
+            staged.replace(package)
+
+        report = self.collect_after_final_report(replace)
+        self.assertEqual("INCONSISTENT", report["collectionStatus"])
+        for key in ("msiClean", "msiUpgrade"):
+            result = report["lanes"][key]
+            self.assertEqual("FAIL", result["status"])
+            self.assertIn("candidate artifact changed before collection completed", result["reasons"])
+            self.assertNotIn("reportSha256", result)
+            self.assertEqual("NOT AVAILABLE", result["timestampEvidence"])
+        self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", report["corporateWrapperReceipt"])
+        self.assertNotIn(package.name, json.dumps(report))
+        self.assertNotIn(str(self.root), json.dumps(report))
+
+    def test_receipt_digest_catches_same_stat_edit_and_resets_outer_corporate_receipt(self):
+        receipt = self.root / "corporate-portable.json"
+
+        def edit():
+            before = receipt.stat()
+            raw = receipt.read_bytes()
+            receipt.write_bytes(raw[:-1] + b" ")
+            os.utime(receipt, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        report = self.collect_after_final_report(edit, ignore_change_time=True)
+        self.assertEqual("INCONSISTENT", report["collectionStatus"])
+        corporate = report["lanes"]["corporateSyntheticPackage"]
+        self.assertEqual("FAIL", corporate["status"])
+        self.assertEqual(["candidate producer receipt changed before collection completed"], corporate["reasons"])
+        self.assertNotIn("reportSha256", corporate)
+        self.assertEqual("NOT AVAILABLE", corporate["timestampEvidence"])
+        self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+        self.assertIsNone(report["corporateWrapperSha256"])
+        self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+        self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+        self.assertNotIn(receipt.name, json.dumps(report))
+
+    def test_same_stat_plan_edit_invalidates_the_whole_collection(self):
+        plan = self.root / "candidate.json"
+
+        def edit():
+            before = plan.stat()
+            plan.write_bytes(plan.read_bytes().replace(COMMIT.encode(), b"b" * 40))
+            os.utime(plan, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        with self.assertRaisesRegex(ValueError, "^input plan changed before collection completed$"):
+            self.collect_after_final_report(edit, ignore_change_time=True)
+
+    def test_late_symlink_is_not_an_exact_corporate_package(self):
+        package = self.root / "candidate.zip"
+        identical = self.root / "identical.zip"
+        identical.write_bytes(package.read_bytes())
+        link = self.root / "replacement.zip"
+        try:
+            link.symlink_to(identical)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are unavailable")
+
+        report = self.collect_after_final_report(lambda: link.replace(package))
+        self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+        self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+        self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+        self.assertIsNone(report["corporateWrapperSha256"])
+        self.assertNotIn(identical.name, json.dumps(report))
+
+    def test_final_recheck_hashes_small_inputs_without_rehashing_large_candidates(self):
+        self.emit("wrapper.json", self.wrapper_receipt())
+        module = runpy.run_path(str(SCRIPT))
+        inventory = module["INVENTORY"]
+        internal = inventory["_inventory_with_observations"].__globals__
+        measure = internal["measure"]
+        inputs = []
+
+        def count_measures(path, *args, **kwargs):
+            inputs.append(path.name)
+            return measure(path, *args, **kwargs)
+
+        with patch.dict(internal, measure=count_measures):
+            report = module["collect"](self.root / "candidate.json", "clean.json", "upgrade.json",
+                                       "corp.json", self.previous, corporate_wrapper_name="wrapper.json")
+        self.assertEqual("REPORTS MATCHED", report["collectionStatus"])
+        for name in ("candidate.msi", "candidate.zip"):
+            self.assertEqual(1, inputs.count(name))
+        for name in ("candidate.json", "windows-msi.json", "corporate-portable.json"):
+            self.assertEqual(2, inputs.count(name))
 
     def test_absent_reports_do_not_pass_and_upgrade_needs_independent_previous_identity(self):
         code, report = self.run_collector(names=False)

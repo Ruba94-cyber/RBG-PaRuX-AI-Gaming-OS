@@ -14,6 +14,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+from typing import NamedTuple
 
 
 KINDS = {"windows-msi": ".msi", "corporate-portable": ".zip", "android-apk": ".apk"}
@@ -116,10 +117,74 @@ def file_binding(document, kind):
     return name, size, digest, commit
 
 
+class _InputObservation(NamedTuple):
+    kind: str
+    name: str
+    suffix: str
+    stamp: tuple
+    receipt_digest: str | None
+
+
+class _InventoryWitness(NamedTuple):
+    requested_plan: Path
+    canonical_plan: Path
+    plan_stamp: tuple
+    plan_digest: str
+    inputs: tuple[_InputObservation, ...]
+
+
+def _same_regular_file(path, stamp):
+    current = path.lstat()
+    return stat.S_ISREG(current.st_mode) and not linked(current) and fingerprint(current) == stamp
+
+
+def _same_plan_path(requested_path, canonical_path, stamp):
+    return (_same_regular_file(requested_path, stamp)
+            and requested_path.resolve(strict=True) == canonical_path)
+
+
+def _reobserve_inventory(witness, distributions):
+    """Recheck a private witness after the report reads; this is not an atomic snapshot.
+
+    Plan and producer receipt bytes are small and rehashed. Large artifacts are
+    reachable regular-file stat observations only; timestamp-preserving in-place
+    changes can evade that observation. No witness fields are returned publicly.
+    """
+    changed = {}
+    # Finish bounded receipt reads before the last large-artifact stat observations.
+    for observation in sorted(witness.inputs, key=lambda item: item.receipt_digest is None):
+        if observation.kind not in distributions:
+            continue
+        try:
+            path = relative_file(witness.canonical_plan.parent, observation.name, observation.suffix)
+            unchanged = _same_regular_file(path, observation.stamp)
+            if unchanged and observation.receipt_digest is not None:
+                _, digest, stamp, _ = measure(path, MAX_JSON)
+                unchanged = stamp == observation.stamp and digest == observation.receipt_digest
+        except (OSError, ValueError, RuntimeError):
+            unchanged = False
+        if not unchanged:
+            changed.setdefault(observation.kind, []).append(
+                "candidate producer receipt" if observation.receipt_digest is not None else "candidate artifact")
+
+    require(_same_plan_path(witness.requested_plan, witness.canonical_plan, witness.plan_stamp),
+            "input plan changed before collection completed")
+    _, digest, stamp, _ = measure(witness.canonical_plan, MAX_JSON)
+    require(stamp == witness.plan_stamp and digest == witness.plan_digest
+            and _same_plan_path(witness.requested_plan, witness.canonical_plan, witness.plan_stamp),
+            "input plan changed before collection completed")
+    return changed
+
+
 def inventory(plan_path):
+    result, _ = _inventory_with_observations(plan_path)
+    return result
+
+
+def _inventory_with_observations(plan_path):
     require(not linked(plan_path.lstat()), "linked input plan is not allowed")
     path = plan_path.resolve(strict=True)
-    _, _, plan_stamp, data = measure(path, MAX_JSON, collect=True)
+    _, plan_digest, plan_stamp, data = measure(path, MAX_JSON, collect=True)
     plan = decode_json(data)
     require(isinstance(plan, dict) and plan.keys() == {"schemaVersion", "sourceCommit", "artifacts"}
             and type(plan.get("schemaVersion")) is int and plan["schemaVersion"] == 1, "unsupported plan schema")
@@ -144,7 +209,7 @@ def inventory(plan_path):
             used_artifact_digests.add(digest)
         used_paths.add(key)
         used_ids.add(identity)
-        observations.append((record, name, suffix, stamp, is_receipt))
+        observations.append(_InputObservation(record["distribution"], name, suffix, stamp, digest if is_receipt else None))
         return candidate, size, digest, raw
 
     entries = []
@@ -186,14 +251,16 @@ def inventory(plan_path):
     # A distribution may take minutes to hash. Recheck earlier observations
     # after the last receipt has been read, before reporting any match. This
     # detects observed drift, not an atomic snapshot or permission to sign.
-    for record, name, suffix, stamp, is_receipt in observations:
+    entries_by_kind = {record["distribution"]: record for record in entries}
+    for observation in observations:
         try:
-            candidate = relative_file(path.parent, name, suffix)
-            current = candidate.lstat()
-            unchanged = stat.S_ISREG(current.st_mode) and not linked(current) and fingerprint(current) == stamp
+            candidate = relative_file(path.parent, observation.name, observation.suffix)
+            unchanged = _same_regular_file(candidate, observation.stamp)
         except (OSError, InvalidInput, RuntimeError):
             unchanged = False
         if not unchanged:
+            record = entries_by_kind[observation.kind]
+            is_receipt = observation.receipt_digest is not None
             current_input = "receipt" if is_receipt else "artifact"
             record["blockers"].append(current_input + " changed before inventory completed")
             record["receiptBinding"] = UNVERIFIED
@@ -203,15 +270,13 @@ def inventory(plan_path):
                 record.pop("sizeBytes", None)
                 record.pop("sha256", None)
 
-    plan_now = plan_path.lstat()
-    require(stat.S_ISREG(plan_now.st_mode) and not linked(plan_now) and
-            plan_path.resolve(strict=True) == path and fingerprint(plan_now) == plan_stamp,
-            "input plan changed before inventory completed")
+    require(_same_plan_path(plan_path, path, plan_stamp), "input plan changed before inventory completed")
     status = "BLOCKED" if any(item["blockers"] for item in entries) else "RECEIPTS MATCHED"
-    return {"schemaVersion": 1, "sourceCommit": revision, "inventoryStatus": status,
-            "scope": "raw checksums and supplied receipt tuple binding only; receipts and source claims are not authenticated",
-            "signatures": UNVERIFIED, "artifactFormats": UNVERIFIED, "nativeAcceptance": UNVERIFIED,
-            "releaseReadiness": UNVERIFIED, "artifacts": entries}
+    report = {"schemaVersion": 1, "sourceCommit": revision, "inventoryStatus": status,
+              "scope": "raw checksums and supplied receipt tuple binding only; receipts and source claims are not authenticated",
+              "signatures": UNVERIFIED, "artifactFormats": UNVERIFIED, "nativeAcceptance": UNVERIFIED,
+              "releaseReadiness": UNVERIFIED, "artifacts": entries}
+    return report, _InventoryWitness(plan_path, path, plan_stamp, plan_digest, tuple(observations))
 
 
 def main():
