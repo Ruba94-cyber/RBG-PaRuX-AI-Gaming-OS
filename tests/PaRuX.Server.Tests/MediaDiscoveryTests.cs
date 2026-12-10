@@ -98,6 +98,37 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Null(dto.Sha256);
     }
 
+    [Theory]
+    [InlineData("wan2.2-ti2v-5b", "video.generate", "safe_bf16.safetensors", true)]
+    [InlineData("ltx-video", "video.generate", "safe_bf16.safetensors", true)]
+    [InlineData("wan2.2-14b", "video.generate", "safe_bf16.safetensors", null)]
+    [InlineData("WAN2.2-TI2V-5B", "video.generate", "wan2.2-ti2v-5b.safetensors", null)]
+    [InlineData("unknown", "video.generate", "wan2.2-ti2v-5b.safetensors", null)]
+    [InlineData("ltx-video", "video.generate", "blocked_mlx_bf16.safetensors", null)]
+    [InlineData("ltx-video", "image.generate", "safe_bf16.safetensors", null)]
+    public void Discovery_search_reports_only_supported_single_file_video_graph_inputs(
+        string registryFamily, string capability, string fileName, bool? expected)
+    {
+        var candidate = Cand("owner/repo", fileName, 42, capability: capability, family: registryFamily);
+        Assert.Equal(expected, MediaDiscoveryEndpoints.SearchDto(candidate).BundledVideoGraphAcceptsStartImage);
+    }
+
+    [Theory]
+    [InlineData("wan2.2-ti2v-5b", "safe_bf16.safetensors", true)]
+    [InlineData("ltx-video", "safe_bf16.safetensors", true)]
+    [InlineData("ltx-video", "blocked_mlx_bf16.safetensors", null)]
+    public void Merged_discovery_cards_use_the_registry_mapping_not_the_generated_catalogue_id(
+        string registryFamily, string fileName, bool? expected)
+    {
+        var candidate = Cand("owner/repo", fileName, 42, capability: "video.generate", family: registryFamily);
+        var merged = MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped,
+            new MediaDiscoveryCatalog { Candidates = { candidate } }, MediaCompanionRegistry.Shipped);
+        var card = Assert.Single(View(merged, Hw()).Capabilities.Single(c => c.CapabilityId == "video.generate").Entries,
+            e => e.Discovered);
+        Assert.StartsWith("hf-", card.FamilyId);
+        Assert.Equal(expected, card.BundledVideoGraphAcceptsStartImage);
+    }
+
     [Fact]
     public void Resolver_only_search_result_can_download_with_consent_but_cannot_install_automatically()
     {

@@ -229,6 +229,7 @@ namespace PaRuX.Views
             Support = c.ExecutionBlockedReason is null ? "resolver_only" : "blocked",
             SupportReason = c.ExecutionBlockedReason
                 ?? "Fit has not been measured for this PC; review hardware requirements before downloading.",
+            BundledVideoGraphAcceptsStartImage = c.ExecutionBlockedReason is null ? c.BundledVideoGraphAcceptsStartImage : null,
             Downloadable = c.Downloadable && c.ExecutionBlockedReason is null,
             Reason = "Explicit Hugging Face search; review licence before download.",
             Evidence = c.LaneEvidence is null ? new List<string>() : new List<string> { c.LaneEvidence },
@@ -290,6 +291,8 @@ namespace PaRuX.Views
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
             panel.Children.Add(new TextBlock { Text = card.Subtitle, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+            if (MediaHubPresenter.BundledVideoGraphInputLine(card.Entry, PaRuX.Services.UiText.IsItalian) is { } videoInput)
+                panel.Children.Add(new TextBlock { Text = videoInput, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
             panel.Children.Add(new TextBlock { Text = card.Reason, TextWrapping = TextWrapping.Wrap, Opacity = 0.76 });
             if (card.Status.Length > 0)
                 panel.Children.Add(new TextBlock { Text = card.Status, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72 });

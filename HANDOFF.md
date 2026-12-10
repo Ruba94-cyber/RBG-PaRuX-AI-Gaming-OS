@@ -1,3 +1,19 @@
+## 2026-12-10 -- Declare exact bundled graph inputs on video cards
+
+- This commit (base `553b36e6`) uses the supported registry
+  family and bundled VideoFamily contract to declare start-image
+  input or text-only capability in curated and discovered cards.
+  Blocked, undisclosed and legacy entries remain unknown. This
+  is not local runtime acceptance and does not change setup,
+  ranking, pinning, downloading or activation.
+- 295 exact Release managed tests passed, zero failed, three
+  live catalogue tests NOT RUN; seven plan contracts and 22
+  new declaration cases are included. Eighteen linked checks
+  and seven C# syntax parses passed. Native WinUI and model
+  generation remain NOT RUN. Two-range editing remains open
+  for exact native render/publication checks; no branches of
+  that prototype are activated.
+
 ## 2026-12-10 -- Carry bounded native Ollama content logprobs
 
 - This commit (base `35984ca7`) translates requested provider

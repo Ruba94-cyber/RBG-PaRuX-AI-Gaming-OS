@@ -5,6 +5,22 @@ namespace PaRuX.Server;
 /// <summary>Maps the catalogue plus this PC's facts to the Model Hub view data. Pure given its inputs; the live wiring is below.</summary>
 internal static class MediaCatalogueView
 {
+    internal static bool? BundledVideoGraphAcceptsStartImage(string capability, string? registryFamilyId, bool supported)
+    {
+        if (!supported || capability != "video.generate"
+            || VideoFamilyContracts.ForFamilyId(registryFamilyId) is not { } contract
+            || MediaCompanionRegistry.Shipped.FindFamily(contract.FamilyId) is not { IsSupported: true } registryFamily
+            || !registryFamily.Pipelines.Contains("video", StringComparer.Ordinal))
+            return null;
+
+        return contract.StartImageMode switch
+        {
+            VideoStartImageMode.AttachToLatent or VideoStartImageMode.SeparateTemplate => true,
+            VideoStartImageMode.None => false,
+            _ => null
+        };
+    }
+
     internal static MediaCatalogueResponse Build(
         MediaCatalogue catalogue, MediaHardware hw, string hardwareSummary, string lane,
         ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null,
@@ -65,6 +81,9 @@ internal static class MediaCatalogueView
                     DeclaredTier = disc is null ? v.Variant.Tier : 0, FitClass = v.Fit.Code, FitReason = v.Fit.Reason, EstimatedVramBytes = v.Fit.RequiredVramBytes,
                     Support = unsupportedGguf ? "unsupported" : v.Family.Support,
                     SupportReason = unsupportedGguf ? MediaCheckpointResolution.GgufUnavailableMessage : v.Family.Reason ?? string.Empty,
+                    BundledVideoGraphAcceptsStartImage = BundledVideoGraphAcceptsStartImage(cap.Id, v.Family.RegistryFamily,
+                        cap.Id == "video.generate" && v.Family.IsSupported && !unsupportedGguf && (disc is null
+                            || MediaDiscoveryPolicy.LiveExecutionBlock(v.Variant.Path ?? v.Variant.FileName, v.Variant.Precision) is null)),
                     Installed = v.Installed, Downloadable = downloadable,
                     IsRecommended = recommended && (!v.Variant.IsDiscovered || offerCurrent || v.Installed),
                     UsedAutomatically = ReferenceEquals(v, sel.Automatic),

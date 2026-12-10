@@ -16,6 +16,52 @@ public sealed class MediaHubPresenterTests
         MediaCatalogueView.Build(MediaCatalogue.Shipped, new MediaHardware(vramGb * Gib, 64 * Gib), "test PC", "standard",
             new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase), _ => null);
 
+    [Theory]
+    [InlineData("wan2.2-ti2v-5b", true)]
+    [InlineData("ltx-video", true)]
+    [InlineData("wan2.2-t2v-14b", false)]
+    [InlineData("wan2.2-14b", null)]
+    public void Bundled_video_input_declaration_uses_registry_family_not_catalogue_display_id(string familyId, bool? expected)
+    {
+        var entries = Catalogue(32).Capabilities.Single(c => c.CapabilityId == "video.generate").Entries
+            .Where(e => e.FamilyId == familyId).ToArray();
+        Assert.NotEmpty(entries);
+        Assert.All(entries, entry => Assert.Equal(expected, entry.BundledVideoGraphAcceptsStartImage));
+    }
+
+    [Theory]
+    [InlineData("supported", true, false, "Bundled graph accepts a start image; local runtime not verified.")]
+    [InlineData("resolver_only", true, true, "Il grafo integrato accetta un’immagine iniziale; runtime locale non verificato.")]
+    [InlineData("supported", false, false, "Bundled graph is text-to-video only; local runtime not verified.")]
+    [InlineData("supported", false, true, "Il grafo integrato è solo testo-video; runtime locale non verificato.")]
+    [InlineData("supported", null, false, "Bundled video graph inputs unknown.")]
+    [InlineData("blocked", true, true, "Ingressi del grafo video integrato sconosciuti.")]
+    [InlineData("unsupported", true, false, "Bundled video graph inputs unknown.")]
+    public void Video_graph_input_copy_reports_the_declaration_not_runtime(string support, bool? declaration, bool italian, string expected)
+    {
+        var entry = new MediaCatalogueEntryDto { CapabilityId = "video.generate", Support = support,
+            Title = "Wan start image", BundledVideoGraphAcceptsStartImage = declaration };
+        Assert.Equal(expected, MediaHubPresenter.BundledVideoGraphInputLine(entry, italian));
+        entry.CapabilityId = "image.generate";
+        Assert.Null(MediaHubPresenter.BundledVideoGraphInputLine(entry, italian));
+    }
+
+    [Fact]
+    public void Legacy_wire_omits_unavailable_video_input_and_preserves_explicit_false()
+    {
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var old = System.Text.Json.JsonSerializer.Deserialize<MediaCatalogueEntryDto>(@"{""capabilityId"":""video.generate""}", options)!;
+        Assert.Null(old.BundledVideoGraphAcceptsStartImage);
+        Assert.DoesNotContain("bundledVideoGraphAcceptsStartImage",
+            System.Text.Json.JsonSerializer.Serialize(old, options), StringComparison.Ordinal);
+        old.BundledVideoGraphAcceptsStartImage = false;
+        Assert.Contains(@"""bundledVideoGraphAcceptsStartImage"":false",
+            System.Text.Json.JsonSerializer.Serialize(old, options), StringComparison.Ordinal);
+        var search = new MediaDiscoverySearchCandidateDto();
+        Assert.DoesNotContain("bundledVideoGraphAcceptsStartImage",
+            System.Text.Json.JsonSerializer.Serialize(search, options), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void OlderAccessProofIsShownAsRefreshRequiredNotAProviderFailure()
     {

@@ -50,6 +50,11 @@ public sealed class MediaCatalogueEntryDto
     /// <summary>supported (PaRuX has a validated workflow) or resolver_only.</summary>
     public string Support { get; set; } = "resolver_only";
     public string SupportReason { get; set; } = string.Empty;
+
+    /// <summary>Input declared by the shipped video graph only; not local runtime, checkpoint or job evidence.
+    /// Null when unavailable, blocked or not a supported video family.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? BundledVideoGraphAcceptsStartImage { get; set; }
     public bool Installed { get; set; }
     public bool Downloadable { get; set; }
     public bool IsRecommended { get; set; }
@@ -117,6 +122,11 @@ public sealed class MediaDiscoverySearchCandidateDto
     /// <summary>Why PaRuX cannot run this file yet (format/loader not verified). Null when the family loader is supported.
     /// A blocked result is listed for information only and is never offered for download.</summary>
     public string? ExecutionBlockedReason { get; set; }
+
+    /// <summary>Input declared by the shipped video graph only; not local runtime, checkpoint or job evidence.
+    /// Null when unavailable, blocked or not a supported video family.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? BundledVideoGraphAcceptsStartImage { get; set; }
 }
 
 public static class MediaCatalogueActionPolicy

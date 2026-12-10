@@ -285,6 +285,8 @@ internal static class MediaDiscoveryEndpoints
         ExecutionBlockedReason = MediaDiscoveryPolicy.LiveExecutionBlock(c.Path, c.Precision),
         };
         dto.Downloadable = c.SizeBytes > 0 && sha is not null && dto.ExecutionBlockedReason is null;
+        dto.BundledVideoGraphAcceptsStartImage = MediaCatalogueView.BundledVideoGraphAcceptsStartImage(c.Capability, c.RegistryFamilyId,
+            dto.ExecutionBlockedReason is null && MediaDiscoveryPolicy.IsSingleFileDiscoverable(c.RegistryFamilyId));
         return dto;
     }
 

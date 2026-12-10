@@ -119,6 +119,21 @@ public static class MediaHubPresenter
             proposed, proposed ? BestForThisPcBadge : string.Empty);
     }
 
+    internal static string? BundledVideoGraphInputLine(MediaCatalogueEntryDto e, bool italian)
+    {
+        if (e.CapabilityId != "video.generate") return null;
+        bool? acceptsStartImage = e.Support is "supported" or "resolver_only" ? e.BundledVideoGraphAcceptsStartImage : null;
+        return (acceptsStartImage, italian) switch
+        {
+            (true, false) => "Bundled graph accepts a start image; local runtime not verified.",
+            (true, true) => "Il grafo integrato accetta un’immagine iniziale; runtime locale non verificato.",
+            (false, false) => "Bundled graph is text-to-video only; local runtime not verified.",
+            (false, true) => "Il grafo integrato è solo testo-video; runtime locale non verificato.",
+            (_, false) => "Bundled video graph inputs unknown.",
+            (_, true) => "Ingressi del grafo video integrato sconosciuti."
+        };
+    }
+
     internal static string Subtitle(MediaCatalogueEntryDto e)
     {
         string fit = e.FitClass switch
