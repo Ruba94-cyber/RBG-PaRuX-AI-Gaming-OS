@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve exact media batch offers on reconfirmation
+
+- This commit (base `fa0f3df`) keeps an exact full-refresh
+  media row on keyword reconfirmation without changing
+  its original ranking or freshness. A known conflicting
+  positive result cannot inherit the offer, including at a
+  same-clock boundary. A missing result does not withdraw it.
+- 13 explicitly allowlisted inert discovery and view-model
+  cases and seven plan contracts passed. Three cases failed
+  on baseline. Two sources parsed cleanly. Native
+  WinUI and live provider acceptance were NOT RUN.
+
 ## 2026-12-10 -- Keep storyboard export bound to its original clips
 
 - This commit (base `67c6266`) retains the original

@@ -450,13 +450,13 @@ public sealed class MediaDiscoveryTests : IDisposable
         Assert.Null(store.Load().LastAttemptUtc);
     }
 
-    private (MediaDiscoveryService Svc, FakeProvider Fake, MediaDiscoveryStore Store) MakeLive(TimeSpan budget)
+    private (MediaDiscoveryService Svc, FakeProvider Fake, MediaDiscoveryStore Store) MakeLive(TimeSpan budget, Func<DateTime>? utcNow = null)
     {
         var fake = new FakeProvider();
         var store = new MediaDiscoveryStore(_dir);
         var internet = new InternetSettingsService(Path.Combine(_dir, "internet-live"));
         internet.SetEnabled(true);
-        var svc = new MediaDiscoveryService(fake, store, MediaCompanionRegistry.Shipped, () => Now, () => false,
+        var svc = new MediaDiscoveryService(fake, store, MediaCompanionRegistry.Shipped, utcNow ?? (() => Now), () => false,
             (_, _) => Task.CompletedTask, internet, budget);
         return (svc, fake, store);
     }
@@ -602,6 +602,78 @@ public sealed class MediaDiscoveryTests : IDisposable
         var retry = await svc.SearchLiveDetailedAsync("z image turbo", default);
         Assert.Equal(hasCandidate ? "ok" : "empty", retry.Status);
         Assert.True(fake.SearchCalls > 2);
+    }
+
+    [Theory]
+    [InlineData("same")]
+    [InlineData("revision")]
+    [InlineData("digest")]
+    [InlineData("length")]
+    [InlineData("licence")]
+    [InlineData("absent")]
+    [InlineData("partial-absence")]
+    [InlineData("same-clock-conflict")]
+    [InlineData("same-clock-unrelated")]
+    public async Task Keyword_search_preserves_only_an_exact_current_batch_offer(string change)
+    {
+        DateTime clock = Now;
+        var (svc, fake, store) = MakeLive(TimeSpan.FromSeconds(30), () => clock);
+        const string repo = "synthetic/z-image-turbo";
+        fake.SearchByText = new() { Repo(repo, downloads: 100) };
+        fake.Trees[repo] = OneFile("z_image_bf16.safetensors");
+        fake.HeaderTensors[repo] = ZImageTensors;
+
+        Assert.Equal("ok", (await svc.SearchLiveDetailedAsync("z image", default)).Status);
+        MediaDiscoveryCatalog feed = store.Load();
+        MediaDiscoveredCandidate original = Assert.Single(feed.Candidates);
+        feed.LastSuccessUtc = Now;
+        feed.AccessProofVersion = MediaDiscoveryCatalog.CurrentAccessProofVersion;
+        store.Save(feed);
+
+        clock = change.StartsWith("same-clock-", StringComparison.Ordinal) ? Now : Now.AddMinutes(1);
+        string lookedUp = change == "same-clock-unrelated" ? "unrelated/z-image-turbo" : repo;
+        fake.SearchByText = change == "absent" ? [] : [Repo(lookedUp, downloads: 150,
+            sha: change is "revision" or "same-clock-conflict" ? 'c' : 'a',
+            license: change == "licence" ? "mit" : "apache-2.0")];
+        MediaRepoFile file = Assert.Single(fake.Trees[repo]);
+        fake.HeaderTensors[lookedUp] = ZImageTensors;
+        fake.Trees[lookedUp] = [file with
+        {
+            Sha256 = change == "digest" ? Sha('d') : file.Sha256,
+            SizeBytes = file.SizeBytes + (change == "length" ? 1 : 0)
+        }];
+
+        if (change == "partial-absence")
+        {
+            int secondLookup = fake.SearchCalls + 2;
+            fake.BeforeSearch = _ => fake.SearchCalls == secondLookup
+                ? Task.FromException(new MediaDiscoveryFetchException("rate_limited")) : Task.CompletedTask;
+            fake.Trees[lookedUp] = [];
+        }
+
+        var result = await svc.SearchLiveDetailedAsync("z image turbo", default);
+        if (change is "absent" or "partial-absence") Assert.Empty(result.Candidates);
+        else Assert.Equal(150, Assert.Single(result.Candidates).Downloads);
+        MediaDiscoveryCatalog saved = store.Load();
+        Assert.Equal(Now, saved.LastSuccessUtc);
+        if (change == "same-clock-conflict")
+        {
+            Assert.Empty(saved.Candidates);
+            return;
+        }
+
+        if (change == "partial-absence") Assert.Equal("search_incomplete", result.Status);
+        bool keepsBatch = change is "same" or "absent" or "partial-absence" or "same-clock-unrelated";
+        MediaDiscoveredCandidate row = Assert.Single(saved.Candidates);
+        Assert.Equal(repo, row.RepoId);
+        Assert.Equal(keepsBatch ? Now : clock, row.LastSeenUtc);
+        Assert.Equal(keepsBatch ? original.Downloads : 150, row.Downloads);
+        var catalogue = MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, saved, MediaCompanionRegistry.Shipped);
+        MediaCatalogueResponse view = MediaCatalogueView.Build(catalogue, Hw(), "test", "standard",
+            new HashSet<string>(), _ => null, discoveredUsable: true, batchObservedUtc: saved.LastSuccessUtc);
+        var visible = Assert.Single(view.Capabilities.SelectMany(capability => capability.Entries),
+            candidate => candidate.Discovered);
+        Assert.Equal(keepsBatch, visible.Downloadable);
     }
 
     [Fact]

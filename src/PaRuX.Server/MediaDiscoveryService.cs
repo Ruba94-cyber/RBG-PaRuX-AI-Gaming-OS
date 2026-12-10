@@ -274,10 +274,23 @@ internal sealed class MediaDiscoveryService
             MediaDiscoveryCatalog catalog = _store.Load();
             foreach (MediaDiscoveredCandidate c in found)
             {
-                catalog.Candidates.RemoveAll(existing =>
+                bool MatchingLocation(MediaDiscoveredCandidate existing) =>
                     string.Equals(existing.RepoId, c.RepoId, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(existing.Path, c.Path, StringComparison.OrdinalIgnoreCase));
-                catalog.Candidates.Add(c);
+                    && string.Equals(existing.Path, c.Path, StringComparison.OrdinalIgnoreCase);
+                MediaDiscoveredCandidate[] matching = catalog.Candidates.Where(MatchingLocation).Take(2).ToArray();
+                // Reconfirming an exact feed row through keyword search does not turn it into a
+                // search-only row. Keep the original batch evidence and its ranking signals intact.
+                if (matching is [var batchRow]
+                    && catalog.HasCurrentAccessProof && catalog.LastErrorCode is null
+                    && catalog.LastSuccessUtc is { Kind: DateTimeKind.Utc } batch && batch != default
+                    && batchRow.LastSeenUtc == batch && SameLiveArtifactAdmission(batchRow, c))
+                    continue;
+
+                catalog.Candidates.RemoveAll(MatchingLocation);
+                // An independent keyword lookup cannot create a batch witness, even if the
+                // clock gave both observations the same timestamp.
+                if (c.LastSeenUtc != catalog.LastSuccessUtc)
+                    catalog.Candidates.Add(c);
             }
             Prune(catalog, now);
             ct.ThrowIfCancellationRequested();
@@ -286,6 +299,16 @@ internal sealed class MediaDiscoveryService
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { }
         finally { _gate.Release(); }
     }
+
+    private static bool SameLiveArtifactAdmission(MediaDiscoveredCandidate batch, MediaDiscoveredCandidate live) =>
+        batch.Key == live.Key && batch.RepoId == live.RepoId && batch.Revision == live.Revision
+        && batch.Path == live.Path && batch.FileName == live.FileName
+        && batch.Sha256 is not null && batch.Sha256 == live.Sha256 && batch.SizeBytes == live.SizeBytes
+        && batch.License == live.License && batch.Lane == live.Lane && batch.LaneEvidence == live.LaneEvidence
+        && batch.Capability == live.Capability && batch.RegistryFamilyId == live.RegistryFamilyId
+        && batch.Precision == live.Precision && batch.ParametersBillion == live.ParametersBillion
+        && batch.Tags.ToHashSet(StringComparer.Ordinal).SetEquals(live.Tags)
+        && batch.Strengths.ToHashSet(StringComparer.Ordinal).SetEquals(live.Strengths);
 
     private static string? InferPipelineTagFromRepo(MediaRepoSummary repo)
     {
