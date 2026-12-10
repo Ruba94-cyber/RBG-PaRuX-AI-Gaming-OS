@@ -12,7 +12,8 @@ public sealed class GamingDisplayTopologyService
     private const uint PrimaryMonitor = 1;
     private const int MaxMonitors = 16;
     private const int CurrentSettings = -1;
-    private readonly Func<IReadOnlyList<GamingDisplayModeDto>> _read;
+    internal readonly record struct TopologyRead(IReadOnlyList<GamingDisplayModeDto> Modes, bool Incomplete);
+    private readonly Func<TopologyRead> _read;
     private readonly bool _requiresWindows;
 
     public GamingDisplayTopologyService()
@@ -23,7 +24,13 @@ public sealed class GamingDisplayTopologyService
 
     // Fixture-only injection lets headless tests exercise the topology consumer without
     // entering the native Windows reader or changing the production platform gate.
-    internal GamingDisplayTopologyService(Func<IReadOnlyList<GamingDisplayModeDto>> read) =>
+    internal GamingDisplayTopologyService(Func<IReadOnlyList<GamingDisplayModeDto>> read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        _read = () => new(read(), Incomplete: false);
+    }
+
+    internal GamingDisplayTopologyService(Func<TopologyRead> read) =>
         _read = read ?? throw new ArgumentNullException(nameof(read));
 
     public GamingDisplaySnapshotDto Snapshot() => ReadSnapshot(requireUniqueAliases: false);
@@ -36,15 +43,17 @@ public sealed class GamingDisplayTopologyService
             return new(false, "Display topology requires a Windows desktop.", Array.Empty<GamingDisplayModeDto>());
         try
         {
-            IReadOnlyList<GamingDisplayModeDto> readings = _read();
-            if (requireUniqueAliases && (readings.Count > MaxMonitors ||
-                readings.Any(row => !ValidMode(row)) || readings.GroupBy(row => row.DisplayId, StringComparer.OrdinalIgnoreCase)
-                    .Any(group => group.Count() != 1)))
+            TopologyRead reading = _read();
+            var modes = NormalizeModes(reading.Modes);
+            bool incomplete = reading.Incomplete || modes.Length != reading.Modes.Count;
+            if (requireUniqueAliases && incomplete)
                 return new(false, "Display topology is ambiguous; no setting can be changed.", Array.Empty<GamingDisplayModeDto>());
-            var modes = NormalizeModes(readings);
-            return modes.Length == 0
-                ? new(false, "Windows did not expose an active desktop monitor.", Array.Empty<GamingDisplayModeDto>())
-                : new(true, "Current topology with read-only HDR/WCG state where Windows reports it. VRR and pending display changes are not verified.", modes);
+            if (modes.Length == 0)
+                return new(false, "Windows did not expose an active desktop monitor.", Array.Empty<GamingDisplayModeDto>());
+            string message = incomplete
+                ? "The display inventory is incomplete. Only the available rows are shown."
+                : "Current topology with read-only HDR/WCG state where Windows reports it. VRR and pending display changes are not verified.";
+            return new(true, message, modes) { InventoryIncomplete = incomplete };
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or
             BadImageFormatException or InvalidOperationException)
@@ -206,10 +215,11 @@ public sealed class GamingDisplayTopologyService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool EnumDisplaySettings(string deviceName, int mode, ref DevMode settings);
 
-    private static IReadOnlyList<GamingDisplayModeDto> ReadWindowsTopology()
+    private static TopologyRead ReadWindowsTopology()
     {
         var result = new List<GamingDisplayModeDto>();
-        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero,
+        bool missedMonitor = false;
+        bool completed = EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero,
             (IntPtr handle, IntPtr hdc, ref Rect bounds, IntPtr context) =>
             {
                 // Keep one extra observation so the strict mutation snapshot can
@@ -217,7 +227,10 @@ public sealed class GamingDisplayTopologyService
                 if (result.Count > MaxMonitors) return false;
                 var info = new MonitorInfoEx { Size = (uint)Marshal.SizeOf<MonitorInfoEx>() };
                 if (!GetMonitorInfo(handle, ref info) || string.IsNullOrEmpty(info.Device))
+                {
+                    missedMonitor = true;
                     return true;
+                }
 
                 // MONITORINFOEX coordinates can be DPI-logical. Prefer the OS
                 // current DEVMODE pixel resolution for a 4K/TV-capable display.
@@ -256,6 +269,6 @@ public sealed class GamingDisplayTopologyService
                 });
                 return true;
             }, IntPtr.Zero);
-        return result;
+        return new(result, Incomplete: !completed || missedMonitor);
     }
 }

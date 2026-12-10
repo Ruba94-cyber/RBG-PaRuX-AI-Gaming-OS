@@ -39,7 +39,7 @@ public sealed class PlayniteTvConnectionGate
 
     public static bool Matches(GamingDisplaySnapshotDto? snapshot, PlayniteConnectedTvLaunchRequest request)
     {
-        if (snapshot is not { Supported: true } || !ConsoleDisplaySelectionPolicy.ValidDisplayId(request.DisplayId)
+        if (snapshot is not { Supported: true, InventoryIncomplete: false } || !ConsoleDisplaySelectionPolicy.ValidDisplayId(request.DisplayId)
             || !IsStrongDisplayId(request.StableDisplayId)) return false;
         var active = snapshot.Displays.Where(d => d.Width > 0 && d.Height > 0).ToArray();
         var exact = active.Where(d => StringComparer.OrdinalIgnoreCase.Equals(d.DisplayId, request.DisplayId)).ToArray();
@@ -79,7 +79,7 @@ public sealed class PlayniteTvConnectionGate
         }
 
         if (_selection != null && !_selection.SetEquals(selection)) Reset();
-        if (snapshot is not { Supported: true } supported)
+        if (snapshot is not { Supported: true, InventoryIncomplete: false } supported)
         {
             // Unknown topology cancels pending witnesses, not the history of which TVs
             // were consumed. Otherwise one absence after an error could masquerade as

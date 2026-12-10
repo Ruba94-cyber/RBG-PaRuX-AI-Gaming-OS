@@ -35,4 +35,9 @@ public sealed record GamingDisplayModeDto(
 public sealed record GamingDisplaySnapshotDto(
     bool Supported,
     string Message,
-    IReadOnlyList<GamingDisplayModeDto> Displays);
+    IReadOnlyList<GamingDisplayModeDto> Displays)
+{
+    /// <summary>The rows are usable for read-only inspection, but cannot prove a display is
+    /// absent or that a connected display is uniquely identified.</summary>
+    public bool InventoryIncomplete { get; init; }
+}

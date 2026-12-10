@@ -219,6 +219,29 @@ public sealed class PlayniteTvConnectionGateTests
     }
 
     [Fact]
+    public void Incomplete_inventory_cannot_rearm_or_confirm_a_selected_TV()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        var target = new PlayniteConnectedTvLaunchRequest("tv", Tv);
+
+        Assert.Null(gate.Observe(true, selected, connected, false));
+        var incomplete = Snapshot() with { InventoryIncomplete = true };
+        Assert.Null(gate.Observe(true, selected, incomplete, false));
+        Assert.Null(gate.Observe(true, selected, incomplete, false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+
+        Assert.False(PlayniteTvConnectionGate.Matches(connected with { InventoryIncomplete = true }, target));
+        Assert.True(PlayniteTvConnectionGate.Matches(connected, target));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Equal(target, gate.Observe(true, selected, connected, true));
+    }
+
+    [Fact]
     public void Simultaneous_selected_displays_and_duplicate_hardware_identity_do_not_start()
     {
         var gate = new PlayniteTvConnectionGate();

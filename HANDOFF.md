@@ -1,3 +1,15 @@
+## 2026-12-10 -- Treat incomplete TV observations as unknown
+
+- This commit (base `dd29d79`) retains readable display
+  rows while marking an incomplete inventory. Automatic
+  TV connection checks and display mutation admission
+  refuse that evidence. Owner preferences, manual launch
+  and startup routes are unchanged.
+- 17 explicitly allowlisted inert tests and seven
+  plan contracts passed. The baseline rearmed after
+  incomplete absences. Native monitor enumeration,
+  Playnite launch/placement and controllers were NOT RUN.
+
 ## 2026-12-10 -- Use the selected CPU bundle in Corporate preflight
 
 - This commit (base `9949345`) shares the existing file

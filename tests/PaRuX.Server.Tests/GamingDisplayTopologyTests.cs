@@ -157,6 +157,35 @@ public sealed class GamingDisplayTopologyTests
         }
     }
 
+    [Theory]
+    [InlineData("incomplete-source")]
+    [InlineData("invalid-row")]
+    [InlineData("duplicate-alias")]
+    [InlineData("truncated")]
+    public void Read_only_topology_retains_rows_but_marks_lost_inventory(string caseName)
+    {
+        var desktop = new GamingDisplayModeDto("desktop", true, 0, 0, 1920, 1080, 60);
+        GamingDisplayModeDto[] raw = caseName switch
+        {
+            "invalid-row" => new[] { desktop, new GamingDisplayModeDto("tv", false, 0, 0, 0, 1080, 60) },
+            "duplicate-alias" => new[] { desktop, desktop with { DisplayId = "DESKTOP" } },
+            "truncated" => new[] { desktop }.Concat(Enumerable.Range(1, 16)
+                .Select(i => desktop with { DisplayId = "monitor-" + i, Primary = false, X = 1920 * i })).ToArray(),
+            _ => new[] { desktop }
+        };
+        var service = new GamingDisplayTopologyService(() =>
+            new GamingDisplayTopologyService.TopologyRead(raw, Incomplete: caseName == "incomplete-source"));
+
+        GamingDisplaySnapshotDto snapshot = service.Snapshot();
+
+        Assert.True(snapshot.Supported);
+        Assert.True(snapshot.InventoryIncomplete);
+        Assert.Equal("desktop", snapshot.Displays[0].DisplayId);
+        Assert.Equal(caseName == "truncated" ? 16 : 1, snapshot.Displays.Count);
+        Assert.False(service.SnapshotForMutation().Supported);
+        Assert.False(new GamingDisplayTopologyService(() => new[] { desktop }).Snapshot().InventoryIncomplete);
+    }
+
     [Fact]
     public void Missing_platform_or_monitor_does_not_claim_HDR_or_available_displays()
     {
