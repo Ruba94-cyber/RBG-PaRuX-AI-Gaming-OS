@@ -1,3 +1,13 @@
+## 2026-12-10 -- Recheck distinct standalone MSI lifecycle evidence before accepting
+
+- This commit (base `657a24f`) disallows a single physical file
+  as two MSI evidence lanes even if its metadata changed between
+  reads. Both bounded reports are checked again by content hash and
+  observation; a changed or removed report is a FAIL.
+- Twenty-four named standalone fixture cases, twenty-five collector
+  regressions and seven plan contracts passed. Native MSI install,
+  upgrade, downgrade, uninstall and signing: NOT RUN.
+
 ## 2026-12-10 -- Browse the declaration outline of one exact saved indexed file
 
 - This commit (base `a04b583`) adds explicit read-only outline

@@ -1,11 +1,14 @@
 from datetime import datetime, timezone
 import importlib.util
 import json
+import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "tools/validation-runs/check-msi-lifecycle-evidence.py"
@@ -195,6 +198,76 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
         self.assertEqual(2, result.returncode)
         self.assertEqual("", result.stdout)
         self.assertIn("distinct report files", result.stderr)
+
+    def evaluate_files_after_upgrade_read(self, clean, upgrade, mutation, *, hide_clean_metadata_changes=False):
+        reader = runpy.run_path(str(SCRIPT.with_name("inventory-pre-signing-candidate.py")))
+        measure = reader["measure"]
+        clean_stamp = None
+
+        def read(path, bound, collect=False):
+            nonlocal clean_stamp
+            size, digest, stamp, raw = measure(path, bound, collect)
+            if path == clean and collect:
+                clean_stamp = stamp
+            if path == upgrade and collect:
+                mutation()
+            if path == clean and not collect and hide_clean_metadata_changes:
+                # The fixture models Windows stat retaining inode, size and times
+                # across a same-length rewrite with its write timestamp restored.
+                stamp = clean_stamp
+            return size, digest, stamp, raw
+
+        with patch.object(CHECKER.runpy, "run_path", return_value=reader | {"measure": read}):
+            return CHECKER.evaluate_report_files(self.current, self.previous, clean, upgrade)
+
+    def test_standalone_rechecks_exact_report_bytes_even_when_metadata_matches(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean = Path(root) / "clean.json"
+            upgrade = Path(root) / "upgrade.json"
+            clean.write_text(json.dumps(self.clean) + " ", encoding="utf-8")
+            upgrade.write_text(json.dumps(self.upgrade), encoding="utf-8")
+            old = clean.stat()
+
+            def rewrite():
+                raw = clean.read_bytes()
+                clean.write_bytes(raw[:-1] + b"\n")  # Same parsed content and length, different read witness.
+                os.utime(clean, ns=(old.st_atime_ns, old.st_mtime_ns))
+
+            result = self.evaluate_files_after_upgrade_read(clean, upgrade, rewrite, hide_clean_metadata_changes=True)
+        self.assertEqual("FAIL", result["status"])
+        self.assertEqual(["clean: report changed before evidence validation completed"], result["failures"])
+
+    def test_standalone_fails_when_a_read_report_is_removed_before_completion(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean = Path(root) / "clean.json"
+            upgrade = Path(root) / "upgrade.json"
+            clean.write_text(json.dumps(self.clean), encoding="utf-8")
+            upgrade.write_text(json.dumps(self.upgrade), encoding="utf-8")
+            result = self.evaluate_files_after_upgrade_read(clean, upgrade, upgrade.unlink)
+        self.assertEqual("FAIL", result["status"])
+        self.assertEqual(["upgrade: report changed before evidence validation completed"], result["failures"])
+
+    def test_standalone_refuses_a_rewritten_same_inode_even_with_distinct_report_paths(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean = Path(root) / "clean.json"
+            upgrade = Path(root) / "upgrade.json"
+            clean.write_text(json.dumps(self.clean), encoding="utf-8")
+            try:
+                os.link(clean, upgrade)
+            except (OSError, NotImplementedError):
+                self.skipTest("hardlink fixture not supported")
+
+            reader = runpy.run_path(str(SCRIPT.with_name("inventory-pre-signing-candidate.py")))
+            measure = reader["measure"]
+
+            def rewritten(path, bound, collect=False):
+                if path == upgrade and collect:
+                    upgrade.write_text(json.dumps(self.upgrade), encoding="utf-8")
+                return measure(path, bound, collect)
+
+            with patch.object(CHECKER.runpy, "run_path", return_value=reader | {"measure": rewritten}):
+                with self.assertRaisesRegex(ValueError, "distinct report files"):
+                    CHECKER.evaluate_report_files(self.current, self.previous, clean, upgrade)
 
 
 if __name__ == "__main__":

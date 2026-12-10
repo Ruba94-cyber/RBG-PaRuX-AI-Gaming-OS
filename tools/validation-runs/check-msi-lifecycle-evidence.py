@@ -146,6 +146,35 @@ def evaluate(current, previous, clean, upgrade, not_before=None):
     }
 
 
+
+def evaluate_report_files(current, previous, clean_path, upgrade_path, not_before=None):
+    """Read and recheck bounded lane evidence; this is not an atomic snapshot."""
+    # Use the package collector's bounds and strict UTF-8/BOM JSON decoder.
+    reader = runpy.run_path(str(Path(__file__).with_name("inventory-pre-signing-candidate.py")))
+    observations, reports, file_ids = [], [], set()
+    for label, path in (("clean", clean_path), ("upgrade", upgrade_path)):
+        _, digest, stamp, raw = reader["measure"](path, reader["MAX_JSON"], collect=True)
+        # Size and times are observations, not identity. A rewrite does not turn
+        # one inode (including distinct hardlink paths) into a separate report.
+        identity = stamp[:2]
+        if identity in file_ids:
+            raise ValueError("the two acceptance lanes require distinct report files")
+        file_ids.add(identity)
+        observations.append((label, path, digest, stamp))
+        reports.append(reader["decode_json"](raw))
+
+    result = evaluate(current, previous, *reports, not_before=not_before)
+    for label, path, digest, stamp in observations:
+        try:
+            _, final_digest, final_stamp, _ = reader["measure"](path, reader["MAX_JSON"])
+            unchanged = (digest, stamp) == (final_digest, final_stamp)
+        except (OSError, ValueError, RuntimeError):
+            unchanged = False
+        if not unchanged:
+            result["status"] = "FAIL"
+            result["failures"].append(f"{label}: report changed before evidence validation completed")
+    return result
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--current-sha256", required=True)
@@ -159,19 +188,8 @@ def main():
     current = {"sha256": args.current_sha256, "sizeBytes": args.current_size_bytes}
     previous = {"sha256": args.previous_sha256, "sizeBytes": args.previous_size_bytes}
     try:
-        # Share the package collector's input bounds and strict UTF-8/BOM JSON
-        # decoder, so the standalone CLI cannot credit weaker report inputs.
-        reader = runpy.run_path(str(Path(__file__).with_name("inventory-pre-signing-candidate.py")))
-        def read_report(path):
-            _, _, identity, raw = reader["measure"](path, reader["MAX_JSON"], collect=True)
-            return identity, reader["decode_json"](raw)
-
-        clean_identity, clean = read_report(args.clean_report)
-        upgrade_identity, upgrade = read_report(args.upgrade_report)
-        if clean_identity == upgrade_identity:
-            raise ValueError("the two acceptance lanes require distinct report files")
         cutoff = parse_utc_stamp(args.msi_not_before_utc) if args.msi_not_before_utc is not None else None
-        result = evaluate(current, previous, clean, upgrade, cutoff)
+        result = evaluate_report_files(current, previous, args.clean_report, args.upgrade_report, cutoff)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))
