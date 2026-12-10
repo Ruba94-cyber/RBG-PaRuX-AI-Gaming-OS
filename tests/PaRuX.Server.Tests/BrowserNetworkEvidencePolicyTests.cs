@@ -69,6 +69,24 @@ public sealed class BrowserNetworkEvidencePolicyTests
     }
 
     [Fact]
+    public void Empty_capture_does_not_imply_that_no_network_traffic_occurred()
+    {
+        Assert.Equal("Captured developer-browser responses only. This is not a complete network trace or proof of OS-level egress confinement.\n"
+            + "(no network responses captured)", BrowserNetworkEvidencePolicy.RenderCapture([]));
+    }
+
+    [Fact]
+    public void Capture_keeps_the_last_160_sanitized_rows_in_order_with_the_same_scope_label()
+    {
+        string[] rows = Enumerable.Range(1, 161).Select(index => $"[network 200] https://example.org/{index}").ToArray();
+        string[] capture = BrowserNetworkEvidencePolicy.RenderCapture(rows).Split('\n');
+
+        Assert.Equal(161, capture.Length);
+        Assert.Equal(BrowserNetworkEvidencePolicy.RenderCapture([]).Split('\n')[0], capture[0]);
+        Assert.Equal(rows[1..], capture[1..]);
+    }
+
+    [Fact]
     public void Long_network_urls_are_bounded()
     {
         Assert.True(BrowserNetworkEvidencePolicy.DisplayUrl(

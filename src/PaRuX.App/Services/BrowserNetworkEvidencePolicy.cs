@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 
 namespace PaRuX.Services
@@ -13,6 +14,14 @@ namespace PaRuX.Services
     public static class BrowserNetworkEvidencePolicy
     {
         private const string Unavailable = "[network] (event parameters unavailable)";
+
+        internal const string CaptureUnavailable = "Developer browser response capture is unavailable.";
+        private const string CaptureScope = "Captured developer-browser responses only. This is not a complete network trace or proof of OS-level egress confinement.";
+
+        /// <summary>Label even an empty capture as partial; it cannot establish that no traffic occurred.</summary>
+        internal static string RenderCapture(string[] sanitizedEvents) =>
+            CaptureScope + "\n" + (sanitizedEvents.Length == 0
+                ? "(no network responses captured)" : string.Join("\n", sanitizedEvents.TakeLast(160)));
 
         /// <summary>Render the admitted response metadata only. Never fall back to raw
         /// CDP data, since a malformed event can still contain credential-bearing headers.</summary>

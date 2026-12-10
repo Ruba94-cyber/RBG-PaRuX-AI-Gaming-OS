@@ -1,3 +1,18 @@
+## 2026-12-10 -- Distinguish observed browser responses from network confinement
+
+- This commit (base `04dee464`) labels bounded
+  Developer Browser captures as partial response observations,
+  including when no responses were captured. The existing
+  sanitized rows and agent untrusted-data framing are unchanged.
+  Capture failure no longer sends raw exceptions; caller
+  cancellation still propagates. Browser launch, permissions,
+  and network behavior are unchanged.
+- 24 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Empty capture, bounded rows
+  and existing offline policy were exercised; three exact C#
+  sources passed syntax parsing. Native Windows OS-level
+  confinement and independent egress capture remain NOT RUN.
+
 ## 2026-12-10 -- Index callable fields of directly bound JavaScript classes
 
 - This commit (base `48f9f191`) appends public

@@ -305,10 +305,19 @@ namespace PaRuX.Services
             try
             {
                 await EnsureSessionAsync(await InternetEnabledAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-                string[] events = _network.ToArray();
-                return new BrowserResult(true, events.Length == 0 ? "(no network responses captured)" : string.Join("\n", events.TakeLast(160)));
+                ct.ThrowIfCancellationRequested();
+                return new BrowserResult(true, BrowserNetworkEvidencePolicy.RenderCapture(_network.ToArray()));
             }
-            catch (Exception ex) { return new BrowserResult(false, string.Empty, ex.Message); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ct.ThrowIfCancellationRequested();
+                // Protocol or launch errors may contain private request details.
+                return new BrowserResult(false, string.Empty, BrowserNetworkEvidencePolicy.CaptureUnavailable);
+            }
         }
 
         public async Task<BrowserResult> InspectScreenshotAsync(string goal, CancellationToken ct)
