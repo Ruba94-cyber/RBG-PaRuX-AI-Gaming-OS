@@ -14,7 +14,8 @@ public sealed class GamingDisplayModeService : IDisposable
 {
     internal static readonly TimeSpan DefaultConfirmTimeout = TimeSpan.FromSeconds(15);
 
-    internal sealed record PendingRecord(string DisplayId, DisplayModeEntry Previous, DateTime DeadlineUtc);
+    internal sealed record PendingRecord(string DisplayId, DisplayModeEntry Previous, DateTime DeadlineUtc,
+        string? StableDisplayId = null);
 
     private readonly IDisplayModeApi _api;
     private readonly GamingDisplayTopologyService _topology;
@@ -93,6 +94,10 @@ public sealed class GamingDisplayModeService : IDisposable
                 : Array.Empty<GamingDisplayModeDto>();
             if (matchingDisplays.Length != 1)
                 throw new ArgumentException("That monitor is not uniquely part of the current display topology.");
+            string? stable = matchingDisplays[0].StableId;
+            if (!PlayniteTvConnectionGate.IsStrongDisplayId(stable)) stable = null;
+            if (stable is not null && !HasCompleteTarget(topology, id, stable))
+                throw new ArgumentException("That monitor identity is ambiguous in the current display topology.");
             // A resolution/Hz switch is NOT an atomic HDR/WCG restore operation.
             // Reject advanced-color mode changes at the Core boundary until a
             // separately tested, crash-safe full display-state transaction exists.
@@ -126,7 +131,7 @@ public sealed class GamingDisplayModeService : IDisposable
                 ? latest.Displays.Where(d =>
                     string.Equals(d.DisplayId, id, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray()
                 : Array.Empty<GamingDisplayModeDto>();
-            if (currentDisplay.Length != 1 ||
+            if (currentDisplay.Length != 1 || !HasCompleteTarget(latest, id, stable) ||
                 GameDisplayModeTargetPolicy.NeedsColorSafeTransaction(currentDisplay[0]))
                 throw new InvalidOperationException(
                     "The display or its HDR/WCG state changed during validation; nothing was applied.");
@@ -134,13 +139,14 @@ public sealed class GamingDisplayModeService : IDisposable
             // Topology can still name the same monitor after another app or
             // Windows Display Settings selects a different mode or position.
             // Do not journal an obsolete mode as the owner's restore point.
-            if (!HasExactCurrentMode(id, current))
+            if (!HasExactCurrentMode(id, current) ||
+                (stable is not null && !HasCompleteTarget(_topology.SnapshotForMutation(), id, stable)))
                 throw new InvalidOperationException(
-                    "The live display mode changed or could not be verified during validation; nothing was applied.");
+                    "The live display mode or monitor identity changed or could not be verified during validation; nothing was applied.");
             if (_gamingActive())
                 throw new InvalidOperationException("Leave Gaming before changing the display mode.");
 
-            var record = new PendingRecord(id, current, _clock.GetUtcNow().UtcDateTime + _timeout);
+            var record = new PendingRecord(id, current, _clock.GetUtcNow().UtcDateTime + _timeout, stable);
             SaveRecord(record);
             if (!_api.ApplyTemporary(id, target))
             {
@@ -169,7 +175,7 @@ public sealed class GamingDisplayModeService : IDisposable
             if (_applied is null)
                 throw new InvalidOperationException("A previous display mode must be restored before applying a new one.");
             string id = _pending.DisplayId;
-            if (!HasCompleteTarget(id) || !HasExactCurrentMode(id, _applied))
+            if (!HasExactCurrentMode(id, _applied) || !HasCompleteTarget(_pending))
             {
                 _lastMessage = "The pending display mode changed or could not be verified. It was not saved; the restore point was kept.";
                 return Status();
@@ -184,7 +190,7 @@ public sealed class GamingDisplayModeService : IDisposable
                 _lastMessage = "Windows could not save that mode. It is still unconfirmed; revert or retry before the timeout.";
                 return Status();
             }
-            if (!HasExactCurrentMode(id, _applied) || !HasCompleteTarget(id))
+            if (!HasExactCurrentMode(id, _applied) || !HasCompleteTarget(_pending))
             {
                 _lastMessage = "Windows accepted the save, but PaRuX could not verify the active display mode. The restore point was kept.";
                 return Status();
@@ -221,10 +227,10 @@ public sealed class GamingDisplayModeService : IDisposable
             if (_pending is null) return new(false, null, 0, _lastMessage);
             _timer?.Dispose();
             _timer = null;
-            if (MonitorGone(_pending.DisplayId))
+            if (UnboundMonitorGone(_pending))
             {
-                // Nothing can be restored on a monitor that is no longer connected; keeping the
-                // record would block every later display change forever.
+                // The old record has no identity to await or rebind. A
+                // positively absent alias can retire this legacy receipt.
                 _pending = null;
                 _applied = null;
                 _confirmationStartedAt = null;
@@ -258,8 +264,8 @@ public sealed class GamingDisplayModeService : IDisposable
             PendingRecord? record = LoadRecord();
             if (record is null) return false;
 
-            // The monitor is gone: there is nothing to restore, and keeping the record would block changes.
-            if (MonitorGone(record.DisplayId))
+            // An absent legacy alias has no recorded identity to await.
+            if (UnboundMonitorGone(record))
             {
                 DeleteRecord();
                 _lastMessage = "A display change left unconfirmed by a previous run targeted a monitor that is no longer connected.";
@@ -290,14 +296,15 @@ public sealed class GamingDisplayModeService : IDisposable
         }
     }
 
-    /// <summary>True only when the topology was read successfully and positively lacks the monitor.</summary>
-    private bool MonitorGone(string displayId)
+    /// <summary>Retire only a legacy/name-only receipt whose alias is positively absent.</summary>
+    private bool UnboundMonitorGone(PendingRecord record)
     {
+        if (record.StableDisplayId is not null) return false; // a bound monitor can reconnect
         try
         {
             var snapshot = _topology.SnapshotForMutation();
             return snapshot.Supported && snapshot.Displays.Count > 0 &&
-                !snapshot.Displays.Any(d => string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase));
+                !snapshot.Displays.Any(d => string.Equals(d.DisplayId, record.DisplayId, StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -306,19 +313,25 @@ public sealed class GamingDisplayModeService : IDisposable
         }
     }
 
-    private bool HasCompleteTarget(string displayId)
+    private bool HasCompleteTarget(PendingRecord record)
     {
         try
         {
-            var snapshot = _topology.SnapshotForMutation();
-            return snapshot.Supported && snapshot.Displays.Any(d =>
-                string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase));
+            return HasCompleteTarget(_topology.SnapshotForMutation(), record.DisplayId, record.StableDisplayId);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             return false;
         }
+    }
+
+    private static bool HasCompleteTarget(GamingDisplaySnapshotDto snapshot, string displayId, string? stableDisplayId)
+    {
+        if (!snapshot.Supported) return false;
+        if (stableDisplayId is not null)
+            return PlayniteTvConnectionGate.Matches(snapshot, new(displayId, stableDisplayId));
+        return snapshot.Displays.Any(d => string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase));
     }
 
     private bool HasExactCurrentMode(string displayId, DisplayModeEntry expected)
@@ -342,10 +355,10 @@ public sealed class GamingDisplayModeService : IDisposable
             // the journal unless a new read confirms the entire saved mode.
             // The previous mode list is a separate driver call. Recheck
             // topology after it so an incomplete result cannot authorize a write.
-            return HasCompleteTarget(record.DisplayId) &&
+            return HasCompleteTarget(record) &&
                 _api.ApplyTemporary(record.DisplayId, record.Previous) &&
                 HasExactCurrentMode(record.DisplayId, record.Previous) &&
-                HasCompleteTarget(record.DisplayId);
+                HasCompleteTarget(record);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -363,7 +376,7 @@ public sealed class GamingDisplayModeService : IDisposable
             return false;
         try
         {
-            if (!HasCompleteTarget(record.DisplayId))
+            if (!HasCompleteTarget(record))
                 return false;
             return _api.Supported(record.DisplayId).Any(m =>
                 m.Width == record.Previous.Width && m.Height == record.Previous.Height &&

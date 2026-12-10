@@ -1,3 +1,15 @@
+## 2026-12-10 -- Bind new direct display restore points to the original monitor
+
+- This commit (base `3f60145`) pins a unique strong identity when
+  available. Observed alias reuse, ambiguity or absence cannot certify
+  or authorize rollback for that monitor; the existing Revert can retry
+  on the original alias. Legacy records without identity retain their
+  existing behavior. The journal and alias-based native write are not
+  an atomic OS operation.
+- Twenty explicitly named display service and topology cases and seven
+  plan contracts passed. The baseline wrote through a reused fake
+  alias. Native topology, driver writes, hot-plug and HDR/VRR: NOT RUN.
+
 ## 2026-12-10 -- Preserve reviewed workflow predecessor order after reopening
 
 - This commit (base `e21fcf1`) atomically saves each workflow edge

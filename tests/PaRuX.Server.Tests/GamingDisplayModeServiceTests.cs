@@ -7,6 +7,8 @@ namespace PaRuX.Server.Tests;
 public sealed class GamingDisplayModeServiceTests : IDisposable
 {
     private const string Monitor = @"\\.\DISPLAY1";
+    private const string FirstMonitor = "ABC1000-001122334455";
+    private const string SecondMonitor = "ABC1000-001122334456";
     private readonly string _record = Path.Combine(Path.GetTempPath(), "parux-display-" + Guid.NewGuid().ToString("N") + ".json");
 
     public void Dispose() { try { File.Delete(_record); } catch { } }
@@ -22,12 +24,16 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
         };
         public Func<DisplayModeEntry, DisplayModeEntry?>? RestoreReadback;
         public bool CurrentUnavailable;
+        public Action? OnCurrent;
         public Action? OnPermanentAccepted;
         public Action? OnTemporaryAccepted;
         private bool _restoreAccepted;
-        public DisplayModeEntry? Current(string id) =>
-            CurrentUnavailable ? null :
+        public DisplayModeEntry? Current(string id)
+        {
+            OnCurrent?.Invoke();
+            return CurrentUnavailable ? null :
                 _restoreAccepted && RestoreReadback is { } readback ? readback(Now) : Now;
+        }
         public Action? OnSupported;
         public IReadOnlyList<DisplayModeEntry> Supported(string id)
         {
@@ -58,13 +64,14 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
     private static void Crash(GamingDisplayModeService service, GamingDisplayModeChangeRequest request) => service.Request(request);
 
     private bool _monitorPresent = true;
+    private string? _stableDisplayId;
     private bool _topologyIncomplete;
     private bool _gamingFlag;
 
     private GamingDisplayModeService Make(FakeApi api, bool gaming = false, TimeSpan? timeout = null, TimeProvider? clock = null) =>
         new(api, new GamingDisplayTopologyService(() => new GamingDisplayTopologyService.TopologyRead(
                 _monitorPresent
-                    ? new[] { new GamingDisplayModeDto(Monitor, true, 0, 0, 1920, 1080, 60) }
+                    ? new[] { new GamingDisplayModeDto(Monitor, true, 0, 0, 1920, 1080, 60) { StableId = _stableDisplayId } }
                     : new[] { new GamingDisplayModeDto(@"\.\DISPLAY2", true, 0, 0, 1920, 1080, 60) },
                 _topologyIncomplete)),
             () => gaming || _gamingFlag, _record, timeout ?? TimeSpan.FromMinutes(5), clock);
@@ -181,6 +188,91 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
         api.OnPermanentAccepted = null;
         api.OnTemporaryAccepted = null;
         Assert.False((confirm ? service.Confirm() : service.Revert()).Pending);
+        Assert.False(File.Exists(_record));
+    }
+
+    [Fact]
+    public void Same_alias_and_mode_are_not_enough_when_the_monitor_changes_during_preflight()
+    {
+        _stableDisplayId = FirstMonitor;
+        var api = new FakeApi { OnTest = () => _stableDisplayId = SecondMonitor };
+        using var service = Make(api);
+
+        Assert.Throws<InvalidOperationException>(() => service.Request(new(Monitor, 3840, 2160, 60)));
+        Assert.Equal("test", Assert.Single(api.Log));
+        Assert.False(File.Exists(_record));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void A_reused_alias_cannot_confirm_or_restore_another_monitor(bool confirm, bool restart)
+    {
+        _stableDisplayId = FirstMonitor;
+        var api = new FakeApi();
+        using var original = Make(api, clock: new ManualClock());
+        original.Request(new(Monitor, 3840, 2160, 60));
+        byte[] receipt = File.ReadAllBytes(_record);
+        api.Log.Clear();
+        _stableDisplayId = SecondMonitor;
+
+        using var restarted = restart ? Make(api, clock: new ManualClock()) : null;
+        GamingDisplayModeService service = restarted ?? original;
+        bool finished = restart
+            ? service.RecoverPendingAfterRestart()
+            : !(confirm ? service.Confirm() : service.Revert()).Pending;
+        Assert.Empty(api.Log);
+        Assert.False(finished);
+        Assert.True(service.Status().Pending);
+        Assert.Equal(receipt, File.ReadAllBytes(_record));
+
+        _stableDisplayId = FirstMonitor;
+        Assert.False(service.Revert().Pending);
+        Assert.Equal("temp 1920x1080@60", Assert.Single(api.Log));
+        Assert.False(File.Exists(_record));
+    }
+
+    [Fact]
+    public void A_monitor_change_inside_current_mode_read_cannot_save_the_previous_monitor_mode()
+    {
+        _stableDisplayId = FirstMonitor;
+        var api = new FakeApi();
+        using var service = Make(api, clock: new ManualClock());
+        service.Request(new(Monitor, 3840, 2160, 60));
+        byte[] receipt = File.ReadAllBytes(_record);
+        api.Log.Clear();
+        api.OnCurrent = () => _stableDisplayId = SecondMonitor;
+
+        Assert.True(service.Confirm().Pending);
+        Assert.Empty(api.Log);
+        Assert.Equal(receipt, File.ReadAllBytes(_record));
+
+        api.OnCurrent = null;
+        _stableDisplayId = FirstMonitor;
+        Assert.False(service.Confirm().Pending);
+        Assert.Equal("perm 3840x2160@60", Assert.Single(api.Log));
+        Assert.False(File.Exists(_record));
+    }
+
+    [Fact]
+    public void A_disconnected_identified_monitor_keeps_its_restore_point_for_reconnect()
+    {
+        _stableDisplayId = FirstMonitor;
+        var api = new FakeApi();
+        using var service = Make(api, clock: new ManualClock());
+        service.Request(new(Monitor, 3840, 2160, 60));
+        byte[] receipt = File.ReadAllBytes(_record);
+        api.Log.Clear();
+        _monitorPresent = false;
+
+        Assert.True(service.Revert().Pending);
+        Assert.Equal(receipt, File.ReadAllBytes(_record));
+        Assert.Empty(api.Log);
+
+        _monitorPresent = true;
+        Assert.False(service.Revert().Pending);
+        Assert.Equal("temp 1920x1080@60", Assert.Single(api.Log));
         Assert.False(File.Exists(_record));
     }
 
