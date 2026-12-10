@@ -109,6 +109,9 @@ namespace PaRuX.Services
                 ReadWorkflowQueueIdentity, WorkflowQueueSession.SendAttestedAsync);
         }
 
+        // Read an existing process and its on-disk bootstrap without launching Core or probing with its credentials.
+        internal static WorkflowQueueIdentity? TryReadReviewedCoreIdentity() => ReadWorkflowQueueIdentity();
+
         private static WorkflowQueueIdentity? ReadWorkflowQueueIdentity()
         {
             var current = ReadBootstrap();

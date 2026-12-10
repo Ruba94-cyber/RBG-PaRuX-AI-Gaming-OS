@@ -1,3 +1,16 @@
+## 2026-12-10 -- Review one local checkpoint from Model Hub
+
+- This commit (base `2f1611f`) adds an explicit inventory,
+  choice, review and confirmation for one checkpoint.
+  Confirmation remains bound to the same attested Core
+  and reviewed file. No bulk fallback, activation or
+  automatic retry occurs. A retired panel does not
+  present a late copy response as current.
+- 17 explicitly allowlisted inert tests and seven
+  plan contracts passed. Eight C# sources and project
+  XML parsed cleanly. Native WinUI, connected-peer
+  attestation and actual Comfy use were NOT RUN.
+
 ## 2026-12-10 -- Bind owner review to one exact legacy checkpoint
 
 - This commit (base `9af3573`) adds owner-only Core

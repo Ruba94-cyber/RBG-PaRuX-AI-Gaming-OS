@@ -237,6 +237,7 @@ namespace PaRuX.Views
         public void OnHidden(bool keepExplicitDiscovery = true)
         {
             InvalidatePendingMediaSearch();
+            InvalidateLegacyCheckpointCopy();
             InvalidatePendingRefresh(keepExplicitDiscovery);
             _downloadPoll?.Stop();
             _candidateEvaluationPoll?.Stop();
@@ -970,6 +971,7 @@ namespace PaRuX.Views
             }
 
             int generation = ++_refreshGeneration;
+            InvalidateLegacyCheckpointCopy();
             await using var request = _refreshRequest.Begin();
             _discoveryOnlinePolicyAllowed = null;
             bool refreshPublished = false;
@@ -5269,6 +5271,7 @@ namespace PaRuX.Views
 
             if (recommendations.Count == 0)
                 _media.Children.Add(new TextBlock { Text = T("No additional verified same-family media checkpoint is currently recommended. The active workflow defaults remain available above.", "Al momento non è consigliato alcun altro checkpoint multimediale verificato della stessa famiglia. I valori predefiniti del workflow attivo restano disponibili sopra.") });
+            RenderLegacyCheckpointCopy();
             RenderInstalledLoras();
         }
 

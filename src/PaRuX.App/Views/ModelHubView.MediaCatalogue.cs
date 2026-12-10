@@ -209,6 +209,7 @@ namespace PaRuX.Views
                     _media.Children.Add(new TextBlock { Text = cap.DiscoveredMessage, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72 });
                 if (cap.DiscoveredCards.Count > 0) _media.Children.Add(BuildDiscoveredWindow(cap, capCurrent));
             }
+            RenderLegacyCheckpointCopy();
             RenderInstalledLoras();
             return true;
         }

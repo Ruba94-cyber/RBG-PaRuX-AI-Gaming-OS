@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
+using PaRuX.Server;
 
 namespace PaRuX.Services
 {
@@ -78,6 +79,52 @@ namespace PaRuX.Services
         public Task<MediaCheckpointStatus> InstallForAutomaticAsync(string type, string fileName, CancellationToken ct) =>
             SendAsync<MediaCheckpointStatus>(HttpMethod.Post, "/api/v1/media/checkpoints/activate",
                 new ActivateCheckpointRequest { Type = type, FileName = fileName, AssignOverride = false }, ct);
+
+        internal Task<List<LegacyCheckpointInventoryItem>> ListLegacyCheckpointsAsync(CancellationToken ct) =>
+            SendAsync<List<LegacyCheckpointInventoryItem>>(HttpMethod.Get, "/api/v1/media/checkpoints/misplaced", null, ct, SlowHttp);
+
+        internal async Task<(LegacyCheckpointReview Review, WorkflowQueueIdentity Identity)> PrepareLegacyCheckpointCopyAsync(
+            LegacyCheckpointInventoryItem selected, CancellationToken ct)
+        {
+            WorkflowQueueIdentity identity = PaRuXServerController.TryReadReviewedCoreIdentity()
+                ?? throw new LocalAiException("The running PaRuX Core is not available for review.");
+            LegacyCheckpointReview review = await SendReviewedAsync<LegacyCheckpointReview>(identity,
+                "/api/v1/media/checkpoints/misplaced/copy-review", new { selected.FileName, selected.SizeBytes }, ct).ConfigureAwait(false);
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != identity)
+                throw new LocalAiException("The reviewed PaRuX Core changed.");
+            return (review, identity);
+        }
+
+        internal Task<LegacyCheckpointCopyReply> CopyReviewedLegacyCheckpointAsync(string reviewId, WorkflowQueueIdentity reviewedCore)
+        {
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+                return Task.FromResult(new LegacyCheckpointCopyReply("refused", "review_core_changed"));
+            return SendReviewedAsync<LegacyCheckpointCopyReply>(reviewedCore,
+                "/api/v1/media/checkpoints/misplaced/copy-reviewed", new { reviewId }, CancellationToken.None, readConflict: true);
+        }
+
+        private static async Task<T> SendReviewedAsync<T>(WorkflowQueueIdentity identity, string route, object body,
+            CancellationToken ct, bool readConflict = false) where T : class
+        {
+            var peer = new ExpectedPeerIdentity(identity.ProcessId, identity.ProcessStartUtcTicks, identity.ImagePath);
+            using var client = new HttpClient(AttestedLoopbackHttp.CreateHandler(
+                endpoint => endpoint.Port == identity.Endpoint.Port ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false))
+            {
+                Timeout = TimeSpan.FromMinutes(5),
+                MaxResponseContentBufferSize = 8192
+            };
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(identity.Endpoint, route))
+            {
+                Content = JsonContent.Create(body)
+            };
+            request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
+            using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode && !(readConflict && response.StatusCode == System.Net.HttpStatusCode.Conflict))
+                throw new LocalAiException("Core did not confirm the requested checkpoint action.");
+            return await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct).ConfigureAwait(false)
+                ?? throw new LocalAiException("Core returned no checkpoint action receipt.");
+        }
 
         private static async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct, HttpClient? client = null)
         {

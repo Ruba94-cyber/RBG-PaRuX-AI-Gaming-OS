@@ -332,6 +332,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\InstallProgressPresenter.cs" Link="Onboarding\InstallProgressPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelDownloadRowPresentation.cs" Link="ModelHub\ModelDownloadRowPresentation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\OnboardingChatVerificationPolicy.cs" Link="Onboarding\OnboardingChatVerificationPolicy.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\LegacyCheckpointCopyFlow.cs" Link="ModelHub\LegacyCheckpointCopyFlow.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\OnboardingAutoSetup.cs" Link="Onboarding\OnboardingAutoSetup.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\OnboardingAutoSetupPresenter.cs" Link="Onboarding\OnboardingAutoSetupPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SetupErrorExplainer.cs" Link="Onboarding\SetupErrorExplainer.cs" />
