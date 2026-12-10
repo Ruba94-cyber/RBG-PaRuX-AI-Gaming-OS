@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve explicit chat model identity in the benchmark matrix
+
+- This commit (base `82c435db`) admits explicit chat model
+  IDs only by ordinal match against the provider's listing.
+  An unadvertised ID is NOT RUN without substitution.
+  Ambiguous outer space or control characters are refused
+  before credential, output or network access. Automatic
+  selection is unchanged.
+- Eight synthetic loopback capability tests and seven
+  plan contracts passed. Real provider/matched-hardware
+  benchmarking and Windows acceptance are NOT RUN.
+
 ## 2026-12-10 -- Show whitespace before selecting a reviewed code hunk
 
 - This commit (base `9caf79f1`) applies the existing

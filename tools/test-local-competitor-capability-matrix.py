@@ -18,6 +18,7 @@ class Fixture(BaseHTTPRequestHandler):
     partial_requests = 0
     model_list_requests = []
     embedding_requests = []
+    chat_requests = []
 
     def log_message(self, *_):
         pass
@@ -48,6 +49,7 @@ class Fixture(BaseHTTPRequestHandler):
         method = self.path.rsplit("/", 1)[-1]
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if method == "completions":
+            type(self).chat_requests.append((provider, request["model"]))
             if provider == "partial":
                 type(self).partial_requests += 1
                 if type(self).partial_requests == 3:
@@ -83,13 +85,14 @@ class Fixture(BaseHTTPRequestHandler):
 
 
 class MatrixTest(unittest.TestCase):
-    def run_embedding_override_fixture(self, providers, overrides, output):
+    def run_model_override_fixture(self, providers, overrides, output, switch="-EmbeddingModels"):
         target = Path(output) / "reports"
         server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         Fixture.model_list_requests.clear()
         Fixture.embedding_requests.clear()
+        Fixture.chat_requests.clear()
         try:
             def ps_string(value):
                 return "'" + str(value).replace("'", "''") + "'"
@@ -101,7 +104,7 @@ class MatrixTest(unittest.TestCase):
             script = ps_string(ROOT / "scripts" / "benchmark-local-ai-competitors.ps1")
             result = subprocess.run(
                 [POWERSHELL, "-NoProfile", "-Command",
-                 f"& {script} -Providers @({providers_arg}) -EmbeddingModels @({overrides_arg}) "
+                 f"& {script} -Providers @({providers_arg}) {switch} @({overrides_arg}) "
                  f"-OutputDirectory {ps_string(target)} -Repetitions 2"],
                 capture_output=True, text=True, timeout=30, check=False,
                 env={**os.environ, "LOCALAPPDATA": output, "NO_PROXY": "127.0.0.1"},
@@ -114,7 +117,7 @@ class MatrixTest(unittest.TestCase):
 
     def test_exact_embedding_override_never_falls_back_to_another_model(self):
         with tempfile.TemporaryDirectory() as output:
-            result, target = self.run_embedding_override_fixture(
+            result, target = self.run_model_override_fixture(
                 ("selected", "wrong", "case", "unicode", "empty", "default"),
                 ("SELECTED=vector-v1", "wrong=not-advertised", "case=VECTOR-V1",
                  "unicode=vector\u00ad-v1", "empty=vector-v1"), output,
@@ -133,6 +136,41 @@ class MatrixTest(unittest.TestCase):
                     self.assertNotIn("recallAt5", results[name]["embedding"])
             self.assertEqual(results["selected"]["chat"]["model"], "fixture-chat")
 
+    def test_exact_chat_override_rejects_case_and_culture_equivalents(self):
+        with tempfile.TemporaryDirectory() as output:
+            result, target = self.run_model_override_fixture(
+                ("selected", "wrong", "case", "unicode"),
+                ("SELECTED=vector-v1", "wrong=not-advertised", "case=VECTOR-V1",
+                 "unicode=vector\u00ad-v1"), output, switch="-ChatModels",
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads((target / "competitor-benchmark.json").read_text(encoding="utf-8-sig"))
+            results = report["providers"]
+            self.assertEqual(results["selected"]["chat"]["model"], "vector-v1")
+            self.assertEqual(results["selected"]["chat"]["state"], "DIAGNOSTIC")
+            self.assertEqual(Fixture.chat_requests, [("selected", "vector-v1")] * 3)
+            for name in ("wrong", "case", "unicode"):
+                with self.subTest(name=name):
+                    self.assertEqual(results[name]["chat"]["state"], "NOT RUN")
+                    self.assertIn("not advertised", results[name]["chat"]["reason"])
+                    self.assertFalse(results[name]["chat"]["comparable"])
+            comparison = report["chatBenchmark"]["comparison"]
+            self.assertFalse(comparison["comparable"])
+            self.assertEqual(comparison["unqualifiedRequestedProviders"], ["wrong", "case", "unicode"])
+
+    def test_invalid_chat_model_id_is_not_trimmed_or_sent(self):
+        for model in (" vector-v1", "vector-v1 ", "vector\t-v1"):
+            with self.subTest(model=repr(model)), tempfile.TemporaryDirectory() as output:
+                result, target = self.run_model_override_fixture(
+                    ("selected",), (f" selected ={model}",), output, switch="-ChatModels",
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot have outer whitespace or control characters", result.stderr)
+                self.assertFalse(target.exists())
+                self.assertEqual(Fixture.model_list_requests, [])
+                self.assertEqual(Fixture.embedding_requests, [])
+                self.assertEqual(Fixture.chat_requests, [])
+
     def test_invalid_embedding_overrides_reject_before_network_or_output(self):
         for overrides, reason in (
             (("selected",), "Expected provider=modelId"),
@@ -141,7 +179,7 @@ class MatrixTest(unittest.TestCase):
             (("unknown=vector-v1",), "unknown provider"),
         ):
             with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as output:
-                result, target = self.run_embedding_override_fixture(("selected",), overrides, output)
+                result, target = self.run_model_override_fixture(("selected",), overrides, output)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(reason, result.stderr)
                 self.assertFalse(target.exists())

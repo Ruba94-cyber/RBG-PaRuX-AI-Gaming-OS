@@ -24,8 +24,9 @@
     Auth token for the PaRuX provider (read from its bootstrap.json when omitted).
 
 .PARAMETER ChatModels
-    Optional provider=modelId overrides. Every override must be advertised by that provider.
-    Use this to select the same model alias where the runtimes expose one.
+    Optional provider=modelId overrides. Every override must match an exact, case-sensitive advertised ID.
+    Model IDs with outer whitespace or control characters cannot be represented safely by
+    the reference runner and are rejected rather than normalized.
 
 .PARAMETER EmbeddingModels
     Optional provider=modelId overrides for exact, case-sensitive advertised IDs, including
@@ -405,7 +406,10 @@ foreach ($mapping in $ChatModels) {
         throw "Invalid ChatModels entry '$mapping'. Expected provider=modelId."
     }
     $overrideName = $mapping.Substring(0, $separator).Trim()
-    $overrideModel = $mapping.Substring($separator + 1).Trim()
+    $overrideModel = $mapping.Substring($separator + 1)
+    if ($overrideModel.Length -ne $overrideModel.Trim().Length -or $overrideModel -match '[\p{Cc}]') {
+        throw 'ChatModels model IDs cannot have outer whitespace or control characters.'
+    }
     if ($chatModelOverrides.ContainsKey($overrideName)) { throw "ChatModels contains duplicate provider '$overrideName'." }
     $chatModelOverrides[$overrideName] = $overrideModel
 }
@@ -536,7 +540,7 @@ foreach ($endpoint in $providerEndpoints) {
     $chatResult = New-CapabilityCell 'NOT RUN' $null
     if ([string]::IsNullOrWhiteSpace($chatModel)) {
         $chatResult.reason = 'no chat model advertised'
-    } elseif ($chatModelOverrides.ContainsKey($name) -and $ids -notcontains $chatModel) {
+    } elseif ($chatModelOverrides.ContainsKey($name) -and [Array]::IndexOf($ids, $chatModel) -lt 0) {
         $chatResult.reason = "requested chat model '$chatModel' is not advertised by this provider"
     } else {
         $chatResult.reason = 'awaiting paired multi-provider measurement'
