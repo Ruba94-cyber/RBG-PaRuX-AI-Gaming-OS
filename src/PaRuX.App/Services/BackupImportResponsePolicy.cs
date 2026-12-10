@@ -22,7 +22,12 @@ internal static class BackupImportResponsePolicy
         "contextGraphEntityCount", "artifactCount", "automationCount", "autopilotRunCount", "evalDatasetCount"
     ];
 
-    internal static BackupImportResult? ReadSuccess(string json) =>
+    internal sealed record SnapshotReceipt(string ArchiveName, IReadOnlyList<string>? MissingStores);
+    internal sealed record RestoreSuccessEvidence(BackupImportResult Result, SnapshotReceipt? Snapshot);
+
+    internal static BackupImportResult? ReadSuccess(string json) => ReadSuccessEvidence(json)?.Result;
+
+    internal static RestoreSuccessEvidence? ReadSuccessEvidence(string json) =>
         Read(json, root => !root.EnumerateObject().Any(property =>
                 string.Equals(property.Name, "error", StringComparison.OrdinalIgnoreCase)
                 && property.Value.ValueKind != JsonValueKind.Null)
@@ -35,7 +40,75 @@ internal static class BackupImportResponsePolicy
                 && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int count) && count >= 0)
             && restored.TryGetProperty("settingsIncluded", out JsonElement settings)
             && settings.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? root.Deserialize<BackupImportResult>(WireOptions) : null);
+            && restored.Deserialize<BackupContents>(WireOptions) is { } contents
+            ? BuildRestoreSuccess(root, contents) : null);
+
+    private static RestoreSuccessEvidence BuildRestoreSuccess(JsonElement root, BackupContents contents)
+    {
+        // Optional recovery metadata must not change the confirmed restore
+        // outcome. Parse it separately from the required success and counts.
+        string? path = ReadOptionalText(root, "rollbackSnapshotPath");
+        IReadOnlyList<string>? stores = ReadSnapshotStoreLabels(root);
+        var ignored = new List<string>();
+        if (root.TryGetProperty("ignoredSecuritySensitive", out JsonElement details)
+            && details.ValueKind == JsonValueKind.Array && details.GetArrayLength() <= 100)
+            foreach (JsonElement detail in details.EnumerateArray())
+                if (detail.ValueKind == JsonValueKind.String
+                    && TryGetText(detail) is ("the Internet switch" or "paired devices" or "LAN / Remote Access settings") and string known
+                    && !ignored.Contains(known, StringComparer.Ordinal))
+                    ignored.Add(known);
+
+        var result = new BackupImportResult
+        {
+            Success = true, Restored = contents, Message = ReadOptionalText(root, "message") ?? string.Empty,
+            RollbackSnapshotPath = path, UnsnapshottableStores = stores?.ToList() ?? new(),
+            IgnoredSecuritySensitive = ignored
+        };
+        return new RestoreSuccessEvidence(result, ReadSnapshotReceipt(path, stores));
+    }
+
+    private static SnapshotReceipt? ReadSnapshotReceipt(string? path, IReadOnlyList<string>? stores)
+    {
+        if (path is not { Length: > 0 }) return null;
+        string name = path[(path.LastIndexOfAny(new[] { '/', '\\' }) + 1)..];
+        const string prefix = "pre-restore-", suffix = "Z.zip", timestamp = "yyyyMMddTHHmmssfff";
+        if (!name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith(suffix, StringComparison.Ordinal)
+            || name.Length != prefix.Length + timestamp.Length + suffix.Length
+            || !DateTime.TryParseExact(name.AsSpan(prefix.Length, timestamp.Length), timestamp,
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _))
+            return null;
+
+        return new SnapshotReceipt(name, stores);
+    }
+
+    private static IReadOnlyList<string>? ReadSnapshotStoreLabels(JsonElement root)
+    {
+        if (!root.TryGetProperty("unsnapshottableStores", out JsonElement stores)
+            || stores.ValueKind != JsonValueKind.Array || stores.GetArrayLength() > 100)
+            return null;
+
+        var labels = new List<string>(stores.GetArrayLength());
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonElement store in stores.EnumerateArray())
+        {
+            if (store.ValueKind != JsonValueKind.String || TryGetText(store) is not { } label
+                || !IsStoreLabel(label) || !seen.Add(label))
+                return null;
+            labels.Add(label);
+        }
+
+        return labels.AsReadOnly();
+    }
+
+    private static string? ReadOptionalText(JsonElement root, string name) =>
+        root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
+            ? TryGetText(value) : null;
+
+    private static string? TryGetText(JsonElement element)
+    {
+        try { return element.GetString(); }
+        catch (InvalidOperationException) { return null; }
+    }
 
     internal static BackupImportRefusal? ReadIncompleteSnapshot(string json) =>
         Read(json, root =>

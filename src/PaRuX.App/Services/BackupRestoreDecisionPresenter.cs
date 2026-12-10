@@ -99,6 +99,30 @@ namespace PaRuX.Services
             };
         }
 
+        internal static BackupDialogDecision PresentConfirmedRestore(BackupImportResponsePolicy.RestoreSuccessEvidence evidence)
+        {
+            BackupDialogDecision decision = RestoreSucceeded(evidence.Result);
+            if (evidence.Snapshot is not { } snapshot)
+                return decision with
+                {
+                    Body = decision.Body + " A pre-restore safety archive was not identified in Core's response."
+                };
+
+            string coverage = snapshot.MissingStores switch
+            {
+                null => " Core did not confirm the snapshot's coverage.",
+                { Count: 0 } => " Core reported no missing stores.",
+                _ => " This snapshot is partial. These prior stores could not be saved: "
+                    + string.Join(", ", snapshot.MissingStores) + "."
+            };
+            return decision with
+            {
+                Body = decision.Body + $"\n\nReported pre-restore safety archive: \"{snapshot.ArchiveName}\"."
+                    + coverage + " For manual recovery, look in the backups folder inside the PaRuX data folder."
+                    + " Check that the archive is still available before relying on it."
+            };
+        }
+
         public static BackupDialogDecision ForRestoreSucceeded(BackupContents? restored = null) =>
             RestoreSucceeded(restored);
 

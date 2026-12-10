@@ -59,7 +59,11 @@ namespace PaRuX.Services
         /// <summary>Uploads a backup archive and restores it. Destructive on the server/desktop
         /// side - Core validates the complete archive and the optional Execution Profiles sidecar
         /// before applying the existing atomic per-store swaps.</summary>
-        public async Task<BackupImportResult> ImportAsync(byte[] zipBytes, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false)
+        public async Task<BackupImportResult> ImportAsync(byte[] zipBytes, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false) =>
+            (await ImportWithReceiptAsync(zipBytes, ct, allowIncompleteRollbackSnapshot).ConfigureAwait(false)).Result;
+
+        internal async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> ImportWithReceiptAsync(
+            byte[] zipBytes, CancellationToken ct, bool allowIncompleteRollbackSnapshot = false)
         {
             ServerBootstrap bootstrap = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Post, bootstrap.Endpoint.TrimEnd('/') + "/api/v2/backup/import"
@@ -76,7 +80,7 @@ namespace PaRuX.Services
             if (!response.IsSuccessStatusCode)
                 throw new LocalAiException("Backup import failed (" + (int)response.StatusCode + "): " + body);
 
-            return BackupImportResponsePolicy.ReadSuccess(body) ?? throw new LocalAiException(
+            return BackupImportResponsePolicy.ReadSuccessEvidence(body) ?? throw new LocalAiException(
                 "Restore completion could not be confirmed. Review the current data and safety snapshots before retrying.");
         }
     }

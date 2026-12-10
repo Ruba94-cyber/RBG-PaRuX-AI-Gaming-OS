@@ -1371,10 +1371,10 @@ namespace PaRuX.Views
 
                 ShowBackupStatus("Restoring…");
                 byte[] zip = (await Windows.Storage.FileIO.ReadBufferAsync(file)).ToArray();
-                BackupImportResult result;
+                BackupImportResponsePolicy.RestoreSuccessEvidence result;
                 try
                 {
-                    result = await BackupClient.Current.ImportAsync(zip, CancellationToken.None);
+                    result = await BackupClient.Current.ImportWithReceiptAsync(zip, CancellationToken.None);
                 }
                 catch (IncompleteRollbackSnapshotException refusal)
                 {
@@ -1387,10 +1387,10 @@ namespace PaRuX.Views
                         return;
                     }
                     ShowBackupStatus("Restoring…");
-                    result = await BackupClient.Current.ImportAsync(zip, CancellationToken.None, allowIncompleteRollbackSnapshot: true);
+                    result = await BackupClient.Current.ImportWithReceiptAsync(zip, CancellationToken.None, allowIncompleteRollbackSnapshot: true);
                 }
 
-                var successOutcome = BackupRestoreDecisionPresenter.RestoreSucceeded(result);
+                var successOutcome = BackupRestoreDecisionPresenter.PresentConfirmedRestore(result);
                 ShowBackupStatus(successOutcome.Body);
                 await ShowBackupDialogAsync(successOutcome);
 

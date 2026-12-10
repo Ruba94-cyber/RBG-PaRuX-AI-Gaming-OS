@@ -1,3 +1,13 @@
+## 2026-12-10 -- Identify the reported safety backup after a confirmed import
+
+- This commit (base `c7ab7af`) reads optional recovery metadata
+  from the exact successful import response without converting an
+  incomplete receipt into a failed restore. It displays no paths,
+  checks no files and performs no additional action.
+- Twenty-one named inert source-linked cases and seven plan
+  contracts passed; Settings and client source parsed. Native
+  restore, real files, live Core and WinUI: NOT RUN.
+
 ## 2026-12-10 -- Explain why Simple setup has no starter model
 
 - This commit (base `59f27c3`) explains offline, stale catalog,
