@@ -1,3 +1,17 @@
+## 2026-12-10 -- Refuse ambiguous NVIDIA telemetry attribution
+
+- This commit (base `472a6403`) retains selected NVIDIA
+  usage only with complete bounded CLI evidence, unique
+  normalized names across both observations, exact selected
+  Core capacity and an in-tolerance reported CLI capacity.
+  Ambiguous usage is unknown; the selected label and capacity
+  are not overwritten. Standalone fallback is unchanged.
+- 51 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 27 linked fixtures
+  and three C# syntax parses passed. These do not establish a
+  cross-source physical adapter ID. Native driver/PDH/DXGI
+  acceptance is NOT RUN.
+
 ## 2026-12-10 -- Reobserve Windows package inputs after reading reports
 
 - This commit (base `4e978dee`) retains private plan,

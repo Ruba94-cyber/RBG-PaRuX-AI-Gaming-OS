@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using PaRuX.Contracts;
 using System.Threading;
@@ -56,10 +57,10 @@ namespace PaRuX.Services
             // Neither source waits for the other: slow NVIDIA tooling must not
             // double the latency on Intel/AMD or CPU-only laptops.
             Task<RuntimeManagerHardwareStatus?> inventoryTask = TryGetInventoryAsync(ct);
-            await PopulateGpuAsync(snapshot, ct).ConfigureAwait(false);
+            var cli = await PopulateGpuAsync(snapshot, ct).ConfigureAwait(false);
             RuntimeManagerHardwareStatus? status = await inventoryTask.ConfigureAwait(false);
             if (status != null)
-                ResourceHardwareSnapshotMapper.Apply(snapshot, status);
+                ResourceHardwareSnapshotMapper.Apply(snapshot, status, cli);
             return snapshot;
         }
 
@@ -126,7 +127,8 @@ namespace PaRuX.Services
             }
         }
 
-        private static async Task PopulateGpuAsync(ResourceSnapshot snapshot, CancellationToken ct)
+        private static async Task<ResourceHardwareSnapshotMapper.NvidiaTelemetrySample?> PopulateGpuAsync(
+            ResourceSnapshot snapshot, CancellationToken ct)
         {
             try
             {
@@ -141,35 +143,35 @@ namespace PaRuX.Services
                 };
                 using var process = new Process { StartInfo = psi };
                 process.Start();
-                Task<string> outTask = process.StandardOutput.ReadToEndAsync();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(4));
-                try { await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException)
+                char[] output = new char[ResourceHardwareSnapshotMapper.MaximumNvidiaOutputChars + 1];
+                Task? drainError = null;
+                try
                 {
+                    // Bound stdout, and drain stderr without storing it. A capped
+                    // stream is not a complete adapter sample.
+                    drainError = process.StandardError.BaseStream.CopyToAsync(Stream.Null, timeout.Token);
+                    int length = await process.StandardOutput.ReadBlockAsync(output.AsMemory(), timeout.Token).ConfigureAwait(false);
+                    if (length == output.Length) return null;
+                    await Task.WhenAll(process.WaitForExitAsync(timeout.Token), drainError).ConfigureAwait(false);
+                    if (process.ExitCode != 0) return null;
+                    var sample = ResourceHardwareSnapshotMapper.ReadNvidiaSample(new string(output, 0, length));
+                    sample?.PopulateStandalone(snapshot);
+                    return sample;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    return null;
+                }
+                finally
+                {
+                    timeout.Cancel();
                     try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
                     catch { /* The process already exited or Windows refused termination. */ }
-                    if (ct.IsCancellationRequested) throw;
-                    return; // Telemetry is optional and may be blocked on some PCs.
+                    if (drainError != null)
+                        await drainError.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 }
-                string output = await outTask.ConfigureAwait(false);
-                if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(output)) return;
-
-                // One line per GPU; a single discrete card is the common case this reports on.
-                string firstLine = output.Split('\n')[0].Trim();
-                string[] parts = firstLine.Split(',');
-                if (parts.Length < 4) return;
-
-                if (!long.TryParse(parts[1].Trim(), out long usedMb)) return;
-                if (!long.TryParse(parts[2].Trim(), out long totalMb)) return;
-                int.TryParse(parts[3].Trim(), out int utilization);
-
-                snapshot.GpuAvailable = true;
-                snapshot.GpuUsageMeasured = true;
-                snapshot.GpuName = parts[0].Trim();
-                snapshot.VramUsedMb = usedMb;
-                snapshot.VramTotalMb = totalMb;
-                snapshot.GpuUtilizationPercent = utilization;
             }
             catch (OperationCanceledException)
             {
@@ -177,14 +179,10 @@ namespace PaRuX.Services
             }
             catch
             {
-                // nvidia-smi missing, no NVIDIA GPU present, or a transient failure. That is not
-                // the same as "this machine has no GPU": on the AMD reference workstation it left
-                // every model in Settings labelled "Fit unknown (no GPU detected)" while Model Hub,
-                // reading the Core's vendor-agnostic DXGI inventory, correctly showed the Radeon
-                // 780M and its 5.9 GB. One app must not tell the user two different things about
-                // the same hardware, so fall back to that same inventory here.
+                // NVIDIA tooling is optional, not proof that no GPU is present.
+                // The vendor-agnostic Core inventory remains a separate source.
+                return null;
             }
-
         }
     }
 }

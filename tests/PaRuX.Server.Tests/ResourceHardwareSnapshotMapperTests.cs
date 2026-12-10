@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using PaRuX.Contracts;
 using PaRuX.Intelligence;
 using PaRuX.Services;
@@ -73,7 +75,7 @@ public sealed class ResourceHardwareSnapshotMapperTests
         Assert.True(state.GpuAvailable);
         Assert.Equal(false, state.GpuBackendEligible);
         Assert.Equal(16 * 1024, state.VramTotalMb);
-        Assert.True(state.GpuUsageMeasured);
+        Assert.False(state.GpuUsageMeasured); // Name alone is not an attribution witness.
         Assert.Contains("CPU fallback", ResourceHardwareSnapshotMapper.DescribeGpu(state));
         Assert.Equal(ModelFit.CpuRamOnly, ModelFitClassifier.Classify(Model(), state));
     }
@@ -149,6 +151,115 @@ public sealed class ResourceHardwareSnapshotMapperTests
         Assert.Equal((name ?? "GPU") + " · GPU memory capacity unknown",
             ResourceHardwareSnapshotMapper.DescribeGpu(state));
     }
+
+    [Theory]
+    [InlineData("selected   \t gpu, 1024, 6144, 41\r\nOther NVIDIA, 7, 4096, 3\r\n", 1, "dxgi", true, true)]
+    [InlineData("SELECTED GPU, 1024, 6144, 41\n Selected   \tGPU , 7, 6144, 3\n", 1, "dxgi", true, false)]
+    [InlineData("SELECTED GPU, 1024, 6144, 41", 2, "dxgi", true, false)]
+    [InlineData("SELECTED GPU, 1024, 6144, 41\nmalformed row", 1, "dxgi", true, false)]
+    [InlineData("SELECTED GPU, 1024, 6144, 41", 1, "dxgi-error", true, false)]
+    [InlineData("SELECTED GPU, 1024, 6144, 41", 1, "dxgi", false, false)]
+    [InlineData("OTHER GPU, 1024, 6144, 41\nSELECTED GPU, 1024, 6144, 41", 1, "dxgi", true, false)]
+    [InlineData("SELECTED GPU, 1024, 6144, 41", 0, "dxgi", true, false)]
+    public void Identified_nvidia_usage_requires_a_unique_match_in_both_complete_observations(
+        string output, int coreMatches, string source, bool complete, bool measured)
+    {
+        var cli = ResourceHardwareSnapshotMapper.ReadNvidiaSample(output);
+        Assert.NotNull(cli);
+        var state = new ResourceSnapshot();
+        cli.PopulateStandalone(state);
+        var inventory = NvidiaInventory(coreMatches, source, complete);
+
+        ResourceHardwareSnapshotMapper.Apply(state, inventory, cli);
+
+        Assert.Equal("Selected GPU", state.GpuName);
+        Assert.Equal(6 * 1024, state.VramTotalMb);
+        Assert.Equal(measured, state.GpuUsageMeasured);
+        Assert.Equal(measured ? 1024 : 0, state.VramUsedMb);
+        Assert.Equal(measured ? 41 : 0, state.GpuUtilizationPercent);
+    }
+
+    [Fact]
+    public void Incomplete_or_out_of_range_samples_do_not_certify_selected_usage()
+    {
+        Assert.Null(ResourceHardwareSnapshotMapper.ReadNvidiaSample("Selected GPU, 8193, 8192, 41"));
+        Assert.Null(ResourceHardwareSnapshotMapper.ReadNvidiaSample("Selected GPU, 1024, 8192, 101"));
+        Assert.Null(ResourceHardwareSnapshotMapper.ReadNvidiaSample(
+            "Selected GPU, 1024, 8192, 41\n" + new string('x', ResourceHardwareSnapshotMapper.MaximumNvidiaOutputChars)));
+        var tooMany = ResourceHardwareSnapshotMapper.ReadNvidiaSample("Selected GPU, 1024, 8192, 41\n" +
+            string.Join("\n", Enumerable.Range(1, 64).Select(i => $"Other {i}, 0, 4096, 1")));
+        Assert.NotNull(tooMany);
+        Assert.False(tooMany.UniqueNameInCompleteSample);
+
+        var state = new ResourceSnapshot();
+        tooMany.PopulateStandalone(state);
+        ResourceHardwareSnapshotMapper.Apply(state, NvidiaInventory(), tooMany);
+        Assert.False(state.GpuUsageMeasured);
+        Assert.Equal(6 * 1024, state.VramTotalMb);
+
+        var aboveSelected = ResourceHardwareSnapshotMapper.ReadNvidiaSample("Selected GPU, 7000, 8192, 41");
+        Assert.NotNull(aboveSelected);
+        aboveSelected.PopulateStandalone(state);
+        ResourceHardwareSnapshotMapper.Apply(state, NvidiaInventory(), aboveSelected);
+        Assert.False(state.GpuUsageMeasured);
+        Assert.Equal(6 * 1024, state.VramTotalMb);
+    }
+
+    [Theory]
+    [InlineData(6144L, 6L * GiB, true)]
+    [InlineData(6656L, 6L * GiB, true)]
+    [InlineData(6657L, 6L * GiB, false)]
+    [InlineData(16384L, 6L * GiB, false)]
+    [InlineData(6144L, 6L * GiB + 1, false)]
+    [InlineData(long.MaxValue, 6L * GiB, false)]
+    public void Same_name_selected_gpu_requires_consistent_inventory_and_compatible_total(
+        long cliTotalMb, long adapterBytes, bool measured)
+    {
+        var cli = ResourceHardwareSnapshotMapper.ReadNvidiaSample(FormattableString.Invariant($"Selected GPU, 256, {cliTotalMb}, 41"));
+        Assert.NotNull(cli);
+        var inventory = NvidiaInventory();
+        inventory.GpuAdapters.Single().DedicatedVideoMemoryBytes = adapterBytes;
+        var state = new ResourceSnapshot();
+        cli.PopulateStandalone(state);
+
+        ResourceHardwareSnapshotMapper.Apply(state, inventory, cli);
+
+        Assert.Equal("Selected GPU", state.GpuName);
+        Assert.Equal(6 * 1024, state.VramTotalMb);
+        Assert.Equal(measured, state.GpuUsageMeasured);
+        Assert.Equal(measured ? 256 : 0, state.VramUsedMb);
+    }
+
+    [Fact]
+    public void Legacy_probe_without_selected_profile_keeps_existing_standalone_telemetry()
+    {
+        var cli = ResourceHardwareSnapshotMapper.ReadNvidiaSample("First standalone, 1024, 8192, 41\nmalformed later");
+        Assert.NotNull(cli);
+        var state = new ResourceSnapshot();
+        cli.PopulateStandalone(state);
+        ResourceHardwareSnapshotMapper.Apply(state, new RuntimeManagerHardwareStatus(), cli);
+        Assert.Equal("First standalone", state.GpuName);
+        Assert.True(state.GpuUsageMeasured);
+        Assert.Equal(8192, state.VramTotalMb);
+        Assert.Equal(1024, state.VramUsedMb);
+    }
+
+    private static RuntimeManagerHardwareStatus NvidiaInventory(int matches = 1, string source = "dxgi", bool complete = true) =>
+        new()
+        {
+            GpuInventoryAvailable = complete,
+            GpuInventorySource = source,
+            GpuAdapters = Enumerable.Range(0, matches).Select(index => new GpuAdapterStatus
+            {
+                Name = index == 0 ? "  selected GPU " : "SELECTED \t   GPU",
+                VendorId = 0x10de, DedicatedVideoMemoryBytes = 6 * GiB
+            }).ToList(),
+            AcceleratorProfile = new()
+            {
+                GpuPresent = true, AcceleratorEligible = true,
+                Vendor = "nvidia", AdapterName = "Selected GPU", DedicatedVideoMemoryBytes = 6 * GiB
+            }
+        };
 
     [Fact]
     public void Intel_uma_without_text_backend_is_visible_but_uses_cpu_model_fit()
