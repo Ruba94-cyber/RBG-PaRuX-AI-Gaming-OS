@@ -1,3 +1,19 @@
+## 2026-12-10 -- Index exact CommonJS literal dependencies
+
+- This commit (base `1b39295`) adds a bounded lower-
+  priority topology hint for exact local multiline
+  CommonJS require calls. Ambiguous visible loader use
+  suppresses the new lane. Source is not evaluated,
+  and declaration identities and the legacy import
+  lane are unchanged.
+- 18 direct managed extraction checks, five SQLite
+  topology-refresh checks and seven linked plan
+  contracts passed. The baseline omitted the multiline
+  dependencies. The SQLite fixture suppresses actual
+  Git history and confirms symbols and unrelated edges
+  survive refresh and rollback. Five C# sources parsed
+  cleanly. Native Windows/LSP acceptance remains NOT RUN.
+
 ## 2026-12-10 -- Stop admitting managed indexing work after a Gaming transition
 
 - This commit (base `dd6dc79`) samples Gaming before

@@ -56,7 +56,21 @@ public sealed class RepoIndexJavaScriptSharedParseTests
     }
 
     [Fact]
-    public void Legacy_import_cap_precedes_syntax_and_cjs_keeps_extension_gate()
+    public void CommonJs_symbols_and_exact_literal_imports_share_one_bounded_parse()
+    {
+        string[] lines = ["const helper = require(", "  './helper.js');", "function run() {}"];
+        int attempts = 0;
+        var shared = new JavaScriptDeclarationIndex.FileSyntax(".cjs", lines, default, () => attempts++);
+
+        Assert.Equal(new[] { ("run", "function run", 3) },
+            RepoIndexService.ExtractSymbols("src/fixture.cjs", lines, jsSyntax: shared));
+        Assert.Equal(new[] { "./helper.js" },
+            RepoIndexService.ExtractImportSpecs("src/fixture.cjs", lines, jsSyntax: shared));
+        Assert.Equal(1, attempts);
+    }
+
+    [Fact]
+    public void Legacy_import_cap_precedes_syntax_for_modules_and_common_js()
     {
         string[] lines = Enumerable.Range(0, 2048).Select(i => $"import thing{i} from './legacy{i}.js';")
             .Append("import './bare.js';").ToArray();

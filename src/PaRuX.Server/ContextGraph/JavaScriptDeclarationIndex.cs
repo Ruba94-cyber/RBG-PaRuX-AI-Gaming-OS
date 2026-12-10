@@ -161,20 +161,27 @@ internal static class JavaScriptDeclarationIndex
         }
     }
 
-    internal static bool SupportsStaticRelativeImports(string extension) => extension is ".js" or ".mjs";
+    internal static bool SupportsStaticRelativeImports(string extension) => SupportsExtension(extension);
 
     internal static IEnumerable<string> ReadStaticRelativeImports(string extension, string[] lines, CancellationToken ct,
         FileSyntax? fileSyntax = null)
     {
         if (!SupportsStaticRelativeImports(extension)) yield break;
+        bool commonJs = extension == ".cjs";
         bool mightHaveModuleDeclaration = false;
         foreach (string line in lines)
         {
             ct.ThrowIfCancellationRequested();
-            if (line.Contains("import", StringComparison.Ordinal) || line.Contains("export", StringComparison.Ordinal))
-            { mightHaveModuleDeclaration = true; break; }
+            bool mightMatch = commonJs ? line.Contains("require", StringComparison.Ordinal)
+                : line.Contains("import", StringComparison.Ordinal) || line.Contains("export", StringComparison.Ordinal);
+            if (mightMatch) { mightHaveModuleDeclaration = true; break; }
         }
         if (!mightHaveModuleDeclaration || SyntaxFor(extension, lines, ct, fileSyntax) is not { } syntax) yield break;
+        if (commonJs)
+        {
+            foreach (string spec in ReadCommonJsLiteralImports(syntax, ct)) yield return spec;
+            yield break;
+        }
         foreach (Statement statement in syntax.Body)
         {
             ct.ThrowIfCancellationRequested();
@@ -208,6 +215,49 @@ internal static class JavaScriptDeclarationIndex
             if (statement is ImportDeclaration import && HasOnlyDefaultOrNamespaceBindings(import, ct)
                 && TryReadSimpleRelativeModule(import.Source, out string spec))
                 yield return spec;
+        }
+    }
+
+    private static IReadOnlyList<string> ReadCommonJsLiteralImports(Acornima.Ast.Program syntax, CancellationToken ct)
+    {
+        var specs = new List<string>();
+        var recognizedCallees = new HashSet<Node>(ReferenceEqualityComparer.Instance);
+        foreach (Statement statement in syntax.Body)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (statement is ExpressionStatement { Expression: CallExpression call }) Add(call);
+            else if (statement is VariableDeclaration variables)
+                foreach (VariableDeclarator variable in variables.Declarations)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (variable is { Id: Identifier, Init: CallExpression init }) Add(init);
+                }
+        }
+        if (specs.Count == 0) return specs;
+
+        // This is a conservative static hint, not a CommonJS loader simulation.
+        // Any other visible use could shadow, rebind or make the loader ambiguous.
+        var pending = new Stack<Node>();
+        pending.Push(syntax);
+        while (pending.TryPop(out Node? node))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (node is WithStatement or Identifier { Name: "eval" }
+                || (node is Identifier { Name: "require" } && !recognizedCallees.Contains(node)))
+                return Array.Empty<string>();
+            foreach (Node child in node.ChildNodes)
+                pending.Push(child);
+        }
+        return specs;
+
+        void Add(CallExpression call)
+        {
+            if (call.Optional || call.Callee is not Identifier { Name: "require" } callee
+                || callee.End - callee.Start != "require".Length) return; // no escaped callee aliases
+            recognizedCallees.Add(callee);
+            if (call.Arguments.Count == 1 && call.Arguments[0] is StringLiteral literal
+                && TryReadSimpleRelativeModule(literal, out string spec))
+                specs.Add(spec);
         }
     }
 
