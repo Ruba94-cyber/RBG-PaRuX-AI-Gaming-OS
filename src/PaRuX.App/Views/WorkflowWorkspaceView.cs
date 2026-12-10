@@ -798,19 +798,19 @@ namespace PaRuX.Views
                 remote = await WorkflowClient.Current.GetPairedPhonesAsync(deadline.Token);
             }
             var phones = remote.Devices.Where(device => !device.Expired).ToList();
-            var current = phones.FirstOrDefault(device => device.Id == existing.DeviceId);
+            var savedGrant = GoalResearchSavedCollectionPresenter.PresentPhoneGrant(existing, remote, T("en", "it") == "it");
             var panel = new StackPanel { Spacing = 8 };
-            panel.Children.Add(new TextBlock
+            var grantStatus = new TextBlock
             {
-                Text = approval.Scope.SearchPhrase + "\n"
-                    + (existing.DeviceId is null ? T("Not shared.", "Non condivisa.")
-                        : T("Shared with: ", "Condivisa con: ") + (current?.Name ?? T("an unavailable phone", "un telefono non disponibile"))),
+                Text = approval.Scope.SearchPhrase + "\n" + savedGrant.Pairing,
                 TextWrapping = TextWrapping.Wrap
-            });
+            };
+            AutomationProperties.SetAutomationId(grantStatus, "Workflows_ResearchSchedules_PhoneGrant_Status");
+            panel.Children.Add(grantStatus);
             panel.Children.Add(new TextBlock
             {
-                Text = T("The selected phone can see the sources and results for this revision. An operator can also enable or pause it. Choosing a new phone replaces the previous grant.",
-                    "Il telefono scelto può vedere fonti e risultati di questa revisione. Un operatore può anche attivarla o metterla in pausa. Scegliere un altro telefono sostituisce l’accesso precedente."),
+                Text = T("A saved grant does not confirm that the phone is connected or authorized now. An authorized Viewer can read this revision. An authorized Operator can also enable or pause the schedule and request Stop for the current run. Choosing a new phone replaces the previous grant.",
+                    "Un accesso salvato non conferma che il telefono sia ora connesso o autorizzato. Un lettore autorizzato può consultare questa revisione. Un operatore autorizzato può anche attivare o mettere in pausa la pianificazione e richiedere lo stop dell’esecuzione corrente. Scegliere un altro telefono sostituisce l’accesso precedente."),
                 TextWrapping = TextWrapping.Wrap
             });
             var shareDraft = new CheckBox
@@ -833,8 +833,7 @@ namespace PaRuX.Views
                 });
                 panel.Children.Add(new TextBlock
                 {
-                    Text = existing.SharesDraft ? T("Drafts are currently shared.", "Le bozze sono attualmente condivise.")
-                        : T("Drafts are not currently shared.", "Le bozze non sono attualmente condivise."),
+                    Text = savedGrant.DraftPreference,
                     TextWrapping = TextWrapping.Wrap
                 });
                 panel.Children.Add(shareDraft);

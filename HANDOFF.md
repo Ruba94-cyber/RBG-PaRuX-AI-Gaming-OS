@@ -1,3 +1,18 @@
+## 2026-12-10 -- Separate saved phone grants from pairing status
+
+- This commit (base `326373f`) distinguishes a saved
+  Goal Mode phone grant from its exact recorded pairing
+  status and saved draft preference. An expired, missing
+  or ambiguous matching record does not imply access;
+  even a listed nonexpired pairing does not prove that
+  a phone is online or currently authorized. The grant,
+  picker, role policy and transport are unchanged.
+- 37 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. The new Windows
+  source-wiring assertion failed on baseline, and three
+  C# files parsed cleanly. Native WinUI, current access
+  checks and physical-phone pairing remain NOT RUN.
+
 ## 2026-12-10 -- Reject repeated decision-bearing model metadata
 
 - This commit (base `b21d6a8`) refuses repeated exact

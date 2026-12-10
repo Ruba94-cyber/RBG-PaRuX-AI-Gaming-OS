@@ -8,6 +8,50 @@ internal static class GoalResearchSavedCollectionPresenter
 {
     internal readonly record struct Lines(string Heading, string? SavedTime);
 
+    internal readonly record struct PhoneGrantLines(string Pairing, string DraftPreference);
+
+    internal static PhoneGrantLines PresentPhoneGrant(GoalResearchPhoneGrant grant, RemoteAccessStatus remote, bool italian)
+    {
+        string Text(string en, string it) => italian ? it : en;
+        if (grant.DeviceId is not { Length: > 0 } id)
+            return new(Text("No phone grant is saved.", "Nessun accesso dal telefono salvato."),
+                Text("No draft sharing is configured.", "Nessuna condivisione delle bozze configurata."));
+
+        PairedDeviceInfo? matching = null;
+        bool ambiguous = false;
+        foreach (var device in remote.Devices ?? [])
+        {
+            if (device is null || !string.Equals(device.Id, id, StringComparison.Ordinal)) continue;
+            if (matching is not null) { ambiguous = true; break; }
+            matching = device;
+        }
+        string pairing = ambiguous ? Text("Saved phone grant: matching pairing is ambiguous.",
+                "Accesso dal telefono salvato: l’associazione corrispondente è ambigua.")
+            : matching is null ? Text("Saved phone grant: matching pairing not found.",
+                "Accesso dal telefono salvato: associazione corrispondente non trovata.")
+            : matching.Expired ? Text("Saved phone grant: matching pairing has expired.",
+                "Accesso dal telefono salvato: l’associazione corrispondente è scaduta.")
+            : Text("Saved phone grant: matching pairing is listed and not expired.",
+                "Accesso dal telefono salvato: l’associazione corrispondente è presente e non è scaduta.");
+        if (!ambiguous && matching is { Expired: false } && SafePhoneName(matching.Name))
+            pairing += Text(" Recorded name: ", " Nome registrato: ") + matching.Name;
+        return new(pairing, grant.SharesDraft
+            ? Text("Saved preference: include generated drafts if this grant is usable.",
+                "Preferenza salvata: includi le bozze generate se l’accesso è utilizzabile.")
+            : Text("Saved preference: do not include generated drafts.",
+                "Preferenza salvata: non includere le bozze generate."));
+    }
+
+    private static bool SafePhoneName(string? name)
+    {
+        if (name is not { Length: > 0 and <= 80 } || name != name.Trim()) return false;
+        foreach (char character in name)
+            if (character is '/' or '\\' or ':' || char.IsControl(character)
+                || char.GetUnicodeCategory(character) is UnicodeCategory.Format or UnicodeCategory.LineSeparator
+                    or UnicodeCategory.ParagraphSeparator) return false;
+        return true;
+    }
+
     internal enum DraftStage { Extraction, Synthesis, Design }
 
     internal static string PresentDraftRoute(DraftStage stage, string? modelName, GoalResearchStageRouteView? route,
