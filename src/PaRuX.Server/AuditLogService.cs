@@ -109,11 +109,25 @@ public sealed class AuditLogService
     private Head? ReadHead()
     {
         if (!ExistsSafe(AnchorPath)) return null;
-        if (new FileInfo(AnchorPath).Length > 4096) throw new InvalidDataException("Invalid audit checkpoint.");
-        Head? head = ReadExactAuditObject<Head>(File.ReadAllText(AnchorPath, Utf8), HeadFields);
+        using var stream = new FileStream(AnchorPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 1, FileOptions.SequentialScan);
+        Head? head = ReadExactAuditObject<Head>(ReadBoundedCheckpointText(stream), HeadFields);
         if (head == null || head.Sequence <= 0 || head.Hash is not { Length: 64 } ||
             !head.Hash.All(Uri.IsHexDigit)) throw new InvalidDataException("Invalid audit checkpoint.");
         return head;
+    }
+
+    internal static string ReadBoundedCheckpointText(Stream stream)
+    {
+        const int maxBytes = 4096;
+        // The size limit applies to the actual bytes read, not a length observed
+        // through a separate path or before a checkpoint replacement.
+        byte[] bytes = new byte[maxBytes + 1];
+        int length = stream.ReadAtLeast(bytes, bytes.Length, false);
+        if (length > maxBytes) throw new InvalidDataException("Invalid audit checkpoint.");
+        using var input = new MemoryStream(bytes, 0, length, writable: false);
+        using var reader = new StreamReader(input, Utf8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 
     private void WriteHead(Head head)

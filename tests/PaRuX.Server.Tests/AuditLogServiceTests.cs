@@ -312,6 +312,63 @@ public sealed class AuditLogServiceTests : IDisposable
     }
 
     [Fact]
+    public void Checkpoint_reader_caps_actual_fragmented_bytes_without_a_length_assumption()
+    {
+        using var exact = new FragmentedCheckpointStream(
+            System.Text.Encoding.UTF8.GetBytes(new string(' ', 4096)));
+        Assert.Equal(4096, AuditLogService.ReadBoundedCheckpointText(exact).Length);
+        Assert.Equal(4096, exact.BytesRead);
+
+        using var tooLong = new FragmentedCheckpointStream(
+            System.Text.Encoding.UTF8.GetBytes(new string(' ', 20_000)));
+        Assert.Throws<InvalidDataException>(() => AuditLogService.ReadBoundedCheckpointText(tooLong));
+        Assert.Equal(4097, tooLong.BytesRead);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_full_size_checkpoint_keeps_legacy_encoding_and_excess_bytes_preserve_evidence(bool utf16)
+    {
+        var log = new AuditLogService(FilePath);
+        log.Append("review", "fixture");
+        string path = FilePath + ".head";
+        string text = File.ReadAllText(path);
+        System.Text.Encoding encoding = utf16 ? System.Text.Encoding.Unicode : new System.Text.UTF8Encoding(false);
+        int spaceCount = (4096 - encoding.GetPreamble().Length - encoding.GetByteCount(text))
+            / encoding.GetByteCount(" ");
+        File.WriteAllText(path, text + new string(' ', spaceCount), encoding);
+        Assert.Equal(4096, new FileInfo(path).Length);
+        Assert.True(log.ReviewRecent(1).Verification.Checkpointed);
+
+        using (var stream = File.OpenWrite(path))
+        {
+            stream.Seek(0, SeekOrigin.End);
+            stream.WriteByte(0x20);
+        }
+        byte[] head = File.ReadAllBytes(path);
+        byte[] rows = File.ReadAllBytes(FilePath);
+        var rejected = log.ReviewRecent(1);
+        Assert.False(rejected.Verification.Intact);
+        Assert.Empty(rejected.Recent);
+        Assert.Throws<InvalidDataException>(() => log.Append("fixture", "next"));
+        Assert.Equal(head, File.ReadAllBytes(path));
+        Assert.Equal(rows, File.ReadAllBytes(FilePath));
+    }
+
+    private sealed class FragmentedCheckpointStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public int BytesRead { get; private set; }
+        public override long Length => throw new InvalidOperationException("The read is bounded independently of length.");
+        public override int Read(Span<byte> buffer)
+        {
+            int read = base.Read(buffer[..Math.Min(buffer.Length, 13)]);
+            BytesRead += read;
+            return read;
+        }
+    }
+
+    [Fact]
     public void Corrupt_checkpoint_refuses_append_without_overwriting_evidence()
     {
         var log = new AuditLogService(FilePath);

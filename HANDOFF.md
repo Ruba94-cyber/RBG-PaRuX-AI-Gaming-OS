@@ -1,3 +1,16 @@
+## 2026-12-10 -- Limit audit checkpoint bytes on the opened stream
+
+- This commit (base `46af1b0`) reads no more than
+  4,097 bytes from the opened checkpoint and rejects
+  any content beyond the existing 4 KiB limit. It
+  retains the exact checkpoint validation and compatible
+  BOM decoding without changing local audit authority.
+- 29 targeted compiled audit tests and seven plan
+  contracts passed. Exact-limit UTF-8/UTF-16 accepted;
+  over-limit input leaves the checkpoint and log intact.
+  Native Windows filesystem races and independent
+  audit anchoring were NOT RUN.
+
 ## 2026-12-10 -- Preserve the controller profile when reset cannot persist
 
 - This commit (base `86ff56f`) preserves the active
