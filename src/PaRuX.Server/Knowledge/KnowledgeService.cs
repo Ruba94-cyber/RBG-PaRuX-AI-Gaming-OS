@@ -3,7 +3,11 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server.Knowledge;
 
-public sealed record KnowledgeJobStatus(string SourceId, string State, IndexProgress? Progress, string? Error, DateTime UpdatedUtc);
+public sealed record KnowledgeJobStatus(string SourceId, string State, IndexProgress? Progress, string? Error, DateTime UpdatedUtc)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ControlRevision { get; init; }
+}
 
 /// <summary>Lets the context engine ask the knowledge index without a constructor change (set once at start-up).</summary>
 public static class KnowledgeContextProvider
@@ -48,6 +52,7 @@ public sealed partial class KnowledgeJobService : IDisposable
     private readonly IdleModelUnloader? _rerankerUnloader;
     private sealed class FolderJob(Func<bool> gamingActive)
     {
+        public Guid Revision { get; } = Guid.NewGuid();
         public CancellationTokenSource Cts { get; } = new();
         public IndexControl Control { get; } = new(gamingActive);
         public Task Task { get; set; } = System.Threading.Tasks.Task.CompletedTask;
@@ -282,7 +287,7 @@ public sealed partial class KnowledgeJobService : IDisposable
 
                 var job = new FolderJob(() => GamingActive());
                 _jobs[sourceId] = job;
-                _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow);
+                _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow) { ControlRevision = job.Revision };
                 job.Task = Task.Run(() => RunFolderJobAsync(sourceId, source.FolderPath, job));
                 return WatchedFolderStart.Started;
             }
@@ -299,7 +304,7 @@ public sealed partial class KnowledgeJobService : IDisposable
             if (p.State is "done" or "cancelled") return;
             lock (_folderJobGate)
                 if (ReferenceEquals(_jobs.GetValueOrDefault(sourceId), job))
-                    _status[sourceId] = new KnowledgeJobStatus(sourceId, p.State, p, null, DateTime.UtcNow);
+                    _status[sourceId] = new KnowledgeJobStatus(sourceId, p.State, p, null, DateTime.UtcNow) { ControlRevision = job.Revision };
         });
         KnowledgeJobStatus final;
         try
@@ -488,12 +493,14 @@ public sealed partial class KnowledgeJobService : IDisposable
     public bool Pause(string id) => ControlFolderJob(id, job => job.Control.Pause());
     public bool Resume(string id) => ControlFolderJob(id, job => job.Control.Resume());
     public bool Cancel(string id) => ControlFolderJob(id, job => job.RequestStop());
+    internal bool CancelRun(string id, Guid revision) => ControlFolderJob(id, job => job.RequestStop(), revision);
 
-    private bool ControlFolderJob(string id, Action<FolderJob> control)
+    private bool ControlFolderJob(string id, Action<FolderJob> control, Guid? expectedRevision = null)
     {
         lock (_folderJobGate)
         {
-            if (_disposed || !_jobs.TryGetValue(id, out FolderJob? job) || job.Finishing) return false;
+            if (_disposed || !_jobs.TryGetValue(id, out FolderJob? job) || job.Finishing
+                || !KnowledgeIndexRunControl.MatchesCurrent(expectedRevision, job.Revision)) return false;
             control(job);
             return true;
         }
@@ -852,6 +859,12 @@ public static class KnowledgeEndpoints
         app.MapPost("/api/v1/knowledge/sources/{id}/pause", (string id, KnowledgeJobService svc) => svc.Pause(id) ? Results.NoContent() : Results.NotFound()).RequireDesktopOwner();
         app.MapPost("/api/v1/knowledge/sources/{id}/resume", (string id, KnowledgeJobService svc) => svc.Resume(id) ? Results.NoContent() : Results.NotFound()).RequireDesktopOwner();
         app.MapPost("/api/v1/knowledge/sources/{id}/cancel", (string id, KnowledgeJobService svc) => svc.Cancel(id) ? Results.NoContent() : Results.NotFound()).RequireDesktopOwner();
+        // A distinct route fails closed if a newer Desktop reconnects to an
+        // older Core that would ignore unknown parameters on the legacy route.
+        app.MapPost("/api/v1/knowledge/sources/{id}/cancel-run", (string id, Guid revision, KnowledgeJobService svc) =>
+            svc.CancelRun(id, revision) ? Results.NoContent()
+                : Results.Conflict(new { error = "That indexing run changed or ended. Refresh before trying again." }))
+            .RequireDesktopOwner();
         app.MapGet("/api/v1/knowledge/sources/{id}/status",
             (string id, KnowledgeJobService svc, HttpContext http) =>
                 KnowledgeSourceStatusResponse.Create(http, id, svc.Index, svc.Status(id)));

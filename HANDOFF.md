@@ -1,3 +1,14 @@
+## 2026-12-10 -- Stop only the exact observed indexing run from Documents
+
+- This commit (base `25aed4f`) adds owner-bound Stop for the
+  exact running or paused index job. It uses a separate route
+  so older Core cannot silently ignore the revision. The UI
+  reports a request rather than an observed stop.
+- Fourteen named synthetic/source cases and seven plan contracts
+  passed. Integrated C# source compiled with zero errors and
+  eleven existing reference warnings. Live Core, actual indexer,
+  Windows WinUI and any real document processing: NOT RUN.
+
 ## 2026-12-10 -- Refuse malformed text-runtime slot evidence
 
 - This commit (base `eeb4485`) requires unique, bounded slot IDs

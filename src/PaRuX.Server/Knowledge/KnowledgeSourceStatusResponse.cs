@@ -11,8 +11,10 @@ internal static class KnowledgeSourceStatusResponse
         var (files, chunks) = index.Stats(sourceId);
         IReadOnlyList<IndexFileProblem> problems = index.Problems(sourceId);
         if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context))
-            return Results.Ok(new { job, files, chunks, problems });
+            return Results.Ok(new { job = job is { ControlRevision: not null } ? job with { ControlRevision = null } : job,
+                files, chunks, problems });
 
+        if (job?.ControlRevision is not null) context.Response.Headers.CacheControl = "no-store";
         bool archiveRescan = index.HasWithheldArchiveRows(sourceId);
         bool presentationRescan = index.HasWithheldPresentationRows(sourceId);
         if (!archiveRescan && !presentationRescan)

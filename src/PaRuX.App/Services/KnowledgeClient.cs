@@ -49,7 +49,7 @@ namespace PaRuX.Services
     }
 
     public sealed record KnowledgeSourceStatus(string State, int Files, int Chunks, int Indexed, int Failed, int Problems,
-        string? Current, int? CurrentPage = null, int? TotalPages = null);
+        string? Current, int? CurrentPage = null, int? TotalPages = null, Guid? ControlRevision = null);
 
     /// <summary>Client of the Core's local knowledge index (search, per-folder index jobs). Local loopback only.</summary>
     public sealed class KnowledgeClient
@@ -113,13 +113,24 @@ namespace PaRuX.Services
         public Task ResumeAsync(string id, CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/resume", ct);
         public Task CancelAsync(string id, CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/cancel", ct);
 
+        public Task CancelRunAsync(string id, Guid revision, CancellationToken ct)
+        {
+            if (revision == Guid.Empty) throw new ArgumentException("An exact indexing run is required.", nameof(revision));
+            return SendAsync(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id)
+                + "/cancel-run?revision=" + revision.ToString("D"), ct);
+        }
+
         public async Task<KnowledgeSourceStatus> StatusAsync(string id, CancellationToken ct)
         {
             JsonElement e = await SendAsync(HttpMethod.Get, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/status", ct).ConfigureAwait(false);
             string state = "idle"; int indexed = 0, failed = 0; string? current = null; int? currentPage = null, totalPages = null;
+            Guid? revision = null;
             if (e.TryGetProperty("job", out JsonElement job) && job.ValueKind == JsonValueKind.Object)
             {
                 state = Str(job, "state");
+                if (job.TryGetProperty("controlRevision", out JsonElement rawRevision)
+                    && rawRevision.ValueKind == JsonValueKind.String && rawRevision.TryGetGuid(out Guid exact))
+                    revision = exact;
                 if (job.TryGetProperty("progress", out JsonElement p) && p.ValueKind == JsonValueKind.Object)
                 {
                     indexed = Int(p, "indexed"); failed = Int(p, "failed"); current = Str(p, "current");
@@ -127,7 +138,7 @@ namespace PaRuX.Services
                 }
             }
             int problems = e.TryGetProperty("problems", out JsonElement pr) && pr.ValueKind == JsonValueKind.Array ? pr.GetArrayLength() : 0;
-            return new KnowledgeSourceStatus(state, Int(e, "files"), Int(e, "chunks"), indexed, failed, problems, current, currentPage, totalPages);
+            return new KnowledgeSourceStatus(state, Int(e, "files"), Int(e, "chunks"), indexed, failed, problems, current, currentPage, totalPages, revision);
         }
 
         public async Task<KnowledgeFullStatus> FullStatusAsync(string id, CancellationToken ct)

@@ -62,10 +62,13 @@ namespace PaRuX.Views
         {
             public Border Container = null!;
             public TextBlock Status = null!;
+            public TextBlock ControlStatus = null!;
             public ProgressBar Progress = null!;
             public StackPanel Actions = null!;
             public Button Search = null!;
             public string ActionState = string.Empty;
+            public Guid? ActionRevision;
+            public Guid? StopPendingRevision;
         }
 
         public DocumentSearchView()
@@ -311,7 +314,8 @@ namespace PaRuX.Views
                     // change. Preserve those controls and their keyboard focus.
                     if (rowsChanged || reload || freshIds.Contains(item.Source.Id))
                         UpdateFolderRow(_rows[item.Source.Id], item.Source, item.Status);
-                    running |= item.Status.State == "running";
+                    running |= KnowledgeIndexRunControl.ShouldPoll(item.Status.State, item.Status.ControlRevision,
+                        _rows[item.Source.Id].StopPendingRevision);
                 }
                 if (running && _shown) _poll.Start(); else _poll.Stop();
             }
@@ -343,12 +347,16 @@ namespace PaRuX.Views
             });
             row.Status = new TextBlock { FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(row.Status, "DocSearch_FolderStatus_" + source.Id);
+            row.ControlStatus = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(row.ControlStatus, "DocSearch_FolderControlStatus_" + source.Id);
+            AutomationProperties.SetLiveSetting(row.ControlStatus, AutomationLiveSetting.Polite);
             row.Progress = new ProgressBar { Visibility = Visibility.Collapsed, Height = 4, Maximum = 1 };
             AutomationProperties.SetAutomationId(row.Progress, "DocSearch_FolderProgress_" + source.Id);
             row.Actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             panel.Children.Add(row.Status);
             panel.Children.Add(row.Progress);
             panel.Children.Add(row.Actions);
+            panel.Children.Add(row.ControlStatus);
             row.Search = new Button { Content = T("Search this folder", "Cerca in questa cartella"), MinHeight = 40 };
             AutomationProperties.SetAutomationId(row.Search, "DocSearch_SelectScope_" + source.Id);
             row.Search.Click += (_, _) => SetSearchScope((source.Id, source.FolderPath));
@@ -390,8 +398,15 @@ namespace PaRuX.Views
             }
 
             // Avoid destroying/recreating focused buttons on each polling tick.
-            if (row.ActionState == st.State) return;
+            if (row.ActionState == st.State && row.ActionRevision == st.ControlRevision) return;
             row.ActionState = st.State;
+            if (row.ActionRevision != st.ControlRevision)
+            {
+                row.StopPendingRevision = null;
+                row.ControlStatus.Visibility = Visibility.Collapsed;
+                row.ControlStatus.Text = string.Empty;
+            }
+            row.ActionRevision = st.ControlRevision;
             row.Actions.Children.Clear();
             string id = source.Id;
             Button B(string text, string autoId, Func<Task> action)
@@ -412,15 +427,35 @@ namespace PaRuX.Views
                 return button;
             }
             if (st.State == "running")
-            {
                 row.Actions.Children.Add(B(T("Pause", "Pausa"), "DocSearch_Pause", () => KnowledgeClient.Current.PauseAsync(id, CancellationToken.None)));
-                row.Actions.Children.Add(B(T("Stop", "Ferma"), "DocSearch_Cancel", () => KnowledgeClient.Current.CancelAsync(id, CancellationToken.None)));
-            }
             else if (st.State == "paused")
                 row.Actions.Children.Add(B(T("Resume", "Riprendi"), "DocSearch_Resume", () => KnowledgeClient.Current.ResumeAsync(id, CancellationToken.None)));
             else
                 row.Actions.Children.Add(B(st.Files == 0 ? T("Index now", "Indicizza ora") : T("Update", "Aggiorna"), "DocSearch_Index",
                     () => KnowledgeClient.Current.StartAsync(id, CancellationToken.None)));
+
+            if (KnowledgeIndexRunControl.CanShowStop(st.State, st.ControlRevision) && st.ControlRevision is Guid revision)
+                row.Actions.Children.Add(B(T("Stop", "Ferma"), "DocSearch_Cancel", async () =>
+                {
+                    bool IsCurrent() => _shown && row.ActionRevision == revision
+                        && _rows.TryGetValue(id, out FolderRowUi? current) && ReferenceEquals(row, current);
+                    if (!IsCurrent()) return;
+                    try
+                    {
+                        await KnowledgeClient.Current.CancelRunAsync(id, revision, CancellationToken.None);
+                        if (!IsCurrent()) return;
+                        row.StopPendingRevision = revision;
+                        row.ControlStatus.Text = T("Stop requested. Waiting for the folder status to confirm indexing has ended.",
+                            "Interruzione richiesta. In attesa che lo stato della cartella confermi la fine dell'indicizzazione.");
+                    }
+                    catch (Exception)
+                    {
+                        if (!IsCurrent()) return;
+                        row.ControlStatus.Text = T("Cannot confirm this stop request. Check the refreshed folder status before retrying.",
+                            "Impossibile confermare la richiesta di interruzione. Controlla lo stato aggiornato prima di riprovare.");
+                    }
+                    row.ControlStatus.Visibility = Visibility.Visible;
+                }));
             row.Actions.Children.Add(B(T("Remove", "Rimuovi"), "DocSearch_Remove", async () =>
             {
                 var dialog = new ContentDialog
