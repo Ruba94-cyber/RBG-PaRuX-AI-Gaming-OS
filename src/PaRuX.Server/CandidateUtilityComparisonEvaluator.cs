@@ -12,7 +12,17 @@ internal enum CandidateUtilityComparisonDisposition
 internal sealed record CandidateUtilityComparisonResult(
     CandidateUtilityComparisonDisposition Disposition,
     string ReasonCode,
-    CandidateDecodeSpeedComparison? DecodeSpeed = null);
+    CandidateDecodeSpeedComparison? DecodeSpeed = null)
+{
+    internal CandidateDecodeLedgerWitness? DecodeSpeedLedger { get; init; }
+}
+
+internal sealed record CandidateDecodeLedgerWitness(
+    CandidateEvidenceIdentity Challenger,
+    CandidateEvidenceIdentity Incumbent,
+    CandidateProofEnvironment Quality,
+    CandidateProofEnvironment Performance,
+    string ScopeDigest);
 
 /// <summary>Exact, already-collected evidence for one side of a comparison. It has no route or state-change authority.</summary>
 internal sealed record CandidateUtilityComparisonSubject(

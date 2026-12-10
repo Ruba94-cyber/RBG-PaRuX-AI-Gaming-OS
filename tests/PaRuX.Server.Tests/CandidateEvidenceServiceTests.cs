@@ -527,16 +527,21 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, true, true, false, true, 0)]
-    [InlineData(false, true, true, false, true, 0)]
-    [InlineData(true, false, true, false, true, 0)]
-    [InlineData(true, true, false, false, true, 0)]
-    [InlineData(true, true, true, true, true, 0)]
-    [InlineData(true, true, true, false, false, 0)]
-    [InlineData(true, true, true, false, true, 2000)]
-    [InlineData(true, true, true, false, true, 1)]
+    [InlineData(true, true, true, false, true, 0, "none")]
+    [InlineData(false, true, true, false, true, 0, "none")]
+    [InlineData(true, false, true, false, true, 0, "none")]
+    [InlineData(true, true, false, false, true, 0, "none")]
+    [InlineData(true, true, true, true, true, 0, "none")]
+    [InlineData(true, true, true, false, false, 0, "none")]
+    [InlineData(true, true, true, false, true, 2000, "none")]
+    [InlineData(true, true, true, false, true, 1, "none")]
+    [InlineData(true, true, true, false, true, 0, "active-read-matching-failure")]
+    [InlineData(true, true, true, false, true, 0, "active-read-matching-quality")]
+    [InlineData(true, true, true, false, true, 0, "active-read-other-hardware")]
+    [InlineData(true, true, true, false, true, 0, "response-matching-failure")]
+    [InlineData(true, true, true, false, true, 0, "response-other-hardware")]
     public async Task ActiveDecodeComparisonRequiresTwoPublisherPinsAndCurrentScope(
-        bool pinIncumbent, bool commonScope, bool expectedIncumbent, bool futureQuality, bool expectedIdentity, int rollbackMilliseconds)
+        bool pinIncumbent, bool commonScope, bool expectedIncumbent, bool futureQuality, bool expectedIdentity, int rollbackMilliseconds, string lateWrite)
     {
         ModelDiscoveryCandidate activeCandidate = AddComparisonCandidate("org/active", "active.gguf");
         CandidateEvidenceIdentity challenger = (await Snapshot())!;
@@ -571,7 +576,35 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         if (rollbackMilliseconds > 0)
             _readObservationClock = () => ++clockReads == 1 ? Now : Now.AddMilliseconds(-rollbackMilliseconds);
 
-        var source = new FakeActiveTextModelIdentitySource(Path.Combine(_models, "active.gguf"));
+        void AppendLaterFailedAttempt()
+        {
+            if (lateWrite == "active-read-matching-quality")
+            {
+                CandidateQualityEvidence attempt = GeneralChatQuality(incumbent);
+                attempt.RecordedUtc = Now;
+                attempt.Environment = quality;
+                attempt.Cases[0].Outcome = "fail";
+                attempt.PassCount--;
+                attempt.FailCount++;
+                _store.AddQuality(attempt);
+                return;
+            }
+            CandidatePerformanceEvidence failed = PerformanceWithDecode(challenger, 105);
+            failed.RecordedUtc = Now;
+            failed.Completed = false;
+            failed.ExecutionStatus = "Failed";
+            failed.Environment = lateWrite.EndsWith("other-hardware", StringComparison.Ordinal)
+                ? PerformanceEnvironment("other-gpu") : performance;
+            _store.AddPerformance(failed);
+        }
+
+        var source = new FakeActiveTextModelIdentitySource(Path.Combine(_models, "active.gguf"))
+        {
+            OnRead = read =>
+            {
+                if (read == 2 && lateWrite.StartsWith("active-read-", StringComparison.Ordinal)) AppendLaterFailedAttempt();
+            }
+        };
         CandidateUtilityComparisonResult result = await _service.CompareCandidateToActiveReferenceCandidateAsync(policy,
             challenger.CandidateKey, challenger.ManagedFileName, quality, performance,
             source, CancellationToken.None,
@@ -579,7 +612,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             expectedDecodeReference: expectedIdentity ? incumbent : challenger,
             reviewedPublisherPin: new(challenger.LocalSha256, challenger.SizeBytes));
 
-        if (pinIncumbent && commonScope && expectedIncumbent && !futureQuality && expectedIdentity && rollbackMilliseconds == 0)
+        if (pinIncumbent && commonScope && expectedIncumbent && !futureQuality && expectedIdentity && rollbackMilliseconds == 0
+            && lateWrite is not ("active-read-matching-failure" or "active-read-matching-quality"))
         {
             CandidateDecodeSpeedComparison observation = Assert.IsType<CandidateDecodeSpeedComparison>(result.DecodeSpeed);
             Assert.Equal("HigherCandidateMeasuredThroughput", observation.Order);
@@ -589,6 +623,13 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         }
         else
             Assert.Null(result.DecodeSpeed);
+        if (lateWrite.StartsWith("response-", StringComparison.Ordinal))
+        {
+            AppendLaterFailedAttempt();
+            CandidateDecodeSpeedComparison? published = _service.ReadCurrentComparisonDecodeSpeed(result, CancellationToken.None);
+            if (lateWrite == "response-matching-failure") Assert.Null(published);
+            else Assert.NotNull(published);
+        }
         if (rollbackMilliseconds > 0) Assert.Equal(2, clockReads);
         if (!commonScope) Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
 

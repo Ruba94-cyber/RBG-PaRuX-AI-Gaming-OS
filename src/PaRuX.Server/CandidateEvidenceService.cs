@@ -654,7 +654,62 @@ internal sealed partial class CandidateEvidenceService
         if (reviewedPublisherPin is not null
             && !IsReviewedComparisonPublisherPinCurrent(candidateKey, candidateManagedFileName, reviewedPublisherPin))
             return NoUtilityWinner("comparison_reviewed_pin_changed");
-        return result;
+        return result with { DecodeSpeed = ReadCurrentComparisonDecodeSpeed(result, cancellationToken) };
+    }
+
+    /// <summary>One read-only ledger observation after the caller's last asynchronous fence.
+    /// This does not rehash either model, rerun a benchmark or change the policy disposition.</summary>
+    internal CandidateDecodeSpeedComparison? ReadCurrentComparisonDecodeSpeed(
+        CandidateUtilityComparisonResult result, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (result.DecodeSpeed is not { } observation || result.DecodeSpeedLedger is not { } expected
+            || !Monitor.TryEnter(CandidateEvidenceMetadataGate.SyncRoot))
+            return null;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            DateTime now = _utcNow();
+            return now.Kind == DateTimeKind.Utc && now >= observation.VerifiedUtc.UtcDateTime
+                && CaptureDecodeLedgerDigest(expected, _ledger.Load()) == expected.ScopeDigest ? observation : null;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        { return null; }
+        finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
+    }
+
+    private static string? CaptureDecodeLedgerDigest(CandidateDecodeLedgerWitness witness, CandidateEvidenceLedger ledger)
+    {
+        if (ledger.Quality.Count >= CandidateEvidenceStore.MaximumRecordsPerKind
+            || ledger.Performance.Count >= CandidateEvidenceStore.MaximumRecordsPerKind
+            || !CandidateEvaluationProfileCatalog.TryResolveQualityWorkload(witness.Quality.WorkloadFingerprint,
+                out CandidateEvaluationProfileDefinition profile)
+            || profile.PerformanceWorkloadFingerprint != witness.Performance.WorkloadFingerprint)
+            return null;
+
+        bool IsSubject(CandidateEvidenceIdentity identity) =>
+            SameIdentity(identity, witness.Challenger) || SameIdentity(identity, witness.Incumbent);
+        static bool Matches(CandidateEvaluationEnvironment environment, CandidateProofEnvironment scope) =>
+            environment.HardwareFingerprint == scope.HardwareFingerprint
+            && environment.RuntimeFingerprint == scope.RuntimeFingerprint
+            && environment.BinaryFingerprint == scope.BinaryFingerprint
+            && environment.ConfigurationFingerprint == scope.ConfigurationFingerprint
+            && environment.WorkloadFingerprint == scope.WorkloadFingerprint;
+
+        // Include exactly the inputs and accounting blockers used by the initial
+        // comparison. Changing another runtime/model need not withdraw this pair.
+        var scoped = new CandidateEvidenceLedger
+        {
+            SchemaVersion = ledger.SchemaVersion,
+            Quality = ledger.Quality.Where(item => IsSubject(item.Identity) && profile.MatchesQualitySuiteIdentity(item)
+                && ((item.RecordVersion is 1 or 2) || item.RecordVersion == 3 && profile.MatchesQuality(item)
+                    && (item.Environment is null || Matches(item.Environment, witness.Quality)))).ToList(),
+            Performance = ledger.Performance.Where(item => IsSubject(item.Identity)
+                && (item.RecordVersion == 1 && item.Capability == (profile.PerformanceCapability ?? profile.Capability)
+                    || item.RecordVersion == 3 && profile.MatchesPerformance(item)
+                        && Matches(item.Environment, witness.Performance))).ToList()
+        };
+        return CandidateUtilityProofDigest.Ledger(scoped);
     }
 
     /// <summary>Promotion-only proof seam. A preview remains disposition-only. This repeats the
@@ -1118,19 +1173,27 @@ internal sealed partial class CandidateEvidenceService
                 return comparison with { DecodeSpeed = null };
             try
             {
+                var witness = new CandidateDecodeLedgerWitness(candidate, reference,
+                    CandidateProofEnvironment.From(qualityEnvironment), CandidateProofEnvironment.From(performanceEnvironment),
+                    string.Empty);
+                string? measuredLedger = CaptureDecodeLedgerDigest(witness, ledger);
                 if (cancellationToken.IsCancellationRequested
                     || !IsManagedFilePathCurrent(candidate.ManagedFileName, candidate.SizeBytes)
                     || !IsManagedFilePathCurrent(reference.ManagedFileName, reference.SizeBytes)
                     || !IsProvenanceSnapshotCurrent(candidate) || !IsProvenanceSnapshotCurrent(reference)
                     || !HasVerifiedPublisherPin(candidate) || !HasVerifiedPublisherPin(reference)
-                    || CandidateUtilityProofDigest.Ledger(ledger) != CandidateUtilityProofDigest.Ledger(_ledger.Load()))
+                    || measuredLedger is null || measuredLedger != CaptureDecodeLedgerDigest(witness, _ledger.Load()))
                     return comparison with { DecodeSpeed = null };
                 // Keep the entire observation interval ordered, even if a clock adjustment
                 // leaves both measurements earlier than the final (now reversed) time.
-                DateTimeOffset verified = _utcNow();
-                if (verified < observation.VerifiedUtc)
+                DateTime verifiedUtc = _utcNow();
+                if (verifiedUtc.Kind != DateTimeKind.Utc || verifiedUtc < observation.VerifiedUtc.UtcDateTime)
                     return comparison with { DecodeSpeed = null };
-                comparison = comparison with { DecodeSpeed = observation with { VerifiedUtc = verified } };
+                comparison = comparison with
+                {
+                    DecodeSpeed = observation with { VerifiedUtc = new DateTimeOffset(verifiedUtc) },
+                    DecodeSpeedLedger = witness with { ScopeDigest = measuredLedger }
+                };
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             { return comparison with { DecodeSpeed = null }; }

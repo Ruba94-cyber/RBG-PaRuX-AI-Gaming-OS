@@ -1,3 +1,15 @@
+## 2026-12-10 -- Withdraw an obsolete model speed comparison before presentation
+
+- This commit (base `2eeae99`) binds the optional measured pair to a
+  private witness of matching model identities, environments and
+  accepted ledger observations. It rechecks after final active-model
+  evidence and at response time. A new matching failure withdraws
+  the pair without re-running models or changing the policy decision.
+- Twenty-two explicitly named inert comparison and prior proof cases
+  and seven plan contracts passed. Native model/runtime, measured
+  GPU selection and actual HTTP execution: NOT RUN. Changes remain
+  local while the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Copy verified narration to an empty scene in the same storyboard
 
 - This commit (base `c3062f1`) adds explicit English and Italian

@@ -195,7 +195,7 @@ internal static class CandidateUtilityEndpoints
                     : "no_candidate_recommendation",
                 ManualPinReason: profile.ActualLaunchScope
                     ? ManualSelectionGate.GetUserPinReason(profile.RouteRole!, profile.AutoProfile!) : null,
-                DecodeSpeed: result.DecodeSpeed)
+                DecodeSpeed: evidence.ReadCurrentComparisonDecodeSpeed(result, cancellationToken))
             {
                 ReviewedPublisherPin = reviewedPublisherPin
             });
