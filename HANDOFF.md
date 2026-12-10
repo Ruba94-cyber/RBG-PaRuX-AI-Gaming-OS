@@ -1,3 +1,15 @@
+## 2026-12-10 -- Round-trip buffered Ollama assistant tool calls
+
+- This commit (base `6851221`) accepts the exact nested
+  function index emitted by buffered Ollama replies when
+  reusing the assistant message. A supplied index cannot
+  change position or tool-result identity; it is omitted
+  from translated OpenAI history.
+- Nine explicitly named direct allowlist cases and seven
+  plan contracts passed. The baseline rejected the exact
+  earlier reply. Two sources parsed. No tool ran; live
+  Ollama clients and native providers were NOT RUN.
+
 ## 2026-12-10 -- Support exact terminal newline changes in selective review
 
 - This commit (base `b02111c`) recognizes Git's exact

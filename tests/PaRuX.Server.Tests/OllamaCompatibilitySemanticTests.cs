@@ -1,14 +1,14 @@
 ﻿using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
 
 public sealed class OllamaCompatibilitySemanticTests
 {
-    private static readonly Type EndpointType = typeof(PaRuX.Server.ApiKeyService).Assembly
-        .GetType("PaRuX.Server.OllamaCompatibilityEndpoints")!;
+    private static readonly Type EndpointType = typeof(PaRuX.Server.OllamaCompatibilityEndpoints);
     private static readonly Type StreamTranslatorType = typeof(PaRuX.Server.ApiKeyService).Assembly
         .GetType("PaRuX.Server.OllamaStreamTranslator")!;
 
@@ -228,6 +228,61 @@ public sealed class OllamaCompatibilitySemanticTests
         Assert.Equal(4, root.GetProperty("eval_count").GetInt32());
         Assert.Equal("Turin", root.GetProperty("message").GetProperty("tool_calls")[0]
             .GetProperty("function").GetProperty("arguments").GetProperty("city").GetString());
+    }
+
+    [Fact]
+    public void Buffered_tool_calls_round_trip_with_native_indices_and_correlate_the_follow_up_results()
+    {
+        MethodInfo frame = EndpointType.GetMethod("FrameFromOpenAi", BindingFlags.NonPublic | BindingFlags.Static)!;
+        const string provider = """
+        {"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[
+          {"id":"a","type":"function","function":{"name":"weather","arguments":"{\"city\":\"Turin\"}"}},
+          {"id":"b","type":"function","function":{"name":"clock","arguments":"{\"zone\":\"UTC\"}"}}
+        ]}}]}
+        """;
+        string nativeReply = (string)frame.Invoke(null, new object?[]
+        {
+            "parux-main", "2026-09-10T10:00:00Z", provider, false, false, false, null
+        })!;
+        JsonNode assistant = JsonNode.Parse(nativeReply)!["message"]!.DeepClone();
+        Assert.Equal(0, assistant["tool_calls"]![0]!["function"]!["index"]!.GetValue<int>());
+        Assert.Equal(1, assistant["tool_calls"]![1]!["function"]!["index"]!.GetValue<int>());
+
+        // The client simply reuses the received assistant Message and adds tool results.
+        var followUp = new JsonObject
+        {
+            ["model"] = "parux-main", ["stream"] = false,
+            ["messages"] = new JsonArray(
+                new JsonObject { ["role"] = "user", ["content"] = "Weather and time?" },
+                assistant,
+                new JsonObject { ["role"] = "tool", ["tool_name"] = "clock", ["content"] = "12:00" },
+                new JsonObject { ["role"] = "tool", ["tool_name"] = "weather", ["content"] = "sunny" })
+        };
+        using JsonDocument translated = JsonDocument.Parse(Translate(followUp.ToJsonString()));
+        JsonElement messages = translated.RootElement.GetProperty("messages");
+        JsonElement calls = messages[1].GetProperty("tool_calls");
+        Assert.Equal(calls[0].GetProperty("id").GetString(), messages[3].GetProperty("tool_call_id").GetString());
+        Assert.Equal(calls[1].GetProperty("id").GetString(), messages[2].GetProperty("tool_call_id").GetString());
+        Assert.False(calls[0].GetProperty("function").TryGetProperty("index", out _));
+        Assert.False(calls[1].GetProperty("function").TryGetProperty("index", out _));
+        using JsonDocument arguments = JsonDocument.Parse(calls[0].GetProperty("function").GetProperty("arguments").GetString()!);
+        Assert.Equal("Turin", arguments.RootElement.GetProperty("city").GetString());
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("1")]
+    [InlineData("0.5")]
+    [InlineData("\"0\"")]
+    public void An_ambiguous_or_malformed_native_index_cannot_rebind_the_call(string index)
+    {
+        string body = """
+        {"model":"parux-main","stream":false,"messages":[{"role":"assistant","tool_calls":[
+          {"type":"function","function":{"name":"weather","arguments":{},"index":INDEX}}
+        ]}]}
+        """.Replace("INDEX", index, StringComparison.Ordinal);
+
+        Assert.Contains("zero-based tool position", TranslateFailure(body).Message, StringComparison.Ordinal);
     }
 
     [Fact]

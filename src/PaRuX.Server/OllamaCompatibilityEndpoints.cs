@@ -756,7 +756,12 @@ public static class OllamaCompatibilityEndpoints
             string? type = ReadOptionalString(call, "type");
             if (type != null && !string.Equals(type, "function", StringComparison.Ordinal))
                 throw Unsupported("tool_call type '" + type + "'");
-            ValidateSupportedFields(function, new HashSet<string>(StringComparer.Ordinal) { "name", "arguments" }, "tool_call.function");
+            ValidateSupportedFields(function, new HashSet<string>(StringComparer.Ordinal) { "name", "arguments", "index" }, "tool_call.function");
+            // The buffered Ollama response includes this positional index. Native clients
+            // can replay it unchanged, but it must not reorder or rebind a tool call.
+            if (function["index"] is JsonNode index
+                && (index is not JsonValue indexValue || !indexValue.TryGetValue(out int position) || position != result.Count))
+                throw new OllamaCompatibilityException("tool_call.function.index must match the zero-based tool position");
             string name = RequireString(function, "name");
             JsonNode? argumentsNode = function["arguments"];
             string arguments = argumentsNode switch
