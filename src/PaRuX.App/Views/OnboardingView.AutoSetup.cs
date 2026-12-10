@@ -217,49 +217,12 @@ namespace PaRuX.Views
                 // Microsoft Store edition: never offer to download a runtime; the bundled baseline engine is used.
                 if (!PaRuX.Contracts.StoreEditionPolicy.AllowsExecutableDownloads) return info;
 
-                ComponentStatus? cuda = text.FirstOrDefault(c => c.Id == "llama-server-cuda");
-                bool nvidia = (await TryHardwareAsync(ct))?.GpuAdapters.Any(a =>
-                    !a.IsSoftware && a.Name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)) == true;
-
-                if (active == null && nvidia && cuda is { Skipped: false })
-                {
-                    // An NVIDIA GPU runs the CUDA build; Vulkan would pick whichever adapter enumerates first.
-                    info.Offer = new AutoSetupRuntimeOffer
-                    {
-                        ComponentId = "llama-server-cuda",
-                        Title = cuda.DisplayName,
-                        Reason = "An NVIDIA GPU was found. PaRuX will install the CUDA runtime that matches it.",
-                        Required = true
-                    };
-                    return info;
-                }
-
-                if (active == null)
-                {
-                    ComponentStatus? baseline = text.FirstOrDefault(c => c.Id == "llama-server-vulkan");
-                    info.Offer = new AutoSetupRuntimeOffer
-                    {
-                        ComponentId = "llama-server-vulkan",
-                        Title = baseline?.DisplayName ?? T("llama.cpp Vulkan runtime", "Runtime llama.cpp Vulkan"),
-                        Reason = "No text runtime was found. PaRuX can install its Vulkan runtime.",
-                        Required = true
-                    };
-                    return info;
-                }
-
-                // Optional accelerator: only for an NVIDIA GPU with no CUDA runtime yet and never
-                // when the user skipped it. It is offered, not installed, until the user confirms.
-                if (cuda is { Detected: false, Skipped: false } && nvidia)
-                {
-                    info.Offer = new AutoSetupRuntimeOffer
-                    {
-                        ComponentId = "llama-server-cuda",
-                        Title = cuda.DisplayName,
-                        Reason = UiText.Pick("An NVIDIA GPU was found. The CUDA build is usually faster than the bundled Vulkan one. ", "È stata trovata una GPU NVIDIA. La versione CUDA di solito è più veloce di quella Vulkan inclusa. ")
-                            + UiText.Pick("Your current runtime keeps working if you decline.", "Se rifiuti, il motore attuale continua a funzionare.")
-                    };
-                }
-
+                // Do not probe a CUDA preference unless Core actually offers
+                // installation of that missing, PaRuX-managed component.
+                bool nvidia = AutoSetupRuntimeSelection.FindInstallable(text, "llama-server-cuda") != null
+                    && (await TryHardwareAsync(ct))?.GpuAdapters.Any(a =>
+                        !a.IsSoftware && a.Name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)) == true;
+                info.Offer = AutoSetupRuntimeSelection.Offer(text, active, nvidia, PaRuX.Contracts.StoreEditionPolicy.AllowsExecutableDownloads);
                 return info;
             }
 
@@ -282,11 +245,22 @@ namespace PaRuX.Views
             public async Task InstallRuntimeAsync(
                 AutoSetupRuntimeOffer offer, IProgress<InstallProgressPresentation> progress, CancellationToken ct)
             {
+                async Task RequireCurrentInstallOfferAsync()
+                {
+                    List<ComponentStatus> components = await RuntimeManagerClient.Current.GetComponentsAsync(ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (!AutoSetupRuntimeSelection.InstallOfferStillCurrent(components, offer,
+                        PaRuX.Contracts.StoreEditionPolicy.AllowsExecutableDownloads))
+                        throw new InvalidOperationException("The selected runtime install is no longer available. Review Components before retrying.");
+                }
+
                 string backend = ComponentLifecyclePresenter.BackendForComponent(offer.ComponentId)
                     ?? throw new InvalidOperationException("This component has no PaRuX-managed installer.");
+                await RequireCurrentInstallOfferAsync().ConfigureAwait(false);
                 List<RuntimeBuildOption> builds = await RuntimeManagerClient.Current.GetAvailableBuildsAsync(backend, ct);
                 RuntimeBuildOption build = builds.FirstOrDefault(b => b.Recommended) ?? builds.FirstOrDefault()
                     ?? throw new InvalidOperationException("No compatible Windows build is currently published for " + offer.Title + ".");
+                await RequireCurrentInstallOfferAsync().ConfigureAwait(false);
                 RuntimeInstallStatus started = await RuntimeManagerClient.Current.StartInstallAsync(backend, build.Tag, build.Variant, ct);
                 RuntimeInstallStatus final = await RuntimeManagerClient.Current.WaitForInstallAsync(
                     started.Id, status => progress.Report(InstallProgressPresenter.Present(status, offer.Title)), ct);

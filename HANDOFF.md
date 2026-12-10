@@ -1,3 +1,16 @@
+## 2026-12-10 -- Use only an exact current managed runtime offer during Simple setup
+
+- This commit (base `e3f59d5`) ends synthesized CUDA/Vulkan install
+  offers from missing or ambiguous inventory. Simple setup needs
+  one affirmative exact managed component and rechecks it after
+  consent and immediately before the existing queue request.
+  Installed/user-managed runtimes, Store restrictions and
+  explicit owner confirmation remain unchanged.
+- Twenty-three explicitly named inert offer and setup cases and
+  seven plan contracts passed. No provider lookup, installation,
+  runtime launch or native UI was exercised. Changes remain local
+  while the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Preserve unclaimed Ctrl+1 and Ctrl+2 input across workspace restrictions
 
 - This commit (base `c5e99c9`) resolves existing Chat and Games

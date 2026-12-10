@@ -92,6 +92,48 @@ namespace PaRuX.Services
                 ?? text.FirstOrDefault(c => c.Detected && c.Id != "llama-server-cpu")
                 ?? text.FirstOrDefault(c => c.Detected);
         }
+        internal static ComponentStatus? FindInstallable(IEnumerable<ComponentStatus> components, string id)
+        {
+            ComponentStatus[] matches = components.Where(c => c.Id == id).Take(2).ToArray();
+            return matches is [{ Detected: false, Skipped: false, Ownership: ComponentOwnership.PARUX_MANAGED } item]
+                && item.Actions?.Contains("install", StringComparer.Ordinal) == true ? item : null;
+        }
+
+        internal static bool InstallOfferStillCurrent(IReadOnlyList<ComponentStatus> components,
+            AutoSetupRuntimeOffer offer, bool executableDownloadsAllowed)
+        {
+            ComponentStatus? active = Select(components);
+            return executableDownloadsAllowed && active?.Ownership != ComponentOwnership.USER_MANAGED
+                && offer.Required == (active is null) && FindInstallable(components, offer.ComponentId) is not null;
+        }
+
+        internal static AutoSetupRuntimeOffer? Offer(
+            IEnumerable<ComponentStatus> components, ComponentStatus? active, bool nvidia, bool executableDownloadsAllowed)
+        {
+            if (!executableDownloadsAllowed || active?.Ownership == ComponentOwnership.USER_MANAGED) return null;
+            if (nvidia && FindInstallable(components, "llama-server-cuda") is { } cuda)
+                return new AutoSetupRuntimeOffer
+                {
+                    ComponentId = cuda.Id,
+                    Title = cuda.DisplayName,
+                    Required = active is null,
+                    Reason = active is null
+                        ? UiText.Pick("An NVIDIA GPU was found. PaRuX can install the matching CUDA runtime after confirmation.",
+                            "È stata trovata una GPU NVIDIA. Dopo la conferma PaRuX può installare il runtime CUDA compatibile.")
+                        : UiText.Pick("An NVIDIA GPU was found. CUDA is optional; your current runtime is kept if you decline.",
+                            "È stata trovata una GPU NVIDIA. CUDA è facoltativo: se rifiuti, mantieni il runtime attuale.")
+                };
+            if (active is null && FindInstallable(components, "llama-server-vulkan") is { } vulkan)
+                return new AutoSetupRuntimeOffer
+                {
+                    ComponentId = vulkan.Id,
+                    Title = vulkan.DisplayName,
+                    Required = true,
+                    Reason = UiText.Pick("No text runtime was found. PaRuX can install its Vulkan runtime after confirmation.",
+                        "Non è stato trovato un runtime di testo. Dopo la conferma PaRuX può installare il suo runtime Vulkan.")
+                };
+            return null;
+        }
     }
 
     public sealed class AutoSetupRuntimeInfo
