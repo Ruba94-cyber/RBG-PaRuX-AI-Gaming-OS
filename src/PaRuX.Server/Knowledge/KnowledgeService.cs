@@ -242,11 +242,14 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     /// <summary>Single-source lookup; null means that exact scope cannot be used,
     /// never that the caller should fall back to the full index.</summary>
-    internal IReadOnlyList<KnowledgeHit>? SearchSingleSource(string sourceId, string query, KnowledgeSearchMode mode, int topK)
+    internal IReadOnlyList<KnowledgeHit>? SearchSingleSource(string sourceId, string query, KnowledgeSearchMode mode, int topK,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (!IsExplicitSearchSourceId(sourceId)) return null;
         if (!_sources.IsEnabledSource(sourceId)) return null;
-        IReadOnlyList<KnowledgeHit> hits = Index.Search(query, mode, Math.Clamp(topK, 1, 50), [sourceId]);
+        IReadOnlyList<KnowledgeHit> hits = Index.Search(query, mode, Math.Clamp(topK, 1, 50), [sourceId], ct);
+        ct.ThrowIfCancellationRequested();
         // A source removed or disabled while a search was running must not return stale results.
         return _sources.IsEnabledSource(sourceId) ? hits : null;
     }
@@ -694,25 +697,28 @@ public static class KnowledgeEndpoints
                 return Results.Json(new { state = "unknown" }, statusCode: StatusCodes.Status503ServiceUnavailable);
             }
         }).RequireDesktopOwner();
-        app.MapGet("/api/v1/knowledge/search", (string q, string? mode, int? k, string? workspace, KnowledgeJobService svc, WebKnowledgeSources web) =>
+        app.MapGet("/api/v1/knowledge/search", (string q, string? mode, int? k, string? workspace,
+            KnowledgeJobService svc, WebKnowledgeSources web, CancellationToken ct) =>
         {
+            ct.ThrowIfCancellationRequested();
             var m = Enum.TryParse(mode, true, out KnowledgeSearchMode parsed) ? parsed : KnowledgeSearchMode.Auto;
             // An explicit mode is honoured; "auto" (the default) follows the workspace's chosen retrieval mode.
             if (string.IsNullOrWhiteSpace(mode) || m == KnowledgeSearchMode.Auto) m = svc.ResolveSearch(workspace).Mode;
-            IReadOnlyList<KnowledgeHit> hits = svc.Index.Search(q ?? string.Empty, m, Math.Clamp(k ?? 10, 1, 50), svc.EnabledSourceIds());
+            IReadOnlyList<KnowledgeHit> hits = svc.Index.Search(q ?? string.Empty, m, Math.Clamp(k ?? 10, 1, 50), svc.EnabledSourceIds(), ct);
             return SearchResult(hits, web);
         });
         // A separate route prevents an older Core from ignoring the selected source and searching everything.
         app.MapGet("/api/v1/knowledge/search-in-source", (string q, string? mode, int? k, string? sourceId,
-            HttpContext http, KnowledgeJobService svc, WebKnowledgeSources web) =>
+            HttpContext http, KnowledgeJobService svc, WebKnowledgeSources web, CancellationToken ct) =>
         {
+            ct.ThrowIfCancellationRequested();
             http.Response.Headers.CacheControl = "no-store";
             if (!KnowledgeJobService.IsExplicitSearchSourceId(sourceId) || http.Request.Query["sourceId"].Count != 1)
                 return Results.BadRequest(new { error = "Choose one indexed source." });
             var m = Enum.TryParse(mode, true, out KnowledgeSearchMode parsed) && Enum.IsDefined(parsed)
                 ? parsed : KnowledgeSearchMode.Auto;
             if (m == KnowledgeSearchMode.Auto) m = svc.ResolveSearch(null).Mode;
-            return svc.SearchSingleSource(sourceId!, q, m, k ?? 10) is { } hits
+            return svc.SearchSingleSource(sourceId!, q, m, k ?? 10, ct) is { } hits
                 ? SearchResult(hits, web)
                 : Results.Conflict(new { error = "That folder is no longer available for search. No other folder was searched." });
         }).RequireDesktopOwner();

@@ -258,7 +258,7 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
                 var scores = VectorScores(c, query, topK, sources, provider, relevanceThreshold, ct, partitions);
                 var exactHits = new Dictionary<long, KnowledgeHit>();
                 foreach (var hit in scores)
-                    Hydrate(c, hit.Id, hit.Score, "semantic", sources, exactHits);
+                    Hydrate(c, hit.Id, hit.Score, "semantic", sources, exactHits, ct);
                 if (exactHits.Count != scores.Count || a.Revision != AnnRevision(c) || GamingActive() ||
                     !_embedder.IsAvailable || _embedder.Identity.StableKey != provider) return null;
                 return exactHits.Values.OrderByDescending(h => h.Score).ThenBy(h => h.ChunkId).ToList();
@@ -273,7 +273,7 @@ WHERE k.embedding IS NOT NULL AND k.embed_key=$embedKey"
             {
                 ct.ThrowIfCancellationRequested();
                 if (!long.TryParse(hit.Id, NumberStyles.None, CultureInfo.InvariantCulture, out long id)) return null;
-                Hydrate(c, id, hit.Similarity, "semantic", sources, hits);
+                Hydrate(c, id, hit.Similarity, "semantic", sources, hits, ct);
             }
             AfterGraphSemanticHydrationForTests?.Invoke();
             if (hits.Count != topK || a.Revision != AnnRevision(c) || GamingActive() ||

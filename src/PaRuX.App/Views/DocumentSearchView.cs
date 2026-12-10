@@ -54,6 +54,7 @@ namespace PaRuX.Views
         private readonly Button _clearSearchScope = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private (string Id, string Path)? _selectedSearchSource;
         private CancellationTokenSource? _activeSearch;
+        private readonly ContentControl _searchStop = new() { Visibility = Visibility.Collapsed };
         private readonly DocumentSearchOpenFeedback _openFeedback = new();
         private bool _hasSearchFeedback;
         private bool _shown;
@@ -195,6 +196,7 @@ namespace PaRuX.Views
             row.Children.Add(_mode);
             row.Children.Add(go);
             root.Children.Add(row);
+            root.Children.Add(_searchStop);
             AutomationProperties.SetAutomationId(_status, "DocSearch_Status_Text");
             root.Children.Add(_status);
             var chatHint = new TextBlock
@@ -691,7 +693,31 @@ namespace PaRuX.Views
         {
             CancellationTokenSource? active = _activeSearch;
             _activeSearch = null;
-            active?.Cancel();
+            HideSearchStop();
+            try { active?.Cancel(); }
+            catch (AggregateException) { /* The displayed request is already retired. */ }
+        }
+
+        private void HideSearchStop()
+        {
+            _searchStop.Content = null;
+            _searchStop.Visibility = Visibility.Collapsed;
+        }
+
+        private void OfferSearchStop(CancellationTokenSource search)
+        {
+            var offer = new DocumentSearchStopOffer(search);
+            var stop = new Button { Content = T("Stop search", "Ferma ricerca"), MinHeight = 44 };
+            AutomationProperties.SetAutomationId(stop, "DocSearch_StopSearch_Button");
+            stop.Click += (_, _) =>
+            {
+                if (!_shown || !ReferenceEquals(_searchStop.Content, stop)) return;
+                if (offer.TryStop(_activeSearch, CancelSearch) && _shown && _activeSearch is null)
+                    _status.Text = T("Search cancelled here. Late results are ignored. Search again when ready.",
+                        "Ricerca annullata qui. I risultati tardivi vengono ignorati. Puoi cercare di nuovo.");
+            };
+            _searchStop.Content = stop;
+            _searchStop.Visibility = Visibility.Visible;
         }
 
         private async Task<string?> ReviewCorporateOriginalAsync(string path, Func<bool> isCurrent)
@@ -725,6 +751,7 @@ namespace PaRuX.Views
             if (!_shown || q.Length == 0 || _activeSearch is not null) return;
             using var search = new CancellationTokenSource();
             _activeSearch = search;
+            OfferSearchStop(search);
             _hasSearchFeedback = true;
             string? sourceId = _selectedSearchSource?.Id;
             _openFeedback.RetireResults();
@@ -809,7 +836,14 @@ namespace PaRuX.Views
             {
                 if (ReferenceEquals(_activeSearch, search)) _status.Text = T("Search failed: ", "Ricerca non riuscita: ") + ex.Message;
             }
-            finally { if (ReferenceEquals(_activeSearch, search)) _activeSearch = null; }
+            finally
+            {
+                if (ReferenceEquals(_activeSearch, search))
+                {
+                    _activeSearch = null;
+                    HideSearchStop();
+                }
+            }
         }
     }
 }

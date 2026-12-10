@@ -1,3 +1,8 @@
+## 2026-12-10 -- Stop the exact current offline document search
+
+- This commit (base `6d45b13`) adds a Stop action only for the current Document Search request. It keeps the filters and retires its late results. Core propagates request cancellation through both search routes, candidate reads and result hydration without promising interruption of an executing call.
+- Six named direct cases and one source-linked SQLite fixture passed, plus seven plan contracts. Core/App syntax parsed. Actual WinUI, HTTP, ONNX and Windows cancellation: NOT RUN.
+
 ## 2026-12-10 -- Reconfirm Playnite and game ownership before exposing a controller profile
 
 - This commit (base `d537790`) reconfirms the exact live game and owning Playnite root after profile registration and brackets publication against the same controller binding. Missing evidence is unknown, not a game exit; this adds no routing authority or polling schedule.
