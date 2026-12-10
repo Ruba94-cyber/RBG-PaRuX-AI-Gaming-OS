@@ -5,7 +5,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid);
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false);
 
 internal static class ComicStoryChat
 {
@@ -21,6 +21,13 @@ internal static class ComicStoryChat
     internal static ComicStoryCommand? Parse(string text)
     {
         text = text.Trim();
+        foreach (var prefix in new[] { "Rewrite the comic ending:", "Riscrivi il finale del fumetto:" })
+            if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                string guidance = text[prefix.Length..].Trim();
+                return new(guidance, 0, false, ComicStoryDraft.ValidLine(guidance, 600), ReviseEnding: true);
+            }
+
         foreach (var prefix in new[] { "Discuss the comic story:", "Parliamo del fumetto:" })
             if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {

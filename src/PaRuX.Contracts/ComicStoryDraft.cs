@@ -37,6 +37,55 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         return true;
     }
 
+    public const int MaximumEndingLength = 480;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasEditableEnding => IsValid(Panels?.Length ?? 0) && EndingStart(Narrative) > 0;
+
+    /// <summary>Keep the opening byte-for-byte; a rewrite changes one final sentence, never any panel data.</summary>
+    public ComicStoryDraft? RewriteEnding(string? ending)
+    {
+        if (!HasEditableEnding || !IsSingleSentence(ending)) return null;
+        int boundary = EndingStart(Narrative);
+        string revised = Narrative[..boundary] + ending;
+        return revised.Length <= 2200 && revised != Narrative
+            ? this with { Narrative = revised, Panels = Panels.ToArray() } : null;
+    }
+
+    private static int EndingStart(string narrative)
+    {
+        // Only an explicit sentence boundary followed by whitespace is usable.
+        // Never split a single sentence or silently rewrite the whole narrative.
+        if (narrative.Length < 4 || narrative[^1] is not ('.' or '!' or '?')) return -1;
+        for (int i = narrative.Length - 2; i >= 1; i--)
+        {
+            if (narrative[i] is not ('.' or '!' or '?') || narrative[i + 1] != ' ') continue;
+            int start = i + 2;
+            while (start < narrative.Length && narrative[start] == ' ') start++;
+            if (start == narrative.Length || !char.IsUpper(narrative[start]) || narrative[i - 1] is '.' or '!' or '?')
+                return -1;
+            if (narrative[i] == '.')
+            {
+                int wordStart = i - 1;
+                while (wordStart > 0 && char.IsLetter(narrative[wordStart - 1])) wordStart--;
+                string prior = narrative[wordStart..i].ToLowerInvariant();
+                if (prior.Length <= 1 || prior is "mr" or "mrs" or "ms" or "dr" or "st" or "sr" or "vs"
+                    or "sig" or "dott" or "prof" or "ecc" or "etc") return -1;
+            }
+            return start;
+        }
+        return -1;
+    }
+
+    private static bool IsSingleSentence(string? value)
+    {
+        if (value is null || !ValidLine(value, MaximumEndingLength) || !char.IsUpper(value[0])
+            || value[^1] is not ('.' or '!' or '?')) return false;
+        for (int i = 0; i < value.Length - 1; i++)
+            if (value[i] is '.' or '!' or '?') return false;
+        return true;
+    }
+
     public static ComicStoryDraft? Read(string? json, int count)
     {
         if (json is null || json.Length is 0 or > 16_384) return null;
@@ -59,5 +108,7 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         && names.All(name => value.TryGetProperty(name, out _));
 }
 
-public sealed record ComicStoryRequest(string RequestId, string Subject, int PanelCount, ComicStoryDraft? DiscussDraft = null);
-public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft, string? Reply);
+public sealed record ComicStoryRequest(string RequestId, string Subject, int PanelCount, ComicStoryDraft? DiscussDraft = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReviseEnding = false);
+public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft, string? Reply,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool EndingRevision = false);

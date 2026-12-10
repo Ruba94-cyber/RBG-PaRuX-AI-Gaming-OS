@@ -36,11 +36,12 @@ public sealed partial class ChatSession
             return;
         }
         string? pinId = pinnedImage?.Id;
-        var previous = command.Discuss ? owner.Messages.LastOrDefault(message =>
+        bool usesDraft = command.Discuss || command.ReviseEnding;
+        var previous = usesDraft ? owner.Messages.LastOrDefault(message =>
             message.Role == "assistant" && message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
             && ChatCharacterReferencePolicy.IsOwnedBy(owner, message)) : null;
         ComicStoryDraft? draft = previous?.ComicStory;
-        if (command.Discuss && (draft is null || !draft.IsValid(draft.Panels?.Length ?? 0)
+        if (usesDraft && (draft is null || !draft.IsValid(draft.Panels?.Length ?? 0)
             || previous!.CharacterStoryLifecycleParentId != pinId || previous.CharacterReferenceDigest != digest))
         {
             RecordStoryNotice(T("Draft a comic story for the current chat reference first.",
@@ -48,10 +49,19 @@ public sealed partial class ChatSession
             return;
         }
 
+        string? parentId = previous?.MessageId;
+        if (command.ReviseEnding && (!LocalStoryboardRenderArchive.IsCanonicalId(parentId) || draft?.HasEditableEnding != true))
+        {
+            RecordStoryNotice(T("This draft has no distinct final sentence to replace. The story and panels were kept.",
+                "La bozza non ha una frase finale distinta da sostituire. Storia e vignette sono rimaste invariate."), error: true);
+            return;
+        }
+
         using var work = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         _cts = work;
         IsBusy = true;
-        Status = command.Discuss ? T("Discussing the comic locally…", "Discussione del fumetto in locale…")
+        Status = command.ReviseEnding ? T("Rewriting the final sentence locally…", "Riscrittura locale della frase finale…")
+            : command.Discuss ? T("Discussing the comic locally…", "Discussione del fumetto in locale…")
             : T("Drafting ordered comic panels locally…", "Creazione locale delle vignette in ordine…");
         var gaming = GamingManager.Current;
         EventHandler gamingChanged = (_, _) =>
@@ -65,7 +75,7 @@ public sealed partial class ChatSession
         bool ScopeCurrent() => ReferenceEquals(owner, Conversation) && !owner.IsIncognito
             && owner.Messages.Count == count && ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
             && pinId == pinnedImage?.Id && digest == pin?.CharacterReferenceDigest && !gaming.IsActive
-            && (!command.Discuss || (previous is not null && owner.Messages.Contains(previous)
+            && (!usesDraft || (previous is not null && previous.MessageId == parentId && owner.Messages.Contains(previous)
                 && ReferenceEquals(draft, previous.ComicStory) && previous.CharacterStoryLifecycleParentId == pinId
                 && previous.CharacterReferenceDigest == digest));
         bool MayPublish() => ScopeCurrent() && ReferenceEquals(_cts, work) && !work.IsCancellationRequested;
@@ -73,7 +83,7 @@ public sealed partial class ChatSession
         {
             if (!MayPublish()) return;
             var request = new ComicStoryRequest(Guid.NewGuid().ToString("N"), command.Text,
-                draft?.Panels?.Length ?? command.Count, draft);
+                draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding);
             ComicStoryResponse? result = await RequestComicStoryAsync(request, work.Token);
             if (!MayPublish()) return;
             if (result is null)
@@ -82,21 +92,25 @@ public sealed partial class ChatSession
                     "Il modello di testo locale gestito non ha restituito la bozza richiesta. Nessuna modifica effettuata."), error: true);
                 return;
             }
+            ComicStoryDraft? updated = command.ReviseEnding ? draft!.RewriteEnding(result.Reply) : result.Draft;
+            if (command.ReviseEnding && updated is null) return;
             var answer = new ChatMessage
             {
                 Role = "assistant",
-                Content = result.Draft is { } newDraft ? FormatComicDraft(newDraft) : result.Reply!,
+                Content = updated is { } newDraft ? FormatComicDraft(newDraft, command.ReviseEnding) : result.Reply!,
                 MessageId = Guid.NewGuid().ToString("N"),
                 CharacterReferenceAction = command.Discuss ? ChatCharacterReferencePolicy.StoryComicDiscussion
                     : ChatCharacterReferencePolicy.StoryComicDraft,
                 CharacterReferenceOwnerId = owner.Id,
                 CharacterStoryLifecycleParentId = pinId,
                 CharacterReferenceDigest = digest,
-                ComicStory = result.Draft
+                CharacterStoryPromptEditId = command.ReviseEnding ? parentId : null,
+                ComicStory = updated
             };
             var user = new ChatMessage
             {
-                Role = "user", Content = command.Discuss ? T("Discuss the comic story: ", "Parliamo del fumetto: ") + command.Text
+                Role = "user", Content = command.ReviseEnding ? T("Rewrite the comic ending: ", "Riscrivi il finale del fumetto: ") + command.Text
+                    : command.Discuss ? T("Discuss the comic story: ", "Parliamo del fumetto: ") + command.Text
                     : T($"Create a comic story about {command.Text} with {command.Count} panels.",
                         $"Crea una storia su {command.Text} con {command.Count} immagini a fumetto."),
                 MessageId = Guid.NewGuid().ToString("N"),
@@ -147,7 +161,7 @@ public sealed partial class ChatSession
         }
     }
 
-    private static string FormatComicDraft(ComicStoryDraft draft)
+    private static string FormatComicDraft(ComicStoryDraft draft, bool revised = false)
     {
         var text = new StringBuilder().AppendLine(draft.Title).AppendLine()
             .AppendLine(draft.Narrative).AppendLine()
@@ -155,8 +169,13 @@ public sealed partial class ChatSession
         foreach (var panel in draft.Panels)
             text.AppendLine().AppendLine($"{panel.Number}. {panel.Caption}")
                 .AppendLine(T("Image description: ", "Descrizione immagine: ") + panel.ImagePrompt);
-        return text.AppendLine().Append(T("Text draft only. No images were generated. Say “Discuss the comic story:” followed by your question.",
-            "Solo bozza testuale. Non sono state generate immagini. Scrivi «Parliamo del fumetto:» seguito dalla tua domanda.")).ToString();
+        if (revised)
+            text.AppendLine().AppendLine(T("Only the final sentence changed. The previous draft, captions, image descriptions and any existing images were kept.",
+                "È cambiata solo la frase finale. La bozza precedente, le didascalie, le descrizioni e le eventuali immagini restano invariate."));
+        else
+            text.AppendLine().AppendLine(T("Text draft only. No images were generated.", "Solo bozza testuale. Non sono state generate immagini."));
+        return text.Append(T("Say “Discuss the comic story:” to ask a question or “Rewrite the comic ending:” to replace the final sentence.",
+            "Scrivi «Parliamo del fumetto:» per fare una domanda o «Riscrivi il finale del fumetto:» per cambiare la frase finale.")).ToString();
     }
 
     private static async Task<ComicStoryResponse?> RequestComicStoryAsync(ComicStoryRequest input, CancellationToken ct)
@@ -177,6 +196,9 @@ public sealed partial class ChatSession
         var exact = await response.Content.ReadFromJsonAsync<ComicStoryResponse>(
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { AllowDuplicateProperties = false }, ct);
         if (exact?.RequestId != input.RequestId || PaRuXServerController.TryReadReviewedCoreIdentity() != core) return null;
+        if (exact.EndingRevision != input.ReviseEnding) return null;
+        if (input.ReviseEnding)
+            return exact.Draft is null && input.DiscussDraft?.RewriteEnding(exact.Reply) is not null ? exact : null;
         return input.DiscussDraft is null
             ? exact.Reply is null && exact.Draft?.IsValid(input.PanelCount) == true ? exact : null
             : exact.Draft is null && ComicStoryDraft.ValidLine(exact.Reply, 1600) ? exact : null;
