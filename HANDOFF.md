@@ -1,3 +1,17 @@
+## 2026-12-10 -- Preserve original Internet admission for guided ComfyUI setup
+
+- This commit (base `7c959fb`) binds the existing release query and
+  exact child install to the original admitted Internet epoch rather
+  than the permission available later when the queue drains.
+  Interrupted children report terminal guidance. Revocation does
+  not claim cancellation; owner Stop addresses only its own child.
+  Offline verification and already installed paths are unchanged.
+- Eighteen explicitly named inert setup/permission checks and seven
+  plan contracts passed. Actual publisher transport, downloading,
+  Windows Gaming and runtime installation: NOT RUN.
+- The previous 19 held source commits were integrated and exact-tree
+  verified on `7c959fb`; earlier local-only notes are historical.
+
 ## 2026-12-10 -- Restrict quick actions to their exact current workspace and chat
 
 - This commit (base `6b874f1`) uses the same workspace policy for the

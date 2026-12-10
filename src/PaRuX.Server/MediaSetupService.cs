@@ -20,7 +20,8 @@ public sealed class MediaSetupService
     private readonly MediaSetupInventoryCache<SpeechEngineStatus> _speechStatus = new();
     private readonly MediaSetupInventoryCache<ThreedEngineStatus> _threedStatus = new();
     private readonly object _gate = new();
-    private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly, CancellationToken InternetEpoch, string? VerificationStamp);
+    private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly, CancellationToken InternetEpoch,
+        string? VerificationStamp, CancellationToken ComfyInternetEpoch);
     private readonly Queue<SetupRequest> _queuedTypes = new();
     private CancellationTokenSource? _cts;
     // True from the moment a run is started until the drain under _gate finds nothing queued. Decisions read this flag
@@ -309,12 +310,15 @@ public sealed class MediaSetupService
     {
         type = NormalizeType(type);
         // Retain the permission from admission, even when this request waits behind another setup.
-        CancellationToken epoch = discover && !verifyOnly && (SharesComfyUi(type) || type is "cutout" or "speech" or "3d")
-            ? _internet.SwitchOffToken : CancellationToken.None;
+        bool supportsComfy = !verifyOnly && SharesComfyUi(type);
+        bool bindOtherSetup = discover && !verifyOnly && (supportsComfy || type is "cutout" or "speech" or "3d");
+        CancellationToken currentEpoch = supportsComfy || bindOtherSetup ? _internet.SwitchOffToken : CancellationToken.None;
+        CancellationToken epoch = bindOtherSetup ? currentEpoch : CancellationToken.None;
         bool discoverSetup = discover && !(verifyOnly && type == "music");
         MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discoverSetup) : null;
         var request = new SetupRequest(type, discoverSetup, checkpointOffer, verifyOnly, epoch,
-            verifyOnly && type == "music" ? current?.CompanionInventoryStamp : null);
+            verifyOnly && type == "music" ? current?.CompanionInventoryStamp : null,
+            supportsComfy ? currentEpoch : CancellationToken.None);
         if (verifyOnly && !CanVerifyOnly(current!, type)) return InventoryChanged();
         if (current?.Steps.FirstOrDefault(step => RequiresInternetEpoch(request, step)) is not null
             && !IsCurrentInternetEpoch(request))
@@ -482,7 +486,8 @@ public sealed class MediaSetupService
                     else if (step.Id == MediaSetupPlanner.MusicStepId) await InstallMusicModelAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.ThreedStepId) await InstallThreedAsync(step, stepTimeout.Token, requiresInternet ? request.InternetEpoch : null);
                     else if (step.Id == MediaSetupPlanner.SpeechStepId) await InstallSpeechAsync(step, stepTimeout.Token, requiresInternet ? request.InternetEpoch : null);
-                    else if (step.Id == MediaSetupPlanner.ComfyStepId) await InstallComfyAsync(step, stepTimeout.Token);
+                    else if (step.Id == MediaSetupPlanner.ComfyStepId)
+                        await InstallComfyAsync(step, request.ComfyInternetEpoch, stepTimeout.Token, ct);
                     else if (step.Id == MediaSetupPlanner.AssistantStepId) await DownloadAssistantAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CheckpointStepIdFor(type)) await DownloadCheckpointAsync(step, type, stepTimeout.Token);
                     else if (step.Id == companionsStepId && type == "3d")
@@ -703,28 +708,73 @@ public sealed class MediaSetupService
         }
     }
 
-    private async Task InstallComfyAsync(MediaSetupStep step, CancellationToken ct)
+    internal sealed record ComfyInstallHooks(
+        Func<RuntimeDependencyInternetAdmission, CancellationToken, Task<List<RuntimeBuildOption>>> List,
+        Func<RuntimeInstallRequest, RuntimeDependencyInternetAdmission, RuntimeInstallStatus> Create,
+        Func<string, RuntimeInstallStatus?> Get,
+        Func<string, bool> Cancel,
+        Func<CancellationToken, Task> Delay);
+    internal ComfyInstallHooks? ComfyInstallOverride { get; init; }
+
+    private async Task InstallComfyAsync(MediaSetupStep step, CancellationToken expectedEpoch,
+        CancellationToken stepToken, CancellationToken caller)
     {
-        List<RuntimeBuildOption> available = await _runtime.ListAvailableAsync("media-comfyui", ct);
-        RuntimeBuildOption? pick = available.FirstOrDefault(o => o.Recommended) ?? available.FirstOrDefault();
-        if (pick is null) throw new MediaSetupException(step.Id, "No ComfyUI release could be listed. Check the internet connection and try again.");
-        ct.ThrowIfCancellationRequested();
-        RuntimeInstallStatus job = _runtime.CreateInstall(new RuntimeInstallRequest { Backend = "media-comfyui", Tag = pick.Tag, Variant = pick.Variant });
-        while (true)
+        void RefuseWhileGaming()
         {
-            if (ct.IsCancellationRequested) { _runtime.CancelJob(job.Id); ct.ThrowIfCancellationRequested(); }
-            RuntimeInstallStatus? now = _runtime.GetJob(job.Id);
-            if (now is null) throw new MediaSetupException(step.Id, "The ComfyUI install job disappeared.");
-            Update(step.Id, "Installing ComfyUI (" + now.Stage + ").", now.BytesDownloaded, now.TotalBytes);
-            if (now.Stage == "completed") return;
-            if (now.Stage == "failed" || now.Stage == "cancelled")
-                throw new MediaSetupException(step.Id, "ComfyUI could not be installed: " + (now.Error ?? now.Stage));
-            try { await Task.Delay(1500, ct); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            if (GamingHardOffWatch.MarkerActive())
+                throw new MediaSetupException(step.Id, "ComfyUI setup is unavailable while Gaming Mode is active.");
+        }
+        stepToken.ThrowIfCancellationRequested();
+        RefuseWhileGaming();
+        RuntimeDependencyInternetAdmission admission = RuntimeDependencyInternetAdmission.Capture(_internet, expectedEpoch)
+            ?? throw new MediaSetupException(step.Id, InternetRevokedMessage);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stepToken, admission.Epoch);
+        CancellationToken ct = linked.Token;
+        ComfyInstallHooks hooks = ComfyInstallOverride ?? new(
+            (permission, token) => _runtime.ListAvailableAsync("media-comfyui", null, token, permission),
+            _runtime.CreateInstallWithAdmission, _runtime.GetJob, _runtime.CancelJob,
+            token => Task.Delay(1500, token));
+        string? ownedJob = null;
+        try
+        {
+            List<RuntimeBuildOption> available = await hooks.List(admission, ct).ConfigureAwait(false);
+            RuntimeBuildOption? pick = available.FirstOrDefault(o => o.Recommended) ?? available.FirstOrDefault();
+            ct.ThrowIfCancellationRequested();
+            if (!admission.IsCurrent) throw new MediaSetupException(step.Id, InternetRevokedMessage);
+            RefuseWhileGaming();
+            if (pick is null) throw new MediaSetupException(step.Id, "No ComfyUI release could be listed. Check the internet connection and try again.");
+            RuntimeInstallStatus job = hooks.Create(new RuntimeInstallRequest
             {
-                _runtime.CancelJob(job.Id);
-                throw;
+                Backend = "media-comfyui", Tag = pick.Tag, Variant = pick.Variant
+            }, admission);
+            ownedJob = job.Id;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                RuntimeInstallStatus? now = hooks.Get(ownedJob);
+                if (now is null || !string.Equals(now.Id, ownedJob, StringComparison.Ordinal))
+                    throw new MediaSetupException(step.Id, "The ComfyUI install job could not be confirmed.");
+                Update(step.Id, "Installing ComfyUI (" + now.Stage + ").", now.BytesDownloaded, now.TotalBytes);
+                if (now.Stage == "completed") return;
+                if (now.Stage == RuntimeInstallJobStore.InterruptedStage)
+                    throw new MediaSetupException(step.Id, "The ComfyUI install is interrupted. Check Runtime Manager and resume it explicitly if needed.");
+                if (now.Stage is "failed" or "cancelled")
+                    throw new MediaSetupException(step.Id, "ComfyUI could not be installed: " + (now.Error ?? now.Stage));
+                await hooks.Delay(ct).ConfigureAwait(false);
             }
+        }
+        catch (OperationCanceledException) when (caller.IsCancellationRequested || admission.IsCurrent)
+        {
+            // An explicit stop or timeout applies only to the exact child this
+            // call queued, not to an install observed in another session.
+            if (ownedJob is not null) hooks.Cancel(ownedJob);
+            throw;
+        }
+        catch (OperationCanceledException) when (!admission.IsCurrent)
+        {
+            // The child owns its original enable period and its own cleanup. Do
+            // not convert a recoverable permission interruption to user cancel.
+            throw new MediaSetupException(step.Id, InternetRevokedMessage);
         }
     }
 

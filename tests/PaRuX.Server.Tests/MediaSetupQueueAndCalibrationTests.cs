@@ -22,6 +22,144 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
     // ---- C1: MediaSetupService FIFO queue & shared ComfyUI -----------------------------------------------------
 
     [Theory]
+    [InlineData("offline")]
+    [InlineData("retired-listing")]
+    [InlineData("retired-child")]
+    [InlineData("interrupted")]
+    [InlineData("cancelled")]
+    [InlineData("wrong-child")]
+    [InlineData("already-installed")]
+    [InlineData("gaming")]
+    [InlineData("gaming-after-listing")]
+    [InlineData("completed")]
+    public async Task Guided_comfy_stage_never_rebinds_permission_or_cancels_when_ownership_is_unconfirmed(string scenario)
+    {
+        using IDisposable localState = LocalAiPaths.UseStateDirForTests(Path.Combine(_dir, "state"));
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        var internet = new InternetSettingsService(_dir);
+        internet.SetEnabled(scenario != "offline");
+        CancellationToken original = internet.SwitchOffToken;
+        void EnterGaming() => File.WriteAllText(LocalAiPaths.GameMarkerFile, "{}");
+        if (scenario == "gaming") EnterGaming();
+        int listings = 0, admissions = 0, delays = 0;
+        bool installed = scenario == "already-installed";
+        RuntimeDependencyInternetAdmission? listedAdmission = null;
+        var cancels = new List<string>();
+        var childDelayed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(),
+            internet: internet)
+        {
+            PlanOverride = (_, _) => FakeComfyPlan(installed),
+            ComfyInstallOverride = new(
+                (admission, _) =>
+                {
+                    listings++;
+                    listedAdmission = admission;
+                    Assert.Equal(original, admission.Epoch);
+                    if (scenario == "gaming-after-listing") EnterGaming();
+                    if (scenario == "retired-listing")
+                    {
+                        internet.SetEnabled(false);
+                        internet.SetEnabled(true);
+                    }
+                    return Task.FromResult(new List<RuntimeBuildOption>
+                    {
+                        new() { Backend = "media-comfyui", Tag = "v1", Variant = "nvidia", Recommended = true }
+                    });
+                },
+                (request, admission) =>
+                {
+                    admissions++;
+                    Assert.Same(listedAdmission, admission);
+                    Assert.Equal("v1", request.Tag);
+                    return new RuntimeInstallStatus { Id = "owned-child" };
+                },
+                id =>
+                {
+                    Assert.Equal("owned-child", id);
+                    if (scenario == "completed") installed = true;
+                    return new RuntimeInstallStatus
+                    {
+                        Id = scenario == "wrong-child" ? "another-child" : id,
+                        Stage = scenario switch
+                        {
+                            "interrupted" => "interrupted",
+                            "completed" => "completed",
+                            _ => "downloading"
+                        }
+                    };
+                },
+                id => { cancels.Add(id); return true; },
+                async token =>
+                {
+                    delays++;
+                    childDelayed.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                })
+        };
+        service.Start("image"); // Exercise the non-discovery legacy start, too.
+        if (scenario is "retired-child" or "cancelled")
+        {
+            await childDelayed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (scenario == "cancelled") service.Cancel("image");
+            else
+            {
+                internet.SetEnabled(false);
+                internet.SetEnabled(true);
+            }
+        }
+        await WaitForSetupDrainAsync(service);
+
+        Assert.Equal(scenario is "offline" or "already-installed" or "gaming" ? 0 : 1, listings);
+        Assert.Equal(scenario is "offline" or "retired-listing" or "already-installed" or "gaming" or "gaming-after-listing" ? 0 : 1, admissions);
+        Assert.Equal(scenario is "retired-child" or "cancelled" ? 1 : 0, delays);
+        Assert.Equal(scenario == "cancelled" ? new[] { "owned-child" } : Array.Empty<string>(), cancels);
+        MediaSetupStatus status = service.GetStatus("image");
+        Assert.Equal(scenario switch { "completed" or "already-installed" => "completed", "cancelled" => "cancelled", _ => "failed" }, status.State);
+        if (scenario is "gaming" or "gaming-after-listing") Assert.Contains("Gaming Mode", status.Message);
+        if (scenario == "interrupted") Assert.Contains("resume it explicitly", status.Message);
+        if (scenario is "offline" or "retired-listing" or "retired-child")
+            Assert.Contains("Internet permission changed", status.Message);
+    }
+
+    [Fact]
+    public async Task Queued_comfy_stage_cannot_borrow_reenabled_permission()
+    {
+        using IDisposable localState = LocalAiPaths.UseStateDirForTests(Path.Combine(_dir, "state"));
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        var internet = new InternetSettingsService(_dir);
+        internet.SetEnabled(true);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int listings = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(),
+            internet: internet)
+        {
+            PlanOverride = (type, _) => type == "music" ? ReadyMusicPlan("fixture") : FakeComfyPlan(false),
+            MusicVerifyOverride = async (stamp, token) => { await release.Task.WaitAsync(token); return stamp; },
+            ComfyInstallOverride = new(
+                (_, _) => { listings++; return Task.FromResult(new List<RuntimeBuildOption>()); },
+                (_, _) => throw new InvalidOperationException("No child should be admitted."),
+                _ => null, _ => false, _ => Task.CompletedTask)
+        };
+        service.Start("music", discover: true, verifyOnly: true);
+        try
+        {
+            Assert.Equal("queued", service.Start("image").State);
+            internet.SetEnabled(false);
+            internet.SetEnabled(true);
+        }
+        finally { release.TrySetResult(); }
+        await WaitForSetupDrainAsync(service);
+        Assert.Equal(0, listings);
+        Assert.Equal("failed", service.GetStatus("image").State);
+        Assert.Contains("Internet permission changed", service.GetStatus("image").Message);
+    }
+
+    private static MediaSetupPlan FakeComfyPlan(bool installed) => new(
+        [new MediaSetupStep(MediaSetupPlanner.ComfyStepId, "ComfyUI fixture",
+            installed ? MediaSetupStepState.Done : MediaSetupStepState.Pending, 0, "Inert fixture")]);
+
+    [Theory]
     [InlineData("stable")]
     [InlineData("changed")]
     [InlineData("cancelled")]

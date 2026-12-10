@@ -508,6 +508,13 @@ public sealed class RuntimeInstallService
     internal RuntimeInstallStatus CreateManualInstall(RuntimeInstallRequest request, InternetSettingsService internet) =>
         CreateInstall(request, new ManualInstallInternet(RuntimeDependencyInternetAdmission.Capture(internet)));
 
+    internal RuntimeInstallStatus CreateInstallWithAdmission(RuntimeInstallRequest request,
+        RuntimeDependencyInternetAdmission admission)
+    {
+        ArgumentNullException.ThrowIfNull(admission);
+        return CreateInstall(request, new ManualInstallInternet(admission));
+    }
+
     private RuntimeInstallStatus CreateInstall(RuntimeInstallRequest request, ManualInstallInternet? scope)
     {
         PaRuX.Contracts.StoreEditionPolicy.RequireExecutableDownloads();
