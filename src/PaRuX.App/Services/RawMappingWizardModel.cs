@@ -109,6 +109,21 @@ namespace PaRuX.Services
             _ => Xbox360Report.DpadRight
         };
 
+        // The mapper does not learn a hat order: it interprets Windows positions canonically.
+        // A diagonal has two bits, so it cannot satisfy a one-direction prompt.
+        internal static bool IsExactDpadHat(DpadDirection requested, DetectedControl found) =>
+            found.Kind == DetectedKind.Hat && found.Index == found.Direction &&
+            Enum.IsDefined(requested) && GenericPadMapper.HatToDpad(found.Direction) == DpadBit(requested);
+
+        internal static string DpadGlyph(DpadDirection requested) => requested switch
+        {
+            DpadDirection.Up => "↑",
+            DpadDirection.Down => "↓",
+            DpadDirection.Left => "←",
+            DpadDirection.Right => "→",
+            _ => string.Empty
+        };
+
         /// <summary>Writes one detected D-pad direction. Returns true when the whole D-pad is now known (a hat covers all four
         /// directions at once), so the wizard can skip the remaining directions.</summary>
         public static bool ApplyDpad(PadMapping mapping, DpadDirection direction, DetectedControl found)
@@ -116,6 +131,7 @@ namespace PaRuX.Services
             switch (found.Kind)
             {
                 case DetectedKind.Hat:
+                    if (!IsExactDpadHat(direction, found)) return false;
                     mapping.HatIsDpad = true;
                     mapping.HatTarget = PadHatTarget.Dpad;
                     mapping.DpadXAxis = null;

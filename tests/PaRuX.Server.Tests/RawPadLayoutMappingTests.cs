@@ -10,6 +10,47 @@ namespace PaRuX.Server.Tests;
 /// </summary>
 public sealed class RawPadLayoutMappingTests
 {
+    [Theory]
+    [InlineData(DpadDirection.Up, 0, "↑")]
+    [InlineData(DpadDirection.Right, 2, "→")]
+    [InlineData(DpadDirection.Down, 4, "↓")]
+    [InlineData(DpadDirection.Left, 6, "←")]
+    public void Only_the_requested_canonical_hat_direction_can_finish_the_chosen_wizard_step(
+        DpadDirection requested, int canonical, string glyph)
+    {
+        var initial = State(2, 2);
+        foreach (int position in Enumerable.Range(0, 9))
+        {
+            var map = new PadMapping { HatIsDpad = false, DpadXAxis = 0, DpadYAxis = 1 };
+            DetectedControl observed = RawMappingWizardModel.Detect(WizardControl.Dpad, initial, State(2, 2, position));
+            Assert.Equal(position == canonical, RawMappingWizardModel.IsExactDpadHat(requested, observed));
+            Assert.Equal(position == canonical, RawMappingWizardModel.ApplyDpad(map, requested, observed));
+            if (position == canonical)
+            {
+                Assert.True(map.HatIsDpad);
+                Assert.Null(map.DpadXAxis);
+                Assert.Null(map.DpadYAxis);
+            }
+            else
+            {
+                Assert.False(map.HatIsDpad);
+                Assert.Equal(0, map.DpadXAxis);
+                Assert.Equal(1, map.DpadYAxis);
+            }
+        }
+        Assert.Equal(glyph, RawMappingWizardModel.DpadGlyph(requested));
+    }
+
+    [Fact]
+    public void Hat_identity_must_agree_and_a_held_read_does_not_complete_a_step()
+    {
+        var wrong = new DetectedControl(DetectedKind.Hat, 7, 0);
+        Assert.False(RawMappingWizardModel.IsExactDpadHat(DpadDirection.Up, wrong));
+        Assert.False(RawMappingWizardModel.IsExactDpadHat((DpadDirection)99, new(DetectedKind.Hat, 2, 2)));
+        var held = State(2, 2, 0);
+        Assert.True(RawMappingWizardModel.Detect(WizardControl.Dpad, held, held).IsNone);
+    }
+
     private static RawGamepadState State(int buttons, int axes, int hat = -1, double axisRest = 0, int[]? pressed = null,
         (int Index, double Value)[]? moved = null)
     {

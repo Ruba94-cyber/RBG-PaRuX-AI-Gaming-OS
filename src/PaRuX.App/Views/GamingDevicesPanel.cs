@@ -451,8 +451,8 @@ internal sealed class GamingDevicesPanel : StackPanel
                 { Control = WizardControl.Trigger, OnDetected = d => ApplyDetected(m => RawMappingWizardModel.ApplyTrigger(m, true, d)) },
             new MappingStep("the right trigger (RT)", "il grilletto destro (RT)", null, false)
                 { Control = WizardControl.Trigger, OnDetected = d => ApplyDetected(m => RawMappingWizardModel.ApplyTrigger(m, false, d)) },
-            DpadStep(DpadDirection.Up, "D-pad up", "croce su"), DpadStep(DpadDirection.Down, "D-pad down", "croce giù"),
-            DpadStep(DpadDirection.Left, "D-pad left", "croce sinistra"), DpadStep(DpadDirection.Right, "D-pad right", "croce destra"),
+            DpadStep(DpadDirection.Up, "up", "su"), DpadStep(DpadDirection.Down, "down", "giù"),
+            DpadStep(DpadDirection.Left, "left", "sinistra"), DpadStep(DpadDirection.Right, "right", "destra"),
         });
         var startWizard = MakeButton(T("Guided mapping: press each control", "Mappatura guidata: premi ogni controllo"), "GameDevices_Wizard_Start_Button", () =>
         {
@@ -1043,6 +1043,7 @@ internal sealed class GamingDevicesPanel : StackPanel
         new(english, italian, null, false)
         {
             Control = WizardControl.Dpad,
+            RequestedDpadDirection = direction,
             // A hat answers all four directions at once: the remaining steps of the D-pad are skipped.
             OnDetected = d =>
             {

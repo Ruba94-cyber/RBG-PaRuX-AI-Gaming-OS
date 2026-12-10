@@ -19,6 +19,7 @@ namespace PaRuX.Views
     internal sealed record MappingStep(string English, string Italian, NumberBox? Target, bool IsButton)
     {
         public WizardControl Control { get; init; } = IsButton ? WizardControl.Button : WizardControl.Axis;
+        public DpadDirection? RequestedDpadDirection { get; init; }
         public Func<DetectedControl, int>? OnDetected { get; init; }
     }
 
@@ -123,13 +124,16 @@ namespace PaRuX.Views
             MappingStep step = _steps[_index];
             _progress.Text = T("Step ", "Passo ") + (_index + 1) + " / " + _steps.Count;
             string what = T(step.English, step.Italian);
-            _prompt.Text = step.Control switch
+            string prompt = step.Control switch
             {
                 WizardControl.Button => T("Press and release ", "Premi e rilascia ") + what + T(" on your controller", " sul tuo controller"),
                 WizardControl.Trigger => T("Pull ", "Premi a fondo ") + what + T(" all the way, then let it go (analogue or digital, both work)", ", poi rilascialo (analogico o digitale, vanno bene entrambi)"),
                 WizardControl.Dpad => T("Press ", "Premi ") + what + T(" on the D-pad (hat, axes or buttons are detected automatically)", " sulla croce direzionale (croce, assi o pulsanti vengono riconosciuti da soli)"),
                 _ => T("Move ", "Muovi ") + what + T(" all the way, then let it go", " fino in fondo, poi lascialo")
             };
+            _prompt.Text = step.RequestedDpadDirection is { } direction
+                ? RawMappingWizardModel.DpadGlyph(direction) + " " + prompt : prompt;
+            AutomationProperties.SetName(_prompt, prompt);
             _stableTicks = 0;
             _candidate = default;
             _pauseUntil = DateTime.UtcNow.AddMilliseconds(600);   // let the previous press settle before listening again
@@ -166,8 +170,15 @@ namespace PaRuX.Views
                 _baseline = state;
                 return;
             }
-            DetectedControl hit = RawMappingWizardModel.Detect(_steps[_index].Control, _baseline, state);
-            if (hit.IsNone) { _stableTicks = 0; _candidate = default; return; }
+            MappingStep step = _steps[_index];
+            DetectedControl hit = RawMappingWizardModel.Detect(step.Control, _baseline, state);
+            if (hit.IsNone || (hit.Kind == DetectedKind.Hat &&
+                (step.RequestedDpadDirection is not { } requested || !RawMappingWizardModel.IsExactDpadHat(requested, hit))))
+            {
+                _stableTicks = 0;
+                _candidate = default;
+                return;
+            }
             // The same control for three readings in a row (about 120 ms) is a deliberate press, not contact noise.
             if (RawMappingWizardModel.SameControl(_candidate, hit)) _stableTicks++; else { _candidate = hit; _stableTicks = 1; }
             if (_stableTicks >= 3) Advance(hit);

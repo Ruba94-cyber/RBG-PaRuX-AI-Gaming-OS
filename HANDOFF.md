@@ -1,3 +1,8 @@
+## 2026-12-10 -- Accept only the requested raw hat direction in guided D-pad mapping
+
+This commit (base `e0e9f11`) compares a sampled hat against the exact task direction used by the existing fixed Windows position mapper. Diagonal, wrong and invalid hats cannot complete the step. English and Italian text remains accessible, and pure-axis or button learning and save consent are unchanged.
+Twenty-two named focused controller/model cases and seven plan contracts passed. Guided WinUI and a physical pad: NOT RUN.
+
 ## 2026-12-10 -- Separate unpaired Corporate grants from protective blocks in owner review
 
 This commit (base `18ab806`) adds a local read-only Corporate owner review grouped by stored role, with the oldest confirmed date and unknown-date count per group. Existing and expired pairings remain known, non-device rules are excluded, and no identities or permissions change. A changed or unreadable registry gives no verified aggregate.
