@@ -262,6 +262,25 @@ namespace PaRuX.Services
                 "/api/v1/models/candidate-utility/measured-shortlist" + (trending ? "?cohort=trending" : string.Empty), challengers, ct);
 
         /// <summary>Read-only status of the scoped recommendation; reading it changes nothing.</summary>
+        internal async Task<CandidateRecommendationStatusResponse?> ReadRunningCandidateRecommendationStatusAsync()
+        {
+            using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            CancellationToken ct = budget.Token;
+            ServerBootstrap? core = await PaRuXServerController.Current.TryGetAuthenticatedRunningAsync(ct).ConfigureAwait(false);
+            if (core is null) return null;
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                core.Endpoint.TrimEnd('/') + "/api/v1/models/candidate-recommendation/status");
+            request.Headers.Add("X-PaRuX-Token", core.Token);
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            await response.Content.LoadIntoBufferAsync(16 * 1024, ct).ConfigureAwait(false);
+            return await response.Content.ReadFromJsonAsync<CandidateRecommendationStatusResponse>(
+                RecommendationWireJson, ct).ConfigureAwait(false);
+        }
+
+        private static readonly JsonSerializerOptions RecommendationWireJson = new(JsonSerializerDefaults.Web)
+        { AllowDuplicateProperties = false, PropertyNameCaseInsensitive = false, RespectRequiredConstructorParameters = true };
+
         public Task<CandidateRecommendationStatusResponse> GetCandidateRecommendationStatusAsync(CancellationToken ct) =>
             SendAsync<CandidateRecommendationStatusResponse>(HttpMethod.Get,
                 "/api/v1/models/candidate-recommendation/status", null, ct);
@@ -289,13 +308,21 @@ namespace PaRuX.Services
                 Content = JsonContent.Create(body)
             };
             request.Headers.Add("X-PaRuX-Token", server.Token);
-            using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+            using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
             CandidateRecommendationTransitionResponse? typed = null;
-            try { typed = await response.Content.ReadFromJsonAsync<CandidateRecommendationTransitionResponse>(cancellationToken: ct).ConfigureAwait(false); }
+            try
+            {
+                using var bodyBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                bodyBudget.CancelAfter(TimeSpan.FromSeconds(5));
+                await response.Content.LoadIntoBufferAsync(8 * 1024, bodyBudget.Token).ConfigureAwait(false);
+                typed = await response.Content.ReadFromJsonAsync<CandidateRecommendationTransitionResponse>(
+                    RecommendationWireJson, bodyBudget.Token).ConfigureAwait(false);
+            }
             catch (System.Text.Json.JsonException) { }
-            if (typed is null || string.IsNullOrEmpty(typed.ReasonCode))
+            if (!RecommendationTransitionNotice.MatchesHttpOutcome((int)response.StatusCode, typed))
                 throw new LocalAiException("PaRuX Core returned an unexpected recommendation response (" + (int)response.StatusCode + ").");
-            return typed;
+            return typed!;
         }
 
         public async Task<CandidateEvaluationJobStatus?> GetCandidateEvaluationJobAsync(

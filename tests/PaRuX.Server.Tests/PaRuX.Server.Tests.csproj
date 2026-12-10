@@ -137,6 +137,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ChatModelRouteExplanationBuilder.cs" Link="Chat\ChatModelRouteExplanationBuilder.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CandidateEvaluationStatusText.cs" Link="ModelHub\CandidateEvaluationStatusText.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DiscoveryRefreshStatusPresenter.cs" Link="ModelHub\DiscoveryRefreshStatusPresenter.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\RecommendationTransitionNotice.cs" Link="ModelHub\RecommendationTransitionNotice.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MaintenancePresenter.cs" Link="Maintenance\MaintenancePresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\WavSilenceDetector.cs" Link="Chat\WavSilenceDetector.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SpeechTextPreparer.cs" Link="Chat\SpeechTextPreparer.cs" />

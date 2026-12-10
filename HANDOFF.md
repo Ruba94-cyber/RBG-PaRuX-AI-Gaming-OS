@@ -1,3 +1,8 @@
+## 2026-12-10 -- Keep a lost Model Hub transition response explicitly unconfirmed
+
+This commit (base `13b5778`) requires exact generation and outcome evidence before showing commitment or a documented pre-write refusal. Missing replies, uncertain storage and failed Pending aborts can report a separate passive state only. The existing interaction remains one send; status read never starts Core, and a retired view does not publish late feedback. No runtime, promotion authority or AUTO change.
+Thirty-one named offline status/receipt cases, three application source syntax parses and seven plan contracts passed. Actual HTTP, native WinUI and model transition: NOT RUN.
+
 ## 2026-12-10 -- Allow the Corporate owner to block one exactly reviewed saved grant
 
 This commit (base `38b51f3`) lets the local Corporate owner review and block one saved unmatched Viewer or Operator grant. A bounded pseudonymous review ties confirmation to the exact rule and unchanged registry; an already staged policy publishes under the membership check. No access is granted and no pairing is removed. Audit records the fixed request and pseudonymous policy transition.

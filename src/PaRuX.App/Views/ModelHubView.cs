@@ -3150,7 +3150,7 @@ namespace PaRuX.Views
                 || comparisonScope != _candidateUtilityStateVersion || !_candidatePromotable.Contains(candidateKey)
                 || !_candidateUtilityPairTargets.TryGetValue(candidateKey, out DiscoverSpeedTarget? current)
                 || current != reviewed || GetShortlistChallenger(candidateKey) != reviewed) return;
-            await RunRecommendationTransitionAsync(candidateKey,
+            await RunRecommendationTransitionAsync(candidateKey, status.Generation,
                 () => ModelDownloadClient.Current.PromoteCandidateRecommendationAsync(
                     PromoteCandidateRecommendationRequest.ForReviewedFile(candidateKey, managedFileName, status.Generation,
                         reviewedPin), CancellationToken.None));
@@ -3172,7 +3172,7 @@ namespace PaRuX.Views
                 XamlRoot = XamlRoot
             };
             if (!await ConfirmRecommendationTransitionAsync(confirm)) return;
-            await RunRecommendationTransitionAsync(candidateKey,
+            await RunRecommendationTransitionAsync(candidateKey, status.Generation,
                 () => ModelDownloadClient.Current.RollbackCandidateRecommendationAsync(
                     new RollbackCandidateRecommendationRequest(status.Generation, true), CancellationToken.None));
         }
@@ -3205,49 +3205,49 @@ namespace PaRuX.Views
             };
             if (!await ConfirmRecommendationTransitionAsync(confirm) || _recommendationTransitionInFlight) return;
             _recommendationWithdrawalMessage = null;
-            await RunRecommendationTransitionAsync(null,
+            await RunRecommendationTransitionAsync(null, status.Generation,
                 () => ModelDownloadClient.Current.WithdrawCandidateRecommendationAsync(
                     new WithdrawCandidateRecommendationRequest(status.Generation, true), CancellationToken.None));
         }
 
-        private async Task RunRecommendationTransitionAsync(string? candidateKey,
+        private async Task RunRecommendationTransitionAsync(string? candidateKey, long reviewedGeneration,
             Func<Task<CandidateRecommendationTransitionResponse>> send)
         {
             _recommendationTransitionInFlight = true;
             RenderCandidates();
-            string message;
+            long view = _candidateUtilityStateVersion;
             try
             {
-                CandidateRecommendationTransitionResponse response = await send();
-                message = candidateKey is null
-                    ? (string.Equals(response.Outcome, "Committed", StringComparison.Ordinal)
-                        ? (StartItalian ? "Raccomandazione rimossa. Il modello in esecuzione e le tue scelte non sono cambiati."
-                            : "Recommendation removed. The running model and your choices were not changed.")
-                        : DescribeWithdrawalBlock(response.ReasonCode))
-                    : (string.Equals(response.Outcome, "Committed", StringComparison.Ordinal)
-                        ? (StartItalian ? "Raccomandazione aggiornata." : "Recommendation updated.")
-                        : LimitDisplay(response.Message, 400));
+                CandidateRecommendationTransitionResponse? receipt = null;
+                try { receipt = await send(); }
+                catch (Exception) { /* A missing reply does not say whether the transition committed. */ }
+
+                CandidateRecommendationStatusResponse? observed = null;
+                if (IsLoaded && view == _candidateUtilityStateVersion)
+                {
+                    try { observed = await ModelDownloadClient.Current.ReadRunningCandidateRecommendationStatusAsync(); }
+                    catch (Exception) { /* Passive status may also be unavailable. */ }
+                }
+
+                if (!IsLoaded || view != _candidateUtilityStateVersion) return;
+                _recommendationStatus = observed;
+                bool withdrawal = candidateKey is null;
+                string message = RecommendationTransitionNotice.Build(receipt, observed, reviewedGeneration,
+                    withdrawal, StartItalian, DescribeWithdrawalBlock);
+                if (candidateKey is null) _recommendationWithdrawalMessage = message;
+                else
+                {
+                    _candidateUtilityPairTargets.Remove(candidateKey);
+                    _candidateMeasuredShortlistScopes.Remove(candidateKey);
+                    _candidateUtilityResultMessages[candidateKey] = message;
+                }
+                _candidatePromotable.Clear();
             }
-            catch (Exception ex)
+            finally
             {
-                message = candidateKey is null
-                    ? (StartItalian ? "Esito non confermato. Controlla lo stato prima di riprovare."
-                        : "Outcome not confirmed. Check the current status before trying again.")
-                    : (StartItalian ? "Modifica della raccomandazione non disponibile: " : "Recommendation change unavailable: ")
-                        + LimitDisplay(ex.Message, 120) + (StartItalian ? ". Nessuna modifica apportata." : ". Nothing was changed.");
+                _recommendationTransitionInFlight = false;
+                if (IsLoaded) RenderCandidates();
             }
-            finally { _candidatePromotable.Clear(); }
-            try { _recommendationStatus = await ModelDownloadClient.Current.GetCandidateRecommendationStatusAsync(CancellationToken.None); }
-            catch (Exception) { _recommendationStatus = null; }
-            if (candidateKey is null) _recommendationWithdrawalMessage = message;
-            else
-            {
-                _candidateUtilityPairTargets.Remove(candidateKey);
-                _candidateMeasuredShortlistScopes.Remove(candidateKey);
-                _candidateUtilityResultMessages[candidateKey] = message;
-            }
-            _recommendationTransitionInFlight = false;
-            RenderCandidates();
         }
 
         private async Task IgnoreCandidateAsync(string candidateKey)
