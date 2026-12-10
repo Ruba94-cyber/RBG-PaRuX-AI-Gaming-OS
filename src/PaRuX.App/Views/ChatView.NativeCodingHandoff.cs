@@ -905,14 +905,26 @@ namespace PaRuX.Views
         {
             internal string TaskId { get; } = taskId;
             internal int FindingsPage { get; set; }
+            internal string FindingsFileFilter { get; set; } = string.Empty;
+            internal TextBox? FindingsFileFilterControl { get; set; }
         }
 
         private void UpdateCodingPublishedReviewRegion(StackPanel panel, CodingPublishedReviewRegion region,
             ChatMessage message, AgentTaskDto task)
         {
+            TextBox? priorFilter = region.FindingsFileFilterControl;
+            bool restoreFilterFocus = priorFilter is not null && priorFilter.FocusState != FocusState.Unfocused;
+            int selectionStart = restoreFilterFocus ? priorFilter!.SelectionStart : 0;
+            int selectionLength = restoreFilterFocus ? priorFilter!.SelectionLength : 0;
+            region.FindingsFileFilterControl = null;
             panel.Children.Clear();
             AppendCodingReviewStatusUi(panel, region, message, task);
             panel.Visibility = panel.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (restoreFilterFocus && region.FindingsFileFilterControl is { } filter && filter.Focus(FocusState.Programmatic))
+            {
+                int start = Math.Clamp(selectionStart, 0, filter.Text.Length);
+                filter.Select(start, Math.Clamp(selectionLength, 0, filter.Text.Length - start));
+            }
         }
 
         /// <summary>
@@ -935,24 +947,45 @@ namespace PaRuX.Views
 
             if (status.Findings is { Count: > 0 })
             {
-                var pages = new CodingReviewFindingPages(status.Findings.Where(finding => finding != null));
+                var allPages = new CodingReviewFindingPages(status.Findings.Where(finding => finding != null));
+                var pages = allPages.FilterByFile(region.FindingsFileFilter);
                 var findingsStack = new StackPanel { Spacing = 2, Margin = new Thickness(0, 4, 0, 4) };
                 findingsStack.Children.Add(new TextBlock
                 {
-                    Text = T("Review findings (", "Risultati revisione (") + pages.OpenCount + T(" open of ", " aperti su ") + pages.Total + ")",
+                    Text = T("Review findings (", "Risultati revisione (") + allPages.OpenCount + T(" open of ", " aperti su ") + allPages.Total + ")",
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     FontSize = 12
                 });
-                var rows = new StackPanel { Spacing = 2 };
-                findingsStack.Children.Add(rows);
+                var filter = AutoId(new TextBox
+                {
+                    Header = T("Filter findings by file", "Filtra risultati per file"),
+                    PlaceholderText = T("Type part of a file path", "Scrivi parte del percorso"),
+                    Text = region.FindingsFileFilter,
+                    MaxLength = CodingReviewFindingPages.MaximumFileFilterLength
+                }, "CodingTask_Findings_FileFilter");
+                region.FindingsFileFilterControl = filter;
+                var reset = AutoId(new Button { Content = T("Clear file filter", "Azzera filtro file") },
+                    "CodingTask_Findings_ClearFileFilter");
+                var filters = new StackPanel { Spacing = 2 };
+                filters.Children.Add(filter);
+                filters.Children.Add(reset);
+                findingsStack.Children.Add(filters);
+
                 int page = pages.ClampPage(region.FindingsPage);
                 var range = AutoId(new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap },
                     "CodingTask_Findings_Range");
                 AutomationProperties.SetLiveSetting(range, AutomationLiveSetting.Polite);
+                findingsStack.Children.Add(range);
                 var previous = AutoId(new Button { Content = T("Previous findings", "Risultati precedenti") },
                     "CodingTask_Findings_Previous");
                 var next = AutoId(new Button { Content = T("Next findings", "Risultati successivi") },
                     "CodingTask_Findings_Next");
+                var paging = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                paging.Children.Add(previous);
+                paging.Children.Add(next);
+                findingsStack.Children.Add(paging);
+                var rows = new StackPanel { Spacing = 2 };
+                findingsStack.Children.Add(rows);
 
                 void RenderFindingPage()
                 {
@@ -974,24 +1007,34 @@ namespace PaRuX.Views
                     }
 
                     int offset = page * CodingReviewFindingPages.PageSize;
+                    bool filtered = !string.IsNullOrWhiteSpace(region.FindingsFileFilter);
                     range.Text = visible.Count == 0
-                        ? T("No findings can be displayed.", "Nessun risultato visualizzabile.")
+                        ? filtered ? T("No findings match this file filter.", "Nessun risultato corrisponde al filtro file.")
+                            : T("No findings can be displayed.", "Nessun risultato visualizzabile.")
                         : T("Showing ", "Risultati ") + (offset + 1) + "–" + (offset + visible.Count)
-                            + T(" of ", " di ") + pages.Total + T(" (open first)", " (prima quelli aperti)");
+                            + T(" of ", " di ") + pages.Total
+                            + (filtered ? T(" matching findings (open first)", " corrispondenti (prima quelli aperti)")
+                                : T(" (open first)", " (prima quelli aperti)"));
+                    reset.IsEnabled = region.FindingsFileFilter.Length > 0;
+                    paging.Visibility = pages.PageCount > 1 ? Visibility.Visible : Visibility.Collapsed;
                     previous.IsEnabled = page > 0;
                     next.IsEnabled = page + 1 < pages.PageCount;
                 }
 
-                if (pages.PageCount > 1)
+                previous.Click += (_, _) => { if (page > 0) { page--; RenderFindingPage(); } };
+                next.Click += (_, _) => { if (page + 1 < pages.PageCount) { page++; RenderFindingPage(); } };
+                filter.TextChanged += (_, _) =>
                 {
-                    var paging = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                    previous.Click += (_, _) => { if (page > 0) { page--; RenderFindingPage(); } };
-                    next.Click += (_, _) => { if (page + 1 < pages.PageCount) { page++; RenderFindingPage(); } };
-                    paging.Children.Add(previous);
-                    paging.Children.Add(next);
-                    findingsStack.Children.Insert(1, paging);
-                }
-                findingsStack.Children.Insert(1, range);
+                    region.FindingsFileFilter = filter.Text;
+                    pages = allPages.FilterByFile(region.FindingsFileFilter);
+                    page = 0;
+                    RenderFindingPage();
+                };
+                reset.Click += (_, _) =>
+                {
+                    filter.Text = string.Empty;
+                    filter.Focus(FocusState.Programmatic);
+                };
                 RenderFindingPage();
                 panel.Children.Add(AutoId(findingsStack, "CodingTask_Findings_List"));
             }

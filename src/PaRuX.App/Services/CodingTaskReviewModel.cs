@@ -29,15 +29,32 @@ namespace PaRuX.Services
     internal sealed class CodingReviewFindingPages
     {
         internal const int PageSize = 30;
+        internal const int MaximumFileFilterLength = 180;
         private readonly AgentReviewFindingStatusDto[] _ordered;
         internal int OpenCount { get; }
         internal int Total => _ordered.Length;
         internal int PageCount => 1 + (Math.Max(1, Total) - 1) / PageSize;
 
         internal CodingReviewFindingPages(IEnumerable<AgentReviewFindingStatusDto> findings)
+            : this(findings.OrderBy(static finding => Priority(finding.State)).ToArray()) { }
+
+        private CodingReviewFindingPages(AgentReviewFindingStatusDto[] ordered)
         {
-            _ordered = findings.OrderBy(static finding => Priority(finding.State)).ToArray();
+            _ordered = ordered;
             OpenCount = _ordered.Count(static finding => Priority(finding.State) == 0);
+        }
+
+        // This is a literal display filter, never a pathspec or an authorization.
+        // Match only the published file field. The source rows and sort order are untouched.
+        internal CodingReviewFindingPages FilterByFile(string? value)
+        {
+            string query = (value ?? string.Empty).Trim();
+            if (query.Length == 0) return this;
+            if (query.Length > MaximumFileFilterLength || query.Any(char.IsControl))
+                return new CodingReviewFindingPages(Array.Empty<AgentReviewFindingStatusDto>());
+            query = query.Replace('\\', '/');
+            return new CodingReviewFindingPages(_ordered.Where(finding => finding.File is { } path
+                && path.Replace('\\', '/').Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray());
         }
 
         // Stable ordering within a state preserves the original review timeline.

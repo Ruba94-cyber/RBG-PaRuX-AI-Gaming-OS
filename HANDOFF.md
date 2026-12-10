@@ -1,3 +1,8 @@
+## 2026-12-10 -- Find published coding review findings by file
+
+- This commit (base `d25c9fd`) gives the current coding review card an explicit file filter and reset, preserving exact task scope and stable open-first findings. Review refresh clamps the retained page and attempts to restore focus only to the same active filter. File access, Apply and Undo are unchanged.
+- Twenty-seven named managed cases including four new checks, plus seven plan contracts. WinUI source syntax parsed; actual UI focus, keyboard and native review end-to-end: NOT RUN.
+
 ## 2026-12-10 -- Keep Chat video review controls reachable on narrow displays
 
 - This commit (base `df8d41e`) adapts both video-range command groups to measured localized widths, retaining the existing controls, tab order and handlers. Narrow views stack without reparenting, and the dialog content scrolls vertically.

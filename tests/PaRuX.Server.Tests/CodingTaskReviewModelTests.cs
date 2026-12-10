@@ -44,6 +44,42 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
+        public void File_filter_finds_later_pages_and_keeps_stable_open_first_order()
+        {
+            var entries = Enumerable.Range(0, 90).Select(i => Finding(i, "accepted")).ToArray();
+            foreach (var item in entries) item.File = "src/other.cs";
+            entries[71].File = "Src/Controller[1].cs";
+            entries[75].File = "src/Controller[1].cs";
+            entries[75].State = "open";
+            entries[81].File = "src/Controller1.cs";
+            entries[81].Message = "src/Controller[1].cs";
+
+            var all = new CodingReviewFindingPages(entries);
+            var results = all.FilterByFile(@"  SRC\Controller[1]  ");
+            Assert.Equal(90, all.Total);
+            Assert.Equal(2, results.Total);
+            Assert.Equal(1, results.OpenCount);
+            Assert.Equal(new[] { "75", "71" }, results.GetPage(0).Select(item => item.Id));
+            Assert.Equal(0, results.ClampPage(2));
+            Assert.Same(all, all.FilterByFile(" "));
+        }
+
+        [Theory]
+        [InlineData("*")]
+        [InlineData("missing")]
+        [InlineData("src/\nother.cs")]
+        public void File_filter_does_not_expand_patterns_or_invalid_queries(string query)
+        {
+            var finding = Finding(1, "open");
+            finding.File = "src/other.cs";
+            var all = new CodingReviewFindingPages(new[] { finding });
+
+            Assert.Empty(all.FilterByFile(query).GetPage(0));
+            Assert.Empty(all.FilterByFile(new string('x', CodingReviewFindingPages.MaximumFileFilterLength + 1)).GetPage(0));
+            Assert.Single(all.GetPage(0));
+        }
+
+        [Fact]
         public void Review_only_publish_or_clear_refreshes_without_replacing_the_whole_card()
         {
             var empty = CodingReviewCardObservation.Capture("running|agent", null);
