@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 using PaRuX.Models;
 using PaRuX.Services;
 
@@ -23,6 +24,13 @@ namespace PaRuX.Views
     /// </summary>
     public sealed partial class ModelHubView
     {
+        private bool _discoverUseInFlight;
+        private (List<ManagedModelInfo> Models, WorkflowQueueIdentity Peer)? _discoverReviewedInventory;
+        private readonly Dictionary<DiscoverEntry, WorkflowQueueIdentity> _discoverReviewedPeers =
+            new(ReferenceEqualityComparer.Instance);
+        private static bool IsSplitDiscoverFile(DiscoverEntry entry) => entry.LocalFile is { } file
+            && GgufFileNaming.TryParseSplitPart(file.FileName, out _);
+
         private readonly StackPanel _discoverBody = new StackPanel { Spacing = 14 };
         private readonly TextBlock _discoverHardware = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.78 };
         private readonly TextBlock _discoverOnlineNote = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.85 };
@@ -146,6 +154,7 @@ namespace PaRuX.Views
         private List<DiscoverEntry> BuildDiscoverEntries()
         {
             var entries = new List<DiscoverEntry>();
+            _discoverReviewedPeers.Clear();
             _discoverTextSource.Clear();
             _discoverMediaSource.Clear();
 
@@ -169,7 +178,7 @@ namespace PaRuX.Views
                 // runtime configuration match the measurement. Leave speed unverified in Discover.
                 string id = model.SourceKind == "installed" ? model.Id : "rec:" + model.Id;
                 _discoverTextSource[id] = model;
-                entries.Add(new DiscoverEntry(
+                var discoverEntry = new DiscoverEntry(
                     id, model.Title, model.Description, model.HuggingFaceRepoId, task,
                     model.SourceKind is "curated" or "installed",
                     model.EstimatedSizeBytes, model.QuantHint, model.ApproxParams, model.RecommendedContextLength,
@@ -183,7 +192,11 @@ namespace PaRuX.Views
                     advised?.BackendMessage,
                     model.HasVisionProjector,
                     installed is not null && advised?.IsCurrentlyAssigned == true,
-                    model.SourceKind, installed));
+                    model.SourceKind, installed);
+                entries.Add(discoverEntry);
+                if (installed is not null && _discoverReviewedInventory is { } reviewed
+                    && ReferenceEquals(reviewed.Models, _managedModels))
+                    _discoverReviewedPeers.Add(discoverEntry, reviewed.Peer);
             }
 
             foreach (RecommendedCheckpoint checkpoint in _discoverMediaOffers)
@@ -513,9 +526,10 @@ namespace PaRuX.Views
                     case ModelDiscoverPolicy.CardAction.Use:
                         btn.Content = pick.Entry.Task is DiscoverTask.Image or DiscoverTask.Video
                             ? T("Open in Image & video", "Apri in Immagini e video")
-                            : T("Use", "Usa");
+                            : IsSplitDiscoverFile(pick.Entry) ? T("Open Chat models", "Apri Modelli di chat") : T("Use", "Usa");
                         btn.IsEnabled = true;
-                        btn.Click += async (_, _) => await DiscoverUseAsync(pick.Entry);
+                        btn.Click += async (_, _) => await DiscoverUseAsync(pick.Entry, btn,
+                            () => _discoverTiers.Children.OfType<ScrollViewer>().Any(view => ReferenceEquals(view.Content, row)));
                         break;
                     case ModelDiscoverPolicy.CardAction.Download:
                         btn.Content = T("Review & download", "Verifica e scarica");
@@ -648,6 +662,7 @@ namespace PaRuX.Views
             v.Action = state.Primary;
             v.Title.Text = e.Title + (e.Curated ? string.Empty : T("  (from Hugging Face)", "  (da Hugging Face)"));
             string facts = ModelDiscoverPolicy.Facts(e, it);
+            if (e.LocalFile is { } local) facts += " · " + local.FileName;
             string extraFacts = ModelDiscoverPolicy.ConfidenceLabel(e.EstimateConfidence, it)
                 + " · " + ModelDiscoverPolicy.LicenseBadge(e.LicenseStatus, e.DeclaredLicense, it)
                 + (e.HasVisionProjector ? T(" · +mmproj vision", " · +mmproj visione") : string.Empty);
@@ -669,7 +684,9 @@ namespace PaRuX.Views
                 ModelDiscoverPolicy.CardAction.Download => (T("Download", "Scarica") + (e.SizeBytes > 0 ? " (" + ModelDiscoverPolicy.FormatSize(e.SizeBytes) + ")" : string.Empty), true),
                 ModelDiscoverPolicy.CardAction.Resume => (T("Resume", "Riprendi"), true),
                 ModelDiscoverPolicy.CardAction.Pause => (T("Pause", "Pausa"), true),
-                ModelDiscoverPolicy.CardAction.Use => (e.Task is DiscoverTask.Image or DiscoverTask.Video ? T("Open in Image & video", "Apri in Immagini e video") : T("Use in Chat", "Usa in Chat"), true),
+                ModelDiscoverPolicy.CardAction.Use => (e.Task is DiscoverTask.Image or DiscoverTask.Video
+                    ? T("Open in Image & video", "Apri in Immagini e video")
+                    : IsSplitDiscoverFile(e) ? T("Open Chat models", "Apri Modelli di chat") : T("Use in Chat", "Usa in Chat"), true),
                 ModelDiscoverPolicy.CardAction.GoOnline => (T("Open settings", "Apri impostazioni"), true),
                 ModelDiscoverPolicy.CardAction.ConfigureSpeech => (T("Open Speech & Audio", "Apri Voce e audio"), true),
                 _ => (state.IsProblem ? T("Unavailable", "Non disponibile") : T("Not available", "Non disponibile"), false)
@@ -819,7 +836,8 @@ namespace PaRuX.Views
                         OpenAudioDestination(v.Entry);
                         break;
                     case ModelDiscoverPolicy.CardAction.Use:
-                        await DiscoverUseAsync(v.Entry);
+                        await DiscoverUseAsync(v.Entry, v.Primary, () =>
+                            _discoverCards.TryGetValue(v.Entry.Id, out DiscoverCardView? visible) && ReferenceEquals(visible, v));
                         break;
                     case ModelDiscoverPolicy.CardAction.GoOnline:
                         App.MainWin?.ShowSettings();
@@ -880,8 +898,13 @@ namespace PaRuX.Views
             finally { trigger.IsEnabled = true; }
         }
 
-        private async Task DiscoverUseAsync(DiscoverEntry entry)
+        private async Task DiscoverUseAsync(DiscoverEntry entry, Button trigger, Func<bool> ownsControl)
         {
+            int generation = _refreshGeneration;
+            bool IsCurrent() => IsLoaded && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Discover
+                && generation == _refreshGeneration && !_refreshBusy && ownsControl()
+                && _discoverEntries.Any(visible => ReferenceEquals(visible, entry));
+            if (_discoverUseInFlight || !IsCurrent()) return;
             if (entry.Task is DiscoverTask.Image or DiscoverTask.Video)
             {
                 ShowHubTab(ModelHubTab.Media);
@@ -898,20 +921,63 @@ namespace PaRuX.Views
                     "I modelli di embedding vengono usati in automatico per la ricerca nei documenti. Qui non c'è nulla da cambiare.");
                 return;
             }
-            ManagedModelInfo? file = ModelDiscoverPolicy.ResolveBoundInstalledFile(entry.LocalFile, _managedModels);
-            if (file == null)
+            // Discover has no per-shard timestamps. Hand off this set to the
+            // existing manual Chat picker rather than claiming exact review.
+            if (IsSplitDiscoverFile(entry))
             {
-                _discoverStatus.Text = T("Could not find the downloaded file. Open Chat models to see what is installed.",
-                    "Impossibile trovare il file scaricato. Apri Modelli di chat per vedere cosa è installato.");
+                ShowHubTab(ModelHubTab.Text);
+                _status.Text = T("Choose the split model from the installed Chat models.",
+                    "Scegli il modello in più file dall’elenco dei modelli di chat installati.");
                 return;
             }
-            await ModelRoutingClient.Current.SetChatPreferenceAsync(
-                new SetChatRoutingPreferenceRequest { Mode = RouteMode.Manual, ManualModelFileName = file.FileName }, CancellationToken.None);
-            SettingsStore.Current.Data.ChatModelSelection = "parux-manual:" + file.FileName;
-            SettingsStore.Current.Data.ChatModelRecents = ChatModelPickerPolicy.RecordRecent(
-                SettingsStore.Current.Data.ChatModelRecents, file.FileName);
-            SettingsStore.Current.Save();
-            App.MainWin?.ShowChat();
+
+            if (entry.LocalFile is not { } reviewed
+                || ModelDiscoverPolicy.ResolveBoundInstalledFile(reviewed, _managedModels) is not { } file)
+            {
+                _discoverStatus.Text = T("This file is no longer available. Refresh Model Hub and review it again.",
+                    "Il file non è più disponibile. Aggiorna Model Hub e controllalo di nuovo.");
+                return;
+            }
+
+            if (!_discoverReviewedPeers.TryGetValue(entry, out WorkflowQueueIdentity? reviewedPeer)
+                || _discoverReviewedInventory is not { } currentInventory
+                || !ReferenceEquals(currentInventory.Models, _managedModels) || currentInventory.Peer != reviewedPeer)
+            {
+                _discoverStatus.Text = T("Refresh Model Hub to review this file on the current Core.",
+                    "Aggiorna Model Hub per verificare questo file con il Core attuale.");
+                return;
+            }
+
+            _discoverUseInFlight = true;
+            trigger.IsEnabled = false;
+            try
+            {
+                ChatRoutingPreferenceDto result = await ModelRoutingClient.Current.UseReviewedLocalModelAsync(reviewed, reviewedPeer, CancellationToken.None);
+                if (!IsCurrent()) return;
+                if (result.Mode != RouteMode.Manual || result.ManualModelFileName != file.FileName
+                    || result.Selector != "parux-manual:" + file.FileName)
+                {
+                    _discoverStatus.Text = T("The selection was not confirmed. Check the current model in Chat.",
+                        "La selezione non è stata confermata. Controlla il modello attuale in Chat.");
+                    return;
+                }
+                SettingsStore.Current.Data.ChatModelSelection = result.Selector;
+                SettingsStore.Current.Data.ChatModelRecents = ChatModelPickerPolicy.RecordRecent(
+                    SettingsStore.Current.Data.ChatModelRecents, file.FileName);
+                SettingsStore.Current.Save();
+                App.MainWin?.ShowChat();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (IsCurrent())
+                    _discoverStatus.Text = T("Could not confirm the reviewed file. Refresh Model Hub and check the current Chat selection.",
+                        "Impossibile confermare il file selezionato. Aggiorna Model Hub e controlla la selezione attuale in Chat.");
+            }
+            finally
+            {
+                _discoverUseInFlight = false;
+                if (IsCurrent()) trigger.IsEnabled = true;
+            }
         }
 
         private static string AudioCapabilityOf(DiscoverEntry entry)

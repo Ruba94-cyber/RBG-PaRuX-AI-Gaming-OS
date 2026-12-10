@@ -1,3 +1,17 @@
+## 2026-12-10 -- Use one reviewed local model on its original Core
+
+- This commit (base `9956ea9`) adds a separate owner-only
+  reviewed Use for one managed GGUF. The exact current card
+  binds to the attested Core that returned its inventory.
+  Core rechecks exact filename, size and UTC write time.
+  The action neither starts/reconnects Core nor falls back
+  to a filename-only setter. Split files keep the existing
+  manual picker. No byte, runtime, or AUTO claim is made.
+- Seventeen explicitly named direct file/policy/source
+  checks and seven plan contracts passed. Seven sources
+  parsed. Native WinUI/NTFS, attested sockets, hosted HTTP
+  registration and exact-file runtime activation were NOT RUN.
+
 ## 2026-12-10 -- Preserve normal navigation when a sidebar target refuses focus
 
 - This commit (base `6e240f8`) preserves keyboard

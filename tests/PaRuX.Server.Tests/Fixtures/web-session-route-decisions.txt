@@ -472,6 +472,7 @@ DENY POST /api/v1/chat/code/runtime/install/cancel
 DENY POST /api/v1/chat/code/runtime/skip
 DENY POST /api/v1/chat/code/runtime/unskip
 DENY POST /api/v1/chat/model-routing
+DENY POST /api/v1/chat/model-routing/reviewed-local
 DENY POST /api/v1/chat/model-routing/tuning
 DENY POST /api/v1/coding/prompt-token-count
 DENY POST /api/v1/coding/web-search

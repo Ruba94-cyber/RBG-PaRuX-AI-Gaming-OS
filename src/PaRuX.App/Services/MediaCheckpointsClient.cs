@@ -103,21 +103,20 @@ namespace PaRuX.Services
                 "/api/v1/media/checkpoints/misplaced/copy-reviewed", new { reviewId }, CancellationToken.None, readConflict: true);
         }
 
-        private static async Task<T> SendReviewedAsync<T>(WorkflowQueueIdentity identity, string route, object body,
-            CancellationToken ct, bool readConflict = false) where T : class
+        internal static async Task<T> SendReviewedAsync<T>(WorkflowQueueIdentity identity, string route, object? body,
+            CancellationToken ct, bool readConflict = false, HttpMethod? method = null,
+            int maximumResponseBytes = 8192, TimeSpan? timeout = null) where T : class
         {
             var peer = new ExpectedPeerIdentity(identity.ProcessId, identity.ProcessStartUtcTicks, identity.ImagePath);
             using var client = new HttpClient(AttestedLoopbackHttp.CreateHandler(
                 endpoint => endpoint.Port == identity.Endpoint.Port ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>(),
                 allowUnattestedWhenPlatformUnsupported: false))
             {
-                Timeout = TimeSpan.FromMinutes(5),
-                MaxResponseContentBufferSize = 8192
+                Timeout = timeout ?? TimeSpan.FromMinutes(5),
+                MaxResponseContentBufferSize = maximumResponseBytes
             };
-            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(identity.Endpoint, route))
-            {
-                Content = JsonContent.Create(body)
-            };
+            using var request = new HttpRequestMessage(method ?? HttpMethod.Post, new Uri(identity.Endpoint, route));
+            if (body != null) request.Content = JsonContent.Create(body);
             request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
             using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode && !(readConflict && response.StatusCode == System.Net.HttpStatusCode.Conflict))

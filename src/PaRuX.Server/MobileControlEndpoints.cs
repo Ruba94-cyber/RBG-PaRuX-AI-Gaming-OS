@@ -77,6 +77,16 @@ public static class MobileControlEndpoints
             catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
         });
 
+        // This is a separate owner action: older Core builds must not ignore
+        // the inventory witness and save the ordinary filename-only selection.
+        app.MapPost("/api/v1/chat/model-routing/reviewed-local", (ReviewedLocalChatModel review, CancellationToken ct) =>
+        {
+            try { return Results.Ok(ChatRoutingPreferenceStore.SetReviewedLocalModel(review, ct: ct)); }
+            catch (ReviewedLocalChatModelChangedException) { return Results.Conflict(new { error = "reviewed_local_model_changed" }); }
+            catch (ManualSelectionGateBusyException exception) { return Results.Conflict(new { error = exception.Code }); }
+            catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
+        }).RequireDesktopOwner();
+
         app.MapGet("/api/v1/chat/model-routing/tuning", () =>
             Results.Ok(AutoRoutingTuningStore.Get()));
 

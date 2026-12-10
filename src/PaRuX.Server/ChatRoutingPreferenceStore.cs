@@ -1,8 +1,12 @@
 using System.Diagnostics;
 using System.Text.Json;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
+
+internal sealed record ReviewedLocalChatModel(string FileName, long SizeBytes, DateTime LastWriteUtc);
+internal sealed class ReviewedLocalChatModelChangedException : IOException { }
 
 /// <summary>
 /// Core-owned interactive Chat model preference. Windows and Android therefore share one durable
@@ -164,6 +168,76 @@ public static class ChatRoutingPreferenceStore
             Preference updated = SetUnsafe(request, root, modelsDirectory, LoadUnsafe(root));
             return ToDto(updated);
         }
+    }
+
+    /// <summary>Refuses an outdated desktop inventory card before saving its manual selection.
+    /// The open handle is a point-in-time metadata fence, not a byte hash or activation proof.</summary>
+    internal static ChatRoutingPreferenceDto SetReviewedLocalModel(ReviewedLocalChatModel review,
+        string? root = null, string? modelsDirectory = null, CancellationToken ct = default)
+    {
+        if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(review.FileName)
+            || !review.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+            || GgufFileNaming.IsProjector(review.FileName)
+            || GgufFileNaming.TryParseSplitPart(review.FileName, out _)
+            || review.SizeBytes <= 0 || review.LastWriteUtc.Kind != DateTimeKind.Utc
+            || review.LastWriteUtc <= DateTime.UnixEpoch)
+            throw new InvalidDataException("A single reviewed managed GGUF with its size and UTC write time is required.");
+
+        using ManualSelectionGate.WriteLease writeLease = ManualSelectionGate.AcquireWrite(root, ct);
+        lock (Gate)
+        {
+            using FileStream held = OpenMatchingReviewedFile(review, modelsDirectory, ct);
+            ct.ThrowIfCancellationRequested();
+            Preference updated = SetUnsafe(new SetChatRoutingPreferenceRequest
+            {
+                Mode = RouteMode.Manual,
+                ManualModelFileName = review.FileName
+            }, root, modelsDirectory, LoadUnsafe(root));
+            return ToDto(updated);
+        }
+    }
+
+    private static FileStream OpenMatchingReviewedFile(ReviewedLocalChatModel review, string? modelsDirectory,
+        CancellationToken ct)
+    {
+        const FileAttributes notLocal = FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline
+            | (FileAttributes)0x40000 | (FileAttributes)0x400000;
+        string directory = modelsDirectory ?? ModelDownloadService.ModelsDirectory;
+        FileStream? stream = null;
+        try
+        {
+            // Search ignores case to detect competing aliases; the one accepted
+            // leaf still has to carry exactly the spelling shown on the card.
+            var options = new EnumerationOptions
+            {
+                MatchCasing = MatchCasing.CaseInsensitive,
+                MatchType = MatchType.Simple,
+                AttributesToSkip = 0,
+                IgnoreInaccessible = false
+            };
+            string[] matches = Directory.EnumerateFiles(directory, review.FileName, options).Take(2).ToArray();
+            if (matches.Length != 1 || Path.GetFileName(matches[0]) != review.FileName)
+                throw new ReviewedLocalChatModelChangedException();
+            string path = matches[0];
+            bool MatchesMetadata()
+            {
+                var info = new FileInfo(path);
+                return info.Exists && (info.Attributes & notLocal) == 0
+                    && info.Length == review.SizeBytes && info.LastWriteTimeUtc == review.LastWriteUtc;
+            }
+            if (!MatchesMetadata()) throw new ReviewedLocalChatModelChangedException();
+            ct.ThrowIfCancellationRequested();
+            stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length != review.SizeBytes || !MatchesMetadata())
+                throw new ReviewedLocalChatModelChangedException();
+            FileStream held = stream;
+            stream = null;
+            return held;
+        }
+        catch (ReviewedLocalChatModelChangedException) { throw; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new ReviewedLocalChatModelChangedException(); }
+        finally { stream?.Dispose(); }
     }
 
     private static Preference SetUnsafe(

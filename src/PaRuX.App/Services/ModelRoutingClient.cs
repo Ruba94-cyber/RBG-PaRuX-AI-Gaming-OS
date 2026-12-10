@@ -26,6 +26,38 @@ namespace PaRuX.Services
             SetChatRoutingPreferenceRequest request, CancellationToken ct) =>
             SendAsync<ChatRoutingPreferenceDto>(HttpMethod.Post, "/api/v1/chat/model-routing", request, ct);
 
+        internal async Task<(List<ManagedModelInfo> Models, WorkflowQueueIdentity? Peer)> ReadManagedInventoryForReviewAsync(
+            CancellationToken ct)
+        {
+            // The normal read-only Hub inventory can start Core as before; only a list actually
+            // received on a peer-attested connection can authorize review of a row.
+            await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() is { } peer)
+            {
+                try
+                {
+                    List<ManagedModelInfo> inventory = await MediaCheckpointsClient.SendReviewedAsync<List<ManagedModelInfo>>(
+                        peer, "/api/v1/models/library", null, ct, method: HttpMethod.Get,
+                        maximumResponseBytes: 4 * 1024 * 1024, timeout: TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                    return (inventory, PaRuXServerController.TryReadReviewedCoreIdentity() == peer ? peer : null);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
+                { /* Browsing can continue without an authoritative peer for any Use action. */ }
+            }
+            return (await ModelDownloadClient.Current.ListManagedModelsAsync(ct).ConfigureAwait(false), null);
+        }
+
+        internal Task<ChatRoutingPreferenceDto> UseReviewedLocalModelAsync(
+            DiscoverLocalFile reviewed, WorkflowQueueIdentity originalPeer, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != originalPeer)
+                throw new LocalAiException("The Core that supplied this model inventory has changed.");
+            return MediaCheckpointsClient.SendReviewedAsync<ChatRoutingPreferenceDto>(originalPeer,
+                "/api/v1/chat/model-routing/reviewed-local",
+                new { reviewed.FileName, reviewed.SizeBytes, LastWriteUtc = reviewed.LastWriteTimeUtc }, ct);
+        }
+
         public Task<AutoRoutingTuningDto> GetAutoTuningAsync(CancellationToken ct) =>
             SendAsync<AutoRoutingTuningDto>(HttpMethod.Get, "/api/v1/chat/model-routing/tuning", null, ct);
 

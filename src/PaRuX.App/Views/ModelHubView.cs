@@ -992,7 +992,8 @@ namespace PaRuX.Views
                     ? Task.FromResult<FirstModelAdvice?>(null)
                     : request.Start(TryGetFirstModelAdviceAsync);
                 Task<List<ModelDownloadStatus>> downloadsTask = request.Start(ct => ModelDownloadClient.Current.ListDownloadsAsync(ct));
-                Task<List<ManagedModelInfo>> installedTask = request.Start(ct => ModelDownloadClient.Current.ListManagedModelsAsync(ct));
+                Task<(List<ManagedModelInfo> Models, WorkflowQueueIdentity? Peer)> installedTask =
+                    request.Start(ct => ModelRoutingClient.Current.ReadManagedInventoryForReviewAsync(ct));
                 // Corporate Lite has no media engines: don't fetch/check them merely
                 // because the user opened the AI model library.
                 Task<List<MediaCheckpointStatus>> mediaTask = CorporateMode.IsActive
@@ -1056,7 +1057,9 @@ namespace PaRuX.Views
                 _candidatePromotable.Clear();
                 _candidateUtilityResultMessages.Clear();
                 _candidateUtilityPairTargets.Clear();
-                _managedModels = installedTask.Result;
+                var reviewedInventory = installedTask.Result;
+                _managedModels = reviewedInventory.Models;
+                _discoverReviewedInventory = reviewedInventory.Peer is { } peer ? (_managedModels, peer) : null;
                 _downloadJobs = downloadsTask.Result;
                 _candidateDownloadUnknown.Clear();
                 RenderHardwareSummary();
@@ -1073,7 +1076,7 @@ namespace PaRuX.Views
                 _mediaCatalogue = mediaCatalogueTask.Result ?? _mediaCatalogue;
                 _startHubLoaded = true;
                 RenderDownloads(downloadsTask.Result);
-                RenderInstalled(installedTask.Result);
+                RenderInstalled(_managedModels);
                 if (!CorporateMode.IsActive) RenderDiscover();
                 RenderIncompleteSplitSets(incompleteSetsTask.Result);
                 RenderCandidates();
@@ -1081,7 +1084,7 @@ namespace PaRuX.Views
                 RenderMedia(mediaTask.Result, mediaRecommendedTask.Result, downloadsTask.Result);
                 RenderHuggingFaceRows(downloadsTask.Result);
                 RenderDiscoveryRefreshStatus();
-                _status.Text = installedTask.Result.Count + T(" PaRuX-managed GGUF model(s) (models you linked from elsewhere are listed in Settings > Models) · ", " modelli GGUF gestiti da PaRuX (i modelli collegati da altrove sono elencati in Impostazioni > Modelli) · ")
+                _status.Text = _managedModels.Count + T(" PaRuX-managed GGUF model(s) (models you linked from elsewhere are listed in Settings > Models) · ", " modelli GGUF gestiti da PaRuX (i modelli collegati da altrove sono elencati in Impostazioni > Modelli) · ")
                     + mediaTask.Result.Count + T(" media role(s) · ", " ruoli multimediali · ") + downloadsTask.Result.Count + T(" download job(s) · ", " job di download · ")
                     + (_discoveryCatalog?.Candidates.Count ?? 0) + T(" discovered Candidate(s).", " candidati scoperti.");
                 if (_catalogStale) _status.Text += " · " + StaleCatalogMessage;
