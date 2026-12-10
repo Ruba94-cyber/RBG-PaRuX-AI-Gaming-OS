@@ -1034,8 +1034,12 @@ public static class OllamaCompatibilityEndpoints
             var ollamaMessage = new JsonObject { ["role"] = "assistant", ["content"] = content };
             if (!string.IsNullOrEmpty(thinking)) ollamaMessage["thinking"] = thinking;
             JsonElement toolCalls = ReadResponseProperty(message, "tool_calls");
+            if (toolCalls.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Array)
+                || (doneReason == "tool_calls" &&
+                    (toolCalls.ValueKind != JsonValueKind.Array || toolCalls.GetArrayLength() == 0)))
+                throw new OllamaCompatibilityException("local model returned incomplete or malformed tool calls");
             if (toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0)
-                ollamaMessage["tool_calls"] = TranslateOpenAiToolCalls(JsonNode.Parse(toolCalls.GetRawText())!.AsArray());
+                ollamaMessage["tool_calls"] = TranslateOpenAiToolCalls(toolCalls);
             payload["message"] = ollamaMessage;
         }
 
@@ -1051,33 +1055,72 @@ public static class OllamaCompatibilityEndpoints
         return payload.ToJsonString();
     }
 
-    private static JsonArray TranslateOpenAiToolCalls(JsonArray calls)
+    private static JsonArray TranslateOpenAiToolCalls(JsonElement calls)
     {
         var result = new JsonArray();
         int index = 0;
-        foreach (JsonNode? node in calls)
+        try
         {
-            if (node is not JsonObject call || call["function"] is not JsonObject function)
-                throw new OllamaCompatibilityException("local model returned a malformed tool call");
-            string name = RequireString(function, "name");
-            string argumentText = ReadOptionalString(function, "arguments") ?? "{}";
-            JsonNode? arguments;
-            try { arguments = JsonNode.Parse(argumentText); }
-            catch (JsonException) { throw new OllamaCompatibilityException("local model returned non-JSON tool-call arguments for '" + name + "'"); }
-            arguments ??= new JsonObject();
-
-            result.Add(new JsonObject
+            foreach (JsonElement call in calls.EnumerateArray())
             {
-                ["type"] = "function",
-                ["function"] = new JsonObject
+                JsonElement function = ReadResponseProperty(call, "function");
+                JsonElement type = ReadResponseProperty(call, "type");
+                string? name = ReadResponseString(function, "name");
+                if (function.ValueKind != JsonValueKind.Object || string.IsNullOrWhiteSpace(name)
+                    || (type.ValueKind != JsonValueKind.Undefined &&
+                        (type.ValueKind != JsonValueKind.String || type.GetString() != "function")))
+                    throw new OllamaCompatibilityException("local model returned a malformed tool call");
+
+                JsonElement reported = ReadResponseProperty(function, "arguments");
+                if (reported.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.String))
+                    throw new OllamaCompatibilityException("local model returned malformed tool-call arguments");
+                string argumentText = reported.ValueKind == JsonValueKind.String ? reported.GetString()! : "{}";
+                using JsonDocument argumentDocument = JsonDocument.Parse(argumentText,
+                    new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+                if (argumentDocument.RootElement.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
+                    throw new OllamaCompatibilityException("local model returned malformed tool-call arguments");
+                ValidateToolArgumentStrings(argumentDocument.RootElement);
+                JsonNode? arguments = JsonNode.Parse(argumentText);
+
+                result.Add(new JsonObject
                 {
-                    ["index"] = index++,
-                    ["name"] = name,
-                    ["arguments"] = arguments.DeepClone()
-                }
-            });
+                    ["type"] = "function",
+                    ["function"] = new JsonObject
+                    {
+                        ["index"] = index++,
+                        ["name"] = name,
+                        ["arguments"] = arguments
+                    }
+                });
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+        {
+            // Decoding an encoded JSON string may fail even after the document parses.
+            throw new OllamaCompatibilityException("local model returned malformed tool-call data");
         }
         return result;
+    }
+
+    private static void ValidateToolArgumentStrings(JsonElement value)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.String:
+                _ = value.GetString();
+                break;
+            case JsonValueKind.Object:
+                foreach (JsonProperty property in value.EnumerateObject())
+                {
+                    _ = property.Name;
+                    ValidateToolArgumentStrings(property.Value);
+                }
+                break;
+            case JsonValueKind.Array:
+                foreach (JsonElement item in value.EnumerateArray())
+                    ValidateToolArgumentStrings(item);
+                break;
+        }
     }
 
     private static JsonDocument ParseBufferedReply(string body)

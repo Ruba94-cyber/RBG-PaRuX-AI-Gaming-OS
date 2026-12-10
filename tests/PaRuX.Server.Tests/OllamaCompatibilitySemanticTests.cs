@@ -230,6 +230,32 @@ public sealed class OllamaCompatibilitySemanticTests
             .GetProperty("function").GetProperty("arguments").GetProperty("city").GetString());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(""", "tool_calls": null """)]
+    [InlineData(""", "tool_calls": [] """)]
+    [InlineData(""", "tool_calls": {} """)]
+    [InlineData(""", "tool_calls": [{"function":{"name":"clock","arguments":"42"}}] """)]
+    [InlineData(""", "tool_calls": [{"function":{"name":"clock","arguments":"null"}}] """)]
+    [InlineData(""", "tool_calls": [{"function":{"name":"clock","arguments":null}}] """)]
+    [InlineData(""", "tool_calls": [{"function":{"name":"clock","arguments":"{\"zone\":0,\"zone\":1}"}}] """)]
+    [InlineData(""", "tool_calls": [{"function":{"name":"clock","name":"wrong","arguments":"{}"}}] """)]
+    [InlineData(""", "tool_calls": [{"type":"unknown","function":{"name":"clock","arguments":"{}"}}] """)]
+    [InlineData(""", "tool_calls": [{"function":{"name":"\uD800","arguments":"{}"}}] """)]
+    [InlineData(""", "tool_calls": [{"type":"\uD800","function":{"name":"clock","arguments":"{}"}}] """)]
+    [InlineData(""", "tool_calls": [{"function":{"name":"clock","arguments":"\uD800"}}] """)]
+    [InlineData(""", "tool_calls": [{"function":{"name":"clock","arguments":"{\"label\":\"\\uD800\"}"}}] """)]
+    [InlineData(""", "tool_calls": [{"function":{"name":"clock","arguments":"{\"\\uD800\":0}"}}] """)]
+    public void Buffered_tool_completion_requires_unambiguous_structured_calls(string suppliedTools)
+    {
+        MethodInfo frame = EndpointType.GetMethod("FrameFromOpenAi", BindingFlags.NonPublic | BindingFlags.Static)!;
+        string body = """{"choices":[{"finish_reason":"tool_calls","message":{"content":"" TOOL_FIELDS}}]}"""
+            .Replace("TOOL_FIELDS", suppliedTools, StringComparison.Ordinal);
+        var exception = Assert.Throws<TargetInvocationException>(() =>
+            frame.Invoke(null, new object?[] { "parux-main", "test-clock", body, false, false, false, null }));
+        Assert.IsType<PaRuX.Server.OllamaCompatibilityEndpoints.OllamaCompatibilityException>(exception.InnerException);
+    }
+
     [Fact]
     public void Buffered_tool_calls_round_trip_with_native_indices_and_correlate_the_follow_up_results()
     {

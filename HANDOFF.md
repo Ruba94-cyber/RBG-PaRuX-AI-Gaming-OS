@@ -1,3 +1,16 @@
+## 2026-12-10 -- Require actual structured calls for buffered Ollama tool completion
+
+- This commit (base `1ef76ff`) refuses a buffered Ollama Chat
+  tool-completion reason without a call and rejects ambiguous or
+  malformed argument objects and arrays. Invalid string decoding
+  follows the existing typed compatibility error, not a purported
+  successful execution. No new tool permission or dispatch path;
+  raw OpenAI and streaming are unchanged.
+- Seventeen explicitly named inert buffered cases and seven plan
+  contracts passed. The baseline emitted a tool terminal reason
+  without an actual call. Real Ollama CLI/client/provider and HTTP
+  endpoint execution: NOT RUN.
+
 ## 2026-12-10 -- Use an exact saved workflow version as a new independent draft
 
 - This commit (base `307bcac`) adds an explicit saved-version action
