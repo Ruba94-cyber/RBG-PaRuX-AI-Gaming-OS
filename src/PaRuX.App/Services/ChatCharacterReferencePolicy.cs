@@ -713,17 +713,55 @@ internal static class ChatCharacterReferencePolicy
     internal static ChatMessage? ActiveNarration(Conversation chat, NarrationTarget target)
     {
         if (!MatchesNarrationTarget(chat, target)) return null;
+        var marker = LatestNarrationMarker(chat, target);
+        return marker?.CharacterReferenceAction == StoryNarration
+            && StoryNarrationWav.IsReceipt(marker.CharacterStoryNarration) ? marker : null;
+    }
+
+    private static ChatMessage? LatestNarrationMarker(Conversation chat, NarrationTarget target)
+    {
         for (int i = chat.Messages.Count - 1; i >= 0; i--)
         {
             ChatMessage message = chat.Messages[i];
-            if (message.Role != "assistant" || !IsOwnedBy(chat, message)
-                || message.CharacterStoryScopeId != target.ScopeId || message.CharacterStorySceneId != target.RevisionId)
-                continue;
-            if (message.CharacterReferenceAction == StoryNarrationClear) return null;
-            if (message.CharacterReferenceAction == StoryNarration)
-                return StoryNarrationWav.IsReceipt(message.CharacterStoryNarration) ? message : null;
+            if (message.Role == "assistant" && IsOwnedBy(chat, message)
+                && message.CharacterStoryScopeId == target.ScopeId && message.CharacterStorySceneId == target.RevisionId
+                && message.CharacterReferenceAction is StoryNarration or StoryNarrationClear)
+                return message;
         }
         return null;
+    }
+
+    internal sealed record NarrationExportEntry(NarrationTarget Target, ChatMessage? Marker, string? Action,
+        StoryNarrationReceipt? Receipt);
+
+    internal static IReadOnlyList<NarrationExportEntry>? CaptureNarrationExport(Conversation chat, Storyboard board)
+    {
+        if (chat.IsIncognito || !MatchesRenderStoryboard(chat, board) || board.Scenes.Count == 0) return null;
+        var entries = new List<NarrationExportEntry>(board.Scenes.Count);
+        foreach (var scene in board.Scenes)
+        {
+            var target = new NarrationTarget(chat.Id, board.ScopeId!, scene.Id, scene.RevisionId);
+            var marker = LatestNarrationMarker(chat, target);
+            var action = marker?.CharacterReferenceAction;
+            var receipt = marker?.CharacterStoryNarration;
+            // Silence must mean no marker or an explicit detach, not an unreadable
+            // latest association or a fallback to an older WAV.
+            if (action == StoryNarration ? !StoryNarrationWav.IsReceipt(receipt) : receipt is not null)
+                return null;
+            entries.Add(new NarrationExportEntry(target, marker, action, receipt));
+        }
+        return entries.Any(entry => entry.Receipt is not null) ? entries.AsReadOnly() : null;
+    }
+
+    internal static bool MatchesNarrationExport(Conversation chat, Storyboard board, IReadOnlyList<NarrationExportEntry> frozen)
+    {
+        if (CaptureNarrationExport(chat, board) is not { } current || current.Count != frozen.Count) return false;
+        for (int i = 0; i < current.Count; i++)
+            if (current[i].Target != frozen[i].Target || current[i].Action != frozen[i].Action
+                || !ReferenceEquals(current[i].Marker, frozen[i].Marker)
+                || !ReferenceEquals(current[i].Receipt, frozen[i].Receipt))
+                return false;
+        return true;
     }
 
     internal static NarrationTarget? TargetForNarrationMessage(Conversation chat, ChatMessage message)

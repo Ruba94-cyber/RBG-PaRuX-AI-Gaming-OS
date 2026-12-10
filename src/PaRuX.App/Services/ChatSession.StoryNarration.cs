@@ -156,9 +156,10 @@ public sealed partial class ChatSession
     }
 
     private async Task<StoryNarratedExportRequest> ReadNarratedStoryExportAsync(Conversation owner,
-        StoryClipCheckRequest selection, CancellationToken ct)
+        StoryClipCheckRequest selection, IReadOnlyList<ChatCharacterReferencePolicy.NarrationExportEntry> frozen,
+        CancellationToken ct)
     {
-        if (owner.IsIncognito || !ReferenceEquals(owner, Conversation))
+        if (owner.IsIncognito || !ReferenceEquals(owner, Conversation) || frozen.Count != selection.Clips.Count)
             throw new StoryMediaException("invalid_story_narration");
         var parts = new List<StoryNarrationClipInput>();
         long total = 0;
@@ -166,11 +167,12 @@ public sealed partial class ChatSession
         {
             ct.ThrowIfCancellationRequested();
             if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
-            var target = ChatCharacterReferencePolicy.MakeNarrationTarget(owner, i + 1);
-            if (target == null || target.ScopeId != selection.ScopeId || target.RevisionId != selection.Clips[i].RevisionId)
+            var entry = frozen[i];
+            var target = entry.Target;
+            if (target.ScopeId != selection.ScopeId || target.RevisionId != selection.Clips[i].RevisionId)
                 throw new StoryMediaException("invalid_story_narration");
-            if (ChatCharacterReferencePolicy.ActiveNarration(owner, target) is not { } marker) continue;
-            if (marker.CharacterStoryNarration is not { SizeBytes: > 0 } receipt
+            if (entry.Receipt is not { } receipt) continue;
+            if (entry.Marker is not { } marker || !ReferenceEquals(receipt, marker.CharacterStoryNarration)
                 || receipt.SizeBytes > StoryNarratedExportRequest.MaximumNarrationBytes - total)
                 throw new StoryMediaException("invalid_story_narration");
             try

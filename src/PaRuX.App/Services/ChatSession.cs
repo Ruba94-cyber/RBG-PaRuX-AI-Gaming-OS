@@ -1235,6 +1235,8 @@ namespace PaRuX.Services
         {
             Conversation owner = Conversation;
             var reviewedBoard = assemble ? ChatCharacterReferencePolicy.ReadStoryboard(owner) : null;
+            var reviewedNarration = assemble && narrated && reviewedBoard is not null
+                ? ChatCharacterReferencePolicy.CaptureNarrationExport(owner, reviewedBoard) : null;
             using var cts = new CancellationTokenSource();
             _cts = cts;
             IsBusy = true;
@@ -1243,6 +1245,8 @@ namespace PaRuX.Services
             RaiseState();
             try
             {
+                if (assemble && narrated && reviewedNarration is null)
+                    throw new StoryMediaException("invalid_story_narration");
                 var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
                     AppPaths.GeneratedVideosDir, cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
@@ -1258,6 +1262,9 @@ namespace PaRuX.Services
                         if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
                         if (!ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit))
                             throw new StoryMediaException("story_export_selection_changed");
+                        if (reviewedNarration is not null
+                            && !ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration))
+                            throw new StoryMediaException("story_export_narration_changed");
                     }
 
                     CheckExportSelection();
@@ -1267,7 +1274,8 @@ namespace PaRuX.Services
                     ChatAttachment movie;
                     if (narrated)
                     {
-                        var input = await ReadNarratedStoryExportAsync(owner, selection, cts.Token);
+                        CheckExportSelection();
+                        var input = await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, cts.Token);
                         CheckExportSelection();
                         movie = await StoryMediaClient.AssembleNarratedAsync(input, cts.Token);
                     }
@@ -1339,6 +1347,8 @@ namespace PaRuX.Services
                         "Configura il codificatore offline con /character story runtime nella chat desktop principale."),
                     "story_export_selection_changed" => T("The storyboard or its clips changed. No result was attached. Review the current storyboard before exporting again.",
                         "Lo storyboard o le sue clip sono cambiati. Non è stato allegato alcun risultato. Controlla lo storyboard corrente prima di esportare di nuovo."),
+                    "story_export_narration_changed" => T("The narration selection changed. No result was attached. Review the current scene tracks before exporting again.",
+                        "La selezione delle narrazioni è cambiata. Nessun risultato è stato allegato. Controlla le tracce attuali delle scene prima di esportare di nuovo."),
                     "missing_clip_receipt" => T("Core could not verify the exact scene clips. Generate the current clips again, then retry.",
                         "Core non ha verificato le clip esatte delle scene. Genera di nuovo le clip correnti e riprova."),
                     "gaming_active" => T("End Gaming Mode before assembling the story.", "Esci dalla modalità Gaming prima di montare la storia."),

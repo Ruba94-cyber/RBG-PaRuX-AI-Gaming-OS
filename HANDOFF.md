@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve exact narration during story export
+
+- This commit (base `3f21276`) freezes the committed
+  narration selection before async clip validation.
+  Missing or explicitly detached tracks are distinct
+  from malformed attachments. Changes before encoder
+  dispatch or attachment refuse that output without
+  deleting existing media; byte proof is unchanged.
+- Five explicitly allowlisted inert tests and seven
+  plan contracts passed. Four sources parsed cleanly.
+  Native WinUI, audio and encoding were NOT RUN.
+
 ## 2026-12-10 -- Use compatible local checkpoints for image editing fallback
 
 - This commit (base `9c47edf`) validates bounded local
