@@ -1,3 +1,8 @@
+## 2026-12-10 -- Identify the exact reviewed workflow step on Android
+
+- This commit (base `78249da`) retains the bounded reviewed step label alongside the exact paired queue receipt and existing status. New workflow versions or later tasks cannot substitute the label; unsafe and missing names keep the existing numbered display. No permissions, requests or dispatch changes.
+- Twelve named JUnit cases including two new, plus seven plan contracts. Focused Kotlin and Compose source slice compiled. Actual APK, native Android, pairing and Core HTTP: NOT RUN.
+
 ## 2026-12-10 -- Reuse only motion between scenes of the current Chat storyboard
 
 - This commit (base `a468df7`) adds explicit English, Italian and slash commands to copy only one scene motion into the exact current revision of another scene in the same board. The destination preserves its title and still prompt; prior video and narration remain in the old revision. No generation or file copy starts.

@@ -716,8 +716,13 @@ private fun WorkflowSection(state: PcStudioUiState, onRun: (WorkflowDto) -> Unit
                     "cancelled" -> R.string.goals_task_status_cancelled
                     else -> R.string.studio_workflow_step_unobserved
                 }
-                Text(stringResource(R.string.studio_workflow_step_status, row.index + 1, stringResource(status)),
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 3.dp))
+                Column(Modifier.padding(vertical = 3.dp)) {
+                    Text(stringResource(R.string.studio_workflow_step_status, row.index + 1, stringResource(status)),
+                        style = MaterialTheme.typography.bodySmall)
+                    run.stepLabel(row.index)?.let { label ->
+                        Text(label, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
         if (state.workflows.isEmpty()) item { Text(stringResource(R.string.studio_no_workflows)) }

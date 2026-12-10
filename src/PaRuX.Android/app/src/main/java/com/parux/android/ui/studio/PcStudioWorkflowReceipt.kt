@@ -33,7 +33,18 @@ internal class PcStudioWorkflowReview<Client : Any>(
             result.createdTaskIds.size !in 1..64 || !result.createdTaskIds.all(::isTaskId) ||
             result.createdTaskIds.distinct().size != result.createdTaskIds.size)
             return null
-        return PcStudioConfirmedWorkflow(workflow.name, workflow.versionNumber, Collections.unmodifiableList(result.createdTaskIds.toList()))
+        return PcStudioConfirmedWorkflow(workflow.name, workflow.versionNumber,
+            Collections.unmodifiableList(result.createdTaskIds.toList()),
+            Collections.unmodifiableList(workflow.steps.map { reviewedStepLabel(it.name) }))
+    }
+
+    // A display label only. Never copy a step goal, substituted input or a later task payload.
+    private fun reviewedStepLabel(name: String): String? {
+        val label = name.trim().takeIf { it.isNotEmpty() } ?: return null
+        if (label.any { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() ||
+                it == '\u2028' || it == '\u2029' }) return null
+        val prefix = label.take(80).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
+        return if (prefix.length < label.length) prefix.trimEnd() + "…" else prefix
     }
 
     private fun isTaskId(value: String): Boolean =
@@ -45,7 +56,10 @@ class PcStudioConfirmedWorkflow internal constructor(
     val name: String,
     val versionNumber: Int,
     internal val orderedIds: List<String>,
+    private val reviewedStepLabels: List<String?> = emptyList(),
 ) {
+    internal fun stepLabel(index: Int): String? = reviewedStepLabels.getOrNull(index)
+
     internal fun observations(byPc: List<AgentTaskDto>): List<String?> {
         val expected = orderedIds.toSet()
         val observed = mutableMapOf<String, String?>()

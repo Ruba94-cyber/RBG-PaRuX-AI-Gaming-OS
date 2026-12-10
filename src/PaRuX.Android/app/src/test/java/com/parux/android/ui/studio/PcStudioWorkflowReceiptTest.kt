@@ -115,4 +115,31 @@ class PcStudioWorkflowReceiptTest {
             assertTrue(current === current.afterRefresh(null, result))
         }
     }
+
+    @Test
+    fun labelsComeOnlyFromTheReviewedStepsInConfirmationOrder() {
+        val steps = mutableListOf(WorkflowStepTemplate(name = "Research sources", goal = "private goal text"),
+            WorkflowStepTemplate(name = "Draft findings", goal = "private goal text"))
+        val reviewed = PcStudioWorkflowReview(client, epoch, graph.copy(steps = steps))
+        steps.reverse()
+        val finished = checkNotNull(reviewed.confirm(WorkflowRunResult(graph.id, listOf(first, second))))
+        val observations = finished.observations(listOf(
+            AgentTaskDto(id = second, status = "blocked", goal = "dynamic task input"),
+            AgentTaskDto(id = first, status = "completed", goal = "dynamic task input")))
+        assertEquals(listOf("Research sources" to "completed", "Draft findings" to "blocked"),
+            observations.mapIndexed { index, status -> finished.stepLabel(index) to status })
+        assertNull(finished.stepLabel(2))
+    }
+
+    @Test
+    fun missingOrNonLiteralNamesDoNotFallBackToPrivateGoalAndLongNamesStayBounded() {
+        val steps = listOf(WorkflowStepTemplate(name = " ", goal = "private goal text"),
+            WorkflowStepTemplate(name = "Line 1\nLine 2", goal = "private goal text"),
+            WorkflowStepTemplate(name = "Header\u202e"),
+            WorkflowStepTemplate(name = "x".repeat(79) + "📄" + "more"))
+        val reviewed = PcStudioWorkflowReview(client, epoch, graph.copy(steps = steps))
+        val finished = checkNotNull(reviewed.confirm(WorkflowRunResult(graph.id, listOf(first, second, "d".repeat(32), "e".repeat(32)))))
+        for (index in 0..2) assertNull(finished.stepLabel(index))
+        assertEquals("x".repeat(79) + "…", finished.stepLabel(3))
+    }
 }
