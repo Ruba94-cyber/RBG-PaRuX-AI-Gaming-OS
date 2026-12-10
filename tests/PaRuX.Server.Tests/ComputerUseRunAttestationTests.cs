@@ -92,6 +92,28 @@ public sealed class ComputerUseRunAttestationTests
         Assert.True(ComputerUseRunAttestation.Verify(signer, TaskId, recovered, Stamp, out _, RunId));
     }
 
+    [Theory]
+    [InlineData(4, 2, true)]
+    [InlineData(2, 4, true)]
+    [InlineData(2, 2, false)]
+    [InlineData(0, 2, true)]
+    public void Ready_gui_evidence_refuses_contradictory_attempt_counters_or_missing_proof(
+        int assertions, int checks, bool readback)
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var invalid = new ComputerUseGuiRunReceipt
+        {
+            SchemaVersion = 1, Outcome = "ready_for_independent_verifier", ReasonCode = "handoff_only",
+            Assurance = "executor-reported-not-independently-attested",
+            GuiTestRequired = true, GoalReported = true, ReadyForIndependentVerifier = true,
+            ActionsAttempted = 3, ActionsDelivered = 3, StepsTaken = 3,
+            UiAssertionsPassed = assertions, FinalReadbackChecks = checks, FinalReadbackFailures = 1,
+            FinalDistinctWindowsVerified = 1, FinalDistinctControlsVerified = 1,
+            FinalControlReadbackVerified = readback
+        };
+        Assert.Null(ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, invalid));
+    }
+
     [Fact]
     public void Action_signatures_cover_all_ordinals_with_distinct_dispatch_outcomes()
     {

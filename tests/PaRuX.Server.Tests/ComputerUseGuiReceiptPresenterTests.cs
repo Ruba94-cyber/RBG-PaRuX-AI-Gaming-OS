@@ -196,6 +196,17 @@ public sealed class ComputerUseGuiReceiptPresenterTests
             "computer-use", original, taskStatus, verificationStatus));
     }
 
+    [Theory]
+    [InlineData("uiAssertionsPassed", 2)]
+    [InlineData("finalReadbackChecks", 2)]
+    public void Gui_ready_receipt_cannot_show_more_observations_than_action_attempts(string field, int existing)
+    {
+        string original = Receipt();
+        string changed = original.Replace($"\"{field}\":{existing}", $"\"{field}\":6", StringComparison.Ordinal);
+        Assert.NotEqual(original, changed);
+        Assert.Null(ComputerUseGuiReceiptPresenter.BuildLine("computer-use", changed, AgentTaskStatus.Completed, "pass"));
+    }
+
     [Fact]
     public void An_unverified_receipt_can_explain_all_final_readbacks_failed()
     {

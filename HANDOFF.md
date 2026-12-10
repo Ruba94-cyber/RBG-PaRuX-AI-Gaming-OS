@@ -1,3 +1,14 @@
+## 2026-12-10 -- Match ready GUI receipt counts to Core evidence rules
+
+- This commit (base `ef75e3f`) prevents the local signer and Chat/task
+  presenter from accepting contradictory ready-for-review GUI counts.
+  The signer also requires positive final observation and an assertion
+  before attesting this summary, matching the existing Core gate.
+  Ordinary, unverified and action-ordinal receipt formats are unchanged.
+- Eleven explicitly named in-memory cases (including an ephemeral
+  signer) and seven plan contracts passed. Windows CNG and independent
+  event-level effects: NOT RUN. No Computer Use action was executed.
+
 ## 2026-12-10 -- Limit passive ComfyUI prewarm expiry to the exact unused launch
 
 - This commit (base `2dd2f54`) arms expiry only for this prewarm's
