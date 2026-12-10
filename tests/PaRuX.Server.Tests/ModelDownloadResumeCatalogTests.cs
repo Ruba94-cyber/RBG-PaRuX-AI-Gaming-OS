@@ -151,6 +151,124 @@ public sealed class ModelDownloadResumeCatalogTests : IDisposable
         Assert.Equal(new byte[25], File.ReadAllBytes(partial));
     }
 
+    [Theory]
+    [InlineData("missing-pin")]
+    [InlineData("different-pin")]
+    [InlineData("malformed-pin")]
+    [InlineData("malformed-with-discard")]
+    [InlineData("unknown-length")]
+    [InlineData("different-length")]
+    [InlineData("different-revision")]
+    [InlineData("different-repository")]
+    public void Competing_same_name_offer_cannot_relabel_the_existing_reviewed_partial(string change)
+    {
+        ModelDownloadRequest original = PinnedOffer();
+        ModelDownloadRequest incoming = PinnedOffer();
+        switch (change)
+        {
+            case "missing-pin": incoming.ExpectedSha256 = null; break;
+            case "different-pin": incoming.ExpectedSha256 = new string('c', 64); break;
+            case "malformed-pin": incoming.ExpectedSha256 = "truncated"; break;
+            case "malformed-with-discard": incoming.ExpectedSha256 = "truncated"; incoming.DiscardPartial = true; break;
+            case "unknown-length": incoming.SizeBytes = 0; break;
+            case "different-length": incoming.SizeBytes = 80; break;
+            case "different-revision":
+                string revision = new('d', 40);
+                incoming.DownloadUrl = incoming.DownloadUrl.Replace(incoming.Revision!, revision, StringComparison.Ordinal);
+                incoming.Revision = revision;
+                break;
+            case "different-repository":
+                incoming.RepoId = "other/model";
+                incoming.DownloadUrl = incoming.DownloadUrl.Replace("/owner/model/", "/other/model/", StringComparison.Ordinal);
+                break;
+        }
+
+        var catalog = new ModelDownloadResumeCatalog(_directory);
+        catalog.Remember(original);
+        string partial = Path.Combine(_directory, original.FileName + ".partial");
+        File.WriteAllBytes(partial, new byte[25]);
+        var old = Assert.Single(catalog.ListResumable(Array.Empty<ModelDownloadStatus>()));
+        catalog.Remember(incoming);
+
+        var reopened = new ModelDownloadResumeCatalog(_directory);
+        var status = Assert.Single(reopened.ListResumable(Array.Empty<ModelDownloadStatus>()));
+        Assert.Equal(old.Id, status.Id);
+        Assert.True(reopened.TryResolve(old.Id, out var restored));
+        Assert.Equal(original.ExpectedSha256, restored.ExpectedSha256);
+        Assert.Equal(original.Revision, restored.Revision);
+        Assert.Equal(original.RepoId, restored.RepoId);
+        Assert.Equal(original.DownloadUrl, restored.DownloadUrl);
+        Assert.Equal(original.SizeBytes, restored.SizeBytes);
+        Assert.Equal(new byte[25], File.ReadAllBytes(partial));
+    }
+
+    [Fact]
+    public void Exact_compatible_retry_keeps_old_id_but_explicit_discard_can_replace_metadata_with_a_fresh_id()
+    {
+        var catalog = new ModelDownloadResumeCatalog(_directory);
+        ModelDownloadRequest original = PinnedOffer();
+        catalog.Remember(original);
+        string partial = Path.Combine(_directory, original.FileName + ".partial");
+        File.WriteAllBytes(partial, new byte[25]);
+        string old = Assert.Single(catalog.ListResumable(Array.Empty<ModelDownloadStatus>())).Id;
+
+        ModelDownloadRequest compatible = PinnedOffer();
+        compatible.ExpectedSha256 = compatible.ExpectedSha256!.ToUpperInvariant();
+        catalog.Remember(compatible);
+        Assert.True(catalog.TryResolve(old, out var restored));
+        Assert.Equal(original.ExpectedSha256, restored.ExpectedSha256);
+
+        ModelDownloadRequest replacement = PinnedOffer();
+        replacement.ExpectedSha256 = new string('c', 64);
+        replacement.DiscardPartial = true;
+        catalog.Remember(replacement);
+        Assert.False(catalog.TryResolve(old, out _));
+        var latest = Assert.Single(catalog.ListResumable(Array.Empty<ModelDownloadStatus>()));
+        Assert.NotEqual(old, latest.Id);
+        Assert.True(catalog.TryResolve(latest.Id, out var replaced));
+        Assert.Equal(replacement.ExpectedSha256, replaced.ExpectedSha256);
+        Assert.False(replaced.DiscardPartial);
+        Assert.False(replaced.ReplaceExisting);
+        Assert.Equal(new byte[25], File.ReadAllBytes(partial)); // Journal does not perform the discard.
+    }
+
+    [Theory]
+    [InlineData(true, 100, true)]
+    [InlineData(true, 101, false)]
+    [InlineData(false, 101, true)]
+    public void Only_exact_pinned_oversize_is_hidden_and_refused_without_losing_metadata(bool pinned, int length, bool ready)
+    {
+        var catalog = new ModelDownloadResumeCatalog(_directory);
+        ModelDownloadRequest request = PinnedOffer();
+        if (!pinned) request.ExpectedSha256 = null;
+        catalog.Remember(request);
+        string partial = Path.Combine(_directory, request.FileName + ".partial");
+        File.WriteAllBytes(partial, new byte[25]);
+        string known = Assert.Single(catalog.ListResumable(Array.Empty<ModelDownloadStatus>())).Id;
+
+        File.WriteAllBytes(partial, new byte[length]);
+        Assert.Equal(ready, catalog.TryResolve(known, out _));
+        var visible = catalog.ListResumable(Array.Empty<ModelDownloadStatus>());
+        Assert.Equal(ready ? 1 : 0, visible.Count);
+        Assert.Equal(length, new FileInfo(partial).Length);
+        if (!ready)
+        {
+            File.WriteAllBytes(partial, new byte[25]);
+            Assert.True(catalog.TryResolve(known, out _)); // Not removed just because it was ineligible.
+        }
+    }
+
+    private static ModelDownloadRequest PinnedOffer()
+    {
+        string revision = new('b', 40);
+        return new ModelDownloadRequest
+        {
+            RepoId = "owner/model", Revision = revision, FileName = "current.gguf",
+            DownloadUrl = "https://huggingface.co/owner/model/resolve/" + revision + "/current.gguf",
+            ExpectedSha256 = new string('a', 64), SizeBytes = 100
+        };
+    }
+
     [Fact]
     public void Live_server_job_suppresses_duplicate_synthetic_row_for_the_same_destination()
     {

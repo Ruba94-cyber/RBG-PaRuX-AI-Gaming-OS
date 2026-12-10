@@ -55,6 +55,14 @@ namespace PaRuX.Services
                 List<Entry> entries = LoadUnsafe();
                 Entry? existing = entries.FirstOrDefault(e =>
                     string.Equals(e.FileName, request.FileName, StringComparison.OrdinalIgnoreCase));
+                if (existing is { ExpectedSha256: not null } && !MatchesPinnedOffer(existing, request))
+                {
+                    // This journal is written before Core admission. A new offer cannot
+                    // relabel another reviewed partial just because its destination matches.
+                    if (!request.DiscardPartial && PartialMayExist(existing.FileName)) return;
+                    entries.Remove(existing);
+                    existing = null; // Never let an old resume button resolve to the replacement offer.
+                }
                 if (existing == null)
                 {
                     existing = new Entry { FileName = request.FileName.Trim() };
@@ -81,7 +89,7 @@ namespace PaRuX.Services
             lock (_gate)
             {
                 Entry? entry = LoadUnsafe().FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.Ordinal));
-                if (entry == null || !HasValidExpectedSha256(entry.ExpectedSha256) || !PartialExists(entry.FileName)) return false;
+                if (entry == null || !TryReadResumableLength(entry, out _, out _)) return false;
                 request = new ModelDownloadRequest
                 {
                     RepoId = entry.RepoId,
@@ -111,20 +119,16 @@ namespace PaRuX.Services
                 foreach (Entry entry in entries)
                 {
                     string partial = PartialPath(entry.FileName);
-                    string final = FinalPath(entry.FileName);
-                    if (File.Exists(final) && !File.Exists(partial))
-                        continue; // completed successfully: no resume metadata is needed anymore
-                    if (!File.Exists(partial))
-                        continue; // cancelled before first byte or manually removed
+                    bool partialStillPresent = entry.ExpectedSha256 is null
+                        ? File.Exists(partial) : PartialMayExist(entry.FileName);
+                    if (!partialStillPresent)
+                        continue; // Completed, cancelled before first byte, or manually removed.
 
                     kept.Add(entry);
-                    if (!HasValidExpectedSha256(entry.ExpectedSha256))
-                        continue; // keep the bytes and metadata, but never downgrade a malformed stored pin
-                    if (serverJobs.Any(j => string.Equals(j.FileName, entry.FileName, StringComparison.OrdinalIgnoreCase)))
+                    if (serverJobs.Any(j => string.Equals(j.FileName, entry.FileName, StringComparison.OrdinalIgnoreCase))
+                        || !TryReadResumableLength(entry, out long downloaded, out DateTime updatedUtc))
                         continue;
 
-                    long downloaded = 0;
-                    try { downloaded = new FileInfo(partial).Length; } catch { }
                     statuses.Add(new ModelDownloadStatus
                     {
                         Id = SyntheticIdPrefix + entry.Id,
@@ -135,7 +139,7 @@ namespace PaRuX.Services
                         TotalBytes = Math.Max(entry.SizeBytes, downloaded),
                         Error = "Transfer was interrupted by a previous PaRuX Core session; the partial file is preserved and resumable.",
                         CreatedUtc = entry.CreatedUtc,
-                        UpdatedUtc = File.GetLastWriteTimeUtc(partial),
+                        UpdatedUtc = updatedUtc,
                         Sha256 = NormalizeExpectedSha256(entry.ExpectedSha256),
                         VerificationStatus = "pending"
                     });
@@ -149,11 +153,42 @@ namespace PaRuX.Services
         public static bool IsSyntheticId(string? id) =>
             !string.IsNullOrWhiteSpace(id) && id.StartsWith(SyntheticIdPrefix, StringComparison.Ordinal);
 
-        private bool PartialExists(string fileName)
+        private bool PartialMayExist(string fileName)
         {
-            try { return File.Exists(PartialPath(fileName)); }
-            catch { return false; }
+            try { return (File.GetAttributes(PartialPath(fileName)) & FileAttributes.Directory) == 0; }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { return true; } // Do not discard pinned metadata on an inconclusive existence check.
         }
+
+        private bool TryReadResumableLength(Entry entry, out long length, out DateTime updatedUtc)
+        {
+            length = 0;
+            updatedUtc = default;
+            if (!HasValidExpectedSha256(entry.ExpectedSha256)) return false;
+            try
+            {
+                var partial = new FileInfo(PartialPath(entry.FileName));
+                if (!partial.Exists) return false;
+                length = partial.Length;
+                updatedUtc = partial.LastWriteTimeUtc;
+                // Hash-only legacy entries had no persisted byte bound. Never let a
+                // known pinned length be enlarged to match the currently staged bytes.
+                return entry.ExpectedSha256 is null || entry.SizeBytes <= 0 || length <= entry.SizeBytes;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { return false; }
+        }
+
+        private static bool MatchesPinnedOffer(Entry existing, ModelDownloadRequest request) =>
+            NormalizeExpectedSha256(existing.ExpectedSha256) is { } recordedDigest
+            && string.Equals(recordedDigest, NormalizeExpectedSha256(request.ExpectedSha256), StringComparison.Ordinal)
+            && string.Equals(existing.RepoId, request.RepoId?.Trim(), StringComparison.Ordinal)
+            && string.Equals(existing.Revision, ModelRevisionIdentity.Normalize(request.Revision), StringComparison.Ordinal)
+            && string.Equals(existing.FileName, request.FileName.Trim(), StringComparison.Ordinal)
+            && string.Equals(existing.DownloadUrl, request.DownloadUrl.Trim(), StringComparison.Ordinal)
+            && (existing.SizeBytes == 0 || existing.SizeBytes == request.SizeBytes);
 
         private string FinalPath(string fileName) => Path.Combine(_modelsDirectory, SafeFileName(fileName));
         private string PartialPath(string fileName) => FinalPath(fileName) + ".partial";

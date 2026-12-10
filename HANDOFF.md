@@ -1,3 +1,12 @@
+## 2026-12-10 -- Preserve the exact reviewed desktop resume row
+
+- This commit (base `1749375`) holds the saved source, digest and
+  size across a different same-name offer. An invalid or oversized
+  pinned partial is not offered for resume, and remains on disk.
+- Eighteen named local synthetic checks and seven plan contracts
+  passed. Actual download, Windows restart and native file state:
+  NOT RUN.
+
 ## 2026-12-10 -- Preserve the reviewed model digest across a restart and resume
 
 - This commit (base `d2f99ff`) keeps the saved expected digest
