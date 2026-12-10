@@ -1,3 +1,15 @@
+## 2026-12-10 -- Bind General Chat evaluation to the reviewed publisher revision and bytes
+
+- This commit (base `7312a6a`) passes the exact reviewed publisher
+  revision, SHA-256 and size to Core General Chat evaluation. A
+  mismatched revision or byte pin cannot queue or start either
+  worker. The current per-revision licence check remains in force.
+  Legacy smoke and specialist diagnostic requests are unchanged.
+- Twenty-one named direct DTO, job and mocked launch-fence cases
+  and seven plan contracts passed; Core compiled directly and C# UI
+  syntax parsed. Live HTTP, native Windows file lease, WinUI,
+  actual inference and promotion: NOT RUN.
+
 ## 2026-12-10 -- Refuse redirected Corporate starter model paths
 
 - This commit (base `a79a4d9`) makes the offline preflight and

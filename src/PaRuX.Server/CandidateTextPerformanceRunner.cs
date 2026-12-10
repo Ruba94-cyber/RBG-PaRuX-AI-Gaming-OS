@@ -38,6 +38,10 @@ internal interface IProfiledCandidateTextPerformanceRunner : ICandidateTextPerfo
 {
     Task<CandidateTextPerformanceRunResult> RunProfileAsync(string candidateKey, string managedFileName,
         string qualityProfileId, CancellationToken cancellationToken);
+
+    Task<CandidateTextPerformanceRunResult> RunReviewedProfileAsync(string candidateKey, string managedFileName,
+        string qualityProfileId, CandidateEvaluationReviewedPublisherPin pin, CancellationToken cancellationToken) =>
+        Task.FromResult(new CandidateTextPerformanceRunResult("Unavailable", false, null));
 }
 
 internal sealed class LlamaCandidateTextPerformanceRuntime : ITextPerformanceRuntime
@@ -95,8 +99,17 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
         CancellationToken cancellationToken) => RunProfileAsync(candidateKey, managedFileName,
             CandidateTextQualitySuite.ProfileId, cancellationToken);
 
-    public async Task<CandidateTextPerformanceRunResult> RunProfileAsync(string candidateKey, string managedFileName,
-        string qualityProfileId, CancellationToken cancellationToken)
+    public Task<CandidateTextPerformanceRunResult> RunProfileAsync(string candidateKey, string managedFileName,
+        string qualityProfileId, CancellationToken cancellationToken) =>
+        RunSelectedProfileAsync(candidateKey, managedFileName, qualityProfileId, null, cancellationToken);
+
+    public Task<CandidateTextPerformanceRunResult> RunReviewedProfileAsync(string candidateKey, string managedFileName,
+        string qualityProfileId, CandidateEvaluationReviewedPublisherPin pin, CancellationToken cancellationToken) =>
+        RunSelectedProfileAsync(candidateKey, managedFileName, qualityProfileId, pin, cancellationToken);
+
+    private async Task<CandidateTextPerformanceRunResult> RunSelectedProfileAsync(string candidateKey, string managedFileName,
+        string qualityProfileId, CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin,
+        CancellationToken cancellationToken)
     {
         if (!CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(qualityProfileId,
                 out CandidateEvaluationProfileDefinition profile) || profile.QualityOnly)
@@ -104,20 +117,20 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
         string? launchRefusal = null;
         TextLaunchDescriptor? launch = null;
         CandidateTextPerformanceRunResult result = await RunCoreAsync(candidateKey, managedFileName, profile,
-            reason => launchRefusal = reason, descriptor => launch = descriptor, cancellationToken).ConfigureAwait(false);
+            reason => launchRefusal = reason, descriptor => launch = descriptor, cancellationToken, reviewedPublisherPin).ConfigureAwait(false);
         return result with { LaunchRefusal = launchRefusal, Launch = launch };
     }
 
     private async Task<CandidateTextPerformanceRunResult> RunCoreAsync(string candidateKey, string managedFileName,
         CandidateEvaluationProfileDefinition profile, Action<string> refuse, Action<TextLaunchDescriptor?> launched,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin)
     {
         if (cancellationToken.IsCancellationRequested) return new("Cancelled", false, null);
         CandidateEvidenceIdentity? identity;
         try
         {
             identity = await _evidence.TryCaptureSnapshotAsync(candidateKey,
-                managedFileName, cancellationToken).ConfigureAwait(false);
+                managedFileName, cancellationToken, reviewedPublisherPin).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -168,7 +181,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
             }
             if (!_evidence.TryBeginEvaluation(identity,
                 () => _runtime.StartAsync(spec, modelPath, runCts.Token),
-                out Task<ITextPerformanceSession>? startTask) || startTask is null)
+                out Task<ITextPerformanceSession>? startTask, reviewedPublisherPin) || startTask is null)
                 return await CommitAsync(record, "Unavailable", runCts.Token).ConfigureAwait(false);
             await using (ITextPerformanceSession session = await startTask.ConfigureAwait(false))
             {

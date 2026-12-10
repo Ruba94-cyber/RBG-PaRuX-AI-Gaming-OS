@@ -76,10 +76,12 @@ internal sealed partial class CandidateEvidenceService
 
     /// <summary>Evaluation producer calls this before starting work; null means identity is unknown or changed.</summary>
     internal async Task<CandidateEvidenceIdentity?> TryCaptureSnapshotAsync(
-        string candidateKey, string managedFileName, CancellationToken cancellationToken)
+        string candidateKey, string managedFileName, CancellationToken cancellationToken,
+        CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin = null)
     {
         CandidateEvidenceIdentity? identity = TryCaptureProvenanceSnapshot(candidateKey, managedFileName);
-        if (identity is null) return null;
+        if (identity is null || (reviewedPublisherPin is not null
+            && !reviewedPublisherPin.Matches(identity.Revision, identity.LocalSha256, identity.SizeBytes))) return null;
         string? actual = await TryHashManagedFileAsync(managedFileName, identity.SizeBytes, cancellationToken)
             .ConfigureAwait(false);
         return actual == identity.LocalSha256 ? identity : null;
@@ -445,13 +447,15 @@ internal sealed partial class CandidateEvidenceService
     /// is released.
     /// </summary>
     internal bool TryBeginEvaluation<TSession>(CandidateEvidenceIdentity expected,
-        Func<Task<TSession>> startRuntime, out Task<TSession>? startTask)
+        Func<Task<TSession>> startRuntime, out Task<TSession>? startTask,
+        CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(startRuntime);
         lock (CandidateEvidenceMetadataGate.SyncRoot)
         {
-            if (!IsProvenanceSnapshotCurrent(expected))
+            if (!IsProvenanceSnapshotCurrent(expected) || (reviewedPublisherPin is not null
+                && (!reviewedPublisherPin.Matches(expected.Revision, expected.LocalSha256, expected.SizeBytes) || !HasVerifiedPublisherPin(expected))))
             {
                 startTask = null;
                 return false;
@@ -557,15 +561,25 @@ internal sealed partial class CandidateEvidenceService
         { return null; }
     }
 
+    internal bool IsReviewedEvaluationPublisherPinCurrent(string candidateKey, string managedFileName,
+        CandidateEvaluationReviewedPublisherPin pin) =>
+        IsReviewedPublisherPinCurrent(candidateKey, managedFileName,
+            identity => pin.Matches(identity.Revision, identity.LocalSha256, identity.SizeBytes));
+
     internal bool IsReviewedComparisonPublisherPinCurrent(string candidateKey, string managedFileName,
-        CandidateUtilityReviewedPublisherPin pin)
+        CandidateUtilityReviewedPublisherPin pin) =>
+        IsReviewedPublisherPinCurrent(candidateKey, managedFileName,
+            identity => pin.Matches(identity.LocalSha256, identity.SizeBytes));
+
+    private bool IsReviewedPublisherPinCurrent(string candidateKey, string managedFileName,
+        Func<CandidateEvidenceIdentity, bool> match)
     {
         try
         {
             lock (CandidateEvidenceMetadataGate.SyncRoot)
             {
                 CandidateEvidenceIdentity? identity = TryCaptureProvenanceSnapshot(candidateKey, managedFileName);
-                return identity is not null && pin.Matches(identity.LocalSha256, identity.SizeBytes)
+                return identity is not null && match(identity)
                     && IsManagedFilePathCurrent(managedFileName, identity.SizeBytes) && HasVerifiedPublisherPin(identity);
             }
         }

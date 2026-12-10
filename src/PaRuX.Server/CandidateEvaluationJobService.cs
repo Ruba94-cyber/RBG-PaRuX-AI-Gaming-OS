@@ -46,6 +46,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         internal string? QualityStatus;
         internal int? QualityPassCount;
         internal int? QualityExpectedCount;
+        internal CandidateEvaluationReviewedPublisherPin? ReviewedPublisherPin;
         internal string? PerformanceStatus;
         internal int? Repetitions;
         internal long? GeneratedTokenCount;
@@ -143,13 +144,17 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
     }
 
     internal CandidateEvaluationStartResult TryStart(string candidateKey, string managedFileName,
-        CancellationToken requestCancellation, string? qualityProfileId = null)
+        CancellationToken requestCancellation, string? qualityProfileId = null,
+        CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin = null)
     {
         requestCancellation.ThrowIfCancellationRequested();
         if (_isGamingActive?.Invoke() == true) return new("GamingActive", null);
         qualityProfileId ??= CandidateTextQualitySuite.ProfileId;
         if (!CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(qualityProfileId,
                 out CandidateEvaluationProfileDefinition profile))
+            return new("Invalid", null);
+        bool needsReviewedPin = qualityProfileId == CandidateEvaluationScope.GeneralChatQualityProfileId;
+        if (needsReviewedPin ? reviewedPublisherPin?.IsValid() != true : reviewedPublisherPin is not null)
             return new("Invalid", null);
         if (!ModelDiscoveryIdentity.IsSafeKey(candidateKey)
             || !ModelDownloadProvenanceManifestStore.IsSafeFileName(managedFileName))
@@ -159,11 +164,8 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             if (_isGamingActive?.Invoke() == true) return new("GamingActive", null);
             if (PowerBlockReason() is string powerBlock) return new(powerBlock, null);
             if (!_summaryStoreAvailable) return new("StorageUnavailable", null);
-            try
-            {
-                if (Prune()) PersistLocked();
-            }
-            catch (InvalidDataException) { return new("StorageUnavailable", null); }
+            if (reviewedPublisherPin is null && !TryPruneHistoryForAdmission())
+                return new("StorageUnavailable", null);
             if (_disposed || _stopping.IsCancellationRequested) return new("Stopping", null);
             if (_active is not null) return new("Busy", null);
             ModelDiscoveryCandidate? candidate = _catalog.Load().Candidates.SingleOrDefault(item =>
@@ -173,7 +175,12 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             if (_evidence.TryCaptureProvenanceSnapshot(candidateKey, managedFileName,
                 out string? provenanceRejection) is null)
                 return new(provenanceRejection ?? "ProvenanceUnavailable", null);
+            if (reviewedPublisherPin is not null && !_evidence.IsReviewedEvaluationPublisherPinCurrent(
+                candidateKey, managedFileName, reviewedPublisherPin))
+                return new("ReviewedPinChanged", null);
             requestCancellation.ThrowIfCancellationRequested();
+            if (reviewedPublisherPin is not null && !TryPruneHistoryForAdmission())
+                return new("StorageUnavailable", null);
             var cancellation = new CancellationTokenSource();
             long deadlineStarted = Stopwatch.GetTimestamp();
             TimeSpan deadline = profile.Capability == CandidateGeneralChatQualitySuite.Capability
@@ -183,6 +190,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 Id = Guid.NewGuid().ToString("N"), CandidateKey = candidateKey,
                 ManagedFileName = managedFileName, Cancellation = cancellation, StartedUtc = _utcNow(),
                 Capability = profile.Capability,
+                ReviewedPublisherPin = reviewedPublisherPin,
                 QualitySuiteId = profile.QualitySuiteId,
                 QualitySuiteVersion = profile.QualitySuiteVersion,
                 QualityProfileId = profile.QualityProfileId,
@@ -211,6 +219,16 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             job.Task = Task.Run(() => ExecuteAsync(job), CancellationToken.None);
             return new("Accepted", job.Id);
         }
+    }
+
+    private bool TryPruneHistoryForAdmission()
+    {
+        try
+        {
+            if (Prune()) PersistLocked();
+            return true;
+        }
+        catch (InvalidDataException) { return false; }
     }
 
     internal CandidateEvaluationJobStatus? Get(string id)
@@ -304,8 +322,11 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             CandidateTextQualityRunResult quality = job.QualityProfileId == CandidateTextQualitySuite.ProfileId
                 ? await _quality.RunAsync(job.CandidateKey, job.ManagedFileName, token).ConfigureAwait(false)
                 : _quality is IProfiledCandidateTextQualityRunner profiled
-                    ? await profiled.RunProfileAsync(job.CandidateKey, job.ManagedFileName,
-                        job.QualityProfileId!, token).ConfigureAwait(false)
+                    ? job.ReviewedPublisherPin is { } qualityPin
+                        ? await profiled.RunReviewedProfileAsync(job.CandidateKey, job.ManagedFileName,
+                            job.QualityProfileId!, qualityPin, token).ConfigureAwait(false)
+                        : await profiled.RunProfileAsync(job.CandidateKey, job.ManagedFileName,
+                            job.QualityProfileId!, token).ConfigureAwait(false)
                     : new CandidateTextQualityRunResult("Unavailable", false, null);
             lock (_gate)
             {
@@ -343,8 +364,11 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             if (StopForPower()) return;
             CandidateTextPerformanceRunResult performance = job.QualityProfileId != CandidateTextQualitySuite.ProfileId
                 && _performance is IProfiledCandidateTextPerformanceRunner profiledPerformance
-                    ? await profiledPerformance.RunProfileAsync(job.CandidateKey, job.ManagedFileName,
-                        job.QualityProfileId!, token).ConfigureAwait(false)
+                    ? job.ReviewedPublisherPin is { } performancePin
+                        ? await profiledPerformance.RunReviewedProfileAsync(job.CandidateKey, job.ManagedFileName,
+                            job.QualityProfileId!, performancePin, token).ConfigureAwait(false)
+                        : await profiledPerformance.RunProfileAsync(job.CandidateKey, job.ManagedFileName,
+                            job.QualityProfileId!, token).ConfigureAwait(false)
                     : job.QualityProfileId != CandidateTextQualitySuite.ProfileId
                         ? new CandidateTextPerformanceRunResult("Unavailable", false, null, "actual_launch_unavailable")
                         : await _performance.RunAsync(job.CandidateKey, job.ManagedFileName, token).ConfigureAwait(false);

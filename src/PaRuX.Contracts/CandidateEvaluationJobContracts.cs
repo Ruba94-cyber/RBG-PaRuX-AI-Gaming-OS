@@ -8,7 +8,41 @@ public sealed class StartCandidateEvaluationJobRequest
     public string ManagedFileName { get; set; } = string.Empty;
     /// <summary>Exact built-in quality profile; omission preserves the legacy smoke evaluation.</summary>
     public string? QualityProfileId { get; set; }
+    /// <summary>Exact publisher revision and bytes reviewed for the General Chat profile only.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReviewedPublisherSha256 { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ReviewedPublisherSizeBytes { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReviewedPublisherRevision { get; set; }
+
+    public bool TryResolveReviewedPublisherPin(out CandidateEvaluationReviewedPublisherPin? pin)
+    {
+        pin = null;
+        if (QualityProfileId != CandidateEvaluationScope.GeneralChatQualityProfileId)
+            return ReviewedPublisherSha256 is null && ReviewedPublisherSizeBytes is null && ReviewedPublisherRevision is null;
+        if (ReviewedPublisherSha256 is not { } digest || ReviewedPublisherSizeBytes is not long size
+            || ReviewedPublisherRevision is not { } revision)
+            return false;
+        var received = new CandidateEvaluationReviewedPublisherPin(revision, digest, size);
+        if (!received.IsValid()) return false;
+        pin = received;
+        return true;
+    }
+
     [JsonExtensionData] public Dictionary<string, JsonElement>? OtherFields { get; set; }
+}
+
+/// <summary>Exact publisher identity reviewed for one General Chat evaluation request.
+/// Canonical candidate keys separately bind the provider, repository, immutable revision and path.</summary>
+public sealed record CandidateEvaluationReviewedPublisherPin(string Revision, string Sha256, long SizeBytes)
+{
+    public bool IsValid() => ModelRevisionIdentity.Normalize(Revision) is { } revision && Revision == revision
+        && CandidateUtilityReviewedPublisherPin.IsCanonical(Sha256, SizeBytes);
+
+    public bool Matches(string? revision, string? sha256, long sizeBytes) =>
+        Revision == revision && Sha256 == sha256 && SizeBytes == sizeBytes;
 }
 
 public sealed class CandidateEvaluationJobAccepted

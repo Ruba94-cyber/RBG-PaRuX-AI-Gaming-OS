@@ -15,6 +15,8 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
     private readonly CandidateEvidenceService _evidence;
     private readonly CandidateEvaluationJobStore _jobStore;
     private readonly ModelDiscoveryCandidate _candidate;
+    private static readonly string FixtureSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("payload-1"))).ToLowerInvariant();
+    private static readonly CandidateEvaluationReviewedPublisherPin FixturePin = new(Revision, FixtureSha, 9);
     private DateTime _now = new(2026, 9, 24, 12, 0, 0, DateTimeKind.Utc);
 
     public CandidateEvaluationJobServiceTests()
@@ -28,7 +30,7 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
             RepoId = "org/model", Revision = Revision, RepoFilePath = "weights/model.gguf",
             Key = ModelDiscoveryIdentity.Key("org/model", Revision, "weights/model.gguf"),
             PinnedUrl = ModelDiscoveryIdentity.PinnedUrl("org/model", Revision, "weights/model.gguf"),
-            DeclaredLicense = "MIT",
+            DeclaredLicense = "MIT", DeclaredSha256 = FixtureSha, DeclaredSizeBytes = FixturePin.SizeBytes,
             FirstSeenUtc = _now, LastSeenUtc = _now
         };
         Directory.CreateDirectory(_state);
@@ -45,8 +47,8 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
             LicenseMetadataStatus = ModelLicenseMetadataStatus.Declared,
             PublisherDeclaredLicense = "MIT",
             MetadataObservedUtc = _now.AddSeconds(-1),
-            ComputedSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("payload-1"))).ToLowerInvariant(),
-            IntegrityStatus = "unavailable", SizeBytes = 9, FileLastWriteUtc = _now, CompletedUtc = _now
+            ComputedSha256 = FixtureSha, ExpectedSha256 = FixtureSha,
+            IntegrityStatus = "verified", SizeBytes = FixturePin.SizeBytes, FileLastWriteUtc = _now, CompletedUtc = _now
         });
     }
 
@@ -676,6 +678,113 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
     }
 
     [Fact]
+    public void General_chat_rejects_missing_or_changed_reviewed_pin_before_creating_a_job()
+    {
+        var quality = new FakeQuality((_, _, _) => throw new InvalidOperationException("no quality runtime"));
+        var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException("no performance runtime"));
+        using var jobs = Jobs(quality, performance);
+        string profile = CandidateEvaluationScope.GeneralChatQualityProfileId;
+
+        Assert.Equal("Invalid", jobs.TryStart(_candidate.Key, "model.gguf", default, profile).Outcome);
+        Assert.Equal("Invalid", jobs.TryStart(_candidate.Key, "model.gguf", default,
+            CandidateEvaluationScope.ReasoningDiagnosticProfileId, FixturePin).Outcome);
+        Assert.Equal("ReviewedPinChanged", jobs.TryStart(_candidate.Key, "model.gguf", default, profile,
+            FixturePin with { Sha256 = new string('f', 64) }).Outcome);
+        Assert.Equal("ReviewedPinChanged", jobs.TryStart(_candidate.Key, "model.gguf", default, profile,
+            FixturePin with { SizeBytes = FixturePin.SizeBytes + 1 }).Outcome);
+
+        Assert.Equal("ReviewedPinChanged", jobs.TryStart(_candidate.Key, "model.gguf", default, profile,
+            FixturePin with { Revision = new string('b', 40) }).Outcome);
+
+        Assert.Empty(_jobStore.Load());
+        Assert.Empty(jobs.List());
+        Assert.Equal(0, quality.Calls);
+        Assert.Equal(0, performance.Calls);
+    }
+
+    [Fact]
+    public void Identical_bytes_at_a_replacement_publisher_revision_do_not_match_the_reviewed_revision()
+    {
+        string replacementRevision = new('b', 40);
+        string models = Path.Combine(_root, "models");
+        const string file = "model.gguf";
+        ModelDownloadProvenance provenance = ModelDownloadProvenanceManifestStore.Get(models, file)!;
+        provenance.Revision = replacementRevision;
+        provenance.ModelCardUrl = "https://huggingface.co/org/model/tree/" + replacementRevision;
+        string pinnedUrl = ModelDiscoveryIdentity.PinnedUrl(_candidate.RepoId, replacementRevision, _candidate.RepoFilePath);
+        provenance.PinnedSourceUrl = pinnedUrl;
+        _candidate.Revision = replacementRevision;
+        _candidate.Key = ModelDiscoveryIdentity.Key(_candidate.RepoId, replacementRevision, _candidate.RepoFilePath);
+        _candidate.PinnedUrl = pinnedUrl;
+        _catalog.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { _candidate } });
+        ModelDownloadProvenanceManifestStore.Upsert(models, file, provenance);
+
+        var quality = new FakeQuality((_, _, _) => throw new InvalidOperationException("no quality runtime"));
+        var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException("no performance runtime"));
+        using var jobs = Jobs(quality, performance);
+
+        CandidateEvaluationStartResult result = jobs.TryStart(_candidate.Key, file, default,
+            CandidateEvaluationScope.GeneralChatQualityProfileId, FixturePin);
+        Assert.Equal("ReviewedPinChanged", result.Outcome);
+        Assert.Empty(_jobStore.Load());
+        Assert.Equal(0, quality.Calls);
+        Assert.Equal(0, performance.Calls);
+    }
+
+    [Fact]
+    public async Task Reviewed_worker_capture_and_launch_fence_refuse_a_different_publisher_pin_without_dispatch()
+    {
+        var wrongPin = FixturePin with { Sha256 = new string('f', 64) };
+        var otherRevision = FixturePin with { Revision = new string('b', 40) };
+        Assert.Null(await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", default, wrongPin));
+        Assert.Null(await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", default, otherRevision));
+        CandidateEvidenceIdentity identity = Assert.IsType<CandidateEvidenceIdentity>(
+            await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", default, FixturePin));
+        int callbacks = 0;
+        Assert.False(_evidence.TryBeginEvaluation(identity, () => Task.FromResult(++callbacks),
+            out Task<int>? unreviewed, wrongPin));
+        Assert.Null(unreviewed);
+        Assert.False(_evidence.TryBeginEvaluation(identity, () => Task.FromResult(++callbacks),
+            out Task<int>? unreviewedRevision, otherRevision));
+        Assert.Null(unreviewedRevision);
+        Assert.Equal(0, callbacks);
+        Assert.True(_evidence.TryBeginEvaluation(identity, () => Task.FromResult(++callbacks),
+            out Task<int>? reviewed, FixturePin));
+        Assert.Equal(1, await reviewed!);
+
+        _candidate.DeclaredLicense = "custom-research-only";
+        _catalog.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { _candidate } });
+        Assert.False(_evidence.TryBeginEvaluation(identity, () => Task.FromResult(++callbacks),
+            out Task<int>? licenceChanged, FixturePin));
+        Assert.Null(licenceChanged);
+        Assert.Equal(1, callbacks);
+    }
+
+    [Fact]
+    public async Task General_chat_passes_only_the_reviewed_pin_to_the_worker_even_if_quality_never_launches()
+    {
+        CandidateEvaluationReviewedPublisherPin? observed = null;
+        var quality = new ProfiledFakeQuality((_, _, _) =>
+            throw new InvalidOperationException("a reviewed job cannot use unreviewed entry point"))
+        {
+            RunReviewed = (pin, _) =>
+            {
+                observed = pin;
+                return Task.FromResult(new CandidateTextQualityRunResult("Unavailable", false, null));
+            }
+        };
+        var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException("no performance runtime"));
+        using var jobs = Jobs(quality, performance);
+
+        CandidateEvaluationStartResult accepted = jobs.TryStart(_candidate.Key, "model.gguf", default,
+            CandidateEvaluationScope.GeneralChatQualityProfileId, FixturePin);
+        Assert.Equal("Accepted", accepted.Outcome);
+        Assert.Equal("Unavailable", (await Terminal(jobs, accepted.JobId!)).Status);
+        Assert.Equal(FixturePin, observed);
+        Assert.Equal(0, performance.Calls);
+    }
+
+    [Fact]
     public async Task General_chat_job_with_a_runner_that_cannot_plan_the_actual_launch_is_unavailable_not_fixed_profile()
     {
         var quality = new ProfiledFakeQuality(async (_, _, ct) =>
@@ -689,7 +798,7 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException("must not run"));
         using var jobs = Jobs(quality, performance);
         string id = jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None,
-            CandidateEvaluationScope.GeneralChatQualityProfileId).JobId!;
+            CandidateEvaluationScope.GeneralChatQualityProfileId, FixturePin).JobId!;
         CandidateEvaluationJobStatus result = await Terminal(jobs, id);
         Assert.Equal("Unavailable", result.PerformanceStatus);
         Assert.Equal("actual_launch_unavailable", result.EvaluationLaunchRefusal);
@@ -711,7 +820,7 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         var performance = new FakePerformance((_, _, _) => throw new InvalidOperationException());
         using var jobs = Jobs(quality, performance);
         string id = jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None,
-            CandidateEvaluationScope.GeneralChatQualityProfileId).JobId!;
+            CandidateEvaluationScope.GeneralChatQualityProfileId, FixturePin).JobId!;
         CandidateEvaluationJobStatus result = await Terminal(jobs, id);
         Assert.Equal(new[] { CandidateEvaluationProfileCatalog.GeneralChat.QualityCases[1].Id }, result.QualityFailedCaseIds);
     }
@@ -793,7 +902,7 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
             new FakePerformance((_, _, _) => throw new InvalidOperationException()), default, () => false, () => _now, _jobStore,
             onCompleted: (_, _, _) => { Interlocked.Increment(ref hookCalls); return Task.CompletedTask; });
         string id = jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None,
-            CandidateEvaluationScope.GeneralChatQualityProfileId).JobId!;
+            CandidateEvaluationScope.GeneralChatQualityProfileId, FixturePin).JobId!;
         await Terminal(jobs, id);
         await Task.Delay(100);
         Assert.Equal(0, hookCalls);
@@ -805,6 +914,10 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         internal ProfiledFakeQuality(Func<string, string, CancellationToken, Task<CandidateTextQualityRunResult>> run) => _run = run;
         public Task<CandidateTextQualityRunResult> RunAsync(string key, string file, CancellationToken ct) => _run(key, file, ct);
         public Task<CandidateTextQualityRunResult> RunProfileAsync(string key, string file, string profile, CancellationToken ct) => _run(key, file, ct);
+        internal Func<CandidateEvaluationReviewedPublisherPin, CancellationToken, Task<CandidateTextQualityRunResult>>? RunReviewed;
+        public Task<CandidateTextQualityRunResult> RunReviewedProfileAsync(string key, string file, string profile,
+            CandidateEvaluationReviewedPublisherPin pin, CancellationToken ct) =>
+            RunReviewed is { } run ? run(pin, ct) : _run(key, file, ct);
     }
 
     private sealed class FakeQuality : ICandidateTextQualityRunner

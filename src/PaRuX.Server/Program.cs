@@ -3442,10 +3442,12 @@ app.MapPost("/api/v1/models/discovery/{key}/evaluation-jobs", (
         || (request.QualityProfileId is not null
             && !CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(request.QualityProfileId, out _)))
         return Results.BadRequest(new { error = "invalid_candidate_or_filename" });
+    if (!request.TryResolveReviewedPublisherPin(out CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin))
+        return Results.BadRequest(new { error = "invalid_candidate_reviewed_publisher_pin" });
     try
     {
         CandidateEvaluationStartResult result = jobs.TryStart(key, request.ManagedFileName,
-            context.RequestAborted, request.QualityProfileId);
+            context.RequestAborted, request.QualityProfileId, reviewedPublisherPin);
         return result.Outcome switch
         {
             "Accepted" => Results.Accepted("/api/v1/models/evaluation-jobs/" + result.JobId,
@@ -3459,6 +3461,7 @@ app.MapPost("/api/v1/models/discovery/{key}/evaluation-jobs", (
             "LicenseMetadataChanged" => Results.Conflict(new { error = "candidate_license_metadata_changed" }),
             "LicenseReviewRequired" => Results.Conflict(new { error = "candidate_license_review_required" }),
             "ProvenanceUnavailable" => Results.Conflict(new { error = "candidate_provenance_unavailable" }),
+            "ReviewedPinChanged" => Results.Conflict(new { error = "candidate_evaluation_reviewed_pin_changed" }),
             "Stopping" => Results.Json(new { error = "server_stopping" },
                 statusCode: StatusCodes.Status503ServiceUnavailable),
             "StorageUnavailable" => Results.Json(new { error = "evaluation_history_unavailable" },

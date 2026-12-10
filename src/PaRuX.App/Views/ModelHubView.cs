@@ -3723,7 +3723,11 @@ namespace PaRuX.Views
 #endif
                 CandidateEvaluationJobAccepted accepted =
                     await ModelDownloadClient.Current.StartCandidateEvaluationJobAsync(
-                        candidate.Key, managedFileName, CancellationToken.None, qualityProfileId);
+                        candidate.Key, managedFileName, CancellationToken.None, qualityProfileId,
+                        qualityProfileId == CandidateEvaluationScope.GeneralChatQualityProfileId && reviewed is not null
+                            ? new CandidateEvaluationReviewedPublisherPin(reviewed.File.Revision, reviewed.File.Sha256,
+                                reviewed.File.LocalFile.SizeBytes)
+                            : null);
                 if (!Guid.TryParseExact(accepted.JobId, "N", out _))
                 {
                     _candidateJobIds.Remove(candidate.Key);
@@ -3921,6 +3925,9 @@ namespace PaRuX.Views
             "candidate_license_review_required" => StartItalian
                 ? "Valutazione bloccata: la revisione richiesta non è registrata per questa esatta revisione. Nessuna valutazione avviata e il file installato è rimasto invariato. Esamina i termini della scheda del modello bloccato e confermali tramite il flusso esplicito del candidato."
                 : "Evaluation blocked: the required review is not recorded for this exact revision. No evaluation started and the installed file was left unchanged. Review its pinned model-card terms and confirm them through the explicit Candidate flow.",
+            "candidate_evaluation_reviewed_pin_changed" => StartItalian
+                ? "Valutazione bloccata: il file verificato da Core non corrisponde alla revisione o ai byte esaminati. Riapri la verifica della chat generale."
+                : "Evaluation blocked: the file verified by Core does not match the reviewed revision or bytes. Reopen General Chat review.",
             "candidate_provenance_unavailable" => StartItalian
                 ? "Valutazione bloccata: Core non ha potuto confermare l'origine esatta e i byte locali dopo il riavvio. Nessuna valutazione avviata e il file installato è rimasto invariato."
                 : "Evaluation blocked: Core could not confirm the exact source and local bytes after restart. No evaluation started and the installed file was left unchanged.",

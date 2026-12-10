@@ -55,6 +55,10 @@ internal interface IProfiledCandidateTextQualityRunner : ICandidateTextQualityRu
 {
     Task<CandidateTextQualityRunResult> RunProfileAsync(string candidateKey, string managedFileName,
         string qualityProfileId, CancellationToken cancellationToken);
+
+    Task<CandidateTextQualityRunResult> RunReviewedProfileAsync(string candidateKey, string managedFileName,
+        string qualityProfileId, CandidateEvaluationReviewedPublisherPin pin, CancellationToken cancellationToken) =>
+        Task.FromResult(new CandidateTextQualityRunResult("Unavailable", false, null));
 }
 
 /// <summary>Runs fixed objective checks against only the exact active managed Candidate bytes.</summary>
@@ -82,17 +86,26 @@ internal sealed class CandidateTextQualityRunner : IProfiledCandidateTextQuality
         internal TextLaunchDescriptor? Launch;
     }
 
-    public async Task<CandidateTextQualityRunResult> RunProfileAsync(string candidateKey, string managedFileName,
-        string qualityProfileId, CancellationToken cancellationToken)
+    public Task<CandidateTextQualityRunResult> RunProfileAsync(string candidateKey, string managedFileName,
+        string qualityProfileId, CancellationToken cancellationToken) =>
+        RunSelectedProfileAsync(candidateKey, managedFileName, qualityProfileId, null, cancellationToken);
+
+    public Task<CandidateTextQualityRunResult> RunReviewedProfileAsync(string candidateKey, string managedFileName,
+        string qualityProfileId, CandidateEvaluationReviewedPublisherPin pin, CancellationToken cancellationToken) =>
+        RunSelectedProfileAsync(candidateKey, managedFileName, qualityProfileId, pin, cancellationToken);
+
+    private async Task<CandidateTextQualityRunResult> RunSelectedProfileAsync(string candidateKey, string managedFileName,
+        string qualityProfileId, CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin,
+        CancellationToken cancellationToken)
     {
         var capture = new LaunchCapture();
         CandidateTextQualityRunResult result = await RunProfileCoreAsync(candidateKey, managedFileName,
-            qualityProfileId, capture, cancellationToken).ConfigureAwait(false);
+            qualityProfileId, capture, cancellationToken, reviewedPublisherPin).ConfigureAwait(false);
         return result with { LaunchRefusal = capture.Refusal, Launch = capture.Launch };
     }
 
     private async Task<CandidateTextQualityRunResult> RunProfileCoreAsync(string candidateKey, string managedFileName,
-        string qualityProfileId, LaunchCapture capture, CancellationToken cancellationToken)
+        string qualityProfileId, LaunchCapture capture, CancellationToken cancellationToken, CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin)
     {
         if (!CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(qualityProfileId,
                 out CandidateEvaluationProfileDefinition profile))
@@ -103,7 +116,7 @@ internal sealed class CandidateTextQualityRunner : IProfiledCandidateTextQuality
         try
         {
             identity = await _evidence.TryCaptureSnapshotAsync(
-                candidateKey, managedFileName, cancellationToken).ConfigureAwait(false);
+                candidateKey, managedFileName, cancellationToken, reviewedPublisherPin).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -164,7 +177,7 @@ internal sealed class CandidateTextQualityRunner : IProfiledCandidateTextQuality
                     ? Task.FromException<ITextQualitySession>(new UnavailableDuringGamingException(
                         "Gaming Mode is active, so the local text quality runtime is unavailable."))
                     : _runtime.StartAsync(spec, modelPath, runCts.Token),
-                out Task<ITextQualitySession>? startTask) || startTask is null)
+                out Task<ITextQualitySession>? startTask, reviewedPublisherPin) || startTask is null)
                 return await CommitAsync(record, "Unavailable", runCts.Token).ConfigureAwait(false);
             await using (ITextQualitySession session = await startTask.ConfigureAwait(false))
             {

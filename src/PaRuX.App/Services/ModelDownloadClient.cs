@@ -136,7 +136,7 @@ namespace PaRuX.Services
 
         public async Task<CandidateEvaluationJobAccepted> StartCandidateEvaluationJobAsync(
             string candidateKey, string managedFileName, CancellationToken ct,
-            string? qualityProfileId = null)
+            string? qualityProfileId = null, CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin = null)
         {
             ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Post,
@@ -145,7 +145,10 @@ namespace PaRuX.Services
             request.Content = JsonContent.Create(new StartCandidateEvaluationJobRequest
             {
                 ManagedFileName = managedFileName,
-                QualityProfileId = qualityProfileId
+                QualityProfileId = qualityProfileId,
+                ReviewedPublisherSha256 = reviewedPublisherPin?.Sha256,
+                ReviewedPublisherRevision = reviewedPublisherPin?.Revision,
+                ReviewedPublisherSizeBytes = reviewedPublisherPin?.SizeBytes
             });
             using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
@@ -173,6 +176,7 @@ namespace PaRuX.Services
                 return value is "candidate_license_evidence_missing" or "candidate_license_metadata_changed"
                     or "candidate_license_review_required" or "candidate_provenance_unavailable"
                     or "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown"
+                    or "candidate_evaluation_reviewed_pin_changed"
                     ? value : null;
             }
             catch (JsonException) { return null; }
