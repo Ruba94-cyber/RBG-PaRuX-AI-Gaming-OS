@@ -1,3 +1,13 @@
+## 2026-12-10 -- Restrict quick actions to their exact current workspace and chat
+
+- This commit (base `6b874f1`) uses the same workspace policy for the
+  palette list and shortcut invocation, including the Create entry
+  under Corporate restrictions. A queued Chat control cannot open in
+  a different conversation or after the workspace changes.
+- Ten explicitly named inert routing/ownership cases and seven plan
+  contracts passed. Native palette, WinUI keyboard/focus and DPI:
+  NOT RUN. Changes remain local while the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Reject read completions for retired local sources in Core
 
 - This commit (base `d85123a`) binds a local source read to the

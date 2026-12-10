@@ -31,6 +31,23 @@ namespace PaRuX.Services
         /// <summary>Accelerators already owned elsewhere in the app; a quick action must never reuse one.</summary>
         public static readonly string[] ReservedShortcuts = { "Ctrl+K" };
 
+        /// <summary>Routes only known actions to a workspace admitted by the same sidebar policy.</summary>
+        public static string? ResolveWorkspaceTarget(string id, SetupProfile profile, bool corporateMode)
+        {
+            string? target = id switch
+            {
+                CreateImage => ChatHomeNavigationPolicy.CreateWorkspaceTag,
+                SearchChats or ChooseModel or GenerationSettings or AttachFile => ChatHomeNavigationPolicy.ChatWorkspaceTag,
+                _ => null
+            };
+            return WorkspaceNavigationOrder.CanOpenWorkspace(target, profile, corporateMode) ? target : null;
+        }
+
+        public static bool CanDeliverChatAction(string? activeWorkspace, object? conversation, object? currentConversation,
+            bool shellReady, bool chatAllowed) =>
+            shellReady && chatAllowed && conversation != null && ReferenceEquals(conversation, currentConversation)
+            && string.Equals(activeWorkspace, ChatHomeNavigationPolicy.ChatWorkspaceTag, StringComparison.Ordinal);
+
         public static string Title(QuickAction a, bool italian) => italian ? a.TitleIt : a.TitleEn;
 
         /// <summary>Palette title with the shortcut appended so people learn it where they already look.</summary>

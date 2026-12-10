@@ -35,25 +35,37 @@ namespace PaRuX
                 if (qa.AcceleratorKey is not char key) continue;
                 string id = qa.Id;
                 var quick = new KeyboardAccelerator { Key = (VirtualKey)key, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
-                quick.Invoked += (_, args) => { args.Handled = true; RunQuickAction(id); };
+                quick.Invoked += (_, args) => { if (TryRunQuickAction(id)) args.Handled = true; };
                 RootGrid.KeyboardAccelerators.Add(quick);
             }
         }
 
         /// <summary>Runs a quick action by opening the same control the mouse path uses, after going to the right workspace.</summary>
-        private void RunQuickAction(string id)
+        private string? QuickActionWorkspace(string id) => QuickActionCatalog.ResolveWorkspaceTarget(id,
+            SetupProfilePolicy.Parse(SettingsStore.Current.Data.SetupProfileId), PaRuX.Contracts.CorporateMode.IsActive);
+
+        private bool TryRunQuickAction(string id)
         {
-            if (!CurrentSetupPlan.ShowAiWorkspaces || App.IsShuttingDown || FirstRunSetupScreenOpen) return;
-            if (IsGamingModeTab) SelectModeTab(ModeKeyAi, navigate: false);
+            if (App.IsShuttingDown || FirstRunSetupScreenOpen || QuickActionWorkspace(id) is not { } target
+                || !TryNavigateWorkspace(target)
+                || !string.Equals(ActiveWorkspaceTag(), target, StringComparison.Ordinal))
+                return false;
             if (id == QuickActionCatalog.CreateImage)
             {
-                if (!TryNavigateWorkspace("__create__")) return;
-                if (EnsurePage(StudioWorkspace.Create) is PaRuX.Views.CreateWorkspaceView create) create.ShowImageMode();
-                return;
+                if (EnsurePage(StudioWorkspace.Create) is not PaRuX.Views.CreateWorkspaceView create) return false;
+                create.ShowImageMode();
+                return true;
             }
-            if (!TryNavigateWorkspace("__chat__")) return;
-            _dispatcher.TryEnqueue(() =>
+
+            ChatSession session = ChatSession.Current;
+            var conversation = session.Conversation;
+            return _dispatcher.TryEnqueue(() =>
             {
+                if (!QuickActionCatalog.CanDeliverChatAction(ActiveWorkspaceTag(), conversation, session.Conversation,
+                    !App.IsShuttingDown && !FirstRunSetupScreenOpen,
+                    QuickActionWorkspace(id) is not null))
+                    return;
+
                 switch (id)
                 {
                     case QuickActionCatalog.SearchChats: SearchBox.Focus(FocusState.Keyboard); break;
@@ -93,9 +105,10 @@ namespace PaRuX
                 Workspace("__observability__", "Observability", "Osservabilità", "logs metrics log metriche");
                 Workspace("__updates__", "Updates", "Aggiornamenti", "update version versione");
             }
-            if (CurrentSetupPlan.ShowAiWorkspaces)
-                foreach (QuickAction qa in QuickActionCatalog.All)
-                    list.Add(new PaletteCommand(qa.Id, QuickActionCatalog.PaletteTitle(qa, UiText.IsItalian), qa.Keywords, () => RunQuickAction(qa.Id)));
+            foreach (QuickAction qa in QuickActionCatalog.All)
+                if (QuickActionWorkspace(qa.Id) is not null)
+                    list.Add(new PaletteCommand(qa.Id, QuickActionCatalog.PaletteTitle(qa, UiText.IsItalian),
+                        qa.Keywords, () => TryRunQuickAction(qa.Id)));
             Add("new-chat", "New chat", "Nuova chat", "start conversation clear nuova conversazione", () => NewChat_Click(NewChatButton, new RoutedEventArgs()));
             // Console mode is Playnite Fullscreen (the native PaRuX Console/TV shell was removed in gaming-removal step 3).
             if (IsWorkspaceAllowedForSetup(WorkspaceNavigationOrder.GamesWorkspaceTag))

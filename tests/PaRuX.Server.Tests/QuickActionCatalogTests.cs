@@ -8,6 +8,28 @@ namespace PaRuX.Server.Tests;
 
 public sealed class QuickActionCatalogTests
 {
+    [Theory]
+    [InlineData(QuickActionCatalog.CreateImage, SetupProfile.AiOnly, false, "__create__")]
+    [InlineData(QuickActionCatalog.CreateImage, SetupProfile.Both, true, null)]
+    [InlineData(QuickActionCatalog.AttachFile, SetupProfile.Both, true, "__chat__")]
+    [InlineData(QuickActionCatalog.ChooseModel, SetupProfile.GamingOnly, false, null)]
+    [InlineData(QuickActionCatalog.GenerationSettings, SetupProfile.Both, false, "__chat__")]
+    [InlineData("unknown", SetupProfile.Both, false, null)]
+    public void Quick_action_target_requires_the_same_workspace_as_its_visible_control(
+        string id, SetupProfile profile, bool corporate, string? expected) =>
+        Assert.Equal(expected, QuickActionCatalog.ResolveWorkspaceTarget(id, profile, corporate));
+
+    [Fact]
+    public void Queued_chat_controls_require_the_current_conversation_and_visible_workspace()
+    {
+        object original = new(), replacement = new();
+        Assert.True(QuickActionCatalog.CanDeliverChatAction("__chat__", original, original, true, true));
+        Assert.False(QuickActionCatalog.CanDeliverChatAction("__settings__", original, original, true, true));
+        Assert.False(QuickActionCatalog.CanDeliverChatAction("__chat__", original, replacement, true, true));
+        Assert.False(QuickActionCatalog.CanDeliverChatAction("__chat__", original, original, false, true));
+        Assert.False(QuickActionCatalog.CanDeliverChatAction("__chat__", original, original, true, false));
+    }
+
     [Fact]
     public void Every_quick_action_has_unique_ids_unique_shortcuts_and_both_languages()
     {
