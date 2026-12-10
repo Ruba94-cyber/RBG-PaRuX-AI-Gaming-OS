@@ -1,3 +1,15 @@
+## 2026-12-10 -- Trim a scene's current WAV narration to a verified prefix
+
+- This commit (base `80daca7`) supports an explicit same-chat
+  command to retain a shorter prefix of the current verified
+  narration. Complete PCM frames are copied without re-encoding
+  or a voice runtime. The exact current receipt and scope guard
+  the new attachment; the previous WAV and clip are not changed.
+- Nine explicitly named inert framing, receipt, cancellation and
+  existing narration recovery cases and seven plan contracts
+  passed. Native WinUI, actual playback and the full history
+  transaction: NOT RUN.
+
 ## 2026-12-10 -- Reconcile exact Python import ambiguity after incremental edits
 
 - This commit (base `096fa80`) invalidates an importer when a

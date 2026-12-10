@@ -1,0 +1,142 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using PaRuX.Models;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class ChatStoryNarrationTrimTests
+{
+    [Theory]
+    [InlineData("Keep the first 1.5 seconds of narration for storyboard scene 2.", "narration-trim", 2, 1500)]
+    [InlineData("Mantieni i primi 0,001 secondi della narrazione della scena 1 dello storyboard", "narration-trim", 1, 1)]
+    [InlineData("Keep the first 20.0 seconds of narration for storyboard scene 2", "invalid", 0, 0)]
+    [InlineData("Keep the first 0.0001 seconds of narration for storyboard scene 2", "invalid", 0, 0)]
+    public void Plain_chat_names_exact_scene_and_bounded_prefix(string text, string operation, int scene, int millis)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal((operation, scene, millis), (command.Operation, command.Number, command.Milliseconds));
+        Assert.Null(ChatCharacterReferencePolicy.Parse("Explain how to " + text, RouteKind.ChatNormal).Action);
+    }
+
+    [Fact]
+    public void Trimming_stereo_44100_Hz_keeps_only_complete_unmodified_frames()
+    {
+        byte[] source = Wave();
+        var originalHash = SHA256.HashData(source);
+        var trimmed = StoryNarrationWav.TrimCanonicalPrefix(source, 1, default);
+        Assert.Equal((44, 44_100, 2), (trimmed.Frames, trimmed.Rate, trimmed.Channels));
+        Assert.Equal(44 + 44 * 4, trimmed.Bytes.Length);
+        Assert.Equal(source.AsSpan(44, 44 * 4).ToArray(), trimmed.Bytes[44..]);
+        Assert.Equal(originalHash, SHA256.HashData(source));
+        Assert.Equal(44, StoryNarrationWav.Parse(trimmed.Bytes).Frames);
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.TrimCanonicalPrefix(source, 0, default));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.TrimCanonicalPrefix(source, 100, default));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.TrimCanonicalPrefix(source, 101, default));
+    }
+
+    [Fact]
+    public async Task Verified_trim_is_a_distinct_wav_and_does_not_replace_receipt_early()
+    {
+        using var root = new Root();
+        var (chat, target) = Story();
+        string dir = StoryNarrationWav.ScopedDirectory(root.Path, target);
+        byte[] wave = Wave();
+        var original = await StoryNarrationWav.SaveAsync(dir, StoryNarrationWav.Parse(wave), default);
+        Attach(chat, target, original.Receipt);
+        var plan = ChatCharacterReferencePolicy.CaptureNarrationReplacement(chat, target)!;
+        var prefix = await StoryNarrationWav.ReadVerifiedTrimAsync(root.Path, chat, target, plan, 50, default);
+        var copy = await StoryNarrationWav.SaveAsync(dir, prefix, default);
+        Assert.Equal(prefix.Bytes, await StoryNarrationWav.ReadVerifiedAsync(dir, copy.Receipt, default));
+        Assert.Equal(wave, await File.ReadAllBytesAsync(original.FullPath));
+        Assert.NotEqual(original.FullPath, copy.FullPath);
+        Assert.Same(original.Receipt, ChatCharacterReferencePolicy.ActiveNarration(chat, target)?.CharacterStoryNarration);
+    }
+
+    [Fact]
+    public async Task Stale_replacement_revision_cancellation_and_changed_bytes_refuse_trim()
+    {
+        using var root = new Root();
+        var (chat, target) = Story();
+        string dir = StoryNarrationWav.ScopedDirectory(root.Path, target);
+        byte[] wave = Wave();
+        var original = await StoryNarrationWav.SaveAsync(dir, StoryNarrationWav.Parse(wave), default);
+        var active = Attach(chat, target, original.Receipt);
+        var plan = ChatCharacterReferencePolicy.CaptureNarrationReplacement(chat, target)!;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            StoryNarrationWav.ReadVerifiedTrimAsync(root.Path, chat, target, plan, 50, new CancellationToken(true)));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            StoryNarrationWav.ReadVerifiedTrimAsync(root.Path, ConversationBranching.Duplicate(chat), target, plan, 50, default));
+        var newer = Attach(chat, target, original.Receipt with { AssetId = Guid.NewGuid().ToString("N") });
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            StoryNarrationWav.ReadVerifiedTrimAsync(root.Path, chat, target, plan, 50, default));
+        chat.Messages.Remove(newer);
+        var edit = new ChatMessage { MessageId = Guid.NewGuid().ToString("N"), Role = "user", Content = "One | Changed | Walk",
+            CharacterReferenceOwnerId = chat.Id, CharacterReferenceAction = ChatCharacterReferencePolicy.StoryEdit,
+            CharacterStoryScopeId = target.ScopeId, CharacterStorySceneId = target.SceneId };
+        chat.Messages.Add(edit);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            StoryNarrationWav.ReadVerifiedTrimAsync(root.Path, chat, target, plan, 50, default));
+        chat.Messages.Remove(edit);
+        wave[^1]++;
+        await File.WriteAllBytesAsync(original.FullPath, wave);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            StoryNarrationWav.ReadVerifiedTrimAsync(root.Path, chat, target, plan, 50, default));
+        Assert.Same(active, ChatCharacterReferencePolicy.ActiveNarration(chat, target));
+        Assert.Single(Directory.GetFiles(dir));
+    }
+
+    private static byte[] Wave()
+    {
+        const int frames = 4410; // 100 ms of stereo, 44.1 kHz.
+        byte[] wave = new byte[44 + frames * 4];
+        "RIFF"u8.CopyTo(wave);
+        BinaryPrimitives.WriteUInt32LittleEndian(wave.AsSpan(4), (uint)wave.Length - 8);
+        "WAVEfmt "u8.CopyTo(wave.AsSpan(8));
+        BinaryPrimitives.WriteUInt32LittleEndian(wave.AsSpan(16), 16);
+        BinaryPrimitives.WriteUInt16LittleEndian(wave.AsSpan(20), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(wave.AsSpan(22), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(wave.AsSpan(24), 44_100);
+        BinaryPrimitives.WriteUInt32LittleEndian(wave.AsSpan(28), 176_400);
+        BinaryPrimitives.WriteUInt16LittleEndian(wave.AsSpan(32), 4);
+        BinaryPrimitives.WriteUInt16LittleEndian(wave.AsSpan(34), 16);
+        "data"u8.CopyTo(wave.AsSpan(36));
+        BinaryPrimitives.WriteUInt32LittleEndian(wave.AsSpan(40), frames * 4);
+        for (int i = 44; i < wave.Length; i++) wave[i] = (byte)(i % 251);
+        return wave;
+    }
+
+    private static (Conversation Chat, ChatCharacterReferencePolicy.NarrationTarget Target) Story()
+    {
+        var chat = new Conversation();
+        ChatMessage Add(string action, string content, string? scope = null)
+        {
+            var marker = new ChatMessage { MessageId = Guid.NewGuid().ToString("N"), Role = "user", Content = content,
+                CharacterReferenceOwnerId = chat.Id, CharacterReferenceAction = action, CharacterStoryScopeId = scope };
+            chat.Messages.Add(marker);
+            return marker;
+        }
+        Add(ChatCharacterReferencePolicy.Pin, "Pin").CharacterReferenceDigest = new string('a', 64);
+        string scope = Add(ChatCharacterReferencePolicy.StoryStart, "Local story").MessageId!;
+        Add(ChatCharacterReferencePolicy.StoryScene, "One | Dawn | Walk", scope);
+        return (chat, ChatCharacterReferencePolicy.MakeNarrationTarget(chat, 1)!);
+    }
+
+    private static ChatMessage Attach(Conversation chat, ChatCharacterReferencePolicy.NarrationTarget target, StoryNarrationReceipt receipt)
+    {
+        var marker = new ChatMessage { MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceOwnerId = chat.Id,
+            Role = "assistant", Content = "Narration", CharacterReferenceAction = ChatCharacterReferencePolicy.StoryNarration,
+            CharacterStoryScopeId = target.ScopeId, CharacterStorySceneId = target.RevisionId, CharacterStoryNarration = receipt };
+        chat.Messages.Add(marker);
+        return marker;
+    }
+
+    private sealed class Root : IDisposable
+    {
+        internal string Path { get; } = Directory.CreateTempSubdirectory("parux-trim-fixture-").FullName;
+        public void Dispose() => Directory.Delete(Path, recursive: true);
+    }
+}

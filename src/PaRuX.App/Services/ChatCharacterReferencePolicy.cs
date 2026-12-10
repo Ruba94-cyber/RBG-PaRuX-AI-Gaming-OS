@@ -97,6 +97,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
         if (TryNarrationCopyFollowUp(trimmed) is { } copyNarration) return (Story, copyNarration);
+        if (TryNarrationTrimFollowUp(trimmed) is { } trimNarration) return (Story, trimNarration);
         if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
         if (TryStoryboardDuplicateFollowUp(trimmed) is { } duplicate) return (Story, duplicate);
         if (TryStoryboardSceneTitleFollowUp(trimmed) is { } sceneTitle) return (Story, sceneTitle);
@@ -237,6 +238,29 @@ internal static class ChatCharacterReferencePolicy
         return TrySceneNumber(match.Groups["from"].Value, out int from)
             && TrySceneNumber(match.Groups["to"].Value, out int to) && from != to
             ? FormattableString.Invariant($"narration-copy {from} {to}") : "invalid";
+    }
+
+    private static readonly Regex NarrationTrimFollowUp = new(
+        @"^(?:keep the first (?<seconds>[0-9.,]{1,8}) seconds of narration for storyboard scene (?<scene>[0-9]{1,2})|mantieni i primi (?<seconds>[0-9.,]{1,8}) secondi della narrazione della scena (?<scene>[0-9]{1,2}) dello storyboard)\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? TryNarrationTrimFollowUp(string text)
+    {
+        if (text.Length > 120 || text.Any(char.IsControl)) return null;
+        Match match = NarrationTrimFollowUp.Match(text);
+        if (!match.Success) return null;
+        string seconds = match.Groups["seconds"].Value;
+        return TrySceneNumber(match.Groups["scene"].Value, out int scene) && TryNarrationTrimLength(seconds, out _)
+            ? FormattableString.Invariant($"narration-trim {scene} {seconds}") : "invalid";
+    }
+
+    private static bool TryNarrationTrimLength(string text, out int milliseconds)
+    {
+        milliseconds = 0;
+        if (ChatVideoRangePolicy.ParseMark(text) is not { } length || length <= TimeSpan.Zero
+            || length >= TimeSpan.FromSeconds(StoryNarrationWav.MaximumSeconds)) return false;
+        milliseconds = (int)(length.Ticks / TimeSpan.TicksPerMillisecond);
+        return true;
     }
 
     private static readonly Regex NarrateSceneFollowUp = new(
@@ -655,7 +679,7 @@ internal static class ChatCharacterReferencePolicy
         internal RemovedScene? UndoRemoval { get; init; }
         internal MovedScene? UndoMove { get; init; }
     }
-    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null);
+    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null, int Milliseconds = 0);
 
     internal static StoryCommand ParseStoryCommand(string input)
     {
@@ -690,6 +714,13 @@ internal static class ChatCharacterReferencePolicy
                 && TrySceneNumber(args[1], out int other) && source != other)
                 return new(command, string.Empty, source, other);
             return new("invalid", string.Empty);
+        }
+        if (command == "narration-trim")
+        {
+            string[] exact = value.Split(' ');
+            return !input.Any(char.IsControl) && exact.Length == 2 && TrySceneNumber(exact[0], out int scene)
+                && TryNarrationTrimLength(exact[1], out int milliseconds)
+                ? new(command, string.Empty, scene, Milliseconds: milliseconds) : new("invalid", string.Empty);
         }
         if (command is "narrate-voice" or "narration-replace-voice")
         {

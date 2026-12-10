@@ -173,6 +173,37 @@ internal static class StoryNarrationWav
         return Parse(bytes);
     }
 
+    internal static async Task<Audio> ReadVerifiedTrimAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationTarget target, ChatCharacterReferencePolicy.NarrationReplacement replacement,
+        int milliseconds, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming: false, replacement))
+            throw Invalid();
+        string source = ScopedDirectory(managedRoot, target);
+        byte[] bytes = await ReadVerifiedAsync(source, replacement.Receipt, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming: false, replacement))
+            throw Invalid();
+        return TrimCanonicalPrefix(bytes, milliseconds, ct);
+    }
+
+    internal static Audio TrimCanonicalPrefix(ReadOnlySpan<byte> original, int milliseconds, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (milliseconds is <= 0 or >= MaximumSeconds * 1000
+            || !StoryCanonicalPcm.TryInspect(original, out var witness)) throw Invalid();
+        int frames = (int)((long)milliseconds * witness.Rate / 1000);
+        if (frames < 1 || frames >= witness.Frames) throw Invalid();
+        int bytes = checked(frames * witness.Channels * 2);
+        // Same complete interleaved frames, without re-encoding or copying trailing source samples.
+        byte[] trimmed = original[..(44 + bytes)].ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(trimmed.AsSpan(4, 4), (uint)trimmed.Length - 8);
+        BinaryPrimitives.WriteUInt32LittleEndian(trimmed.AsSpan(40, 4), (uint)bytes);
+        ct.ThrowIfCancellationRequested();
+        return new(trimmed, frames, witness.Rate, witness.Channels);
+    }
+
     internal static async Task<byte[]> ReadVerifiedAsync(string managedRoot, StoryNarrationReceipt receipt, CancellationToken ct)
     {
         if (!IsReceipt(receipt)) throw Invalid();
