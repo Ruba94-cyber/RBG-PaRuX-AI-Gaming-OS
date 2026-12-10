@@ -125,6 +125,7 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/group-chat/{id}/regenerate/{index}"] = "group_chat.regenerate",
         ["POST /api/v1/group-chat/{id}/cancel"] = "group_chat.cancel",
         // Existing semantic events remain. These record the HTTP outcome even on refusal.
+        ["POST /api/v2/roles/unpaired-grants/block"] = "role.unpaired_grant.block.request",
         ["PUT /api/v2/roles"] = "role.request",
         ["POST /api/v1/internet"] = "internet.request",
         ["POST /api/v1/apikeys"] = "apikey.create.request",

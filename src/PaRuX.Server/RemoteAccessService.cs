@@ -554,6 +554,23 @@ public sealed class RemoteAccessService
             && CanReviewPairingRegistry();
     }
 
+    internal enum UnpairedRoleMembership { Unpaired, Changed, Unavailable }
+
+    // The role store may hold its own gate. This gate never calls into the
+    // role store except to publish its already-staged file and live list.
+    // No admission detach, callbacks, or audit are allowed in publish.
+    internal UnpairedRoleMembership ConfirmUnpairedRoleRule(string revision, string id, Action publish)
+    {
+        lock (_gate)
+        {
+            if (!CanReviewPairingRegistry()) return UnpairedRoleMembership.Unavailable;
+            if (_pairingReviewRevision != revision || _document.Devices.Any(row => row.Id == id))
+                return UnpairedRoleMembership.Changed;
+            publish();
+            return UnpairedRoleMembership.Unpaired;
+        }
+    }
+
     private bool CanReviewPairingRegistry()
     {
         if (_unreadableReason is not null || _document.Devices.Count > CorporateExpiredPairingInventory.MaxPairings)

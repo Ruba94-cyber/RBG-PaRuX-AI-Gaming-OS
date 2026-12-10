@@ -187,6 +187,30 @@ public static class ProductV2Endpoints
             return report is null ? Results.Conflict() : Results.Ok(report);
         }).RequireDesktopOwner();
 
+        app.MapGet("/api/v2/roles/unpaired-grants", (
+            PrincipalRoleStore roles, RemoteAccessService remote, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!CorporateMode.IsActive) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var offers = roles.CaptureUnpairedGrantOffers(remote);
+            return offers is null ? Results.Conflict() : Results.Ok(offers);
+        }).RequireDesktopOwner();
+
+        app.MapPost("/api/v2/roles/unpaired-grants/block", (
+            CorporateUnpairedGrantBlockRequest review, PrincipalRoleStore roles, RemoteAccessService remote, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!CorporateMode.IsActive) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (!review.IsValid()) return Results.BadRequest();
+            return roles.BlockReviewedUnpairedGrant(remote, review) switch
+            {
+                PrincipalRoleStore.UnpairedGrantBlockOutcome.Blocked => Results.Ok(
+                    new CorporateUnpairedGrantBlockReceipt(review.RegistryRevision, review.RuleRevision, PrincipalRoles.Blocked)),
+                PrincipalRoleStore.UnpairedGrantBlockOutcome.Stale => Results.Conflict(),
+                _ => Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
+            };
+        }).RequireDesktopOwner();
+
         app.MapPut("/api/v2/roles", (SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context) =>
             SetPrincipalRole(request, roles, context)).RequireDesktopOwner();
 

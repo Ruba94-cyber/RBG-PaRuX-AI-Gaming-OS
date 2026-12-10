@@ -274,6 +274,77 @@ public sealed class PrincipalRoleStore
         internal CorporateUnpairedRuleGroup Build() => new(Count, ConfirmedDates, Earliest);
     }
 
+    internal CorporateUnpairedGrantOffers? CaptureUnpairedGrantOffers(RemoteAccessService remote)
+    {
+        if (!_corporate || remote.CaptureRoleReviewPairings() is not { } before) return null;
+        CorporateUnpairedGrantOffer[] offers;
+        lock (_gate)
+        {
+            if (!_healthy) return null;
+            var captured = new List<CorporateUnpairedGrantOffer>();
+            DateTime now = DateTime.UtcNow;
+            foreach (PrincipalRoleEntry row in _items)
+            {
+                if (!CorporateUnpairedGrantOffer.IsRevocableGrant(row.Role)
+                    || !TryCanonicalDeviceId(row.PrincipalId, out string id) || before.DeviceIds.Contains(id))
+                    continue;
+                string fingerprint = CorporateAuditMiddleware.Actor(row.PrincipalId)["device:".Length..];
+                DateTime? recorded = row.GrantedUtc != default && row.GrantedUtc.Kind == DateTimeKind.Utc
+                    && row.GrantedUtc <= now ? row.GrantedUtc : null;
+                captured.Add(new(fingerprint, RevisionOf(row), row.Role, recorded));
+            }
+            offers = captured.OrderBy(row => row.Fingerprint, StringComparer.Ordinal).ToArray();
+        }
+        var snapshot = new CorporateUnpairedGrantOffers(before.Revision, offers);
+        return remote.IsRoleReviewPairingRevisionCurrent(before.Revision) && snapshot.IsValid() ? snapshot : null;
+    }
+
+    private static bool TryCanonicalDeviceId(string principal, out string id)
+    {
+        id = principal.StartsWith("device:", StringComparison.Ordinal) ? principal["device:".Length..] : string.Empty;
+        return CorporateExpiredPairingInventory.IsCanonicalIdentifier(id);
+    }
+
+    internal enum UnpairedGrantBlockOutcome { Blocked, Stale, Unavailable }
+
+    internal UnpairedGrantBlockOutcome BlockReviewedUnpairedGrant(
+        RemoteAccessService remote, CorporateUnpairedGrantBlockRequest review)
+    {
+        if (!_corporate || !review.IsValid()) return UnpairedGrantBlockOutcome.Unavailable;
+        if (!remote.IsRoleReviewPairingRevisionCurrent(review.RegistryRevision)) return UnpairedGrantBlockOutcome.Stale;
+        InFlightRequestRegistry.DeferredRevocation? revocation;
+        lock (_gate)
+        {
+            if (!_healthy) return UnpairedGrantBlockOutcome.Unavailable;
+            int index = _items.FindIndex(row => CorporateUnpairedGrantOffer.IsRevocableGrant(row.Role)
+                && _roleRevisions.TryGetValue(row, out RoleRevision? version) && version.Value == review.RuleRevision);
+            if (index < 0) return UnpairedGrantBlockOutcome.Stale;
+            PrincipalRoleEntry admitted = _items[index];
+            if (admitted.Role != review.ExpectedRole || !TryCanonicalDeviceId(admitted.PrincipalId, out string id))
+                return UnpairedGrantBlockOutcome.Stale;
+
+            // Lock order is role then pairing only while publishing the
+            // staged policy. No pairing path takes the role gate in reverse.
+            var membership = RemoteAccessService.UnpairedRoleMembership.Unavailable;
+            string key = admitted.PrincipalId;
+            var next = _items.ToList();
+            next[index] = new() { PrincipalId = key, Role = PrincipalRoles.Blocked, GrantedUtc = DateTime.UtcNow };
+            if (!Persist(next, publishWithMembership: publish =>
+                (membership = remote.ConfirmUnpairedRoleRule(review.RegistryRevision, id, publish))
+                    == RemoteAccessService.UnpairedRoleMembership.Unpaired))
+                return membership == RemoteAccessService.UnpairedRoleMembership.Changed
+                    ? UnpairedGrantBlockOutcome.Stale : UnpairedGrantBlockOutcome.Unavailable;
+
+            // The pairing gate has been released. Reserve withdrawal under the
+            // role gate so a later regrant cannot join the older admissions.
+            _pendingRoleAudit.Enqueue(new(key, admitted.Role, PrincipalRoles.Blocked, InitiallyReady: true));
+            revocation = _inFlight.Detach("principal-role:" + key);
+        }
+        revocation?.Dispatch();
+        FlushRoleAuditInCommitOrder();
+        return UnpairedGrantBlockOutcome.Blocked;
+    }
+
     private string RoleOfLocked(string principalId)
     {
         if (!_healthy || !ValidPrincipal(principalId)) return PrincipalRoles.Blocked;
@@ -500,7 +571,8 @@ public sealed class PrincipalRoleStore
         }
     }
 
-    private bool Persist(List<PrincipalRoleEntry> next, Func<bool>? beforeReplace = null)
+    private bool Persist(List<PrincipalRoleEntry> next, Func<bool>? beforeReplace = null,
+        Func<Action, bool>? publishWithMembership = null)
     {
         string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -518,8 +590,13 @@ public sealed class PrincipalRoleStore
             // Stage and secure the replacement first; recheck live session admission at the
             // last decision point before publication. No policy state has changed on refusal.
             if (beforeReplace is not null && !beforeReplace()) return false;
-            File.Move(temp, _path, overwrite: true);
-            _items = next;
+            void Publish()
+            {
+                File.Move(temp, _path, overwrite: true);
+                _items = next;
+            }
+            if (publishWithMembership is not null) return publishWithMembership(Publish);
+            Publish();
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }

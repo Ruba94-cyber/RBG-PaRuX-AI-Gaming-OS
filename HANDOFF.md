@@ -1,3 +1,8 @@
+## 2026-12-10 -- Allow the Corporate owner to block one exactly reviewed saved grant
+
+This commit (base `38b51f3`) lets the local Corporate owner review and block one saved unmatched Viewer or Operator grant. A bounded pseudonymous review ties confirmation to the exact rule and unchanged registry; an already staged policy publishes under the membership check. No access is granted and no pairing is removed. Audit records the fixed request and pseudonymous policy transition.
+Eight named local exact cases (including an actual temp-file replacement failure and a restored pairing during staging), five changed route/client/view syntax parses and seven plan contracts passed. Actual Core HTTP, Windows ACL/NTFS, WinUI and device outcomes: NOT RUN.
+
 ## 2026-12-10 -- Allow a one-export narration omission in the exact current storyboard
 
 This commit (base `994f5ee`) adds a bilingual command to omit only one exact attached narration track from the current narrated export. The exact original board and full narration selection still fence I/O and attach; every included WAV follows existing owner and digest checks. No persistent track detach, clip order change, new encoder or silent fallback.

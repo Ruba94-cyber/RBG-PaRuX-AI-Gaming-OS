@@ -120,6 +120,7 @@ namespace PaRuX.Views
             {
                 section.Children.Add(BuildExpiredPairingReviewButton(section));
                 AddUnpairedRuleReview(section);
+                section.Children.Add(BuildUnpairedGrantBlockButton(section));
             }
             _ = RefreshRolesAsync();
             return section;
