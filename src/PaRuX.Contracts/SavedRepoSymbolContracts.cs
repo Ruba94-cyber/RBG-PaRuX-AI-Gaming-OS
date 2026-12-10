@@ -65,6 +65,21 @@ public static class SavedRepoSymbolSearchPolicy
         return true;
     }
 
+    /// <summary>Formats one row from the exact still-visible saved result, not a live file position.</summary>
+    public static string? IndexedLocationForCopy(SavedRepoSymbolSearchResult? active, SavedRepoSymbolSearchResult captured,
+        SavedRepoSymbol row)
+    {
+        if (!ReferenceEquals(active, captured) || captured.Status != "indexed"
+            || captured.Symbols is not { Count: <= MaximumResults }
+            || !captured.Symbols.Any(symbol => ReferenceEquals(symbol, row))
+            || !IsSafeRelativePath(row.RelativePath)
+            || row.RelativePath.Contains('\u2028') || row.RelativePath.Contains('\u2029')
+            || (captured.FileScope is not null && captured.FileScope != row.RelativePath)
+            || row.IndexedLine is not (> 0 and <= MaximumIndexedLine)) return null;
+
+        return row.RelativePath + ":" + row.IndexedLine.Value.ToString(CultureInfo.InvariantCulture);
+    }
+
     /// <summary>An outline uses exactly an empty query, so older Core rejects it without a repository search.</summary>
     public static bool IsExactFileOutline(string? query, string? relativePath) =>
         query == "" && IsSafeRelativePath(relativePath);

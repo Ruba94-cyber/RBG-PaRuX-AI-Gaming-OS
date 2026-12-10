@@ -1,3 +1,8 @@
+## 2026-12-10 -- Copy an exact indexed symbol location without opening a file
+
+This commit (base `697e923`) adds a per-row explicit path-and-line copy to the existing saved-symbol and exact-file outline dialog. The copied line is advisory and the action retires with its exact visible result and scope. No file, index, process or network operation is invoked; Windows clipboard history and roaming are requested off.
+Eleven named managed policy cases and seven plan contracts passed. WinUI compilation and native clipboard, history and roaming behavior: NOT RUN.
+
 ## 2026-12-10 -- Accept only the requested raw hat direction in guided D-pad mapping
 
 This commit (base `e0e9f11`) compares a sampled hat against the exact task direction used by the existing fixed Windows position mapper. Diagonal, wrong and invalid hats cannot complete the step. English and Italian text remains accessible, and pure-axis or button learning and save consent are unchanged.

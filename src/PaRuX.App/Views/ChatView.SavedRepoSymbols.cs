@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 using PaRuX.Services;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace PaRuX.Views;
 
@@ -81,11 +82,13 @@ public sealed partial class ChatView
             };
             var search = new Button { Content = T("Search saved symbols", "Cerca nei simboli salvati"), IsEnabled = false };
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var copyFeedback = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var results = new StackPanel { Spacing = 5 };
             var exactFiles = new ComboBox { Header = T("File from these matches", "File tra queste corrispondenze") };
             var outline = new Button { Content = T("Show saved file declarations", "Mostra le dichiarazioni salvate del file") };
             var outlineAction = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed, Children = { exactFiles, outline } };
             string[] matchedPaths = [];
+            SavedRepoSymbolSearchResult? visibleResult = null;
             AutomationProperties.SetAutomationId(exactFiles, "Chat_SavedRepoSymbol_ExactFile");
             AutomationProperties.SetAutomationId(outline, "Chat_SavedRepoSymbol_Outline");
             AutomationProperties.SetAutomationId(input, "Chat_SavedRepoSymbol_Query");
@@ -95,11 +98,15 @@ public sealed partial class ChatView
             panel.Children.Add(input);
             panel.Children.Add(search);
             panel.Children.Add(status);
+            AutomationProperties.SetLiveSetting(copyFeedback, AutomationLiveSetting.Polite);
+            panel.Children.Add(copyFeedback);
             panel.Children.Add(outlineAction);
             panel.Children.Add(results);
 
             void RetireMatches()
             {
+                visibleResult = null;
+                copyFeedback.Text = "";
                 matchedPaths = [];
                 exactFiles.ItemsSource = null;
                 outlineAction.Visibility = Visibility.Collapsed;
@@ -191,15 +198,53 @@ public sealed partial class ChatView
                             outlineAction.Visibility = Visibility.Visible;
                         }
                     }
+                    visibleResult = response;
                     foreach (var symbol in response.Symbols)
                     {
                         string location = symbol.RelativePath + (symbol.IndexedLine is int line
                             ? T($" · indexed line {line}", $" · riga indicizzata {line}") : "");
-                        results.Children.Add(new TextBlock
+                        var row = new StackPanel { Spacing = 3 };
+                        row.Children.Add(new TextBlock
                         {
                             Text = symbol.Name + "\n" + location, TextWrapping = TextWrapping.Wrap,
                             IsTextSelectionEnabled = true
                         });
+                        if (SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(visibleResult, response, symbol) is not null)
+                        {
+                            string copyLabel = T("Copy indexed location", "Copia posizione indicizzata");
+                            var copy = new Button { Content = copyLabel };
+                            AutomationProperties.SetAutomationId(copy, "Chat_SavedRepoSymbol_CopyIndexedLocation");
+                            AutomationProperties.SetName(copy, copyLabel + ": " + location);
+                            AutomationProperties.SetHelpText(copy, T(
+                                "Copies only the relative path and saved line. The line may be out of date.",
+                                "Copia solo il percorso relativo e la riga salvata. La riga potrebbe non essere aggiornata."));
+                            copy.Click += (_, _) =>
+                            {
+                                if (!IsCurrent() || SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(visibleResult, response, symbol) is not { } exact)
+                                    return;
+                                bool copied;
+                                try
+                                {
+                                    var package = new DataPackage();
+                                    package.SetText(exact);
+                                    copied = Clipboard.SetContentWithOptions(package, new ClipboardContentOptions
+                                    {
+                                        IsAllowedInHistory = false,
+                                        IsRoamable = false
+                                    });
+                                }
+                                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                                {
+                                    copied = false;
+                                }
+                                copyFeedback.Text = copied
+                                    ? T("Copied the indexed location. The line may be out of date.",
+                                        "Posizione indicizzata copiata. La riga potrebbe non essere aggiornata.")
+                                    : T("Could not copy the indexed location.", "Impossibile copiare la posizione indicizzata.");
+                            };
+                            row.Children.Add(copy);
+                        }
+                        results.Children.Add(row);
                     }
                 }
                 catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException
