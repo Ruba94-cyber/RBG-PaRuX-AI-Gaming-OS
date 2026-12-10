@@ -1,3 +1,8 @@
+## 2026-12-10 -- Write long local voice exports without retaining every model chunk
+
+This commit (base `b2b3df7`) writes PCM-16 mono WAV chunks to the existing private Kokoro attempt file as they arrive, without concatenating all waveforms in memory. Same voice/runtime and separate retry file; successful completion requires the writer to close. Core still reads the final WAV for its existing response contract.
+Six offline waveform cases using the production Python function and fixture writer passed (the ordering case failed against the parent), plus twelve offline STT resolver regressions and seven plan contracts. Real SoundFile codec, model inference, Windows audio and measured memory: NOT RUN.
+
 ## 2026-12-10 -- Distinguish retained research from an active paired run
 
 This commit (base `9f20788`) labels a retained collection as previous only from two exact, distinct run receipts while a new claim is active or parked and not settled. No new request, authorization, replay or mutation.

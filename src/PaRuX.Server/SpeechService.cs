@@ -652,29 +652,35 @@ def synthesize(KPipeline, sf, np, pipelines, text_path, voice, output_path):
     with open(text_path, encoding='utf-8') as f:
         text = f.read()
     lang_code = voice[0] if voice else 'a'
-    chunks = []
+    total_samples = 0
     try:
         if lang_code not in pipelines:
             with contextlib.redirect_stdout(sys.stderr):
                 require_local_kokoro_phonemizer(lang_code)
                 pipelines[lang_code] = KPipeline(lang_code=lang_code)
         start = time.monotonic()
-        with contextlib.redirect_stdout(sys.stderr):
+        # This is the private attempt file. Core reads it only after this call
+        # closes the writer and returns success; an aborted attempt is never reused.
+        with contextlib.ExitStack() as cleanup, contextlib.redirect_stdout(sys.stderr):
+            writer = None
             for _, _, audio in pipelines[lang_code](text, voice=voice):
                 values = kokoro_mono_waveform(audio, np)
-                if values is not None and values.size:
-                    chunks.append(values)
+                if values is None or not values.size:
+                    continue
+                if writer is None:
+                    writer = cleanup.enter_context(sf.SoundFile(
+                        output_path, mode='w', samplerate=24000, channels=1, subtype='PCM_16', format='WAV'))
+                writer.write(values)
+                total_samples += values.size
     except Exception as exc:
         if not is_local_kokoro_asset_failure(exc):
             raise
         raise RuntimeError('The selected voice or its local dependencies are unavailable. '
                            'No speech assets were downloaded.') from None
-    if not chunks:
+    if not total_samples:
         raise ValueError('The selected voice returned no playable audio.')
-    full = np.concatenate(chunks)
-    sf.write(output_path, full, 24000)
     # 'duration' is the audio length (SynthesizeResponse.DurationSeconds); generation time is separate.
-    return {'duration': len(full) / 24000.0, 'generationSeconds': time.monotonic() - start}
+    return {'duration': total_samples / 24000.0, 'generationSeconds': time.monotonic() - start}
 
 
 if mode == 'transcribe':

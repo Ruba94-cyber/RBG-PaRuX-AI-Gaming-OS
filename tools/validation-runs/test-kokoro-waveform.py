@@ -48,20 +48,73 @@ class KokoroWaveformTests(unittest.TestCase):
         self.assertEqual("ready", frames.pop(0)["type"])
         return frames
 
-    def buffered(self, audio_pieces):
+    def buffered(self, audio_pieces, events=None, close_error=None):
         worker = policy_namespace()
         worker.update({"contextlib": contextlib, "sys": sys, "time": time})
         raw = source("SpeechService.cs", 'ScriptSource = @"', '\n";').replace('""', '"')
         func = next(item for item in ast.parse(raw).body if isinstance(item, ast.FunctionDef) and item.name == "synthesize")
         exec(compile(ast.Module(body=[func], type_ignores=[]), "<synthesis fixture>", "exec"), worker)
+        if events is None:
+            events = []
         written = []
-        sf = SimpleNamespace(write=lambda _path, wave, rate: written.append((wave, rate)))
+        test = self
+
+        class SoundFile:
+            def __init__(self, path, *, mode, samplerate, channels, subtype, format):
+                test.assertEqual(("fixture.wav", "w", 24000, 1, "PCM_16", "WAV"),
+                                 (path, mode, samplerate, channels, subtype, format))
+
+            def __enter__(self):
+                events.append("open")
+                return self
+
+            def __exit__(self, *_):
+                events.append("close")
+                if close_error:
+                    raise close_error
+
+            def write(self, wave):
+                events.append("write")
+                written.append((wave.copy(), 24000))
+
+        def legacy_write(_path, wave, rate):
+            events.append("buffered write")
+            written.append((wave.copy(), rate))
+
+        sf = SimpleNamespace(SoundFile=SoundFile, write=legacy_write)
         pipeline = lambda **_: lambda *_, **_options: (("test", "fixture", audio) for audio in audio_pieces)
         with tempfile.TemporaryDirectory() as root:
             text_path = Path(root) / "fixture.txt"
             text_path.write_text("Test.", encoding="utf-8")
             result = worker["synthesize"](pipeline, sf, np, {}, str(text_path), "af_heart", "fixture.wav")
         return result, written
+
+    def test_wave_export_writes_each_chunk_before_pulling_the_next(self):
+        events = []
+
+        def pieces():
+            yield None
+            self.assertEqual([], events)
+            yield VALID
+            self.assertEqual(["open", "write"], events)
+            yield -VALID
+
+        result, written = self.buffered(pieces(), events)
+        self.assertEqual(["open", "write", "write", "close"], events)
+        self.assertEqual(6 / 24000, result["duration"])
+        np.testing.assert_array_equal(VALID, written[0][0])
+        np.testing.assert_array_equal(-VALID, written[1][0])
+
+    def test_wave_export_does_not_confirm_a_failed_close_or_later_bad_chunk(self):
+        for pieces, error, close_error in (
+            ([VALID], OSError, OSError("fixture disk write failed")),
+            ([VALID, np.array([np.nan])], ValueError, None),
+        ):
+            with self.subTest(error=error):
+                events = []
+                with self.assertRaises(error):
+                    self.buffered(pieces, events, close_error)
+                self.assertEqual(["open", "write", "close"], events)
 
     def test_valid_audio_preserves_pcm_and_terminal_count(self):
         frames = self.stream([None, VALID, np.empty(0, dtype=np.float32)])
