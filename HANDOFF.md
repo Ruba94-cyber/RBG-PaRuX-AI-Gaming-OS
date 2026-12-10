@@ -1,3 +1,18 @@
+## 2026-12-10 -- Use fresh reference evidence for each comparative run
+
+- This commit (base `9d5f2735`) assigns each child
+  benchmark a new output directory. If this invocation
+  does not produce a report, the wrapper fails closed
+  rather than adopting an older report. Stable top-level
+  summaries link the report used, if any; prior evidence
+  is not overwritten or removed by the wrapper.
+- Eight socket-free PowerShell cases and seven linked plan
+  contracts passed. On baseline, an inert child that
+  produced no output reused a stale identical-label
+  report. The fix verifies two distinct fresh outputs
+  and a missing-report refusal. Live comparative runs
+  and native matched-provider evidence remain NOT RUN.
+
 ## 2026-12-10 -- Treat impossible NVIDIA memory samples as unknown
 
 - This commit (base `2e13761b`) requires the expected

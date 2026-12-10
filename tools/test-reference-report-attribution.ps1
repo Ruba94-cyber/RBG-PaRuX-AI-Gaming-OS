@@ -25,7 +25,16 @@ try {
     )
     $loaded = Join-Path $fixture 'wrapper-functions.ps1'
     Set-Content -LiteralPath $loaded -Value ($parts -join "`n") -Encoding utf8
-    Set-Content -LiteralPath (Join-Path $fixture 'benchmark-reference-stream.ps1') -Value '# Inert child; fixture supplies results.' -Encoding utf8
+    $child = @'
+param([string]$OutputDirectory)
+# Inert child. A missing input simulates returning without a report.
+$payload = Join-Path $PSScriptRoot 'next-report.json'
+if (Test-Path -LiteralPath $payload) {
+    $text = Get-Content -LiteralPath $payload -Raw
+    Set-Content -LiteralPath (Join-Path $OutputDirectory 'reference-stream-benchmark.json') -Value $text -Encoding utf8
+}
+'@
+    Set-Content -LiteralPath (Join-Path $fixture 'benchmark-reference-stream.ps1') -Value $child -Encoding utf8
     . $loaded
 
     $ChatModelIdentity = 'fixture'; $ChatSystemPrompt = ''; $ChatDeveloperPrompt = ''
@@ -46,7 +55,7 @@ try {
             medianOutputCharsPerSecond = 20; medianDecodeTokensPerSecond = 6
         }
     }
-    function Run-Fixture([string]$Label, [System.Collections.IDictionary]$Alpha) {
+    function Run-Fixture([string]$Label, [System.Collections.IDictionary]$Alpha, [switch]$SeedLegacy) {
         $providers = [ordered]@{ beta = (ReportRow 'model-b') }
         $providers[$Label] = $Alpha
         $result = [ordered]@{
@@ -55,18 +64,50 @@ try {
             latencyEvidence = 'fixture'
             providerSchedule = @{ strategy = 'fixture' }
         }
-        $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $reference 'reference-stream-benchmark.json') -Encoding utf8
+        $json = $result | ConvertTo-Json -Depth 10
+        $json | Set-Content -LiteralPath (Join-Path $fixture 'next-report.json') -Encoding utf8
+        if ($SeedLegacy) {
+            $json | Set-Content -LiteralPath (Join-Path $reference 'reference-stream-benchmark.json') -Encoding utf8
+        }
         $batch = Measure-ChatLatencyBatch -Targets $targets -Token ''
         if (-not $batch.results.beta.supported) { throw 'The independent provider was lost.' }
         $mapped = [ordered]@{
             alpha = @{ reachable = $true; chat = $batch.results.alpha }
             beta = @{ reachable = $true; chat = $batch.results.beta }
         }
-        return $batch.results.alpha, (Get-ChatComparisonEvidence $mapped $targets $Repetitions $batch.parityEvidence)
+        return $batch.results.alpha, (Get-ChatComparisonEvidence $mapped $targets $Repetitions $batch.parityEvidence), $batch
     }
-    $positive, $comparison = Run-Fixture 'alpha' (ReportRow 'model-a')
+    $positive, $comparison, $firstBatch = Run-Fixture 'alpha' (ReportRow 'model-a') -SeedLegacy
     if (-not $positive.supported -or $positive.model -cne 'model-a' -or -not $comparison.comparable) {
         throw 'Exact reported attribution should remain eligible in the synthetic wrapper fixture.'
+    }
+
+    $legacy = Join-Path $reference 'reference-stream-benchmark.json'
+    $legacyHash = (Get-FileHash -LiteralPath $legacy -Algorithm SHA256).Hash
+    Remove-Item -LiteralPath (Join-Path $fixture 'next-report.json')
+    $absent = Measure-ChatLatencyBatch -Targets $targets -Token ''
+    $absentRows = [ordered]@{
+        alpha = @{ reachable = $true; chat = $absent.results.alpha }
+        beta = @{ reachable = $true; chat = $absent.results.beta }
+    }
+    $absentComparison = Get-ChatComparisonEvidence $absentRows $targets $Repetitions $absent.parityEvidence
+    if ($absent.results.alpha.state -cne 'FAILED' -or $absent.results.beta.state -cne 'FAILED' -or
+        $absentComparison.comparable -or $null -ne $absent.parityEvidence) {
+        throw 'A no-op child accepted the earlier identical-label report.'
+    }
+    if ($null -ne $absent.referenceReport) { throw 'A missing report must not be linked as evidence.' }
+
+    $second, $comparison, $secondBatch = Run-Fixture 'alpha' (ReportRow 'model-a')
+    if (-not $second.supported -or -not $comparison.comparable) { throw 'A fresh child report was not accepted.' }
+    foreach ($path in @($firstBatch.referenceReport, $secondBatch.referenceReport)) {
+        if ($path -cnotmatch '^reference-stream-chat/run-[0-9a-f]{32}/reference-stream-benchmark[.]json$' -or
+            -not (Test-Path -LiteralPath (Join-Path $OutputDirectory $path) -PathType Leaf)) {
+            throw 'The summary link does not identify this invocation report.'
+        }
+    }
+    if ($firstBatch.referenceReport -ceq $secondBatch.referenceReport -or
+        (Get-FileHash -LiteralPath $legacy -Algorithm SHA256).Hash -cne $legacyHash) {
+        throw 'A report was reused or prior evidence changed.'
     }
 
     $missing = ReportRow 'model-a'
@@ -79,14 +120,14 @@ try {
         @{ Tag = 'missing model'; Label = 'alpha'; Row = $missing },
         @{ Tag = 'non-string model'; Label = 'alpha'; Row = (ReportRow @('model-a')) }
     )) {
-        $row, $comparison = Run-Fixture $case.Label $case.Row
+        $row, $comparison, $ignored = Run-Fixture $case.Label $case.Row
         if ($row.state -cne 'FAILED' -or $row.supported -or $comparison.comparable -or
             $comparison.unqualifiedRequestedProviders -notcontains 'alpha') {
             $misses.Add($case.Tag)
         }
     }
     if ($misses.Count -ne 0) { throw ('Attribution fixtures were not refused: ' + ($misses -join ', ')) }
-    Write-Output '6 socket-free benchmark attribution cases passed.'
+    Write-Output '8 socket-free benchmark attribution and freshness cases passed.'
 } finally {
     Remove-Item -LiteralPath $fixture -Recurse -Force
 }

@@ -268,15 +268,21 @@ function Measure-ChatLatencyBatch {
         $results[$target.Name] = New-CapabilityCell 'NOT RUN' 'no chat model advertised'
     }
     $eligible = @($Targets | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.Model) })
-    $batch = [ordered]@{ results = $results; parityEvidence = $null }
+    $batch = [ordered]@{ results = $results; parityEvidence = $null; referenceReport = $null }
     if ($eligible.Count -eq 0) { return $batch }
 
     $referenceScript = Join-Path $PSScriptRoot 'benchmark-reference-stream.ps1'
     if (-not (Test-Path $referenceScript)) { throw "Reference streaming benchmark is missing: $referenceScript" }
-    $referenceOutput = Join-Path $OutputDirectory 'reference-stream-chat'
     $caseSpecs = @($eligible | ForEach-Object { "$($_.Name)=$($_.BaseUrl.TrimEnd('/'))|$($_.Model)" })
 
     try {
+        # Never consume a fixed child report left by an earlier invocation.
+        # The stable top-level summary links to this invocation's fresh child evidence.
+        $referenceRoot = Join-Path $OutputDirectory 'reference-stream-chat'
+        $null = New-Item -ItemType Directory -Path $referenceRoot -Force
+        $referenceRun = 'run-' + [Guid]::NewGuid().ToString('N')
+        $referenceOutput = Join-Path $referenceRoot $referenceRun
+        $null = New-Item -ItemType Directory -Path $referenceOutput
         $referenceArguments = @{
             Cases = $caseSpecs
             ModelIdentity = $ChatModelIdentity
@@ -302,7 +308,7 @@ function Measure-ChatLatencyBatch {
         }
         & $referenceScript @referenceArguments
 
-        $reference = Get-Content (Join-Path $referenceOutput 'reference-stream-benchmark.json') -Raw | ConvertFrom-Json
+        $reference = Get-Content -LiteralPath (Join-Path $referenceOutput 'reference-stream-benchmark.json') -Raw | ConvertFrom-Json
         $batch.parityEvidence = $reference.parityEvidence
         foreach ($target in $eligible) {
             $property = $reference.providers.PSObject.Properties[$target.Name]
@@ -352,7 +358,9 @@ function Measure-ChatLatencyBatch {
                 $result.reason = 'exact non-reasoning token evidence was not available for every run; decode comparison is inconclusive'
             }
         }
+        $batch.referenceReport = "reference-stream-chat/$referenceRun/reference-stream-benchmark.json"
     } catch {
+        $batch.parityEvidence = $null
         foreach ($target in $eligible) {
             $results[$target.Name] = New-CapabilityCell 'FAILED' 'reference chat benchmark failed'
         }
@@ -569,6 +577,7 @@ foreach ($target in $chatTargets) {
     $report.providers[$target.Name]['chat'] = $chatBatch.results[$target.Name]
 }
 $chatComparison = Get-ChatComparisonEvidence -Providers $report.providers -ProviderEndpoints $providerEndpoints -RunCount $Repetitions -ParityEvidence $chatBatch.parityEvidence
+$report.chatBenchmark['referenceReport'] = $chatBatch.referenceReport
 $report.chatBenchmark['comparison'] = $chatComparison
 foreach ($name in $report.providers.Keys) {
     $chat = $report.providers[$name].chat
@@ -621,6 +630,9 @@ $null = $md.AppendLine()
 $null = $md.AppendLine('## Chat latency and decode throughput')
 $null = $md.AppendLine()
 $campaignComparable = if ($chatComparison.comparable) { 'yes' } else { 'no' }
+if ($null -ne $chatBatch.referenceReport) {
+    $null = $md.AppendLine("[Reference stream evidence]($($chatBatch.referenceReport)).")
+}
 $null = $md.AppendLine("Whole requested chat campaign comparable: **$campaignComparable**.")
 foreach ($reason in $chatComparison.reasons) { $null = $md.AppendLine("- $reason") }
 $null = $md.AppendLine('Exact decode rates are diagnostic when the campaign is not comparable. Distinct base URLs do not prove separate runtimes; a comparable campaign alone does not establish a winner or output quality.')
