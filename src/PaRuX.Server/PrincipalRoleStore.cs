@@ -160,19 +160,40 @@ public sealed class PrincipalRoleStore
                 || devices.Select(device => device.Id).Distinct(StringComparer.Ordinal).Count() != devices.Count)
                 return status;
 
+            // Match the exact captured registry IDs to the current policy under
+            // this lock. Count only device entries, never browser handles.
+            var deviceRules = _healthy ? _items.Where(row => row.PrincipalId.StartsWith("device:", StringComparison.Ordinal))
+                .ToDictionary(row => row.PrincipalId, row => row.Role, StringComparer.Ordinal) : null;
             int operators = 0, viewers = 0, blocked = 0, expired = 0;
+            int explicitBlocks = 0, defaultBlocks = 0, expiredWithRule = 0, matchingRules = 0;
             foreach (var device in devices)
             {
-                if (device.Expired) expired++;
-                else
-                    switch (RoleOfLocked("device:" + device.Id))
-                    {
-                        case PrincipalRoles.Operator: operators++; break;
-                        case PrincipalRoles.Viewer: viewers++; break;
-                        default: blocked++; break;
-                    }
+                string? rule = null;
+                if (deviceRules?.TryGetValue("device:" + device.Id, out rule) == true) matchingRules++;
+                if (device.Expired)
+                {
+                    expired++;
+                    if (rule is not null) expiredWithRule++;
+                    continue;
+                }
+
+                switch (rule ?? PrincipalRoles.Blocked)
+                {
+                    case PrincipalRoles.Operator: operators++; break;
+                    case PrincipalRoles.Viewer: viewers++; break;
+                    default:
+                        blocked++;
+                        if (rule is null) defaultBlocks++; else explicitBlocks++;
+                        break;
+                }
             }
-            return status with { PairedDeviceRoles = new(operators, viewers, blocked, expired) };
+
+            return status with
+            {
+                PairedDeviceRoles = new(operators, viewers, blocked, expired),
+                PairedDevicePolicy = deviceRules is null ? null
+                    : new(explicitBlocks, defaultBlocks, expiredWithRule, deviceRules.Count - matchingRules)
+            };
         }
     }
 

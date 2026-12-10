@@ -1,3 +1,13 @@
+## 2026-12-10 -- Explain Corporate device-policy counts in Device Access
+
+- This commit (base `77c8117`) adds a read-only, identifier-free policy
+  inventory to the existing owner view. Older Core versions cannot
+  be mistaken for zero, and role defaults and grants are unchanged.
+- Sixteen named direct Roslyn checks and seven plan contracts passed.
+  Contracts compiled without diagnostics and Core with eleven
+  reference warnings, no errors. Native WinUI, live owner requests
+  and actual device connections: NOT RUN.
+
 ## 2026-12-10 -- Account for external Chat only from complete SSE messages
 
 - This commit (base `40b7e3d`) assembles a bounded SSE message

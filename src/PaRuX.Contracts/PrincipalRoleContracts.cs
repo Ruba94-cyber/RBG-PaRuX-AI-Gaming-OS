@@ -37,7 +37,15 @@ public sealed record PrincipalRolePolicyStatus(bool Corporate, bool StoreHealthy
 {
     /// <summary>Null when not Corporate, or when the device inventory could not be reviewed completely.</summary>
     public PairedDeviceRoleSummary? PairedDeviceRoles { get; init; }
+
+    /// <summary>Null without a complete pairing snapshot and readable Corporate role policy.</summary>
+    public PairedDevicePolicySummary? PairedDevicePolicy { get; init; }
 }
 
 /// <summary>Aggregate recorded-pairing status. This is not a connection or end-user account check.</summary>
 public sealed record PairedDeviceRoleSummary(int Operator, int Viewer, int Blocked, int Expired);
+
+/// <summary>Recorded device-rule provenance only. Unexpired means a pairing has not expired, not that it is connected.
+/// Stored rules without a recorded pairing establish neither active access nor a policy defect.</summary>
+public sealed record PairedDevicePolicySummary(int ExplicitlyBlocked, int BlockedByDefault,
+    int ExpiredWithStoredRule, int StoredRulesWithoutPairing);

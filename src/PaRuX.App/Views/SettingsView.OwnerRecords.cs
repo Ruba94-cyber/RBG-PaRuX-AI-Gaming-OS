@@ -132,12 +132,16 @@ namespace PaRuX.Views
                         : T("Standard: existing device permissions remain the default.", "Standard: i permessi esistenti dei dispositivi restano predefiniti.");
                 if (currentNotice != null) _rolesStatus.Text = currentNotice + " " + _rolesStatus.Text;
                 TextBlock? inventory = null;
+                TextBlock? policyInventory = null;
                 int inventoryRefresh = 0;
                 if (policy.Corporate)
                 {
                     inventory = Line(DescribePairedDeviceRoles(policy.PairedDeviceRoles), 0.8);
                     AutomationProperties.SetAutomationId(inventory, "Settings_Roles_Inventory");
                     _rolesList.Children.Add(inventory);
+                    policyInventory = Line(PairedDeviceInventoryText.DescribeStoredRules(policy.PairedDevicePolicy, UiText.IsItalian), 0.8);
+                    AutomationProperties.SetAutomationId(policyInventory, "Settings_Roles_PolicyInventory");
+                    _rolesList.Children.Add(policyInventory);
                 }
                 if (PairedDeviceInventoryText.DescribeEmptyList(remote.Devices.Count, policy.Corporate,
                     policy.PairedDeviceRoles, UiText.IsItalian) is { } emptyList)
@@ -215,15 +219,25 @@ namespace PaRuX.Views
                             {
                                 int refresh = ++inventoryRefresh;
                                 inventory.Text = T("Refreshing paired-device roles…", "Aggiornamento ruoli dei dispositivi abbinati…");
+                                if (policyInventory != null) policyInventory.Text = inventory.Text;
                                 try
                                 {
                                     PrincipalRolePolicyStatus updated = await OwnerRecordsClient.Current.GetRolePolicyAsync(CancellationToken.None);
                                     if (IsCurrent() && refresh == inventoryRefresh)
+                                    {
                                         inventory.Text = DescribePairedDeviceRoles(updated.PairedDeviceRoles);
+                                        if (policyInventory != null)
+                                            policyInventory.Text = PairedDeviceInventoryText.DescribeStoredRules(updated.PairedDevicePolicy, UiText.IsItalian);
+                                    }
                                 }
                                 catch
                                 {
-                                    if (IsCurrent() && refresh == inventoryRefresh) inventory.Text = DescribePairedDeviceRoles(null);
+                                    if (IsCurrent() && refresh == inventoryRefresh)
+                                    {
+                                        inventory.Text = DescribePairedDeviceRoles(null);
+                                        if (policyInventory != null)
+                                            policyInventory.Text = PairedDeviceInventoryText.DescribeStoredRules(null, UiText.IsItalian);
+                                    }
                                 }
                             }
                         }

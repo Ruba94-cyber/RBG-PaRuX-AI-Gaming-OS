@@ -358,7 +358,8 @@ public sealed class PrincipalRoleStoreTests : IDisposable
                 .Select(i => Fixture("fixture-" + i, now)).ToArray(),
             "duplicate-device" => [Fixture("duplicate", now), Fixture("duplicate", now)],
             _ => [Fixture("fixture-operator", now), Fixture("fixture-viewer", now), Fixture("fixture-unassigned", now),
-                Fixture("fixture-expired", now.AddDays(-3650))]
+                Fixture("fixture-expired", now.AddDays(-3650)), Fixture("fixture-expired-unassigned", now.AddDays(-3650)),
+                Fixture("fixture-pinned", now)]
         };
         string registryData = scenario == "registry-unreadable" ? "invalid"
             : System.Text.Json.JsonSerializer.Serialize(new { devices });
@@ -368,7 +369,9 @@ public sealed class PrincipalRoleStoreTests : IDisposable
                 {"principalId":"device:fixture-operator","role":"operator"},
                 {"principalId":"device:fixture-viewer","role":"viewer"},
                 {"principalId":"device:fixture-expired","role":"operator"},
-                {"principalId":"device:fixture-unpaired","role":"viewer"}
+                {"principalId":"device:fixture-unpaired","role":"viewer"},
+                {"principalId":"device:fixture-pinned","role":"blocked"},
+                {"principalId":"web:fixture-unpaired","role":"viewer"}
             ]
             """;
         string roleData = scenario == "role-store-unreadable" ? "invalid" : rolesJson;
@@ -389,10 +392,12 @@ public sealed class PrincipalRoleStoreTests : IDisposable
         Assert.Equal(scenario != "role-store-unreadable", status.StoreHealthy);
         Assert.Equal(scenario switch
         {
-            "healthy" => new PairedDeviceRoleSummary(1, 1, 1, 1),
-            "role-store-unreadable" => new PairedDeviceRoleSummary(0, 0, 3, 1),
+            "healthy" => new PairedDeviceRoleSummary(1, 1, 2, 2),
+            "role-store-unreadable" => new PairedDeviceRoleSummary(0, 0, 4, 2),
             _ => null
         }, status.PairedDeviceRoles);
+        Assert.Equal(scenario == "healthy" ? new PairedDevicePolicySummary(1, 1, 1, 1) : null,
+            status.PairedDevicePolicy);
         Assert.Equal(registryData, File.ReadAllText(registry));
         Assert.Equal(roleData, File.ReadAllText(FilePath));
         string wire = System.Text.Json.JsonSerializer.Serialize(status);
