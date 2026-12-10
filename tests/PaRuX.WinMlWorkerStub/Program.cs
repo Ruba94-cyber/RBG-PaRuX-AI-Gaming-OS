@@ -66,7 +66,18 @@ while (Console.ReadLine() is { } line)
     }
 
     WriteEvent(new { apiVersion = workerApiVersion, id, type = "delta", content = "result:" + prompt });
-    WriteEvent(new { apiVersion = workerApiVersion, id, type = "done" });
+    switch (prompt)
+    {
+        case "usage-exact-fixture":
+            WriteEvent(new { apiVersion = workerApiVersion, id, type = "done", promptTokens = 27, generatedTokens = 4 });
+            break;
+        case "usage-malformed-fixture":
+            WriteEvent(new { apiVersion = workerApiVersion, id, type = "done", promptTokens = 27, generatedTokens = "4" });
+            break;
+        default:
+            WriteEvent(new { apiVersion = workerApiVersion, id, type = "done" });
+            break;
+    }
 }
 
 return 0;

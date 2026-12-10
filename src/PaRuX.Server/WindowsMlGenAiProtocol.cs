@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PaRuX.Server;
 
@@ -19,8 +20,18 @@ internal sealed class WindowsMlGenAiWorkerEvent
     public string? PinnedAdapter { get; set; }
     public string? AdapterEvidence { get; set; }
     public List<string> CompatibleDevices { get; set; } = new();
+    [JsonIgnore]
     public int PromptTokens { get; set; }
+    [JsonIgnore]
     public int GeneratedTokens { get; set; }
+    internal bool HasExactCompletionCounters { get; set; }
+
+    internal OwnedChatTokenUsage? GetCompletionUsage(string requestId, int maximumOutputTokens) =>
+        Type == "done" && string.Equals(Id, requestId, StringComparison.Ordinal)
+        && HasExactCompletionCounters && string.IsNullOrEmpty(Error)
+        && PromptTokens > 0 && GeneratedTokens >= 0 && GeneratedTokens <= maximumOutputTokens
+            ? new OwnedChatTokenUsage(PromptTokens, GeneratedTokens)
+            : null;
 }
 
 /// <summary>
@@ -216,15 +227,18 @@ internal static class WindowsMlGenAiProtocol
         return providerVersion.Length > 0 && providerSha.Length > 0;
     }
 
-    public static WindowsMlGenAiWorkerEvent ParseWorkerEvent(string line)
+    public static WindowsMlGenAiWorkerEvent ParseWorkerEvent(string line, bool allowOptionalCompletionUsage = false)
     {
         if (string.IsNullOrWhiteSpace(line))
             throw new InvalidDataException("Windows ML GenAI worker returned an empty protocol line.");
         WindowsMlGenAiWorkerEvent evt;
         try
         {
-            evt = JsonSerializer.Deserialize<WindowsMlGenAiWorkerEvent>(line, JsonOptions)
+            using JsonDocument document = JsonDocument.Parse(line);
+            JsonElement root = document.RootElement;
+            evt = root.Deserialize<WindowsMlGenAiWorkerEvent>(JsonOptions)
                 ?? throw new InvalidDataException("Windows ML GenAI worker returned an empty event.");
+            ReadCounters(root, evt, allowOptionalCompletionUsage);
         }
         catch (JsonException ex)
         {
@@ -242,6 +256,46 @@ internal static class WindowsMlGenAiProtocol
         if (evt.Type == "prompt_count" && evt.PromptTokens <= 0)
             throw new InvalidDataException("Windows ML GenAI prompt_count event has no positive token count.");
         return evt;
+    }
+
+    private static void ReadCounters(JsonElement root, WindowsMlGenAiWorkerEvent evt, bool allowOptionalCompletionUsage)
+    {
+        if (evt.Type != "done" || !allowOptionalCompletionUsage)
+        {
+            // Keep strict legacy benchmark, cancellation and prompt-count parsing. Only Chat
+            // treats accounting on a completion marker as optional evidence.
+            foreach (JsonProperty property in root.EnumerateObject())
+            {
+                if (string.Equals(property.Name, "promptTokens", StringComparison.OrdinalIgnoreCase))
+                    evt.PromptTokens = property.Value.Deserialize<int>(JsonOptions);
+                if (string.Equals(property.Name, "generatedTokens", StringComparison.OrdinalIgnoreCase))
+                    evt.GeneratedTokens = property.Value.Deserialize<int>(JsonOptions);
+            }
+            return;
+        }
+
+        // Accounting is optional, even on a normally completed text stream. Do not let
+        // a malformed counter turn a valid done marker into a serving failure.
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool unambiguous = true;
+        foreach (JsonProperty property in root.EnumerateObject())
+            unambiguous &= seen.Add(property.Name);
+
+        bool promptPresent = TryReadExactCounter(root, "promptTokens", out int prompt);
+        bool outputPresent = TryReadExactCounter(root, "generatedTokens", out int generated);
+        evt.PromptTokens = prompt;
+        evt.GeneratedTokens = generated;
+        evt.HasExactCompletionCounters = unambiguous && promptPresent && outputPresent
+            && TryReadExactCounter(root, "apiVersion", out int version) && version == WorkerApiVersion
+            && root.TryGetProperty("type", out _)
+            && root.TryGetProperty("id", out _);
+    }
+
+    private static bool TryReadExactCounter(JsonElement root, string name, out int value)
+    {
+        value = 0;
+        return root.TryGetProperty(name, out JsonElement counter)
+            && counter.ValueKind == JsonValueKind.Number && counter.TryGetInt32(out value);
     }
 
     public static string ValidateReadyHandshake(

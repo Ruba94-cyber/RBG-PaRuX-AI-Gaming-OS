@@ -1,3 +1,18 @@
+## 2026-12-10 -- Use Windows ML's request-bound terminal counts in direct Chat
+
+- This commit (base `ae7f16ff`) forwards explicitly
+  reported, request-matched and bounded Windows ML prompt and
+  output counts in Chat's existing usage frame before DONE.
+  Missing or malformed optional counts stay unknown and valid
+  text remains visible. Benchmark parsing is unchanged; MCP,
+  EXL3 and external provider behavior are unchanged.
+- 103 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Protocol, bridge and a real
+  controlled child process fixture exercise exact, malformed
+  and missing usage without losing text or restarting the warm
+  worker. Native Windows ML provider, independent token parity
+  and physical NPU validation are NOT RUN.
+
 ## 2026-12-10 -- Preserve the original Internet permission for guided media setup
 
 - This commit (base `03e165f1`) binds reviewed image, edit,

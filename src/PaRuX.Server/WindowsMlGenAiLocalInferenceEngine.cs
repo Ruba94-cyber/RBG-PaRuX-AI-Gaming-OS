@@ -198,7 +198,11 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
                         break;
                     case "done":
                         protocolSynchronized = true;
-                        yield return new LocalInferenceChunk(null, null, Completed: true);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        yield return new LocalInferenceChunk(null, null, Completed: true)
+                        {
+                            OwnedUsage = evt.GetCompletionUsage(requestId, request.MaxOutputTokens)
+                        };
                         yield break;
                     case "error":
                         protocolSynchronized = true;
@@ -548,7 +552,7 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
         {
             while (await ReadWorkerLineAsync(output, cancellationToken).ConfigureAwait(false) is { } line)
             {
-                WindowsMlGenAiWorkerEvent evt = WindowsMlGenAiProtocol.ParseWorkerEvent(line);
+                WindowsMlGenAiWorkerEvent evt = WindowsMlGenAiProtocol.ParseWorkerEvent(line, allowOptionalCompletionUsage: true);
                 if (string.IsNullOrWhiteSpace(evt.Id))
                     throw new InvalidDataException("Windows ML worker emitted a non-request event after the ready handshake.");
                 if (!_requests.TryGetValue(evt.Id, out Channel<WindowsMlGenAiWorkerEvent>? channel))

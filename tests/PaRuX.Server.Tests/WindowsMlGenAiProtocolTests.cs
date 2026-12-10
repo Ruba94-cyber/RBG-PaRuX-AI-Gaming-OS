@@ -121,6 +121,55 @@ public sealed class WindowsMlGenAiProtocolTests : IDisposable
         Assert.Equal(42, counted.PromptTokens);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(32)]
+    public void Exact_completion_counts_require_the_same_request_and_fit_its_limit(int generated)
+    {
+        WindowsMlGenAiWorkerEvent evt = WindowsMlGenAiProtocol.ParseWorkerEvent(
+            $$"""{"apiVersion":4,"type":"done","id":"request-a","promptTokens":41,"generatedTokens":{{generated}}}""",
+            allowOptionalCompletionUsage: true);
+
+        Assert.Equal(new OwnedChatTokenUsage(41, generated), evt.GetCompletionUsage("request-a", 32));
+        Assert.Null(evt.GetCompletionUsage("request-b", 32));
+        if (generated > 0) Assert.Null(evt.GetCompletionUsage("request-a", generated - 1));
+    }
+
+    [Theory]
+    [InlineData(""" ,"promptTokens":41 """)]
+    [InlineData(""" ,"generatedTokens":0 """)]
+    [InlineData(""" ,"promptTokens":"41","generatedTokens":0 """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":0.0 """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":-1 """)]
+    [InlineData(""" ,"promptTokens":0,"generatedTokens":0 """)]
+    [InlineData(""" ,"promptTokens":2147483648,"generatedTokens":0 """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":null """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":{"count":0} """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":0,"generatedTokens":0 """)]
+    [InlineData(""" ,"promptTokens":41,"PromptTokens":41,"generatedTokens":0 """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":0,"Id":"request-a" """)]
+    [InlineData(""" ,"promptTokens":41,"generatedTokens":0,"error":"interrupted" """)]
+    public void Bad_or_ambiguous_accounting_leaves_the_done_marker_usable(string fields)
+    {
+        WindowsMlGenAiWorkerEvent evt = WindowsMlGenAiProtocol.ParseWorkerEvent(
+            "{\"apiVersion\":4,\"type\":\"done\",\"id\":\"request-a\"" + fields + "}", allowOptionalCompletionUsage: true);
+
+        Assert.Equal("done", evt.Type);
+        Assert.Null(evt.GetCompletionUsage("request-a", 32));
+    }
+
+    [Fact]
+    public void Benchmark_parser_does_not_opt_in_to_tolerant_chat_accounting()
+    {
+        const string malformed = """{"apiVersion":4,"type":"done","id":"request-a","promptTokens":41,"generatedTokens":null}""";
+        Assert.Throws<InvalidDataException>(() => WindowsMlGenAiProtocol.ParseWorkerEvent(malformed));
+
+        WindowsMlGenAiWorkerEvent chat = WindowsMlGenAiProtocol.ParseWorkerEvent(malformed,
+            allowOptionalCompletionUsage: true);
+        Assert.Equal("done", chat.Type);
+        Assert.Null(chat.GetCompletionUsage("request-a", 32));
+    }
+
     [Fact]
     public void Cancelled_is_a_valid_request_scoped_terminal()
     {
@@ -131,6 +180,7 @@ public sealed class WindowsMlGenAiProtocolTests : IDisposable
         Assert.Equal("request-1", evt.Id);
         Assert.Equal(9, evt.PromptTokens);
         Assert.Equal(2, evt.GeneratedTokens);
+        Assert.Null(evt.GetCompletionUsage("request-1", 32));
     }
 
     [Fact]

@@ -176,6 +176,15 @@ public sealed class LocalInferenceChatBridge
                 if (chunk.Completed)
                 {
                     await _engines.ReportServingSuccessAsync(selection, CancellationToken.None).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (selection.Engine.Descriptor.Id == LocalInferenceEngineRegistry.WindowsMlGenAiId
+                        && chunk.OwnedUsage is { } usage)
+                    {
+                        // A failed wire write may already have exposed a partial usage frame.
+                        // Never let a baseline fallback follow that response.
+                        emittedModelDelta = true;
+                        await WriteUsageAsync(downstream, usage.Prompt, usage.Completion, cancellationToken).ConfigureAwait(false);
+                    }
                     await WriteDoneAsync(downstream, cancellationToken).ConfigureAwait(false);
                     return new LocalInferenceChatStreamResult(true, false, null);
                 }
@@ -232,15 +241,7 @@ public sealed class LocalInferenceChatBridge
                 if (chunk.Completed)
                 {
                     if (chunk.ExternalUsage is { } usage)
-                    {
-                        string frame = "data: " + JsonSerializer.Serialize(new
-                        {
-                            choices = Array.Empty<object>(),
-                            usage = new { prompt_tokens = usage.Prompt, completion_tokens = usage.Completion,
-                                total_tokens = (long)usage.Prompt + usage.Completion }
-                        }) + "\n\n";
-                        await downstream.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
-                    }
+                        await WriteUsageAsync(downstream, usage.Prompt, usage.Completion, cancellationToken).ConfigureAwait(false);
                     await WriteDoneAsync(downstream, cancellationToken).ConfigureAwait(false);
                     return new LocalInferenceChatStreamResult(true, false, null);
                 }
@@ -343,6 +344,16 @@ public sealed class LocalInferenceChatBridge
         }) + "\n\n";
         await downstream.WriteAsync(line, cancellationToken).ConfigureAwait(false);
         await WriteDoneAsync(downstream, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static Task WriteUsageAsync(HttpResponse downstream, int prompt, int completion, CancellationToken cancellationToken)
+    {
+        string frame = "data: " + JsonSerializer.Serialize(new
+        {
+            choices = Array.Empty<object>(),
+            usage = new { prompt_tokens = prompt, completion_tokens = completion, total_tokens = (long)prompt + completion }
+        }) + "\n\n";
+        return downstream.WriteAsync(frame, cancellationToken);
     }
 
     private static async Task WriteDoneAsync(HttpResponse downstream, CancellationToken cancellationToken)

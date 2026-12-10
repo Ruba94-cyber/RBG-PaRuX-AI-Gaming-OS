@@ -105,6 +105,38 @@ public sealed class WindowsMlEngineWorkerIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Worker_completion_exposes_only_exact_request_usage_and_keeps_good_text()
+    {
+        await using var engine = NewEngine(ProviderName, null);
+
+        await AssertTurnAsync("usage-exact-fixture", new OwnedChatTokenUsage(27, 4));
+        await AssertTurnAsync("usage-malformed-fixture", null);
+        await AssertTurnAsync("usage-missing-fixture", null);
+
+        Assert.Equal(1, engine.WorkerStartCount);
+        Assert.Equal(0, engine.ForcedRestartCount);
+
+        async Task AssertTurnAsync(string prompt, OwnedChatTokenUsage? expected)
+        {
+            var chunks = new List<LocalInferenceChunk>();
+            await foreach (LocalInferenceChunk chunk in engine.StreamAsync(Request(prompt), CancellationToken.None))
+                chunks.Add(chunk);
+
+            Assert.Collection(chunks, text =>
+            {
+                Assert.False(text.Completed);
+                Assert.Equal("result:" + prompt, text.Content);
+                Assert.Null(text.OwnedUsage);
+            }, terminal =>
+            {
+                Assert.True(terminal.Completed);
+                Assert.Null(terminal.Error);
+                Assert.Equal(expected, terminal.OwnedUsage);
+            });
+        }
+    }
+
+    [Fact]
     public async Task Structured_output_is_rejected_explicitly_without_starting_a_worker()
     {
         var provider = new WindowsMlProviderInfo

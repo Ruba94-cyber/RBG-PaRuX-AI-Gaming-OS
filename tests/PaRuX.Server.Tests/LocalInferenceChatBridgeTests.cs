@@ -1,3 +1,7 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
@@ -61,6 +65,106 @@ public sealed class LocalInferenceChatBridgeTests
 
         Assert.Throws<InvalidDataException>(() =>
             LocalInferenceChatBridge.RecommendMaxOutputTokens("unsupported", reasoning));
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("missing", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("error", false)]
+    [InlineData("wrong-engine", false)]
+    [InlineData("cancelled", false)]
+    public async Task Managed_bridge_only_emits_exact_windows_ml_usage_before_done(string mode, bool emitsUsage)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var variant = new ManagedModelVariantIdentity("fixture", "rev", "onnx", ManagedModelFormat.Onnx, "test", "fixture.onnx");
+        string engineId = mode == "wrong-engine"
+            ? LocalInferenceEngineRegistry.ExLlamaV3Id : LocalInferenceEngineRegistry.WindowsMlGenAiId;
+        var engine = new FixtureEngine(engineId, variant.StableKey, mode, cancellation);
+        var process = new LocalAiProcessManager(0);
+        await using var coordinator = new LocalInferenceEngineCoordinator(new ModelDownloadService(),
+            new LocalInferenceEngineRegistry(), process, new ExLlamaV3ManagedPackService(),
+            new RuntimeEngineRaceEvidenceStore("unused-fixture-race.json"));
+        var bridge = new LocalInferenceChatBridge(coordinator, new LocalRuntimeService(null!, process, null!));
+        var selection = new LocalInferenceEngineSelection(engine, variant,
+            new RuntimeEngineRaceEvidenceRecord
+            {
+                Request = new RuntimeEngineRaceRequest("fixture", variant, engineId, variant, "chat", true, null, null)
+            }, "fixture");
+        var preparation = new LocalInferenceChatPreparation(selection, "chat",
+            new AdaptiveReasoningPolicy.Decision("minimal", 0, 0.1), null);
+        await using var body = new MemoryStream();
+        var context = new DefaultHttpContext();
+        context.Response.Body = body;
+        Task<LocalInferenceChatStreamResult> request = bridge.StreamAsync(preparation, Request("Hello"),
+            context.Response, cancellation.Token);
+
+        if (mode == "cancelled")
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        else
+            Assert.Equal(mode != "error", (await request).Completed);
+
+        string[] frames = Encoding.UTF8.GetString(body.ToArray()).Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.StartsWith("data: ", frames[0]);
+        Assert.Contains("fixture text", frames[0]);
+        if (mode == "cancelled")
+        {
+            Assert.Single(frames);
+            return;
+        }
+        Assert.Equal("data: [DONE]", frames[^1]);
+        if (emitsUsage)
+        {
+            Assert.Equal(3, frames.Length);
+            using JsonDocument usageFrame = JsonDocument.Parse(frames[1]["data: ".Length..]);
+            Assert.Empty(usageFrame.RootElement.GetProperty("choices").EnumerateArray());
+            JsonElement usage = usageFrame.RootElement.GetProperty("usage");
+            Assert.Equal(41, usage.GetProperty("prompt_tokens").GetInt32());
+            Assert.Equal(3, usage.GetProperty("completion_tokens").GetInt32());
+            Assert.Equal(44, usage.GetProperty("total_tokens").GetInt64());
+        }
+        else
+        {
+            Assert.DoesNotContain(frames, frame => frame.Contains("\"usage\"", StringComparison.Ordinal));
+            if (mode == "error") Assert.Contains(frames, frame => frame.Contains("\"error\"", StringComparison.Ordinal));
+        }
+    }
+
+    private sealed class FixtureEngine(string engineId, string variantId, string mode, CancellationTokenSource cancellation)
+        : ILocalInferenceEngine
+    {
+        public LocalInferenceEngineDescriptor Descriptor { get; } = new(engineId, "Fixture",
+            EngineImplementationState.Integrated, new HashSet<ManagedModelFormat> { ManagedModelFormat.Onnx },
+            LocalInferenceCapabilities.Text, new HashSet<string>(), PaRuXManaged: true, SupportsManagedUpdates: false);
+
+        public Task<LocalInferenceEngineStatus> GetStatusAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new LocalInferenceEngineStatus(engineId, true, true, null, variantId));
+
+        public Task EnsureReadyAsync(string modelVariantId, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async IAsyncEnumerable<LocalInferenceChunk> StreamAsync(LocalInferenceRequest request,
+            [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return new LocalInferenceChunk("fixture text", null, Completed: false);
+            await Task.Yield();
+            string fields = mode switch
+            {
+                "missing" => "",
+                "duplicate" => ""","promptTokens":40,"promptTokens":41,"generatedTokens":3""",
+                _ => ""","promptTokens":41,"generatedTokens":3"""
+            };
+            var evt = WindowsMlGenAiProtocol.ParseWorkerEvent(
+                "{\"apiVersion\":4,\"id\":\"fixture\",\"type\":\"done\"" + fields + "}",
+                allowOptionalCompletionUsage: true);
+            if (mode == "cancelled") cancellation.Cancel();
+            yield return new LocalInferenceChunk(null, null, Completed: true,
+                Error: mode == "error" ? "The fixture failed." : null)
+            {
+                OwnedUsage = evt.GetCompletionUsage("fixture", request.MaxOutputTokens)
+            };
+        }
     }
 
     private static ChatCompletionRequest Request(string prompt) => new()
