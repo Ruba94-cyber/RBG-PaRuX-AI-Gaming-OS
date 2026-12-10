@@ -1,3 +1,12 @@
+## 2026-12-10 -- Document the required endpoint witness for controlled performance comparison
+
+- This commit (base `f78ed6a`) corrects the operational parity
+  example and documents the exact offline hash, timing window and
+  separate provider/quality evidence. It changes no benchmark gate.
+- Five named inert PowerShell manifest cases and seven plan
+  contracts passed. No provider, model or endpoint was contacted.
+  Real matched Windows benchmark and competitive verdict: NOT RUN.
+
 ## 2026-12-10 -- Allow Corporate owners to review and remove one exact expired pairing
 
 - This commit (base `dc7b118`) provides an owner-only Corporate
