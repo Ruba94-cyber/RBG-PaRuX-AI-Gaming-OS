@@ -1863,7 +1863,7 @@
                     <StackPanel Spacing="{StaticResource PaRuXSpaceM}">
                         <TextBlock x:Name="SpeechEngineStatusText" TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" Text="Checking speech engines…" loc:Loc.ItText="Controllo dei motori vocali…" />
 
-                        <TextBlock Text="Text to speech" loc:Loc.ItText="Sintesi vocale" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
+                        <TextBlock x:Name="TtsSettingsHeading" Text="Text to speech" loc:Loc.ItText="Sintesi vocale" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
                         <Grid ColumnSpacing="{StaticResource PaRuXSpaceS}">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBox x:Name="TtsTextBox" Grid.Column="0" MaxLength="500" PlaceholderText="Text to speak…" loc:Loc.ItPlaceholder="Testo da pronunciare…" AcceptsReturn="True" MaxHeight="80" TextWrapping="Wrap" />
@@ -1874,7 +1874,17 @@
                                   loc:Loc.ItContent="Riproduci l’anteprima in streaming (sperimentale, solo per questa visita)" />
                         <TextBlock x:Name="TtsStatus" Style="{StaticResource PaRuXCaptionTextStyle}" TextWrapping="Wrap" />
 
-                        <TextBlock Text="Speech to text" loc:Loc.ItText="Riconoscimento vocale" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
+                        <TextBlock x:Name="SttSettingsHeading" Text="Speech to text" loc:Loc.ItText="Riconoscimento vocale" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
+                        <Expander Header="Required Parakeet files" loc:Loc.ItHeader="File Parakeet richiesti"
+                                  HorizontalAlignment="Stretch">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Repository, supported revision, and required filenames. Put the files together in one ordinary local folder. Verification does not install or activate the model."
+                                           loc:Loc.ItText="Repository, revisione supportata e nomi dei file richiesti. Raccogli i file in una normale cartella locale. La verifica non installa né attiva il modello."
+                                           TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" />
+                                <TextBlock x:Name="SttVerificationChecklist" IsTextSelectionEnabled="True"
+                                           TextWrapping="Wrap" FontFamily="Consolas" />
+                            </StackPanel>
+                        </Expander>
                         <Button x:Name="SttVerifyFilesButton" Content="Verify existing Parakeet files…"
                                 loc:Loc.ItContent="Verifica i file Parakeet esistenti…"
                                 Click="SttVerifyFiles_Click" HorizontalAlignment="Left" />

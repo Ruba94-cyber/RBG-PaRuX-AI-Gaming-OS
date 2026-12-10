@@ -697,9 +697,27 @@ public static class ModelDiscoverPolicy
 
     public enum CardAction { Download, Resume, Pause, Use, Retry, GoOnline, None, ConfigureSpeech }
 
-    internal static bool IsFixedSpeechRoute(string id) =>
-        id is "audio:" + ModelCapabilityIds.AudioTranscribe + ":engine:parakeet-stt"
-            or "audio:" + ModelCapabilityIds.AudioSpeak + ":engine:kokoro-tts";
+    internal enum SpeechDestination { None, TranscriptionFiles, VoicePreview }
+
+    private static SpeechDestination SpeechRouteForId(string id) => id switch
+    {
+        "audio:" + ModelCapabilityIds.AudioTranscribe + ":engine:parakeet-stt" => SpeechDestination.TranscriptionFiles,
+        "audio:" + ModelCapabilityIds.AudioSpeak + ":engine:kokoro-tts" => SpeechDestination.VoicePreview,
+        _ => SpeechDestination.None
+    };
+
+    internal static bool IsFixedSpeechRoute(string id) => SpeechRouteForId(id) != SpeechDestination.None;
+
+    internal static SpeechDestination SpeechRouteFor(DiscoverEntry entry) =>
+        entry.Task == DiscoverTask.Audio && !entry.Online ? SpeechRouteForId(entry.Id) : SpeechDestination.None;
+
+    internal static string SpeechSettingsActionLabel(DiscoverEntry entry, bool italian) =>
+        SpeechRouteFor(entry) switch
+        {
+            SpeechDestination.TranscriptionFiles => italian ? "Apri la verifica file Parakeet" : "Open Parakeet file verification",
+            SpeechDestination.VoicePreview => italian ? "Apri l’anteprima Kokoro" : "Open Kokoro preview settings",
+            _ => italian ? "Apri Voce e audio" : "Open Speech & Audio"
+        };
 
     public sealed record CardState(string Headline, string Fix, CardAction Primary, double? Progress, bool IsProblem);
 
@@ -708,11 +726,15 @@ public static class ModelDiscoverPolicy
     {
         // These exact built-in routes only navigate to Speech settings. Package detection
         // does not attest model bytes, and must not expose Use or Download on these rows.
-        if (entry.Task == DiscoverTask.Audio && !entry.Online && IsFixedSpeechRoute(entry.Id))
+        SpeechDestination speech = SpeechRouteFor(entry);
+        if (speech != SpeechDestination.None)
             return new CardState(
                 italian ? "Asset locali non verificati" : "Local assets not verified",
-                italian ? "Apri Voce e audio per configurare il runtime e verificare gli asset locali."
-                    : "Open Speech & Audio to configure the runtime and check local assets.",
+                speech == SpeechDestination.TranscriptionFiles
+                    ? italian ? "Controlla i file della versione prevista senza installare nulla."
+                        : "Check the files for the exact supported revision without installing anything."
+                    : italian ? "Apri le impostazioni dell’anteprima locale; l’apertura non avvia la sintesi."
+                        : "Open local preview settings; opening them does not start synthesis.",
                 CardAction.ConfigureSpeech, null, false);
         if (job != null && ModelDownloadStatusPolicy.IsActive(job.Status))
         {

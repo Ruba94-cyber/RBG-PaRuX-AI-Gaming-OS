@@ -88,10 +88,12 @@ namespace PaRuX
         }
 
         /// <summary>Opens Settings directly on the speech/audio engine section.</summary>
-        public void ShowSpeechAudioSettings()
+        internal void ShowSpeechAudioSettings(ModelDiscoverPolicy.SpeechDestination destination = ModelDiscoverPolicy.SpeechDestination.None)
         {
+            if (FirstRunSetupScreenOpen) return;
             ShowSettings();
-            SettingsPage.ShowMediaGenerationSection();
+            if (SettingsPageIfCreated is { Visibility: Visibility.Visible } page)
+                page.ShowSpeechAudioSection(destination);
         }
 
         /// <summary>Opens Create directly on its Music tab.</summary>

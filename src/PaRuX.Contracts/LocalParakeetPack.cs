@@ -21,6 +21,15 @@ internal static class LocalParakeetPack
         new("model.safetensors", 2508311120, "3a2026366188c8c68598edbbff92f8d11590a08e0ae2e6775544e7b07d6a5e11", true)
     });
 
+    /// <summary>Copyable publisher manifest references only; no local path or verification claim.</summary>
+    internal static string RenderVerificationChecklist()
+    {
+        var checklist = new StringBuilder(Repository).Append('\n').Append(Revision);
+        foreach (LocalDepthAsset asset in Assets)
+            checklist.Append('\n').Append(asset.Name);
+        return checklist.ToString();
+    }
+
     internal static string RenderPythonManifest()
     {
         var source = new StringBuilder();

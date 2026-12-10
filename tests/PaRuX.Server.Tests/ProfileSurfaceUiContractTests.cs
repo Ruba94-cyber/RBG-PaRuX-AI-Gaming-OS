@@ -504,6 +504,8 @@ public sealed class ProfileSurfaceUiContractTests
         string workspaces = Read("src", "PaRuX.App", "MainWindow.Workspaces.cs");
         string createTabs = Read("src", "PaRuX.App", "Views", "CreateWorkspaceView.Tabs.cs");
         string settings = Read("src", "PaRuX.App", "Views", "SettingsView.xaml.cs");
+        string markup = Read("src", "PaRuX.App", "Views", "SettingsView.xaml");
+        string policy = Read("src", "PaRuX.App", "Services", "ModelDiscoverPolicy.cs");
 
         Assert.Contains("\"audio:\" + group.CapabilityId + \":\"", discover, StringComparison.Ordinal);
         Assert.Contains("if (capability == ModelCapabilityIds.AudioMusic)", discover, StringComparison.Ordinal);
@@ -512,11 +514,36 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("App.MainWin?.ShowSpeechAudioSettings();", discover, StringComparison.Ordinal);
         Assert.Contains("public void ShowMusicCreate()", workspaces, StringComparison.Ordinal);
         Assert.Contains("createView.ShowMusicMode();", workspaces, StringComparison.Ordinal);
-        Assert.Contains("public void ShowSpeechAudioSettings()", workspaces, StringComparison.Ordinal);
-        Assert.Contains("SettingsPage.ShowMediaGenerationSection();", workspaces, StringComparison.Ordinal);
         Assert.Contains("public void ShowMusicMode()", createTabs, StringComparison.Ordinal);
         Assert.Contains("SelectMode(\"Music\")", createTabs, StringComparison.Ordinal);
-        Assert.Contains("ShowMediaGenerationSection()", settings, StringComparison.Ordinal);
-        Assert.Contains("SelectSettingsCategory(\"Media Generation\")", settings, StringComparison.Ordinal);
+
+        // A generic speech card keeps its existing category handoff; only an
+        // exact local starter can pick one of the two new Settings anchors.
+        Assert.Contains("ModelDiscoverPolicy.SpeechRouteFor(entry)", discover, StringComparison.Ordinal);
+        Assert.Contains("ShowSpeechAudioSettings(speechRoute);", discover, StringComparison.Ordinal);
+        Assert.Contains("SpeechDestination destination = ModelDiscoverPolicy.SpeechDestination.None", workspaces, StringComparison.Ordinal);
+        Assert.Contains("if (FirstRunSetupScreenOpen) return;\n            ShowSettings();", workspaces, StringComparison.Ordinal);
+        Assert.Contains("SettingsPageIfCreated is { Visibility: Visibility.Visible } page", workspaces, StringComparison.Ordinal);
+        Assert.Contains("page.ShowSpeechAudioSection(destination);", workspaces, StringComparison.Ordinal);
+        Assert.Contains("entry.Task == DiscoverTask.Audio && !entry.Online", policy, StringComparison.Ordinal);
+        Assert.Contains("ModelCapabilityIds.AudioTranscribe + \":engine:parakeet-stt\" => SpeechDestination.TranscriptionFiles", policy, StringComparison.Ordinal);
+        Assert.Contains("ModelCapabilityIds.AudioSpeak + \":engine:kokoro-tts\" => SpeechDestination.VoicePreview", policy, StringComparison.Ordinal);
+
+        int start = settings.IndexOf("internal void ShowSpeechAudioSection(", StringComparison.Ordinal);
+        int end = settings.IndexOf("private void SettingsCompactCategoryPicker_SelectionChanged", start, StringComparison.Ordinal);
+        string section = settings[start..end];
+        Assert.Contains("SelectSettingsCategory(\"Media Generation\")", section, StringComparison.Ordinal);
+        Assert.Contains("TranscriptionFiles => SttSettingsHeading", section, StringComparison.Ordinal);
+        Assert.Contains("VoicePreview => TtsSettingsHeading", section, StringComparison.Ordinal);
+        Assert.Contains("if (heading is null) return;", section, StringComparison.Ordinal);
+        Assert.Contains("request == _speechSettingsRequest && IsLoaded && Visibility == Visibility.Visible", section, StringComparison.Ordinal);
+        Assert.Contains("_selectedSettingsCategory == \"Media Generation\"", section, StringComparison.Ordinal);
+        Assert.Contains("heading.StartBringIntoView();", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("VerifyExistingAsync(", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("PickSingleFolderAsync(", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("TtsSpeak_Click(", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("StartGuidedAsync(", section, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"SttSettingsHeading\"", markup, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"TtsSettingsHeading\"", markup, StringComparison.Ordinal);
     }
 }

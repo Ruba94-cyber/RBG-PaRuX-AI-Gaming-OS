@@ -503,6 +503,23 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Single(ModelDiscoverPolicy.Group(new[] { E("a"), E("b", DiscoverTask.Video) }, DiscoverTask.Video));
     }
 
+    [Theory]
+    [InlineData("audio:audio.transcribe:engine:parakeet-stt", "TranscriptionFiles", "Parakeet")]
+    [InlineData("audio:audio.speak:engine:kokoro-tts", "VoicePreview", "Kokoro")]
+    public void Fixed_local_speech_cards_expose_distinct_read_only_settings_destinations(string id, string route, string model)
+    {
+        DiscoverEntry entry = E(id, DiscoverTask.Audio) with { Online = false, Installed = false };
+        Assert.Equal(route, ModelDiscoverPolicy.SpeechRouteFor(entry).ToString());
+        Assert.Contains(model, ModelDiscoverPolicy.SpeechSettingsActionLabel(entry, italian: false));
+        Assert.Contains(model, ModelDiscoverPolicy.SpeechSettingsActionLabel(entry, italian: true));
+        Assert.Equal(ModelDiscoverPolicy.CardAction.ConfigureSpeech,
+            ModelDiscoverPolicy.DescribeCard(entry, null, false, null, false).Primary);
+
+        Assert.Equal("None", ModelDiscoverPolicy.SpeechRouteFor(entry with { Online = true }).ToString());
+        Assert.Equal("None", ModelDiscoverPolicy.SpeechRouteFor(entry with { Task = DiscoverTask.More }).ToString());
+        Assert.Equal("None", ModelDiscoverPolicy.SpeechRouteFor(entry with { Id = id + "-alternate" }).ToString());
+    }
+
     [Fact]
     public void Group_keeps_distinct_repo_less_audio_entries_but_dedups_real_repo_quant_duplicates()
     {

@@ -518,7 +518,7 @@ namespace PaRuX.Views
                 switch (state.Primary)
                 {
                     case ModelDiscoverPolicy.CardAction.ConfigureSpeech:
-                        btn.Content = T("Open Speech & Audio", "Apri Voce e audio");
+                        btn.Content = ModelDiscoverPolicy.SpeechSettingsActionLabel(pick.Entry, StartItalian);
                         btn.IsEnabled = true;
                         btn.Click += (_, _) => OpenAudioDestination(pick.Entry);
                         break;
@@ -687,7 +687,7 @@ namespace PaRuX.Views
                     ? T("Open in Image & video", "Apri in Immagini e video")
                     : IsSplitDiscoverFile(e) ? T("Open Chat models", "Apri Modelli di chat") : T("Use in Chat", "Usa in Chat"), true),
                 ModelDiscoverPolicy.CardAction.GoOnline => (T("Open settings", "Apri impostazioni"), true),
-                ModelDiscoverPolicy.CardAction.ConfigureSpeech => (T("Open Speech & Audio", "Apri Voce e audio"), true),
+                ModelDiscoverPolicy.CardAction.ConfigureSpeech => (ModelDiscoverPolicy.SpeechSettingsActionLabel(e, it), true),
                 _ => (state.IsProblem ? T("Unavailable", "Non disponibile") : T("Not available", "Non disponibile"), false)
             };
             if (e.Task == DiscoverTask.Uncensored && state.Primary == ModelDiscoverPolicy.CardAction.Download)
@@ -989,6 +989,13 @@ namespace PaRuX.Views
 
         private void OpenAudioDestination(DiscoverEntry entry)
         {
+            var speechRoute = ModelDiscoverPolicy.SpeechRouteFor(entry);
+            if (speechRoute != ModelDiscoverPolicy.SpeechDestination.None)
+            {
+                App.MainWin?.ShowSpeechAudioSettings(speechRoute);
+                return;
+            }
+
             string capability = AudioCapabilityOf(entry);
             if (capability == ModelCapabilityIds.AudioMusic)
             {

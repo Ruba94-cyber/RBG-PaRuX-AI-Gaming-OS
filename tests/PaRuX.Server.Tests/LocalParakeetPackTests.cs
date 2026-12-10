@@ -27,6 +27,19 @@ public sealed class LocalParakeetPackTests
     }
 
     [Fact]
+    public void Manual_checklist_contains_only_the_shared_publisher_identity_and_expected_basenames()
+    {
+        string[] lines = LocalParakeetPack.RenderVerificationChecklist().Split('\n');
+
+        Assert.Equal(LocalParakeetPack.Assets.Count + 2, lines.Length);
+        Assert.Equal(LocalParakeetPack.Repository, lines[0]);
+        Assert.Equal(LocalParakeetPack.Revision, lines[1]);
+        Assert.Equal(LocalParakeetPack.Assets.Select(a => a.Name), lines.Skip(2));
+        Assert.All(lines.Skip(2), name => Assert.DoesNotContain("/", name, StringComparison.Ordinal));
+        Assert.All(lines, line => Assert.DoesNotContain("\\", line, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Verification_honors_cancelled_picker_operation()
     {
         using var cts = new CancellationTokenSource();

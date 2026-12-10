@@ -46,6 +46,7 @@ namespace PaRuX.Views
         public SettingsView()
         {
             InitializeComponent();
+            SttVerificationChecklist.Text = LocalParakeetPack.RenderVerificationChecklist();
             ApplyStoreEditionRestrictions();
             InitializeCorporateSettingsLayout();
             ApplyProfileSettingsSections();
@@ -365,8 +366,27 @@ namespace PaRuX.Views
                 RefreshVisibleSettingsCategory();
         }
 
-        /// <summary>Opens the media engine settings (used by Model Hub speech handoff).</summary>
-        internal void ShowMediaGenerationSection() => SelectSettingsCategory("Media Generation");
+        private int _speechSettingsRequest;
+
+        /// <summary>Read-only navigation: does not invoke verification, the picker or the preview.</summary>
+        internal void ShowSpeechAudioSection(ModelDiscoverPolicy.SpeechDestination destination)
+        {
+            int request = ++_speechSettingsRequest;
+            SelectSettingsCategory("Media Generation");
+            FrameworkElement? heading = destination switch
+            {
+                ModelDiscoverPolicy.SpeechDestination.TranscriptionFiles => SttSettingsHeading,
+                ModelDiscoverPolicy.SpeechDestination.VoicePreview => TtsSettingsHeading,
+                _ => null
+            };
+            if (heading is null) return;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (request == _speechSettingsRequest && IsLoaded && Visibility == Visibility.Visible
+                    && _selectedSettingsCategory == "Media Generation")
+                    heading.StartBringIntoView();
+            });
+        }
 
         private void SettingsCompactCategoryPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {

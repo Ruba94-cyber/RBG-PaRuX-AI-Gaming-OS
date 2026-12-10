@@ -1,3 +1,12 @@
+## 2026-12-10 -- Open the exact speech setup destination from Model Hub
+
+- This commit (base `6304eff`) opens manual file verification
+  for Parakeet and preview settings for Kokoro. The shared pinned
+  manifest provides a selectable list of required basenames.
+- Seven named direct Roslyn checks, including the updated existing
+  navigation contract, and seven plan contracts passed. WinUI,
+  actual file verification and voice inference: NOT RUN.
+
 ## 2026-12-10 -- Explain observed controller directions in the live diagnostic
 
 - This commit (base `5c782d3`) labels observed raw switch
