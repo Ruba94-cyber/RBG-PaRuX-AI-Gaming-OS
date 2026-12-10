@@ -87,6 +87,12 @@ public static class OllamaCompatibilityEndpoints
 
         app.MapGet("/api/ps", async (LocalAiProcessManager process, CancellationToken ct) =>
         {
+            if (process.GetVerifiedCurrentRouterLaunchBinding() is { } router)
+            {
+                IReadOnlyList<HotModelPoolCatalog.Entry> loaded =
+                    await OllamaOwnedHotPoolResidency.ReadAsync(process, router, ct).ConfigureAwait(false);
+                return Results.Ok(new { models = loaded.Select(entry => DescribeRunningModel(entry.Alias, entry.ModelPath)).ToArray() });
+            }
             string? resident = await OllamaOwnedTextResidency.ReadAsync(process, ct).ConfigureAwait(false);
             IReadOnlyDictionary<string, object>[] models = resident is null
                 ? [] : [DescribeRunningModel("local-default", resident)];

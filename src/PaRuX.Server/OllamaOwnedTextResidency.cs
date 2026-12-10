@@ -38,8 +38,14 @@ internal static class OllamaOwnedTextResidency
         return IsCurrent() ? path : null;
     }
 
-    private static async Task<bool> ReadOwnedPropsAsync(TextLaunchBinding launch, int port, string path, CancellationToken ct)
+    private static Task<bool> ReadOwnedPropsAsync(TextLaunchBinding launch, int port, string path, CancellationToken ct) =>
+        ReadOwnedStatusAsync(launch, port, "/props",
+            (stream, token) => ReadAwakePropsAsync(stream, path, token), false, ct);
+
+    internal static async Task<T> ReadOwnedStatusAsync<T>(TextLaunchBinding launch, int port, string route,
+        Func<Stream, CancellationToken, Task<T>> read, T unavailable, CancellationToken ct)
     {
+        if (route is not ("/props" or "/models")) return unavailable;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(2));
         // Unlike /slots, /props is a non-waking observation. Bind the connection itself to
@@ -52,16 +58,16 @@ internal static class OllamaOwnedTextResidency
         try
         {
             using HttpResponseMessage response = await client.GetAsync(
-                "http://127.0.0.1:" + port.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/props",
+                "http://127.0.0.1:" + port.ToString(System.Globalization.CultureInfo.InvariantCulture) + route,
                 HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaximumPropsBytes)
-                return false;
+                return unavailable;
             using Stream content = await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
-            return await ReadAwakePropsAsync(content, path, budget.Token).ConfigureAwait(false);
+            return await read(content, budget.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException
-            or JsonException or PeerAttestationException) { return false; }
+            or JsonException or PeerAttestationException) { return unavailable; }
     }
 
     internal static async Task<bool> ReadAwakePropsAsync(Stream content, string expectedModelPath, CancellationToken ct)
@@ -82,7 +88,7 @@ internal static class OllamaOwnedTextResidency
         { return false; }
     }
 
-    private static bool PathsEqual(string expected, string? observed)
+    internal static bool PathsEqual(string expected, string? observed)
     {
         if (string.IsNullOrWhiteSpace(observed) || !Path.IsPathFullyQualified(observed)) return false;
         try

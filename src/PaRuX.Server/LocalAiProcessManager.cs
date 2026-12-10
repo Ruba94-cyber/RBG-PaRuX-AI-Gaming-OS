@@ -212,11 +212,12 @@ public sealed class LocalAiProcessManager
     /// descriptor are published as one immutable record, so a reader can never pair one launch's
     /// identity with another launch's arguments.
     /// </summary>
-    internal static void RecordTextLaunchIdentity(int processId, TextLaunchDescriptor? descriptor) =>
+    internal static void RecordTextLaunchIdentity(int processId, TextLaunchDescriptor? descriptor,
+        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null) =>
         Volatile.Write(
             ref _textLaunchIdentity,
             ConnectedPeerAttestation.TryCaptureIdentity(processId) is { } captured
-                ? new TextLaunchBinding(captured, descriptor) : null);
+                ? new TextLaunchBinding(captured, descriptor, launchedPoolEntries) : null);
 
     /// <summary>
     /// The launch descriptor of the text runtime THIS Core session launched, returned only while that
@@ -937,6 +938,16 @@ public sealed class LocalAiProcessManager
         return current is not null && current.Id == recorded.Identity.ProcessId
             && ReferenceEquals(recorded, ReadTextLaunchBinding()) ? recorded : null;
     }
+    internal TextLaunchBinding? GetVerifiedCurrentRouterLaunchBinding()
+    {
+        TextLaunchBinding? recorded = ReadTextLaunchBinding();
+        if (recorded is not { Descriptor: null, LaunchedPoolEntries.Count: >= 2 and <= 3 }
+            || !recorded.VerifyStillCurrent(ReadTextLaunchBinding)) return null;
+        using Process? current = GetManagedProcess(LocalAiPaths.TextPidFile, "llama-server");
+        return current is not null && current.Id == recorded.Identity.ProcessId
+            && ReferenceEquals(recorded, ReadTextLaunchBinding()) ? recorded : null;
+    }
+
     public int? GetMediaProcessId() => GetManagedProcess(LocalAiPaths.MediaPidFile, "python", "pythonw")?.Id;
 
     internal string? GetMediaProcessIdentityKey()
@@ -3055,7 +3066,7 @@ public sealed class LocalAiProcessManager
         RuntimeResult launch = await LaunchAndWaitAsync(
             exe, routerArgs, runtime, label, LocalAiPaths.TextPidFile, null,
             () => IsTextHealthyAsync(ct), () => StopText(), TimeSpan.FromMinutes(5), ct,
-            ProbeTextOutputSanityAsync).ConfigureAwait(false);
+            ProbeTextOutputSanityAsync, launchedPoolEntries: plan.Entries).ConfigureAwait(false);
         if (!launch.Success)
         {
             HotModelPoolCatalog.ClearActive();
@@ -3185,10 +3196,11 @@ public sealed class LocalAiProcessManager
         string pidFile, LlamaPerformanceProfileDto? launchProfile, Func<Task<bool>> isHealthy,
         Action stopOnFailure, TimeSpan timeout, CancellationToken ct,
         Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? outputSanity = null,
-        Action<ManagedProcessRecord>? onMediaProcessRecorded = null)
+        Action<ManagedProcessRecord>? onMediaProcessRecorded = null,
+        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null)
     {
         RuntimeResult result = await LaunchAndWaitCoreAsync(exe, args, workingDirectory, profileToRecord, pidFile,
-            launchProfile, isHealthy, stopOnFailure, timeout, ct, outputSanity, onMediaProcessRecorded).ConfigureAwait(false);
+            launchProfile, isHealthy, stopOnFailure, timeout, ct, outputSanity, onMediaProcessRecorded, launchedPoolEntries).ConfigureAwait(false);
         // Tell the managed-runtime updater how a real text launch went (probation of a freshly adopted build).
         // Cancellation and a game start are not build faults.
         if (pidFile == LocalAiPaths.TextPidFile && LaunchInterceptForTests is null && !ct.IsCancellationRequested
@@ -3202,7 +3214,8 @@ public sealed class LocalAiProcessManager
         string pidFile, LlamaPerformanceProfileDto? launchProfile, Func<Task<bool>> isHealthy,
         Action stopOnFailure, TimeSpan timeout, CancellationToken ct,
         Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? outputSanity,
-        Action<ManagedProcessRecord>? onMediaProcessRecorded)
+        Action<ManagedProcessRecord>? onMediaProcessRecorded,
+        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries)
     {
         if (LaunchInterceptForTests is { } intercept) return intercept(exe, args);
         Directory.CreateDirectory(LocalAiPaths.LogsPath);
@@ -3277,7 +3290,8 @@ public sealed class LocalAiProcessManager
             && ReadExactPrewarmIdentity(process) is { } mediaRecord)
             onMediaProcessRecorded(mediaRecord);
         // Bound to the verified PID record above, so the launch fence never describes a process PaRuX did not track.
-        if (pidFile == LocalAiPaths.TextPidFile) RecordTextLaunchIdentity(process.Id, launchDescriptor);
+        if (pidFile == LocalAiPaths.TextPidFile)
+            RecordTextLaunchIdentity(process.Id, launchDescriptor, launchedPoolEntries);
         if (profileToRecord != null)
         {
             try { WriteStateFile(LocalAiPaths.ActiveProfileFile, profileToRecord); }

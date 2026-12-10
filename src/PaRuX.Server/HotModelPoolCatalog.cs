@@ -312,6 +312,27 @@ public static class HotModelPoolCatalog
         return state?.Entries.ToList() ?? (IReadOnlyList<Entry>)Array.Empty<Entry>();
     }
 
+    /// <summary>Read bounded route metadata only. Membership is not a loaded-model claim.</summary>
+    internal static IReadOnlyList<Entry> ReadResidencyRoutes()
+    {
+        try
+        {
+            // State publication replaces the named file; do not obstruct that writer.
+            using var file = new FileStream(StatePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var bounded = new BoundedReadStream(file, 32 * 1024);
+            return JsonSerializer.Deserialize<ActiveState>(bounded, ResidencyReadOptions)?.Entries is { Count: >= 2 and <= MaxModels } routes
+                ? routes : Array.Empty<Entry>();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        { return Array.Empty<Entry>(); }
+    }
+
+    private static readonly JsonSerializerOptions ResidencyReadOptions = new(JsonSerializerDefaults.Web)
+    {
+        MaxDepth = 12,
+        AllowDuplicateProperties = false
+    };
+
     /// <summary>
     /// The alias to address when the caller has no specific model in mind but the pool is what is
     /// actually serving. While a pool is active llama-server exposes ONLY the hashed per-entry

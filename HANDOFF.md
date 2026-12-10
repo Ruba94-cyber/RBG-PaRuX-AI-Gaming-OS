@@ -1,3 +1,8 @@
+## 2026-12-10 -- Report verified loaded models from an owned Ollama hot pool
+
+- This commit (base `9c70ca5`) enables reporting an exact pool alias only when the owned router, bounded current route catalog and immutable launch still agree and bare `GET /models` says loaded for the exact path. It does not reload, wake or start a model.
+- Seventeen named pool checks, twenty single-runtime regressions, two source contracts and seven plan contracts passed. Native Windows with real Ollama client and sleeping/loaded router children, including actual HTTP ownership: NOT RUN.
+
 ## 2026-12-10 -- Keep Corporate acceptance requests on the canonical local endpoint
 
 - This commit (base `5a9a65d`) validates the exact canonical IPv4 loopback bootstrap for every synthetic Corporate run and uses one request boundary for ordinary and streaming requests. Redirects, proxies, ambient credentials and cookies are disabled. This does not claim process or OS network isolation.

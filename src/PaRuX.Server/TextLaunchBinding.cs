@@ -1,10 +1,14 @@
 namespace PaRuX.Server;
 
 /// <summary>One publication of a managed text process and the descriptor passed to that launch.</summary>
-internal sealed class TextLaunchBinding(ExpectedPeerIdentity identity, TextLaunchDescriptor? descriptor)
+internal sealed class TextLaunchBinding(ExpectedPeerIdentity identity, TextLaunchDescriptor? descriptor,
+    IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null)
 {
     internal ExpectedPeerIdentity Identity { get; } = identity;
     internal TextLaunchDescriptor? Descriptor { get; } = descriptor;
+    // Router identity must come from the exact launch, not from a missing descriptor or a cached pool.
+    internal IReadOnlyList<HotModelPoolCatalog.Entry> LaunchedPoolEntries { get; } =
+        Array.AsReadOnly(launchedPoolEntries?.ToArray() ?? []);
 
     /// <summary>
     /// Query the OS for the captured process, then verify that the same launch is still published.
