@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -8,6 +9,26 @@ internal static class ModelDiscoveryIdentity
 {
     internal const string Provider = "huggingface";
     internal const int AdapterVersion = 1;
+
+    // JsonElement.TryGetProperty selects the last matching member. Only check fields
+    // consumed by the discovery contract; unknown publisher metadata remains opaque.
+    internal static bool RepeatsAnyMember(JsonElement element, ReadOnlySpan<string> names)
+    {
+        if (element.ValueKind != JsonValueKind.Object) return false;
+        Span<bool> seen = stackalloc bool[names.Length];
+        seen.Clear();
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (!property.NameEquals(names[i])) continue;
+                if (seen[i]) return true;
+                seen[i] = true;
+                break;
+            }
+        }
+        return false;
+    }
 
     internal static bool IsSafeKey(string? key) => key is { Length: 64 }
         && key.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');

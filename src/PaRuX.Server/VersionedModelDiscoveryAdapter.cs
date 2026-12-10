@@ -71,7 +71,9 @@ internal sealed class VersionedModelDiscoveryAdapter : IModelDiscoveryProvider
 
     private static IReadOnlyList<ModelDiscoveryCandidate> Map(JsonElement root)
     {
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("schemaVersion", out JsonElement version)
+        if (root.ValueKind != JsonValueKind.Object
+            || ModelDiscoveryIdentity.RepeatsAnyMember(root, ["schemaVersion", "candidates"])
+            || !root.TryGetProperty("schemaVersion", out JsonElement version)
             || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int number))
             throw new ModelDiscoveryFetchException("invalid_feed");
         if (number != SupportedSchemaVersion) throw new ModelDiscoveryFetchException("unsupported_schema_version");
@@ -83,6 +85,9 @@ internal sealed class VersionedModelDiscoveryAdapter : IModelDiscoveryProvider
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement item in items.EnumerateArray())
         {
+            if (ModelDiscoveryIdentity.RepeatsAnyMember(item,
+                ["repoId", "revision", "filePath", "license", "sizeBytes", "sha256"]))
+                throw new ModelDiscoveryFetchException("invalid_feed");
             string? repoId = Text(item, "repoId"), path = Text(item, "filePath");
             string? revision = ModelRevisionIdentity.Normalize(Text(item, "revision"));
             if (!ModelDiscoveryIdentity.IsSafeRepoId(repoId) || revision is null

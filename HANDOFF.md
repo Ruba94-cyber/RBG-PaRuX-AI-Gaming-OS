@@ -1,3 +1,20 @@
+## 2026-12-10 -- Reject repeated decision-bearing model metadata
+
+- This commit (base `b21d6a8`) refuses repeated exact
+  JSON members consumed for discovery identity,
+  eligibility and ranking. Broad discovery skips the
+  affected feed row or repository and continues
+  independent candidates. An unsuccessful exact
+  refresh preserves its saved catalogue. Unknown
+  metadata, transport and AUTO authority are unchanged.
+- 39 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Seventeen new
+  fixture rows failed on baseline; previous cohort and
+  duplicate-path regressions stayed green. Four changed
+  C# sources parsed cleanly. The publisher responses
+  were inert, not live, and native Windows acceptance
+  remains NOT RUN.
+
 ## 2026-12-10 -- Distinguish saved Goal Mode model names from route evidence
 
 - This commit (base `b1c9795`) separates the saved

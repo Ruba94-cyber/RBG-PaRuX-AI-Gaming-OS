@@ -92,6 +92,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 foreach (JsonElement item in feed.RootElement.EnumerateArray().Take(limit))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (ModelDiscoveryIdentity.RepeatsAnyMember(item, ["id"])) continue;
                     string? repoId = ReadString(item, "id", 193);
                     if (!ModelDiscoveryIdentity.IsSafeRepoId(repoId) || !seenRepositories.Add(repoId!)) continue;
                     if (!detailsByRepo.TryGetValue(repoId!, out List<ModelDiscoveryCandidate>? repoCandidates))
@@ -138,6 +139,16 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         Uri detailsUrl = new($"https://huggingface.co/api/models/{repoId}?blobs=true");
         using JsonDocument details = await FetchAsync(detailsUrl, 4 * 1024 * 1024, cancellationToken);
         JsonElement root = details.RootElement;
+        if (ModelDiscoveryIdentity.RepeatsAnyMember(root,
+                ["id", "sha", "siblings", "private", "gated", "disabled", "cardData",
+                 "tags", "pipeline_tag", "lastModified", "downloads", "gguf"])
+            || root.ValueKind == JsonValueKind.Object
+                && (root.TryGetProperty("cardData", out JsonElement licenseData)
+                        && ModelDiscoveryIdentity.RepeatsAnyMember(licenseData, ["license"])
+                    || root.TryGetProperty("gguf", out JsonElement architectureData)
+                        && ModelDiscoveryIdentity.RepeatsAnyMember(architectureData, ["architecture"])))
+            throw new ModelDiscoveryFetchException("invalid_feed");
+
         string? actualId = ReadString(root, "id", 193);
         if (root.ValueKind != JsonValueKind.Object || !string.Equals(actualId, repoId, StringComparison.OrdinalIgnoreCase))
         {
@@ -198,6 +209,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         var seenGgufPaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement sibling in siblings.EnumerateArray().Take(MaxFilesPerRepository))
         {
+            if (ModelDiscoveryIdentity.RepeatsAnyMember(sibling, ["rfilename"]))
+                throw new ModelDiscoveryFetchException("invalid_feed");
             string? path = ReadString(sibling, "rfilename", 512);
             if (!ModelDiscoveryIdentity.IsSafeRepoFilePath(path))
             {
@@ -212,6 +225,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 throw new ModelDiscoveryFetchException("invalid_feed");
 
             JsonElement lfs = sibling.TryGetProperty("lfs", out JsonElement value) ? value : default;
+            if (runnableGguf && (ModelDiscoveryIdentity.RepeatsAnyMember(sibling, ["size", "lfs"])
+                || ModelDiscoveryIdentity.RepeatsAnyMember(lfs, ["sha256", "oid", "size"])))
+                throw new ModelDiscoveryFetchException("invalid_feed");
             string? sha256 = ModelDiscoveryIdentity.NormalizeSha256(ReadString(lfs, "sha256", 72));
             string? oid = ModelDiscoveryIdentity.NormalizeSha256(ReadString(lfs, "oid", 72));
             long? entrySize = ReadPositiveInt64(sibling, "size");
