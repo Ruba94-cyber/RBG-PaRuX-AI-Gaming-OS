@@ -1,3 +1,14 @@
+## 2026-12-10 -- Bind private goal revision consent to its exact reviewed fields
+
+- This commit (base `5734a7b`) freezes the reviewed public scope
+  and literal private recipe. Any edit or retired view invalidates
+  the checkbox, even if the old values are put back. A bounded
+  non-editable idea count avoids an uncommitted numeric edit;
+  a successful action still saves an inactive revision only.
+- Four explicitly named local consent cases and seven plan
+  contracts passed. Native WinUI, accessibility, live save and
+  paired-client acceptance: NOT RUN.
+
 ## 2026-12-10 -- Index exact declared C sharp conversion locations
 
 - This commit (base `236c886`) adds bounded syntax locations for

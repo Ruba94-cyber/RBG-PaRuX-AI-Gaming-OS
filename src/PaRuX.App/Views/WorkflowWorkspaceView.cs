@@ -31,6 +31,7 @@ namespace PaRuX.Views
         private readonly ProgressBar _busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
         private readonly StackPanel _families = new StackPanel { Spacing = 12 };
         private List<WorkflowDto> _snapshot = new();
+        private GoalDraftRevisionConsent? _draftRevisionReview;
 
         public WorkflowWorkspaceView()
         {
@@ -686,19 +687,31 @@ namespace PaRuX.Views
         private async Task ReviseGoalResearchDraftAsync(GoalResearchScheduleDetails details)
         {
             if (!details.Overview.LocalDraft || details.OwnerDraft is not { } recipe) return;
-            GoalResearchScopeApproval approval = details.Overview.Approval;
+            if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } reviewRoot) return;
+            GoalResearchScopeApproval sourceApproval = details.Overview.Approval;
+            var approval = sourceApproval with
+            {
+                Scope = sourceApproval.Scope with
+                {
+                    ApprovedHosts = Array.AsReadOnly(sourceApproval.Scope.ApprovedHosts.ToArray())
+                }
+            };
             var goal = new TextBox
             {
                 Header = T("Private goal, used only for local drafting", "Obiettivo privato, usato solo per la bozza locale"),
                 Text = recipe.PrivateGoal, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90,
                 MaxLength = ApproveGoalResearchDraftRequest.MaximumPrivateGoalCharacters
             };
-            var maximumIdeas = new NumberBox
+            // The bounded count is a select-only control: no pending typed text can
+            // diverge from the value that the owner reviewed and approved.
+            var maximumIdeas = new ComboBox
             {
                 Header = T("Maximum ideas", "Numero massimo di proposte"),
-                Minimum = 1, Maximum = 10, Value = recipe.MaximumIdeas,
-                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+                ItemsSource = Enumerable.Range(1, 10).ToArray(),
+                SelectedIndex = recipe.MaximumIdeas is >= 1 and <= 10 ? recipe.MaximumIdeas - 1 : -1,
+                IsEditable = false
             };
+            int? IdeaCount() => maximumIdeas.SelectedItem is int count ? count : null;
             var socialPost = new CheckBox
             {
                 IsChecked = recipe.OutputFormat == ApproveGoalResearchDraftRequest.SocialPostFormat,
@@ -717,6 +730,7 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(goal, "Workflows_ResearchDraftRevision_PrivateGoal");
             AutomationProperties.SetAutomationId(maximumIdeas, "Workflows_ResearchDraftRevision_MaximumIdeas");
+            AutomationProperties.SetName(maximumIdeas, T("Maximum ideas", "Numero massimo di proposte"));
             AutomationProperties.SetAutomationId(confirm, "Workflows_ResearchDraftRevision_ConfirmExactScope");
             var editor = new StackPanel { Spacing = 8 };
             editor.Children.Add(new TextBlock
@@ -744,23 +758,57 @@ namespace PaRuX.Views
                 Content = new ScrollViewer { Content = editor, MaxHeight = 400 },
                 PrimaryButtonText = T("Save new inactive revision", "Salva nuova revisione inattiva"),
                 CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close,
-                IsPrimaryButtonEnabled = false, XamlRoot = XamlRoot
+                IsPrimaryButtonEnabled = false, XamlRoot = reviewRoot
             };
             AutomationProperties.SetAutomationId(prompt, "Workflows_ResearchDraftRevision_Dialog");
 
-            bool CanSave() => confirm.IsChecked == true && !string.IsNullOrWhiteSpace(goal.Text)
-                && goal.Text.Length <= ApproveGoalResearchDraftRequest.MaximumPrivateGoalCharacters
-                && double.IsFinite(maximumIdeas.Value) && maximumIdeas.Value is >= 1 and <= 10
-                && maximumIdeas.Value == Math.Truncate(maximumIdeas.Value)
-                && (goal.Text != recipe.PrivateGoal || maximumIdeas.Value != recipe.MaximumIdeas || Format() != recipe.OutputFormat);
-            void UpdateSave() => prompt.IsPrimaryButtonEnabled = CanSave();
-            goal.TextChanged += (_, _) => UpdateSave();
-            maximumIdeas.ValueChanged += (_, _) => UpdateSave();
-            socialPost.Checked += (_, _) => UpdateSave();
-            socialPost.Unchecked += (_, _) => UpdateSave();
-            confirm.Checked += (_, _) => UpdateSave();
-            confirm.Unchecked += (_, _) => UpdateSave();
-            if (await prompt.ShowAsync() != ContentDialogResult.Primary || !CanSave()) return;
+            var consent = new GoalDraftRevisionConsent(
+                new GoalDraftRevisionConsent.Recipe(recipe.PrivateGoal, recipe.MaximumIdeas, recipe.OutputFormat));
+            void RetireApproval()
+            {
+                consent.Retire();
+                if (confirm.IsChecked == true) confirm.IsChecked = false;
+                prompt.IsPrimaryButtonEnabled = false;
+            }
+            _draftRevisionReview?.Retire();
+            _draftRevisionReview = consent;
+            void InvalidateView()
+            {
+                if (ReferenceEquals(_draftRevisionReview, consent)) _draftRevisionReview = null;
+                RetireApproval();
+            }
+            RoutedEventHandler unloaded = (_, _) => InvalidateView();
+            Unloaded += unloaded;
+            long visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) InvalidateView();
+            });
+            bool IsCurrentReview() => ReferenceEquals(_draftRevisionReview, consent)
+                && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
+            goal.TextChanged += (_, _) => RetireApproval();
+            maximumIdeas.SelectionChanged += (_, _) => RetireApproval();
+            socialPost.Checked += (_, _) => RetireApproval();
+            socialPost.Unchecked += (_, _) => RetireApproval();
+            confirm.Checked += (_, _) =>
+            {
+                if (!IsCurrentReview() || !consent.Approve(goal.Text, IdeaCount(), Format())) RetireApproval();
+                else prompt.IsPrimaryButtonEnabled = true;
+            };
+            confirm.Unchecked += (_, _) => RetireApproval();
+            GoalDraftRevisionConsent.Recipe? exactRecipe = null;
+            try
+            {
+                if (await prompt.ShowAsync() == ContentDialogResult.Primary && IsCurrentReview() && confirm.IsChecked == true)
+                    exactRecipe = consent.GetExactApproval(goal.Text, IdeaCount(), Format());
+            }
+            finally
+            {
+                Unloaded -= unloaded;
+                UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);
+                if (ReferenceEquals(_draftRevisionReview, consent)) _draftRevisionReview = null;
+                consent.Retire();
+            }
+            if (exactRecipe is null) return;
 
             try
             {
@@ -768,8 +816,8 @@ namespace PaRuX.Views
                 // No public strings are derived from the edited goal. This endpoint saves approval
                 // only: it cannot enable, share, stop, replace or run any schedule.
                 var request = new ApproveGoalResearchDraftRequest(approval.Scope, approval.IntervalMinutes,
-                    ConfirmStandingScope: true, PrivateGoal: goal.Text, MaximumIdeas: (int)maximumIdeas.Value,
-                    ConfirmLocalDraft: true, OutputFormat: Format());
+                    ConfirmStandingScope: true, PrivateGoal: exactRecipe.PrivateGoal, MaximumIdeas: exactRecipe.MaximumIdeas,
+                    ConfirmLocalDraft: true, OutputFormat: exactRecipe.OutputFormat);
                 var saved = await WorkflowClient.Current.CreateGoalResearchDraftRevisionAsync(request, deadline.Token);
                 if (!IsResearchDigest(saved.Revision) || saved.Revision == approval.Revision
                     || !MatchesReviewedScope(saved, approval))
