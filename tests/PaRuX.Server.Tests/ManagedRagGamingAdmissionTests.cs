@@ -16,6 +16,7 @@ public sealed class ManagedRagGamingAdmissionTests
         try
         {
             using var paths = LocalAiPaths.UseRootForTests(temp.CreateSubdirectory("localai").FullName);
+            using var state = LocalAiPaths.UseStateDirForTests(temp.CreateSubdirectory("localai-state").FullName);
             string folder = temp.CreateSubdirectory("documents").FullName;
             string file = Path.Combine(folder, "fixture.txt");
             File.WriteAllText(file, "A searchable synthetic fixture remains available.");

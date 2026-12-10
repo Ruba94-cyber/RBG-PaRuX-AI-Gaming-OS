@@ -348,20 +348,10 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
         if (_managedProviderResolver != null)
             return await IndexSourceWithManagedProviderAsync(sourceId, folderPath, progress, ct).ConfigureAwait(false);
 
-        var options = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true };
-        List<string> diskFiles;
-        try
-        {
-            diskFiles = Directory.EnumerateFiles(folderPath, "*", options)
-                .Where(DocumentTextExtractor.CanExtract)
-                .ToList();
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException("Could not read folder " + folderPath + ": " + ex.Message);
-        }
+        List<string> diskFiles = ScanIndexableFiles(folderPath, ct.ThrowIfCancellationRequested);
 
         var diskFileSet = new HashSet<string>(diskFiles, StringComparer.OrdinalIgnoreCase);
+        ct.ThrowIfCancellationRequested();
         RemoveDeletedFiles(sourceId, diskFileSet);
 
         int processed = 0;
@@ -506,6 +496,29 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
             tx.Commit();
         }
         InvalidateVectorAcceleration();
+    }
+
+    private static List<string> ScanIndexableFiles(string folderPath, Action requireAdmission)
+    {
+        requireAdmission();
+        // This inventory authorizes removal of unseen documents. An unavailable
+        // directory is not evidence that its previously indexed files were deleted.
+        var options = new EnumerationOptions { IgnoreInaccessible = false, RecurseSubdirectories = true };
+        try
+        {
+            return Directory.EnumerateFiles(folderPath, "*", options)
+                .Where(file =>
+                {
+                    requireAdmission();
+                    return DocumentTextExtractor.CanExtract(file);
+                })
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException(
+                "Could not complete the document folder scan. The existing index was kept.", ex);
+        }
     }
 
     private void RemoveDeletedFiles(string sourceId, HashSet<string> stillOnDisk)

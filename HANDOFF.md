@@ -1,3 +1,16 @@
+## 2026-12-10 -- Preserve RAG records after an incomplete scan
+
+- This commit (base `10a559e`) refuses incomplete
+  recursive scans rather than deleting previously
+  searchable items in unreadable subfolders. Complete
+  retries still reconcile confirmed deletions. The prior
+  Gaming fixtures now isolate the marker state separately.
+- Two Linux permission cases (classic and managed)
+  failed on baseline. All eight compiled SQLite permission
+  and Gaming regressions and seven plan contracts
+  passed. Native Windows ACLs and model inference
+  were NOT RUN.
+
 ## 2026-12-10 -- Limit audit checkpoint bytes on the opened stream
 
 - This commit (base `46af1b0`) reads no more than

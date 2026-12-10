@@ -145,22 +145,8 @@ public sealed partial class RagStore
         ResolvedRetrievalEmbeddingProvider provider = await _managedProviderResolver!
             .ResolveEmbeddingAsync(cancellationToken).ConfigureAwait(false);
         RequireManagedIndexingIdle(cancellationToken, GamingActive);
-        var options = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true };
-        List<string> diskFiles;
-        try
-        {
-            diskFiles = Directory.EnumerateFiles(folderPath, "*", options)
-                .Where(file =>
-                {
-                    RequireManagedIndexingIdle(cancellationToken, GamingActive);
-                    return DocumentTextExtractor.CanExtract(file);
-                })
-                .ToList();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException and not UnavailableDuringGamingException)
-        {
-            throw new InvalidOperationException("Could not read folder " + folderPath + ": " + ex.Message);
-        }
+        List<string> diskFiles = ScanIndexableFiles(folderPath,
+            () => RequireManagedIndexingIdle(cancellationToken, GamingActive));
 
         var diskFileSet = new HashSet<string>(diskFiles, StringComparer.OrdinalIgnoreCase);
         RequireManagedIndexingIdle(cancellationToken, GamingActive);
