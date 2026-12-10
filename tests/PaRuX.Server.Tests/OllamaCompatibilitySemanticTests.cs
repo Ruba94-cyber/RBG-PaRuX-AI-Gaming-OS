@@ -217,7 +217,7 @@ public sealed class OllamaCompatibilitySemanticTests
         """;
         string ollama = (string)frame.Invoke(null, new object[]
         {
-            "parux-main", "2026-09-10T10:00:00Z", openAi, false, false
+            "parux-main", "2026-09-10T10:00:00Z", openAi, false, false, false, null
         })!;
 
         using JsonDocument document = JsonDocument.Parse(ollama);
@@ -274,7 +274,7 @@ public sealed class OllamaCompatibilitySemanticTests
     {
         MethodInfo frame = EndpointType.GetMethod("FrameFromOpenAi", BindingFlags.NonPublic | BindingFlags.Static)!;
         string body = """{"choices":[{"finish_reason":"stop","message":{"content":"answer"}}],""" + metadata + "}";
-        string translated = (string)frame.Invoke(null, new object[] { "parux-main", "test-clock", body, false, false })!;
+        string translated = (string)frame.Invoke(null, new object[] { "parux-main", "test-clock", body, false, false, false, null })!;
         using JsonDocument document = JsonDocument.Parse(translated);
         JsonElement result = document.RootElement;
         Assert.Equal("answer", result.GetProperty("message").GetProperty("content").GetString());

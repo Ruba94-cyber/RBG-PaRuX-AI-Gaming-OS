@@ -425,6 +425,8 @@ public static class OllamaCompatibilityEndpoints
         string model;
         bool stream;
         bool includeThinking;
+        bool includeLogprobs;
+        int? requestedTopLogprobs;
         string openAiRequest;
         try
         {
@@ -433,6 +435,8 @@ public static class OllamaCompatibilityEndpoints
             openAiRequest = TranslateCompletionRequest(request, model, generate);
             stream = ReadCompletionFlag(request, "stream", defaultValue: true);
             includeThinking = ReadCompletionFlag(request, "think", defaultValue: false);
+            includeLogprobs = ReadCompletionFlag(request, "logprobs", defaultValue: false);
+            requestedTopLogprobs = request["top_logprobs"] is JsonValue top && top.TryGetValue(out int count) ? count : null;
             if (stream && RequestContainsTools(openAiRequest))
                 throw Unsupported("streaming tool calls", "set stream=false for Ollama tool calling on this PaRuX version");
         }
@@ -465,7 +469,7 @@ public static class OllamaCompatibilityEndpoints
             }
 
             string frame;
-            try { frame = FrameFromOpenAi(model, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking); }
+            try { frame = FrameFromOpenAi(model, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs); }
             catch (OllamaCompatibilityException ex)
             {
                 response.StatusCode = StatusCodes.Status502BadGateway;
@@ -482,7 +486,7 @@ public static class OllamaCompatibilityEndpoints
         response.Headers.CacheControl = "no-cache";
         response.Headers["X-Accel-Buffering"] = "no";
 
-        var translator = new OllamaStreamTranslator(response.Body, model, generate, includeThinking);
+        var translator = new OllamaStreamTranslator(response.Body, model, generate, includeThinking, includeLogprobs, requestedTopLogprobs);
         LocalApiCompletionResult streamed = await localApi.StreamOllamaAsync(WithStreaming(openAiRequest), translator, ct);
 
         if (streamed.StatusCode >= 400 && !translator.WroteAnyContent)
@@ -496,6 +500,18 @@ public static class OllamaCompatibilityEndpoints
         if (streamed.StatusCode >= 400 && translator.WroteAnyContent)
         {
             await translator.WriteErrorAsync(ExtractErrorMessage(streamed.Body), ct);
+            return;
+        }
+
+        if (includeLogprobs && !translator.HasLogprobs)
+        {
+            if (translator.WroteAnyContent)
+                await translator.WriteErrorAsync(OllamaLogprobs.Unavailable, ct);
+            else
+            {
+                response.StatusCode = StatusCodes.Status502BadGateway;
+                await response.WriteAsJsonAsync(new { error = OllamaLogprobs.Unavailable }, cancellationToken: ct);
+            }
             return;
         }
 
@@ -918,8 +934,16 @@ public static class OllamaCompatibilityEndpoints
         }
         if (root["top_logprobs"] is JsonNode top)
         {
-            if (top is not JsonValue topValue || !topValue.TryGetValue(out int count) || count < 0)
-                throw new OllamaCompatibilityException("'top_logprobs' must be a non-negative integer");
+            if (top is not JsonValue topValue || !topValue.TryGetValue(out int count) || count is < 0 or > 20)
+                throw new OllamaCompatibilityException("'top_logprobs' must be an integer from 0 to 20");
+            // Zero is the native default and carries no request when log probabilities
+            // are disabled. Some OpenAI-compatible providers reject the field even at zero.
+            if (request["logprobs"]?.GetValue<bool>() != true)
+            {
+                if (count > 0)
+                    throw new OllamaCompatibilityException("'top_logprobs' requires logprobs=true");
+                return;
+            }
             request["top_logprobs"] = count;
         }
     }
@@ -972,7 +996,7 @@ public static class OllamaCompatibilityEndpoints
     }
 
     private static string FrameFromOpenAi(
-        string model, string createdAt, string openAiBody, bool generate, bool includeThinking)
+        string model, string createdAt, string openAiBody, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs)
     {
         using JsonDocument document = ParseBufferedReply(openAiBody);
         JsonElement root = document.RootElement;
@@ -1008,6 +1032,14 @@ public static class OllamaCompatibilityEndpoints
             if (toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0)
                 ollamaMessage["tool_calls"] = TranslateOpenAiToolCalls(JsonNode.Parse(toolCalls.GetRawText())!.AsArray());
             payload["message"] = ollamaMessage;
+        }
+
+        if (includeLogprobs)
+        {
+            JsonArray? logprobs = OllamaLogprobs.Read(choice, requestedTopLogprobs);
+            if (logprobs is not { Count: > 0 })
+                throw new OllamaCompatibilityException(OllamaLogprobs.Unavailable);
+            payload["logprobs"] = logprobs;
         }
 
         CopyUsage(root, payload);

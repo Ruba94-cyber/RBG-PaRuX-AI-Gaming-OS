@@ -1,3 +1,19 @@
+## 2026-12-10 -- Carry bounded native Ollama content logprobs
+
+- This commit (base `35984ca7`) translates requested provider
+  content token logprobs into native buffered and streamed
+  Ollama Chat/Generate responses. Missing, malformed or excess
+  requested evidence is an explicit error; omitted/false and
+  zero without a request keep ordinary behavior. No probabilities
+  are inferred for tool-only or reasoning-only output.
+- 177 exact Release managed tests passed, zero failed or
+  skipped, including fake upstream HTTP cases and seven plan
+  contracts. The first run found six reflection/constructor
+  failures; restoring the existing overload fixed those tests
+  without changing their assertions. Seventeen linked offline
+  checks included the cumulative bound. No real Ollama client,
+  live provider or model runtime was exercised.
+
 ## 2026-12-10 -- Keep Desktop VRAM on the selected Core adapter
 
 - This commit (base `00ae70d2`) uses the selected Core

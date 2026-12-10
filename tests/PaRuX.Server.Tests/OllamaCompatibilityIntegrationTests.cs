@@ -338,8 +338,6 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
           "model":"parux-coding",
           "stream":false,
           "think":true,
-          "logprobs":true,
-          "top_logprobs":2,
           "options":{"temperature":0.2,"top_p":0.7,"seed":19,"stop":["END"],"num_predict":80},
           "messages":[{"role":"user","content":"Inspect this and check weather","images":["IMAGE_PLACEHOLDER"]}],
           "tools":[{"type":"function","function":{"name":"weather","description":"Look up weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]
@@ -370,8 +368,6 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.Equal(0.7, upstream.GetProperty("top_p").GetDouble(), 3);
         Assert.Equal(19, upstream.GetProperty("seed").GetInt32());
         Assert.Equal(80, upstream.GetProperty("max_tokens").GetInt32());
-        Assert.True(upstream.GetProperty("logprobs").GetBoolean());
-        Assert.Equal(2, upstream.GetProperty("top_logprobs").GetInt32());
         Assert.True(upstream.GetProperty("chat_template_kwargs").GetProperty("enable_thinking").GetBoolean());
         Assert.Equal("weather", upstream.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString());
         JsonElement parts = upstream.GetProperty("messages")[0].GetProperty("content");
@@ -669,6 +665,163 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.Equal("string", forwardedSchema.GetProperty("properties").GetProperty("answer").GetProperty("type").GetString());
         Assert.Equal("answer", forwardedSchema.GetProperty("required")[0].GetString());
         Assert.False(forwardedSchema.GetProperty("additionalProperties").GetBoolean());
+    }
+
+    private const string ProviderLogprobs = """
+        {"content":[{"id":1337,"token":"Hi","logprob":-0.25,"bytes":[72,105],
+          "top_logprobs":[{"token":"Hey","logprob":-1.75,"bytes":null}]}]}
+        """;
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Native_chat_and_generate_translate_requested_probability_rows(bool generate, bool stream)
+    {
+        string scores = ProviderLogprobs.Replace("\n", "", StringComparison.Ordinal);
+        string upstream = stream
+            ? "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"logprobs\":" + scores +
+              "}]}\n\ndata: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            : "{\"choices\":[{\"message\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\",\"logprobs\":" + scores + "}]}";
+        using var provider = new RecordingProviderHandler(upstream, stream ? "text/event-stream" : "application/json");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+
+        var request = new System.Text.Json.Nodes.JsonObject
+        {
+            ["model"] = "parux-main", ["stream"] = stream, ["logprobs"] = true, ["top_logprobs"] = 1
+        };
+        if (generate) request["prompt"] = "Say hi";
+        else request["messages"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"role":"user","content":"Say hi"}]""");
+        using HttpResponseMessage response = await client.PostAsync(generate ? "/api/generate" : "/api/chat", JsonBody(request.ToJsonString()));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        string[] frames = (await response.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(stream ? 2 : 1, frames.Length);
+        using JsonDocument actual = JsonDocument.Parse(frames[0]);
+        JsonElement frame = actual.RootElement;
+        Assert.Equal("Hi", (generate ? frame.GetProperty("response") : frame.GetProperty("message").GetProperty("content")).GetString());
+        JsonElement row = Assert.Single(frame.GetProperty("logprobs").EnumerateArray());
+        Assert.Equal("Hi", row.GetProperty("token").GetString());
+        Assert.Equal(-0.25, row.GetProperty("logprob").GetDouble());
+        Assert.Equal(new[] { 72, 105 }, row.GetProperty("bytes").EnumerateArray().Select(x => x.GetInt32()).ToArray());
+        Assert.False(row.TryGetProperty("id", out _));
+        JsonElement alternative = Assert.Single(row.GetProperty("top_logprobs").EnumerateArray());
+        Assert.Equal("Hey", alternative.GetProperty("token").GetString());
+        Assert.Equal(-1.75, alternative.GetProperty("logprob").GetDouble());
+        Assert.False(alternative.TryGetProperty("bytes", out _));
+        using JsonDocument terminal = JsonDocument.Parse(frames[^1]);
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal("stop", terminal.RootElement.GetProperty("done_reason").GetString());
+        using JsonDocument forwarded = JsonDocument.Parse(Assert.IsType<string>(provider.LastRequestBody));
+        Assert.True(forwarded.RootElement.GetProperty("logprobs").GetBoolean());
+        Assert.Equal(1, forwarded.RootElement.GetProperty("top_logprobs").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Missing_requested_probabilities_fail_explicitly_but_unrequested_payload_is_ignored(bool stream, bool requested)
+    {
+        string upstream = stream
+            ? "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"logprobs\":null}]}\n\ndata: [DONE]\n\n"
+            : """{"choices":[{"message":{"content":"Hi"},"logprobs":null}]}""";
+        using var provider = new RecordingProviderHandler(upstream, stream ? "text/event-stream" : "application/json");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        string body = "{\"model\":\"parux-main\",\"prompt\":\"Say hi\",\"stream\":" + (stream ? "true" : "false")
+            + ",\"logprobs\":" + (requested ? "true" : "false") + "}";
+        using HttpResponseMessage response = await client.PostAsync("/api/generate", JsonBody(body));
+        string payload = await response.Content.ReadAsStringAsync();
+        Assert.Equal(requested ? HttpStatusCode.BadGateway : HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(requested ? "token log probabilities" : "Hi", payload);
+        Assert.DoesNotContain("\"logprobs\"", payload);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Zero_alternatives_without_logprobs_is_a_native_no_op(bool generate, bool explicitFalse)
+    {
+        const string upstream = """{"choices":[{"message":{"content":"Hi"},"finish_reason":"stop"}]}""";
+        using var provider = new RecordingProviderHandler(upstream, "application/json");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+
+        var request = new System.Text.Json.Nodes.JsonObject
+        {
+            ["model"] = "parux-main", ["stream"] = false, ["top_logprobs"] = 0
+        };
+        if (generate) request["prompt"] = "Say hi";
+        else request["messages"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"role":"user","content":"Say hi"}]""");
+        if (explicitFalse) request["logprobs"] = false;
+        using HttpResponseMessage response = await client.PostAsync(generate ? "/api/generate" : "/api/chat", JsonBody(request.ToJsonString()));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument frame = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.True(frame.RootElement.GetProperty("done").GetBoolean());
+        Assert.False(frame.RootElement.TryGetProperty("logprobs", out _));
+        using JsonDocument forwarded = JsonDocument.Parse(Assert.IsType<string>(provider.LastRequestBody));
+        Assert.False(forwarded.RootElement.TryGetProperty("top_logprobs", out _));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Requested_probabilities_without_supported_content_evidence_fail_for_thinking_or_tools(bool think)
+    {
+        string upstream = think
+            ? "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Thinking\"}}]}\n\ndata: [DONE]\n\n"
+            : """
+              {"choices":[{"finish_reason":"tool_calls","message":{"content":"","tool_calls":[
+                {"type":"function","function":{"name":"weather","arguments":"{}"}}]}}]}
+              """;
+        using var provider = new RecordingProviderHandler(upstream, think ? "text/event-stream" : "application/json");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        string request = think
+            ? """{"model":"parux-main","prompt":"Say hi","stream":true,"think":true,"logprobs":true}"""
+            : """{"model":"parux-main","messages":[{"role":"user","content":"Weather"}],"stream":false,"logprobs":true}""";
+
+        using HttpResponseMessage response = await client.PostAsync(think ? "/api/generate" : "/api/chat", JsonBody(request));
+        Assert.Equal(think ? HttpStatusCode.OK : HttpStatusCode.BadGateway, response.StatusCode);
+        string[] frames = (await response.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(think ? 2 : 1, frames.Length);
+        if (think) Assert.Contains("Thinking", frames[0]);
+        using JsonDocument error = JsonDocument.Parse(frames[^1]);
+        Assert.Contains("token log probabilities", error.RootElement.GetProperty("error").GetString()!);
+        if (think) Assert.Equal("error", error.RootElement.GetProperty("done_reason").GetString());
+    }
+
+    [Fact]
+    public async Task Malformed_stream_probabilities_after_valid_output_send_an_error_not_normal_completion()
+    {
+        string score = ProviderLogprobs.Replace("\n", "", StringComparison.Ordinal);
+        string first = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"logprobs\":" + score + "}]}\n\n";
+        string bad = "data: {\"choices\":[{\"delta\":{\"content\":\"Do not publish\"},\"logprobs\":"
+            + score.Replace("105", "256", StringComparison.Ordinal) + "}]}\n\ndata: [DONE]\n\n";
+        using var provider = new RecordingProviderHandler(first + bad, "text/event-stream");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+
+        using HttpResponseMessage response = await client.PostAsync("/api/generate", JsonBody(
+            """{"model":"parux-main","prompt":"Say hi","stream":true,"logprobs":true,"top_logprobs":1}"""));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        string[] frames = (await response.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, frames.Length);
+        Assert.Contains("Hi", frames[0]);
+        Assert.DoesNotContain("Do not publish", frames[1]);
+        using JsonDocument error = JsonDocument.Parse(frames[1]);
+        Assert.Equal("error", error.RootElement.GetProperty("done_reason").GetString());
+        Assert.Contains("token log probabilities", error.RootElement.GetProperty("error").GetString());
     }
 
     [Fact]

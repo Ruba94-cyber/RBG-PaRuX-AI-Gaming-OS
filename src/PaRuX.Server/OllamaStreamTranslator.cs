@@ -10,6 +10,8 @@ namespace PaRuX.Server;
 /// explicitly requested think=true; otherwise it remains hidden. Terminal finish reason and real
 /// OpenAI usage counts are retained when the provider supplied them. Durations are deliberately not
 /// fabricated because the OpenAI compatibility response does not guarantee equivalent telemetry.
+/// Opted-in token probabilities are limited to bounded OpenAI chat content evidence, not
+/// reasoning, refusal, tool tokens, or other provider-specific log-probability shapes.
 /// </summary>
 internal sealed class OllamaStreamTranslator : Stream
 {
@@ -20,29 +22,45 @@ internal sealed class OllamaStreamTranslator : Stream
     private readonly string _createdAt;
     private readonly bool _generate;
     private readonly bool _includeThinking;
+    private readonly bool _includeLogprobs;
+    private readonly int? _requestedTopLogprobs;
+    private int _logprobTokens;
     private readonly StringBuilder _pending = new();
     private string? _doneReason;
     private OllamaReportedTokenUsage _usage;
 
     internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking = false)
+        : this(destination, model, generate, includeThinking, false, null)
+    {
+    }
+
+    internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs)
     {
         _destination = destination;
         _model = model;
         _generate = generate;
         _includeThinking = includeThinking;
+        _includeLogprobs = includeLogprobs;
+        _requestedTopLogprobs = requestedTopLogprobs;
         _createdAt = DateTime.UtcNow.ToString("o");
     }
 
     /// <summary>True once at least one visible answer token reached the Ollama client.</summary>
     internal bool WroteAnyContent { get; private set; }
 
+    internal bool HasLogprobs => _logprobTokens > 0;
+
     public override bool CanRead => false;
     public override bool CanSeek => false;
     public override bool CanWrite => true;
     public override long Length => throw new NotSupportedException();
     public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-    public override void Flush() => _destination.Flush();
-    public override Task FlushAsync(CancellationToken cancellationToken) => _destination.FlushAsync(cancellationToken);
+    public override void Flush()
+    {
+        if (!_includeLogprobs || WroteAnyContent) _destination.Flush();
+    }
+    public override Task FlushAsync(CancellationToken cancellationToken) =>
+        _includeLogprobs && !WroteAnyContent ? Task.CompletedTask : _destination.FlushAsync(cancellationToken);
     public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
@@ -65,15 +83,24 @@ internal sealed class OllamaStreamTranslator : Stream
             _pending.Clear();
             _pending.Append(text[(newline + 1)..]);
 
-            StreamEvent? parsed = ExtractEvent(line);
+            StreamEvent? parsed = ExtractEvent(line, _includeLogprobs, _requestedTopLogprobs);
             if (parsed == null) continue;
             if (!string.IsNullOrWhiteSpace(parsed.DoneReason)) _doneReason = parsed.DoneReason;
             _usage = _usage.Merge(parsed.Usage);
 
-            if (parsed.Content is { Length: > 0 })
+            if (_includeLogprobs && parsed.Content is { Length: > 0 } && parsed.Logprobs is not { Count: > 0 })
+                throw new IOException(OllamaLogprobs.Unavailable);
+            if (parsed.Logprobs is { Count: > 0 } logprobs)
+            {
+                _logprobTokens += logprobs.Count;
+                if (_logprobTokens > OllamaLogprobs.MaximumTokens)
+                    throw new IOException(OllamaLogprobs.Unavailable);
+            }
+
+            if (parsed.Content is { Length: > 0 } || parsed.Logprobs is { Count: > 0 })
             {
                 WroteAnyContent = true;
-                await WriteFrameAsync(parsed.Content, thinking: null, done: false, cancellationToken).ConfigureAwait(false);
+                await WriteFrameAsync(parsed.Content ?? string.Empty, thinking: null, done: false, cancellationToken, parsed.Logprobs).ConfigureAwait(false);
             }
             if (_includeThinking && parsed.Thinking is { Length: > 0 })
             {
@@ -105,7 +132,7 @@ internal sealed class OllamaStreamTranslator : Stream
     }
 
     private async Task WriteFrameAsync(
-        string content, string? thinking, bool done, CancellationToken cancellationToken)
+        string content, string? thinking, bool done, CancellationToken cancellationToken, JsonArray? logprobs = null)
     {
         var payload = new JsonObject
         {
@@ -126,6 +153,8 @@ internal sealed class OllamaStreamTranslator : Stream
             payload["message"] = message;
         }
 
+        if (logprobs is { Count: > 0 }) payload["logprobs"] = logprobs;
+
         if (done)
         {
             if (!string.IsNullOrWhiteSpace(_doneReason)) payload["done_reason"] = _doneReason;
@@ -144,7 +173,7 @@ internal sealed class OllamaStreamTranslator : Stream
     /// </summary>
     internal static string? ExtractDelta(string line) => ExtractEvent(line)?.Content;
 
-    internal static StreamEvent? ExtractEvent(string line)
+    internal static StreamEvent? ExtractEvent(string line, bool includeLogprobs = false, int? requestedTopLogprobs = null)
     {
         if (!line.StartsWith("data:", StringComparison.Ordinal)) return null;
         string data = line[5..].Trim();
@@ -152,19 +181,26 @@ internal sealed class OllamaStreamTranslator : Stream
 
         try
         {
-            using JsonDocument document = JsonDocument.Parse(data);
+            using JsonDocument document = JsonDocument.Parse(data,
+                new JsonDocumentOptions { AllowDuplicateProperties = !includeLogprobs });
             JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                if (includeLogprobs) throw new IOException(OllamaLogprobs.Unavailable);
+                return null;
+            }
             OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.Read(root);
 
             string? content = null;
             string? thinking = null;
             string? doneReason = null;
+            JsonArray? logprobs = null;
             if (root.TryGetProperty("choices", out JsonElement choices)
                 && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
                 && choices[0].ValueKind == JsonValueKind.Object)
             {
                 JsonElement choice = choices[0];
+                if (includeLogprobs) logprobs = OllamaLogprobs.Read(choice, requestedTopLogprobs);
                 if (choice.TryGetProperty("finish_reason", out JsonElement finish)
                     && finish.ValueKind == JsonValueKind.String)
                     doneReason = finish.GetString();
@@ -188,13 +224,98 @@ internal sealed class OllamaStreamTranslator : Stream
             }
 
             if (content == null && thinking == null && doneReason == null
-                && !usage.HasEvidence)
+                && !usage.HasEvidence && logprobs is not { Count: > 0 })
                 return null;
 
-            return new StreamEvent(content, thinking, doneReason, usage);
+            return new StreamEvent(content, thinking, doneReason, usage, logprobs);
         }
+        catch (JsonException) when (includeLogprobs) { throw new IOException(OllamaLogprobs.Unavailable); }
         catch (JsonException) { return null; }
     }
 
-    internal sealed record StreamEvent(string? Content, string? Thinking, string? DoneReason, OllamaReportedTokenUsage Usage);
+    internal sealed record StreamEvent(string? Content, string? Thinking, string? DoneReason, OllamaReportedTokenUsage Usage, JsonArray? Logprobs);
+}
+
+/// <summary>Validated OpenAI chat content token probabilities, never inferred from answer text.</summary>
+internal static class OllamaLogprobs
+{
+    internal const int MaximumTokens = 8192;
+    internal const string Unavailable = "The local model did not supply supported token log probabilities for this answer.";
+
+    internal static JsonArray? Read(JsonElement choice, int? requestedTopLogprobs)
+    {
+        JsonElement distribution = Field(choice, "logprobs");
+        if (distribution.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) return null;
+        if (distribution.ValueKind != JsonValueKind.Object) throw Failure();
+
+        JsonElement refusal = Field(distribution, "refusal");
+        if (refusal.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+            && (refusal.ValueKind != JsonValueKind.Array || refusal.GetArrayLength() != 0))
+            throw Failure();
+
+        JsonElement content = Field(distribution, "content");
+        if (content.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) return null;
+        if (content.ValueKind != JsonValueKind.Array || content.GetArrayLength() > MaximumTokens)
+            throw Failure();
+
+        var rows = new JsonArray();
+        foreach (JsonElement item in content.EnumerateArray())
+            rows.Add(Token(item, includeAlternatives: true, requestedTopLogprobs));
+        return rows;
+    }
+
+    private static JsonObject Token(JsonElement item, bool includeAlternatives, int? requestedTopLogprobs)
+    {
+        if (item.ValueKind != JsonValueKind.Object) throw Failure();
+        JsonElement token = Field(item, "token");
+        JsonElement probability = Field(item, "logprob");
+        if (token.ValueKind != JsonValueKind.String || token.GetString() is not { Length: <= 512 } text
+            || probability.ValueKind != JsonValueKind.Number || !probability.TryGetDouble(out double number)
+            || !double.IsFinite(number) || number > 0)
+            throw Failure();
+
+        var record = new JsonObject { ["token"] = text, ["logprob"] = JsonNode.Parse(probability.GetRawText()) };
+        JsonElement bytes = Field(item, "bytes");
+        if (bytes.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+        {
+            if (bytes.ValueKind != JsonValueKind.Array || bytes.GetArrayLength() > 2048) throw Failure();
+            var values = new JsonArray();
+            foreach (JsonElement value in bytes.EnumerateArray())
+            {
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetByte(out byte b)) throw Failure();
+                values.Add((int)b);
+            }
+            record["bytes"] = values;
+        }
+
+        JsonElement alternatives = Field(item, "top_logprobs");
+        if (includeAlternatives && requestedTopLogprobs > 0
+            && (alternatives.ValueKind != JsonValueKind.Array || alternatives.GetArrayLength() == 0))
+            throw Failure();
+        if (alternatives.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+        {
+            if (!includeAlternatives || alternatives.ValueKind != JsonValueKind.Array
+                || alternatives.GetArrayLength() > (requestedTopLogprobs ?? 20))
+                throw Failure();
+            var values = new JsonArray();
+            foreach (JsonElement alternative in alternatives.EnumerateArray())
+                values.Add(Token(alternative, includeAlternatives: false, requestedTopLogprobs: null));
+            record["top_logprobs"] = values;
+        }
+        return record;
+    }
+
+    private static JsonElement Field(JsonElement item, string name)
+    {
+        JsonElement result = default;
+        foreach (JsonProperty property in item.EnumerateObject())
+        {
+            if (!property.NameEquals(name)) continue;
+            if (result.ValueKind != JsonValueKind.Undefined) throw Failure();
+            result = property.Value;
+        }
+        return result;
+    }
+
+    private static OllamaCompatibilityEndpoints.OllamaCompatibilityException Failure() => new(Unavailable);
 }
