@@ -1,3 +1,15 @@
+## 2026-12-10 -- Bind displayed per-file review to its verified worktree
+
+- This commit (base `d4943c3`) associates a single-repository
+  read-only file summary with the same verified workspace observed
+  immediately before and afterward. A different or unverified
+  displayed observation cannot open the per-file confirmation; no
+  silent whole-apply fallback or new write authority is added.
+- Seven explicitly named review model and captured-selection cases
+  and seven plan contracts passed. Native modal, actual Git and
+  apply behavior: NOT RUN. The two observations are not one atomic
+  read of the worktree.
+
 ## 2026-12-10 -- Bind model evidence to the exact selected runtime build
 
 - This commit (base `7f7080d`) derives the build tag and manifest

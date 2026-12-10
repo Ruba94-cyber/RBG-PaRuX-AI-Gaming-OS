@@ -21,6 +21,14 @@ namespace PaRuX.Services
     /// </summary>
     public sealed class CodingTaskReviewModel
     {
+        private string? _observedWorkspace;
+        public bool MatchesWorkspaceObservation(string? currentFingerprint) =>
+            CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(_observedWorkspace, currentFingerprint);
+
+        public static string? BindWorkspaceObservation(string? verified, string? before, string? after) =>
+            CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(verified, before)
+            && CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(verified, after) ? verified : null;
+
         public List<CodingReviewFileItem> Files { get; } = new();
 
         public int TotalFiles => Files.Count;
@@ -72,9 +80,9 @@ namespace PaRuX.Services
 
         public CodingReviewSelection CaptureSelection() => new(Files);
 
-        public static CodingTaskReviewModel Parse(string? reviewText)
+        public static CodingTaskReviewModel Parse(string? reviewText, string? observedWorkspace = null)
         {
-            var model = new CodingTaskReviewModel();
+            var model = new CodingTaskReviewModel { _observedWorkspace = observedWorkspace };
             if (string.IsNullOrWhiteSpace(reviewText))
                 return model;
 

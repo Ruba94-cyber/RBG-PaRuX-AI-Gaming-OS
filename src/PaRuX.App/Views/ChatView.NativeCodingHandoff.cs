@@ -250,7 +250,8 @@ namespace PaRuX.Views
             AgentTaskDto? task = null,
             AgentTaskLogListResponse? logs = null,
             AgentUserQuestionStateDto? userQuestion = null,
-            string? diffStat = null)
+            string? diffStat = null,
+            string? observedDiffWorkspace = null)
         {
             if (card.Child is not StackPanel panel) return;
             panel.Children.Clear();
@@ -717,7 +718,7 @@ namespace PaRuX.Views
                     reviewPanel.Children.Add(diffBox);
                 }
 
-                CodingTaskReviewModel reviewModel = CodingTaskReviewModel.Parse(diffStat);
+                CodingTaskReviewModel reviewModel = CodingTaskReviewModel.Parse(diffStat, observedDiffWorkspace);
                 _codingTaskReviewModels[message] = reviewModel;
 
                 Button? applyButtonRef = null;
@@ -1175,6 +1176,7 @@ namespace PaRuX.Views
             _ = Task.Run(async () =>
             {
                 string? cachedDiff = null;
+                string? cachedDiffWorkspace = null;
                 string? lastUiSignature = null;
                 while (!cts.IsCancellationRequested)
                 {
@@ -1194,8 +1196,19 @@ namespace PaRuX.Views
                             string? worktree = await ResolveTaskWorktreeAsync(taskId).ConfigureAwait(false);
                             if (!string.IsNullOrWhiteSpace(worktree) && Directory.Exists(worktree))
                             {
+                                // Bind the presented file selection to the exact Core-verified
+                                // state observed on both sides of the read-only summary.
+                                string? verified = CodingTaskApplyAdmissionPolicy.TryGetVerifiedWorkspaceFingerprint(task, taskId);
+                                string? before = verified is null ? null : await CodingWorkspaceVerificationFingerprint
+                                    .CaptureAsync(worktree, cts.Token).ConfigureAwait(false);
                                 CodeHandoffCheckResult check = await CodeHandoffService.CheckResultAsync(worktree).ConfigureAwait(false);
                                 cachedDiff = check.DiffStat;
+                                if (check.HasChanges && CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(verified, before))
+                                {
+                                    string? after = await CodingWorkspaceVerificationFingerprint
+                                        .CaptureAsync(worktree, cts.Token).ConfigureAwait(false);
+                                    cachedDiffWorkspace = CodingTaskReviewModel.BindWorkspaceObservation(verified, before, after);
+                                }
                             }
                         }
 
@@ -1208,11 +1221,15 @@ namespace PaRuX.Views
                             lastLog?.TimestampUtc.Ticks ?? 0,
                             lastLog?.Message ?? string.Empty,
                             question?.PendingQuestion?.Id ?? string.Empty,
-                            cachedDiff ?? string.Empty);
+                            cachedDiff ?? string.Empty,
+                            cachedDiffWorkspace ?? string.Empty);
                         if (!string.Equals(uiSignature, lastUiSignature, StringComparison.Ordinal))
                         {
                             lastUiSignature = uiSignature;
-                            _dispatcher.TryEnqueue(() => RefreshCodingTaskCardUi(message, card, task, logs, question, cachedDiff));
+                            string? displayed = cachedDiff;
+                            string? displayedWorkspace = cachedDiffWorkspace;
+                            _dispatcher.TryEnqueue(() => RefreshCodingTaskCardUi(
+                                message, card, task, logs, question, displayed, displayedWorkspace));
                         }
 
                         if (AgentTaskStatus.Terminal.Contains(task.Status))
@@ -1500,6 +1517,18 @@ namespace PaRuX.Views
                     return;
                 }
                 CodingReviewSelection selection = reviewModel.CaptureSelection();
+                if (!multiMode && selection.HasFiles
+#if DEBUG
+                    && !applyUiTestFixture
+#endif
+                    && (!reviewModel.MatchesWorkspaceObservation(reviewedDiffFingerprint)
+                        || !CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(initialVerifiedFingerprint, reviewedDiffFingerprint)))
+                {
+                    ShowTransientStatus(T(
+                        "The displayed file review does not match the currently verified worktree. Reopen this task review; nothing was applied.",
+                        "La lista di file mostrata non corrisponde al worktree verificato. Riapri la revisione del task; nessuna modifica applicata."));
+                    return;
+                }
                 if (multiMode && !selection.AllowsWholeSetApply)
                 {
                     ShowTransientStatus(T(

@@ -8,6 +8,24 @@ namespace PaRuX.Server.Tests
     public class CodingTaskReviewModelTests
     {
         [Fact]
+        public void Displayed_file_choices_only_bind_to_the_exact_verified_workspace_seen_before_and_after()
+        {
+            string verified = new('a', 64);
+            string different = new('b', 64);
+            const string diff = "src/demo.cs | 2 +-";
+            string? observation = CodingTaskReviewModel.BindWorkspaceObservation(verified, verified, verified);
+            var model = CodingTaskReviewModel.Parse(diff, observation);
+            Assert.True(model.MatchesWorkspaceObservation(verified));
+            Assert.False(model.MatchesWorkspaceObservation(different));
+            Assert.Single(model.CaptureSelection().AcceptedPaths);
+            Assert.False(CodingTaskReviewModel.Parse(diff).MatchesWorkspaceObservation(verified));
+            Assert.Null(CodingTaskReviewModel.BindWorkspaceObservation(verified, different, verified));
+            Assert.Null(CodingTaskReviewModel.BindWorkspaceObservation(verified, verified, different));
+            Assert.Null(CodingTaskReviewModel.BindWorkspaceObservation(verified, verified, null));
+            Assert.Null(CodingTaskReviewModel.BindWorkspaceObservation(null, null, null));
+        }
+
+        [Fact]
         public void Parse_EmptyOrNull_ReturnsEmptyModel()
         {
             var m1 = CodingTaskReviewModel.Parse(null);
