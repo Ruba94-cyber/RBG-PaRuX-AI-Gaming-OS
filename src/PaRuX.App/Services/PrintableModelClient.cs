@@ -17,12 +17,15 @@ namespace PaRuX.Services
         private static readonly HttpClient Http = PaRuXServerController.CreateControlPlaneClient(Timeout.InfiniteTimeSpan);
         private PrintableModelClient() { }
 
-        public async Task<PrintableModelResponse> DesignAsync(string prompt, CancellationToken ct, string? previousRecipeJson = null)
+        public async Task<PrintableModelResponse> DesignAsync(string prompt, CancellationToken ct, string? previousRecipeJson = null, string? previousStlSha256 = null)
         {
             ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var message = new HttpRequestMessage(HttpMethod.Post, server.Endpoint.TrimEnd('/') + "/api/v1/threed/printable")
             {
-                Content = JsonContent.Create(new PrintableModelRequest { Prompt = prompt, PreviousRecipeJson = previousRecipeJson })
+                Content = JsonContent.Create(new PrintableModelRequest
+                {
+                    Prompt = prompt, PreviousRecipeJson = previousRecipeJson, PreviousStlSha256 = previousStlSha256
+                })
             };
             message.Headers.Add("X-PaRuX-Token", server.Token);
             using HttpResponseMessage response = await Http.SendAsync(message, ct).ConfigureAwait(false);

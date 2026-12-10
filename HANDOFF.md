@@ -1,3 +1,14 @@
+## 2026-12-10 -- Undo the latest verified reference STL through hole locally
+
+- This commit (base `19a4782`) adds an explicit bilingual undo
+  for the last added hole of an exact verified reference STL. It
+  reconstructs the current file digest before an inverse clearance
+  and geometry check. The new copy preserves earlier holes and scale;
+  modified or unverified geometry cannot emit a copy.
+- Four named direct geometry and refusal cases, three height
+  regressions and seven plan contracts passed. Windows, WinUI and
+  physical printing: NOT RUN.
+
 ## 2026-12-10 -- Show exact publisher checkpoint evidence before guided Create setup
 
 - This commit (base `602b338`) presents selectable exact file

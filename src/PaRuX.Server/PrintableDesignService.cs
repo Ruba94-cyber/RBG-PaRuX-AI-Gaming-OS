@@ -49,6 +49,8 @@ public sealed class PrintableDesignService
     {
         string text = (request ?? string.Empty).Trim();
         if (text.Length is 0 or > 4000) return Fail("invalid_request", "Describe the object in up to 4,000 characters.");
+        if (PrintableHoleRevision.IsRemoveLatestBore(text))
+            return Fail("revision_target_required", "Select the existing reference STL whose last added through hole should be removed.");
         if (PrintableHeightRevision.IsOriginalHeightRestore(text))
             return Fail("revision_target_required", "Select the existing STL whose original height should be restored.");
         if (PrintableHeightRevision.LooksLikeRelativeHeightEdit(text))
@@ -95,10 +97,59 @@ public sealed class PrintableDesignService
         return Fail("not_printable", "The model did not produce a printable object: " + problem + ". Try describing it with sizes.");
     }
 
-    public Task<PrintableModelResponse> ReviseAsync(string instruction, string previousRecipeJson, CancellationToken ct) =>
-        PrintableHoleRevision.TryParse(instruction, out PrintableHolePlacement placement)
-            ? ReviseHoleAsync(previousRecipeJson, placement, ct)
-            : ReviseHeightAsync(instruction, previousRecipeJson, ct);
+    public Task<PrintableModelResponse> ReviseAsync(string instruction, string previousRecipeJson, CancellationToken ct,
+        string? previousStlSha256 = null) =>
+        PrintableHoleRevision.IsRemoveLatestBore(instruction)
+            ? RemoveLatestBoreAsync(previousRecipeJson, previousStlSha256, ct)
+            : PrintableHoleRevision.TryParse(instruction, out PrintableHolePlacement placement)
+                ? ReviseHoleAsync(previousRecipeJson, placement, ct)
+                : ReviseHeightAsync(instruction, previousRecipeJson, ct);
+
+    private async Task<PrintableModelResponse> RemoveLatestBoreAsync(string previousRecipeJson, string? previousStlSha256, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (previousStlSha256 is not { Length: 64 } || !previousStlSha256.All(char.IsAsciiHexDigit))
+            return Fail("hole_undo_receipt_required", "Select a reference STL with an exact file receipt to remove its last through hole.");
+        if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
+            return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
+
+        return await Task.Run(() =>
+        {
+            const int referenceParts = 3;
+            if (recipe.Parts.Length <= referenceParts || !IsReferenceGeometry(recipe with { Parts = recipe.Parts[..referenceParts] }))
+                return NoBore();
+            // A matching name or cylinder is not enough. Every later primitive must be the
+            // exact cutter the existing planner admits on that preceding recipe prefix.
+            for (int i = referenceParts; i < recipe.Parts.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var part = recipe.Parts[i];
+                if (part is not { Op: "cut", Shape: "cylinder_z" }
+                    || PrintableStlBuilder.PlanThroughHole(recipe.Parts[..i], new Vector2((float)part.X, (float)part.Y), part.Width) != part)
+                    return NoBore();
+            }
+
+            PrintablePart last = recipe.Parts[^1];
+            PrintableRecipe revised = recipe with { Parts = recipe.Parts[..^1] };
+            var (open, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
+            ct.ThrowIfCancellationRequested();
+            if (open is null || !string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(open.Stl)),
+                    previousStlSha256, StringComparison.OrdinalIgnoreCase))
+                return Fail("hole_undo_receipt_changed",
+                    "The saved recipe did not reproduce the selected STL bytes. No copy was created.");
+            ct.ThrowIfCancellationRequested();
+            var (closed, _) = PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale);
+            if (closed is null || !PrintableBoreEvidence.Confirms(closed, open,
+                    new Vector2((float)last.X, (float)last.Y), last.Width, (last.Height - 2) * recipe.HeightScale, ct))
+                return Fail("hole_undo_unverified",
+                    "Restoring material in the last opening could not be verified. No copy was created.");
+            ct.ThrowIfCancellationRequested();
+            return Complete(revised, closed, string.Empty, ct, "deterministic_revision");
+        }, ct).ConfigureAwait(false);
+
+        static PrintableModelResponse NoBore() => Fail("hole_undo_unavailable",
+            "No last added through hole could be confirmed on this reference cable clip or phone stand. No copy was created.");
+    }
 
     private async Task<PrintableModelResponse> ReviseHoleAsync(string previousRecipeJson, PrintableHolePlacement placement, CancellationToken ct)
     {
@@ -135,7 +186,7 @@ public sealed class PrintableDesignService
         bool relative = PrintableHeightRevision.TryRelativeHeightDelta(instruction, out double delta);
         bool restore = PrintableHeightRevision.IsOriginalHeightRestore(instruction);
         if (!exact && !relative && !restore && !PrintableHeightRevision.IsHeightIncrease(instruction))
-            return Fail("unsupported_revision", "Specify a vertical 4–20 mm through hole, change the STL height, or restore its original height.");
+            return Fail("unsupported_revision", "Specify a vertical 4–20 mm through hole, remove the last added through hole, or change the STL height.");
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
             return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
 

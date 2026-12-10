@@ -84,6 +84,9 @@ public sealed class PrintableModelRequest
     public string Prompt { get; set; } = string.Empty;
     /// <summary>When supplied, revise exactly this existing recipe. Invalid revisions never fall back to new design.</summary>
     public string? PreviousRecipeJson { get; set; }
+    /// <summary>Digest of the already verified local STL. Required only for the exact bore undo.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreviousStlSha256 { get; set; }
 }
 
 /// <summary>A designed object ready for a slicer, or why there is none (ErrorCode: invalid_request, model_unavailable,
@@ -235,8 +238,16 @@ public static partial class PrintableHoleRevision
         return valid;
     }
 
+    public static bool IsRemoveLatestBore(string? instruction)
+    {
+        if (instruction is null || instruction.Length > 80 || instruction.Any(char.IsControl)) return false;
+        return instruction.Trim().TrimEnd('.', '!').Trim().ToLowerInvariant() is
+            "remove the last added through hole" or "remove the last added through-hole"
+            or "rimuovi l’ultimo foro passante aggiunto" or "rimuovi l'ultimo foro passante aggiunto";
+    }
+
     public static bool IsSupportedRevision(string? instruction) =>
-        PrintableHeightRevision.IsSupported(instruction) || TryParse(instruction, out _);
+        PrintableHeightRevision.IsSupported(instruction) || IsRemoveLatestBore(instruction) || TryParse(instruction, out _);
 }
 
 public sealed class ThreedExportResponse

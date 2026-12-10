@@ -30,8 +30,10 @@ public sealed partial class ChatView
         viewport.Click += async (_, _) => await ShowPrintableViewportAsync(message);
         AddOption("Chat_Printable_MakeTaller_Item", T("Change STL height…", "Modifica altezza STL…"), hole: false);
         AddOption("Chat_Printable_CenteredHole_Item", T("Add a through hole…", "Aggiungi un foro passante…"), hole: true);
+        AddOption("Chat_Printable_RemoveBore_Item", T("Remove the last added through hole…", "Rimuovi l’ultimo foro passante aggiunto…"),
+            hole: true, initial: T("Remove the last added through hole", "Rimuovi l’ultimo foro passante aggiunto"));
 
-        void AddOption(string automationId, string label, bool hole)
+        void AddOption(string automationId, string label, bool hole, string? initial = null)
         {
             var item = new MenuFlyoutItem { Text = label, Visibility = Visibility.Collapsed };
             AutomationProperties.SetAutomationId(item, automationId);
@@ -42,14 +44,14 @@ public sealed partial class ChatView
                 item.Visibility = !session.IsBusy && ChatPrintableRevisionPolicy.IsSelectable(session.Conversation, message)
                     ? Visibility.Visible : Visibility.Collapsed;
             };
-            item.Click += async (_, _) => await ShowPrintableRevisionAsync(message, hole);
+            item.Click += async (_, _) => await ShowPrintableRevisionAsync(message, hole, initial);
         }
     }
 
-    private async Task ShowPrintableRevisionAsync(ChatMessage message, bool hole)
+    private async Task ShowPrintableRevisionAsync(ChatMessage message, bool hole, string? initialInstruction = null)
     {
         using var scope = TryCapturePrintableRevision(message);
-        if (scope != null) await ShowPrintableRevisionAsync(scope, hole);
+        if (scope != null) await ShowPrintableRevisionAsync(scope, hole, initialInstruction);
     }
 
     private async Task ShowPrintableRevisionAsync(PrintableRevisionScope scope, bool hole, string? initialInstruction = null)
@@ -69,8 +71,8 @@ public sealed partial class ChatView
         content.Children.Add(new TextBlock
         {
             Text = hole
-                ? T("Choose a vertical hole of 4–20 mm. For an offset from the STL bounding box center, try: Add a 5 mm through hole at X=-6 Y=3 mm. The cut is refused if clearance cannot be proved.",
-                    "Scegli un foro verticale da 4 a 20 mm. Per spostarlo rispetto al centro dell’ingombro dello STL, prova: Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm. Il foro viene rifiutato se non c’è spazio verificabile.")
+                ? T("Choose a vertical hole of 4–20 mm. For an offset from the STL bounding box center, try: Add a 5 mm through hole at X=-6 Y=3 mm. The cut is refused if clearance cannot be proved. ‘Remove the last added through hole’ makes a separate copy only when the last added hole can be verified on the reference shape.",
+                    "Scegli un foro verticale da 4 a 20 mm. Per spostarlo rispetto al centro dell’ingombro dello STL, prova: Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm. Il foro viene rifiutato se non c’è spazio verificabile. «Rimuovi l’ultimo foro passante aggiunto» crea una copia separata solo se è possibile verificare l’ultimo foro aggiunto al modello di riferimento.")
                 : T("‘Make it taller’ adds 10%. For a target, try ‘Set height to 42 mm’. For a previously enlarged reference cable clip or phone stand, try ‘Make it 2 mm shorter’. Use ‘Restore the original height’ to keep the current shape and remove its height scaling. The original file stays unchanged.",
                     "«Fallo più alto» aggiunge il 10%. Per una misura precisa, prova «Imposta l’altezza a 42 mm». Per una clip per cavi o un supporto per telefono di riferimento già alzati, prova «Abbassalo di 2 mm». Usa «Ripristina l’altezza iniziale» per mantenere la forma corrente ed eliminare la modifica in altezza. Il file originale non cambia."),
             TextWrapping = TextWrapping.Wrap
@@ -94,12 +96,13 @@ public sealed partial class ChatView
             return;
         }
         string instruction = input.Text;
-        bool supported = hole ? PrintableHoleRevision.TryDiameter(instruction, out _) : PrintableHeightRevision.IsSupported(instruction);
+        bool supported = hole ? PrintableHoleRevision.TryDiameter(instruction, out _) || PrintableHoleRevision.IsRemoveLatestBore(instruction)
+            : PrintableHeightRevision.IsSupported(instruction);
         if (!supported)
         {
             ShowTransientStatus(hole
-                ? T("Specify a centered through hole or an exact X/Y offset, with a diameter of 4–20 mm.",
-                    "Specifica un foro passante centrato oppure coordinate X/Y esatte, con diametro da 4 a 20 mm.")
+                ? T("Specify a centered through hole or an exact X/Y offset, with a diameter of 4–20 mm, or use ‘Remove the last added through hole’.",
+                    "Specifica un foro passante centrato oppure coordinate X/Y esatte, con diametro da 4 a 20 mm, oppure usa «Rimuovi l’ultimo foro passante aggiunto».")
                 : T("Change the height in millimetres or use ‘Restore the original height’.", "Modifica l’altezza in millimetri oppure usa «Ripristina l’altezza iniziale»."));
             return;
         }

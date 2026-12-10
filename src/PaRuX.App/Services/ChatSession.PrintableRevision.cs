@@ -13,7 +13,25 @@ public sealed partial class ChatSession
     {
         Conversation owner = Conversation;
         var (target, needsPosition, resolvedInstruction) = ChatPrintableRevisionPolicy.InspectFollowUp(owner, text);
-        if (target == null) return null;
+        if (target == null)
+        {
+            if (!PrintableHoleRevision.IsRemoveLatestBore(text)) return null;
+            // This exact edit never falls back to a model or to a different historical STL.
+            var command = new ChatMessage { Role = "user", Content = text.Trim(), Route = RouterService.Label(RouteKind.PrintableModel) };
+            var notice = new ChatMessage
+            {
+                Role = "assistant", IsError = true,
+                Content = T("No editable STL is the immediate result in this chat. Select its STL edit action to remove its last added through hole. No change was made.",
+                    "Non c’è uno STL modificabile come ultimo risultato di questa chat. Seleziona la sua azione di modifica STL per rimuovere l’ultimo foro passante aggiunto. Non ho modificato nulla.")
+            };
+            LastRoute = RouteKind.PrintableModel;
+            owner.Messages.Add(command);
+            owner.Messages.Add(notice);
+            Persist();
+            MessageAdded?.Invoke(command);
+            MessageAdded?.Invoke(notice);
+            return Task.CompletedTask;
+        }
         if (!needsPosition) return RevisePrintableAsync(owner, target, resolvedInstruction ?? text);
 
         // A positionless hole request is a local clarification, not a call to Core or a model.
@@ -120,7 +138,8 @@ public sealed partial class ChatSession
             || !ReferenceEquals(attachment, target.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl")))
             return Unavailable();
 
-        return await PrintableModelClient.Current.DesignAsync(instruction, ct, recipe);
+        return await PrintableModelClient.Current.DesignAsync(instruction, ct, recipe,
+            PrintableHoleRevision.IsRemoveLatestBore(instruction) ? receipt : null);
 
         static PrintableModelResponse Unavailable() => new()
         {
