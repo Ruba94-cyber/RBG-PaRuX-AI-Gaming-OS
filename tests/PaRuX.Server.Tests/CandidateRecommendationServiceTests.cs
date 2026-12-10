@@ -177,6 +177,109 @@ public sealed class CandidateRecommendationServiceTests : IDisposable
         Assert.True(_fence.IsLiveExactModel(RecFx.PathOf(_proof.Incumbent), _proof.Incumbent.Identity.LocalSha256));
     }
 
+    [Theory]
+    [InlineData("pin", "manual_pin_scoped")]
+    [InlineData("proof", "intent_rejected")]
+    [InlineData("gaming", "gaming_active")]
+    [InlineData("stop", "server_stopping")]
+    [InlineData("cancel", "cancelled_before_load")]
+    [InlineData("foreign_reference", "incumbent_not_admissible")]
+    [InlineData("pending_displaced", "stale_generation")]
+    public async Task A_new_refusal_after_pending_never_loads_stops_or_restores_a_runtime(string change, string expected)
+    {
+        using var request = new CancellationTokenSource();
+        CandidateProofSide incumbent = _proof.Incumbent;
+        CandidateUtilityComparisonProof other = RecFx.Proof("org/second", "second.gguf", 'c',
+            "org/baseline", "baseline.gguf", 'b');
+        const string pinFile = "user.gguf";
+        var service = Service(point =>
+        {
+            if (point != "after_pending") return;
+            switch (change)
+            {
+                case "pin":
+                    CapabilityRoutingPreferenceStore.Set("standard", "balanced", new SetScopedRoutingOverrideRequest
+                    {
+                        Mode = "force", CandidateKey = new string('a', 64), Revision = new string('b', 40),
+                        ManagedFileName = pinFile
+                    }, _root);
+                    break;
+                case "proof": _proofs.SnapshotCurrent = false; break;
+                case "gaming": _runtime.Gaming = true; break;
+                case "stop": _runtime.Stop = true; break;
+                case "cancel": request.Cancel(); break;
+                case "foreign_reference": _runtime.Serve(other.Challenger); break;
+                case "pending_displaced":
+                    CandidateRecommendationPending pending = _store.Load().Pending!;
+                    Assert.True(_store.TryAbortPending(1, pending.TransactionId));
+                    Assert.True(_store.TryBeginPending(2, Guid.NewGuid(), other, Admission(incumbent), Checks(incumbent)));
+                    break;
+            }
+        });
+
+        RecommendationTransitionResult result = await Promote(service, ct: request.Token);
+
+        Assert.Equal(RecommendationTransitionResult.Refused, result.Outcome);
+        Assert.Equal(expected, result.Reason);
+        Assert.Null(result.RuntimeRestored);
+        Assert.Empty(_runtime.Loads);
+        Assert.Equal(0, _runtime.Stops);
+        CandidateRecommendationSnapshot after = _store.Load();
+        Assert.Null(after.Active);
+        if (change == "pending_displaced")
+        {
+            Assert.Equal(3, after.Generation);
+            Assert.Equal(other.ProofSha256, after.Pending?.Proof.ProofSha256);
+        }
+        else
+        {
+            Assert.Equal(2, after.Generation);
+            Assert.Null(after.Pending);
+        }
+        CandidateProofSide expectedLive = change == "foreign_reference" ? other.Challenger : incumbent;
+        Assert.True(_fence.IsLiveExactModel(RecFx.PathOf(expectedLive), expectedLive.Identity.LocalSha256));
+        if (change == "pin")
+            Assert.Equal("manual_pin_scoped", ManualSelectionGate.GetUserPinReason("standard", "balanced", _root));
+    }
+
+    [Theory]
+    [InlineData("proof", "intent_rejected")]
+    [InlineData("stop", "server_stopping")]
+    [InlineData("cancel", "cancelled_before_load")]
+    public async Task Rollback_authority_retired_after_pending_never_dispatches_a_load(string change, string expected)
+    {
+        using var request = new CancellationTokenSource();
+        Assert.True((await Promote(Service())).IsCommitted);
+        CandidateUtilityComparisonProof next = RecFx.Proof("org/next", "next.gguf", 'c',
+            "org/challenger", "challenger.gguf", 'a');
+        _proofs.Proof = next;
+        Assert.True((await Service().PromoteAsync(next.Challenger.Identity.CandidateKey, "next.gguf", 2,
+            true, CancellationToken.None)).IsCommitted);
+        string[] previousLoads = _runtime.Loads.ToArray();
+        CandidateRecommendationSnapshot before = _store.Load();
+
+        RecommendationTransitionResult refused = await Service(point =>
+        {
+            if (point != "after_pending") return;
+            if (change == "proof") _proofs.PolicyCurrent = false;
+            if (change == "stop") _runtime.Stop = true;
+            if (change == "cancel") request.Cancel();
+        }).RollbackAsync(before.Generation, true, request.Token);
+
+        Assert.Equal(RecommendationTransitionResult.Refused, refused.Outcome);
+        Assert.Equal(expected, refused.Reason);
+        Assert.Null(refused.RuntimeRestored);
+        Assert.Equal(previousLoads, _runtime.Loads.ToArray());
+        Assert.Equal(0, _runtime.Stops);
+        CandidateRecommendationSnapshot after = _store.Load();
+        Assert.Null(after.Pending);
+        Assert.Equal(before.Active!.Proof.ProofSha256, after.Active?.Proof.ProofSha256);
+        Assert.Equal(before.Active.PromotedUtc, after.Active?.PromotedUtc);
+        Assert.Equal(before.Previous!.Proof.ProofSha256, after.Previous?.Proof.ProofSha256);
+        Assert.Equal(before.Previous.PromotedUtc, after.Previous?.PromotedUtc);
+        Assert.True(_fence.IsLiveExactModel(RecFx.PathOf(next.Challenger), next.Challenger.Identity.LocalSha256));
+    }
+
     [Fact]
     public async Task Promote_commits_Active_with_the_challenger_live_and_writes_no_pin_or_role_assignment()
     {

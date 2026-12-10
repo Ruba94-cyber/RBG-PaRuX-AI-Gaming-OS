@@ -64,6 +64,7 @@ public static class CandidateReasonText
             case "commit_rejected": return "A final check failed (evidence, settings or the running model changed), so the new model was not adopted and the previous one was restored where possible.";
             case "challenger_load_failed": return "The new model could not be loaded safely, so it was not adopted and the previous model was restored where possible.";
             case "challenger_unhealthy": return "The new model started but did not respond in time, so it was not adopted and the previous model was restored where possible.";
+            case "cancelled_before_load": return "The change was cancelled before it requested a model switch. The running model was left alone.";
             case "cancelled": return "The change was cancelled before it completed; the previous model was restored where possible.";
             case "no_current_recommendation": return "There is no current recommendation to stop using.";
             case "withdraw_auto_enabled": return "Turn off automatic promotion in Model Hub settings before removing this recommendation.";

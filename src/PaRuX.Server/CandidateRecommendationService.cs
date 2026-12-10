@@ -281,7 +281,7 @@ internal sealed class CandidateRecommendationService
 
             return await RunLoadAndCommitAsync(writer, transaction, expectedGeneration + 1, proof,
                 liveBefore: proof.Incumbent, target: proof.Challenger,
-                targetPath: challengerPath, incumbentPath, checks, cancellationToken).ConfigureAwait(false);
+                targetPath: challengerPath, incumbentPath, admission, checks, cancellationToken).ConfigureAwait(false);
         }
         finally { _single.Release(); }
     }
@@ -350,7 +350,7 @@ internal sealed class CandidateRecommendationService
 
             return await RunLoadAndCommitAsync(writer, transaction, expectedGeneration + 1, target,
                 liveBefore: active.Challenger, target: target.Challenger,
-                targetPath: ManagedPath(target.Challenger), livePath, RollbackChecks(), cancellationToken)
+                targetPath: ManagedPath(target.Challenger), livePath, admission, RollbackChecks(), cancellationToken)
                 .ConfigureAwait(false);
         }
         finally { _single.Release(); }
@@ -359,13 +359,16 @@ internal sealed class CandidateRecommendationService
     private async Task<RecommendationTransitionResult> RunLoadAndCommitAsync(IAsyncDisposable writer, Guid transaction,
         long pendingGeneration, CandidateUtilityComparisonProof pendingProof,
         CandidateProofSide liveBefore, CandidateProofSide target, string targetPath, string liveBeforePath,
-        RecommendationTransitionChecks checks, CancellationToken cancellationToken)
+        CandidateLaunchAdmission beforeAdmission, RecommendationTransitionChecks checks, CancellationToken cancellationToken)
     {
+        // Pending records intent, not permission to swap. If this final pre-dispatch observation
+        // refuses, no target load was requested: do not stop or restore any runtime.
+        string? refusal = CheckBeforeLoad(transaction, pendingGeneration, pendingProof, liveBefore,
+            beforeAdmission, checks, cancellationToken);
+        if (refusal is not null) return AbortBeforeLoad(transaction, pendingGeneration, refusal);
+
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!checks.HasCurrentAuthority())
-                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, AutomaticAuthorityRequired);
             RuntimeLoadResult loaded = await _runtime.LoadExactAsync(writer, _role, target.Identity.CandidateKey, targetPath,
                 target.Identity.LocalSha256, cancellationToken).ConfigureAwait(false);
             if (!loaded.Success)
@@ -401,6 +404,59 @@ internal sealed class CandidateRecommendationService
         {
             return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "transition_error");
         }
+    }
+
+    private string? CheckBeforeLoad(Guid transaction, long pendingGeneration, CandidateUtilityComparisonProof proof,
+        CandidateProofSide incumbent, CandidateLaunchAdmission admission, RecommendationTransitionChecks checks,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (cancellationToken.IsCancellationRequested) return "cancelled_before_load";
+            CandidateRecommendationSnapshot current = _store.Load();
+            if (current.Generation != pendingGeneration || current.Pending is not { } pending
+                || pending.TransactionId != transaction || pending.ExpectedGeneration != pendingGeneration - 1
+                || pending.Proof.ProofSha256 != proof.ProofSha256)
+                return "stale_generation";
+            if (!checks.ProofSnapshotCurrent(proof)) return "intent_rejected";
+            if (ManualSelectionGate.GetUserPinReason(_role, _profile, _pinRoot) is { } pin) return pin;
+            TextLaunchDescriptor? now = checks.ReadFence();
+            if (now is null || now.Fingerprint != admission.ConfigurationFingerprint || now.Backend != admission.Backend
+                || !CandidateLaunchScope.SamePath(now.ModelPath, admission.ModelPath)
+                || !checks.LiveModelIsExact(admission.ModelPath, incumbent.Identity.LocalSha256))
+                return "incumbent_not_admissible";
+            if (!checks.HasCurrentAuthority()) return AutomaticAuthorityRequired;
+            if (_runtime.StopRequested) return "server_stopping";
+            if (_runtime.GamingActive) return "gaming_active";
+            return cancellationToken.IsCancellationRequested ? "cancelled_before_load" : null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or InvalidOperationException)
+        {
+            return "intent_rejected";
+        }
+    }
+
+    private RecommendationTransitionResult AbortBeforeLoad(Guid transaction, long pendingGeneration, string reason)
+    {
+        // Only this generation/transaction may be cleared. An unrelated transition is never
+        // aborted; a failed write leaves its Pending record for the existing reconciler.
+        long generation = pendingGeneration;
+        try
+        {
+            if (_store.TryAbortPending(pendingGeneration, transaction))
+                return Refuse(reason, checked(pendingGeneration + 1));
+            CandidateRecommendationSnapshot current = _store.Load();
+            generation = current.Generation;
+            if (current.Pending?.TransactionId != transaction)
+                return Refuse(reason, generation);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or InvalidOperationException)
+        {
+            // No dispatch was made, including when we cannot confirm removal of Pending.
+        }
+        return Refuse(reason + "_pending_abort_failed", generation);
     }
 
     /// <summary>Abort Pending by CAS first, then restore the model that must be live, if Gaming/STOP allow.</summary>

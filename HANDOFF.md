@@ -1,3 +1,16 @@
+## 2026-12-10 -- Recheck exact model promotion intent before dispatch
+
+- This commit (base `6c21785`) rechecks its durable Pending proof,
+  exact admitted incumbent runtime, manual pin and current authority
+  before promotion or rollback can request a load. An observed
+  revocation refuses and aborts only its own Pending without stopping,
+  restoring or loading a model. Post-dispatch recovery and final CAS
+  still apply. The snapshot does not claim atomic OS launch.
+- Sixteen explicitly named source-linked transition cases and seven
+  plan contracts passed. The baseline reproduced ten regressions.
+  No native runtime, model inference, public lookup or change to the
+  owner's AUTO authority was made.
+
 ## 2026-12-10 -- Bind new direct display restore points to the original monitor
 
 - This commit (base `3f60145`) pins a unique strong identity when
