@@ -54,6 +54,37 @@ public sealed class PrintableStlViewportTests
         public override int ReadByte() => throw new InvalidOperationException("A cancelled read must not probe EOF.");
     }
 
+    [Fact]
+    public void Glb_comparison_camera_keeps_the_same_wire_pixel_under_a_wheel_anchor()
+    {
+        const int edge = 128;
+        var scene = PrintableStlViewport.FromGlbMesh([new(-1, 0, 0), new(1, 0, 0), new(0, 0, -1)], [0, 1, 2]);
+        var proposed = PrintableStlViewport.FromGlbMesh([new(-2, 0, 0), new(2, 0, 0), new(0, 0, -1)], [0, 1, 2]);
+        Vector2 pan = new(0, 6);
+        // Both models share the wider comparison span. This point lies on their common base edge.
+        Vector2 anchor = new(78, 80.4f);
+        Vector2 nextPan = PrintableStlViewport.PanForAnchoredZoom(edge, edge, pan, anchor, 1, 1.4f);
+        var before = new byte[edge * edge * 4];
+        var after = new byte[before.Length];
+        scene.RenderComparisonInto(proposed, before, edge, edge, 0, 0, 1, pan);
+        scene.RenderComparisonInto(proposed, after, edge, edge, 0, 0, 1.4f, nextPan);
+        int pixel = ((int)anchor.Y * edge + (int)anchor.X) * 4;
+        Assert.True(before[pixel] > 28);
+        Assert.Equal(before[pixel], after[pixel]);
+    }
+
+    [Fact]
+    public void Glb_shared_panel_passes_image_space_anchor_and_effective_zoom_into_the_camera()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "LocalGlbPreviewPanel.cs"));
+        Assert.Contains("var wheelPoint = e.GetCurrentPoint(image);", view);
+        Assert.Contains("pan = PrintableStlViewport.PanForAnchoredZoom(width, height, pan,", view);
+        Assert.Contains("wheelPoint.Position.Y), (float)priorZoom, (float)zoom.Value);", view);
+    }
+
     private static PrintableMesh Mesh()
     {
         var (mesh, _) = PrintableStlBuilder.Build([new("add", "box", 0, 0, 0, 27, 21, 5)]);

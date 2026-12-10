@@ -1,3 +1,16 @@
+## 2026-12-10 -- Anchor GLB wheel zoom to the pointer
+
+- This commit (base `64e85f6`) applies the existing
+  bounded camera anchor to the shared GLB preview.
+  Wheel zoom uses the exact image-space pointer and
+  effective slider value, including original/proposed
+  comparison. Geometry, receipt and save authority do not change.
+- 29 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. This covered a
+  synthetic rendered comparison pixel and a source wiring
+  assertion that failed on baseline. Two C# files parsed
+  cleanly. Native pointer behavior and DPI remain NOT RUN.
+
 ## 2026-12-10 -- Use fresh reference evidence for each comparative run
 
 - This commit (base `9d5f2735`) assigns each child

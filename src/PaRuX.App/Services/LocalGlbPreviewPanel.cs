@@ -105,9 +105,14 @@ internal static class LocalGlbPreviewPanel
         image.PointerCaptureLost += EndDrag;
         image.PointerWheelChanged += (_, e) =>
         {
-            int delta = e.GetCurrentPoint(image).Properties.MouseWheelDelta;
+            var wheelPoint = e.GetCurrentPoint(image);
+            int delta = wheelPoint.Properties.MouseWheelDelta;
             if (delta == 0) return;
-            zoom.Value = Math.Clamp(zoom.Value * (delta > 0 ? 1.1 : 1 / 1.1), zoom.Minimum, zoom.Maximum);
+            double priorZoom = zoom.Value;
+            zoom.Value = Math.Clamp(priorZoom * (delta > 0 ? 1.1 : 1 / 1.1), zoom.Minimum, zoom.Maximum);
+            // Use the effective slider value, including any coercion, for the shared comparison camera.
+            pan = PrintableStlViewport.PanForAnchoredZoom(width, height, pan,
+                new((float)wheelPoint.Position.X, (float)wheelPoint.Position.Y), (float)priorZoom, (float)zoom.Value);
             e.Handled = true;
         };
         Draw();
