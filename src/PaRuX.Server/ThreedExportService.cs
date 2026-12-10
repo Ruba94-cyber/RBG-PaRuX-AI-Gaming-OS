@@ -10,22 +10,24 @@ namespace PaRuX.Server;
 public sealed class ThreedExportService
 {
     private readonly Func<string> _allowedRootProvider;
+    private readonly bool _useOwnerQuota;
 
     public ThreedExportService()
-        : this(() => Path.Combine(PaRuXDataRoot.Path, "generated", "3d"))
+        : this(() => Path.Combine(PaRuXDataRoot.Path, "generated", "3d"), useOwnerQuota: true)
     {
     }
 
     internal ThreedExportService(string allowedRoot)
-        : this(() => allowedRoot)
+        : this(() => allowedRoot, useOwnerQuota: false)
     {
         if (string.IsNullOrWhiteSpace(allowedRoot))
             throw new ArgumentException("Allowed root directory is required.", nameof(allowedRoot));
     }
 
-    private ThreedExportService(Func<string> allowedRootProvider)
+    private ThreedExportService(Func<string> allowedRootProvider, bool useOwnerQuota)
     {
         _allowedRootProvider = allowedRootProvider;
+        _useOwnerQuota = useOwnerQuota;
     }
 
     public async Task<ThreedExportResponse> ExportAsync(ThreedExportRequest request, CancellationToken ct)
@@ -62,7 +64,9 @@ public sealed class ThreedExportService
         string baseName = SanitizeBaseName(request.OutputFileName, Path.GetFileNameWithoutExtension(resolvedSource));
         string outputFileName = baseName + extension;
         string outputPath = Path.Combine(allowedRoot, outputFileName);
-        await PublishExportAsync(outputPath, allowedRoot, exportedBytes, ct).ConfigureAwait(false);
+        await PublishExportAsync(outputPath, allowedRoot, exportedBytes, ct,
+            admitStagedOutput: _useOwnerQuota ? (staged, stagedBytes, token) => ManagedDesktopStorageQuota.Require3dPublication(
+                PaRuXDataRoot.Path, staged, outputPath, replaceDestination: true, stagedBytes, token) : null).ConfigureAwait(false);
 
         return new ThreedExportResponse
         {
@@ -78,7 +82,8 @@ public sealed class ThreedExportService
     }
 
     internal static async Task PublishExportAsync(string outputPath, string allowedRoot,
-        ReadOnlyMemory<byte> bytes, CancellationToken ct, Action? beforeCommitForTests = null)
+        ReadOnlyMemory<byte> bytes, CancellationToken ct, Action? beforeCommitForTests = null,
+        Action<string, long, CancellationToken>? admitStagedOutput = null)
     {
         ct.ThrowIfCancellationRequested();
         EnsureStrictlyInsideRoot(outputPath, allowedRoot);
@@ -98,6 +103,8 @@ public sealed class ThreedExportService
                 await stream.FlushAsync(ct).ConfigureAwait(false);
             }
             beforeCommitForTests?.Invoke();
+            ct.ThrowIfCancellationRequested();
+            admitStagedOutput?.Invoke(partial, bytes.Length, ct);
             ct.ThrowIfCancellationRequested();
             EnsureStrictlyInsideRoot(outputPath, allowedRoot);
             EnsureNotReparsePoint(allowedRoot);

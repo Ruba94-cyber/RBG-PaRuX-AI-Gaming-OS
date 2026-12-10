@@ -1,3 +1,17 @@
+## 2026-12-10 -- Enforce the persisted owner quota before staged 3D publication
+
+- This commit (base `d93fc1d`) shares one 3D output category
+  between Desktop totals and both Core staged publishers.
+  Core reads the bounded persisted quota, samples the exact
+  staged length and only credits the exact overwritten
+  output. A changed or unreadable limit refuses publication.
+  External model weights are excluded, and the checks do
+  not reserve storage or establish atomic filesystem identity.
+- Twenty-five explicitly named local checks (including both
+  stage paths and prior publication regressions) and seven
+  plan contracts passed. Five sources parsed. Native NTFS,
+  portable/Corporate paths, and live 3D were NOT RUN.
+
 ## 2026-12-10 -- Preserve RAG citations when an identical copy appears during an incomplete scan
 
 - This commit (base `0aba9da`) requires positive absence

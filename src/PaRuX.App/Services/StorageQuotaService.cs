@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using PaRuX.Models;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
@@ -24,13 +25,13 @@ namespace PaRuX.Services
 
     public static class StorageQuotaService
     {
-        public const int MaximumQuotaGigabytes = 400;
+        public const int MaximumQuotaGigabytes = ManagedDesktopStorageQuota.MaximumGigabytes;
 
         public static long QuotaBytes
         {
             get
             {
-                int gb = Math.Clamp(SettingsStore.Current.Data.StorageQuotaGigabytes, 10, MaximumQuotaGigabytes);
+                int gb = Math.Clamp(SettingsStore.Current.Data.StorageQuotaGigabytes, ManagedDesktopStorageQuota.MinimumGigabytes, MaximumQuotaGigabytes);
                 return gb * 1024L * 1024L * 1024L;
             }
         }
@@ -41,12 +42,10 @@ namespace PaRuX.Services
             // Match GetBreakdown's managed categories. Scanning the whole PaRuX root here also
             // traversed multi-gigabyte AI runtimes/models that have their own storage budget,
             // adding tens of seconds after every completed image before its file appeared.
-            return DirectorySize(AppPaths.HistoryDir)
-                + DirectorySize(AppPaths.AttachmentsDir)
-                + DirectorySize(AppPaths.GeneratedImagesDir)
-                + DirectorySize(AppPaths.GeneratedVideosDir)
-                + DirectorySize(AppPaths.GeneratedAudioDir)
-                + DirectorySize(AppPaths.BackupsDir);
+            long total = 0;
+            foreach (var category in ManagedDesktopStorageQuota.Categories(AppPaths.PaRuXRoot))
+                total += DirectorySize(category.Path);
+            return total;
         }
 
         public static void EnsureCapacity(long additionalBytes)
@@ -91,12 +90,8 @@ namespace PaRuX.Services
                 breakdown.ManagedBytes += bytes;
             }
 
-            AddCategory("Conversation history", AppPaths.HistoryDir);
-            AddCategory("Attachments", AppPaths.AttachmentsDir);
-            AddCategory("Generated images", AppPaths.GeneratedImagesDir);
-            AddCategory("Generated videos", AppPaths.GeneratedVideosDir);
-            AddCategory("Generated audio", AppPaths.GeneratedAudioDir);
-            AddCategory("Backups", AppPaths.BackupsDir);
+            foreach (var category in ManagedDesktopStorageQuota.Categories(AppPaths.PaRuXRoot))
+                AddCategory(category.Name, category.Path);
 
             string? externalModelsDir = TryLocateExternalModelsDir();
             if (externalModelsDir != null)

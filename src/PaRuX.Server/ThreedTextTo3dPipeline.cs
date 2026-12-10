@@ -20,6 +20,7 @@ public sealed class ThreedTextTo3dPipeline
     private readonly Func<ThreedGenerateRequest, CancellationToken, Task<ThreedGenerateResponse>> _generateMesh;
     private readonly Func<bool> _isGamingActive;
     private readonly Func<string> _outputDirectoryProvider;
+    private readonly bool _useOwnerQuota;
 
     public ThreedTextTo3dPipeline(
         MediaGenerationService mediaGeneration,
@@ -31,7 +32,7 @@ public sealed class ThreedTextTo3dPipeline
             (req, ct) => mediaGeneration.GenerateAsync(req, null, ct),
             threedService.GenerateAsync,
             () => runtime.GamingMode,
-            () => Path.Combine(PaRuXDataRoot.Path, "generated", "3d"))
+            () => Path.Combine(PaRuXDataRoot.Path, "generated", "3d"), useOwnerQuota: true)
     {
     }
 
@@ -43,7 +44,7 @@ public sealed class ThreedTextTo3dPipeline
         string outputDirectory,
         Func<CancellationToken, Task<bool>>? verifyDepthInputs = null)
         : this(getThreedStatus, verifyDepthInputs ?? (_ => Task.FromResult(true)),
-            generateImage, generateMesh, isGamingActive, () => outputDirectory)
+            generateImage, generateMesh, isGamingActive, () => outputDirectory, useOwnerQuota: false)
     {
     }
 
@@ -53,7 +54,7 @@ public sealed class ThreedTextTo3dPipeline
         Func<MediaJobRequest, CancellationToken, Task<MediaAsset>> generateImage,
         Func<ThreedGenerateRequest, CancellationToken, Task<ThreedGenerateResponse>> generateMesh,
         Func<bool> isGamingActive,
-        Func<string> outputDirectoryProvider)
+        Func<string> outputDirectoryProvider, bool useOwnerQuota)
     {
         _getThreedStatus = getThreedStatus;
         _verifyDepthInputs = verifyDepthInputs;
@@ -61,6 +62,7 @@ public sealed class ThreedTextTo3dPipeline
         _generateMesh = generateMesh;
         _isGamingActive = isGamingActive;
         _outputDirectoryProvider = outputDirectoryProvider;
+        _useOwnerQuota = useOwnerQuota;
     }
 
     public async Task<ThreedTextTo3dResponse> GenerateAsync(
@@ -164,7 +166,9 @@ public sealed class ThreedTextTo3dPipeline
         string outputDir = Path.GetFullPath(_outputDirectoryProvider());
         string fileName = "text3d_" + Guid.NewGuid().ToString("N") + ".glb";
         string savedPath = Path.Combine(outputDir, fileName);
-        await PublishGeneratedGlbAsync(savedPath, glbBytes, EnsureNotGaming, ct).ConfigureAwait(false);
+        await PublishGeneratedGlbAsync(savedPath, glbBytes, EnsureNotGaming, ct,
+            _useOwnerQuota ? (staged, stagedBytes, token) => ManagedDesktopStorageQuota.Require3dPublication(
+                PaRuXDataRoot.Path, staged, savedPath, replaceDestination: false, stagedBytes, token) : null).ConfigureAwait(false);
 
         totalSw.Stop();
         progress?.Report(new ThreedPipelineProgress("completed", 100, "Text-to-3D generation completed."));
@@ -183,7 +187,7 @@ public sealed class ThreedTextTo3dPipeline
     }
 
     internal static async Task PublishGeneratedGlbAsync(string destinationPath, ReadOnlyMemory<byte> bytes,
-        Action requireAdmission, CancellationToken ct)
+        Action requireAdmission, CancellationToken ct, Action<string, long, CancellationToken>? admitStagedOutput = null)
     {
         ct.ThrowIfCancellationRequested();
         requireAdmission();
@@ -200,6 +204,7 @@ public sealed class ThreedTextTo3dPipeline
                 await stream.FlushAsync(ct).ConfigureAwait(false);
             }
             ct.ThrowIfCancellationRequested();
+            admitStagedOutput?.Invoke(partial, bytes.Length, ct);
             requireAdmission();
             ct.ThrowIfCancellationRequested();
             File.Move(partial, destinationPath, overwrite: false);
