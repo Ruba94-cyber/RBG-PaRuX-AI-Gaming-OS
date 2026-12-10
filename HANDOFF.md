@@ -1,3 +1,17 @@
+## 2026-12-10 -- Reveal the keyboard selection in the Command Palette
+
+- This commit (base `d9198dcc`) scrolls a new keyboard
+  selection into view while leaving focus in the search
+  field. A clamped edge does not scroll repeatedly, and
+  an arrow never invokes the selected command. Ordering
+  and command dispatch are unchanged.
+- 13 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Both new checks
+  failed on baseline. The exact keyboard handler ran in
+  an inert fixture; two C# files parsed cleanly. Native
+  WinUI focus, scrolling, and 100/125/150% DPI remain
+  NOT RUN.
+
 ## 2026-12-10 -- Stop cancelled managed RAG query embeddings
 
 - This commit (base `f1217c4`) checks cancellation

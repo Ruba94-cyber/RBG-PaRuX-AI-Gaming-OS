@@ -41,4 +41,24 @@ public sealed class CommandPaletteFilterTests
     [Fact]
     public void Matching_is_case_insensitive_and_ignores_punctuation_in_titles() =>
         Assert.Contains("Open Playnite Console (Fullscreen)", Run("FULLSCREEN"));
+
+    [Fact]
+    public void Search_arrow_navigation_reveals_its_selection_without_moving_focus_or_invoking_it()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "MainWindow.CommandPalette.cs"));
+        int start = view.IndexOf("search.KeyDown +=", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        int enter = view.IndexOf("else if (e.Key == VirtualKey.Enter)", start, StringComparison.Ordinal);
+        Assert.True(enter > start);
+        string arrows = view[start..enter];
+        int select = arrows.IndexOf("list.SelectedIndex = next;", StringComparison.Ordinal);
+        Assert.True(select >= 0);
+        Assert.True(arrows.IndexOf("list.ScrollIntoView(item);", StringComparison.Ordinal) > select);
+        Assert.Contains("if (next != previous)", arrows, StringComparison.Ordinal);
+        Assert.DoesNotContain(".Focus(", arrows, StringComparison.Ordinal);
+        Assert.DoesNotContain("Run(", arrows, StringComparison.Ordinal);
+    }
 }

@@ -158,8 +158,20 @@ namespace PaRuX
                 search.TextChanged += (_, _) => Refresh();
                 search.KeyDown += (_, e) =>
                 {
-                    if (e.Key == VirtualKey.Down && list.Items.Count > 0) { list.SelectedIndex = Math.Min(list.Items.Count - 1, list.SelectedIndex + 1); e.Handled = true; }
-                    else if (e.Key == VirtualKey.Up && list.Items.Count > 0) { list.SelectedIndex = Math.Max(0, list.SelectedIndex - 1); e.Handled = true; }
+                    if ((e.Key == VirtualKey.Down || e.Key == VirtualKey.Up) && list.Items.Count > 0)
+                    {
+                        int previous = list.SelectedIndex;
+                        int next = e.Key == VirtualKey.Down
+                            ? Math.Min(list.Items.Count - 1, previous + 1)
+                            : Math.Max(0, previous - 1);
+                        if (next != previous)
+                        {
+                            list.SelectedIndex = next;
+                            // Focus stays in search; explicitly reveal the newly selected command.
+                            if (list.SelectedItem is ListViewItem item) list.ScrollIntoView(item);
+                        }
+                        e.Handled = true;
+                    }
                     else if (e.Key == VirtualKey.Enter) { Run((list.SelectedItem as ListViewItem)?.Tag as PaletteCommand); e.Handled = true; }
                 };
                 list.ItemClick += (_, e) => Run((e.ClickedItem as ListViewItem)?.Tag as PaletteCommand);
