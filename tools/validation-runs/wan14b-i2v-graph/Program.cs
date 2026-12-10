@@ -9,11 +9,13 @@ if (!NativeWindowsAmd64.IsSupported())
     return 2;
 }
 
-bool speech = args.Length > 0 && args[0] == "--speech";
-if (args.Length != (speech ? 6 : 4))
+bool verifySpeech = args.Length > 0 && args[0] == "--verify-speech";
+bool speech = verifySpeech || (args.Length > 0 && args[0] == "--speech");
+if (args.Length != (verifySpeech ? 7 : speech ? 6 : 4))
 {
     Console.Error.WriteLine("Usage: <ComfyUI directory> <existing input image basename> <validation id> <new output JSON path>");
     Console.Error.WriteLine("  or: --speech <ComfyUI directory> <existing input image basename> <existing input WAV basename> <validation id> <new output JSON path>");
+    Console.Error.WriteLine("  or: --verify-speech <ComfyUI directory> <start image basename> <input WAV basename> <validation id> <existing graph JSON> <saved receipt JSON>");
     return 2;
 }
 
@@ -26,8 +28,7 @@ bool ownsTemporary = false;
 try
 {
     var request = speech
-        ? Wan14BSpeechValidationGraph.Prepare(args[4], imageName, args[3],
-            "A fictional illustrated presenter speaking, with a steady camera.", 7)
+        ? Wan14BSpeechValidationGraph.PrepareValidationRun(args[4], imageName, args[3])
         : Wan14BImageValidationGraph.Prepare(args[2], imageName,
             "A blue ceramic mug on a white table, camera slowly moves to the right.", 640, 352, 17, 7);
     string root = OrdinaryLocalPath(args[speech ? 1 : 0], directory: true);
@@ -45,6 +46,17 @@ try
     }
     else if (startImage.Length is < 16 or > 16 * 1024 * 1024 || !HasSupportedImageHeader(startImage, Path.GetExtension(input)))
         throw new InvalidDataException("A bounded supported start-image header is required.");
+
+    if (verifySpeech)
+    {
+        FileStream graph = OpenLeased(OrdinaryLocalPath(outputPath, directory: false));
+        files.Add(graph);
+        FileStream receipt = OpenLeased(OrdinaryLocalPath(args[6], directory: false));
+        files.Add(receipt);
+        Wan14BSpeechValidationGraph.VerifyInputReceipt(speechInputs!, args[4], imageName, args[3], graph, receipt);
+        Console.WriteLine("PASS: saved receipt matches the exact validation graph and staged image and speech bytes. No render was started.");
+        return 0;
+    }
 
     string output = Path.GetFullPath(outputPath);
     if (!Path.IsPathFullyQualified(outputPath) || !string.Equals(Path.GetExtension(output), ".json", StringComparison.OrdinalIgnoreCase)
@@ -87,7 +99,9 @@ try
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
 {
     // Do not echo paths or arbitrary exception content into a release-validation report.
-    Console.Error.WriteLine("BLOCKED: the validation graph was not written. Check exact local asset pins, media inputs and the new output path.");
+    Console.Error.WriteLine(verifySpeech
+        ? "BLOCKED: the saved receipt could not be verified against the exact local graph and media inputs."
+        : "BLOCKED: the validation graph was not written. Check exact local asset pins, media inputs and the new output path.");
     return 2;
 }
 finally

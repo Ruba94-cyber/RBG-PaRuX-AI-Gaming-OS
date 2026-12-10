@@ -1,3 +1,15 @@
+## 2026-12-10 -- Recheck the exact two Wan sound-to-video inputs before validation
+
+- This commit (base `f474362`) adds the offline validation CLI mode
+  `--verify-speech`. Save the initial `--speech` output JSON receipt
+  line as UTF-8. Recheck it against the immutable CLI graph and the
+  exact staged image and speech WAV. A rewritten graph is refused
+  even with a matching replacement receipt. No model assets are read
+  by recheck; it neither starts a renderer nor enables the route.
+- Fifteen named direct Roslyn checks and seven plan contracts passed;
+  direct CLI compile had zero diagnostics. Native Windows file leases,
+  ComfyUI submission and sound-to-video inference: NOT RUN.
+
 ## 2026-12-10 -- Place a Chat GLB on the ground without moving it sideways
 
 - This commit (base `bd756d9`) adds an opt-in ground placement

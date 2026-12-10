@@ -163,6 +163,79 @@ public sealed class Wan14BSpeechValidationGraphTests
         Assert.Throws<InvalidDataException>(() => Observe(InertPngHeader(), speech));
     }
 
+    [Theory]
+    [InlineData("none")]
+    [InlineData("image")]
+    [InlineData("audio")]
+    [InlineData("graph")]
+    [InlineData("graph with rewritten receipt")]
+    [InlineData("wrong input names")]
+    public void Recheck_accepts_only_the_same_media_and_exact_prepared_graph(string changed)
+    {
+        byte[] visual = InertPngHeader();
+        byte[] speech = OneSecondWav();
+        JsonObject graph = Wan14BSpeechValidationGraph.PrepareValidationRun("synthetic-v1", "reference.png", "sample.wav");
+        byte[] files = JsonSerializer.SerializeToUtf8Bytes(graph, new JsonSerializerOptions { WriteIndented = true });
+        var original = Observe(visual, speech);
+        string reference = "reference.png";
+        byte[] receipt = System.Text.Encoding.UTF8.GetBytes(Wan14BSpeechValidationGraph.InputReceipt(original, files));
+        switch (changed)
+        {
+            case "image": visual[^1] ^= 0x11; break;
+            case "audio": speech[^1] ^= 0x11; break;
+            case "graph":
+            case "graph with rewritten receipt":
+                // Same length, still parseable, but not the exact generated graph.
+                Assert.Equal((byte)'}', files[^1]);
+                int at = Array.IndexOf(files, (byte)'S');
+                Assert.True(at >= 0);
+                files[at] = (byte)'s';
+                if (changed == "graph with rewritten receipt")
+                    receipt = System.Text.Encoding.UTF8.GetBytes(Wan14BSpeechValidationGraph.InputReceipt(original, files));
+                break;
+            case "wrong input names":
+                reference = "different.png";
+                break;
+        }
+
+        using var graphStream = new MemoryStream(files, writable: false);
+        using var receiptStream = new MemoryStream(receipt, writable: false);
+        void Recheck() => Wan14BSpeechValidationGraph.VerifyInputReceipt(
+            Observe(visual, speech), "synthetic-v1", reference, "sample.wav", graphStream, receiptStream);
+
+        if (changed == "none") Recheck();
+        else Assert.Throws<InvalidDataException>(Recheck);
+    }
+
+    [Theory]
+    [InlineData("duplicate")]
+    [InlineData("oversized")]
+    [InlineData("extra")]
+    [InlineData("wrong claim")]
+    [InlineData("reformatted")]
+    public void Recheck_requires_the_same_bounded_path_free_receipt_contract(string changed)
+    {
+        JsonObject graph = Wan14BSpeechValidationGraph.PrepareValidationRun("synthetic-v1", "reference.png", "sample.wav");
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(graph, new JsonSerializerOptions { WriteIndented = true });
+        var inputs = Observe(InertPngHeader(), OneSecondWav());
+        string prior = Wan14BSpeechValidationGraph.InputReceipt(inputs, bytes);
+        string receipt = changed switch
+        {
+            "duplicate" => prior.Replace("{\"schemaVersion\":1,", "{\"schemaVersion\":1,\"schemaVersion\":1,", StringComparison.Ordinal),
+            "oversized" => prior + new string(' ', 4096),
+            "extra" => prior[..^1] + ",\"extra\":\"ignored?\"}",
+            "wrong claim" => prior.Replace("NOT RUN", "PASS", StringComparison.Ordinal),
+            "reformatted" => JsonNode.Parse(prior)!.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n",
+            _ => throw new InvalidOperationException()
+        };
+        using var graphStream = new MemoryStream(bytes, writable: false);
+        using var receiptStream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(receipt), writable: false);
+        void Recheck() => Wan14BSpeechValidationGraph.VerifyInputReceipt(inputs, "synthetic-v1", "reference.png", "sample.wav", graphStream, receiptStream);
+
+        if (changed == "reformatted") Recheck();
+        else Assert.Throws<InvalidDataException>(Recheck);
+    }
+
     private static Wan14BSpeechValidationGraph.ObservedInputs Observe(byte[] image, byte[] speech)
     {
         using var visual = new MemoryStream(image, writable: false);
