@@ -1,3 +1,13 @@
+## 2026-12-10 -- Show exact publisher checkpoint evidence before guided Create setup
+
+- This commit (base `602b338`) presents selectable exact file
+  evidence from the same Core plan step as its offer token. Missing,
+  conflicting or expired data cannot queue a pending checkpoint.
+  Offline Verify, runtime-only setup and Cancel are independent.
+- Twenty-six named direct presenter and action policy cases and
+  seven plan contracts passed. App and Core wiring syntax parsed.
+  Native WinUI, ComfyUI, installed runtimes and transfers: NOT RUN.
+
 ## 2026-12-10 -- Preserve exact publisher identity from Model Hub advice to download
 
 - This commit (base `1cd1e29`) binds guided review and the

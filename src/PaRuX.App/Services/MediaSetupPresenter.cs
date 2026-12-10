@@ -54,6 +54,71 @@ namespace PaRuX.Services
             : "/api/v1/media/setup/start?discover=true&type=" + Uri.EscapeDataString(type)
                 + (checkpointOffer is null ? string.Empty : "&checkpointOffer=" + Uri.EscapeDataString(checkpointOffer));
 
+        internal enum CheckpointReviewState { NotNeeded, Confirmed, Unconfirmed }
+
+        internal static CheckpointReviewState ReadCheckpointReview(string type, MediaSetupStatus status,
+            out MediaSetupCheckpointReview? reviewed, DateTime? nowUtc = null)
+        {
+            reviewed = null;
+            string? stepId = type switch
+            {
+                "image" or "edit" or "video" => type + "-checkpoint",
+                "music" => "music-model",
+                "cutout" => "cutout-model",
+                _ => null
+            };
+            if (stepId is null || status.InventoryReady || status.State is "running" or "queued" or "waiting" or "blocked")
+                return CheckpointReviewState.NotNeeded;
+            var steps = status.Steps?.Where(item => item?.Id == stepId).Take(2).ToArray();
+            if (steps is not { Length: 1 }) return CheckpointReviewState.Unconfirmed;
+            if (steps[0].State == "done" && status.CheckpointOffer is null && status.CheckpointReview is null)
+                return CheckpointReviewState.NotNeeded;
+            if (steps[0].State != "pending" || status.CheckpointReview is not { } review
+                || !LowerHex(status.CheckpointOffer, 64) || review.Offer != status.CheckpointOffer
+                || review.Type != type || review.FileName != status.CheckpointOfferName
+                || review.Source is not ("discovered" or "seed") || review.Source != status.CheckpointOfferSource
+                || (review.Source == "discovered" && !IsCurrentObservation(status.DiscoveryLastSuccessUtc, nowUtc ?? DateTime.UtcNow))
+                || !SafeFileName(review.FileName) || !SafeRepository(review.Repository)
+                || ModelRevisionIdentity.Normalize(review.Revision) is not { } revision || revision != review.Revision
+                || !LowerHex(review.Sha256, 64) || review.SizeBytes <= 0 || review.SizeBytes != steps[0].SizeBytes
+                || review.PublisherLicense is not { Length: > 0 } license || license != steps[0].License
+                || !ModelLicenseReviewRules.IsConservativePermissiveSpdx(license))
+                return CheckpointReviewState.Unconfirmed;
+            reviewed = review;
+            return CheckpointReviewState.Confirmed;
+        }
+
+        private static bool IsCurrentObservation(DateTime? observed, DateTime nowUtc) =>
+            nowUtc.Kind == DateTimeKind.Utc && observed is { Kind: DateTimeKind.Utc } value && value != default
+            && value <= nowUtc && nowUtc - value <= TimeSpan.FromHours(24);
+
+        private static bool LowerHex(string? value, int size) => value is not null && value.Length == size
+            && value.All(digit => digit is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+        private static bool SafeFileName(string? file) => file is { Length: > 0 and <= 255 } && file == file.Trim()
+            && !file.EndsWith(".", StringComparison.Ordinal) && file != ".."
+            && file.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '.' or ' ' or '+');
+
+        private static bool SafeRepository(string? repo) => repo is { Length: > 0 and <= 193 }
+            && repo.Split('/') is { Length: 2 } parts && parts.All(part => part is { Length: > 0 and <= 96 }
+                && char.IsAsciiLetterOrDigit(part[0]) && char.IsAsciiLetterOrDigit(part[^1])
+                && !part.Contains("..", StringComparison.Ordinal)
+                && part.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '.'));
+
+        internal static string CheckpointReviewNote(MediaSetupCheckpointReview value, bool italian)
+        {
+            string Text(string en, string it) => italian ? it : en;
+            string heading = value.Source == "discovered"
+                ? Text("Discovered checkpoint", "Checkpoint rilevato") : Text("Bundled catalogue checkpoint", "Checkpoint del catalogo integrato");
+            return heading + ": " + value.FileName + "\n"
+                + Text("Publisher repository: ", "Repository del fornitore: ") + value.Repository + "\n"
+                + Text("Immutable revision: ", "Revisione immutabile: ") + value.Revision + "\n"
+                + Text("Exact size: ", "Dimensione esatta: ") + value.SizeBytes.ToString("N0",
+                    italian ? System.Globalization.CultureInfo.GetCultureInfo("it-IT") : System.Globalization.CultureInfo.InvariantCulture)
+                + " byte" + (!italian && value.SizeBytes != 1 ? "s" : "") + "\nSHA-256: " + value.Sha256 + "\n"
+                + Text("Publisher-declared licence: ", "Licenza dichiarata dal fornitore: ") + value.PublisherLicense;
+        }
+
         public static bool CanRefreshCatalogue(string type, MediaSetupStatus status) =>
             type is "image" or "edit" or "video" or "music" or "cutout" && !status.Ready && status.State is not ("running" or "queued" or "waiting");
 

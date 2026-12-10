@@ -27,6 +27,9 @@ public sealed class MediaSetupStatus
     public string? CheckpointOffer { get; set; }
     public string? CheckpointOfferName { get; set; }
     public string? CheckpointOfferSource { get; set; }
+    /// <summary>Recorded publisher details for the exact current guided offer; not an integrity or hardware proof.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MediaSetupCheckpointReview? CheckpointReview { get; set; }
     public DateTime? DiscoveryLastSuccessUtc { get; set; }
     /// <summary>Historical display only; never used as a consent or download identifier.</summary>
     public string? HistoricalCheckpointName { get; set; }
@@ -35,6 +38,9 @@ public sealed class MediaSetupStatus
     public DateTime? HistoricalCheckpointObservedUtc { get; set; }
     public List<MediaSetupStepDto> Steps { get; set; } = new();
 }
+
+public sealed record MediaSetupCheckpointReview(string Offer, string Type, string FileName, string Repository,
+    string Revision, long SizeBytes, string Sha256, string PublisherLicense, string Source);
 
 public sealed class MediaSetupStepDto
 {

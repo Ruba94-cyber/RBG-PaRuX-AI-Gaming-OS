@@ -259,11 +259,16 @@ public sealed class MediaSetupService
                 status.DiscoveryLastSuccessUtc = plan.DiscoveryLastSuccessUtc;
                 status.HistoricalCheckpointName = plan.HistoricalCheckpointName;
                 status.HistoricalCheckpointObservedUtc = plan.HistoricalCheckpointObservedUtc;
-                if (status.CheckpointOffer is not null)
+                if (status.CheckpointOffer is { } offer)
                 {
                     var checkpoint = plan.Steps.Single(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type));
                     status.CheckpointOfferName = checkpoint.FileName;
-                    status.CheckpointOfferSource = checkpoint.IsDiscovered ? "discovered" : "seed";
+                    string source = checkpoint.IsDiscovered ? "discovered" : "seed";
+                    status.CheckpointOfferSource = source;
+                    if (checkpoint.FileName is { } file && checkpoint.RepoId is { } repository &&
+                        checkpoint.Revision is { } revision && checkpoint.Sha256 is { } sha256)
+                        status.CheckpointReview = new(offer, type, file, repository, revision, checkpoint.SizeBytes, sha256,
+                            checkpoint.License, source);
                 }
             }
             if (status.State == "idle" || status.State == "completed" || (type == "3d" && status.State == "blocked"))

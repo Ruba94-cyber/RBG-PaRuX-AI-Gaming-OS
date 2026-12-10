@@ -23,6 +23,10 @@ namespace PaRuX.Views
         private readonly DispatcherQueue _dispatcher;
         private readonly TextBlock _headline = new TextBlock { FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         private readonly TextBlock _detail = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
+        private readonly TextBlock _checkpointReview = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed
+        };
         private readonly ProgressBar _progress = new ProgressBar { Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };
         private readonly Button _button = new Button();
         private readonly Button _refresh = new Button();
@@ -54,6 +58,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(this, id + "_Card");
             AutomationProperties.SetAutomationId(_headline, id + "_Headline");
             AutomationProperties.SetAutomationId(_detail, id + "_Detail");
+            AutomationProperties.SetAutomationId(_checkpointReview, id + "_CheckpointReview");
             AutomationProperties.SetAutomationId(_progress, id + "_Progress");
             AutomationProperties.SetAutomationId(_button, id + "_Button");
             AutomationProperties.SetAutomationId(_refresh, id + "_RefreshCatalogue");
@@ -73,6 +78,7 @@ namespace PaRuX.Views
             _verifyMusicCheckpoint.Click += async (_, _) => await ButtonClickedAsync(verifyMusicCheckpoint: true);
             Children.Add(_headline);
             Children.Add(_detail);
+            Children.Add(_checkpointReview);
             Children.Add(_progress);
             Children.Add(_button);
             Children.Add(_refresh);
@@ -93,10 +99,14 @@ namespace PaRuX.Views
             Interlocked.Increment(ref _presentationVersion);
             _pollCts?.Cancel();
             _pollCts = null;
+            _status = null;
             _discoveryCts?.Cancel();
             _locateDepthPackCts?.Cancel();
             _locateDepthPack.IsEnabled = false;
             _verifyMusicCheckpoint.IsEnabled = false;
+            _button.IsEnabled = false;
+            _checkpointReview.Text = string.Empty;
+            _checkpointReview.Visibility = Visibility.Collapsed;
             _discoveryFeedback.Text = string.Empty;
         }
 
@@ -121,6 +131,8 @@ namespace PaRuX.Views
                         _headline.Text = T("The ", "Lo stato di configurazione di ") + _label + T(" setup status is unavailable", " non è disponibile");
                         _detail.Text = ex.Message;
                         _status = null;
+                        _checkpointReview.Text = string.Empty;
+                        _checkpointReview.Visibility = Visibility.Collapsed;
                         _button.IsEnabled = false;
                         _refresh.IsEnabled = false;
                         _verifyMusicCheckpoint.Visibility = Visibility.Collapsed;
@@ -144,17 +156,22 @@ namespace PaRuX.Views
             Visibility = card.Visible ? Visibility.Visible : Visibility.Collapsed;
             _headline.Text = card.Headline;
             _detail.Text = card.Detail;
-            if (status.CheckpointOfferName is { } name)
-            {
-                _detail.Text += Environment.NewLine + (status.CheckpointOfferSource == "discovered"
-                    ? T("Discovered checkpoint: ", "Checkpoint rilevato: ")
-                    : T("Bundled catalogue fallback: ", "Alternativa del catalogo integrato: ")) + name;
-            }
+            var reviewState = MediaSetupPresenter.ReadCheckpointReview(_type, status, out var review);
+            _checkpointReview.Visibility = review is null ? Visibility.Collapsed : Visibility.Visible;
+            _checkpointReview.Text = review is null ? string.Empty : MediaSetupPresenter.CheckpointReviewNote(review, UiText.IsItalian);
+            if (reviewState == MediaSetupPresenter.CheckpointReviewState.Unconfirmed)
+                _detail.Text += Environment.NewLine + T(
+                    "Exact checkpoint details are not confirmed. Refresh the offer or check that Create and Core are up to date.",
+                    "I dati esatti del checkpoint non sono confermati. Aggiorna la proposta o verifica che Create e Core siano aggiornati.");
             if (MediaSetupPresenter.CanRefreshCatalogue(_type, status))
                 _detail.Text += Environment.NewLine + MediaSetupPresenter.DiscoveryCatalogueNote(status, PaRuX.Services.UiText.IsItalian);
-            _button.Content = card.ButtonLabel;
+            _button.Content = reviewState == MediaSetupPresenter.CheckpointReviewState.Confirmed
+                ? status.State == "cancelled"
+                    ? T("Resume with this checkpoint", "Riprendi con questo checkpoint")
+                    : T("Set up with this checkpoint", "Configura con questo checkpoint")
+                : card.ButtonLabel;
             bool canAct = _discoveryCts is null && _locateDepthPackCts is null && !_changingSetup;
-            _button.IsEnabled = card.ButtonEnabled && canAct;
+            _button.IsEnabled = card.ButtonEnabled && canAct && reviewState != MediaSetupPresenter.CheckpointReviewState.Unconfirmed;
             bool canRefresh = MediaSetupPresenter.CanRefreshCatalogue(_type, status);
             _refresh.Visibility = canRefresh ? Visibility.Visible : Visibility.Collapsed;
             _refresh.IsEnabled = canRefresh && canAct;
@@ -298,7 +315,15 @@ namespace PaRuX.Views
         private async Task ButtonClickedAsync(bool verifyMusicCheckpoint = false)
         {
             MediaSetupStatus? shown = _status;
-            if (shown is null || _discoveryCts is not null || _locateDepthPackCts is not null || _changingSetup) return;
+            if (shown is null || _pollCts is not { IsCancellationRequested: false }
+                || _discoveryCts is not null || _locateDepthPackCts is not null || _changingSetup) return;
+            MediaSetupCheckpointReview? reviewed = null;
+            if (!verifyMusicCheckpoint && (shown.State is "queued" or "waiting" or "blocked"
+                || MediaSetupPresenter.ReadCheckpointReview(_type, shown, out reviewed) == MediaSetupPresenter.CheckpointReviewState.Unconfirmed))
+            {
+                Apply(shown);
+                return;
+            }
             if (verifyMusicCheckpoint && (GamingManager.Current.IsActive
                 || !MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime(_type, shown))) return;
             _changingSetup = true;
@@ -309,7 +334,7 @@ namespace PaRuX.Views
             {
                 next = shown.State == "running"
                     ? await MediaSetupClient.Current.CancelAsync(_type, CancellationToken.None)
-                    : await MediaSetupClient.Current.StartGuidedAsync(_type, shown.CheckpointOffer, CancellationToken.None, verifyOnly: verifyMusicCheckpoint || shown.InventoryReady);
+                    : await MediaSetupClient.Current.StartGuidedAsync(_type, reviewed?.Offer, CancellationToken.None, verifyOnly: verifyMusicCheckpoint || shown.InventoryReady);
             }
             catch (Exception ex)
             {
