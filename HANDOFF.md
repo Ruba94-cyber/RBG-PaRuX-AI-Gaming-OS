@@ -1,3 +1,14 @@
+## 2026-12-10 -- Add exact aspect presets to the Chat crop preview
+
+- This commit (base `5133599`) adds centered 1:1, 16:9
+  and 9:16 whole-pixel presets to the existing Chat crop
+  dialog. The selection can be adjusted; no preset
+  resamples, saves, replaces the source or changes a mask.
+- Ten explicitly named managed geometry and pixel-copy
+  checks and seven plan contracts passed. Three sources
+  parsed. Native WinUI, touch, PNG and JPEG codec paths
+  were NOT RUN.
+
 ## 2026-12-10 -- Do not let quote typography refresh copied short evidence
 
 - This commit (base `185843d`) normalizes only four quote

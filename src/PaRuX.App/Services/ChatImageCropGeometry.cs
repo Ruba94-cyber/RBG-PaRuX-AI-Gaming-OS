@@ -26,6 +26,18 @@ internal static class ChatImageCropGeometry
         return new(x, y, (int)Math.Ceiling(right) - x, (int)Math.Ceiling(bottom) - y);
     }
 
+    // Largest exact ratio representable in whole source pixels. On odd remainders,
+    // the left/top margins use floor, so the two margins differ by at most one pixel.
+    internal static ChatImageCropBounds? CenteredAspect(int width, int height, int ratioWidth, int ratioHeight)
+    {
+        if (!IsSupportedSize(width, height)
+            || (ratioWidth, ratioHeight) is not ((1, 1) or (16, 9) or (9, 16))) return null;
+        int scale = Math.Min(width / ratioWidth, height / ratioHeight);
+        if (scale == 0) return null;
+        int columns = ratioWidth * scale, rows = ratioHeight * scale;
+        return new((width - columns) / 2, (height - rows) / 2, columns, rows);
+    }
+
     internal static bool IsInside(int width, int height, ChatImageCropBounds area) =>
         IsSupportedSize(width, height) && area.X >= 0 && area.Y >= 0
         && area.Width > 0 && area.Height > 0 && area.Width <= width - area.X && area.Height <= height - area.Y;

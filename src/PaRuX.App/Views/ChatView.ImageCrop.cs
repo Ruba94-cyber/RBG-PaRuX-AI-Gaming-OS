@@ -120,6 +120,14 @@ public sealed partial class ChatView
             var content = new StackPanel { Spacing = 8 };
             content.Children.Add(new Viewbox { MaxWidth = previewWidth, MaxHeight = previewHeight, Child = canvas });
             content.Children.Add(info);
+            var presetHeading = new TextBlock { Text = T("Centered crop presets", "Ritagli centrati"), TextWrapping = TextWrapping.Wrap };
+            var presets = new[] {
+                (Button: Preset("1:1", "Square", "Quadrato"), Area: ChatImageCropGeometry.CenteredAspect(width, height, 1, 1)),
+                (Button: Preset("16:9", "Landscape", "Orizzontale"), Area: ChatImageCropGeometry.CenteredAspect(width, height, 16, 9)),
+                (Button: Preset("9:16", "Portrait", "Verticale"), Area: ChatImageCropGeometry.CenteredAspect(width, height, 9, 16))
+            };
+            content.Children.Add(presetHeading);
+            content.Children.Add(ArrangeImageViewerCommands(3, presets[0].Button, presets[1].Button, presets[2].Button));
             if (ChatImageRegionPixels.Supports(width, height, new ChatImageCropBounds(0, 0, 1, 1)))
             {
                 content.Children.Add(oval);
@@ -141,6 +149,17 @@ public sealed partial class ChatView
             bool updatingFields = false, lassoAtPress = false, overflow = false;
             var trace = new List<ChatImageLassoPoint>();
             ChatImageLassoPoint[]? reviewedLasso = null;
+            foreach (var (button, area) in presets)
+            {
+                button.IsEnabled = area.HasValue;
+                button.Click += (_, _) =>
+                {
+                    if (area is null || pointerId.HasValue || oval.IsChecked == true || lasso.IsChecked == true
+                        || GamingManager.Current.IsActive || !session.CanEditChatMedia(owner, source, selectedPath)) return;
+                    SetFields(area);
+                    Select(ReadFields());
+                };
+            }
             foreach (var field in new[] { leftInput, topInput, widthInput, heightInput })
                 field.TextChanged += (_, _) =>
                 {
@@ -277,6 +296,14 @@ public sealed partial class ChatView
                 lassoBorder.Visibility = Visibility.Visible;
             }
 
+            Button Preset(string ratio, string english, string italian)
+            {
+                var button = new Button { Content = ratio };
+                AutomationProperties.SetAutomationId(button, "Chat_ImageCrop_Preset_" + ratio.Replace(':', '_'));
+                AutomationProperties.SetName(button, T($"{english} crop {ratio}", $"Ritaglio {italian.ToLowerInvariant()} {ratio}"));
+                return button;
+            }
+
             TextBox AddField(string label, string automationId, int row, int column)
             {
                 var field = new TextBox { Header = label };
@@ -306,6 +333,8 @@ public sealed partial class ChatView
                 selected = area;
                 bool useLasso = lasso.IsChecked == true;
                 bool useOval = !useLasso && oval.IsChecked == true;
+                foreach (var (button, presetArea) in presets)
+                    button.IsEnabled = presetArea.HasValue && !pointerId.HasValue && !useOval && !useLasso;
                 border.Visibility = area.HasValue && !useOval && !useLasso ? Visibility.Visible : Visibility.Collapsed;
                 ovalBorder.Visibility = area.HasValue && useOval ? Visibility.Visible : Visibility.Collapsed;
                 lassoBorder.Visibility = area.HasValue && useLasso ? Visibility.Visible : Visibility.Collapsed;
