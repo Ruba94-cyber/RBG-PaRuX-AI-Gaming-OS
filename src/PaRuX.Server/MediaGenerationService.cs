@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -32,10 +33,15 @@ public sealed class MediaGenerationService
         };
     }
 
-    public async Task<MediaGenerationOutcome> GenerateForJobAsync(
+    public Task<MediaGenerationOutcome> GenerateForJobAsync(
+        MediaJobRequest request, IProgress<(string Stage, int Percent, int? Eta)>? progress, CancellationToken ct) =>
+        GenerateForJobAsync(request, progress, ct, videoReference: null);
+
+    internal async Task<MediaGenerationOutcome> GenerateForJobAsync(
         MediaJobRequest request,
         IProgress<(string Stage, int Percent, int? Eta)>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        VideoStartImageAdmission? videoReference)
     {
         ArgumentNullException.ThrowIfNull(request);
         // The same prompt scope as GenerateAsync, so the model named in the provenance is the one the router will pick for this request.
@@ -43,7 +49,7 @@ public sealed class MediaGenerationService
         MediaJobProvenance provenance = CreateManagedEngineProvenance(request);
         try
         {
-            (MediaAsset asset, string? submittedModel, string? secondaryModel) = await GenerateWithSubmittedModelAsync(request, progress, ct).ConfigureAwait(false);
+            (MediaAsset asset, string? submittedModel, string? secondaryModel) = await GenerateWithSubmittedModelAsync(request, progress, ct, videoReference).ConfigureAwait(false);
             string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
             if (type == "video")
                 provenance = MediaJobProvenanceFactory.WithSubmittedVideoModels(provenance, submittedModel, secondaryModel);
@@ -90,7 +96,8 @@ public sealed class MediaGenerationService
         (await GenerateWithSubmittedModelAsync(request, progress, ct).ConfigureAwait(false)).Asset;
 
     private async Task<(MediaAsset Asset, string? SubmittedModel, string? SecondaryModel)> GenerateWithSubmittedModelAsync(MediaJobRequest request,
-        IProgress<(string Stage, int Percent, int? Eta)>? progress, CancellationToken ct)
+        IProgress<(string Stage, int Percent, int? Eta)>? progress, CancellationToken ct,
+        VideoStartImageAdmission? videoReference = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
@@ -111,16 +118,31 @@ public sealed class MediaGenerationService
         int width = NormalizeDimension(request.Width, type == "video" ? 1280 : 1024);
         int height = NormalizeDimension(request.Height, type == "video" ? 720 : 1024);
         double duration = NormalizeDuration(request.DurationSeconds);
-        int fps = Math.Clamp(request.Fps <= 0 ? 24 : request.Fps, 8, 60);
+        int fps = NormalizeVideoFps(request.Fps);
         int steps = Math.Clamp(request.Steps <= 0 ? 30 : request.Steps, 8, 60);
-        // Resolve and validate the same exact video family before taking the GPU lease.
+        // Freeze both the family and the decoded image before entering the GPU
+        // lease. Queued work refuses a changed reference or fitted graph.
         MediaCheckpointEffective? videoCheckpoint = null;
+        byte[]? videoStartImage = null;
+        string? sourceImage = type == "video" ? request.SourceImageBase64 : null;
+        if (videoReference != null && string.IsNullOrWhiteSpace(sourceImage))
+            throw new InvalidDataException("The selected video start image is no longer available. Review it and try again.");
         if (type == "video")
         {
-            bool hasStartImage = !string.IsNullOrWhiteSpace(request.SourceImageBase64);
+            ct.ThrowIfCancellationRequested();
+            bool hasStartImage = !string.IsNullOrWhiteSpace(sourceImage);
             videoCheckpoint = selected ?? MediaCheckpointResolution.ResolveForJob("video");
             if (hasStartImage) videoCheckpoint = VideoFamilyContracts.RequireStartImageCheckpoint(videoCheckpoint);
-            _ = VideoFamilyContracts.For(videoCheckpoint).PlanJob(width, height, duration, fps, hasStartImage);
+            VideoFamilyContract family = VideoFamilyContracts.For(videoCheckpoint);
+            VideoRenderPlan plan = family.PlanJob(width, height, duration, fps, hasStartImage);
+            if (hasStartImage)
+            {
+                videoStartImage = MediaStartImageValidator.DecodePayload(sourceImage!);
+                if (videoReference == null)
+                    MediaStartImageValidator.ValidateForVideo(videoStartImage, plan.Width, plan.Height);
+                else
+                    videoReference.RequireMatch(family, plan, videoStartImage);
+            }
         }
         progress?.Report(("Waiting for exclusive media GPU", 1, null));
         await using MediaExecutionCoordinator.Lease executionLease = await MediaExecutionCoordinator.Current
@@ -178,9 +200,7 @@ public sealed class MediaGenerationService
                 "image" => await _comfy.RunImageAsync(request.Prompt.Trim(), seed, width, height, runCt, liveProgress, skipPromptRefinement: request.PromptAlreadyReviewed, loras: request.Loras, negativePrompt: request.NegativePrompt, mediaModelId: request.MediaModelId),
                 "video" => await _comfy.RunVideoWithCheckpointAsync(request.Prompt.Trim(), seed, width, height, duration, fps, steps, runCt, liveProgress,
                     skipPromptRefinement: request.PromptAlreadyReviewed,
-                    startImage: string.IsNullOrWhiteSpace(request.SourceImageBase64)
-                        ? null
-                        : MediaStartImageValidator.DecodePayload(request.SourceImageBase64), mediaModelId: request.MediaModelId,
+                    startImage: videoStartImage, mediaModelId: request.MediaModelId,
                     startImageCheckpoint: videoCheckpoint),
                 "edit" => await _comfy.RunEditAsync(request.Prompt.Trim(), seed,
                     Convert.FromBase64String(request.SourceImageBase64), "source.png", runCt, mediaModelId: request.MediaModelId),
@@ -261,6 +281,8 @@ public sealed class MediaGenerationService
         return value - value % 8;
     }
 
+    internal static int NormalizeVideoFps(int value) => Math.Clamp(value <= 0 ? 24 : value, 8, 60);
+
     internal static double NormalizeDuration(double value) => Math.Clamp(value <= 0 ? 5 : value, 1, 60);
 
     internal static bool FitsArtifactBudget(long artifactBytes, long maxArtifactBytes) =>
@@ -309,5 +331,38 @@ public sealed class MediaGenerationService
     {
         value = value.Trim();
         return value.Length <= 500 ? value : value[..500] + "…";
+    }
+}
+
+
+/// <summary>In-memory admission for one queued video reference. This witnesses input bytes and
+/// the planned dimensions/family, not what the native graph ultimately decoded or rendered.</summary>
+internal sealed record VideoStartImageAdmission
+{
+    internal string FamilyId { get; }
+    internal int Width { get; }
+    internal int Height { get; }
+    internal string Sha256 { get; }
+
+    private VideoStartImageAdmission(VideoFamilyContract family, VideoRenderPlan plan, byte[] image)
+    {
+        FamilyId = family.FamilyId;
+        Width = plan.Width;
+        Height = plan.Height;
+        Sha256 = Convert.ToHexString(SHA256.HashData(image));
+    }
+
+    internal static VideoStartImageAdmission Capture(VideoFamilyContract family, VideoRenderPlan plan, byte[] image)
+    {
+        MediaStartImageValidator.ValidateForVideo(image, plan.Width, plan.Height);
+        return new(family, plan, image);
+    }
+
+    internal void RequireMatch(VideoFamilyContract family, VideoRenderPlan plan, byte[] image)
+    {
+        if (!string.Equals(FamilyId, family.FamilyId, StringComparison.Ordinal) || Width != plan.Width || Height != plan.Height)
+            throw new InvalidDataException("The selected video workflow or fitted video size changed. Review the start image and try again.");
+        if (!string.Equals(Sha256, Convert.ToHexString(SHA256.HashData(image)), StringComparison.Ordinal))
+            throw new InvalidDataException("The selected video start image changed. Review it and try again.");
     }
 }

@@ -259,26 +259,30 @@ public sealed class MediaJobService
         }
         if (type is "custom" or "imported" && string.IsNullOrWhiteSpace(request.CustomWorkflowId))
             throw new InvalidDataException(type + " requires customWorkflowId.");
-        // An optional video start image is checked now, against the size the job will render at, so a bad
-        // reference fails the request instead of failing later on the GPU queue.
+        // A start image belongs to the actual fitted graph, not the requested dimensions.
+        // Keep only the identity of this bounded input while the job waits for execution.
         StoryClipBinding? storyBinding = StoryClipProvenance.Admit(request, owner, type);
         StoryCoreClip? storyClip = null;
+        VideoStartImageAdmission? videoReference = null;
         if (type == "video" && !string.IsNullOrWhiteSpace(request.SourceImageBase64))
         {
             byte[] startImage = MediaStartImageValidator.DecodePayload(request.SourceImageBase64);
-            MediaStartImageValidator.ValidateForVideo(startImage,
-                MediaGenerationService.NormalizeDimension(request.Width, 1280),
-                MediaGenerationService.NormalizeDimension(request.Height, 720));
             using var routing = MediaRoutingContext.Begin(request.Prompt);
             try
             {
-                VideoFamilyContracts.RequireStartImageCheckpoint(selected
+                MediaCheckpointEffective checkpoint = VideoFamilyContracts.RequireStartImageCheckpoint(selected
                     ?? (VideoStartImageCheckpointOverride ?? (() => MediaCheckpointResolution.ResolveForJob("video")))());
+                VideoFamilyContract family = VideoFamilyContracts.For(checkpoint);
+                VideoRenderPlan plan = family.PlanJob(
+                    MediaGenerationService.NormalizeDimension(request.Width, 1280),
+                    MediaGenerationService.NormalizeDimension(request.Height, 720),
+                    MediaGenerationService.NormalizeDuration(request.DurationSeconds),
+                    MediaGenerationService.NormalizeVideoFps(request.Fps), hasStartImage: true);
+                videoReference = VideoStartImageAdmission.Capture(family, plan, startImage);
             }
             catch (MediaRoutingRefusedException ex) { throw new InvalidDataException(ex.Message, ex); }
             if (storyBinding != null)
-                storyClip = new StoryCoreClip(storyBinding,
-                    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(startImage)), null);
+                storyClip = new StoryCoreClip(storyBinding, videoReference.Sha256, null);
         }
 
         // Resolve with the same prompt-aware routing as the generator. Check
@@ -311,7 +315,7 @@ public sealed class MediaJobService
         }
         PruneTerminalEntries();
         Persist();
-        _ = RunOwnedAsync(work, () => RunAsync(entry, request));
+        _ = RunOwnedAsync(work, () => RunAsync(entry, request, videoReference));
         transferred = true;
         return Snapshot(entry, includePayload: true);
     }
@@ -460,7 +464,7 @@ public sealed class MediaJobService
         entry.Cancellation.Token.ThrowIfCancellationRequested();
     }
 
-    private async Task RunAsync(Entry entry, MediaJobRequest request)
+    private async Task RunAsync(Entry entry, MediaJobRequest request, VideoStartImageAdmission? videoReference)
     {
         Update(entry, "queued", "Waiting for another generation to finish", 0, null);
         try
@@ -499,7 +503,7 @@ public sealed class MediaJobService
             else if (_generateOverride != null)
                 asset = await _generateOverride(request, progress, entry.Cancellation.Token).ConfigureAwait(false);
             else
-                outcome = await _generator.GenerateForJobAsync(request, progress, entry.Cancellation.Token).ConfigureAwait(false);
+                outcome = await _generator.GenerateForJobAsync(request, progress, entry.Cancellation.Token, videoReference).ConfigureAwait(false);
 
             ThrowIfStopped(entry);
             if (outcome is { Succeeded: false })

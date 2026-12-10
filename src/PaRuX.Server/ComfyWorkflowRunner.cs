@@ -323,6 +323,12 @@ public sealed class ComfyWorkflowRunner
         VideoFamilyContract contract = ResolveVideoContract(effective);
         RegistryFamily videoFamily = ResolveVideoRegistryFamily(effective, contract);
         VideoRenderPlan plan = contract.PlanJob(width, height, durationSeconds, fps, startImage != null);
+        string? referenceExtension = null;
+        if (startImage != null)
+        {
+            ct.ThrowIfCancellationRequested();
+            referenceExtension = MediaStartImageValidator.ValidateForVideo(startImage, plan.Width, plan.Height).Extension;
+        }
         (width, height, fps) = (plan.Width, plan.Height, plan.Fps);
         int requestedFrames = plan.RequestedFrames;
         IReadOnlyList<int> clipFrameCounts = plan.ClipFrameCounts;
@@ -344,7 +350,7 @@ public sealed class ComfyWorkflowRunner
             // Optional user start image: uploaded once, then attached to clip one the same way clip chaining attaches
             // the previous clip's last frame (AddWanStartImage). Its format and size were checked before queueing.
             string? startImageName = startImage == null ? null
-                : await UploadImageAsync(startImage, "parux-start-" + Guid.NewGuid().ToString("N") + MediaStartImageValidator.Inspect(startImage).Extension, ct);
+                : await UploadImageAsync(startImage, "parux-start-" + Guid.NewGuid().ToString("N") + referenceExtension, ct);
             string? previousImageName = null;
             var submittedModels = new VideoSubmissionModels();
             VideoSubmissionModels.Checkpoints? continuationLoaders = null;

@@ -1,3 +1,18 @@
+## 2026-12-10 -- Validate the exact fitted image-to-video dimensions
+
+- This commit (base `2e1198f7`) binds the decoded reference
+  hash, admitted family and fitted dimensions when creating an
+  image-to-video job. Stale or incompatible evidence refuses
+  before native runtime lease or upload. The direct runner
+  rechecks the fitted dimensions. It does not crop, substitute a
+  model, or claim an exact checkpoint attestation.
+- 167 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 58 linked video
+  fixtures and four C# syntax parses passed. LTX fits 1280x704
+  and refuses a 1280x720 reference outside tolerance; fixture
+  Wan retains 1280x720. No live ComfyUI, GPU render or native
+  Windows acceptance was performed.
+
 ## 2026-12-10 -- Reuse the bounded JavaScript parse within one projection
 
 - This commit (base `02621c2b`) shares a lazy per-file parse
