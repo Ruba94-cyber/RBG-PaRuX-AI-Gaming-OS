@@ -1,3 +1,18 @@
+## 2026-12-10 -- Use a short position reply for the exact STL clarification
+
+- This commit (base `bda0dce7`) lets normal Chat accept
+  “in the center”, “al centro”, or both millimetre offsets
+  immediately after its own hole-placement clarification.
+  The original diameter and STL target remain bound to the
+  same conversation. Another turn, a fork, ambiguous units
+  or an incomplete position cannot bind a revision.
+- 149 Release managed tests passed, zero failed/skipped.
+  The Chat policy fixture drove the real local through-hole
+  pipeline without a model and preserved the original recipe.
+  All seven exact plan contracts passed. Desktop syntax was
+  checked; native Chat, edited-file UI and physical printing
+  remain NOT RUN.
+
 ## 2026-12-09 -- Use one bounded snapshot reader for media and text discovery
 
 - This commit (base `26f735f8`) extends the text discovery

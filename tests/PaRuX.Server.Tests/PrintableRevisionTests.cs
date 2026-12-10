@@ -248,6 +248,90 @@ public sealed class PrintableRevisionTests
     }
 
     [Theory]
+    [InlineData("Aggiungi un foro da 5,5 mm", "Al centro!", 5.5, 0, 0)]
+    [InlineData("Add a 5 mm hole", "in the centre", 5, 0, 0)]
+    [InlineData("Aggiungi un foro da 5,5 mm", "a X=2,5 Y=-3,1 mm", 5.5, 2.5, -3.1)]
+    [InlineData("Add a 5 mm hole", "X=-6 Y=3 mm", 5, -6, 3)]
+    public void Short_position_reply_carries_the_exact_prior_diameter_and_owned_target(
+        string incomplete, string answer, double diameter, double x, double y)
+    {
+        var chat = Clarification(incomplete, out ChatMessage target);
+        var plan = ChatPrintableRevisionPolicy.InspectFollowUp(chat, answer);
+        Assert.Same(target, plan.Target);
+        Assert.False(plan.NeedsPosition);
+        Assert.True(PrintableHoleRevision.TryParse(plan.ResolvedInstruction, out var resolved));
+        Assert.Equal(new PrintableHolePlacement(diameter, x, y), resolved);
+        Assert.Equal(3, chat.Messages.Count);
+
+        // A saved chat remains usable, a fork or a new turn does not inherit the short answer.
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        Assert.Same(reopened.Messages[0], ChatPrintableRevisionPolicy.InspectFollowUp(reopened, answer).Target);
+        var fork = new Conversation { Messages = [.. chat.Messages] };
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(fork, answer).Target);
+        chat.Messages.Add(new ChatMessage { Role = "assistant", Content = "Other reply" });
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, answer).Target);
+    }
+
+    [Theory]
+    [InlineData("Add a 5 mm hole", "x=-6 mm")]
+    [InlineData("Add a 5 mm hole", "x=-6 y=3 cm")]
+    [InlineData("Add a 5 mm hole", "x=-91 y=3 mm")]
+    [InlineData("Add a 5 mm hole", "in the center and make it taller")]
+    [InlineData("Add a 25 mm hole", "in the center")]
+    public void Short_position_reply_refuses_ambiguous_or_out_of_range_edits(string incomplete, string answer)
+    {
+        var chat = Clarification(incomplete, out _);
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, answer).Target);
+    }
+
+    [Fact]
+    public void Short_position_reply_requires_bound_uninterrupted_clarification()
+    {
+        var chat = Clarification("Add a 5 mm hole", out ChatMessage target);
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(
+            new Conversation { Messages = [target] }, "in the center").Target);
+
+        chat.Messages[1].TextInterruption = "restart";
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, "in the center").Target);
+        chat.Messages[1].TextInterruption = null;
+        chat.Messages[2].PrintableRevisionTargetId = Guid.NewGuid().ToString("N");
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(chat, "in the center").Target);
+    }
+
+    [Fact]
+    public async Task Resolved_position_runs_the_existing_through_hole_pipeline_without_a_model()
+    {
+        var chat = Clarification("Aggiungi un foro da 5 mm", out ChatMessage target);
+        var recipe = new PrintableRecipe(1, "Plate", "", [new("add", "box", 3, -4, 0, 27, 21, 5)], 1);
+        target.PrintableRecipeJson = recipe.Serialize();
+        var plan = ChatPrintableRevisionPolicy.InspectFollowUp(chat, "Al centro");
+        Assert.Same(target, plan.Target);
+        var service = new PrintableDesignService((_, _) => throw new InvalidOperationException("No model needed."));
+        var response = await service.ReviseAsync(plan.ResolvedInstruction!, target.PrintableRecipeJson, default);
+        Assert.Empty(response.ErrorCode);
+        Assert.NotEmpty(response.StlBase64);
+        Assert.True(PrintableRecipe.Read(response.RecipeJson!) is { Parts.Length: 2 });
+        Assert.Equal(recipe.Serialize(), target.PrintableRecipeJson);
+    }
+
+    private static Conversation Clarification(string request, out ChatMessage target)
+    {
+        var chat = new Conversation();
+        target = Result(chat, "original-recipe");
+        chat.Messages.Add(new ChatMessage
+        {
+            Role = "user", Content = request, PrintableRecipeOwnerId = chat.Id,
+            PrintableRevisionTargetId = target.MessageId
+        });
+        chat.Messages.Add(new ChatMessage
+        {
+            Role = "assistant", Content = "Where should the hole go?", PrintableRecipeOwnerId = chat.Id,
+            PrintableRevisionTargetId = target.MessageId
+        });
+        return chat;
+    }
+
+    [Theory]
     [InlineData("Fallo più alto!", false)]
     [InlineData("Make it taller", false)]
     [InlineData("Add a centered 5 mm through hole", false)]
@@ -271,6 +355,7 @@ public sealed class PrintableRevisionTests
     [InlineData("Where should a 5 mm hole go?")]
     [InlineData("Make it taller and add a hole")]
     [InlineData("Add a centered 99 mm through hole")]
+    [InlineData("Add a 25 mm hole")]
     [InlineData("Do not add a 5 mm hole")]
     public void Natural_follow_up_leaves_unrelated_or_unsupported_text_alone(string text)
     {

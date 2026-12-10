@@ -12,9 +12,9 @@ public sealed partial class ChatSession
     private Task? TrySendPrintableFollowUp(string text)
     {
         Conversation owner = Conversation;
-        var (target, needsPosition) = ChatPrintableRevisionPolicy.InspectFollowUp(owner, text);
+        var (target, needsPosition, resolvedInstruction) = ChatPrintableRevisionPolicy.InspectFollowUp(owner, text);
         if (target == null) return null;
-        if (!needsPosition) return RevisePrintableAsync(owner, target, text);
+        if (!needsPosition) return RevisePrintableAsync(owner, target, resolvedInstruction ?? text);
 
         // A positionless hole request is a local clarification, not a call to Core or a model.
         // Keep the exact pointer so Edit/Regenerate cannot send it down another route.
@@ -29,8 +29,8 @@ public sealed partial class ChatSession
             PrintableRecipeOwnerId = owner.Id,
             PrintableRevisionTargetId = target.MessageId,
             Content = T(
-                "Where should the hole go? No change was made. Reply with the full instruction, for example: Add a 5 mm through hole at X=-6 Y=3 mm. X and Y are measured from the STL bounding box center.",
-                "Dove vuoi il foro? Non ho modificato lo STL. Rispondi con l’istruzione completa, per esempio: Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm. X e Y sono misurati dal centro dell’ingombro dello STL.")
+                "Where should the hole go? No change was made. Reply “in the center” or give both coordinates, for example: X=-6 Y=3 mm. X and Y are measured from the STL bounding box center.",
+                "Dove vuoi il foro? Non ho modificato lo STL. Rispondi “al centro” o indica entrambe le coordinate, per esempio: X=-6 Y=3 mm. X e Y sono misurati dal centro dell’ingombro dello STL.")
         };
         LastRoute = RouteKind.PrintableModel;
         owner.Messages.Add(request);
