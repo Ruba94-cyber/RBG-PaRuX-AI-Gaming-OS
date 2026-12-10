@@ -162,10 +162,9 @@ public sealed class ThreedTextTo3dPipeline
             throw new InvalidOperationException("3D engine returned an empty GLB payload.");
 
         string outputDir = Path.GetFullPath(_outputDirectoryProvider());
-        Directory.CreateDirectory(outputDir);
-        string fileName = "text3d_" + Guid.NewGuid().ToString("N")[..8] + ".glb";
+        string fileName = "text3d_" + Guid.NewGuid().ToString("N") + ".glb";
         string savedPath = Path.Combine(outputDir, fileName);
-        await File.WriteAllBytesAsync(savedPath, glbBytes, ct).ConfigureAwait(false);
+        await PublishGeneratedGlbAsync(savedPath, glbBytes, EnsureNotGaming, ct).ConfigureAwait(false);
 
         totalSw.Stop();
         progress?.Report(new ThreedPipelineProgress("completed", 100, "Text-to-3D generation completed."));
@@ -181,6 +180,39 @@ public sealed class ThreedTextTo3dPipeline
             MeshDurationSeconds = meshResult.DurationSeconds > 0 ? meshResult.DurationSeconds : stage2Sw.Elapsed.TotalSeconds,
             TotalDurationSeconds = totalSw.Elapsed.TotalSeconds
         };
+    }
+
+    internal static async Task PublishGeneratedGlbAsync(string destinationPath, ReadOnlyMemory<byte> bytes,
+        Action requireAdmission, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        requireAdmission();
+        Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+        string partial = destinationPath + "." + Guid.NewGuid().ToString("N") + ".partial";
+        bool ownsPartial = false, published = false;
+        try
+        {
+            await using (var stream = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                ownsPartial = true;
+                await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+                await stream.FlushAsync(ct).ConfigureAwait(false);
+            }
+            ct.ThrowIfCancellationRequested();
+            requireAdmission();
+            ct.ThrowIfCancellationRequested();
+            File.Move(partial, destinationPath, overwrite: false);
+            published = true;
+        }
+        finally
+        {
+            if (ownsPartial && !published)
+            {
+                try { File.Delete(partial); }
+                catch { /* Cleanup must not hide the publishing error. Never remove the destination. */ }
+            }
+        }
     }
 
     private void EnsureNotGaming()

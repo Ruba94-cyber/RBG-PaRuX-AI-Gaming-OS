@@ -1,3 +1,16 @@
+## 2026-12-10 -- Stage generated GLB without overwriting prior files
+
+- This commit (base `e226ce5`) stages the Text-to-3D GLB
+  beside its destination and publishes without replacement.
+  It rechecks Gaming and cancellation before the move and
+  cleans only owned staging. No unrelated export route or
+  quota authority changes; Core 3D output quota remains open.
+- Four explicitly named local publication/pipeline checks
+  and seven plan contracts passed. The baseline published
+  after Gaming with an in-flight inert model result. Two
+  sources parsed. Native runtime, GLB renderer, disk and
+  Gaming acceptance were NOT RUN.
+
 ## 2026-12-10 -- Resume exact completed text and social goal drafts
 
 - This commit (base `ca87dc8`) stages complete local
