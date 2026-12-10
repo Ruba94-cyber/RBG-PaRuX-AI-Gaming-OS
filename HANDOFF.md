@@ -1,3 +1,18 @@
+## 2026-12-10 -- Distinguish saved Goal Mode model names from route evidence
+
+- This commit (base `b1c9795`) separates the saved
+  extraction, synthesis and design model names from
+  displayed route details. Missing or unsupported
+  routing is explicit. Only bounded digest prefixes
+  from well-formed stage-matched evidence are shown.
+  The display does not prove a model load, and does
+  not act on a workflow or change routing permissions.
+- 21 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. The new
+  source-wiring assertion failed on baseline. Three
+  C# files parsed cleanly. Native WinUI, actual routing
+  and model execution remain NOT RUN.
+
 ## 2026-12-10 -- Do not infer restored data from a backup archive reference
 
 - This commit (base `b5d1c564`) distinguishes the reported

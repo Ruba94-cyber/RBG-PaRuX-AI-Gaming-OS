@@ -731,18 +731,6 @@ namespace PaRuX.Views
             && string.Equals(observed.Scope.SearchPhrase, reviewed.Scope.SearchPhrase, StringComparison.Ordinal)
             && observed.Scope.ApprovedHosts.SequenceEqual(reviewed.Scope.ApprovedHosts, StringComparer.Ordinal);
 
-        private static string FormatDraftRoute(GoalResearchStageRouteView? route)
-        {
-            if (route is null) return string.Empty;
-            string backend = route.RuntimeBackend switch { "text-cuda" => "CUDA", "text-vulkan" => "Vulkan", _ => "" };
-            if (backend.Length == 0) return string.Empty;
-            string evidence = route.LaunchConfigurationFingerprint is { Length: 75 } scope
-                ? T(" · launch ID ", " · ID di avvio ") + scope[11..23] : string.Empty;
-            if (route.VerifiedAtLaunchModelSha256 is { Length: 64 } sha)
-                evidence += T(" · model SHA-256 at launch ", " · SHA-256 del modello all’avvio ") + sha[..12];
-            return $" · {route.RequestedRole} → {route.ResolvedRole} · runtime " + backend + evidence;
-        }
-
         private void AddDraftResult(GoalResearchSavedDraft draft, Action<string> add)
         {
             add(draft.Outcome switch
@@ -754,12 +742,13 @@ namespace PaRuX.Views
                     "Bozza scartata: la risposta del modello non rispettava il formato delle fonti.")
             });
             if (draft.Outcome != "ready" || draft.Ideas is not { } ideas || draft.Evidence is not { } evidence) return;
-            add(T("Extraction model: ", "Modello per l’estrazione: ") + draft.ExtractionModel
-                + FormatDraftRoute(draft.ExtractionRoute)
-                + (draft.ExtractionUsedFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty)
-                + "\n" + T("Draft model: ", "Modello per la bozza: ") + draft.SynthesisModel
-                + FormatDraftRoute(draft.SynthesisRoute)
-                + (draft.SynthesisUsedFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty));
+            bool italian = T("en", "it") == "it";
+            add(T("Saved extraction model name: ", "Nome salvato del modello di estrazione: ")
+                + GoalResearchSavedCollectionPresenter.PresentDraftRoute(GoalResearchSavedCollectionPresenter.DraftStage.Extraction,
+                    draft.ExtractionModel, draft.ExtractionRoute, draft.ExtractionUsedFallback, italian)
+                + "\n" + T("Saved draft model name: ", "Nome salvato del modello per la bozza: ")
+                + GoalResearchSavedCollectionPresenter.PresentDraftRoute(GoalResearchSavedCollectionPresenter.DraftStage.Synthesis,
+                    draft.SynthesisModel, draft.SynthesisRoute, draft.SynthesisUsedFallback, italian));
             // A printing draft names the ideas that got no STL, so a missing file is never silent.
             bool printing = draft.PrintableDesignRequested || ideas.Any(idea => idea.PrintablePairRecorded);
             foreach (var idea in ideas)
@@ -786,9 +775,10 @@ namespace PaRuX.Views
                         "Non è disponibile un file stampabile per questa idea. Il testo resta disponibile."));
                 if (idea.Design is { Kind: "reference_template" })
                     add(T("Design: local template (no AI model).", "Progetto: modello geometrico locale (senza IA)."));
-                else if (idea.Design is { Kind: "local_model", ModelFile: { } model } observed)
-                    add(T("Design model: ", "Modello per il progetto: ") + model + FormatDraftRoute(observed.Route)
-                        + (observed.UsedStandardFallback ? T(" (Standard model)", " (modello Standard)") : string.Empty));
+                else if (idea.Design is { Kind: "local_model" } observed)
+                    add(T("Saved design model name: ", "Nome salvato del modello per il progetto: ")
+                        + GoalResearchSavedCollectionPresenter.PresentDraftRoute(GoalResearchSavedCollectionPresenter.DraftStage.Design,
+                            observed.ModelFile, observed.Route, observed.UsedStandardFallback, italian));
                 foreach (int id in idea.EvidenceIds)
                     if (id > 0 && id <= evidence.Count)
                     {
