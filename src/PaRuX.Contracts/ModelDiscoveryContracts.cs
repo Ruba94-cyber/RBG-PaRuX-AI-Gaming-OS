@@ -50,6 +50,12 @@ public sealed class ModelDiscoveryCatalog
     public List<ModelDiscoveryCandidate> Candidates { get; set; } = new();
     public DateTime? LastAttemptUtc { get; set; }
     public DateTime? LastSuccessUtc { get; set; }
+    /// <summary>Successful broad-cohort observation; exact repository lookups never renew it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? LastBroadSuccessUtc { get; set; }
+    /// <summary>The most recent broad attempt failed. Exact lookup success cannot clear this.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BroadRefreshFailed { get; set; }
     /// <summary>When the stored broad discovery was capacity-limited. An exact repository lookup
     /// does not reset or renew this observation. Absence does not prove broad completeness.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

@@ -111,6 +111,8 @@ internal sealed class ModelDiscoveryService
                     candidate.NoticeDeferredUntilUtc = null;
                     candidate.FirstSeenUtc = now;
                     candidate.LastSeenUtc = now;
+                    if (explicitRepositoryIds is not null)
+                        candidate.DiscoveryCohorts = new();
                     var probe = new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { candidate } };
                     ModelDiscoveryCatalogStore.Validate(probe);
                     if (!nextCandidates.TryAdd(candidate.Key, candidate))
@@ -182,6 +184,10 @@ internal sealed class ModelDiscoveryService
                     Candidates = nextCandidates.Values.OrderBy(value => value.Key, StringComparer.Ordinal).ToList(),
                     LastAttemptUtc = now,
                     LastSuccessUtc = now,
+                    LastBroadSuccessUtc = explicitRepositoryIds is null
+                        ? now : CandidateTrendingShortlist.ReadBroadObservation(current),
+                    BroadRefreshFailed = explicitRepositoryIds is not null && (current.BroadRefreshFailed
+                        || current.LastBroadSuccessUtc == null && current.LastErrorCode != null),
                     CapacityLimitedBroadRefreshUtc = explicitRepositoryIds is not null
                         ? current.CapacityLimitedBroadRefreshUtc
                         : capacityLimited ? now : null,
@@ -199,6 +205,7 @@ internal sealed class ModelDiscoveryService
             {
                 current.LastAttemptUtc = now;
                 current.LastErrorCode = "cancelled";
+                if (explicitRepositoryIds is null) current.BroadRefreshFailed = true;
                 current.NextRefreshUtc = now + FailureCooldown;
                 _store.Save(current);
                 throw;
@@ -221,6 +228,7 @@ internal sealed class ModelDiscoveryService
                     ? TimeSpan.FromSeconds(Math.Clamp(retry.TotalSeconds, 60, 3600)) : FailureCooldown;
                 current.LastAttemptUtc = now;
                 current.LastErrorCode = code;
+                if (explicitRepositoryIds is null) current.BroadRefreshFailed = true;
                 current.NextRefreshUtc = now + delay;
                 _store.Save(current);
                 return Result("failed", current);

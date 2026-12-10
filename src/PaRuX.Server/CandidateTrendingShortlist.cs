@@ -8,11 +8,23 @@ internal sealed record CandidateTrendingWitness(string Key, string Repository, s
     string Sha256, long SizeBytes, string Licence);
 internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnlyList<CandidateTrendingWitness> Rows)
 {
+    internal static DateTime? ReadBroadObservation(ModelDiscoveryCatalog catalog)
+    {
+        if (catalog.LastBroadSuccessUtc is { } broad) return broad;
+        // Legacy state can prove a broad observation only when its most recent
+        // successful batch contains a Trending row. An exact lookup adds none.
+        return catalog.LastErrorCode is null && catalog.LastSuccessUtc is { } legacy
+            && catalog.Candidates.Any(row => row.LastSeenUtc == legacy
+                && row.DiscoveryCohorts?.Contains("trending", StringComparer.Ordinal) == true)
+            ? legacy : null;
+    }
+
     internal static CandidateTrendingShortlist? Capture(ModelDiscoveryCatalog catalog,
         IReadOnlyList<CandidateUtilityComparisonRequest> selection, DateTime nowUtc)
     {
-        if (catalog.LastErrorCode is not null || nowUtc.Kind != DateTimeKind.Utc ||
-            catalog.LastSuccessUtc is not { Kind: DateTimeKind.Utc } batch ||
+        if (catalog.LastErrorCode is not null || catalog.BroadRefreshFailed ||
+            nowUtc.Kind != DateTimeKind.Utc ||
+            ReadBroadObservation(catalog) is not { Kind: DateTimeKind.Utc } batch ||
             !IsFresh(batch, nowUtc) ||
             !CandidateEvidenceService.ValidShortlistSelection(selection))
             return null;

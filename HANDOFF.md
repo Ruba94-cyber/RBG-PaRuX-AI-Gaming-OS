@@ -1,3 +1,8 @@
+## 2026-12-10 -- Keep exact lookups separate from verified Trending comparisons
+
+This commit (base `535a5ad`) records broad refresh success and failure separately from the latest exact repository lookup. Unrelated observations retain their original expiry; refreshed exact rows lose cohort membership. A successful lookup cannot rehabilitate a failed broad batch.
+Four named direct discovery/store tests used real fixture JSON with an inert provider and seven plan contracts passed. The previous witness rule failed the new retained-batch test. Native WinUI, Hugging Face live, model evaluation and promotion: NOT RUN.
+
 ## 2026-12-10 -- Write long local voice exports without retaining every model chunk
 
 This commit (base `b2b3df7`) writes PCM-16 mono WAV chunks to the existing private Kokoro attempt file as they arrive, without concatenating all waveforms in memory. Same voice/runtime and separate retry file; successful completion requires the writer to close. Core still reads the final WAV for its existing response contract.
