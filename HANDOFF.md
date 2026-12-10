@@ -1,3 +1,16 @@
+## 2026-12-10 -- Refuse future-dated evidence in an exact model promotion proof
+
+- This commit (base `9387416`) checks the exact matching quality and
+  performance records for both model identities when building a proof,
+  after the final active-model observation and at the gated comparison.
+  Future rows in another hardware scope do not count; already admissible
+  older measurements acquire no new expiration. AUTO and activation
+  authority are unchanged.
+- Twenty-three explicitly named inert proof/receipt checks and seven
+  plan contracts passed. Five test cases refused by the new fence were
+  accepted on the baseline. Native measured inference, live hardware,
+  and real model promotion: NOT RUN.
+
 ## 2026-12-10 -- Stop detached RAG sources from writing late document rows
 
 - This commit (base `27a29c7`) binds each Classic or managed reindex to

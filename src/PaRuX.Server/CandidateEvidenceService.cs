@@ -777,6 +777,11 @@ internal sealed partial class CandidateEvidenceService
             || challengerPerformance.Evidence is null || incumbentPerformance.Evidence is null)
             return NoProof("proof_evidence_accounting_changed");
 
+        bool RecordsExistBy(DateTime observedUtc) =>
+            ProofRecordsExistBy(challengerAttempts, challengerPerformance.Evidence!, observedUtc)
+            && ProofRecordsExistBy(incumbentAttempts, incumbentPerformance.Evidence!, observedUtc);
+        if (!RecordsExistBy(_utcNow())) return NoProof("proof_evidence_time_inconsistent");
+
         var proof = new CandidateUtilityComparisonProof(1, profile.Capability, profile.RouteRole!,
             profile.AutoProfile!, policy.SchemaVersion, policySha,
             profile.QualitySuiteId, profile.QualitySuiteVersion, profile.QualitySuiteSha256,
@@ -804,6 +809,7 @@ internal sealed partial class CandidateEvidenceService
                 // This is the last evidence read, after the last await. The metadata gate
                 // keeps catalog and manifest snapshots together; the ledger Load uses its
                 // own store gate. A later promotion still needs its own transactional CAS.
+                if (!RecordsExistBy(_utcNow())) return NoProof("proof_evidence_time_inconsistent");
                 CandidateEvidenceLedger finalLedger = _ledger.Load();
                 ModelDiscoveryCandidate[] finalActiveRows = _catalog.Load().Candidates.Where(item =>
                     item.Lifecycle == "Candidate" && item.Disposition == "active"
@@ -865,7 +871,21 @@ internal sealed partial class CandidateEvidenceService
         {
             lock (CandidateEvidenceMetadataGate.SyncRoot)
             {
-                if (CandidateUtilityProofDigest.Ledger(_ledger.Load()) != proof.EvidenceLedgerSha256) return false;
+                CandidateEvidenceLedger ledger = _ledger.Load();
+                if (CandidateUtilityProofDigest.Ledger(ledger) != proof.EvidenceLedgerSha256
+                    || !CandidateEvaluationProfileCatalog.TryResolve(policy, out CandidateEvaluationProfileDefinition profile))
+                    return false;
+                DateTime observedUtc = _utcNow();
+                CandidateEvaluationEnvironment Environment(CandidateProofEnvironment scope) => new()
+                {
+                    HardwareFingerprint = scope.HardwareFingerprint,
+                    RuntimeFingerprint = scope.RuntimeFingerprint,
+                    BinaryFingerprint = scope.BinaryFingerprint,
+                    ConfigurationFingerprint = scope.ConfigurationFingerprint,
+                    WorkloadFingerprint = scope.WorkloadFingerprint
+                };
+                CandidateEvaluationEnvironment performanceEnvironment = Environment(proof.PerformanceEnvironment);
+                CandidateEvaluationEnvironment qualityEnvironment = Environment(proof.QualityEnvironment);
                 foreach (CandidateProofSide side in new[] { proof.Challenger, proof.Incumbent })
                 {
                     var identity = new CandidateEvidenceIdentity
@@ -876,6 +896,11 @@ internal sealed partial class CandidateEvidenceService
                         ManagedFileName = side.Identity.ManagedFileName, SizeBytes = side.Identity.SizeBytes,
                         LocalSha256 = side.Identity.LocalSha256
                     };
+                    var performance = FindComparisonPerformance(ledger, identity, policy, performanceEnvironment);
+                    CandidateQualityEvidence[] attempts = ProofQualityAttempts(ledger, identity, profile, qualityEnvironment);
+                    if (performance.Evidence is null || !performance.Complete || attempts.Length == 0
+                        || !ProofRecordsExistBy(attempts, performance.Evidence, observedUtc))
+                        return false;
                     if (TryCaptureProofProvenanceDigest(identity) != side.SourceProvenanceSha256
                         || !IsProvenanceSnapshotCurrent(identity)
                         || !IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes))
@@ -964,6 +989,12 @@ internal sealed partial class CandidateEvidenceService
         && cohort.MeetsMinimumRunCount && attempts.Length == cohort.AttemptCount
         && attempts.All(item => Guid.TryParseExact(item.InvocationId, "N", out _))
         && attempts.Select(item => item.InvocationId).Distinct(StringComparer.Ordinal).Count() == attempts.Length;
+
+    private static bool ProofRecordsExistBy(IEnumerable<CandidateQualityEvidence> quality,
+        CandidatePerformanceEvidence performance, DateTime observedUtc) =>
+        observedUtc.Kind == DateTimeKind.Utc && observedUtc != default
+        && performance.RecordedUtc.Kind == DateTimeKind.Utc && performance.RecordedUtc <= observedUtc
+        && quality.All(item => item.RecordedUtc.Kind == DateTimeKind.Utc && item.RecordedUtc <= observedUtc);
 
     private static CandidateProofSide ProofSide(CandidateEvidenceIdentity identity, string sourceSha,
         CandidateQualityEvidence[] attempts, CandidatePerformanceEvidence performance) => new(
@@ -1122,7 +1153,7 @@ internal sealed partial class CandidateEvidenceService
             && SameIdentity(item.Identity, identity) && profile.MatchesPerformance(item)
             && SameEnvironment(item.Environment, environment)).ToArray();
         CandidatePerformanceEvidence? latest = LatestUnique(matching, item => item.RecordedUtc);
-        if (latest is null || matching.Count(item => item.RecordedUtc == matching.Max(x => x.RecordedUtc)) != 1)
+        if (latest is null)
             complete = false;
         return (latest, complete);
     }

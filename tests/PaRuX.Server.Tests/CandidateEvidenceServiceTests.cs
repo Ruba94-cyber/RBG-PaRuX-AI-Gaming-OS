@@ -762,6 +762,64 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("future-quality")]
+    [InlineData("future-performance")]
+    [InlineData("clock-rollback")]
+    [InlineData("unspecified-clock")]
+    [InlineData("commit-rollback")]
+    [InlineData("unrelated-future")]
+    [InlineData("old-valid")]
+    public async Task Promotion_proof_uses_only_exact_records_that_exist_at_each_utc_observation(string scenario)
+    {
+        CandidateEvidenceIdentity challenger = (await Snapshot())!;
+        ModelDiscoveryCandidate activeCandidate = AddComparisonCandidate("org/active", "active.gguf");
+        CandidateEvidenceIdentity incumbent = (await _service.TryCaptureSnapshotAsync(
+            activeCandidate.Key, "active.gguf", CancellationToken.None))!;
+        SeedGeneralChatComparisonEvidence(challenger, incumbent);
+        if (scenario == "future-quality")
+        {
+            CandidateQualityEvidence future = GeneralChatQuality(challenger);
+            future.RecordedUtc = Now.AddSeconds(1);
+            _store.AddQuality(future);
+        }
+        if (scenario is "future-performance" or "unrelated-future")
+        {
+            CandidatePerformanceEvidence future = PerformanceWithDecode(challenger, 105);
+            future.RecordedUtc = Now.AddSeconds(1);
+            if (scenario == "unrelated-future") future.Environment = PerformanceEnvironment("other-gpu");
+            _store.AddPerformance(future);
+        }
+        if (scenario == "unspecified-clock") _observationClock = DateTime.SpecifyKind(Now, DateTimeKind.Unspecified);
+        if (scenario == "old-valid") _observationClock = Now.AddDays(40);
+
+        var source = new FakeActiveTextModelIdentitySource(Path.Combine(_models, "active.gguf"))
+        {
+            OnRead = read =>
+            {
+                if (read == 4 && scenario == "clock-rollback") _observationClock = Now.AddMinutes(-3);
+            }
+        };
+        CandidateUtilityPolicyDefinition policy = GeneralChatUtilityPolicy();
+        CandidateUtilityProofResult result = await _service.CreateActiveReferenceProofAsync(policy,
+            challenger.CandidateKey, challenger.ManagedFileName, GeneralChatEnvironment(), PerformanceEnvironment(),
+            source, Fence(), CancellationToken.None);
+
+        if (scenario is "future-quality" or "future-performance" or "clock-rollback" or "unspecified-clock")
+        {
+            Assert.Null(result.Proof);
+            Assert.Equal("proof_evidence_time_inconsistent", result.Comparison.ReasonCode);
+            return;
+        }
+        CandidateUtilityComparisonProof proof = Assert.IsType<CandidateUtilityComparisonProof>(result.Proof);
+        Assert.True(_service.IsProofSnapshotCurrent(proof, policy));
+        if (scenario == "commit-rollback")
+        {
+            _observationClock = Now.AddMinutes(-3);
+            Assert.False(_service.IsProofSnapshotCurrent(proof, policy));
+        }
+    }
+
     [Fact]
     public async Task General_chat_active_comparison_proof_binds_exact_scope_and_rechecks_fresh_evidence()
     {
@@ -968,7 +1026,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             foreach (CandidateEvidenceIdentity identity in new[] { challenger, incumbent })
             {
                 CandidateQualityEvidence attempt = GeneralChatQuality(identity);
-                attempt.RecordedUtc = Now.AddSeconds(run);
+                attempt.RecordedUtc = Now.AddSeconds(-run - 1);
                 if (run == 0)
                 {
                     for (int index = 0; index < 4; index++) attempt.Cases[index].Outcome = "fail";
@@ -979,10 +1037,10 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             }
         }
         CandidatePerformanceEvidence candidatePerformance = PerformanceWithDecode(challenger, 105);
-        candidatePerformance.RecordedUtc = Now.AddMinutes(1);
+        candidatePerformance.RecordedUtc = Now.AddMinutes(-1);
         _store.AddPerformance(candidatePerformance);
         CandidatePerformanceEvidence referencePerformance = Performance(incumbent);
-        referencePerformance.RecordedUtc = Now.AddMinutes(2);
+        referencePerformance.RecordedUtc = Now.AddMinutes(-2);
         _store.AddPerformance(referencePerformance);
         var source = new FakeActiveTextModelIdentitySource(Path.Combine(_models, "active.gguf"));
         CandidateUtilityPolicyDefinition policy = GeneralChatUtilityPolicy();
@@ -1309,16 +1367,16 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         for (int run = 0; run < 5; run++)
         {
             CandidateQualityEvidence cq = GeneralChatQuality(candidate);
-            cq.RecordedUtc = Now.AddSeconds(run);
+            cq.RecordedUtc = Now.AddSeconds(-run - 1);
             _store.AddQuality(cq);
             CandidateQualityEvidence rq = GeneralChatQuality(reference);
-            rq.RecordedUtc = Now.AddSeconds(run);
+            rq.RecordedUtc = Now.AddSeconds(-run - 1);
             _store.AddQuality(rq);
         }
         CandidatePerformanceEvidence cp = PerformanceWithDecode(candidate, 105);
-        cp.RecordedUtc = Now.AddMinutes(1);
+        cp.RecordedUtc = Now.AddMinutes(-1);
         CandidatePerformanceEvidence rp = Performance(reference);
-        rp.RecordedUtc = Now.AddMinutes(2);
+        rp.RecordedUtc = Now.AddMinutes(-2);
         _store.AddPerformance(cp);
         _store.AddPerformance(rp);
     }
