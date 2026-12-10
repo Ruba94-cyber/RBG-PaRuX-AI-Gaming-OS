@@ -21,6 +21,44 @@ public sealed class ExplicitDiscoveryTests
     private static string Key(int index) => index.ToString("x64");
 
     [Fact, Trait("Category", "Regression"), Trait("Category", "Models")]
+    public void Candidate_pages_reach_the_tail_and_filter_changes_return_to_the_first_page()
+    {
+        string testName = nameof(Candidate_pages_reach_the_tail_and_filter_changes_return_to_the_first_page);
+        using var app = new UiTestApplication(testName, enableExplicitDiscoveryHttpFixture: true);
+        const string prefix = "ModelHub_CandidatePage_Top_";
+        string Range() => FindById(app, prefix + "Range")?.Properties.Name.ValueOrDefault ?? string.Empty;
+        try
+        {
+            WaitForInitialCatalog(app);
+            UiWait.For(() => Range() == "Candidates 1–50 of 61", "first candidate range");
+            int catalogGets = app.DiscoveryCatalogGetCount;
+            UiWait.ById(app.MainWindow, prefix + "Next", ControlType.Button).Patterns.Invoke.Pattern.Invoke();
+            UiWait.For(() => Range() == "Candidates 51–61 of 61", "second candidate range");
+            WaitForCards(app, 11);
+            Assert.NotNull(FindById(app, IgnorePrefix + Key(60)));
+            Assert.Null(FindById(app, IgnorePrefix + Key(49)));
+            Assert.False(UiWait.ById(app.MainWindow, prefix + "Next", ControlType.Button).IsEnabled);
+            UiWait.ById(app.MainWindow, prefix + "Previous", ControlType.Button).Patterns.Invoke.Pattern.Invoke();
+            UiWait.For(() => Range() == "Candidates 1–50 of 61", "previous candidate range");
+            WaitForCards(app, 50);
+
+            UiWait.ById(app.MainWindow, prefix + "Next", ControlType.Button).Patterns.Invoke.Pattern.Invoke();
+            UiWait.For(() => Range() == "Candidates 51–61 of 61", "second candidate range before filtering");
+            var filter = UiWait.ById(app.MainWindow, "ModelHub_CandidateFilter_TextBox", ControlType.Edit);
+            filter.Patterns.Value.Pattern.SetValue("catalog-055");
+            WaitForCards(app, 1);
+            Assert.NotNull(FindById(app, IgnorePrefix + Key(55)));
+            filter.Patterns.Value.Pattern.SetValue(string.Empty);
+            UiWait.For(() => Range() == "Candidates 1–50 of 61", "first range after clearing filter");
+            WaitForCards(app, 50);
+            Assert.Equal(catalogGets, app.DiscoveryCatalogGetCount);
+            Assert.Equal(0, app.ExplicitDiscoveryPostCount);
+        }
+        catch (Exception error) { app.CaptureFailure(testName, error); throw; }
+    }
+
+
+    [Fact, Trait("Category", "Regression"), Trait("Category", "Models")]
     public void Local_filter_reaches_rows_beyond_cap_and_dialog_guards_send_nothing()
     {
         string testName = nameof(Local_filter_reaches_rows_beyond_cap_and_dialog_guards_send_nothing);

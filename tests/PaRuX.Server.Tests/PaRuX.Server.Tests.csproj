@@ -50,6 +50,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\PlayniteArmedPadObserver.cs" Link="Linked\PlayniteArmedPadObserver.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ManualGamePadProfilePicker.cs" Link="Linked\ManualGamePadProfilePicker.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelHubSearchRequest.cs" Link="Linked\ModelHubSearchRequest.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ModelCandidatePaging.cs" Link="Linked\ModelCandidatePaging.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelHubRefreshRequest.cs" Link="Linked\ModelHubRefreshRequest.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CandidateUtilityReadFence.cs" Link="Linked\CandidateUtilityReadFence.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RawMappingWizardModel.cs" Link="Linked\RawMappingWizardModel.cs" />

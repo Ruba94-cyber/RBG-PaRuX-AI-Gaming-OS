@@ -84,6 +84,9 @@ namespace PaRuX.Views
         private readonly StackPanel _downloads = new StackPanel { Spacing = 8 };
         private readonly StackPanel _installed = new StackPanel { Spacing = 8 };
         private readonly StackPanel _candidates = new StackPanel { Spacing = 10 };
+        private readonly ModelCandidatePaging _candidatePaging = new();
+        private string[] _candidatePageKeys = Array.Empty<string>();
+        private readonly List<(StackPanel Row, Button Previous, Button Next, TextBlock Range)> _candidatePagers = new();
         private StackPanel? _body;
         private StackPanel? _candidateActions;
         private StackPanel? _candidateFilterRow;
@@ -530,7 +533,11 @@ namespace PaRuX.Views
             body.Children.Add(candidateUtilityActions);
             AutomationProperties.SetAutomationId(_candidateUtilityStatus, "ModelHub_CandidateUtilityPolicyStatus_Text");
             body.Children.Add(_candidateUtilityStatus);
-            _candidatesSection = Section(StartItalian ? "CANDIDATI RILEVATI · NON RACCOMANDAZIONI" : "DISCOVERED CANDIDATES · NOT RECOMMENDATIONS", _candidates);
+            var candidateContent = new StackPanel { Spacing = 10 };
+            candidateContent.Children.Add(CreateCandidatePager("Top"));
+            candidateContent.Children.Add(_candidates);
+            candidateContent.Children.Add(CreateCandidatePager("Bottom"));
+            _candidatesSection = Section(StartItalian ? "CANDIDATI RILEVATI · NON RACCOMANDAZIONI" : "DISCOVERED CANDIDATES · NOT RECOMMENDATIONS", candidateContent);
             body.Children.Add(_candidatesSection);
 
 #if DEBUG
@@ -1604,6 +1611,7 @@ namespace PaRuX.Views
         {
             _candidateUtilityStateVersion++;
             _candidateUtilityResultMessages.Clear();
+            _candidatePromotable.Clear();
         }
 
         private async Task CheckSpecificRepositoriesAsync()
@@ -2038,12 +2046,67 @@ namespace PaRuX.Views
             }
         }
 
+        private StackPanel CreateCandidatePager(string placement)
+        {
+            var row = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var previous = new Button { Content = StartItalian ? "Pagina precedente" : "Previous page" };
+            var next = new Button { Content = StartItalian ? "Pagina successiva" : "Next page" };
+            var range = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
+            AutomationProperties.SetAutomationId(previous, "ModelHub_CandidatePage_" + placement + "_Previous");
+            AutomationProperties.SetAutomationId(next, "ModelHub_CandidatePage_" + placement + "_Next");
+            AutomationProperties.SetAutomationId(range, "ModelHub_CandidatePage_" + placement + "_Range");
+            if (placement == "Top") AutomationProperties.SetLiveSetting(range, AutomationLiveSetting.Polite);
+            previous.Click += (_, _) => MoveCandidatePage(-1);
+            next.Click += (_, _) => MoveCandidatePage(1);
+            buttons.Children.Add(previous);
+            buttons.Children.Add(next);
+            row.Children.Add(range);
+            row.Children.Add(buttons);
+            _candidatePagers.Add((row, previous, next, range));
+            return row;
+        }
+
+        private void MoveCandidatePage(int direction)
+        {
+            _candidatePaging.Move(direction);
+            InvalidateCandidateUtilityComparisons();
+            RenderCandidates();
+            var pager = _candidatePagers[0];
+            pager.Row.StartBringIntoView();
+            Button forward = direction > 0 ? pager.Next : pager.Previous;
+            Button other = direction > 0 ? pager.Previous : pager.Next;
+            (forward.IsEnabled ? forward : other).Focus(FocusState.Programmatic);
+        }
+
+        private void TrackCandidatePageScope(string[] visibleKeys)
+        {
+            // A refresh can also replace or clamp the visible page without a button click.
+            if (!_candidatePageKeys.SequenceEqual(visibleKeys, StringComparer.Ordinal))
+                InvalidateCandidateUtilityComparisons();
+            _candidatePageKeys = visibleKeys;
+        }
+
+        private void RenderCandidatePagers(ModelCandidatePaging.Page? page)
+        {
+            foreach (var (row, previous, next, range) in _candidatePagers)
+            {
+                bool pageable = page is { MatchingCount: > ModelCandidatePaging.PageSize };
+                row.Visibility = pageable ? Visibility.Visible : Visibility.Collapsed;
+                previous.IsEnabled = page?.CanGoBack == true;
+                next.IsEnabled = page?.CanGoNext == true;
+                range.Text = page == null ? string.Empty : StartItalian
+                    ? $"Candidati {page.First}–{page.Last} di {page.MatchingCount}"
+                    : $"Candidates {page.First}–{page.Last} of {page.MatchingCount}";
+            }
+        }
+
         private void RenderCandidates()
         {
             RenderDiscoveryRefreshStatus();
             _candidates.Children.Clear();
             // The recommendation is independent of whether the current candidate is in the
-            // discovery feed, the selected filter, or the first 50 results.
+            // discovery feed, the selected filter, or the visible results page.
             if (_recommendationStatus is { CanWithdraw: true })
             {
                 var withdraw = new Button
@@ -2067,6 +2130,8 @@ namespace PaRuX.Views
 
             if (_discoveryCatalog == null)
             {
+                RenderCandidatePagers(null);
+                TrackCandidatePageScope(Array.Empty<string>());
                 _candidateFilterCount.Text = StartItalian ? "Catalogo non disponibile" : "Catalog unavailable";
                 _candidates.Children.Add(new TextBlock
                 {
@@ -2078,23 +2143,18 @@ namespace PaRuX.Views
                 return;
             }
 
-            ModelDiscoveryCandidate[] allActiveCandidates = _discoveryCatalog.Candidates
-                .Where(candidate => candidate.Lifecycle == "Candidate" && candidate.Disposition == "active")
-                .OrderBy(candidate => candidate.RepoId, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(candidate => candidate.RepoFilePath, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-            RenderPendingCandidateNotices(allActiveCandidates);
             string filter = _candidateFilter.Text.Trim();
-            ModelDiscoveryCandidate[] matchingCandidates = allActiveCandidates
-                .Where(candidate => ModelCohortFilterPresenter.Matches(_cohortFilter, candidate.DiscoveryCohorts))
-                .Where(candidate => filter.Length == 0
-                    || candidate.RepoId.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                    || candidate.RepoFilePath.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
-            ModelDiscoveryCandidate[] activeCandidates = matchingCandidates.Take(50).ToArray();
+            ModelCandidatePaging.Page page = _candidatePaging.Build(_discoveryCatalog.Candidates, filter, _cohortFilter);
+            ModelDiscoveryCandidate[] allActiveCandidates = page.AllActive;
+            ModelDiscoveryCandidate[] activeCandidates = page.Items;
+            string[] visibleCandidateKeys = activeCandidates.Select(item => item.Key).ToArray();
+            TrackCandidatePageScope(visibleCandidateKeys);
+            RenderCandidatePagers(page);
+            RenderPendingCandidateNotices(allActiveCandidates);
             _candidateFilterCount.Text = (_catalogStale ? StaleCatalogMessage + " " : string.Empty)
                 + (StartItalian
-                    ? "Visualizzazione di " + activeCandidates.Length + " su " + matchingCandidates.Length + " candidati corrispondenti (" + allActiveCandidates.Length + " attivi in totale)."
-                    : "Showing " + activeCandidates.Length + " of " + matchingCandidates.Length + " matching Candidates (" + allActiveCandidates.Length + " active total).");
+                    ? "Visualizzazione di " + activeCandidates.Length + " su " + page.MatchingCount + " candidati corrispondenti (" + allActiveCandidates.Length + " attivi in totale)."
+                    : "Showing " + activeCandidates.Length + " of " + page.MatchingCount + " matching Candidates (" + allActiveCandidates.Length + " active total).");
             if (activeCandidates.Length == 0)
             {
                 _candidates.Children.Add(new TextBlock
@@ -2326,7 +2386,12 @@ namespace PaRuX.Views
                             && !anyCandidateIgnoreInFlight
                     };
                     AutomationProperties.SetAutomationId(compare, "ModelHub_CandidateCompare_" + candidate.Key);
-                    compare.Click += async (_, _) => await CompareCandidateUtilityAsync(candidate.Key);
+                    long comparisonScope = _candidateUtilityStateVersion;
+                    compare.Click += async (_, _) =>
+                    {
+                        if (comparisonScope == _candidateUtilityStateVersion)
+                            await CompareCandidateUtilityAsync(candidate.Key);
+                    };
                     actions.Children.Add(compare);
                     var shortlist = new Button
                     {
@@ -2334,13 +2399,14 @@ namespace PaRuX.Views
                         IsEnabled = compare.IsEnabled && GetShortlistChallenger(candidate.Key) is not null
                     };
                     AutomationProperties.SetAutomationId(shortlist, "ModelHub_CandidateMeasuredShortlist_" + candidate.Key);
-                    long shortlistScope = _candidateUtilityStateVersion;
+                    AutomationProperties.SetHelpText(shortlist, StartItalian
+                        ? "Mostra solo i candidati idonei della pagina corrente."
+                        : "Shows eligible challengers on the current page only.");
                     bool trendingShortlist = _cohortFilter == ModelCohortFilter.Trending;
                     shortlist.Click += async (_, _) =>
                     {
-                        if (shortlistScope == _candidateUtilityStateVersion)
-                            await CompareCandidateUtilityAsync(candidate.Key, activeCandidates.Select(item => item.Key).ToArray(),
-                                trendingShortlist);
+                        if (comparisonScope == _candidateUtilityStateVersion)
+                            await CompareCandidateUtilityAsync(candidate.Key, visibleCandidateKeys, trendingShortlist);
                     };
                     actions.Children.Add(shortlist);
                     if (_candidatePromotable.Contains(candidate.Key) && _recommendationStatus is { CanPromote: true }
@@ -2352,7 +2418,11 @@ namespace PaRuX.Views
                             IsEnabled = !_recommendationTransitionInFlight && !anyCandidateUtilityComparisonInFlight
                         };
                         AutomationProperties.SetAutomationId(promote, "ModelHub_CandidatePromote_" + candidate.Key);
-                        promote.Click += async (_, _) => await PromoteCandidateAsync(candidate.Key, promoteFile);
+                        promote.Click += async (_, _) =>
+                        {
+                            if (comparisonScope == _candidateUtilityStateVersion)
+                                await PromoteCandidateAsync(candidate.Key, promoteFile);
+                        };
                         actions.Children.Add(promote);
                     }
                     if (_recommendationStatus is { CanRollback: true, ActiveCandidateKey: { } activeKey }
@@ -2781,8 +2851,8 @@ namespace PaRuX.Views
                         new TextBlock
                         {
                             Text = StartItalian
-                                ? "Core verifica i candidati scelti rispetto allo stesso modello attivo. Non avvia test, non cambia modello e non effettua promozioni."
-                                : "Core checks the selected challengers against the same active model. This does not start benchmarks, switch models or promote anything.",
+                                ? "Il secondo candidato, se scelto, proviene dalla pagina corrente. Core verifica entrambi rispetto allo stesso modello attivo. Non avvia test, non cambia modello e non effettua promozioni."
+                                : "The optional second challenger comes from this page. Core checks both against the same active model. This does not start benchmarks, switch models or promote anything.",
                             TextWrapping = TextWrapping.Wrap
                         },
                         options
@@ -2814,6 +2884,7 @@ namespace PaRuX.Views
                 _candidateUtilityCompareInFlight.TryGetValue(candidateKey, out long activeRequest) &&
                 activeRequest == requestId;
             _candidateUtilityResultMessages.Remove(candidateKey);
+            _candidatePromotable.Remove(candidateKey);
             RenderCandidates();
             RenderCandidateUtilityPolicyStatus();
             try
@@ -2896,7 +2967,6 @@ namespace PaRuX.Views
                     result += " " + speedComparison;
                 if (IsCurrentComparison())
                     _candidateUtilityResultMessages[candidateKey] = result + (StartItalian ? " Nessun modello promosso e l'instradamento non è cambiato." : " No model was promoted and routing did not change.");
-                _candidatePromotable.Remove(candidateKey);
                 if (marginMet)
                 {
                     try
@@ -2956,7 +3026,9 @@ namespace PaRuX.Views
 
         private async Task PromoteCandidateAsync(string candidateKey, string managedFileName)
         {
-            if (_recommendationTransitionInFlight || _recommendationStatus is not { CanPromote: true } status) return;
+            if (_recommendationTransitionInFlight || _recommendationStatus is not { CanPromote: true } status
+                || !_candidatePromotable.Contains(candidateKey)) return;
+            long comparisonScope = _candidateUtilityStateVersion;
             var confirm = new ContentDialog
             {
                 Title = StartItalian ? "Rendere questo il modello consigliato per la Chat?" : "Make this the recommended model for Chat?",
@@ -2969,7 +3041,8 @@ namespace PaRuX.Views
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
-            if (!await ConfirmRecommendationTransitionAsync(confirm)) return;
+            if (!await ConfirmRecommendationTransitionAsync(confirm)
+                || comparisonScope != _candidateUtilityStateVersion || !_candidatePromotable.Contains(candidateKey)) return;
             await RunRecommendationTransitionAsync(candidateKey,
                 () => ModelDownloadClient.Current.PromoteCandidateRecommendationAsync(
                     new PromoteCandidateRecommendationRequest(candidateKey, managedFileName, status.Generation, true),

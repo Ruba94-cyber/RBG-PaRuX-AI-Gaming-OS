@@ -1,3 +1,17 @@
+## 2026-12-10 -- Browse all matching Model Hub candidates
+
+- This commit (base `96fa4a70`) renders a bounded page of
+  50 cards with old catalogue filters and stable exact identity
+  ordering. Page and filter changes are local. Comparison
+  context and provisional promotion affordances invalidate
+  together; the measured shortlist is page-local. Existing
+  consent, admission and AUTO are not changed.
+- 35 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Three source-linked paging
+  fixtures also passed. Desktop and FlaUI sources were syntax
+  checked; the new 61-candidate native test and keyboard
+  behavior are NOT RUN.
+
 ## 2026-12-10 -- Index public methods in directly bound JavaScript classes
 
 - This commit (base `2eb79540`) appends public identifier
