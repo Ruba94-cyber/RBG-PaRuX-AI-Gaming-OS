@@ -1,3 +1,15 @@
+## 2026-12-10 -- Bind local Speech output to the completed attempt
+
+- This commit (base `ac13d9e`) separates warm speech
+  and one-shot fallback WAV outputs. The completed
+  attempt must supply its own nonempty bytes, with no
+  substitution from warm residue. The selected voice
+  stays the same and cancellation cannot trigger fallback.
+- Six targeted compiled fixture and wiring checks
+  and seven plan contracts passed. The baseline
+  dispatch wiring test failed. Native Windows, Kokoro
+  synthesis and actual WAV codec validation were NOT RUN.
+
 ## 2026-12-10 -- Preserve manual runtime permission and recovery scope
 
 - This commit (base `ee92615`) binds the two explicit

@@ -281,31 +281,24 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         long generation = _admission.Capture();
         PrepareScript(ct);
 
-        string outputPath = Path.Combine(Path.GetTempPath(), "parux-tts-" + Guid.NewGuid().ToString("N") + ".wav");
-        string textArgPath = Path.Combine(Path.GetTempPath(), "parux-tts-text-" + Guid.NewGuid().ToString("N") + ".txt");
+        DirectoryInfo work = Directory.CreateTempSubdirectory("parux-tts-");
+        string textArgPath = Path.Combine(work.FullName, "text.txt");
         try
         {
             await File.WriteAllTextAsync(textArgPath, request.Text, ct);
-            JsonElement result;
-            try
-            {
-                result = await GetWorker("synthesize").ExecuteAsync(new
+            var (result, bytes) = await SpeechSynthesisAttempt.ExecuteAsync(work.FullName,
+                (outputPath, token) => GetWorker("synthesize").ExecuteAsync(new
                 {
                     textPath = textArgPath,
                     voice,
                     outputPath
-                }, ct, TimeSpan.FromMinutes(3), generation).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch
-            {
-                EnsureInferenceAllowed();
-                _admission.Check(generation);
-                result = await RunSynthesizeOneShotAsync(textArgPath, voice, outputPath, ct, generation).ConfigureAwait(false);
-            }
-
-            if (!File.Exists(outputPath)) throw new InvalidOperationException("The speech engine produced no output file.");
-            byte[] bytes = await File.ReadAllBytesAsync(outputPath, ct);
+                }, token, TimeSpan.FromMinutes(3), generation),
+                (outputPath, token) =>
+                {
+                    EnsureInferenceAllowed();
+                    _admission.Check(generation);
+                    return RunSynthesizeOneShotAsync(textArgPath, voice, outputPath, token, generation);
+                }, ct).ConfigureAwait(false);
             return new SynthesizeResponse
             {
                 FileName = "speech_" + Guid.NewGuid().ToString("N")[..8] + ".wav",
@@ -317,7 +310,9 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         finally
         {
             try { File.Delete(textArgPath); } catch { }
-            try { File.Delete(outputPath); } catch { }
+            try { File.Delete(Path.Combine(work.FullName, SpeechSynthesisAttempt.WarmOutputName)); } catch { }
+            try { File.Delete(Path.Combine(work.FullName, SpeechSynthesisAttempt.FallbackOutputName)); } catch { }
+            try { work.Delete(); } catch { }
         }
     }
 
