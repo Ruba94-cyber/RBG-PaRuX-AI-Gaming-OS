@@ -1,3 +1,13 @@
+## 2026-12-10 -- Refuse tokenizer counts that contradict provider errors
+
+- This commit (base `ac8271a`) refuses a tokenizer count when the
+  same success-status body declares a non-null application error.
+  Both rendered prompt budgeting and token-array measurement reject
+  that evidence. Valid responses and fallback estimates stay distinct.
+- Ten explicitly named fake HTTP and in-memory checks and seven
+  plan contracts passed. Live tokenizer/provider and native Windows:
+  NOT RUN.
+
 ## 2026-12-10 -- Set a Chat video clip end from exact start and duration
 
 - This commit (base `81b7637`) adds a separate explicit mark action

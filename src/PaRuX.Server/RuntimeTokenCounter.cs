@@ -243,7 +243,7 @@ public sealed class RuntimeTokenCounter
             bounded.Headers.ContentType = response.Content.Headers.ContentType;
             string json = await bounded.ReadAsStringAsync(ct).ConfigureAwait(false);
             using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
-            if (document.RootElement.ValueKind != JsonValueKind.Object
+            if (!IsSuccessfulCountShape(document.RootElement)
                 || !document.RootElement.TryGetProperty("input_tokens", out JsonElement tokens)
                 || tokens.ValueKind != JsonValueKind.Number
                 || !tokens.TryGetInt32(out int count)
@@ -552,9 +552,15 @@ public sealed class RuntimeTokenCounter
         }
     }
 
+    // An HTTP success status is only transport evidence. A contradictory
+    // application error cannot certify a tokenizer count for the prompt.
+    private static bool IsSuccessfulCountShape(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object
+        && (!root.TryGetProperty("error", out JsonElement error) || error.ValueKind == JsonValueKind.Null);
+
     internal static int ParseTokenCount(JsonElement root)
     {
-        if (root.ValueKind != JsonValueKind.Object
+        if (!IsSuccessfulCountShape(root)
             || !root.TryGetProperty("tokens", out JsonElement tokens)
             || tokens.ValueKind != JsonValueKind.Array)
             return 0;

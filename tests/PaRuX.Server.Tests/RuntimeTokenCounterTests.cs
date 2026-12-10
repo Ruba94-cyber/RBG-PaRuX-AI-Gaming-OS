@@ -77,6 +77,21 @@ public sealed class RuntimeTokenCounterTests
         Assert.Contains("response_format", sentBody);
     }
 
+    [Theory]
+    [InlineData("""{"input_tokens":4032,"error":{"message":"tokenizer failure"}}""", null)]
+    [InlineData("""{"input_tokens":4032,"error":"tokenizer unavailable"}""", null)]
+    [InlineData("""{"input_tokens":4032,"error":false}""", null)]
+    [InlineData("""{"input_tokens":4032,"error":null}""", 4032)]
+    public async Task Rendered_count_requires_an_uncontradicted_success_body(string body, int? expected)
+    {
+        using var client = new HttpClient(new RenderedChatStub(_ =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) })));
+        var counter = new RuntimeTokenCounter(client);
+        int? count = await counter.CountRenderedChatPromptCoreAsync("http://127.0.0.1:1234",
+            new System.Text.Json.Nodes.JsonObject(), CancellationToken.None);
+        Assert.Equal(expected, count);
+    }
+
     private sealed class RenderedChatStub(
         Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {
@@ -92,6 +107,8 @@ public sealed class RuntimeTokenCounterTests
     [InlineData("""{"tokens":[0,1.0]}""")]
     [InlineData("""{"tokens":[0,2147483648]}""")]
     [InlineData("""{"tokens":[0,1],"tokens":[0]}""")]
+    [InlineData("""{"tokens":[0,1],"error":{"message":"tokenizer failure"}}""")]
+    [InlineData("""{"tokens":[0,1],"error":"tokenizer unavailable"}""")]
     public async Task Malformed_text_tokens_are_never_saved_as_tokenizer_measurements(string malformed)
     {
         string payload = malformed;
