@@ -127,7 +127,13 @@ public sealed record CandidateUtilityComparisonResponse(
     // measurements or positive disposition as evidence for the card now displayed.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
 }
+
+/// <summary>Which existing comparison side lacks comparable evidence. Never a measurement or authorization.</summary>
+public sealed record CandidateComparisonEvidenceRecovery(string Side, string Need);
 
 /// <summary>Exact publisher byte identity associated with a reviewed challenger.</summary>
 public sealed record CandidateUtilityReviewedPublisherPin(string Sha256, long SizeBytes)

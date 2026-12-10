@@ -1,3 +1,8 @@
+## 2026-12-10 -- Explain which exact model still needs comparable evaluation evidence
+
+- This commit (base `cb716d7`) shows targeted comparison recovery for incomplete fresh quality or performance evidence, with challenger labels limited to the exact reviewed scope. Older or ambiguous replies do not invent a side. Rank, thresholds, promotions and AUTO are unchanged.
+- Thirteen named evaluator and source-linked presentation cases and seven plan contracts passed. Native WinUI, Core HTTP, genuine benchmark inference and hardware qualification: NOT RUN.
+
 ## 2026-12-10 -- Make controller evidence actionable in Playnite setup
 
 - This commit (base `8e0a671`) separates complete and partial Windows controller observations without changing the existing device list or routing. The owner can open existing controller button settings directly from Playnite setup; this does not launch Playnite or change a binding.

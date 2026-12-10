@@ -95,7 +95,7 @@ public static class CandidateReasonText
             case "candidate_quality_below_incumbent":
                 return "The new model is faster but answers the quality checks less reliably than the one you use now, so it was not adopted. Nothing was changed.";
             case "quality_insufficient_runs":
-                return "The new model has not been through enough complete quality runs yet. Run the evaluation again; nothing was changed.";
+                return "At least one model has not been through enough comparable quality runs. Review the evaluation evidence; nothing was changed.";
         }
         if (code.StartsWith("proof_", StringComparison.Ordinal))
             return "The evidence does not qualify this model (" + Humanise(code["proof_".Length..]) + "), so nothing was changed.";

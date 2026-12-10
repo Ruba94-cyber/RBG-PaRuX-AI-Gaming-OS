@@ -6,6 +6,32 @@ namespace PaRuX.Server.Tests;
 
 public sealed class CandidateUtilityComparisonEvaluatorTests
 {
+    [Theory]
+    [InlineData("quality", "challenger")]
+    [InlineData("quality", "incumbent")]
+    [InlineData("quality", "both")]
+    [InlineData("performance", "challenger")]
+    [InlineData("performance", "incumbent")]
+    [InlineData("performance", "both")]
+    public void Incomplete_evidence_identifies_only_the_affected_comparison_side(string stage, string affected)
+    {
+        CandidateUtilityComparisonSubject Missing(CandidateUtilityComparisonSubject item) => stage == "quality"
+            ? item with { Quality = item.Quality with { AttemptCount = 1, MeetsMinimumRunCount = false } }
+            : item with { PerformanceAccountingComplete = false };
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, 100);
+        CandidateUtilityComparisonSubject incumbent = Subject(Identity("reference"), 10000, 100);
+        if (affected is "challenger" or "both") candidate = Missing(candidate);
+        if (affected is "incumbent" or "both") incumbent = Missing(incumbent);
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, incumbent);
+
+        Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+        Assert.Null(result.DecodeSpeed);
+        Assert.Equal(stage == "quality" ? "quality_insufficient_runs" : "performance_evidence_incomplete_or_incomparable",
+            result.ReasonCode);
+        Assert.Equal(new CandidateComparisonEvidenceRecovery(affected,
+            stage == "quality" ? "fresh_quality_runs" : "completed_performance"), result.EvidenceRecovery);
+    }
+
     [Fact]
     public void BothCompletionAndTtftMarginsMustPass()
     {

@@ -15,6 +15,7 @@ internal sealed record CandidateUtilityComparisonResult(
     CandidateDecodeSpeedComparison? DecodeSpeed = null)
 {
     internal CandidateDecodeLedgerWitness? DecodeSpeedLedger { get; init; }
+    internal CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
 }
 
 internal sealed record CandidateDecodeLedgerWitness(
@@ -54,13 +55,21 @@ internal static class CandidateUtilityComparisonEvaluator
         string? candidateQualityFailure = QualityFailure(candidate, policy!);
         string? referenceQualityFailure = QualityFailure(referenceCandidate, policy!);
         if (candidateQualityFailure is not null || referenceQualityFailure is not null)
-            return NoWinner(candidateQualityFailure ?? referenceQualityFailure!);
+        {
+            string reason = candidateQualityFailure ?? referenceQualityFailure!;
+            return reason == "quality_insufficient_runs"
+                ? InsufficientEvidence(reason, "fresh_quality_runs", candidateQualityFailure == reason, referenceQualityFailure == reason)
+                : NoWinner(reason);
+        }
         // Speed can never buy back task quality: a challenger that clears the floor but is measurably less
         // reliable than the incumbent is not an improvement, however fast it is.
         if ((candidate.Quality.ReliabilityBasisPoints ?? 0) < (referenceCandidate.Quality.ReliabilityBasisPoints ?? 0))
             return NoWinner("candidate_quality_below_incumbent");
-        if (!PerformanceReady(candidate, policy!) || !PerformanceReady(referenceCandidate, policy!))
-            return NoWinner("performance_evidence_incomplete_or_incomparable");
+        bool candidatePerformanceReady = PerformanceReady(candidate, policy!);
+        bool referencePerformanceReady = PerformanceReady(referenceCandidate, policy!);
+        if (!candidatePerformanceReady || !referencePerformanceReady)
+            return InsufficientEvidence("performance_evidence_incomplete_or_incomparable", "completed_performance",
+                !candidatePerformanceReady, !referencePerformanceReady);
 
         // completion_ms of a length-capped sample is right-censored (the answer was cut at max_tokens), so
         // it can never support a completion-latency win or loss against a naturally finished sample.
@@ -196,6 +205,13 @@ internal static class CandidateUtilityComparisonEvaluator
         && a.Revision == b.Revision && a.RepoFilePath == b.RepoFilePath
         && a.PinnedSourceUrl == b.PinnedSourceUrl && a.ManagedFileName == b.ManagedFileName
         && a.SizeBytes == b.SizeBytes && a.LocalSha256 == b.LocalSha256;
+
+    private static CandidateUtilityComparisonResult InsufficientEvidence(string reasonCode, string need,
+        bool challenger, bool incumbent) =>
+        NoWinner(reasonCode) with
+        {
+            EvidenceRecovery = new(challenger && incumbent ? "both" : challenger ? "challenger" : "incumbent", need)
+        };
 
     private static CandidateUtilityComparisonResult NoWinner(string reasonCode) =>
         new(CandidateUtilityComparisonDisposition.NoWinner, reasonCode);

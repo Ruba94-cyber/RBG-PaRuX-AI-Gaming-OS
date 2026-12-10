@@ -121,7 +121,11 @@ public sealed record CandidateMeasuredShortlistRow(string CandidateKey, bool Ref
 
 public sealed record CandidateMeasuredShortlistRead(string Disposition, string ReasonCode,
     IReadOnlyList<CandidateMeasuredShortlistRow>? Items, DateTimeOffset? VerifiedUtc,
-    string? WorkloadId, int? WorkloadVersion, string? ReviewCandidateKey);
+    string? WorkloadId, int? WorkloadVersion, string? ReviewCandidateKey)
+{
+    public CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
+    public string? EvidenceRecoveryChallengerKey { get; init; }
+}
 
 /// <summary>
 /// Pure policy of the Model Hub "Discover" tab: task grouping from model metadata, fit badges, ranking,
@@ -390,6 +394,10 @@ public static class ModelDiscoverPolicy
         string reason = response.ReasonCode switch
         {
             "active_reference_unavailable" => Text(" The active model has no matching evidence.", " Il modello attivo non ha prove corrispondenti."),
+            "quality_insufficient_runs" => Text(" The comparison lacks enough matching quality runs.",
+                " Il confronto non dispone di abbastanza prove di qualità comparabili."),
+            "performance_evidence_incomplete_or_incomparable" => Text(" The comparison lacks a complete comparable performance result.",
+                " Il confronto non dispone di un risultato prestazionale completo e comparabile."),
             "not_current_trending_cohort" or "trending_cohort_changed" =>
                 Text(" Refresh Trending and choose current Standard-lane candidates.",
                     " Aggiorna Tendenze e scegli candidati Standard della ricerca corrente."),
@@ -421,7 +429,17 @@ public static class ModelDiscoverPolicy
             || challengers.Select(item => item.ManagedFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != challengers.Count)
             return noWinner + unavailable + noChange;
         if (response.Disposition == "NoWinner" && response.Items is { Count: 0 } && response.ReviewCandidateKey is null)
-            return noWinner + reason + noChange;
+        {
+            CandidateUtilityComparisonRequest? affected = challengers.SingleOrDefault(item =>
+                item.CandidateKey == response.EvidenceRecoveryChallengerKey);
+            bool appropriateSide = response.EvidenceRecovery?.Side == "incumbent"
+                ? response.EvidenceRecoveryChallengerKey is null
+                : affected is not null && SafeShortlistFileName(affected.ManagedFileName);
+            string? recovery = appropriateSide
+                ? ComparisonEvidenceRecoveryText(response.ReasonCode, response.EvidenceRecovery, affected?.ManagedFileName, italian)
+                : null;
+            return noWinner + (recovery is null ? reason : " " + recovery) + noChange;
+        }
         if (response.Disposition is not ("NoWinner" or "ReviewOnly") || response.Items is not { } rows
             || rows.Count != challengers.Count + 1
             || response.WorkloadId != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
@@ -464,6 +482,36 @@ public static class ModelDiscoverPolicy
             + Text(" Historical decode measurements", " Misure storiche della velocità di generazione")
             + " (" + verified.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + "): "
             + string.Join("; ", rows.Select(Entry)) + "." + noChange;
+    }
+
+    internal static string? ComparisonEvidenceRecoveryText(string reason, CandidateComparisonEvidenceRecovery? evidence,
+        string? exactChallengerLabel, bool italian)
+    {
+        if (evidence is null) return null;
+        string Text(string en, string it) => italian ? it : en;
+        string? label = exactChallengerLabel is not null && SafeShortlistFileName(exactChallengerLabel)
+            ? exactChallengerLabel : null;
+        string challenger = label ?? Text("The reviewed challenger", "Il candidato esaminato");
+        string? side = evidence.Side switch
+        {
+            "challenger" => challenger,
+            "incumbent" => Text("The active reference model", "Il modello di riferimento attivo"),
+            "both" => Text("Both the reviewed challenger", "Sia il candidato esaminato")
+                + (label is null ? "" : " (" + label + ")")
+                + Text(" and the active reference model", " sia il modello di riferimento attivo"),
+            _ => null
+        };
+        if (side is null) return null;
+        return (reason, evidence.Need) switch
+        {
+            ("quality_insufficient_runs", "fresh_quality_runs") => side + Text(
+                " still needs matching fresh-process quality runs. Use General Chat evaluation for the affected model, then review again.",
+                ": servono altre prove di qualità comparabili con processi nuovi. Usa la valutazione Chat generale per il modello interessato, poi ripeti il confronto."),
+            ("performance_evidence_incomplete_or_incomparable", "completed_performance") => side + Text(
+                " has no complete comparable performance result. Review its General Chat evaluation and rerun only if needed.",
+                ": manca un risultato prestazionale completo e comparabile. Controlla la valutazione Chat generale e ripetila solo se necessario."),
+            _ => null
+        };
     }
 
     /// <summary>Shows only a complete Core-scoped pair. The speed order never determines a policy winner.</summary>

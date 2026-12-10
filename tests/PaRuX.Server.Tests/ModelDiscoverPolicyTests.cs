@@ -10,6 +10,52 @@ namespace PaRuX.Server.Tests;
 public sealed class ModelDiscoverPolicyTests
 {
     [Theory]
+    [InlineData("incumbent", false, "active reference model")]
+    [InlineData("incumbent", true, "modello di riferimento attivo")]
+    [InlineData("challenger", false, "reviewed.gguf")]
+    [InlineData("both", false, "Both the reviewed challenger (reviewed.gguf) and the active reference model")]
+    public void Evidence_recovery_never_substitutes_another_model_label(string side, bool italian, string expected)
+    {
+        string? text = ModelDiscoverPolicy.ComparisonEvidenceRecoveryText("quality_insufficient_runs",
+            new CandidateComparisonEvidenceRecovery(side, "fresh_quality_runs"), "reviewed.gguf", italian);
+        Assert.NotNull(text);
+        Assert.Contains(expected, text, StringComparison.Ordinal);
+        if (side == "incumbent") Assert.DoesNotContain("reviewed.gguf", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Unknown_or_inconsistent_evidence_recovery_does_not_name_a_side()
+    {
+        Assert.Null(ModelDiscoverPolicy.ComparisonEvidenceRecoveryText("quality_insufficient_runs",
+            new CandidateComparisonEvidenceRecovery("other", "fresh_quality_runs"), "reviewed.gguf", false));
+        Assert.Null(ModelDiscoverPolicy.ComparisonEvidenceRecoveryText("quality_insufficient_runs",
+            new CandidateComparisonEvidenceRecovery("both", "completed_performance"), "reviewed.gguf", false));
+        Assert.Null(ModelDiscoverPolicy.ComparisonEvidenceRecoveryText("quality_insufficient_runs",
+            null, "reviewed.gguf", false));
+    }
+
+    [Fact]
+    public void Shortlist_recovery_names_only_an_exact_requested_challenger()
+    {
+        string first = new('a', 64), second = new('b', 64), foreign = new('c', 64);
+        var selection = new[] { new CandidateUtilityComparisonRequest(first, "first.gguf"),
+            new CandidateUtilityComparisonRequest(second, "second.gguf") };
+        var reply = new CandidateMeasuredShortlistRead("NoWinner", "quality_insufficient_runs", [],
+            null, null, null, null)
+        {
+            EvidenceRecovery = new("challenger", "fresh_quality_runs"),
+            EvidenceRecoveryChallengerKey = second
+        };
+        string exact = ModelDiscoverPolicy.MeasuredShortlistText(reply, selection, DateTimeOffset.UtcNow, false);
+        Assert.Contains("second.gguf", exact, StringComparison.Ordinal);
+        Assert.DoesNotContain("first.gguf", exact, StringComparison.Ordinal);
+        string invalid = ModelDiscoverPolicy.MeasuredShortlistText(
+            reply with { EvidenceRecoveryChallengerKey = foreign }, selection, DateTimeOffset.UtcNow, false);
+        Assert.DoesNotContain(".gguf", invalid, StringComparison.Ordinal);
+        Assert.DoesNotContain("fresh-process", invalid, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("unchanged", true)]
     [InlineData("second-replaced", false)]
     [InlineData("second-unavailable", false)]

@@ -197,7 +197,8 @@ internal static class CandidateUtilityEndpoints
                     ? ManualSelectionGate.GetUserPinReason(profile.RouteRole!, profile.AutoProfile!) : null,
                 DecodeSpeed: evidence.ReadCurrentComparisonDecodeSpeed(result, cancellationToken))
             {
-                ReviewedPublisherPin = reviewedPublisherPin
+                ReviewedPublisherPin = reviewedPublisherPin,
+                EvidenceRecovery = result.EvidenceRecovery
             });
         });
     }

@@ -3047,6 +3047,10 @@ namespace PaRuX.Views
                 string? latencyExplanation = exactReply && noWinner
                     ? ModelDiscoverPolicy.VerifiedPairLatencyExplanation(response.ReasonCode, response.DecodeSpeed, checkedUtc, StartItalian)
                     : null;
+                string? evidenceRecovery = exactReply && noWinner && response.DecodeSpeed is null
+                    ? ModelDiscoverPolicy.ComparisonEvidenceRecoveryText(response.ReasonCode, response.EvidenceRecovery,
+                        reviewedPairTarget?.LocalFile.FileName, StartItalian)
+                    : null;
                 string result = marginMet
                     ? (StartItalian
                         ? "Margine di evidenza configurato raggiunto per " + LimitDisplay(response.Capability, 80) + "; richiede revisione umana. Questa non è una raccomandazione."
@@ -3054,7 +3058,8 @@ namespace PaRuX.Views
                     : (StartItalian
                         ? "Nessun vincitore del confronto (" + LimitDisplay(response.ReasonCode, 80) + "). Questa non è una raccomandazione."
                         : "No comparison winner (" + LimitDisplay(response.ReasonCode, 80) + "). This is not a recommendation.")
-                        + (latencyExplanation is not null ? " " + latencyExplanation :
+                        + (evidenceRecovery is not null ? " " + evidenceRecovery
+                            : latencyExplanation is not null ? " " + latencyExplanation :
                             CandidateReasonText.Explain(response.ReasonCode) is { Length: > 0 } why && why != response.ReasonCode.Replace('_', ' ')
                             ? " " + LimitDisplay(why, 400) : string.Empty);
                 if (response.ManualPinReason is { Length: > 0 } pinReason)

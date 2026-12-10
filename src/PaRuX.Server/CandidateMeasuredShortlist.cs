@@ -9,6 +9,9 @@ internal sealed record CandidateMeasuredShortlistResult(string Disposition, stri
     IReadOnlyList<CandidateMeasuredShortlistItem> Items, DateTimeOffset? VerifiedUtc = null,
     string? WorkloadId = null, int? WorkloadVersion = null, string? ReviewCandidateKey = null)
 {
+    public CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
+    public string? EvidenceRecoveryChallengerKey { get; init; }
+
     internal static CandidateMeasuredShortlistResult Refuse(string reason) => new("NoWinner", reason, []);
 }
 
@@ -138,7 +141,12 @@ internal sealed partial class CandidateEvidenceService
                 CandidateUtilityComparisonResult comparison = CandidateUtilityComparisonEvaluator.Compare(policy,
                     candidate, subjects[0], new DateTimeOffset(observed));
                 if (comparison.DecodeSpeed is not { } speed)
-                    return CandidateMeasuredShortlistResult.Refuse(comparison.ReasonCode);
+                    return CandidateMeasuredShortlistResult.Refuse(comparison.ReasonCode) with
+                    {
+                        EvidenceRecovery = comparison.EvidenceRecovery,
+                        EvidenceRecoveryChallengerKey = comparison.EvidenceRecovery?.Side is "challenger" or "both"
+                            ? candidate.Identity.CandidateKey : null
+                    };
                 if (rows.Count == 0)
                     rows.Add(new(incumbent.CandidateKey, true, speed.ReferenceTokensPerSecond, speed.ReferenceRecordedUtc, false));
                 rows.Add(new(candidate.Identity.CandidateKey, false, speed.CandidateTokensPerSecond, speed.CandidateRecordedUtc,
