@@ -1304,20 +1304,39 @@ namespace PaRuX.Views
 
         private async Task ApplyReviewedChangesAsync(ChatMessage message, Button applyButton, Button? undoButton = null)
         {
-            if (string.IsNullOrWhiteSpace(message.CodeTaskId)) return;
-            applyButton.IsEnabled = false;
+            ChatSession session = ChatSession.Current;
+            if (message.CodeTaskId is not string taskId || string.IsNullOrWhiteSpace(taskId)
+                || CurrentAnchor() is not XamlRoot anchor)
+                return;
+            var ownership = new CodingSelectiveHunkReviewOwnership(session.Conversation, message, taskId, anchor);
+            XamlRoot? CurrentAnchor() => IsLoaded && applyButton.IsLoaded && ReferenceEquals(XamlRoot, applyButton.XamlRoot)
+                ? applyButton.XamlRoot : null;
+            bool IsCurrent() => ownership.Matches(session.Conversation, CurrentAnchor());
+            void OnAnchorUnloaded(object sender, RoutedEventArgs args) => ownership.Invalidate();
+
+            // Navigation or an unloaded card invalidates this confirmation even if the user later returns.
+            session.ConversationChanged += ownership.Invalidate;
+            applyButton.Unloaded += OnAnchorUnloaded;
+            Unloaded += OnAnchorUnloaded;
+            bool tookApplyLatch = false;
             bool applied = false;
             try
             {
-                if (!await IsFreshCodingTaskApplyApprovedAsync(message.CodeTaskId))
+                if (!IsCurrent()) return;
+                tookApplyLatch = true;
+                applyButton.IsEnabled = false;
+                bool admitted = await IsFreshCodingTaskApplyApprovedAsync(taskId);
+                if (!IsCurrent()) return;
+                if (!admitted)
                 {
                     ShowTransientStatus(T("Apply blocked: the task is not verified by Core with accepted tests.", "Applicazione bloccata: l'attività non è verificata da Core con test superati."));
                     return;
                 }
 #if DEBUG
-                bool applyUiTestFixture = IsCompletedCodingTaskApplyUiTestFixture(message.CodeTaskId);
+                bool applyUiTestFixture = IsCompletedCodingTaskApplyUiTestFixture(taskId);
 #endif
-                string? worktree = await ResolveTaskWorktreeAsync(message.CodeTaskId);
+                string? worktree = await ResolveTaskWorktreeAsync(taskId);
+                if (!IsCurrent()) return;
                 if (string.IsNullOrWhiteSpace(worktree) || !Directory.Exists(worktree))
                 {
                     ShowTransientStatus(T("No worktree available to apply for this task.", "Nessun worktree disponibile da applicare per questa attività."));
@@ -1332,7 +1351,7 @@ namespace PaRuX.Views
                 if (applyUiTestFixture && !string.IsNullOrWhiteSpace(fixtureRepository))
                     repositories = new AgentRepositorySetDto
                     {
-                        TaskId = message.CodeTaskId,
+                        TaskId = taskId,
                         Repositories = new List<AgentRepositoryAuthorityDto>
                         {
                             new() { Alias = "primary", WorkspaceRoot = fixtureRepository, IsPrimary = true }
@@ -1341,7 +1360,8 @@ namespace PaRuX.Views
                 else
 #endif
                     repositories = await AgentOrchestratorClient.Current
-                        .GetRepositorySetAsync(message.CodeTaskId, CancellationToken.None);
+                        .GetRepositorySetAsync(taskId, CancellationToken.None);
+                if (!IsCurrent()) return;
                 bool multiMode = repositories.Repositories.Count > 1;
                 string reviewText;
 
@@ -1349,6 +1369,7 @@ namespace PaRuX.Views
                 {
                     MultiRepositoryReviewResult multiReview = await MultiRepositoryApplyService.ReviewAsync(
                         repositories, worktree, CancellationToken.None);
+                    if (!IsCurrent()) return;
                     if (!multiReview.Success)
                     {
                         ShowTransientStatus(T("Multi-repository review incomplete: ", "Revisione multi-repository incompleta: ") + (multiReview.Error ?? multiReview.Summary));
@@ -1364,6 +1385,7 @@ namespace PaRuX.Views
                 else
                 {
                     CodeHandoffCheckResult check = await CodeHandoffService.CheckResultAsync(worktree);
+                    if (!IsCurrent()) return;
                     if (!check.HasChanges)
                     {
                         ShowTransientStatus(string.IsNullOrWhiteSpace(check.Error)
@@ -1376,6 +1398,7 @@ namespace PaRuX.Views
 
                 string? reviewedDiffFingerprint = await FingerprintReviewedTaskDiffAsync(
                     repositories, worktree, multiMode, CancellationToken.None);
+                if (!IsCurrent()) return;
                 if (string.IsNullOrWhiteSpace(reviewedDiffFingerprint))
                 {
                     ShowTransientStatus(T("The diff is no longer available for a verifiable review.", "Il diff non è più disponibile per una revisione verificabile."));
@@ -1395,7 +1418,7 @@ namespace PaRuX.Views
                     }
                     else
                     {
-                        repositoryRoot = AgentRepositoryApplyAuthority.RequireSinglePrimaryRoot(repositories, message.CodeTaskId);
+                        repositoryRoot = AgentRepositoryApplyAuthority.RequireSinglePrimaryRoot(repositories, taskId);
                     }
 
                     if (Directory.Exists(repositoryRoot)
@@ -1416,7 +1439,7 @@ namespace PaRuX.Views
                 string verificationWarning = string.Empty;
                 try
                 {
-                    AgentTaskDto reviewed = await AgentOrchestratorClient.Current.GetAsync(message.CodeTaskId!, CancellationToken.None);
+                    AgentTaskDto reviewed = await AgentOrchestratorClient.Current.GetAsync(taskId, CancellationToken.None);
                     verificationWarning = CodingVerificationPresentation.For(reviewed.VerificationStatus).ApplyWarning;
                 }
                 catch (Exception ex)
@@ -1425,6 +1448,7 @@ namespace PaRuX.Views
                     verificationWarning = CodingVerificationPresentation.For(null).ApplyWarning;
                 }
 
+                if (!IsCurrent()) return;
                 CodingTaskReviewModel? reviewModel = _codingTaskReviewModels.TryGetValue(message, out CodingTaskReviewModel? rm) ? rm : null;
                 if (reviewModel != null && reviewModel.TotalFiles > 0 && reviewModel.NoneAccepted)
                 {
@@ -1444,7 +1468,7 @@ namespace PaRuX.Views
 
                 var confirmation = new ContentDialog
                 {
-                    XamlRoot = applyButton.XamlRoot,
+                    XamlRoot = anchor,
                     Title = multiMode ? T("Apply the changes to all repositories?", "Applicare le modifiche a tutti i repository?") : T("Apply the changes to the project?", "Applicare le modifiche al progetto?"),
                     Content = verificationWarning + confirmationText,
                     PrimaryButtonText = T("Apply changes", "Applica modifiche"),
@@ -1453,10 +1477,13 @@ namespace PaRuX.Views
                 };
                 AutoId(confirmation, "Chat_CodingTask_ApplyConfirm_Dialog");
                 ContentDialogResult decision = await confirmation.ShowAsync();
-                Log.Write("Reviewed coding-task apply confirmation " + message.CodeTaskId + ": " + decision);
+                if (!IsCurrent()) return;
+                Log.Write("Reviewed coding-task apply confirmation " + taskId + ": " + decision);
                 if (decision != ContentDialogResult.Primary) return;
-                var acceptedAtConfirmation = reviewModel != null && reviewModel.TotalFiles > 0 ? reviewModel.GetAcceptedPaths() : null; (bool approvedNow, string? verifiedFingerprint) =
-                    await GetFreshCodingTaskApplyApprovalAsync(message.CodeTaskId);
+                var acceptedAtConfirmation = reviewModel != null && reviewModel.TotalFiles > 0 ? reviewModel.GetAcceptedPaths() : null;
+                (bool approvedNow, string? verifiedFingerprint) =
+                    await GetFreshCodingTaskApplyApprovalAsync(taskId);
+                if (!IsCurrent()) return;
                 if (!approvedNow)
                 {
                     ShowTransientStatus(T("Apply blocked: task verification status changed.", "Applicazione bloccata: lo stato di verifica dell'attività è cambiato."));
@@ -1464,6 +1491,7 @@ namespace PaRuX.Views
                 }
                 string? currentFingerprint = await FingerprintReviewedTaskDiffAsync(
                     repositories, worktree, multiMode, CancellationToken.None);
+                if (!IsCurrent()) return;
                 if (currentFingerprint == null
                     || !string.Equals(currentFingerprint, reviewedDiffFingerprint, StringComparison.Ordinal))
                 {
@@ -1473,14 +1501,18 @@ namespace PaRuX.Views
 
                 if (multiMode)
                 {
+                    if (!IsCurrent()) return;
                     MultiRepositoryApplyResult result = await MultiRepositoryApplyService.ApplyAsync(
                         repositories, worktree, CancellationToken.None, reviewedDiffFingerprint);
+                    applied = result.Success;
+                    if (!IsCurrent()) return;
                     string stats = string.Join("\n\n", result.Repositories
                         .Where(item => item.HasChanges)
                         .Select(item => "[" + item.Alias + "]\n" + item.DiffStat));
-                    ChatSession.Current.AppendAssistantNotice(
+                    session.AppendAssistantNotice(
                         "**PaRuX multi-repository apply** — " + result.Message
                         + (string.IsNullOrWhiteSpace(stats) ? string.Empty : "\n\n```\n" + stats + "\n```"));
+                    if (!IsCurrent()) return;
                     // Derived from the typed counts, so a partial set is never reported as nothing having changed.
                     ShowTransientStatus(!result.Success
                         ? UserFailureRecoveryMapper.MapCodingApplyResult(result.Message).FormatStatusLine()
@@ -1490,9 +1522,6 @@ namespace PaRuX.Views
                                 ? T("Changes applied to ", "Modifiche applicate a ") + result.AppliedCount + T(" repositories; ", " repository; ")
                                   + result.AlreadyPresentCount + T(" already present, not modified.", " già presenti, non modificati.")
                                 : T("Changes applied successfully as uncommitted local modifications.", "Modifiche applicate con successo come modifiche locali non salvate su commit."));
-                    // Latch the card after any successful multi-repository apply, as the single-repository path does, so
-                    // a second click cannot re-run a patch that is already present.
-                    applied = result.Success;
                 }
                 else
                 {
@@ -1501,14 +1530,18 @@ namespace PaRuX.Views
                         ShowTransientStatus(T("Repository authority is unavailable.", "Autorità del repository non disponibile."));
                         return;
                     }
+                    if (!IsCurrent()) return;
                     CodeApplyResult result = await CodeWorktreeApplyService.ApplyAsync(
                         repositoryRoot, worktree, CancellationToken.None, reviewedDiffFingerprint, verifiedFingerprint,
-                        acceptedAtConfirmation, taskId: message.CodeTaskId);
-                    Log.Write("Reviewed coding-task apply " + message.CodeTaskId + ": success=" + result.Success
+                        acceptedAtConfirmation, taskId: taskId);
+                    applied = result.Success;
+                    if (!IsCurrent()) return;
+                    Log.Write("Reviewed coding-task apply " + taskId + ": success=" + result.Success
                         + "; " + result.Message);
-                    ChatSession.Current.AppendAssistantNotice(
+                    session.AppendAssistantNotice(
                         "**PaRuX apply** — " + result.Message
                         + (!string.IsNullOrWhiteSpace(result.DiffStat) ? "\n\n```\n" + result.DiffStat + "\n```" : string.Empty));
+                    if (!IsCurrent()) return;
                     bool alreadyPresent = result.Success
                         && result.Message.Contains("already present", StringComparison.OrdinalIgnoreCase);
                     ShowTransientStatus(!result.Success
@@ -1516,7 +1549,6 @@ namespace PaRuX.Views
                         : alreadyPresent
                             ? T("Changes were already present in the project: nothing was changed.", "Le modifiche erano già presenti nel progetto: non è stato modificato nulla.")
                             : T("Changes applied successfully to the project as uncommitted local changes.", "Modifiche applicate con successo al progetto come modifiche locali non salvate su commit."));
-                    applied = result.Success;
                     if (result.Success && result.UndoId != null && undoButton != null)
                     {
                         // The exact applied patch was kept: offer to reverse it (only works while those files are unchanged).
@@ -1530,22 +1562,29 @@ namespace PaRuX.Views
                         if (string.IsNullOrWhiteSpace(originalRoot))
                             ShowTransientStatus(T("Recovery is unavailable: original folder cannot be verified.", "Ripristino non disponibile: la cartella originale non può essere verificata."));
                         else
-                            await ResolveUnresolvedShadowRecoveryAsync(applyButton.XamlRoot, originalRoot,
-                                result.UnresolvedRecoveryDirectory);
+                            await ResolveUnresolvedShadowRecoveryAsync(anchor, originalRoot,
+                                result.UnresolvedRecoveryDirectory, IsCurrent);
                     }
                 }
             }
             catch (Exception ex)
             {
                 Log.Write("Apply reviewed changes failed: " + ex);
+                if (!IsCurrent()) return;
                 UserFailureGuidance guidance = UserFailureRecoveryMapper.MapCodingTaskApply(ex);
                 ShowTransientStatus(guidance.FormatStatusLine());
             }
             finally
             {
+                session.ConversationChanged -= ownership.Invalidate;
+                applyButton.Unloaded -= OnAnchorUnloaded;
+                Unloaded -= OnAnchorUnloaded;
                 // After a successful apply the card shows the final state instead of inviting a re-apply.
-                applyButton.IsEnabled = !applied;
-                if (applied) applyButton.Content = T("Changes applied to project", "Modifiche applicate al progetto");
+                if (tookApplyLatch)
+                {
+                    applyButton.IsEnabled = !applied;
+                    if (applied) applyButton.Content = T("Changes applied to project", "Modifiche applicate al progetto");
+                }
             }
         }
 

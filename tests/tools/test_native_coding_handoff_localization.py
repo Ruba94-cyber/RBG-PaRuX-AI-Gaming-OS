@@ -1,6 +1,7 @@
 """Portable source contract for WinUI coding-task strings and accessible help."""
 
 from pathlib import Path
+import re
 import unittest
 
 
@@ -38,6 +39,28 @@ class NativeCodingHandoffLocalizationTests(unittest.TestCase):
         self.assertIn('"queued" => T("Queued", "In coda")', self.source)
         self.assertIn('"blocked" => T("Blocked", "Bloccato")', self.source)
         self.assertIn('_ => T("Unknown status", "Stato sconosciuto")', self.source)
+
+    def test_full_file_apply_uses_the_same_ownership_at_dispatch_and_recovery(self):
+        apply = self.source.split("private async Task ApplyReviewedChangesAsync", 1)[1]
+        apply = apply.split("private async Task UndoAppliedChangesAsync", 1)[0]
+        self.assertIn("session.ConversationChanged += ownership.Invalidate;", apply)
+        self.assertIn("session.ConversationChanged -= ownership.Invalidate;", apply)
+        self.assertIn("await confirmation.ShowAsync();\n                if (!IsCurrent()) return;", apply)
+        for service in ("MultiRepositoryApplyService", "CodeWorktreeApplyService"):
+            self.assertRegex(
+                apply,
+                rf"if \(!IsCurrent\(\)\) return;\s+\w+ result = await {service}\.ApplyAsync\(",
+            )
+        self.assertEqual(apply.count("applied = result.Success;\n                    if (!IsCurrent()) return;"), 2)
+        self.assertEqual(
+            len(re.findall(r"session\.AppendAssistantNotice\([\s\S]*?\);\s+if \(!IsCurrent\(\)\) return;", apply)),
+            2,
+        )
+        self.assertRegex(
+            apply,
+            r"await ResolveUnresolvedShadowRecoveryAsync\(anchor, originalRoot,\s+result\.UnresolvedRecoveryDirectory, IsCurrent\);",
+        )
+        self.assertRegex(apply, r"if \(tookApplyLatch\)\s+\{\s+applyButton.IsEnabled = !applied;")
 
     def test_accessible_help_matches_visible_tooltip_on_all_three_actions(self):
         self.assertIn("ToolTipService.SetToolTip(element, help);", self.source)

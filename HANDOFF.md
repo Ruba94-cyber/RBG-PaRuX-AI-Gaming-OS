@@ -1,3 +1,18 @@
+## 2026-12-10 -- Preserve the original Chat for full-file apply confirmation
+
+- This commit (base `6d1c1cd0`) extends the existing
+  exact Chat/card/task boundary to full-file confirmation
+  for both single- and multi-repository applies. An observed
+  departure invalidates new dispatch or recovery, even after
+  returning. The result is not shown in a replacement chat.
+  Already dispatched writes retain their journal; explicit
+  Undo and transaction authorization are unchanged.
+- 37 Release managed regression tests passed, zero failed
+  or skipped, including seven plan contracts. Four portable
+  Python source contracts and exact changed C# syntax passed.
+  Native WinUI, actual dialog lifecycle and write during
+  navigation are NOT RUN.
+
 ## 2026-12-10 -- Preserve only consistent timing-derived MCP directions
 
 - This commit (base `1901958b`) suppresses a contradicted
