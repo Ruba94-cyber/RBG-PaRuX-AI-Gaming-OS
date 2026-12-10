@@ -54,6 +54,7 @@ namespace PaRuX.Views
         private readonly Button _clearSearchScope = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private (string Id, string Path)? _selectedSearchSource;
         private CancellationTokenSource? _activeSearch;
+        private readonly DocumentSearchOpenFeedback _openFeedback = new();
         private bool _hasSearchFeedback;
         private bool _shown;
 
@@ -197,6 +198,7 @@ namespace PaRuX.Views
         public async void OnShown()
         {
             _shown = true;
+            _openFeedback.Resume();
             await RefreshFoldersAsync(true);
         }
 
@@ -211,7 +213,8 @@ namespace PaRuX.Views
                 _hasSearchFeedback = false;
                 _status.Text = "";
             }
-            CancelSearch();
+            _openFeedback.Suspend();
+            CancelPendingSearch();
         }
 
         private async Task RefreshFoldersAsync(bool reload, bool retryIfBusy = false)
@@ -620,6 +623,12 @@ namespace PaRuX.Views
 
         private void CancelSearch()
         {
+            _openFeedback.RetireResults();
+            CancelPendingSearch();
+        }
+
+        private void CancelPendingSearch()
+        {
             CancellationTokenSource? active = _activeSearch;
             _activeSearch = null;
             active?.Cancel();
@@ -628,11 +637,12 @@ namespace PaRuX.Views
         private async Task SearchAsync()
         {
             string q = _query.Text.Trim();
-            if (q.Length == 0 || _activeSearch is not null) return;
+            if (!_shown || q.Length == 0 || _activeSearch is not null) return;
             using var search = new CancellationTokenSource();
             _activeSearch = search;
             _hasSearchFeedback = true;
             string? sourceId = _selectedSearchSource?.Id;
+            _openFeedback.RetireResults();
             _results.Children.Clear();
             _status.Text = T("Searching…", "Ricerca…");
             try
@@ -645,6 +655,7 @@ namespace PaRuX.Views
                         ? T("Nothing found in this folder. No other folders were searched.", "Nessun risultato in questa cartella. Nessuna ricerca nelle altre cartelle.")
                         : T("Nothing found in the indexed folders. Try other words, or check that the folder is indexed.", "Nessun risultato nelle cartelle indicizzate. Prova altre parole o controlla che la cartella sia indicizzata.")
                     : hits.Count + T(" results", " risultati");
+                var displayed = _openFeedback.BeginResults();
                 foreach (KnowledgeHitView hit in hits)
                 {
                     var item = new StackPanel { Spacing = 3 };
@@ -660,7 +671,10 @@ namespace PaRuX.Views
                     AutomationProperties.SetName(open, T("Open ", "Apri ") + hit.FileName + (where.Length == 0 ? string.Empty : " " + where));
                     AutomationProperties.SetAutomationId(open, "DocSearch_Open_Button");
                     KnowledgeHitView captured = hit;
-                    open.Click += async (_, _) => _status.Text = await DocumentOpener.OpenAsync(captured.FilePath, captured.Page, captured.Sheet, captured.CellRange, captured.Slide, captured.Heading);
+                    open.Click += async (_, _) => await _openFeedback.OpenAsync(displayed,
+                        () => DocumentOpener.OpenAsync(captured.FilePath, captured.Page, captured.Sheet,
+                            captured.CellRange, captured.Slide, captured.Heading),
+                        status => _status.Text = status);
                     item.Children.Add(open);
                     _results.Children.Add(new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = item });
                 }

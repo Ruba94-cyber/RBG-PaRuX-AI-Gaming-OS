@@ -1,3 +1,18 @@
+## 2026-12-10 -- Keep citation-open feedback within the current document search
+
+- This commit (base `dbb19f64`) binds the status of an
+  explicit citation opening to the live result view and its
+  newest admitted click. Retired results cannot start a stale
+  click, and a pending opening cannot overwrite a newer query
+  or folder. Re-showing the view keeps completed cards but
+  does not revive old feedback. Document access, exact opening
+  arguments and already-admitted Office actions are unchanged.
+- 41 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Focused fixtures cover
+  stale/replaced results, both completion orders, and hide/re-show.
+  The three changed C# sources passed syntax parsing. Native
+  WinUI/FlaUI and actual Office opening are NOT RUN.
+
 ## 2026-12-10 -- Qualify idle-release VRAM from the observed busy window
 
 - This commit (base `2eb64789`) qualifies total adapter
