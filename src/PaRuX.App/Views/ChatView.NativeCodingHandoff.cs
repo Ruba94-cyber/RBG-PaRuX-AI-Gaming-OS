@@ -1283,9 +1283,6 @@ namespace PaRuX.Views
                 worktree, cancellationToken).ConfigureAwait(false);
         }
 
-        private async Task<bool> IsFreshCodingTaskApplyApprovedAsync(string taskId) =>
-            (await GetFreshCodingTaskApplyApprovalAsync(taskId).ConfigureAwait(false)).Approved;
-
         /// <summary>
         /// Core approval plus the Git-state fingerprint that Core verified for this task. The reviewed diff
         /// must reproduce that fingerprint before any user repository is written.
@@ -1336,7 +1333,7 @@ namespace PaRuX.Views
                 }
                 tookApplyLatch = true;
                 applyButton.IsEnabled = false;
-                bool admitted = await IsFreshCodingTaskApplyApprovedAsync(taskId);
+                (bool admitted, string? initialVerifiedFingerprint) = await GetFreshCodingTaskApplyApprovalAsync(taskId);
                 if (!IsCurrent()) return;
                 if (!admitted)
                 {
@@ -1378,6 +1375,18 @@ namespace PaRuX.Views
 
                 if (multiMode)
                 {
+                    // Do not display a review summary for a different state than
+                    // the one Core verified. Re-check after collecting the summary.
+                    string? beforeReview = await FingerprintReviewedTaskDiffAsync(
+                        repositories, worktree, multiMode, CancellationToken.None);
+                    if (!IsCurrent()) return;
+                    if (!CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(initialVerifiedFingerprint, beforeReview))
+                    {
+                        ShowTransientStatus(T("The multi-repository workspace no longer matches Core verification. Re-run verification.",
+                            "L'area di lavoro multi-repository non corrisponde più alla verifica di Core. Ripeti la verifica."));
+                        return;
+                    }
+
                     MultiRepositoryReviewResult multiReview = await MultiRepositoryApplyService.ReviewAsync(
                         repositories, worktree, CancellationToken.None);
                     if (!IsCurrent()) return;
@@ -1410,7 +1419,9 @@ namespace PaRuX.Views
                 string? reviewedDiffFingerprint = await FingerprintReviewedTaskDiffAsync(
                     repositories, worktree, multiMode, CancellationToken.None);
                 if (!IsCurrent()) return;
-                if (string.IsNullOrWhiteSpace(reviewedDiffFingerprint))
+                if (string.IsNullOrWhiteSpace(reviewedDiffFingerprint)
+                    || (multiMode && !CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(
+                        initialVerifiedFingerprint, reviewedDiffFingerprint)))
                 {
                     ShowTransientStatus(T("The diff is no longer available for a verifiable review.", "Il diff non è più disponibile per una revisione verificabile."));
                     return;
@@ -1522,7 +1533,9 @@ namespace PaRuX.Views
                     repositories, worktree, multiMode, CancellationToken.None);
                 if (!IsCurrent()) return;
                 if (currentFingerprint == null
-                    || !string.Equals(currentFingerprint, reviewedDiffFingerprint, StringComparison.Ordinal))
+                    || !string.Equals(currentFingerprint, reviewedDiffFingerprint, StringComparison.Ordinal)
+                    || (multiMode && !CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(
+                        verifiedFingerprint, currentFingerprint)))
                 {
                     ShowTransientStatus(T("Diff changed after review. Please re-review before applying.", "Il diff è cambiato dopo la revisione. Rivedi prima di applicare."));
                     return;

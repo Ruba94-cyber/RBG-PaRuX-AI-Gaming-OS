@@ -36,6 +36,21 @@ public sealed class CodingTaskApplyAdmissionPolicyTests
     };
 
     [Fact]
+    public void Only_identical_canonical_workspace_fingerprints_match()
+    {
+        string reviewed = new('a', 64);
+        string changed = new('b', 64);
+        Assert.True(CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(reviewed, reviewed));
+        Assert.False(CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(reviewed, changed));
+        Assert.False(CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(changed, reviewed));
+        Assert.False(CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(null, reviewed));
+        Assert.False(CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(reviewed, null));
+        Assert.False(CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(null, null));
+        Assert.False(CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace("same-but-malformed", "same-but-malformed"));
+        Assert.False(CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(reviewed.ToUpperInvariant(), reviewed.ToUpperInvariant()));
+    }
+
+    [Fact]
     public void Only_latest_accepted_command_and_independent_Core_pass_enable_adoption()
     {
         Assert.True(CodingTaskApplyAdmissionPolicy.CanApply(Task(), "task-1"));

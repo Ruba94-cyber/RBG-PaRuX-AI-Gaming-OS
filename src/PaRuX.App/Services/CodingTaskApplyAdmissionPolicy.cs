@@ -61,6 +61,10 @@ namespace PaRuX.Services
             return document.RootElement.GetProperty("verifiedWorkspaceFingerprint").GetString();
         }
 
+        internal static bool MatchesVerifiedWorkspace(string? coreFingerprint, string? observedFingerprint) =>
+            IsValidDigest(coreFingerprint)
+            && string.Equals(coreFingerprint, observedFingerprint, StringComparison.Ordinal);
+
         private static bool IsValidDigest(string? fingerprint)
         {
             if (fingerprint == null || fingerprint.Length != 64) return false;

@@ -1,3 +1,15 @@
+## 2026-12-10 -- Use the exact Core-verified digest for multi-repository review
+
+- This commit (base `19ea33b`) checks the same workspace fingerprint
+  as Core around the whole-set review and against a fresh receipt
+  after explicit confirmation. The existing final leased apply check
+  and whole-set selection boundary remain in place. Per-repository
+  exclusions are still held; no additional write authority was granted.
+- Four explicitly named admission checks and seven plan contracts
+  passed; three C# sources parsed. Native WinUI, Git application and
+  rollback: NOT RUN. The review captures observations, not an atomic
+  lock of the workspace while the dialog is displayed.
+
 ## 2026-12-10 -- Bind Android Goal Mode acknowledgments to the exact task
 
 - This commit (base `b5ecc05`) checks the immutable goal specification
