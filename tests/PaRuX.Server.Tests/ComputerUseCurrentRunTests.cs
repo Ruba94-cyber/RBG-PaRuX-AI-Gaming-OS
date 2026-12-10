@@ -67,5 +67,50 @@ public sealed class ComputerUseCurrentRunTests : IDisposable
         Assert.NotEqual(first, Assert.IsType<Guid>(store.Get(task.Id)!.ComputerUseRunId));
     }
 
+    [Theory]
+    [InlineData(AgentTaskStatus.Failed, true)]
+    [InlineData(AgentTaskStatus.Verifying, false)]
+    [InlineData(AgentTaskStatus.Cancelled, false)]
+    public void A_late_update_cannot_rewrite_the_completed_computer_use_evidence(string status, bool bindRun)
+    {
+        var store = new TaskStore(_root.FullName);
+        AgentTaskDto task = store.Create(new CreateAgentTaskRequest { Goal = "Fixture", Role = "computer-use" });
+        Guid run = Assert.IsType<Guid>(task.ComputerUseRunId);
+        const string reviewed = """{"response":"reviewed fixture"}""";
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Verifying, ExpectedComputerUseRunId = run, ResultJson = reviewed
+        }));
+        Assert.True(store.UpdateComputerUseReview(store.Get(task.Id)!, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Completed, VerificationStatus = "pass", Stage = "Verified"
+        }));
+        Assert.False(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = status, ExpectedComputerUseRunId = bindRun ? run : null,
+            ResultJson = """{"response":"unreviewed fixture"}"""
+        }));
+        AgentTaskDto retained = Assert.IsType<AgentTaskDto>(new TaskStore(_root.FullName).Get(task.Id));
+        Assert.Equal(AgentTaskStatus.Completed, retained.Status);
+        Assert.Equal("pass", retained.VerificationStatus);
+        Assert.Equal("Verified", retained.Stage);
+        Assert.Equal(run, retained.ComputerUseRunId);
+        Assert.Equal(reviewed, retained.ResultJson);
+    }
+
+    [Theory]
+    [InlineData("computer-use")]
+    [InlineData("coding")]
+    public void A_live_task_can_still_be_cancelled_without_worker_run_identity(string role)
+    {
+        var store = new TaskStore(_root.FullName);
+        AgentTaskDto task = store.Create(new CreateAgentTaskRequest { Goal = "Fixture", Role = role });
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Cancelled, Stage = "Cancelled"
+        }));
+        Assert.Equal(AgentTaskStatus.Cancelled, store.Get(task.Id)!.Status);
+    }
+
     public void Dispose() => _root.Delete(recursive: true);
 }

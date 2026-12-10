@@ -1,3 +1,13 @@
+## 2026-12-10 -- Preserve completed Computer Use evidence
+
+- This commit (base `4a20ed4`) protects the reviewed result and
+  disposition against late ordinary updates, including same-run
+  and legacy unbound updates. Live cancellation is unchanged.
+- Eight named TaskStore cases passed with direct Roslyn and real
+  local SQLite; ten exact SQL fixture cases and seven plan
+  contracts passed. Native CNG, endpoint/UI and independently
+  observed operating-system effects: NOT RUN.
+
 ## 2026-12-10 -- Require positive hardware fit for measured Coding challengers
 
 - This commit (base `e884fa5`) keeps unknown fit distinct from
