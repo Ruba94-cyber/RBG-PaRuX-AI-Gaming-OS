@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preview the saved device mapping when a game has no override
+
+- This commit (base `5c75ea9`) loads the representable
+  controller fallback into the exact selected game's
+  editor when no game override exists. Missing, damaged
+  or unrepresentable fallback retains the draft and
+  saved files. Activation and forwarding are unchanged.
+- Seven explicitly named local store/editor checks and
+  seven plan contracts passed. The baseline left the
+  previous game's controls in place. One source parsed.
+  Native WinUI, Playnite and controller were NOT RUN.
+
 ## 2026-12-10 -- Preserve a restrictive tag beyond the stored discovery prefix
 
 - This commit (base `3018a51`) validates the entire

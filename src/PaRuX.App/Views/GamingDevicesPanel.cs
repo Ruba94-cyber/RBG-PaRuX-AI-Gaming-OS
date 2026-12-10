@@ -946,18 +946,27 @@ internal sealed class GamingDevicesPanel : StackPanel
             _rawDeviceStatus.Text = T("Select a controller and a game first.", "Seleziona prima un controller e un gioco.");
             return Task.CompletedTask;
         }
-        PadMapping? loaded = VirtualPadActivationController.Current.Profiles.Load(game, device, out string? error);
-        if (error is not null)
-            _rawDeviceStatus.Text = T("The game profile could not be loaded; its file was preserved.",
-                "Impossibile caricare il profilo del gioco; il file è stato preservato.");
-        else if (loaded is null)
-            _rawDeviceStatus.Text = T("No profile for this game yet; it uses the controller mapping.",
-                "Nessun profilo per questo gioco; usa la mappatura del controller.");
+        ResolvedPadMapping resolved = VirtualPadActivationController.Current.Profiles.Resolve(device, game);
+        if (resolved.Error is not null)
+            _rawDeviceStatus.Text = T("A saved mapping could not be read. The editor and saved files were left unchanged.",
+                "Impossibile leggere una mappatura salvata. L’editor e i file salvati non sono stati modificati.");
+        else if (resolved.Mapping is not { } loaded)
+            _rawDeviceStatus.Text = T("No game profile or controller mapping is saved. The editor was left unchanged.",
+                "Nessun profilo di gioco o mappatura del controller salvati. L’editor non è stato modificato.");
+        else if (resolved.Source == PadMappingSource.DeviceMapping &&
+            (loaded.InvertLeftX != loaded.InvertRightX || loaded.InvertLeftY != loaded.InvertRightY ||
+             loaded.Buttons.Values.Distinct().Count() != loaded.Buttons.Count ||
+             loaded.Buttons.Values.Any(bit => !ButtonBoxes.Any(box => box.Bit == bit))))
+            _rawDeviceStatus.Text = T("The game's controller mapping cannot be shown accurately in this editor. Nothing was changed.",
+                "La mappatura del controller usata dal gioco non può essere mostrata fedelmente in questo editor. Nessuna modifica.");
         else
         {
             ApplyRawMapping(loaded);
-            _rawDeviceStatus.Text = T("Game profile loaded. No virtual controller was started.",
-                "Profilo del gioco caricato. Nessun controller virtuale è stato avviato.");
+            _rawDeviceStatus.Text = resolved.Source == PadMappingSource.DeviceMapping
+                ? T("This game has no override. The saved controller mapping was loaded into the editor; forwarding did not change.",
+                    "Questo gioco non ha un profilo specifico. La mappatura salvata del controller è stata caricata nell’editor; l’inoltro non è cambiato.")
+                : T("Game profile loaded. No virtual controller was started.",
+                    "Profilo del gioco caricato. Nessun controller virtuale è stato avviato.");
         }
         return Task.CompletedTask;
     }
