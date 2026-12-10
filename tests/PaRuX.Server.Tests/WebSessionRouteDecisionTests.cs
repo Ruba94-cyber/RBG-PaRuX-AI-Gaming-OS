@@ -94,6 +94,7 @@ public sealed class WebSessionRouteDecisionTests : IDisposable
     [InlineData("PATCH", "/api/v1/gaming/library/inert-manual-id/hdr-preference")]
     [InlineData("GET", "/api/v1/web/access/sessions")]
     [InlineData("POST", "/api/v1/web/access/sessions/revoke")]
+    [InlineData("POST", "/api/v1/web/access/sessions/restrict")]
     public async Task A_signed_in_browser_session_gets_403_on_a_route_outside_the_allowlist(string method, string path)
     {
         WebAccessService web = _factory.Services.GetRequiredService<WebAccessService>();

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -27,7 +28,16 @@ public sealed class PrincipalRoleStore
     private readonly Action<string, string, string> _recordAudit;
     private readonly object _gate = new();
     private readonly object _auditGate = new();
-    private readonly Queue<(string Key, string Before, string After)> _pendingRoleAudit = new();
+    private readonly Queue<RoleAuditTransition> _pendingRoleAudit = new();
+    // A replacement row gets a new in-memory revision, including role ABA. Unchanged rows
+    // retain theirs; no additional durable row or identifier is created.
+    private readonly ConditionalWeakTable<PrincipalRoleEntry, RoleRevision> _roleRevisions = new();
+
+    private sealed record RoleRevision(string Value);
+    private sealed record RoleAuditTransition(string Key, string Before, string After, bool InitiallyReady)
+    {
+        internal bool Ready { get; set; } = InitiallyReady;
+    }
     private List<PrincipalRoleEntry> _items = new();
     private bool _healthy = true;
 
@@ -215,7 +225,7 @@ public sealed class PrincipalRoleStore
                 next.Add(new PrincipalRoleEntry { PrincipalId = key, Role = role, GrantedUtc = DateTime.UtcNow });
             }
             if (!Persist(next)) return "The role could not be saved.";
-            if (desktopAuthorized) _pendingRoleAudit.Enqueue((key, previous, role));
+            if (desktopAuthorized) _pendingRoleAudit.Enqueue(new(key, previous, role, InitiallyReady: true));
             // Snapshot the requests admitted by the old policy before a new
             // authorization can enter. A regrant is not part of this snapshot.
             if (Rank(role) < Rank(previous))
@@ -228,6 +238,80 @@ public sealed class PrincipalRoleStore
         return null;
     }
 
+    internal sealed record BrowserRestrictionOffer(string EffectiveRole, string? Revision);
+    internal bool IsCorporatePolicy => _corporate;
+    internal enum BrowserRestriction { Restricted, Disallowed, InvalidTransition, Stale, NotLive, Unavailable }
+
+    internal Dictionary<string, BrowserRestrictionOffer>? CaptureBrowserRestrictionOffers(IEnumerable<string> sessionIds)
+    {
+        if (!_corporate) return null;
+        lock (_gate)
+        {
+            var offers = new Dictionary<string, BrowserRestrictionOffer>(StringComparer.Ordinal);
+            foreach (string sessionId in sessionIds)
+            {
+                string key = PolicyKey("web:" + sessionId);
+                PrincipalRoleEntry? entry = _healthy ? _items.FirstOrDefault(e => e.PrincipalId == key) : null;
+                string role = entry?.Role ?? PrincipalRoles.Blocked;
+                offers.Add(sessionId, new(role, entry is not null && Rank(role) > 0 ? RevisionOf(entry) : null));
+            }
+            return offers;
+        }
+    }
+
+    private string RevisionOf(PrincipalRoleEntry entry) => _roleRevisions.GetValue(entry,
+        static _ => new(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)))).Value;
+
+    /// <summary>
+    /// Called only while WebAccessService owns membership for this exact live browser. The liveness
+    /// check must only inspect that retained membership; completion must run after releasing it.
+    /// No grant, implicit-row override or policy row growth is possible through this path.
+    /// </summary>
+    internal BrowserRestriction PrepareBrowserRestriction(string sessionId, string expected, string revision,
+        string target, Func<bool> isLive, out Action? complete)
+    {
+        complete = null;
+        if (!_corporate) return BrowserRestriction.Disallowed;
+        if (!PrincipalRoles.IsValid(expected) || !PrincipalRoles.IsValid(target) || Rank(target) >= Rank(expected))
+            return BrowserRestriction.InvalidTransition;
+
+        string key = PolicyKey("web:" + sessionId);
+        lock (_gate)
+        {
+            if (!_healthy) return BrowserRestriction.Unavailable;
+            int index = _items.FindIndex(e => e.PrincipalId == key);
+            if (index < 0 || _items[index].Role != expected || RevisionOf(_items[index]) != revision)
+                return BrowserRestriction.Stale;
+            if (!isLive()) return BrowserRestriction.NotLive;
+
+            // Do not mutate the retained row or enqueue effects until the durable replacement succeeds.
+            var next = _items.ToList();
+            next[index] = new PrincipalRoleEntry { PrincipalId = key, Role = target, GrantedUtc = DateTime.UtcNow };
+            bool notLive = false;
+            if (!Persist(next, beforeReplace: CheckLiveBeforeReplace))
+                return notLive ? BrowserRestriction.NotLive : BrowserRestriction.Unavailable;
+
+            var transition = new RoleAuditTransition(key, expected, target, InitiallyReady: false);
+            _pendingRoleAudit.Enqueue(transition);
+            var revocation = _inFlight.Detach("principal-role:" + key);
+            complete = () =>
+            {
+                // Older or newer callers may flush this in commit order, but only after its
+                // membership gate is released. Reserve/detach itself does not invoke callbacks.
+                lock (_gate) transition.Ready = true;
+                revocation?.Dispatch();
+                FlushRoleAuditInCommitOrder();
+            };
+            return BrowserRestriction.Restricted;
+
+            bool CheckLiveBeforeReplace()
+            {
+                notLive = !isLive();
+                return !notLive;
+            }
+        }
+    }
+
     private void FlushRoleAuditInCommitOrder()
     {
         // The policy gate is not held while writing. A later caller may flush
@@ -236,9 +320,12 @@ public sealed class PrincipalRoleStore
         {
             while (true)
             {
-                (string Key, string Before, string After) transition;
+                RoleAuditTransition transition;
                 lock (_gate)
-                    if (!_pendingRoleAudit.TryDequeue(out transition)) return;
+                {
+                    if (!_pendingRoleAudit.TryPeek(out RoleAuditTransition? head) || !head.Ready) return;
+                    transition = _pendingRoleAudit.Dequeue();
+                }
                 _recordAudit("role.set", "desktop", "target=" + CorporateAuditMiddleware.Actor(transition.Key)
                     + " from=" + transition.Before + " to=" + transition.After);
             }
@@ -310,7 +397,7 @@ public sealed class PrincipalRoleStore
         }
     }
 
-    private bool Persist(List<PrincipalRoleEntry> next)
+    private bool Persist(List<PrincipalRoleEntry> next, Func<bool>? beforeReplace = null)
     {
         string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -325,6 +412,9 @@ public sealed class PrincipalRoleStore
                 stream.Flush(flushToDisk: true);
             }
             if (!PaRuX.Server.Knowledge.LocalFileProtection.RestrictToCurrentUser(temp)) return false;
+            // Stage and secure the replacement first; recheck live session admission at the
+            // last decision point before publication. No policy state has changed on refusal.
+            if (beforeReplace is not null && !beforeReplace()) return false;
             File.Move(temp, _path, overwrite: true);
             _items = next;
             return true;

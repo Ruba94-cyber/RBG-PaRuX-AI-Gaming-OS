@@ -1,3 +1,19 @@
+## 2026-12-10 -- Restrict an already granted live browser role in Corporate
+
+- This commit (base `2cb66878`) adds effective browser roles
+  to the opted-in session inventory without changing the legacy
+  response. The Desktop owner may only reduce an existing role
+  for the exact live session and revision, never grant access or
+  create a policy row. Role changes are persisted before ordered
+  audit and cooperative cancellation, outside the membership lock.
+  A cancellation does not prove a running action was reversed.
+- 164 exact Release managed tests passed, zero failed or
+  skipped, including actual in-process routes, prior clients,
+  existing role enforcement and plan contracts. Three server
+  linked checks, 50 synthetic client checks, five portable UI
+  contracts, and ten C# syntax parses passed. Native WinUI,
+  live profiles and external effect verification are NOT RUN.
+
 ## 2026-12-10 -- Preserve JavaScript side-effect import topology on refresh
 
 - This commit (base `983082f8`) recognizes exact relative

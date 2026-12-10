@@ -1900,10 +1900,15 @@ app.MapDelete("/api/v1/web/access/sessions", (HttpContext context, WebAccessServ
     return Results.NoContent();
 });
 
-app.MapGet("/api/v1/web/access/sessions", IResult (HttpContext context, WebAccessService web) =>
+app.MapGet("/api/v1/web/access/sessions", IResult (
+    HttpContext context, WebAccessService web, PrincipalRoleStore roles) =>
 {
     context.Response.Headers.CacheControl = "no-store";
-    return web.GetManagementInventory() is { } inventory
+    // Existing Desktop clients validate the legacy row shape strictly. Only a
+    // role-aware client opts into the additional non-credential fields.
+    bool includeRole = context.Request.Query.Keys.Contains("includeRole", StringComparer.Ordinal) &&
+        context.Request.Query.TryGetValue("includeRole", out var value) && value.Count == 1 && value[0] == "1";
+    return web.GetManagementInventory(includeRole ? roles : null) is { } inventory
         ? Results.Ok(inventory)
         : Results.Conflict(new { code = "browser_session_inventory_unavailable" });
 }).RequireDesktopOwner();
@@ -1920,6 +1925,24 @@ app.MapPost("/api/v1/web/access/sessions/revoke", IResult (
         WebAccessService.ManagementRevocation.NotFound =>
             Results.NotFound(new { code = "browser_session_not_found" }),
         _ => Results.Conflict(new { code = "browser_session_inventory_unavailable" })
+    };
+}).RequireDesktopOwner();
+
+app.MapPost("/api/v1/web/access/sessions/restrict", IResult (
+    WebBrowserSessionRestrictionRequest request, HttpContext context, WebAccessService web, PrincipalRoleStore roles) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return web.RestrictManagementRole(request, roles) switch
+    {
+        PrincipalRoleStore.BrowserRestriction.Restricted => Results.NoContent(),
+        PrincipalRoleStore.BrowserRestriction.Disallowed => Results.StatusCode(StatusCodes.Status403Forbidden),
+        PrincipalRoleStore.BrowserRestriction.InvalidTransition =>
+            Results.BadRequest(new { code = "invalid_browser_role_restriction" }),
+        PrincipalRoleStore.BrowserRestriction.NotLive =>
+            Results.NotFound(new { code = "browser_session_not_found" }),
+        PrincipalRoleStore.BrowserRestriction.Stale =>
+            Results.Conflict(new { code = "browser_session_role_changed" }),
+        _ => Results.Conflict(new { code = "browser_session_role_unavailable" })
     };
 }).RequireDesktopOwner();
 

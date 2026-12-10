@@ -60,5 +60,34 @@ class WebBrowserSessionSettingsTests(unittest.TestCase):
         self.assertIn("HttpStatusCode.NotFound => BrowserSessionSignOutOutcome.Stale", mutation)
 
 
+    def test_confirmed_restriction_is_bound_to_exact_row_and_action(self):
+        self.assertIn('BrowserSessionsPath + "?includeRole=1"', self.client)
+        self.assertIn("row.CanRestrictTo(target)", self.view)
+        self.assertIn("confirmedTarget = target", self.view)
+        after_dialog = self.view.split("await modal.ShowAsync()", 1)[1]
+        self.assertIn("!ReferenceEquals(confirmed, currentRow)", after_dialog)
+        self.assertIn("SelectedTarget(currentRow) != confirmedTarget", after_dialog)
+        self.assertIn("RestrictBrowserSessionAsync(offer, confirmed, confirmedTarget", after_dialog)
+        self.assertIn("RefreshWebAccessAsync(offer, IsCurrent, lifetime.Token)", after_dialog)
+        self.assertNotIn(".RestrictionRevision", self.view)
+        self.assertNotIn(".Handle", self.view)
+        self.assertIn("Future requests", self.view)
+
+    def test_restriction_dispatch_uses_pinned_offer_and_exact_observed_role(self):
+        mutation = self.client.split("RestrictBrowserSessionAsync", 1)[1].split(
+            "RefreshWebAccessForBrowserOfferAsync", 1)[0]
+        self.assertIn("!row.CanRestrictTo(targetRole) || !offer.TryClaim(row)", mutation)
+        self.assertIn("!offer.Matches(current)", mutation)
+        self.assertIn('BrowserSessionsPath + "/restrict"', mutation)
+        self.assertIn("ManagementHandle = row.Handle", mutation)
+        self.assertIn("ExpectedRole = row.EffectiveRole!", mutation)
+        self.assertIn("RestrictionRevision = row.RestrictionRevision!", mutation)
+        self.assertIn("TargetRole = targetRole", mutation)
+        self.assertIn("HttpStatusCode.NoContent => BrowserSessionRestrictionOutcome.Restricted", mutation)
+        self.assertNotIn("EnsureRunningAsync", mutation)
+        self.assertNotIn("ReadAsStringAsync", mutation)
+        self.assertNotIn("IsSuccessStatusCode", mutation)
+
+
 if __name__ == "__main__":
     unittest.main()

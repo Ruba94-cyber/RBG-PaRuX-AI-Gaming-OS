@@ -13,15 +13,24 @@ namespace PaRuX.Services;
 public sealed partial class RemoteAccessClient
 {
     private const string BrowserSessionsPath = "/api/v1/web/access/sessions";
-    private const int MaximumBrowserSessionResponseBytes = 32 * 1024;
+    private const int MaximumBrowserSessionResponseBytes = 48 * 1024;
 
     internal enum BrowserSessionSignOutOutcome { SignedOut, Stale, Unavailable }
+    internal enum BrowserSessionRestrictionOutcome { Restricted, Stale, Unavailable }
 
-    internal sealed class BrowserSessionRow(string handle, DateTime issuedUtc, DateTime lastSeenUtc)
+    internal sealed class BrowserSessionRow(string handle, DateTime issuedUtc, DateTime lastSeenUtc,
+        string? effectiveRole = null, string? restrictionRevision = null)
     {
         internal string Handle { get; } = handle;
         internal DateTime IssuedUtc { get; } = issuedUtc;
         internal DateTime LastSeenUtc { get; } = lastSeenUtc;
+        internal string? EffectiveRole { get; } = effectiveRole;
+        internal string? RestrictionRevision { get; } = restrictionRevision;
+
+        internal bool CanRestrictTo(string targetRole) => IsCanonicalSessionValue(RestrictionRevision)
+            && ((EffectiveRole == "operator" && targetRole is "viewer" or "blocked")
+                || (EffectiveRole == "viewer" && targetRole == "blocked"));
+
     }
 
     internal sealed class BrowserSessionsOffer(ServerBootstrap bootstrap, BrowserSessionRow[] rows)
@@ -61,7 +70,8 @@ public sealed partial class RemoteAccessClient
             ServerBootstrap? bootstrap = await PaRuXServerController.Current
                 .TryGetAuthenticatedRunningAsync(readToken).ConfigureAwait(false);
             if (bootstrap is null) return null;
-            using var request = new HttpRequestMessage(HttpMethod.Get, bootstrap.Endpoint.TrimEnd('/') + BrowserSessionsPath);
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                bootstrap.Endpoint.TrimEnd('/') + BrowserSessionsPath + "?includeRole=1");
             request.Headers.Add(PaRuXHeaders.Token, bootstrap.Token);
             using HttpResponseMessage response = await Http.SendAsync(request,
                 HttpCompletionOption.ResponseHeadersRead, readToken).ConfigureAwait(false);
@@ -106,6 +116,43 @@ public sealed partial class RemoteAccessClient
         catch (Exception) { return BrowserSessionSignOutOutcome.Unavailable; }
     }
 
+    internal async Task<BrowserSessionRestrictionOutcome> RestrictBrowserSessionAsync(
+        BrowserSessionsOffer offer, BrowserSessionRow row, string targetRole, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!row.CanRestrictTo(targetRole) || !offer.TryClaim(row)) return BrowserSessionRestrictionOutcome.Unavailable;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        CancellationToken requestToken = limit.Token;
+        try
+        {
+            ServerBootstrap? current = await PaRuXServerController.Current
+                .TryGetAuthenticatedRunningAsync(requestToken).ConfigureAwait(false);
+            if (current is null || !offer.Matches(current)) return BrowserSessionRestrictionOutcome.Unavailable;
+            requestToken.ThrowIfCancellationRequested();
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                offer.Endpoint.TrimEnd('/') + BrowserSessionsPath + "/restrict");
+            request.Headers.Add(PaRuXHeaders.Token, offer.Token);
+            request.Content = JsonContent.Create(new WebBrowserSessionRestrictionRequest
+            {
+                ManagementHandle = row.Handle,
+                ExpectedRole = row.EffectiveRole!,
+                RestrictionRevision = row.RestrictionRevision!,
+                TargetRole = targetRole
+            });
+            using HttpResponseMessage response = await Http.SendAsync(request,
+                HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
+            return response.StatusCode switch
+            {
+                HttpStatusCode.NoContent => BrowserSessionRestrictionOutcome.Restricted,
+                HttpStatusCode.NotFound or HttpStatusCode.Conflict => BrowserSessionRestrictionOutcome.Stale,
+                _ => BrowserSessionRestrictionOutcome.Unavailable
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception) { return BrowserSessionRestrictionOutcome.Unavailable; }
+    }
+
     internal async Task<WebAccessStatus?> RefreshWebAccessForBrowserOfferAsync(
         BrowserSessionsOffer offer, CancellationToken ct)
     {
@@ -145,7 +192,7 @@ public sealed partial class RemoteAccessClient
         foreach (JsonElement element in list.EnumerateArray())
         {
             if (element.ValueKind != JsonValueKind.Object) return null;
-            string? handle = null;
+            string? handle = null, role = null, revision = null;
             DateTime issued = default, lastSeen = default;
             int fields = 0;
             foreach (JsonProperty property in element.EnumerateObject())
@@ -164,18 +211,37 @@ public sealed partial class RemoteAccessClient
                                                            && property.Value.TryGetDateTime(out lastSeen):
                         fields |= 4;
                         break;
+                    case "effectiveRole" when (fields & 8) == 0
+                        && property.Value.ValueKind is JsonValueKind.Null or JsonValueKind.String:
+                        role = property.Value.GetString();
+                        fields |= 8;
+                        break;
+                    case "restrictionRevision" when (fields & 16) == 0
+                        && property.Value.ValueKind is JsonValueKind.Null or JsonValueKind.String:
+                        revision = property.Value.GetString();
+                        fields |= 16;
+                        break;
                     default:
                         return null;
                 }
             }
 
-            if (fields != 7 || handle is null || handle.Length != 64 || !handles.Add(handle)
+            if ((fields & 7) != 7 || handle is null || !IsCanonicalSessionValue(handle) || !handles.Add(handle)
                 || issued.Kind != DateTimeKind.Utc || lastSeen.Kind != DateTimeKind.Utc
-                || issued == default || lastSeen < issued || !times.Add((issued, lastSeen))) return null;
-            foreach (char character in handle)
-                if (character is not (>= '0' and <= '9' or >= 'a' and <= 'f')) return null;
-            rows.Add(new BrowserSessionRow(handle, issued, lastSeen));
+                || issued == default || lastSeen < issued || !times.Add((issued, lastSeen))
+                || role is not (null or "operator" or "viewer" or "blocked")
+                || (revision is not null && (!IsCanonicalSessionValue(revision) || role is not ("operator" or "viewer"))))
+                return null;
+            rows.Add(new BrowserSessionRow(handle, issued, lastSeen, role, revision));
         }
         return rows.ToArray();
+    }
+
+    private static bool IsCanonicalSessionValue(string? value)
+    {
+        if (value is not { Length: 64 }) return false;
+        foreach (char character in value)
+            if (character is not (>= '0' and <= '9' or >= 'a' and <= 'f')) return false;
+        return true;
     }
 }

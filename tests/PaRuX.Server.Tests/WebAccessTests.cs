@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using PaRuX.Contracts;
@@ -184,6 +185,157 @@ public sealed class WebAccessServiceTests
     }
 
     [Fact]
+    public void Corporate_browser_restriction_updates_only_the_exact_explicit_role_and_cancels_outside_membership()
+    {
+        WebAccessService web = NewService(out string path);
+        string rolesPath = path + ".roles";
+        try
+        {
+            web.SetPassphrase(GoodPassphrase);
+            web.SetEnabled(true);
+            var first = web.TryAuthenticate(GoodPassphrase)!;
+            var other = web.TryAuthenticate(GoodPassphrase)!;
+            string firstPrincipal = "web:" + first.Id;
+            string otherPrincipal = "web:" + other.Id;
+            var registry = new InFlightRequestRegistry();
+            var audit = new List<string>();
+            var roles = new PrincipalRoleStore(rolesPath, corporate: true, registry,
+                (action, subject, detail) => audit.Add(action + "|" + subject + "|" + detail));
+
+            WebBrowserSessionSummary[] initiallyBlocked = web.GetManagementInventory(roles)!.Sessions.ToArray();
+            Assert.All(initiallyBlocked, row =>
+            {
+                Assert.Equal(PrincipalRoles.Blocked, row.EffectiveRole);
+                Assert.Null(row.RestrictionRevision);
+            });
+            Assert.Empty(roles.List());
+            Assert.Null(roles.Set(firstPrincipal, PrincipalRoles.Operator));
+            Assert.Null(roles.Set(otherPrincipal, PrincipalRoles.Viewer));
+            var selected = web.GetManagementInventory(roles)!.Sessions.Single(row => row.EffectiveRole == PrincipalRoles.Operator);
+            Assert.Matches("^[0-9a-f]{64}$", selected.RestrictionRevision!);
+            var request = new WebBrowserSessionRestrictionRequest
+            {
+                ManagementHandle = selected.ManagementHandle,
+                ExpectedRole = PrincipalRoles.Operator,
+                RestrictionRevision = selected.RestrictionRevision!,
+                TargetRole = PrincipalRoles.Viewer
+            };
+
+            // A plain expected-role comparison would miss this ABA transition.
+            Assert.Null(roles.Set(firstPrincipal, PrincipalRoles.Viewer));
+            Assert.Null(roles.Set(firstPrincipal, PrincipalRoles.Operator));
+            byte[] originalPolicy = File.ReadAllBytes(rolesPath);
+            Assert.Equal(PrincipalRoleStore.BrowserRestriction.Stale, web.RestrictManagementRole(request, roles));
+            Assert.Equal(originalPolicy, File.ReadAllBytes(rolesPath));
+            Assert.Empty(audit);
+
+            request.RestrictionRevision = web.GetManagementInventory(roles)!.Sessions
+                .Single(row => row.ManagementHandle == selected.ManagementHandle).RestrictionRevision!;
+            using var oldRequest = registry.Begin("principal-role:" + roles.List()
+                .Single(row => row.Role == PrincipalRoles.Operator).PrincipalId, CancellationToken.None);
+            using var otherRequest = registry.Begin("principal-role:" + roles.List()
+                .Single(row => row.Role == PrincipalRoles.Viewer).PrincipalId, CancellationToken.None);
+            bool callbackSawUnlockedMembership = false;
+            using var callback = oldRequest.Token.Register(() =>
+            {
+                // A different thread could not take the membership lock if dispatch still held it.
+                var read = Task.Run(() => web.GetManagementInventory(roles));
+                callbackSawUnlockedMembership = read.Wait(TimeSpan.FromSeconds(5));
+            });
+            Assert.Equal(PrincipalRoleStore.BrowserRestriction.Restricted, web.RestrictManagementRole(request, roles));
+            Assert.True(callbackSawUnlockedMembership);
+            Assert.True(oldRequest.Token.IsCancellationRequested);
+            Assert.False(otherRequest.Token.IsCancellationRequested);
+            Assert.Equal(2, roles.List().Count);
+            Assert.Equal(PrincipalRoles.Viewer, roles.RoleOf(firstPrincipal));
+            Assert.Equal(PrincipalRoles.Viewer, roles.RoleOf(otherPrincipal));
+            string committed = Assert.Single(audit);
+            Assert.StartsWith("role.set|desktop|target=web:", committed);
+            Assert.EndsWith(" from=operator to=viewer", committed);
+            Assert.DoesNotContain(first.Id, committed, StringComparison.Ordinal);
+            Assert.DoesNotContain(selected.ManagementHandle, committed, StringComparison.Ordinal);
+            Assert.DoesNotContain(request.RestrictionRevision, committed, StringComparison.Ordinal);
+
+            // The same reviewed decision cannot alter anything after its live session is gone.
+            web.Revoke(first.Id);
+            Assert.Equal(PrincipalRoleStore.BrowserRestriction.NotLive, web.RestrictManagementRole(request, roles));
+            Assert.Single(audit);
+        }
+        finally { Delete(path); Delete(rolesPath); }
+    }
+
+    [Fact]
+    public void Loss_of_browser_liveness_after_staging_preserves_role_and_audit()
+    {
+        WebAccessService web = NewService(out string path);
+        string rolesPath = path + ".roles";
+        try
+        {
+            web.SetPassphrase(GoodPassphrase);
+            web.SetEnabled(true);
+            var session = web.TryAuthenticate(GoodPassphrase)!;
+            var audit = new List<string>();
+            var roles = new PrincipalRoleStore(rolesPath, corporate: true,
+                new InFlightRequestRegistry(), (action, _, _) => audit.Add(action));
+            Assert.Null(roles.Set("web:" + session.Id, PrincipalRoles.Viewer));
+            string revision = web.GetManagementInventory(roles)!.Sessions.Single().RestrictionRevision!;
+            byte[] originalPolicy = File.ReadAllBytes(rolesPath);
+            int livenessChecks = 0;
+            Assert.Equal(PrincipalRoleStore.BrowserRestriction.NotLive,
+                roles.PrepareBrowserRestriction(session.Id, PrincipalRoles.Viewer, revision, PrincipalRoles.Blocked,
+                    () => ++livenessChecks == 1, out Action? completion));
+            Assert.Equal(2, livenessChecks);
+            Assert.Null(completion);
+            Assert.Equal(originalPolicy, File.ReadAllBytes(rolesPath));
+            Assert.Empty(audit);
+            Assert.Equal(PrincipalRoles.Viewer, roles.RoleOf("web:" + session.Id));
+        }
+        finally { Delete(path); Delete(rolesPath); }
+    }
+
+    [Fact]
+    public void Deferred_browser_restriction_keeps_existing_audit_commit_order()
+    {
+        WebAccessService web = NewService(out string path);
+        string rolesPath = path + ".roles";
+        try
+        {
+            web.SetPassphrase(GoodPassphrase);
+            web.SetEnabled(true);
+            var browser = web.TryAuthenticate(GoodPassphrase)!;
+            var audit = new List<string>();
+            var roles = new PrincipalRoleStore(rolesPath, corporate: true,
+                new InFlightRequestRegistry(), (_, _, detail) => audit.Add(detail));
+            Assert.Null(roles.Set("web:" + browser.Id, PrincipalRoles.Operator));
+            var selected = web.GetManagementInventory(roles)!.Sessions.Single();
+            Assert.Equal(PrincipalRoleStore.BrowserRestriction.Restricted,
+                roles.PrepareBrowserRestriction(browser.Id, PrincipalRoles.Operator, selected.RestrictionRevision!,
+                    PrincipalRoles.Blocked, () => true, out Action? complete));
+            Assert.NotNull(complete);
+
+            // A subsequent ordinary owner commit cannot flush a restriction whose outer
+            // membership scope has not been released by its caller.
+            Assert.Null(roles.SetAsDesktopOwner("device:fixture", PrincipalRoles.Viewer));
+            Assert.Empty(audit);
+            complete!();
+            Assert.Collection(audit,
+                entry => Assert.EndsWith(" from=operator to=blocked", entry),
+                entry => Assert.EndsWith(" from=blocked to=viewer", entry));
+
+            var blocked = web.GetManagementInventory(roles)!.Sessions.Single();
+            Assert.Equal(PrincipalRoles.Blocked, blocked.EffectiveRole);
+            Assert.Null(blocked.RestrictionRevision);
+            Assert.Equal(2, roles.List().Count);
+
+            var standard = new PrincipalRoleStore(rolesPath);
+            Assert.Null(web.GetManagementInventory(standard)!.Sessions.Single().EffectiveRole);
+            Assert.Equal(PrincipalRoleStore.BrowserRestriction.Disallowed,
+                web.RestrictManagementRole(new WebBrowserSessionRestrictionRequest(), standard));
+        }
+        finally { Delete(path); Delete(rolesPath); }
+    }
+
+    [Fact]
     public void Management_refuses_overbound_membership_without_removing_a_session()
     {
         string path = Path.Combine(Path.GetTempPath(), "parux-web-" + Guid.NewGuid().ToString("N") + ".json");
@@ -322,6 +474,80 @@ public sealed class WebAccessEndpointTests : IClassFixture<ApiSecurityTests.PaRu
         HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-PaRuX-Token", _factory.Services.GetRequiredService<ServerState>().Token);
         return client;
+    }
+
+    [Fact]
+    public async Task Corporate_browser_role_http_preserves_legacy_shape_and_restricts_only_reviewed_live_session()
+    {
+        const string sessions = "/api/v1/web/access/sessions";
+        const string passphrase = "synthetic browser passphrase";
+        string? originalMode = Environment.GetEnvironmentVariable(CorporateMode.EnvironmentVariable);
+        string directory = Directory.CreateTempSubdirectory("parux-web-role-http-").FullName;
+        try
+        {
+            Environment.SetEnvironmentVariable(CorporateMode.EnvironmentVariable, "1");
+            var browser = new WebAccessService(Path.Combine(directory, "browser.json"));
+            var roles = new PrincipalRoleStore(Path.Combine(directory, "roles.json"), corporate: true,
+                new InFlightRequestRegistry(), (_, _, _) => { });
+            using var parent = new ApiSecurityTests.PaRuXFactory();
+            using var factory = parent.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.AddSingleton(browser);
+                services.AddSingleton(roles);
+            }));
+            using var desktop = factory.CreateClient();
+            desktop.DefaultRequestHeaders.Add(PaRuXHeaders.Token, factory.Services.GetRequiredService<ServerState>().Token);
+            browser.SetPassphrase(passphrase);
+            browser.SetEnabled(true);
+            var session = browser.TryAuthenticate(passphrase)!;
+            Assert.Null(roles.Set("web:" + session.Id, PrincipalRoles.Operator));
+
+            var decision = new WebBrowserSessionRestrictionRequest
+            {
+                ExpectedRole = PrincipalRoles.Operator,
+                TargetRole = PrincipalRoles.Blocked
+            };
+            foreach (string query in new[] { "", "?includeRole=0", "?IncludeRole=1", "?includeRole=1&includeRole=1", "?includeRole=1" })
+            {
+                using var response = await desktop.GetAsync(sessions + query);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.True(response.Headers.CacheControl?.NoStore == true);
+                using var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                var row = body.RootElement.GetProperty("sessions").EnumerateArray().Single();
+                bool optedIn = query == "?includeRole=1";
+                Assert.Equal(optedIn, row.TryGetProperty("effectiveRole", out var role));
+                Assert.Equal(optedIn, row.TryGetProperty("restrictionRevision", out var revision));
+                if (optedIn)
+                {
+                    Assert.Equal(PrincipalRoles.Operator, role.GetString());
+                    decision.ManagementHandle = row.GetProperty("managementHandle").GetString()!;
+                    decision.RestrictionRevision = revision.GetString()!;
+                    Assert.Matches("^[0-9a-f]{64}$", decision.RestrictionRevision);
+                }
+                else
+                {
+                    Assert.Equal(new[] { "issuedUtc", "lastSeenUtc", "managementHandle" },
+                        row.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+                }
+            }
+
+            using var accepted = await desktop.PostAsJsonAsync(sessions + "/restrict", decision);
+            Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
+            Assert.True(accepted.Headers.CacheControl?.NoStore == true);
+            using var stale = await desktop.PostAsJsonAsync(sessions + "/restrict", decision);
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            var inventory = await desktop.GetFromJsonAsync<WebBrowserSessionInventory>(sessions + "?includeRole=1");
+            var blocked = Assert.Single(inventory!.Sessions);
+            Assert.Equal(decision.ManagementHandle, blocked.ManagementHandle);
+            Assert.Equal(PrincipalRoles.Blocked, blocked.EffectiveRole);
+            Assert.Null(blocked.RestrictionRevision);
+            Assert.Single(roles.List());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(CorporateMode.EnvironmentVariable, originalMode);
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]

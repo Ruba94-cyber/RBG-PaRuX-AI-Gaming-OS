@@ -809,6 +809,7 @@ DENY POST /api/v1/updates/dismiss
 DENY POST /api/v1/updates/models/install
 DENY POST /api/v1/updates/models/install/{id}/cancel
 DENY POST /api/v1/web/access
+DENY POST /api/v1/web/access/sessions/restrict
 DENY POST /api/v1/web/access/sessions/revoke
 DENY POST /api/v1/web/launch-code
 DENY POST /api/v1/web/session

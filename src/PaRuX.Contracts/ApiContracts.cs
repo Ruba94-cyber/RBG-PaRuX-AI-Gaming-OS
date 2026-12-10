@@ -193,6 +193,12 @@ public sealed class WebBrowserSessionSummary
     public string ManagementHandle { get; set; } = string.Empty;
     public DateTime IssuedUtc { get; set; }
     public DateTime LastSeenUtc { get; set; }
+    /// <summary>Null outside Corporate mode. A role is not another authentication credential.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EffectiveRole { get; set; }
+    /// <summary>Only present for an existing role that the desktop owner can restrict.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RestrictionRevision { get; set; }
 }
 
 public sealed class WebBrowserSessionInventory
@@ -204,6 +210,14 @@ public sealed class WebBrowserSessionInventory
 public sealed class WebBrowserSessionRevocationRequest
 {
     public string ManagementHandle { get; set; } = string.Empty;
+}
+
+public sealed class WebBrowserSessionRestrictionRequest
+{
+    public string ManagementHandle { get; set; } = string.Empty;
+    public string ExpectedRole { get; set; } = string.Empty;
+    public string RestrictionRevision { get; set; } = string.Empty;
+    public string TargetRole { get; set; } = string.Empty;
 }
 
 public sealed class WebAccessConfigRequest

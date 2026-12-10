@@ -282,12 +282,13 @@ public sealed class WebAccessService
 
     internal enum ManagementRevocation { Revoked, InvalidHandle, NotFound, Unavailable }
 
-    internal WebBrowserSessionInventory? GetManagementInventory()
+    internal WebBrowserSessionInventory? GetManagementInventory(PrincipalRoleStore? roles = null)
     {
         lock (_gate)
         {
             var entries = ReadManagementEntries(DateTime.UtcNow);
             if (entries is null) return null;
+            var offers = roles?.CaptureBrowserRestrictionOffers(entries.Values.Select(row => row.SessionId));
 
             return new WebBrowserSessionInventory
             {
@@ -298,7 +299,9 @@ public sealed class WebAccessService
                     {
                         ManagementHandle = row.Handle,
                         IssuedUtc = row.IssuedUtc,
-                        LastSeenUtc = row.LastSeenUtc
+                        LastSeenUtc = row.LastSeenUtc,
+                        EffectiveRole = offers?[row.SessionId].EffectiveRole,
+                        RestrictionRevision = offers?[row.SessionId].Revision
                     }).ToList()
             };
         }
@@ -306,9 +309,7 @@ public sealed class WebAccessService
 
     internal ManagementRevocation RevokeByManagementHandle(string? handle)
     {
-        if (handle is null || handle.Length != 64 ||
-            handle.Any(static ch => ch is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
-            return ManagementRevocation.InvalidHandle;
+        if (!CanonicalManagementValue(handle)) return ManagementRevocation.InvalidHandle;
         lock (_gate)
         {
             var entries = ReadManagementEntries(DateTime.UtcNow);
@@ -320,6 +321,36 @@ public sealed class WebAccessService
             return _sessions.TryRemove(entry.SessionId, out _)
                 ? ManagementRevocation.Revoked : ManagementRevocation.NotFound;
         }
+    }
+
+    private static bool CanonicalManagementValue([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) =>
+        value is { Length: 64 } && value.AsSpan().IndexOfAnyExcept("0123456789abcdef") < 0;
+
+    internal PrincipalRoleStore.BrowserRestriction RestrictManagementRole(
+        WebBrowserSessionRestrictionRequest request, PrincipalRoleStore roles)
+    {
+        if (!roles.IsCorporatePolicy) return PrincipalRoleStore.BrowserRestriction.Disallowed;
+        if (!CanonicalManagementValue(request.ManagementHandle) || !CanonicalManagementValue(request.RestrictionRevision))
+            return PrincipalRoleStore.BrowserRestriction.InvalidTransition;
+        Action? complete;
+        PrincipalRoleStore.BrowserRestriction result;
+        lock (_gate)
+        {
+            var entries = ReadManagementEntries(DateTime.UtcNow);
+            if (entries is null) return PrincipalRoleStore.BrowserRestriction.Unavailable;
+            if (!entries.TryGetValue(request.ManagementHandle, out ManagementEntry? entry))
+                return PrincipalRoleStore.BrowserRestriction.NotLive;
+
+            result = roles.PrepareBrowserRestriction(entry.SessionId, request.ExpectedRole,
+                request.RestrictionRevision, request.TargetRole, () =>
+                _sessions.TryGetValue(entry.SessionId, out Session? row)
+                    && row.IssuedUtc == entry.IssuedUtc && !IsExpired(row, DateTime.UtcNow), out complete);
+        }
+
+        // Completion dispatches in-flight cancellation callbacks and semantic audit. Never
+        // invoke it while holding either admission lock.
+        complete?.Invoke();
+        return result;
     }
 
     private sealed record ManagementEntry(string SessionId, string Handle, DateTime IssuedUtc, DateTime LastSeenUtc);
