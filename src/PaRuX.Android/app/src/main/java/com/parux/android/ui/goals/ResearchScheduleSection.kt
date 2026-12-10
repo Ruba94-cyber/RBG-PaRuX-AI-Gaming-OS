@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.parux.android.R
+import com.parux.android.core.network.MobileResearchDetailsDto
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchSavedDraftDto
 import com.parux.android.core.network.ResearchStageRouteDto
@@ -141,18 +142,16 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                             Text(stringResource(sourceLabel, savedTime), style = MaterialTheme.typography.titleSmall)
                             details.sharedDraft()?.let { draft ->
                                 key(state.pcNonce, state.reviewNonce, draft.runId) {
-                                    SharedDraft(draft, details.sharedSocialFields())
+                                    SharedDraft(details, draft, details.sharedSocialFields())
                                 }
                             }
                             for ((index, page) in collection.result.pages.withIndex()) {
+                                val source = page.reviewProvenance(approval.scope.approvedHosts)
                                 Text(stringResource(R.string.research_schedule_source_heading, index + 1,
-                                    page.title.ifBlank { page.url }), style = MaterialTheme.typography.titleSmall)
-                                if (page.title.isNotBlank()) Text(page.url, style = MaterialTheme.typography.bodySmall)
-                                Text(stringResource(R.string.research_schedule_retrieved, localTime(page.retrievedUtc)))
-                                val publication = page.declaredPublication
-                                Text(if (publication == null) stringResource(R.string.research_schedule_publication_unknown)
-                                    else stringResource(R.string.research_schedule_publication_declared,
-                                        if (publication.precision == "instant") localTime(publication.value) else publication.value))
+                                    source.url?.let { page.title.ifBlank { it } }
+                                        ?: stringResource(R.string.research_schedule_citation_source_unavailable)),
+                                    style = MaterialTheme.typography.titleSmall)
+                                SourceProvenance(source)
                                 if (page.truncated) Text(stringResource(R.string.research_schedule_truncated))
                                 Text(page.excerpt)
                             }
@@ -257,7 +256,7 @@ private fun draftRouteText(route: ResearchStageRouteDto?): String {
 }
 
 @Composable
-private fun SharedDraft(draft: ResearchSavedDraftDto, socialFields: List<SharedSocialFields>?) {
+private fun SharedDraft(details: MobileResearchDetailsDto, draft: ResearchSavedDraftDto, socialFields: List<SharedSocialFields>?) {
     val label = when (draft.outcome) {
         "ready" -> R.string.research_schedule_draft_review
         "no_evidence" -> R.string.research_schedule_draft_no_evidence
@@ -303,13 +302,36 @@ private fun SharedDraft(draft: ResearchSavedDraftDto, socialFields: List<SharedS
         }
         if (draft.printableDesignRequested && !idea.printablePairRecorded)
             Text(stringResource(R.string.research_schedule_design_no_pair))
-        idea.evidenceIds.forEach { id ->
-            evidence.getOrNull(id - 1)?.let { quote ->
-                Text(stringResource(R.string.research_schedule_draft_quote, quote.sourceIndex, quote.quote),
-                    style = MaterialTheme.typography.bodySmall)
+        val citations = details.citationProvenance(draft, idea)
+        if (citations != null) {
+            citations.forEach { citation ->
+                Text(stringResource(R.string.research_schedule_inline_citation, citation.evidenceNumber,
+                    citation.sourceNumber, citation.literalQuote), style = MaterialTheme.typography.bodySmall)
+                SourceProvenance(citation.source)
             }
+        } else {
+            // Older unverified run receipts retain their literal already-shared
+            // quote only; they cannot establish inline source provenance.
+            idea.evidenceIds.forEach { id ->
+                evidence.getOrNull(id - 1)?.let { quote ->
+                    Text(stringResource(R.string.research_schedule_inline_citation, id, quote.sourceIndex, quote.quote),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Text(stringResource(R.string.research_schedule_citation_source_unavailable), style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+@Composable
+private fun SourceProvenance(source: PhoneSourceProvenance) {
+    Text(source.url ?: stringResource(R.string.research_schedule_citation_source_unavailable),
+        style = MaterialTheme.typography.bodySmall)
+    Text(source.retrieved?.let { stringResource(R.string.research_schedule_retrieved, localTime(it.toString())) }
+        ?: stringResource(R.string.research_schedule_retrieval_unknown), style = MaterialTheme.typography.bodySmall)
+    val declared = source.declaredDay?.toString() ?: source.declaredInstant?.let { localTime(it.toString()) }
+    Text(declared?.let { stringResource(R.string.research_schedule_publication_declared, it) }
+        ?: stringResource(R.string.research_schedule_publication_unknown), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

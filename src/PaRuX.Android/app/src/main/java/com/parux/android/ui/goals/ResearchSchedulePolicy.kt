@@ -4,7 +4,13 @@ import com.parux.android.R
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchSourceScopeDto
 import com.parux.android.core.network.SubmitResearchProposalDto
+import com.parux.android.core.network.ResearchDraftIdeaDto
+import com.parux.android.core.network.ResearchSavedDraftDto
+import com.parux.android.core.network.ResearchSchedulePageDto
+import java.net.URI
+import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.Locale
 import java.util.UUID
 
@@ -103,6 +109,65 @@ internal fun MobileResearchDetailsDto.sharedDraft() = lastDraft?.takeIf { draft 
     }
 }
 
+internal data class PhoneSourceProvenance(
+    val url: String?,
+    val retrieved: OffsetDateTime?,
+    val declaredDay: LocalDate?,
+    val declaredInstant: OffsetDateTime?
+)
+
+internal data class PhoneCitationProvenance(val evidenceNumber: Int, val sourceNumber: Int,
+    val literalQuote: String, val source: PhoneSourceProvenance)
+
+private val exactPublicationDay = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+private val exactObservationTimestamp =
+    Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,7})?(?:Z|[+-][0-9]{2}:[0-9]{2})")
+
+private fun String.exactObservationTime(): OffsetDateTime? =
+    takeIf { length in 20..40 && !endsWith("-00:00") && exactObservationTimestamp.matches(it) }
+        ?.savedCollectionTime()?.takeIf { it.year >= 1900 }
+
+internal fun ResearchSchedulePageDto.reviewProvenance(approvedHosts: List<String>): PhoneSourceProvenance {
+    val safeUrl = url.takeIf { literal ->
+        literal.length in 1..8192 && literal.isWellFormedUtf16() &&
+            literal.none { ch -> ch.isISOControl() || ch.isWhitespace() || ch.category == CharCategory.FORMAT }
+    }
+        ?.let { literal ->
+            runCatching { URI(literal) }.getOrNull()?.let { parsed ->
+                literal.takeIf {
+                    parsed.scheme == "https" && parsed.host != null && parsed.rawUserInfo == null &&
+                        parsed.rawFragment == null && parsed.port in setOf(-1, 443) &&
+                        approvedHosts.any { host -> host.equals(parsed.host, ignoreCase = true) }
+                }
+            }
+        }
+    val observed = retrievedUtc.exactObservationTime()
+    val observedDay = observed?.withOffsetSameInstant(ZoneOffset.UTC)?.toLocalDate()
+    val publication = declaredPublication
+    val knownDay = publication?.value?.takeIf {
+        publication.precision == "date" && observedDay != null && it.length == 10 && exactPublicationDay.matches(it)
+    }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        ?.takeIf { it.year >= 1900 && observedDay != null && !it.isAfter(observedDay) }
+    val knownMoment = publication?.value?.takeIf { publication.precision == "instant" }
+        ?.exactObservationTime()?.takeIf { observed != null && !it.isAfter(observed) }
+    return PhoneSourceProvenance(safeUrl, observed, knownDay, knownMoment)
+}
+
+internal fun MobileResearchDetailsDto.citationProvenance(displayed: ResearchSavedDraftDto,
+    idea: ResearchDraftIdeaDto): List<PhoneCitationProvenance>? {
+    if (sharedDraft() !== displayed || !displayed.runId.isExactRunId() ||
+        displayed.ideas?.any { it === idea } != true) return null
+    val collection = lastCollection ?: return null
+    val quotes = displayed.evidence ?: return null
+    val hosts = overview.schedule.approval.scope.approvedHosts
+    return idea.evidenceIds.map { id ->
+        val quote = quotes.getOrNull(id - 1) ?: return null
+        val source = collection.result.pages.getOrNull(quote.sourceIndex - 1) ?: return null
+        if (!source.excerpt.contains(quote.quote)) return null
+        PhoneCitationProvenance(id, quote.sourceIndex, quote.quote, source.reviewProvenance(hosts))
+    }
+}
+
 internal data class SharedSocialFields(val hook: String, val body: String, val callToAction: String)
 
 /** Project only the exact existing shared wire text. Legacy or mixed rows keep the original display. */
@@ -174,13 +239,15 @@ internal data class ResearchProposalForm(
     private fun String.readIn(range: IntRange): Int? =
         takeIf { length in 1..5 && all { it in '0'..'9' } }?.toIntOrNull()?.takeIf { it in range }
 
-    private fun String.isWellFormedUtf16(): Boolean {
-        var i = 0
-        while (i < length) {
-            val first = this[i++]
-            if (first.isLowSurrogate()) return false
-            if (first.isHighSurrogate() && (i == length || !this[i++].isLowSurrogate())) return false
-        }
-        return true
+
+}
+
+private fun String.isWellFormedUtf16(): Boolean {
+    var i = 0
+    while (i < length) {
+        val first = this[i++]
+        if (first.isLowSurrogate()) return false
+        if (first.isHighSurrogate() && (i == length || !this[i++].isLowSurrogate())) return false
     }
+    return true
 }

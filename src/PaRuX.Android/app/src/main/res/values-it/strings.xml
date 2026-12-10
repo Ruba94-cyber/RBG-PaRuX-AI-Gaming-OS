@@ -687,6 +687,9 @@
     <string name="research_schedule_saved_time_unknown">ora non disponibile</string>
     <string name="research_schedule_refresh_details">Aggiorna dettagli</string>
     <string name="research_schedule_sources">Ultima raccolta di fonti salvata: %1$s</string>
+    <string name="research_schedule_inline_citation">Riscontro %1$d · fonte %2$d: «%3$s»</string>
+    <string name="research_schedule_citation_source_unavailable">URL della fonte non disponibile o non verificato.</string>
+    <string name="research_schedule_retrieval_unknown">Ora di acquisizione non disponibile o non valida.</string>
     <string name="research_schedule_retrieved">Consultata il %1$s</string>
     <string name="research_schedule_truncated">Estratto abbreviato</string>
     <string name="research_schedule_change_unknown">Impossibile confermare la modifica. Aggiorna prima di riprovare.</string>

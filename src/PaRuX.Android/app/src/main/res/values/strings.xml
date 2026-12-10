@@ -692,6 +692,9 @@
     <string name="research_schedule_saved_time_unknown">unknown</string>
     <string name="research_schedule_refresh_details">Refresh details</string>
     <string name="research_schedule_sources">Last saved source observation: %1$s</string>
+    <string name="research_schedule_inline_citation">Evidence %1$d · source %2$d: “%3$s”</string>
+    <string name="research_schedule_citation_source_unavailable">Source URL unavailable or unverified.</string>
+    <string name="research_schedule_retrieval_unknown">Retrieval time unavailable or invalid.</string>
     <string name="research_schedule_retrieved">Retrieved %1$s</string>
     <string name="research_schedule_truncated">Shortened excerpt</string>
     <string name="research_schedule_change_unknown">Could not confirm the change. Refresh before trying again.</string>

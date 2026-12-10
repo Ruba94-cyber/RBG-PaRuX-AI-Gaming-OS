@@ -1,3 +1,14 @@
+## 2026-12-10 -- Show exact same-run research citations on paired Android
+
+- This commit (base `338e58c`) associates an approved shared
+  quote with its exact source in the same current run. It shows
+  declared publication separately from retrieval; invalid or
+  unapproved provenance is labelled unavailable. No permission,
+  outgoing publication or automatic link opening changes.
+- Five explicitly named local Kotlin source and policy cases and
+  seven plan contracts passed. Physical Android, pairing, UI and
+  live research: NOT RUN.
+
 ## 2026-12-10 -- Activate a guided checkpoint only after its verified loader and companions
 
 - This commit (base `562678a`) binds the reviewed offer to its

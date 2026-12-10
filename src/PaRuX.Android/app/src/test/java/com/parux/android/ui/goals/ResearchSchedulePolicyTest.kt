@@ -3,6 +3,7 @@ package com.parux.android.ui.goals
 import com.parux.android.R
 import com.parux.android.core.network.MobileResearchDetailsDto
 import com.parux.android.core.network.ResearchDraftQuoteDto
+import com.parux.android.core.network.ResearchDeclaredPublicationDto
 import com.parux.android.core.network.ResearchDraftIdeaDto
 import com.parux.android.core.network.MobileResearchScheduleDto
 import com.parux.android.core.network.ResearchScheduleOverviewDto
@@ -225,6 +226,69 @@ class ResearchSchedulePolicyTest {
         assertEquals(null, detail.copy(lastDraft = draft.copy(
             ideas = listOf(ResearchDraftIdeaDto("An idea", "Unclear", listOf(2)))
         )).sharedDraft())
+    }
+
+    private fun canonicalCitationFixture(): MobileResearchDetailsDto {
+        val existing = sharedDetailsFixture()
+        val latest = "d56fdfff-f037-42d3-afa7-67790333280f"
+        val collection = existing.lastCollection!!
+        val original = collection.result.pages.single()
+        val source = original.copy(url = "https://one.example.com/second",
+            excerpt = "A differently spelled and explicitly approved observation.",
+            declaredPublication = ResearchDeclaredPublicationDto("2026-12-01", "date"))
+        val draft = existing.lastDraft!!
+        return existing.copy(lastCollection = collection.copy(runId = latest,
+            result = collection.result.copy(pages = listOf(original, source))), lastDraft = draft.copy(runId = latest,
+            evidence = listOf(ResearchDraftQuoteDto(2, source.excerpt), draft.evidence!!.single())))
+    }
+
+    @Test fun draftCitationShowsLiteralEvidenceAndExactSameRunSourceDateAndRetrieval() {
+        val detail = canonicalCitationFixture()
+        val draft = detail.sharedDraft()!!
+        val idea = draft.ideas!!.single()
+        val cited = detail.citationProvenance(draft, idea)!!.single()
+        assertEquals(1, cited.evidenceNumber)
+        assertEquals(2, cited.sourceNumber)
+        assertEquals("A differently spelled and explicitly approved observation.", cited.literalQuote)
+        assertEquals("https://one.example.com/second", cited.source.url)
+        assertEquals("2026-12-01", cited.source.declaredDay.toString())
+        assertNull(cited.source.declaredInstant)
+        assertEquals(OffsetDateTime.parse("2026-12-05T13:01:00Z"), cited.source.retrieved)
+    }
+
+    @Test fun replacedDraftWrongRunOrRevokedSharingCannotSupplyInlineCitationProvenance() {
+        val detail = canonicalCitationFixture()
+        val draft = detail.sharedDraft()!!
+        val idea = draft.ideas!!.single()
+        assertNull(detail.citationProvenance(draft.copy(), idea))
+        assertNull(detail.citationProvenance(draft, idea.copy()))
+        val otherRun = detail.copy(lastCollection = detail.lastCollection!!.copy(
+            runId = "f269dc4a-c6bb-4224-9005-a6ddecef8fd6"))
+        assertNull(otherRun.citationProvenance(draft, idea))
+        val disabled = detail.copy(overview = detail.overview.copy(canReadDraft = false))
+        assertNull(disabled.citationProvenance(draft, idea))
+    }
+
+    @Test fun malformedForeignUrlsAndImpossibleDatesStayUnknownInsteadOfLookingVerified() {
+        val detail = canonicalCitationFixture()
+        val original = detail.lastCollection!!.result.pages[1]
+        val hosts = detail.overview.schedule.approval.scope.approvedHosts
+        for (invalid in listOf("https://one.example.com:8443/path", "http://one.example.com/path",
+            "https://owner@one.example.com/path", "https://other.example.com/path", "https://one.example.com/path#fragment",
+            "https://one.example.com/private text")) {
+            assertNull(original.copy(url = invalid).reviewProvenance(hosts).url)
+        }
+        for (invalid in listOf("2026-12-06", "2026-12-32", "raw private date")) {
+            assertNull(original.copy(declaredPublication = ResearchDeclaredPublicationDto(invalid, "date"))
+                .reviewProvenance(hosts).declaredDay)
+        }
+        val invalid = original.copy(retrievedUtc = "2026-12-05T13:01:00-00:00").reviewProvenance(hosts)
+        assertNull(invalid.retrieved)
+        assertNull(invalid.declaredDay)
+        val later = original.copy(declaredPublication = ResearchDeclaredPublicationDto("2026-12-05T13:02:00Z", "instant"))
+        assertNull(later.reviewProvenance(hosts).declaredInstant)
+        val supported = original.copy(declaredPublication = ResearchDeclaredPublicationDto("2026-12-05T09:00:00-03:00", "instant"))
+        assertEquals(OffsetDateTime.parse("2026-12-05T09:00:00-03:00"), supported.reviewProvenance(hosts).declaredInstant)
     }
 
     @Test fun lastRunDoesNotClaimDraftReadyWithoutExactLatestSharedReadyReceipt() {
