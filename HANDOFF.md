@@ -1,3 +1,17 @@
+## 2026-12-10 -- Distinguish retained phone workflow results from the latest run
+
+- This commit (base `be65830b`) labels exact latest, earlier
+  retained and unverified shared results independently of the
+  last run status. Explicit idle refresh uses the existing
+  exact paired detail GET and drops stale pairing responses.
+  Disclosure and phone permissions are unchanged; there is
+  no polling, auto-retry or output publication.
+- 30 portable Kotlin JUnit tests passed on compiled exact
+  sources and both localization resources parse. 87 adjacent
+  Release managed tests passed, zero failed/skipped, including
+  seven plan contracts. Physical Android, APK packaging and
+  real pairing were not run.
+
 ## 2026-12-10 -- Preserve a checked automation stage on exact Gaming hard-off
 
 - This commit (base `118a98b7`) latches positive Gaming

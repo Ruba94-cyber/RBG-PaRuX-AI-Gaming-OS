@@ -4,6 +4,7 @@ import com.parux.android.R
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchSourceScopeDto
 import com.parux.android.core.network.SubmitResearchProposalDto
+import java.time.OffsetDateTime
 import java.util.Locale
 import java.util.UUID
 
@@ -17,6 +18,9 @@ internal class ResearchScheduleSession(private val owner: Any) {
         isCurrent(current) && reviewed === selected && reviewed.overview.canChangeSchedule &&
             reviewed.overview.schedule.running && !reviewed.overview.schedule.stopRequested &&
             !reviewed.overview.schedule.activeRunId.isNullOrBlank()
+
+    fun canRefreshDetails(current: Any?, reviewed: MobileResearchDetailsDto, selected: MobileResearchDetailsDto?): Boolean =
+        isCurrent(current) && reviewed === selected && reviewed.overview.schedule.canRefreshDetails()
 
     fun canApply(current: Any?, reviewed: MobileResearchDetailsDto, selected: MobileResearchDetailsDto?, enable: Boolean): Boolean =
         isCurrent(current) && reviewed === selected && reviewed.overview.canChangeSchedule &&
@@ -32,6 +36,30 @@ internal fun ResearchScheduleOverviewDto.statusLabel(): Int = when {
     enabled -> R.string.research_schedule_enabled
     else -> R.string.research_schedule_paused
 }
+
+internal fun ResearchScheduleOverviewDto.canRefreshDetails(): Boolean =
+    !running && !waitingToResume && !stopRequested && activeRunId == null
+
+internal enum class SavedCollectionOrigin { LATEST_SETTLED, PREVIOUS, UNVERIFIED }
+
+private val canonicalRunId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+private const val emptyRunId = "00000000-0000-0000-0000-000000000000"
+
+private fun String?.isExactRunId(): Boolean =
+    this != null && length == 36 && this != emptyRunId && canonicalRunId.matches(this)
+
+internal fun MobileResearchDetailsDto.savedCollectionOrigin(): SavedCollectionOrigin? {
+    val collection = lastCollection ?: return null
+    val settled = overview.schedule.lastSettledRunId
+    return when {
+        !settled.isExactRunId() || !collection.runId.isExactRunId() -> SavedCollectionOrigin.UNVERIFIED
+        settled == collection.runId -> SavedCollectionOrigin.LATEST_SETTLED
+        else -> SavedCollectionOrigin.PREVIOUS
+    }
+}
+
+internal fun String.savedCollectionTime(): OffsetDateTime? =
+    if (length in 20..40) runCatching { OffsetDateTime.parse(this) }.getOrNull() else null
 
 /** Never display draft data unless it is shared and cites the same saved collection. */
 internal fun MobileResearchDetailsDto.sharedDraft() = lastDraft?.takeIf { draft ->

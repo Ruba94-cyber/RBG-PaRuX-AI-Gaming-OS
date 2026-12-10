@@ -674,6 +674,11 @@
     <string name="research_schedule_result_collected">Last run: sources collected.</string>
     <string name="research_schedule_result_failed">Last run: no usable result.</string>
     <string name="research_schedule_result_interrupted">Last run: interrupted.</string>
+    <string name="research_schedule_sources_latest">Sources and any shared draft from the latest settled run · Saved: %1$s</string>
+    <string name="research_schedule_sources_previous">Sources and any shared draft from a previous run · Saved: %1$s</string>
+    <string name="research_schedule_sources_unverified">Saved sources and any shared draft (run not verified) · Saved: %1$s</string>
+    <string name="research_schedule_saved_time_unknown">unknown</string>
+    <string name="research_schedule_refresh_details">Refresh details</string>
     <string name="research_schedule_sources">Last saved source observation: %1$s</string>
     <string name="research_schedule_retrieved">Retrieved %1$s</string>
     <string name="research_schedule_truncated">Shortened excerpt</string>

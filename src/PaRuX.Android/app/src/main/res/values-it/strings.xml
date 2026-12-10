@@ -669,6 +669,11 @@
     <string name="research_schedule_result_collected">Ultima esecuzione: fonti raccolte.</string>
     <string name="research_schedule_result_failed">Ultima esecuzione: nessun risultato utilizzabile.</string>
     <string name="research_schedule_result_interrupted">Ultima esecuzione: interrotta.</string>
+    <string name="research_schedule_sources_latest">Fonti ed eventuale bozza condivisa dell’ultima esecuzione conclusa · Salvate: %1$s</string>
+    <string name="research_schedule_sources_previous">Fonti ed eventuale bozza condivisa di un’esecuzione precedente · Salvate: %1$s</string>
+    <string name="research_schedule_sources_unverified">Fonti salvate ed eventuale bozza condivisa (esecuzione non verificata) · Salvate: %1$s</string>
+    <string name="research_schedule_saved_time_unknown">ora non disponibile</string>
+    <string name="research_schedule_refresh_details">Aggiorna dettagli</string>
     <string name="research_schedule_sources">Ultima raccolta di fonti salvata: %1$s</string>
     <string name="research_schedule_retrieved">Consultata il %1$s</string>
     <string name="research_schedule_truncated">Estratto abbreviato</string>

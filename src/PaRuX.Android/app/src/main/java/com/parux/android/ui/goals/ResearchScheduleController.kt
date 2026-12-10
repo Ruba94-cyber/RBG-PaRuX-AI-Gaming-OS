@@ -81,6 +81,20 @@ internal class ResearchScheduleController(
         }
     }
 
+    fun refreshDetails(reviewed: MobileResearchDetailsDto) {
+        if (session?.canRefreshDetails(clients.value, reviewed, _state.value.details) != true) return
+        val revision = reviewed.overview.schedule.approval.revision
+        start(mutation = false, detailsCall = true) { client ->
+            val detail = client.api.getResearchSchedule(revision)
+            check(detail.overview.schedule.approval.revision == revision)
+            _state.value.copy(
+                entries = _state.value.entries.map { if (it.schedule.approval.revision == revision) detail.overview else it },
+                details = detail,
+                reviewNonce = Any()
+            )
+        }
+    }
+
     fun setEnabled(reviewed: MobileResearchDetailsDto, enabled: Boolean) {
         if (session?.canApply(clients.value, reviewed, _state.value.details, enabled) != true) return
         val revision = reviewed.overview.schedule.approval.revision

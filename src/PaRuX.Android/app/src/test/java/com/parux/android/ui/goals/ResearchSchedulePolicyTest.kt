@@ -10,10 +10,14 @@ import com.parux.android.core.network.ResearchScopeApprovalDto
 import com.parux.android.core.network.ResearchSourceScopeDto
 import com.parux.android.core.network.SetMobileResearchScheduleDto
 import com.parux.android.core.network.ResearchSavedDraftDto
+import com.parux.android.core.network.ResearchScheduleBatchDto
+import com.parux.android.core.network.ResearchScheduleCollectionDto
+import java.time.OffsetDateTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,6 +28,56 @@ class ResearchSchedulePolicyTest {
             ResearchScopeApprovalDto("immutable-revision", source, 60), enabled, running = false
         ), canChange)
     )
+
+    @Test fun distinguishesTheExactLatestCollectionFromPreviousOrUnverifiedEvidence() {
+        val latest = "d56fdfff-f037-42d3-afa7-67790333280f"
+        val previous = "f269dc4a-c6bb-4224-9005-a6ddecef8fd6"
+        val initial = details()
+        val overview = initial.overview.copy(schedule = initial.overview.schedule.copy(lastSettledRunId = latest))
+        val collection = ResearchScheduleCollectionDto(latest, "2026-12-05T13:02:00Z",
+            ResearchScheduleBatchDto(emptyList(), 1, 0, 0, 0))
+        val current = initial.copy(overview = overview, lastCollection = collection)
+
+        assertNull(initial.savedCollectionOrigin())
+        assertEquals(SavedCollectionOrigin.LATEST_SETTLED, current.savedCollectionOrigin())
+        assertEquals(SavedCollectionOrigin.LATEST_SETTLED, current.copy(overview =
+            overview.copy(schedule = overview.schedule.copy(running = true, activeRunId = previous))).savedCollectionOrigin())
+        assertEquals(SavedCollectionOrigin.PREVIOUS, current.copy(lastCollection =
+            collection.copy(runId = previous)).savedCollectionOrigin())
+        assertEquals(SavedCollectionOrigin.UNVERIFIED, current.copy(overview =
+            overview.copy(schedule = overview.schedule.copy(lastSettledRunId = null))).savedCollectionOrigin())
+        assertEquals(SavedCollectionOrigin.UNVERIFIED, current.copy(lastCollection =
+            collection.copy(runId = "invalid-private-text")).savedCollectionOrigin())
+        assertEquals(SavedCollectionOrigin.UNVERIFIED, current.copy(lastCollection =
+            collection.copy(runId = "00000000-0000-0000-0000-000000000000")).savedCollectionOrigin())
+        assertEquals(OffsetDateTime.parse("2026-12-05T13:02:00Z"), collection.savedUtc.savedCollectionTime())
+        assertNull("private text is not a timestamp".savedCollectionTime())
+        assertNull(" ".repeat(240).savedCollectionTime())
+
+        val old = current.copy(lastCollection = collection.copy(runId = previous),
+            lastDraft = ResearchSavedDraftDto(previous, "model_unavailable"))
+        assertNull(old.sharedDraft())
+        val shared = old.copy(overview = old.overview.copy(canReadDraft = true,
+            schedule = old.overview.schedule.copy(localDraft = true)))
+        assertEquals(SavedCollectionOrigin.PREVIOUS, shared.savedCollectionOrigin())
+        assertEquals(previous, shared.sharedDraft()?.runId)
+        assertNull(shared.copy(lastDraft = ResearchSavedDraftDto(latest, "model_unavailable")).sharedDraft())
+    }
+
+    @Test fun manualDetailsRefreshIsReadOnlyAndNeedsExactIdleSelection() {
+        val pc = listOf("same-address")
+        val lease = ResearchScheduleSession(pc)
+        val viewer = details(canChange = false)
+        val active = viewer.copy(overview = viewer.overview.copy(schedule =
+            viewer.overview.schedule.copy(running = true, activeRunId = "active")))
+        assertTrue(lease.canRefreshDetails(pc, viewer, viewer))
+        assertFalse(lease.canRefreshDetails(listOf("same-address"), viewer, viewer))
+        assertFalse(lease.canRefreshDetails(pc, viewer, viewer.copy()))
+        assertFalse(lease.canRefreshDetails(pc, active, active))
+        assertFalse(viewer.overview.schedule.copy(stopRequested = true).canRefreshDetails())
+        assertFalse(viewer.overview.schedule.copy(waitingToResume = true).canRefreshDetails())
+        assertFalse(viewer.overview.schedule.copy(activeRunId = "active").canRefreshDetails())
+    }
 
     @Test fun reviewOnlyAppliesToItsExactPcSessionAndCurrentDetail() {
         val pc = listOf("same-address")

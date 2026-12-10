@@ -118,6 +118,10 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                             TextButton(onClick = { controller.open(approval.revision) }, enabled = !state.busy) {
                                 Text(stringResource(R.string.research_schedule_check_run))
                             }
+                        if (schedule.canRefreshDetails())
+                            TextButton(onClick = { controller.refreshDetails(details) }, enabled = !state.busy) {
+                                Text(stringResource(R.string.research_schedule_refresh_details))
+                            }
                         val outcome = when (schedule.lastOutcome) {
                             "collected" -> R.string.research_schedule_result_collected
                             "draft_ready" -> R.string.research_schedule_result_draft
@@ -128,13 +132,22 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                         outcome?.let { Text(stringResource(it)) }
                         if (schedule.localDraft && !details.overview.canReadDraft)
                             Text(stringResource(R.string.research_schedule_draft_not_shared))
-                        details.sharedDraft()?.let { draft ->
-                            key(state.pcNonce, state.reviewNonce, draft.runId) {
-                                SharedDraft(draft, details.sharedSocialFields())
-                            }
-                        }
                         details.lastCollection?.let { collection ->
-                            Text(stringResource(R.string.research_schedule_sources, localTime(collection.savedUtc)))
+                            val sourceLabel = when (details.savedCollectionOrigin()) {
+                                SavedCollectionOrigin.LATEST_SETTLED -> R.string.research_schedule_sources_latest
+                                SavedCollectionOrigin.PREVIOUS -> R.string.research_schedule_sources_previous
+                                else -> R.string.research_schedule_sources_unverified
+                            }
+                            val savedTime = collection.savedUtc.savedCollectionTime()?.let {
+                                it.atZoneSameInstant(ZoneId.systemDefault())
+                                    .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
+                            } ?: stringResource(R.string.research_schedule_saved_time_unknown)
+                            Text(stringResource(sourceLabel, savedTime), style = MaterialTheme.typography.titleSmall)
+                            details.sharedDraft()?.let { draft ->
+                                key(state.pcNonce, state.reviewNonce, draft.runId) {
+                                    SharedDraft(draft, details.sharedSocialFields())
+                                }
+                            }
                             for ((index, page) in collection.result.pages.withIndex()) {
                                 Text(stringResource(R.string.research_schedule_source_heading, index + 1,
                                     page.title.ifBlank { page.url }), style = MaterialTheme.typography.titleSmall)

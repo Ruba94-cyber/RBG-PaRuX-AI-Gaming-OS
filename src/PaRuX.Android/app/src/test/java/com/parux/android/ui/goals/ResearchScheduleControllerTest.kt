@@ -457,6 +457,78 @@ class ResearchScheduleControllerTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun refreshUsesOnlyTheExactIdleDetailGetAndUpdatesTheMatchingOverview() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val initial = details("revision-a").let { it.copy(overview = it.overview.copy(canChangeSchedule = false)) }
+            val next = initial.copy(overview = initial.overview.copy(schedule =
+                initial.overview.schedule.copy(lastOutcome = "interrupted")))
+            var gets = 0
+            val pc = client("same-address", initial, read = { args ->
+                assertEquals("revision-a", args.first())
+                if (++gets == 1) initial else next
+            }) { error("Unexpected schedule update") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) {
+                it === pc
+            }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === initial }
+            val nonce = state.state.value.reviewNonce
+            state.refreshDetails(initial.copy())
+            assertEquals(1, gets)
+            state.refreshDetails(initial)
+            state.refreshDetails(initial)
+            await { state.state.value.details === next }
+            assertEquals(2, gets)
+            assertEquals(next.overview, state.state.value.entries.single())
+            assertFalse(nonce === state.state.value.reviewNonce)
+            state.refreshDetails(initial)
+            yield()
+            assertEquals(2, gets)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun oldRefreshResultCannotCrossSameAddressPairing() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val first = details("revision-a")
+            val second = details("revision-a").copy(overview = first.overview.copy(canReadDraft = true))
+            var pending: Continuation<MobileResearchDetailsDto>? = null
+            var readsA = 0
+            var readsB = 0
+            val a = client("same-address", first, read = { args ->
+                if (++readsA == 1) first else {
+                    @Suppress("UNCHECKED_CAST")
+                    pending = args.last() as Continuation<MobileResearchDetailsDto>
+                    COROUTINE_SUSPENDED
+                }
+            }) { error("Unexpected schedule update") }
+            val b = client("same-address", second, read = { readsB++; second }) { error("Unexpected schedule update") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(a)
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) {
+                it === clients.value
+            }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === first }
+            val originalSession = state.state.value.pcNonce
+            state.refreshDetails(first)
+            await { pending != null }
+            clients.value = b
+            await { state.state.value.loaded && state.state.value.pcNonce !== originalSession }
+            state.open("revision-a")
+            await { state.state.value.details === second }
+            pending!!.resume(first)
+            state.refreshDetails(first)
+            yield()
+            assertTrue(state.state.value.details === second)
+            assertEquals(1, readsB)
+            assertEquals(2, readsA)
+        } finally { scope.cancel() }
+    }
+
     private val proposal = ResearchProposalForm(" Private context\nsecond line ", "public trend", "one.example.com")
     private fun receipt(requestId: String) = ResearchProposalReceiptDto(
         requestId, "a".repeat(64), "pending_review", "2026-12-07T04:00:00+00:00"
