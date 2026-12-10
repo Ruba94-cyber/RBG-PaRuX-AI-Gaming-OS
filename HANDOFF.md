@@ -1,3 +1,16 @@
+## 2026-12-10 -- Match managed model update offers to the recorded publisher path
+
+- This commit (base `adc78258`) checks the recorded publisher
+  path for every new Hugging Face model update offer, including
+  when upstream lists only one matching basename. Moved and
+  case-only copies cannot replace the reviewed variant; exact
+  duplicates refuse. Legacy basename-only discovery is unchanged.
+- 19 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. All provider responses
+  were synthetic. Previously stored offers and whole split sets
+  need separate staging validation. No live provider, download,
+  installation or activation was run.
+
 ## 2026-12-10 -- Reobserve exact managed listener ownership for Windows readiness
 
 - This commit (base `99514fd3`) brackets the existing recorded

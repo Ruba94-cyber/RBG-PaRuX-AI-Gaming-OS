@@ -49,12 +49,16 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         List<SnapshotFile> sameBasename = snapshot.Files
             .Where(file => string.Equals(Path.GetFileName(file.Path.Replace('\\', '/')), _model.FileName, StringComparison.Ordinal))
             .ToList();
-        if (sameBasename.Count > 1 && !string.IsNullOrWhiteSpace(_model.Provenance?.RepoFilePath))
+        // A known publisher path is authoritative, even when only one basename remains.
+        // Repository paths are case-sensitive; a different directory is a different variant.
+        if (_model.Provenance?.RepoFilePath is { } reviewedPath && !string.IsNullOrWhiteSpace(reviewedPath))
         {
-            List<SnapshotFile> exact = sameBasename
-                .Where(file => string.Equals(file.Path.Replace('\\', '/'), _model.Provenance.RepoFilePath.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            string? expectedPath = NormalizeExactRepoPath(reviewedPath);
+            if (expectedPath is null)
+                return NoUpdate("The installed variant has no valid recorded publisher path.");
+            sameBasename = sameBasename
+                .Where(file => string.Equals(NormalizeExactRepoPath(file.Path), expectedPath, StringComparison.Ordinal))
                 .ToList();
-            if (exact.Count == 1) sameBasename = exact;
         }
         if (sameBasename.Count != 1)
             return NoUpdate(sameBasename.Count == 0
@@ -162,6 +166,13 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
             || part is "." or ".."
             || part.Any(ch => !(char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.'))))
             throw new InvalidDataException("Hugging Face repo id must be a safe owner/repository pair.");
+    }
+
+    private static string? NormalizeExactRepoPath(string value)
+    {
+        string path = value.Replace('\\', '/');
+        return path.Any(char.IsControl) || path.Split('/').Any(segment =>
+            string.IsNullOrWhiteSpace(segment) || segment is "." or "..") ? null : path;
     }
 
     private static string? NormalizeSha(string? value)

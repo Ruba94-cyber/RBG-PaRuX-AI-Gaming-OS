@@ -77,6 +77,55 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         Assert.Contains("Multiple", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData("different/model.gguf")]
+    [InlineData("Reviewed/model.gguf")]
+    public async Task Recorded_publisher_path_refuses_a_sole_replacement(string alternate)
+    {
+        ManagedModelInfo model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed"));
+        model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
+        var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
+        using var http = Client(Json("rev-b", alternate, Sha(Encoding.UTF8.GetBytes("different"))));
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http);
+
+        Assert.False((await source.CheckAsync(CancellationToken.None)).UpdateAvailable);
+        Assert.Null(revisions.Find(model.FileName, model.RepoId!));
+    }
+
+    [Theory]
+    [InlineData("other/model.gguf", true)]
+    [InlineData("reviewed/model.gguf", false)]
+    [InlineData("Reviewed/model.gguf", true)]
+    public async Task Recorded_publisher_path_must_match_exactly_once(string additionalPath, bool expectedOffer)
+    {
+        ManagedModelInfo model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed"));
+        model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
+        string expectedSha = Sha(Encoding.UTF8.GetBytes("updated"));
+        string decoySha = Sha(Encoding.UTF8.GetBytes("decoy"));
+        string json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            sha = "rev-b",
+            siblings = new[]
+            {
+                new { rfilename = additionalPath, lfs = new { sha256 = decoySha } },
+                new { rfilename = "reviewed/model.gguf", lfs = new { sha256 = expectedSha } }
+            }
+        });
+        using var http = Client(json);
+        var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http);
+
+        var result = await source.CheckAsync(CancellationToken.None);
+        Assert.Equal(expectedOffer, result.UpdateAvailable);
+        if (expectedOffer)
+        {
+            Assert.Equal(expectedSha, result.ExpectedSha256);
+            Assert.EndsWith("/reviewed/model.gguf", result.SourceUri, StringComparison.Ordinal);
+        }
+        else
+            Assert.Null(revisions.Find(model.FileName, model.RepoId!));
+    }
+
     [Fact]
     public void Unsafe_repo_id_is_rejected_before_network_use()
     {
