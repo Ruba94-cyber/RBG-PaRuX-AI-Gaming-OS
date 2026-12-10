@@ -5,6 +5,58 @@ namespace PaRuX.Server.Tests;
 
 public sealed class PlayniteLauncherSurfaceTests
 {
+    [Theory]
+    [InlineData(410, false, 314, 1)]
+    [InlineData(535, false, 439, 1)]
+    [InlineData(536, false, 440, 2)]
+    [InlineData(900, false, 520, 2)]
+    [InlineData(655, true, 559, 1)]
+    [InlineData(656, true, 560, 2)]
+    [InlineData(1600, true, 640, 2)]
+    public void Launcher_tiles_fit_the_measured_window_width_in_DIPs(double window, bool large, double available, int columns)
+    {
+        Assert.Equal(available, PlayniteLauncherLayoutPolicy.ContentWidth(window, large));
+        Assert.Equal(columns, PlayniteLauncherLayoutPolicy.TileColumns(available, large));
+    }
+
+    [Fact]
+    public void An_unavailable_launching_width_does_not_force_a_wide_grid()
+    {
+        Assert.True(double.IsNaN(PlayniteLauncherLayoutPolicy.ContentWidth(double.PositiveInfinity, true)));
+        Assert.True(double.IsNaN(PlayniteLauncherLayoutPolicy.ContentWidth(0, false)));
+        Assert.Equal(1, PlayniteLauncherLayoutPolicy.TileColumns(double.NaN, false));
+        Assert.Equal(1, PlayniteLauncherLayoutPolicy.TileColumns(double.PositiveInfinity, true));
+    }
+
+    [Fact]
+    public void Launcher_reflows_existing_tiles_without_replacing_focus_or_invoking_an_action()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "PlayniteLauncherSurface.cs"));
+        Assert.DoesNotContain("_root.MinWidth = large ?", view);
+        Assert.Contains("Button[] tiles = [_console, _desktop, _streaming, _settingsButton];", view);
+        Assert.Contains("grid.SizeChanged += (_, e) => Reflow(e.NewSize.Width)", view);
+        int start = view.IndexOf("void Reflow(double width)", StringComparison.Ordinal);
+        int end = view.IndexOf("Reflow(double.NaN);", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string reflow = view[start..end];
+        Assert.Contains("if (columns == currentColumns) return;", reflow);
+        Assert.Contains("Grid.SetRow(tiles[i], i / columns)", reflow);
+        Assert.Contains("Grid.SetColumn(tiles[i], i % columns)", reflow);
+        Assert.DoesNotContain(".Focus(", reflow);
+        Assert.DoesNotContain("grid.Children.", reflow);
+        Assert.DoesNotContain("LaunchAsync", reflow);
+
+        string host = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "MainWindow.PlayniteLauncher.cs"));
+        Assert.Contains("HorizontalScrollMode = ScrollMode.Disabled", host);
+        Assert.Contains("surface.SetWindowWidth(RootGrid.ActualWidth);", host);
+        Assert.Contains("RootGrid.SizeChanged += ResizeLauncher;", host);
+        Assert.Contains("RootGrid.SizeChanged -= ResizeLauncher;", host);
+        Assert.DoesNotContain("RasterizationScale", host);
+    }
+
     private static string[] Cmd(params string[] args) => new[] { @"C:\PaRuX\PaRuX.exe" }.Concat(args).ToArray();
 
     [Theory]

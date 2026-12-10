@@ -122,7 +122,14 @@ public sealed partial class MainWindow
                 () => { try { dialog.Hide(); } catch (Exception ex) { Log.Write("Playnite launcher close failed: " + ex.GetType().Name); } },
                 onSubPage => dialog.CloseButtonText = onSubPage ? PadT("Back", "Indietro") : PadT("Close", "Chiudi"));
             ownsSurface = true;
-            dialog.Content = new ScrollViewer { Content = surface.Root, MaxHeight = large ? 720 : 560, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            dialog.Resources["ContentDialogMaxWidth"] = large ? 740d : 620d;
+            dialog.Content = new ScrollViewer
+            {
+                Content = surface.Root, MaxHeight = large ? 720 : 560,
+                HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            surface.SetWindowWidth(RootGrid.ActualWidth);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(dialog, "PlayniteLauncher_Dialog");
             // B / Escape / the close button: on Settings or Shortcuts they go back one page first; only on the main page they close.
             dialog.Closing += (_, args) => { if (args.Result == ContentDialogResult.None && surface.TryBack()) args.Cancel = true; };
@@ -133,6 +140,11 @@ public sealed partial class MainWindow
             StartConsoleRawPad();   // pads WinUI does not drive (for example Stadia) can operate the launcher too
             surface.Start();
             _ = surface.RunAsync(action, fromRequest);
+            void ResizeLauncher(object sender, SizeChangedEventArgs args)
+            {
+                if (surface is not null && ReferenceEquals(_plSurface, surface)) surface.SetWindowWidth(args.NewSize.Width);
+            }
+            RootGrid.SizeChanged += ResizeLauncher;
             try { await dialog.ShowAsync(); }
             catch (InvalidOperationException)
             {
@@ -141,6 +153,7 @@ public sealed partial class MainWindow
             }
             finally
             {
+                RootGrid.SizeChanged -= ResizeLauncher;
                 Interlocked.Exchange(ref _playniteLauncherClosing, 1);
                 CleanupPlayniteLauncherSurface(surface, clearOwner: true);
             }

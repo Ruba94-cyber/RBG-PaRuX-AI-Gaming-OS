@@ -74,12 +74,14 @@ namespace PaRuX.Views
             _large = large;
             _closeDialog = closeDialog;
             _titleBack = titleBack;
-            _root.MinWidth = large ? 640 : 520;
             _timer = queue.CreateTimer();
             _timer.Interval = TimeSpan.FromMilliseconds(2500);
             _timer.Tick += (_, _) => _ = RefreshAsync();
             Build();
         }
+
+        public void SetWindowWidth(double winUiWidth) =>
+            _root.Width = PlayniteLauncherLayoutPolicy.ContentWidth(winUiWidth, _large);
 
         // ---- lifetime ---------------------------------------------------------------------------------------------------------
         public void Start()
@@ -156,7 +158,7 @@ namespace PaRuX.Views
 
         private Button Plain(string id, string label, Func<Task> run)
         {
-            var b = new Button { Content = label, MinHeight = _large ? 56 : 40, Padding = new Thickness(14, 6, 14, 6) };
+            var b = new Button { Content = Note(label, 1), MinHeight = _large ? 56 : 40, Padding = new Thickness(14, 6, 14, 6) };
             AutomationProperties.SetAutomationId(b, Id + "_" + id + "_Button");
             b.Click += async (_, _) => await run();
             return b;
@@ -176,7 +178,7 @@ namespace PaRuX.Views
             _path = new TextBox { PlaceholderText = T(@"Folder of Playnite, e.g. D:\Apps\Playnite", @"Cartella di Playnite, es. D:\Apps\Playnite"), MinHeight = 40 };
             AutomationProperties.SetAutomationId(_path, Id + "_LocatePath_TextBox");
             _setup.Children.Add(_path);
-            var locateRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var locateRow = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 6 };
             locateRow.Children.Add(Plain("Browse", T("Choose the folder...", "Scegli la cartella..."), BrowseAsync));
             locateRow.Children.Add(Plain("Locate", T("Use this Playnite", "Usa questo Playnite"), LocateAsync));
             _setup.Children.Add(locateRow);
@@ -197,12 +199,30 @@ namespace PaRuX.Views
             _settingsButton = Big("Settings", T("Settings", "Impostazioni"), T("Choose how Console Mode starts", "Scegli come parte la modalità Console"), () => { Show(Page.Settings); return Task.CompletedTask; });
             // Arrow keys move between the four tiles like the pad directions do; without this a keyboard user could only Tab.
             var grid = new Grid { ColumnSpacing = 10, RowSpacing = 10, XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled };
-            grid.ColumnDefinitions.Add(new ColumnDefinition());
-            grid.ColumnDefinitions.Add(new ColumnDefinition());
-            grid.RowDefinitions.Add(new RowDefinition());
-            grid.RowDefinitions.Add(new RowDefinition());
-            void Place(Button b, int row, int col) { Grid.SetRow(b, row); Grid.SetColumn(b, col); grid.Children.Add(b); }
-            Place(_console, 0, 0); Place(_desktop, 0, 1); Place(_streaming, 1, 0); Place(_settingsButton, 1, 1);
+            Button[] tiles = [_console, _desktop, _streaming, _settingsButton];
+            foreach (Button tile in tiles) grid.Children.Add(tile);
+            int currentColumns = 0;
+            void Reflow(double width)
+            {
+                if (_disposed) return;
+                int columns = PlayniteLauncherLayoutPolicy.TileColumns(width, _large);
+                if (columns == currentColumns) return;
+                currentColumns = columns;
+                grid.ColumnDefinitions.Clear();
+                grid.RowDefinitions.Clear();
+                for (int i = 0; i < columns; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
+                for (int i = 0; i < (tiles.Length + columns - 1) / columns; i++)
+                    grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                for (int i = 0; i < tiles.Length; i++)
+                {
+                    Grid.SetRow(tiles[i], i / columns);
+                    Grid.SetColumn(tiles[i], i % columns);
+                }
+            }
+
+            // Changing rows never recreates focusable targets or invokes a tile.
+            Reflow(double.NaN);
+            grid.SizeChanged += (_, e) => Reflow(e.NewSize.Width);
             _home.Children.Add(grid);
             _switch = Plain("Switch", T("Switch Playnite between Console and Desktop", "Passa Playnite tra Console e Desktop"), SwitchAsync);
             _switch.Visibility = Visibility.Collapsed;
@@ -230,14 +250,14 @@ namespace PaRuX.Views
             _settingsPage.Children.Add(new TextBlock { Text = T("Settings", "Impostazioni"), FontSize = _large ? 24 : 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             _settingsPage.Children.Add(Note(T("Console Mode starts Playnite in Console (Fullscreen) or Desktop. PaRuX never changes Playnite, its themes or your library.",
                                               "La modalità Console avvia Playnite in Console (Fullscreen) o Desktop. PaRuX non modifica Playnite, i suoi temi o la tua libreria.")));
-            _startMode = new ComboBox { Header = T("When PaRuX starts Playnite, open it as", "Quando PaRuX avvia Playnite, aprilo come"), MinWidth = 300, MinHeight = 40 };
+            _startMode = new ComboBox { Header = T("When PaRuX starts Playnite, open it as", "Quando PaRuX avvia Playnite, aprilo come"), MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40 };
             _startMode.Items.Add(new ComboBoxItem { Content = T("Desktop", "Desktop"), Tag = PlayniteModes.Desktop });
             _startMode.Items.Add(new ComboBoxItem { Content = T("Console (Fullscreen)", "Console (Fullscreen)"), Tag = PlayniteModes.Console });
             AutomationProperties.SetAutomationId(_startMode, Id + "_StartMode_ComboBox");
             _startMode.SelectionChanged += async (_, _) => await SaveAsync();
             _settingsPage.Children.Add(_startMode);
             _onlyTv = Toggle("OnlyWhenTv", T("Open Console only when my TV is connected", "Apri Console solo quando la mia TV è collegata"));
-            _fallback = new ComboBox { Header = T("If my TV is not connected", "Se la mia TV non è collegata"), MinWidth = 300, MinHeight = 40 };
+            _fallback = new ComboBox { Header = T("If my TV is not connected", "Se la mia TV non è collegata"), MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40 };
             _fallback.Items.Add(new ComboBoxItem { Content = T("Open Desktop normally", "Apri Desktop normalmente"), Tag = ConsoleStartupPolicy.FallbackNormal });
             _fallback.Items.Add(new ComboBoxItem { Content = T("Open Desktop minimized", "Apri Desktop ridotto a icona"), Tag = ConsoleStartupPolicy.FallbackMinimized });
             AutomationProperties.SetAutomationId(_fallback, Id + "_Fallback_ComboBox");

@@ -3,6 +3,23 @@ using System.Text;
 
 namespace PaRuX.Contracts;
 
+/// <summary>Width and tile layout for the Playnite dialog, in WinUI device-independent pixels.</summary>
+public static class PlayniteLauncherLayoutPolicy
+{
+    // Leave space for the ContentDialog chrome and scrollbar. Never divide
+    // an already-scaled WinUI width by the display scale again.
+    public const double ReservedWidth = 96;
+
+    public static double ContentWidth(double windowWidth, bool large) =>
+        double.IsFinite(windowWidth) && windowWidth > 0
+            ? Math.Min(Math.Max(0, windowWidth - ReservedWidth), large ? 640 : 520)
+            : double.NaN;
+
+    public static int TileColumns(double measuredWidth, bool large) =>
+        double.IsFinite(measuredWidth) && measuredWidth >= (large ? 560 : 440) ? 2 : 1;
+}
+
+
 /// <summary>What the Playnite Console Mode launcher is asked to do.</summary>
 public enum PlayniteLauncherAction
 {

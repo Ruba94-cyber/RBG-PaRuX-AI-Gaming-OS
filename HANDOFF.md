@@ -1,3 +1,13 @@
+## 2026-12-10 -- Keep Playnite launcher actions reachable on narrow displays
+
+- This commit (base `1bddf98`) removes the forced launcher
+  minimum, measures the actual tile container in DIPs and
+  reflows existing controls without changing action order,
+  focus or Playnite launch authority.
+- Twelve named local policy/source checks and seven plan
+  contracts passed. The C# UI sources parsed; native
+  WinUI resize, DPI and Playnite/controller: NOT RUN.
+
 ## 2026-12-10 -- Confirm exact reviewed model evidence before General Chat evaluation
 
 - This commit (base `ff41fd7`) presents recorded publisher evidence
