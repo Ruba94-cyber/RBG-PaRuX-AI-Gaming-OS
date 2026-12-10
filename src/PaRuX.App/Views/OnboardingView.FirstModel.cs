@@ -249,7 +249,7 @@ namespace PaRuX.Views
                     ModelDiscoverPolicy.ConfidenceLabel(selected.EstimateConfidence, UiText.IsItalian),
                     selected.HasComparableBenchmark && selected.MeasuredTokensPerSecond is double tps
                         ? $"{tps:0.1} tok/s " + T("measured", "misurati")
-                        : T("Speed unmeasured", "Velocità non misurata")
+                        : T("No comparable speed verified", "Nessuna velocità comparabile verificata")
                 }.Where(part => !string.IsNullOrWhiteSpace(part)));
                 if (selected.IsInstalled)
                     FirstModelDetailText.Text += "\n" + FirstModelRecommendationPresenter.InstalledChatGuidance(UiText.IsItalian);

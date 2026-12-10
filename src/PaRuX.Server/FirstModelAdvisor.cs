@@ -18,7 +18,6 @@ internal sealed class FirstModelAdvisorContext
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
     public MediaCatalogue? MediaCatalogue { get; init; }
     public AiStorageBudgetStatus? StorageBudget { get; init; }
-    public IReadOnlyDictionary<string, double>? MeasuredTokensPerSecondByPath { get; init; }
     public IReadOnlyDictionary<string, string>? AssignedRolesByPath { get; init; }
     public bool IsStoreEdition { get; init; }
     public bool OfflineMode { get; init; }
@@ -204,11 +203,6 @@ public static class FirstModelAdvisor
                 string quant = string.IsNullOrWhiteSpace(local.Quantization)
                     ? GgufFileNaming.QuantizationOrUnknown(local.FileName) : local.Quantization;
 
-                double? measuredTps = local.LastBenchmarkTokensPerSecond;
-                if (measuredTps is null && installedContext.MeasuredTokensPerSecondByPath != null
-                    && installedContext.MeasuredTokensPerSecondByPath.TryGetValue(local.FilePath, out double foundTps) && foundTps > 0)
-                    measuredTps = foundTps;
-
                 string? assignedRole = null;
                 bool isAssigned = installedContext.AssignedRolesByPath != null
                     && installedContext.AssignedRolesByPath.TryGetValue(local.FilePath, out assignedRole);
@@ -238,7 +232,7 @@ public static class FirstModelAdvisor
                 FirstModelCandidate candidate = BuildCandidate(
                     rec, vram, ram, gpuName, sharedMemoryPrimary, usableSystemRamOverride,
                     installedContext.Runtime, storage, isStore, true, isAssigned, assignedRole,
-                    measuredTps, isLocalFile: true, installedContext);
+                    isLocalFile: true, installedContext);
                 // The installed bonus is decided once every downloadable candidate is known (see below).
                 candidates.Add(candidate);
             }
@@ -278,7 +272,7 @@ public static class FirstModelAdvisor
             candidates.Add(BuildCandidate(
                 model, vram, ram, gpuName, sharedMemoryPrimary, usableSystemRamOverride,
                 context?.Runtime, storage, isStore, isInstalled: false, isAssigned: false, assignedRole: null,
-                measuredTps: null, isLocalFile: false, context));
+                isLocalFile: false, context));
         }
 
         // 3. Live Hugging Face discovery candidates (non-ignored, active, sized GGUFs).
@@ -337,7 +331,7 @@ public static class FirstModelAdvisor
                 candidates.Add(BuildCandidate(
                     rec, vram, ram, gpuName, sharedMemoryPrimary, usableSystemRamOverride,
                     context.Runtime, storage, isStore, isInstalled: false, isAssigned: false, assignedRole: null,
-                    measuredTps: null, isLocalFile: false, context, discoveryFirst && !offline ? files : null));
+                    isLocalFile: false, context, discoveryFirst && !offline ? files : null));
             }
         }
 
@@ -447,7 +441,6 @@ public static class FirstModelAdvisor
         bool isInstalled,
         bool isAssigned,
         string? assignedRole,
-        double? measuredTps,
         bool isLocalFile,
         FirstModelAdvisorContext? context,
         IReadOnlyList<ModelDiscoveryCandidate>? discoveryFiles = null)
@@ -500,11 +493,10 @@ public static class FirstModelAdvisor
             BackendMessage = backendMsg,
             LicenseStatus = licStatus,
             DeclaredLicense = licDeclared,
-            HasComparableBenchmark = measuredTps is > 0,
-            MeasuredTokensPerSecond = measuredTps is > 0 ? Math.Round(measuredTps.Value, 1) : null,
-            MeasuredPerformanceNote = measuredTps is > 0
-                ? $"{measuredTps.Value:0.1} tok/s measured locally on this hardware"
-                : "Not benchmarked on this PC yet",
+            // Legacy benchmark summaries are keyed by file path; they cannot attest the current
+            // model bytes, runtime build, accelerator or workload for a starter comparison.
+            HasComparableBenchmark = false,
+            MeasuredPerformanceNote = "No comparable speed verified for this starter",
             HasComparableQualityEvidence = false,
             QualityEvidenceState = "unmeasured",
             MeasuredQualityNote = "No comparable local task-quality evaluation yet",
@@ -1038,24 +1030,18 @@ public static class FirstModelAdvisor
                 "Already installed on this PC; ready to use without downloading."));
         }
 
-        // 2. Fast alternative: prefer measured fastest on GPU, else smallest comfortable GPU/RAM fit (excluding installed pick)
+        // 2. Fast alternative is a footprint estimate, not a path-history speed winner.
         var fastPool = runnable.Where(c => c.Model.Id != installed?.Model.Id).ToList();
         FirstModelCandidate? fast = fastPool
-            .Where(c => c.HasComparableBenchmark && c.Suitability == nameof(ModelSuitability.FitsOnGpu))
-            .OrderByDescending(c => c.MeasuredTokensPerSecond)
+            .Where(c => c.Suitability == nameof(ModelSuitability.FitsOnGpu))
+            .OrderBy(c => c.Model.EstimatedSizeBytes)
             .FirstOrDefault()
-            ?? fastPool
-                .Where(c => c.Suitability == nameof(ModelSuitability.FitsOnGpu))
-                .OrderBy(c => c.Model.EstimatedSizeBytes)
-                .FirstOrDefault()
             ?? fastPool.OrderBy(c => c.Model.EstimatedSizeBytes).FirstOrDefault();
 
         if (fast != null && result.All(a => a.CandidateId != fast.Model.Id))
         {
             fast.RecommendedTier ??= "fast";
-            string reason = fast.HasComparableBenchmark
-                ? $"Fastest measured on this PC ({fast.MeasuredTokensPerSecond:0.1} tok/s)."
-                : $"Smallest fitting footprint ({Gb(fast.Model.EstimatedSizeBytes)}) for lower memory pressure; speed not yet benchmarked.";
+            string reason = $"Smallest fitting footprint ({Gb(fast.Model.EstimatedSizeBytes)}) for lower memory pressure; no comparable speed verified.";
             result.Add(ToAlternative("fast", fast, isStoreEdition, reason));
         }
 

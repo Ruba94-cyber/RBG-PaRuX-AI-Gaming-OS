@@ -118,6 +118,30 @@ public sealed class FirstModelAdvisorTests
         Assert.Contains("fit estimate, not a task-quality winner", advice.Headline, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(120d)]
+    [InlineData(double.PositiveInfinity)]
+    public void Historical_path_speed_cannot_rank_a_larger_installed_starter_as_the_fast_pick(double history)
+    {
+        var localModels = new[]
+        {
+            new ManagedModelInfo { FileName = "fixture-normal.gguf", FilePath = "fixture-normal.gguf", SizeBytes = 6 * Gb },
+            new ManagedModelInfo { FileName = "fixture-replaced.gguf", FilePath = "fixture-replaced.gguf",
+                SizeBytes = 4 * Gb, LastBenchmarkTokensPerSecond = history },
+            new ManagedModelInfo { FileName = "fixture-small.gguf", FilePath = "fixture-small.gguf", SizeBytes = 2 * Gb }
+        };
+        FirstModelAdvice advice = FirstModelAdvisor.Advise(16 * Gb, 32 * Gb, "Fixture discrete GPU",
+            localModels, catalog: []);
+        Assert.All(advice.Candidates, candidate => Assert.Equal("FitsOnGpu", candidate.Suitability));
+        FirstModelTierAlternative fast = Assert.Single(advice.Alternatives, candidate => candidate.Tier == "fast");
+        Assert.Equal("local:fixture-small", fast.CandidateId);
+        Assert.False(fast.HasMeasuredEvidence);
+        FirstModelCandidate replaced = Assert.Single(advice.Candidates, c => c.Model.Id == "local:fixture-replaced");
+        Assert.False(replaced.HasComparableBenchmark);
+        Assert.Null(replaced.MeasuredTokensPerSecond);
+        Assert.Equal(history, localModels[1].LastBenchmarkTokensPerSecond); // source history remains intact.
+    }
+
     [Fact]
     public void A_laptop_with_no_gpu_is_pointed_at_something_it_can_actually_run()
     {

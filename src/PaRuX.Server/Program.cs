@@ -3515,7 +3515,7 @@ app.MapGet("/api/v1/models/recommended", () => Results.Ok(RecommendedModelsServi
 // Local hardware and inventory advice is for desktop setup, not remote browsing.
 app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     RuntimeManagerService runtime, ModelDownloadService models, ComponentInventoryService components,
-    ModelDiscoveryService discovery, ModelBenchmarkService benchmarks, InternetSettingsService internet,
+    ModelDiscoveryService discovery, InternetSettingsService internet,
     HttpContext context, CancellationToken ct) =>
 {
     context.Response.Headers.CacheControl = "no-store";
@@ -3566,16 +3566,6 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     try { storageBudget = await models.GetBudgetAsync(); }
     catch (Exception ex) when (ex is not OperationCanceledException) { }
 
-    Dictionary<string, double>? measuredBenchmarks = null;
-    try
-    {
-        measuredBenchmarks = benchmarks.ListModels()
-            .Where(b => b.AverageTokensPerSecond is > 0 && !string.IsNullOrWhiteSpace(b.ModelPath))
-            .GroupBy(b => b.ModelPath, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().AverageTokensPerSecond!.Value, StringComparer.OrdinalIgnoreCase);
-    }
-    catch (Exception ex) when (ex is not OperationCanceledException) { }
-
     var assignedRoles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     try
     {
@@ -3598,7 +3588,6 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
         DiscoveryFirst = true,
         MediaCatalogue = mediaCatalogue,
         StorageBudget = storageBudget,
-        MeasuredTokensPerSecondByPath = measuredBenchmarks,
         AssignedRolesByPath = assignedRoles,
         IsStoreEdition = StoreEditionPolicy.IsActive,
         OfflineMode = !internet.GetEnabled() || ModelNetworkPolicy.IsOffline(),

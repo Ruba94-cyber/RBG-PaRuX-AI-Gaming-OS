@@ -1,3 +1,15 @@
+## 2026-12-10 -- Stop ranking starter choices on path-only speed history
+
+- This commit (base `f57bbd1`) removes historical path-only
+  averages from starter selection and its polling route.
+  Fast uses existing hardware fit and footprint; the UI
+  distinguishes missing comparable speed. Historical
+  displays and exact Model Hub/router evidence are unchanged.
+- Eighteen direct allowlisted adviser checks and seven
+  plan contracts passed. Two cases reproduced the wrong
+  selection on baseline. Four sources parsed. Native
+  onboarding, hosted HTTP and live GPU tests were NOT RUN.
+
 ## 2026-12-10 -- Settle an exact abandoned goal Stop while offline
 
 - This commit (base `7d0ef91`) reconciles an exact
