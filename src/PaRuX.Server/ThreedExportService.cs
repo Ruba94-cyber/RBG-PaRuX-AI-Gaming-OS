@@ -61,12 +61,8 @@ public sealed class ThreedExportService
 
         string baseName = SanitizeBaseName(request.OutputFileName, Path.GetFileNameWithoutExtension(resolvedSource));
         string outputFileName = baseName + extension;
-        Directory.CreateDirectory(allowedRoot);
         string outputPath = Path.Combine(allowedRoot, outputFileName);
-        EnsureStrictlyInsideRoot(outputPath, allowedRoot);
-        EnsureNotReparsePoint(outputPath);
-
-        await File.WriteAllBytesAsync(outputPath, exportedBytes, ct).ConfigureAwait(false);
+        await PublishExportAsync(outputPath, allowedRoot, exportedBytes, ct).ConfigureAwait(false);
 
         return new ThreedExportResponse
         {
@@ -79,6 +75,53 @@ public sealed class ThreedExportService
             VertexCount = mesh.VertexCount,
             TriangleCount = mesh.TriangleCount
         };
+    }
+
+    internal static async Task PublishExportAsync(string outputPath, string allowedRoot,
+        ReadOnlyMemory<byte> bytes, CancellationToken ct, Action? beforeCommitForTests = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        EnsureStrictlyInsideRoot(outputPath, allowedRoot);
+        EnsureNotReparsePoint(allowedRoot);
+        EnsureNoReparsePointsUnderRoot(outputPath, allowedRoot);
+        string directory = Path.GetDirectoryName(outputPath)!;
+        Directory.CreateDirectory(directory);
+        string partial = Path.Combine(directory, "." + Guid.NewGuid().ToString("N") + ".export.partial");
+        bool ownsPartial = false, committed = false;
+        try
+        {
+            await using (var stream = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                ownsPartial = true;
+                await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+                await stream.FlushAsync(ct).ConfigureAwait(false);
+            }
+            beforeCommitForTests?.Invoke();
+            ct.ThrowIfCancellationRequested();
+            EnsureStrictlyInsideRoot(outputPath, allowedRoot);
+            EnsureNotReparsePoint(allowedRoot);
+            EnsureNoReparsePointsUnderRoot(outputPath, allowedRoot);
+            EnsureNoReparsePointsUnderRoot(partial, allowedRoot);
+            ct.ThrowIfCancellationRequested();
+            // The caller's explicit export replaces its destination with the complete staged
+            // file. No write handle ever truncates or streams bytes into the previous export.
+            File.Move(partial, outputPath, overwrite: true);
+            committed = true;
+        }
+        finally
+        {
+            if (ownsPartial && !committed)
+            {
+                try
+                {
+                    EnsureNotReparsePoint(allowedRoot);
+                    EnsureNoReparsePointsUnderRoot(partial, allowedRoot);
+                    File.Delete(partial);
+                }
+                catch { /* Never hide the failed export or remove its destination. */ }
+            }
+        }
     }
 
     public static string NormalizeFormat(string? format)
@@ -142,8 +185,10 @@ public sealed class ThreedExportService
 
     private static void EnsureNotReparsePoint(string path)
     {
-        if (!File.Exists(path) && !Directory.Exists(path)) return;
-        FileAttributes attrs = File.GetAttributes(path);
+        FileAttributes attrs;
+        try { attrs = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return; }
+        catch (DirectoryNotFoundException) { return; }
         if ((attrs & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("Access denied: symbolic links and reparse points are not permitted for 3D export.");
     }

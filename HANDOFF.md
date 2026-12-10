@@ -1,3 +1,14 @@
+## 2026-12-10 -- Stage explicit 3D export before replacing earlier output
+
+- This commit (base `8377eca`) closes the complete
+  same-directory stage before an explicit export replaces
+  an existing file. Cancellation before commit does not
+  truncate it. Existing containment and reparse checks
+  are repeated. No extra quota authority is added.
+- Six explicitly named local publication checks and seven
+  plan contracts passed. Two sources parsed. Native NTFS
+  reparse, crash durability and 3D quota were NOT RUN.
+
 ## 2026-12-10 -- Stage generated GLB without overwriting prior files
 
 - This commit (base `e226ce5`) stages the Text-to-3D GLB
