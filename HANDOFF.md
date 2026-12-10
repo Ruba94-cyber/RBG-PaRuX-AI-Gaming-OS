@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve searchable text when replacement bytes change
+
+- This commit (base `c88a8a8`) extends the existing
+  precommit digest check to all replacement documents
+  in both RAG paths. Unchanged files do not get a
+  second read. Editing the input mid-index preserves
+  the prior searchable rows. This is not a filesystem lock.
+- 13 compiled SQLite checks and seven plan contracts
+  passed. The two edited-TXT cases failed on baseline,
+  including equal-length replacement with restored mtime.
+  Native Windows and real model inference were NOT RUN.
+
 ## 2026-12-10 -- Verify the Workflow Builder save receipt
 
 - This commit (base `0d37253`) confirms a new workflow

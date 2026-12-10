@@ -374,8 +374,9 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
             List<string> chunks = Chunk(text);
             IReadOnlyList<float[]?> embeddings = EmbedBatchSafe(chunks);
             ct.ThrowIfCancellationRequested();
-            if (!PresentationChecksumStillMatches(file, checksum)) continue;
+            bool sourceStillMatches = SourceChecksumStillMatches(file, checksum);
             ct.ThrowIfCancellationRequested();
+            if (!sourceStillMatches) continue;
             ReplaceDocument(sourceId, file, checksum, chunks, embeddings);
         }
 
@@ -1093,9 +1094,11 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
         return (IsPresentationPath(filePath) ? PptxCachePrefix : string.Empty) + Convert.ToHexString(hash);
     }
 
-    private static bool PresentationChecksumStillMatches(string filePath, string checksum)
+    private static bool SourceChecksumStillMatches(string filePath, string checksum)
     {
-        if (!IsPresentationPath(filePath)) return true;
+        // A digest observed before extraction cannot identify data that changed
+        // while it was being read or embedded. Keep the prior searchable rows
+        // unless the sampled digest still agrees; this is not a file lock.
         try { return string.Equals(ComputeChecksum(filePath), checksum, StringComparison.Ordinal); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }

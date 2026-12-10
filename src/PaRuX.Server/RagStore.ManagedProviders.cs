@@ -187,8 +187,9 @@ public sealed partial class RagStore
                 : EmbedBatchSafe(chunks);
 
             RequireManagedIndexingIdle(cancellationToken, GamingActive);
-            if (!PresentationChecksumStillMatches(file, checksum)) continue;
+            bool sourceStillMatches = SourceChecksumStillMatches(file, checksum);
             RequireManagedIndexingIdle(cancellationToken, GamingActive);
+            if (!sourceStillMatches) continue;
             ReplaceDocumentForProvider(
                 sourceId,
                 file,
