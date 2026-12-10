@@ -6,6 +6,64 @@ using Xunit;
 
 namespace PaRuX.Server.Tests;
 
+public sealed class PrincipalExplicitOwnerBlockTests
+{
+    [Fact]
+    public void Owner_can_pin_a_default_corporate_block_across_standard_reopen_without_a_transition()
+    {
+        const string target = "device:fixture";
+        string dir = Path.Combine(Path.GetTempPath(), "parux-pin-block-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(dir, "principal-roles.json");
+        try
+        {
+            var audit = new List<string>();
+            var store = new PrincipalRoleStore(path, corporate: true,
+                recordAudit: (action, _, _) => audit.Add(action));
+            Assert.Equal(PrincipalRoles.Blocked, store.RoleOf(target));
+            Assert.Null(store.Set(target, PrincipalRoles.Blocked)); // not an owner API submission
+            Assert.Empty(store.List());
+            Assert.Equal(PrincipalRoleStore.StaleRole,
+                store.SetAsDesktopOwner(target, PrincipalRoles.Blocked, PrincipalRoles.Viewer));
+            Assert.False(File.Exists(path));
+
+            Assert.Null(store.SetAsDesktopOwner(target, PrincipalRoles.Blocked, PrincipalRoles.Blocked));
+            Assert.Equal(PrincipalRoles.Blocked, Assert.Single(store.List()).Role);
+            byte[] written = File.ReadAllBytes(path);
+            Assert.Null(store.SetAsDesktopOwner(target, PrincipalRoles.Blocked, PrincipalRoles.Blocked));
+            Assert.Equal(written, File.ReadAllBytes(path));
+            Assert.Empty(audit);
+
+            var standard = new PrincipalRoleStore(path, corporate: false);
+            Assert.Equal(PrincipalRoles.Blocked, standard.RoleOf(target));
+            Assert.Equal(PrincipalRoles.Operator, standard.RoleOf("device:other-fixture"));
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void Owner_cannot_claim_a_pinned_block_after_durable_replacement_fails()
+    {
+        const string target = "device:fixture";
+        string dir = Path.Combine(Path.GetTempPath(), "parux-pin-block-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(dir, "principal-roles.json");
+        try
+        {
+            var audit = new List<string>();
+            var store = new PrincipalRoleStore(path, corporate: true,
+                recordAudit: (action, _, _) => audit.Add(action));
+            // Occupy only this synthetic destination after initialization.
+            Directory.CreateDirectory(path);
+            Assert.Equal("The role could not be saved.",
+                store.SetAsDesktopOwner(target, PrincipalRoles.Blocked, PrincipalRoles.Blocked));
+            Assert.Empty(store.List());
+            Assert.Empty(audit);
+            Assert.Empty(Directory.GetFiles(dir));
+            Assert.True(Directory.Exists(path));
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+}
+
 public sealed class PrincipalRoleStoreTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "parux-roles-" + Guid.NewGuid().ToString("N"));

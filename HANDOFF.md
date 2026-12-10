@@ -1,3 +1,12 @@
+## 2026-12-10 -- Preserve an explicit owner block across editions
+
+- This commit (base `3eabfa4`) saves an explicit owner denial even
+  when Corporate already denies by default, so Standard reopening
+  cannot silently grant access. Repeats are idempotent and there is no
+  invented role change. A failed durable write is not reported as saved.
+- Two explicitly named synthetic role-store persistence cases and seven
+  plan contracts passed. Native Windows ACL, UI and live devices: NOT RUN.
+
 ## 2026-12-10 -- Support optional negative conditioning in Create Image
 
 - This commit (base `39c6737`) adds a bilingual What to avoid input

@@ -215,7 +215,10 @@ public sealed class PrincipalRoleStore
             if (!_healthy) return "Role policy is unreadable. Restore a valid policy file and restart Core before changing roles.";
             previous = RoleOfLocked(key);
             if (expectedCurrentRole is not null && expectedCurrentRole != previous) return StaleRole;
-            if (previous == role) return null;
+            bool effectiveRoleChanged = previous != role;
+            bool explicitOwnerBlock = desktopAuthorized && role == PrincipalRoles.Blocked
+                && !_items.Any(item => item.PrincipalId == key);
+            if (!effectiveRoleChanged && !explicitOwnerBlock) return null;
             var next = _items.Where(e => e.PrincipalId != key).ToList();
             // Always retain an explicit blocked role, including in Corporate,
             // so that moving the data root to Standard cannot remove a denial.
@@ -225,7 +228,9 @@ public sealed class PrincipalRoleStore
                 next.Add(new PrincipalRoleEntry { PrincipalId = key, Role = role, GrantedUtc = DateTime.UtcNow });
             }
             if (!Persist(next)) return "The role could not be saved.";
-            if (desktopAuthorized) _pendingRoleAudit.Enqueue(new(key, previous, role, InitiallyReady: true));
+            // Pinning an implicit denial does not change the effective role.
+            if (desktopAuthorized && effectiveRoleChanged)
+                _pendingRoleAudit.Enqueue(new(key, previous, role, InitiallyReady: true));
             // Snapshot the requests admitted by the old policy before a new
             // authorization can enter. A regrant is not part of this snapshot.
             if (Rank(role) < Rank(previous))
