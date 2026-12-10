@@ -9,6 +9,7 @@ internal sealed class GoalResearchHostedService : BackgroundService
 {
     private readonly GoalResearchScheduleStore _schedules;
     private readonly Func<bool> _available;
+    private readonly Func<bool> _gamingMarkerActive;
     private readonly Func<(CancellationToken Gaming, CancellationToken Internet, CancellationToken Stop)> _capture;
     private readonly Func<string, int, CancellationToken, Task<List<WebSearchResult>>> _search;
     private readonly Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>> _read;
@@ -25,21 +26,22 @@ internal sealed class GoalResearchHostedService : BackgroundService
     public GoalResearchHostedService(GoalResearchScheduleStore schedules, LocalRuntimeService runtime, InternetSettingsService internet,
         AutomationEngine automations, WebSearchService web, SmartRouterService router, PrintableDesignService designer,
         ILogger<GoalResearchHostedService> log)
-        : this(schedules, () => !runtime.GamingMode && !GamingHardOffWatch.MarkerActive() && internet.GetEnabled() && !automations.IsPaused,
+        : this(schedules, () => !runtime.GamingMode && internet.GetEnabled() && !automations.IsPaused,
             () => (runtime.GamingCancellationToken, internet.SwitchOffToken, automations.PauseCancellationToken),
             web.SearchAsync, web.ReadApprovedGoalPageAsync, TimeProvider.System, TimeSpan.FromSeconds(90), log,
-            new GoalResearchDraftPipeline(new GoalResearchLocalStage(router, runtime)), designer.DesignAsync) { }
+            new GoalResearchDraftPipeline(new GoalResearchLocalStage(router, runtime)), designer.DesignAsync, GamingHardOffWatch.MarkerActive) { }
 
     internal GoalResearchHostedService(GoalResearchScheduleStore schedules, Func<bool> available,
         Func<(CancellationToken Gaming, CancellationToken Internet, CancellationToken Stop)> capture,
         Func<string, int, CancellationToken, Task<List<WebSearchResult>>> search,
         Func<GoalResearchPageRequest, CancellationToken, Task<GoalResearchPage>> read, TimeProvider clock, TimeSpan timeout,
         ILogger<GoalResearchHostedService> log, GoalResearchDraftPipeline? drafts = null,
-        Func<string, CancellationToken, Task<PrintableModelResponse>>? design = null)
+        Func<string, CancellationToken, Task<PrintableModelResponse>>? design = null, Func<bool>? gamingMarkerActive = null)
     {
         _design = design;
         _schedules = schedules;
         _available = available;
+        _gamingMarkerActive = gamingMarkerActive ?? (static () => false);
         _capture = capture;
         _search = search;
         _read = read;
@@ -68,8 +70,11 @@ internal sealed class GoalResearchHostedService : BackgroundService
             bool initial = _initialRecoveryPending;
             _initialRecoveryPending = false;
             var gates = _capture();
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, gates.Gaming, gates.Internet, gates.Stop);
-            if (linked.IsCancellationRequested || !_available())
+            // Separate deadline evidence from suspension so a coincidence cannot turn a timeout into replay.
+            using var deadline = new CancellationTokenSource();
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, gates.Gaming, gates.Internet,
+                gates.Stop, deadline.Token);
+            if (linked.IsCancellationRequested || !IsAvailable())
             {
                 if (initial && !stoppingToken.IsCancellationRequested)
                     ReconcileOfflineStartup(stoppingToken);
@@ -92,15 +97,15 @@ internal sealed class GoalResearchHostedService : BackgroundService
 
             foreach (var candidate in candidates.OrderBy(c => c.Due).ThenBy(c => c.Revision, StringComparer.Ordinal))
             {
-                if (linked.IsCancellationRequested || !_available()) return;
+                if (linked.IsCancellationRequested || !IsAvailable()) return;
                 bool admitted = false;
                 try
                 {
                     using var run = _schedules.TryClaim(candidate.Revision, allowLocalDraft: _drafts is not null);
                     if (run is null) continue;
                     admitted = true;
-                    linked.CancelAfter(_timeout);
-                    await RunAsync(run, linked, stoppingToken, gates).ConfigureAwait(false);
+                    deadline.CancelAfter(_timeout);
+                    await RunAsync(run, linked, deadline, stoppingToken, gates).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
                 if (admitted) return; // A tick can start at most one collection, even on failure.
@@ -121,19 +126,32 @@ internal sealed class GoalResearchHostedService : BackgroundService
     }
 
     private async Task RunAsync(GoalResearchScheduleStore.ClaimedGoalResearchRun run, CancellationTokenSource cancellation,
-        CancellationToken hostStopping, (CancellationToken Gaming, CancellationToken Internet, CancellationToken Stop) gates)
+        CancellationTokenSource deadline, CancellationToken hostStopping,
+        (CancellationToken Gaming, CancellationToken Internet, CancellationToken Stop) gates)
     {
         var ct = cancellation.Token;
         bool hasCheckpoint = run.RecoveredCollection is not null;
+        var suspension = new SuspensionEvidence();
         using var watchDone = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var watch = WatchRunStopAsync(run, cancellation, watchDone.Token);
+        var watch = WatchRunStopAsync(run, cancellation, suspension, watchDone.Token);
+
+        bool VetoPark()
+        {
+            // A captured epoch remains a veto after a quick off/on or Stop/Resume.
+            // A different current token is also a veto before the old epoch's cancellation arrives.
+            var current = _capture();
+            return gates.Internet.IsCancellationRequested || gates.Stop.IsCancellationRequested
+                || current.Internet.IsCancellationRequested || current.Stop.IsCancellationRequested
+                || current.Internet != gates.Internet || current.Stop != gates.Stop
+                || deadline.IsCancellationRequested || run.MustStop;
+        }
         try
         {
-            CheckAvailable(run, cancellation);
+            CheckAvailable(run, cancellation, suspension);
             var result = run.RecoveredCollection ?? await GoalResearchBatch.RunApprovedAsync(run.Approval,
-                (query, count, token) => { CheckAvailable(run, cancellation); return _search(query, count, token); },
-                (request, token) => { CheckAvailable(run, cancellation); return _read(request, token); }, ct).ConfigureAwait(false);
-            CheckAvailable(run, cancellation);
+                (query, count, token) => { CheckAvailable(run, cancellation, suspension); return _search(query, count, token); },
+                (request, token) => { CheckAvailable(run, cancellation, suspension); return _read(request, token); }, ct).ConfigureAwait(false);
+            CheckAvailable(run, cancellation, suspension);
             if (run.Recipe is not { } recipe)
             {
                 if (!run.TrySaveCollection(result, ct)) WarnState();
@@ -146,22 +164,22 @@ internal sealed class GoalResearchHostedService : BackgroundService
                 return;
             }
             hasCheckpoint = true;
-            CheckAvailable(run, cancellation);
+            CheckAvailable(run, cancellation, suspension);
 
             // Keep the exact claim and the same Stop/Gaming/Internet/host gates
             // while extending the budget for two bounded local steps.
-            cancellation.CancelAfter(TimeSpan.FromMinutes(12));
+            deadline.CancelAfter(TimeSpan.FromMinutes(12));
             DateTimeOffset draftStarted = run.RecoveredExtraction?.StartedUtc ?? _clock.GetUtcNow();
             GoalResearchDraftResult draft = run.RecoveredDraft is { } recoveredDraft
                 ? new(GoalResearchDraftOutcome.Ready, recoveredDraft)
                 : await _drafts!.RunAsync(recipe, result, draftStarted, ct,
-                    () => CheckAvailable(run, cancellation), run.RecoveredExtraction,
+                    () => CheckAvailable(run, cancellation, suspension), run.RecoveredExtraction,
                     extraction =>
                     {
-                        CheckAvailable(run, cancellation);
+                        CheckAvailable(run, cancellation, suspension);
                         return run.TryStageExtraction(extraction, ct);
                     }).ConfigureAwait(false);
-            CheckAvailable(run, cancellation);
+            CheckAvailable(run, cancellation, suspension);
             bool printing = !recipe.IsSocial && GoalResearchObjects.Wanted(recipe.PrivateGoal);
             if (printing && draft.Draft is { } body)
                 draft = draft with { Draft = body with { PrintableDesignRequested = true } };
@@ -172,22 +190,22 @@ internal sealed class GoalResearchHostedService : BackgroundService
                     WarnState();
                     return;
                 }
-                CheckAvailable(run, cancellation);
+                CheckAvailable(run, cancellation, suspension);
                 // Printable files take minutes each; running out of that time keeps the ideas and the files already made.
-                cancellation.CancelAfter(GoalResearchObjects.Budget + TimeSpan.FromMinutes(2));
+                deadline.CancelAfter(GoalResearchObjects.Budget + TimeSpan.FromMinutes(2));
                 string folder = _schedules.ObjectsDirectory(run.Approval.Revision);
                 var prepared = await GoalResearchObjects.PrepareAsync(printable, folder, _design,
-                    () => CheckAvailable(run, cancellation), GoalResearchObjects.Budget, ct, run.RecoveredPrintablePairs,
+                    () => CheckAvailable(run, cancellation, suspension), GoalResearchObjects.Budget, ct, run.RecoveredPrintablePairs,
                     pair =>
                     {
-                        CheckAvailable(run, cancellation);
+                        CheckAvailable(run, cancellation, suspension);
                         return run.TryStagePrintablePair(pair, ct);
                     }).ConfigureAwait(false);
                 bool attemptedSave = false;
                 GoalResearchDraft? replaced;
                 try
                 {
-                    CheckAvailable(run, cancellation);
+                    CheckAvailable(run, cancellation, suspension);
                     attemptedSave = true;
                     // False is a stale claim; cancellation is checked before the atomic state move.
                     // An uncertain I/O failure during the move is not proof of non-publication.
@@ -216,9 +234,11 @@ internal sealed class GoalResearchHostedService : BackgroundService
             // Releasing this execution lease leaves the same claim available
             // when the gates reopen. Stop, revocation and deadlines still settle.
             bool park = ex is OperationCanceledException && hasCheckpoint
-                && (hostStopping.IsCancellationRequested || gates.Gaming.IsCancellationRequested)
-                && !gates.Internet.IsCancellationRequested && !gates.Stop.IsCancellationRequested && !run.MustStop;
-            if (park && run.TryParkForAvailability()) return;
+                && (hostStopping.IsCancellationRequested || gates.Gaming.IsCancellationRequested || suspension.GamingMarkerObserved)
+                && !VetoPark();
+            // TryPark verifies the exact durable claim and Stop under the store lock. An
+            // independent gate can still close during that write; settle before releasing the lease.
+            if (park && run.TryParkForAvailability() && !VetoPark()) return;
             if (!run.TryComplete(GoalResearchRunOutcome.Interrupted)) WarnState();
         }
         catch (Exception ex) when (IsStateFailure(ex) || ex is HttpRequestException)
@@ -233,13 +253,13 @@ internal sealed class GoalResearchHostedService : BackgroundService
     }
 
     private async Task WatchRunStopAsync(GoalResearchScheduleStore.ClaimedGoalResearchRun run,
-        CancellationTokenSource cancellation, CancellationToken watchDone)
+        CancellationTokenSource cancellation, SuspensionEvidence suspension, CancellationToken watchDone)
     {
         try
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
             while (await timer.WaitForNextTickAsync(watchDone).ConfigureAwait(false))
-                CheckAvailable(run, cancellation);
+                CheckAvailable(run, cancellation, suspension);
         }
         catch (OperationCanceledException) when (watchDone.IsCancellationRequested || cancellation.IsCancellationRequested) { }
         catch (Exception ex) when (IsStateFailure(ex))
@@ -249,11 +269,24 @@ internal sealed class GoalResearchHostedService : BackgroundService
         }
     }
 
-    private void CheckAvailable(GoalResearchScheduleStore.ClaimedGoalResearchRun run, CancellationTokenSource cancellation)
+    private bool IsAvailable() => !_gamingMarkerActive() && _available();
+
+    private sealed class SuspensionEvidence
+    {
+        private int _gamingMarkerObserved;
+        internal bool GamingMarkerObserved => Volatile.Read(ref _gamingMarkerObserved) != 0;
+        internal void ObserveGamingMarker() => Interlocked.Exchange(ref _gamingMarkerObserved, 1);
+    }
+
+    private void CheckAvailable(GoalResearchScheduleStore.ClaimedGoalResearchRun run, CancellationTokenSource cancellation,
+        SuspensionEvidence suspension)
     {
         cancellation.Token.ThrowIfCancellationRequested();
-        // Latch Gaming hard-off or exact Stop while work is in flight, not just before the next tick.
-        if (!_available() || run.MustStop) _ = cancellation.CancelAsync();
+        // Do not infer Gaming from generic unavailability or a failed marker read. Only a
+        // positively observed marker can park a checkpoint before the runtime token flips.
+        bool marker = _gamingMarkerActive();
+        if (marker) suspension.ObserveGamingMarker();
+        if (marker || !_available() || run.MustStop) _ = cancellation.CancelAsync();
         cancellation.Token.ThrowIfCancellationRequested();
     }
 

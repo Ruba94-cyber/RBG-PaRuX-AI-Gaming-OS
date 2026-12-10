@@ -668,6 +668,161 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("marker", true)]
+    [InlineData("marker-internet-epoch", false)]
+    [InlineData("marker-current-internet", false)]
+    [InlineData("marker-replaced-internet-epoch", false)]
+    [InlineData("marker-replaced-stop-epoch", false)]
+    [InlineData("marker-global-stop", false)]
+    [InlineData("marker-owner-stop", false)]
+    [InlineData("generic-unavailable", false)]
+    public async Task Positive_marker_without_gaming_token_parks_only_the_unrevoked_exact_checkpoint(
+        string interruption, bool shouldPark)
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        using var abort = new CancellationTokenSource();
+        var synthesisEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var newInternet = new CancellationTokenSource();
+        using var newStop = new CancellationTokenSource();
+        var existingInternet = _internet.Token;
+        int pulse = 0, genericUnavailable = 0, currentInternetClosed = 0, markerObservations = 0, searches = 0, reads = 0;
+        int replaceInternet = 0, replaceStop = 0;
+        GoalResearchRunClaim? currentRun = null;
+        bool Marker()
+        {
+            // The fake marker is gone before cancellation settles in RunAsync. Its cause
+            // must be retained by the execution, not guessed from later availability.
+            if (Interlocked.Exchange(ref pulse, 0) == 0) return false;
+            Interlocked.Increment(ref markerObservations);
+            if (interruption == "marker-internet-epoch") _internet.Cancel();
+            if (interruption == "marker-current-internet") Volatile.Write(ref currentInternetClosed, 1);
+            if (interruption == "marker-replaced-internet-epoch")
+            {
+                Assert.False(existingInternet.IsCancellationRequested);
+                Assert.False(newInternet.IsCancellationRequested);
+                Volatile.Write(ref replaceInternet, 1);
+            }
+            if (interruption == "marker-replaced-stop-epoch")
+            {
+                Assert.False(_pause.Token.IsCancellationRequested);
+                Assert.False(newStop.IsCancellationRequested);
+                Volatile.Write(ref replaceStop, 1);
+            }
+            if (interruption == "marker-global-stop")
+            {
+                _pause.IsPaused = true;
+                _pause.IsPaused = false; // The originally captured epoch still forbids parking.
+            }
+            if (interruption == "marker-owner-stop")
+                Assert.True(Schedules.RequestRunStop(revision, currentRun!.RunId, null, default));
+            return true;
+        }
+
+        var pipeline = new GoalResearchDraftPipeline(async (stage, _, _, _, token) =>
+        {
+            if (stage == GoalResearchStage.ExtractEvidence) return new(Evidence, "extract.gguf", "standard", false);
+            synthesisEntered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return null;
+        });
+        using var initial = new GoalResearchHostedService(Schedules,
+            () => Volatile.Read(ref genericUnavailable) == 0,
+            () => (CancellationToken.None, Volatile.Read(ref currentInternetClosed) != 0
+                ? new CancellationToken(true) : Volatile.Read(ref replaceInternet) != 0 ? newInternet.Token : existingInternet,
+                Volatile.Read(ref replaceStop) != 0 ? newStop.Token : _pause.Token),
+            (_, _, _) => { searches++; return Task.FromResult(Leads()); },
+            (request, _) =>
+            {
+                reads++;
+                return Task.FromResult(new GoalResearchPage(request.Url, "Source", Passage, false, _clock.Now,
+                    new(_clock.Now.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), "date")));
+            }, _clock, TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance, pipeline,
+            gamingMarkerActive: Marker);
+
+        Task running = initial.TickAsync(abort.Token);
+        try
+        {
+            await synthesisEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var inProgress = Schedules.Read(revision)!;
+            currentRun = Assert.IsType<GoalResearchRunClaim>(inProgress.ActiveRun);
+            Assert.NotNull(inProgress.StagedCollection);
+            Assert.NotNull(inProgress.StagedExtraction);
+            if (interruption == "generic-unavailable") Volatile.Write(ref genericUnavailable, 1);
+            else Volatile.Write(ref pulse, 1);
+            await running.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            if (!running.IsCompleted) await abort.CancelAsync();
+            await running.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        var state = Schedules.Read(revision)!;
+        Assert.Equal(interruption == "generic-unavailable" ? 0 : 1, markerObservations);
+        Assert.Equal(shouldPark, state.ParkedForAvailability);
+        Assert.Equal(shouldPark, state.StagedCollection is not null);
+        Assert.Equal(shouldPark, state.StagedExtraction is not null);
+        Assert.Null(state.LastCollection);
+        Assert.Equal(1, searches);
+        Assert.Equal(1, reads);
+
+        if (!shouldPark)
+        {
+            Assert.Null(state.ActiveRun);
+            Assert.Equal(currentRun, state.LastSettledRun);
+            Assert.Equal(GoalResearchRunOutcome.Interrupted, state.LastOutcome);
+            return;
+        }
+
+        Assert.Equal(currentRun, state.ActiveRun);
+        Assert.Null(state.LastOutcome);
+        int resumedStages = 0;
+        var resumePipeline = new GoalResearchDraftPipeline((stage, _, _, data, _) =>
+        {
+            resumedStages++;
+            Assert.Equal(GoalResearchStage.SynthesizeDraft, stage);
+            Assert.Contains(Passage, data, StringComparison.Ordinal);
+            return Task.FromResult<GoalResearchStageOutput?>(new(Idea, "resume.gguf", "standard", false));
+        });
+        using var resumed = Host((_, _, _) => throw new Xunit.Sdk.XunitException("A parked run must not restart its search."),
+            (_, _) => throw new Xunit.Sdk.XunitException("A parked run must not reread sources."), drafts: resumePipeline);
+        await resumed.TickAsync(default);
+
+        var completed = Schedules.Read(revision)!;
+        Assert.Equal(1, resumedStages);
+        Assert.Equal(GoalResearchRunOutcome.Completed, completed.LastOutcome);
+        Assert.Equal(currentRun, completed.LastCollection!.Run);
+        Assert.Null(completed.ActiveRun);
+    }
+
+    [Fact]
+    public async Task Positive_marker_during_unfinished_collection_never_replays_external_search()
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        int marker = 0, searches = 0;
+        var unusedPipeline = new GoalResearchDraftPipeline((_, _, _, _, _) =>
+            throw new Xunit.Sdk.XunitException("The incomplete search must not enter the draft pipeline."));
+        using var initial = new GoalResearchHostedService(Schedules, () => true, () => (default, default, default),
+            (_, _, _) => { searches++; Volatile.Write(ref marker, 1); return Task.FromResult(Leads()); },
+            (_, _) => throw new Xunit.Sdk.XunitException("The phase gate must stop before reading pages."),
+            _clock, TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance, unusedPipeline,
+            gamingMarkerActive: () => Interlocked.Exchange(ref marker, 0) != 0);
+        await initial.TickAsync(default);
+        var state = Schedules.Read(revision)!;
+        Assert.Equal(1, searches);
+        Assert.Null(state.ActiveRun);
+        Assert.Null(state.StagedCollection);
+        Assert.False(state.ParkedForAvailability);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, state.LastOutcome);
+        using var next = Host((_, _, _) => throw new Xunit.Sdk.XunitException("No unfinished search can be replayed."),
+            drafts: unusedPipeline);
+        await next.TickAsync(default);
+        Assert.Equal(state.LastSettledRun, Schedules.Read(revision)!.LastSettledRun);
+    }
+
+    [Theory]
     [InlineData("resume")]
     [InlineData("changed-preview")]
     [InlineData("stop")]

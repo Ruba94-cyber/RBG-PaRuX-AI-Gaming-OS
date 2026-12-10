@@ -1,3 +1,18 @@
+## 2026-12-10 -- Preserve a checked automation stage on exact Gaming hard-off
+
+- This commit (base `118a98b7`) latches positive Gaming
+  hard-off before cancellation, even when the runtime token
+  has not arrived. An exact durable stage may park and resume
+  without collecting again. Generic unavailability cannot park;
+  Internet/global Stop epoch changes, exact run Stop and
+  deadline still take precedence. This is not cross-store
+  atomicity or native Gaming acceptance.
+- 87 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 53 linked fake
+  hosted-service tests and two C# syntax parses passed. No
+  real workflow, external source, game or model was started;
+  native pause and resume are NOT RUN.
+
 ## 2026-12-10 -- Preview a grouped dataset split without writing files
 
 - This commit (base `827a0ad0`) adds a Desktop-owner-only
