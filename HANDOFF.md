@@ -1,3 +1,16 @@
+## 2026-12-10 -- Allow Corporate owners to review and remove one exact expired pairing
+
+- This commit (base `dc7b118`) provides an owner-only Corporate
+  inventory and explicitly confirmed removal of one exact expired
+  pairing. Core checks the live registry revision and expiry within
+  its lock, publishes only after persistence and does not touch
+  saved access rules. Audit events omit pair data.
+- Six named direct temporary-registry cases, three client-contract
+  groups and seven plan contracts passed. Direct Contracts,
+  Intelligence and Core compile had zero errors and eleven reference
+  unification warnings in Core. WinUI, actual HTTP endpoint runs
+  and paired-device acceptance: NOT RUN.
+
 ## 2026-12-10 -- Add direct grayscale editing to the local Chat image viewer
 
 - This commit (base `51cd645`) adds a grayscale option to the

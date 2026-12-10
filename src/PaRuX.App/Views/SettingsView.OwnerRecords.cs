@@ -98,6 +98,8 @@ namespace PaRuX.Views
                 out _rolesList, out _rolesStatus, "Settings_Roles",
                 (T("Refresh", "Aggiorna"), () => _ = RefreshRolesAsync()));
             AutomationProperties.SetAutomationId(section, "Settings_Roles_Section");
+            if (CorporateMode.IsActive)
+                section.Children.Add(BuildExpiredPairingReviewButton(section));
             _ = RefreshRolesAsync();
             return section;
         }

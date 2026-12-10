@@ -94,6 +94,7 @@ internal static class CorporateAuditMiddleware
         ["POST " + Workflow.GoalResearchEndpoints.MobileProposals] = "goal.phone.propose.request",
         ["POST /api/v1/remote/config"] = "remote.policy.request",
         ["POST /api/v1/remote/pair/start"] = "remote.pair.start.request",
+        ["POST /api/v2/remote/expired-pairings/remove"] = "remote.expired_pairing.remove.request",
         ["DELETE /api/v1/remote/devices/{id}"] = "remote.device.revoke.request",
         ["DELETE /api/v1/remote/devices"] = "remote.device.revoke_all.request",
         ["POST /api/v1/desktop/integrations/{id}/connect"] = "desktop.integration.connect.request",

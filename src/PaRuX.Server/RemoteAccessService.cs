@@ -48,6 +48,9 @@ public sealed class RemoteAccessService
     private Task _lastSeenFlush = Task.CompletedTask;
     private readonly string _configurationPath;
     private RemoteAccessDocument _document;
+    // Process-local review fence, not a credential. A new Core or successful
+    // registry replacement (including backup restore) invalidates prior reviews.
+    private string _pairingReviewRevision = Guid.NewGuid().ToString("N");
 
     // Set when remote-access.json exists but cannot be read, parsed or completed, or is missing while its backup exists. The
     // registry then admits no device and refuses to write or export, so a revoked device cannot return from a stale copy.
@@ -477,6 +480,57 @@ public sealed class RemoteAccessService
     /// <summary>Test hook: completes when the queued LastSeenUtc write, if any, has finished.</summary>
     internal Task WaitForLastSeenFlushAsync() { lock (_gate) return _lastSeenFlush; }
 
+    internal CorporateExpiredPairingInventory? CaptureExpiredPairingInventory()
+    {
+        lock (_gate)
+        {
+            if (!CanReviewExpiredPairings()) return null;
+            var now = _utcNow();
+            CorporateExpiredPairing[] rows = _document.Devices.Where(device => IsExpired(device, now))
+                .Select(device => new CorporateExpiredPairing(device.Id, device.Name, device.CreatedUtc))
+                .OrderBy(device => device.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(device => device.CreatedUtc)
+                .ThenBy(device => device.Id, StringComparer.Ordinal).ToArray();
+            if (rows.Any(row => !CorporateExpiredPairingInventory.IsReviewableName(row.Name) ||
+                row.CreatedUtc == default || row.CreatedUtc.Kind != DateTimeKind.Utc))
+                return null;
+            return new(_pairingReviewRevision, rows);
+        }
+    }
+
+    internal CorporateExpiredPairingRemovalReceipt? RemoveReviewedExpiredPairing(
+        CorporateExpiredPairingRemovalRequest review)
+    {
+        lock (_gate)
+        {
+            if (!string.Equals(review.Revision, _pairingReviewRevision, StringComparison.Ordinal) ||
+                !CorporateExpiredPairingInventory.IsCanonicalIdentifier(review.Id) ||
+                !CanReviewExpiredPairings())
+                return null;
+
+            PairedDevice? selected = _document.Devices.SingleOrDefault(device => device.Id == review.Id);
+            if (selected == null || !CorporateExpiredPairingInventory.IsReviewableName(selected.Name) ||
+                selected.CreatedUtc == default || selected.CreatedUtc.Kind != DateTimeKind.Utc ||
+                !IsExpired(selected, _utcNow()))
+                return null;
+
+            PersistDevices(_document.Devices.Where(device => device.Id != review.Id).ToList());
+            // PersistDevices publishes the exact registry only after a successful write.
+            // Read back that live registry under the same lock, never the prior snapshot.
+            return _document.Devices.Any(device => device.Id == review.Id)
+                ? null : new(review.Revision, review.Id);
+        }
+    }
+
+    private bool CanReviewExpiredPairings()
+    {
+        if (_unreadableReason is not null || _document.Devices.Count > CorporateExpiredPairingInventory.MaxPairings)
+            return false;
+        var unique = new HashSet<string>(StringComparer.Ordinal);
+        return _document.Devices.All(device =>
+            CorporateExpiredPairingInventory.IsCanonicalIdentifier(device.Id) && unique.Add(device.Id));
+    }
+
     /// <summary>
     /// Removes a paired device. The removal is written before it takes effect: if the write fails the device stays paired
     /// and the caller hears about it, so a retry still works, and a restart cannot bring back a device reported as removed.
@@ -727,8 +781,10 @@ public sealed class RemoteAccessService
     private void Persist(RemoteAccessDocument next)
     {
         RequireReadableRegistry();
+        string nextRevision = Guid.NewGuid().ToString("N");
         SaveDocument(next, _configurationPath);
         _document = next;
+        _pairingReviewRevision = nextRevision;
         _lastSeenPersistedUtc = _utcNow();
     }
 

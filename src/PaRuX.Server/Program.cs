@@ -1031,6 +1031,30 @@ app.MapPost("/api/v1/remote/pair/complete", (
 
 PaRuX.Server.Tunnel.TunnelEndpoints.MapTunnelEndpoints(app);
 
+app.MapGet("/api/v2/remote/expired-pairings", (RemoteAccessService remote, HttpContext context) =>
+{
+    if (!CorporateMode.IsActive || !IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    CorporateExpiredPairingInventory? inventory = remote.CaptureExpiredPairingInventory();
+    return inventory is null ? Results.StatusCode(StatusCodes.Status409Conflict) : Results.Ok(inventory);
+});
+
+app.MapPost("/api/v2/remote/expired-pairings/remove", (
+    CorporateExpiredPairingRemovalRequest review, RemoteAccessService remote, HttpContext context) =>
+{
+    if (!CorporateMode.IsActive || !IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    try
+    {
+        CorporateExpiredPairingRemovalReceipt? receipt = remote.RemoveReviewedExpiredPairing(review);
+        if (receipt is null) return Results.StatusCode(StatusCodes.Status409Conflict);
+        AuditLogService.TryRecord("remote.device", "expired pairing removed");
+        return Results.Ok(receipt);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+});
+
 app.MapDelete("/api/v1/remote/devices/{id}", (string id, RemoteAccessService remote, HttpContext context) =>
 {
     if (!IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
