@@ -94,6 +94,10 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(create, "Workflows_New_Button");
             create.Click += async (_, _) => await CreateOrReviseAsync(null);
             body.Children.Add(create);
+            var paste = new Button { Content = T("Review pasted template…", "Rivedi modello incollato…") };
+            AutomationProperties.SetAutomationId(paste, "Workflows_PasteTemplate_Button");
+            paste.Click += async (_, _) => await ImportTemplateTextAsync();
+            body.Children.Add(paste);
             body.Children.Add(_busy);
             body.Children.Add(_status);
             body.Children.Add(_families);
@@ -1116,11 +1120,78 @@ namespace PaRuX.Views
             {
                 Title = workflow.Name + " · v" + workflow.VersionNumber,
                 Content = content,
+                SecondaryButtonText = T("Show template text…", "Mostra testo modello…"),
                 CloseButtonText = T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
-            await dialog.ShowAsync();
+            if (await dialog.ShowAsync() != ContentDialogResult.Secondary) return;
+            string? template = WorkflowTemplateExchange.Format(workflow);
+            if (template is null)
+            {
+                _status.Text = T("This version cannot be shown in the portable template format. Nothing was shared.",
+                    "Questa versione non può essere mostrata come modello trasferibile. Non è stato condiviso nulla.");
+                return;
+            }
+            var preview = new TextBox
+            {
+                Header = T("Template only. Review it for private text before sharing manually.",
+                    "Solo modello. Controlla che non contenga testo riservato prima di condividerlo manualmente."),
+                Text = template, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 440
+            };
+            AutomationProperties.SetAutomationId(preview, "Workflows_TemplateText_ReadOnly");
+            ScrollViewer.SetVerticalScrollBarVisibility(preview, ScrollBarVisibility.Auto);
+            await new ContentDialog
+            {
+                Title = T("Workflow template text", "Testo del modello workflow"),
+                Content = preview, CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot
+            }.ShowAsync();
+        }
+
+        private async Task ImportTemplateTextAsync()
+        {
+            var text = new TextBox
+            {
+                Header = T("Paste PaRuX workflow template JSON", "Incolla il JSON del modello workflow PaRuX"),
+                AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, MaxHeight = 400
+            };
+            AutomationProperties.SetAutomationId(text, "Workflows_PasteTemplate_Text");
+            ScrollViewer.SetVerticalScrollBarVisibility(text, ScrollBarVisibility.Auto);
+            var problem = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetLiveSetting(problem, AutomationLiveSetting.Polite);
+            bool rejectedInput = false;
+            text.BeforeTextChanging += (_, args) =>
+            {
+                if (args.NewText.Length > WorkflowTemplateExchange.MaximumTextCharacters)
+                {
+                    args.Cancel = true;
+                    rejectedInput = true;
+                    problem.Text = T("The pasted text exceeds the template limit and was not loaded. Edit the field or paste a smaller template.",
+                        "Il testo incollato supera il limite e non è stato caricato. Modifica il campo o incolla un modello più piccolo.");
+                }
+                else rejectedInput = false;
+            };
+            var dialog = new ContentDialog
+            {
+                Title = T("Review an untrusted workflow template", "Rivedi un modello workflow non attendibile"),
+                Content = new StackPanel { Spacing = 8, Children = { text, problem } },
+                PrimaryButtonText = T("Open unsaved draft", "Apri bozza non salvata"),
+                CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot
+            };
+            CreateWorkflowRequest? imported = null;
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                if (rejectedInput) { args.Cancel = true; return; }
+                imported = WorkflowTemplateExchange.Parse(text.Text);
+                if (imported is not null) return;
+                args.Cancel = true;
+                problem.Text = T("Not a supported template. Only bounded template fields, supported roles and earlier dependencies are accepted. Nothing was saved.",
+                    "Modello non supportato. Sono accettati solo i campi previsti, i ruoli supportati e le dipendenze da passaggi precedenti. Nulla è stato salvato.");
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary && imported is not null)
+                await CreateOrReviseAsync(previous: null, imported: imported);
         }
 
         private readonly record struct WorkflowStarter(string Title, string StepsJson);
@@ -1144,8 +1215,9 @@ namespace PaRuX.Views
                 + "  {\"name\":\"Report\",\"goal\":\"Report the security findings for {{input}}\",\"role\":\"documentation\",\"dependsOnStepIndexes\":[0]}\n]")
         };
 
-        private async Task CreateOrReviseAsync(WorkflowDto? previous, WorkflowDto? copyFrom = null)
+        private async Task CreateOrReviseAsync(WorkflowDto? previous, WorkflowDto? copyFrom = null, CreateWorkflowRequest? imported = null)
         {
+            if (imported is not null && (previous is not null || copyFrom is not null || imported.PreviousVersionId is not null)) return;
             var importedSteps = copyFrom is not null && previous is null
                 ? WorkflowStepEditor.CopySavedStepsAsNewDraft(copyFrom) : null;
             if (copyFrom is not null && importedSteps is null)
@@ -1157,10 +1229,10 @@ namespace PaRuX.Views
             string? sourceId = copyFrom?.Id;
             var name = new TextBox
             {
-                Text = copyFrom is not null ? T("Copy of ", "Copia di ") + copyFrom.Name : previous?.Name ?? string.Empty,
+                Text = copyFrom is not null ? T("Copy of ", "Copia di ") + copyFrom.Name : imported?.Name ?? previous?.Name ?? string.Empty,
                 Header = T("Workflow name", "Nome del workflow")
             };
-            var description = new TextBox { Text = (copyFrom ?? previous)?.Description ?? string.Empty, Header = T("Optional description", "Descrizione (facoltativa)") };
+            var description = new TextBox { Text = imported?.Description ?? (copyFrom ?? previous)?.Description ?? string.Empty, Header = T("Optional description", "Descrizione (facoltativa)") };
             AutomationProperties.SetAutomationId(name, "Workflows_Name_TextBox");
             AutomationProperties.SetAutomationId(description, "Workflows_Description_TextBox");
 
@@ -1172,7 +1244,7 @@ namespace PaRuX.Views
                 return;
             }
 
-            var steps = importedSteps ?? (previous == null ? new List<WorkflowStepTemplate> { new() } : WorkflowStepEditor.Copy(previous.Steps));
+            var steps = imported?.Steps ?? importedSteps ?? (previous == null ? new List<WorkflowStepTemplate> { new() } : WorkflowStepEditor.Copy(previous.Steps));
             var cards = new StackPanel { Spacing = 16 };
             var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(error, "Workflows_EditorError_Text");
@@ -1495,7 +1567,7 @@ namespace PaRuX.Views
             var panel = new StackPanel { Spacing = 12 };
             panel.Children.Add(name);
             panel.Children.Add(description);
-            if (previous == null && copyFrom is null)
+            if (previous == null && copyFrom is null && imported is null)
             {
                 var starter = new ComboBox { PlaceholderText = T("Optional template…", "Modello facoltativo…"), MinWidth = 250 };
                 foreach (WorkflowStarter template in WorkflowStarters)
@@ -1515,7 +1587,10 @@ namespace PaRuX.Views
 
             panel.Children.Add(new TextBlock
             {
-                Text = copyFrom is not null
+                Text = imported is not null
+                    ? T("This text came from an untrusted template. Review every goal, role and dependency. Save creates only a local v1; running it is a separate action.",
+                        "Il testo proviene da un modello non attendibile. Controlla ogni obiettivo, ruolo e dipendenza. Il salvataggio crea solo una v1 locale; l’esecuzione è separata.")
+                    : copyFrom is not null
                     ? T("Only the selected version’s template was copied into this draft. Saving creates a separate v1, without running it or changing the original.",
                         "Solo il modello della versione selezionata è stato copiato nella bozza. Il salvataggio crea una v1 separata, senza eseguirla né modificare l’originale.")
                     : previous == null
@@ -1551,7 +1626,8 @@ namespace PaRuX.Views
             };
             var dialog = new ContentDialog
             {
-                Title = copyFrom is not null ? T("New workflow from v", "Nuovo workflow dalla v") + copyFrom.VersionNumber
+                Title = imported is not null ? T("Review imported template", "Rivedi modello importato")
+                    : copyFrom is not null ? T("New workflow from v", "Nuovo workflow dalla v") + copyFrom.VersionNumber
                     : previous == null ? T("Create workflow", "Crea il workflow")
                     : T("Revise workflow · current v", "Rivedi il workflow · attuale v") + previous.VersionNumber,
                 Content = new StackPanel { Spacing = 10, Children = { scroll, error, saveStatus, recovery } },

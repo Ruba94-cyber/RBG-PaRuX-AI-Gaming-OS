@@ -1,3 +1,15 @@
+## 2026-12-10 -- Review offline workflow template text before creating a local draft
+
+- This commit (base `015712c`) displays a selectable, versioned template
+  containing only its name, description, steps, roles and dependencies.
+  Pasted text must satisfy a bounded strict schema and opens only an
+  unsaved editor. Saving a new v1 is separate; no grant, task, schedule,
+  history, clipboard change or publication is automatic.
+- Four explicitly named parser/round-trip checks and seven plan contracts
+  passed. The test project XML and four C# sources parsed. Native
+  dialog, clipboard focus, clipboard operations and live owner save:
+  NOT RUN. Changes remain local while the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Preserve Playnite when current game activity cannot be confirmed
 
 - This commit (base `d59a5d7`) uses the same no-unknown-game policy in

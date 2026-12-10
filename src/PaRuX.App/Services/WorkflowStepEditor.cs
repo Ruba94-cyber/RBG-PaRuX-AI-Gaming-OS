@@ -48,7 +48,7 @@ internal static class WorkflowStepEditor
         return text.ToString();
     }
 
-    private static bool HasBoundedSavedSteps(IReadOnlyList<WorkflowStepTemplate> steps)
+    internal static bool HasBoundedSavedSteps(IReadOnlyList<WorkflowStepTemplate> steps)
     {
         if (steps.Count is < 1 or > MaximumSteps) return false;
         const int maximumLabelLength = 4096;
