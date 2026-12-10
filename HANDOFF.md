@@ -1,3 +1,16 @@
+## 2026-12-10 -- Recheck the local design model size floor before loading
+
+- This commit (base `f1534800`) applies the existing positive
+  stage floor to exact capability choices and automatic fallback
+  before loading. Force refuses without substitution; Prefer can
+  rank another live qualifying candidate. The leased path is
+  rechecked before request dispatch. A zero floor takes the
+  old path. File metadata is not measured model quality.
+- 80 exact Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Fourteen linked tests and three
+  C# syntax parses passed. No real runtime, model, automation or
+  native performance acceptance was executed.
+
 ## 2026-12-10 -- Keep the original Internet permission for guided Speech and 3D setup
 
 - This commit (base `9fe71e56`) applies the existing

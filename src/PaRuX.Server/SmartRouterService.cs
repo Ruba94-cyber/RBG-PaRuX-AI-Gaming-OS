@@ -642,11 +642,13 @@ public sealed class SmartRouterService : IRoleRouter
                     ? ModelContentProfileIds.Uncensored : ModelContentProfileIds.Standard;
                 var facts = pool.Select(c => new CapabilityRouteCandidate(c.FileName, new[] { capabilityId },
                     profile, c.HardwareCompatible != false, c.IntelligenceScore ?? 0)).ToList();
-                capGate = CapabilityRouteResolver.Resolve(new CapabilityRouteContext(capabilityId, profile,
+                CapabilityRouteOutcome proposed = CapabilityRouteResolver.Resolve(new CapabilityRouteContext(capabilityId, profile,
                     gaming, LocalOnly: true, CloudConsent: false,
                     new InstalledRuntime(null, ComponentOwnership.SYSTEM_DETECTED)), capOverride, facts);
-                capTrace.AddRange(capGate.FallbackTrace);
-                selectedEvidence = pool.FirstOrDefault(c => c.FileName == capGate.ChosenModelId);
+                capTrace.AddRange(proposed.FallbackTrace);
+                var proposedEvidence = pool.FirstOrDefault(c => c.FileName == proposed.ChosenModelId);
+                (capGate, selectedEvidence) = ConstrainLocalCapabilityOverride(
+                    proposed, proposedEvidence, minimumAutomaticCandidateBytes, capTrace);
             }
         }
 
@@ -851,7 +853,8 @@ public sealed class SmartRouterService : IRoleRouter
         if (capOverride is { Mode: not ScopedRouteMode.Automatic })
         {
             decision.FallbackTrace.AddRange(capTrace);
-            if (!decision.Success) decision.FailureReasonCode = capGate is { Success: false } ? capGate.RefusalCode : "load_failed";
+            if (!decision.Success && decision.FailureReasonCode != NoCandidateForStageSize)
+                decision.FailureReasonCode = capGate is { Success: false } ? capGate.RefusalCode : "load_failed";
             if (capGate is not null && capOverride.Mode == ScopedRouteMode.Prefer && (capTrace.Count > 0 || !capGate.Success))
                 decision.Message = capGate.Explanation + " " + decision.Message;
             decision.SelectionReason = capGate is { Success: false } ? "capability_override_refused_" + capGate.RefusalCode
@@ -871,6 +874,40 @@ public sealed class SmartRouterService : IRoleRouter
         _decisions.Enqueue(decision);
         while (_decisions.Count > MaxDecisionHistory) _decisions.TryDequeue(out _);
         return decision;
+    }
+
+    // A scheduled stage's private size floor is an admission constraint, not
+    // a change to the registered override, its authority, or general routing.
+    internal static (CapabilityRouteOutcome? Gate, CandidateEvidenceDto? Selected) ConstrainLocalCapabilityOverride(
+        CapabilityRouteOutcome gate, CandidateEvidenceDto? selected, long minimumBytes, List<string> trace)
+    {
+        if (minimumBytes == 0 || !gate.Success
+            || (selected is not null && string.Equals(gate.ChosenModelId, selected.FileName, StringComparison.Ordinal)
+                && selected.SizeBytes >= minimumBytes && HasObservedStageModelSize(selected.FilePath, minimumBytes)))
+            return (gate, selected);
+
+        if (gate.Mode == ScopedRouteMode.Prefer)
+        {
+            trace.Add("prefer_unavailable:" + NoCandidateForStageSize);
+            return (null, null); // resume the ordinary, size-qualified automatic path
+        }
+
+        return (gate with
+        {
+            Success = false, ChosenModelId = null, RefusalCode = NoCandidateForStageSize,
+            Explanation = "The forced model does not meet the stage's size requirement. No other model was substituted."
+        }, null);
+    }
+
+    // Point-in-time local file metadata only, not a fingerprint, model quality,
+    // load success, or proof that the same bytes will remain on disk.
+    internal static bool HasObservedStageModelSize(string? path, long minimumBytes)
+    {
+        if (minimumBytes == 0) return true;
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return false;
+        try { return new FileInfo(path).Length >= minimumBytes; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException or System.Security.SecurityException) { return false; }
     }
 
     internal static bool WasRuntimeSwapped(bool success, string message) =>
@@ -992,7 +1029,7 @@ public sealed class SmartRouterService : IRoleRouter
         bool requireQualifiedCandidate = automaticMode && normalizedTextRole is not null && minimumAutomaticCandidateBytes > 0;
         if (requireQualifiedCandidate)
         {
-            candidates = FilterAutomaticStageCandidates(candidates, minimumAutomaticCandidateBytes);
+            candidates = FilterObservedAutomaticStageCandidates(candidates, minimumAutomaticCandidateBytes, ct);
             if (candidates.Count == 0)
             {
                 capture(null);
@@ -1041,6 +1078,12 @@ public sealed class SmartRouterService : IRoleRouter
             explainEscalation?.Invoke(escalation.Describe(selected));
             if (selected != null)
             {
+                if (requireQualifiedCandidate && !HasObservedStageModelSize(selected.FilePath, minimumAutomaticCandidateBytes))
+                {
+                    capture(null);
+                    noteMissingStageCandidate?.Invoke();
+                    return Failure(normalizedTextRole!, "The selected model no longer meets the stage's size requirement; no model was started.");
+                }
                 ChatPhaseTrace.Current?.Mark("r.rank");
                 RuntimeLoadResult loaded = await _runtimeManager.EnsureExactCandidateLoadedAsync(normalizedTextRole, selected.FilePath, ct);
                 ChatPhaseTrace.Current?.Mark("r.ensure_loaded");
@@ -1058,6 +1101,21 @@ public sealed class SmartRouterService : IRoleRouter
     internal static IReadOnlyList<CandidateEvidenceDto> FilterAutomaticStageCandidates(
         IReadOnlyList<CandidateEvidenceDto> candidates, long minimumBytes) =>
         minimumBytes == 0 ? candidates : candidates.Where(candidate => candidate.SizeBytes >= minimumBytes).ToArray();
+
+    internal static IReadOnlyList<CandidateEvidenceDto> FilterObservedAutomaticStageCandidates(
+        IReadOnlyList<CandidateEvidenceDto> candidates, long minimumBytes, CancellationToken ct)
+    {
+        if (minimumBytes == 0) return candidates;
+        // Remove stale size evidence before ranking so a now-small favorite
+        // cannot hide another candidate with a valid observation.
+        var observed = new List<CandidateEvidenceDto>();
+        foreach (CandidateEvidenceDto candidate in FilterAutomaticStageCandidates(candidates, minimumBytes))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (HasObservedStageModelSize(candidate.FilePath, minimumBytes)) observed.Add(candidate);
+        }
+        return observed;
+    }
 
     /// <summary>
     /// Corporate AUTO already excludes a model the live memory plan refuses. When that excluded model is the package default and

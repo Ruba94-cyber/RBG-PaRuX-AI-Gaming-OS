@@ -46,9 +46,6 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             if (!route.Success)
                 return minimumModelBytes > 0 && route.FailureReasonCode == SmartRouterService.NoCandidateForStageSize
                     ? new(string.Empty, string.Empty, route.ResolvedRole, route.FellBackToStandard) : null;
-            if (minimumModelBytes > 0 && !string.IsNullOrWhiteSpace(route.ModelPath) && File.Exists(route.ModelPath)
-                && new FileInfo(route.ModelPath).Length < minimumModelBytes)
-                return new(string.Empty, Path.GetFileName(route.ModelPath), route.ResolvedRole, route.FellBackToStandard);
             await using MediaExecutionCoordinator.Lease lease =
                 await runtime.AcquireTextInferenceAsync("goal-research:local-stage", token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -56,6 +53,10 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             string endpoint = LocalRuntimeService.CurrentManagedProviderEndpoint;
             TextLaunchBinding? launch = LocalAiProcessManager.GetVerifiedTextLaunchBinding();
             if (!TryAdmit(stage, route, launch, out string alias) || launch is null || !StillCurrent()) return null;
+            // Verify the currently bound local path before contacting the engine.
+            if (!SmartRouterService.HasObservedStageModelSize(launch.Descriptor!.ModelPath, minimumModelBytes))
+                return new(string.Empty, Path.GetFileName(launch.Descriptor.ModelPath),
+                    route.ResolvedRole, route.FellBackToStandard);
 
             bool StillCurrent() => CanRun() && !token.IsCancellationRequested && !runtime.UsesExternalProvider
                 && string.Equals(endpoint, LocalRuntimeService.CurrentManagedProviderEndpoint, StringComparison.Ordinal)
