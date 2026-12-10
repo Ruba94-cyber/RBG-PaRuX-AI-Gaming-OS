@@ -30,21 +30,26 @@ namespace PaRuX.Services
                 new RepoContextSearchRequest { RepositoryPath = repositoryPath, GoalText = goalText }, ct);
 
         internal async Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseSavedSymbolsAsync(
-            string repositoryPath, string query, CancellationToken ct)
+            string repositoryPath, string query, CancellationToken ct, string? exactRelativePath = null)
         {
+            if (exactRelativePath is not null && !SavedRepoSymbolSearchPolicy.IsExactFileOutline(query, exactRelativePath))
+                return (null, false);
             // Never start Core and never fall back to the semantic/embedding search.
             ServerBootstrap core = PaRuXServerController.Current.GetCurrentBootstrap();
             using var request = new HttpRequestMessage(HttpMethod.Post,
                 core.Endpoint.TrimEnd('/') + "/api/v1/repo-index/saved-symbols");
             request.Headers.Add("X-PaRuX-Token", core.Token);
-            request.Content = JsonContent.Create(new SavedRepoSymbolSearchRequest(repositoryPath, query));
+            request.Content = JsonContent.Create(new SavedRepoSymbolSearchRequest(repositoryPath, query, exactRelativePath));
             using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return (null, true);
-            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > 192 * 1024)
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound
+                || (exactRelativePath is not null && response.StatusCode == System.Net.HttpStatusCode.BadRequest))
+                return (null, true);
+            int bodyLimit = (exactRelativePath is null ? 192 : 256) * 1024;
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > bodyLimit)
                 return (null, false);
-            await response.Content.LoadIntoBufferAsync(192 * 1024, ct).ConfigureAwait(false);
+            await response.Content.LoadIntoBufferAsync(bodyLimit, ct).ConfigureAwait(false);
             SavedRepoSymbolSearchResult? result = await response.Content.ReadFromJsonAsync<SavedRepoSymbolSearchResult>(JsonOptions, ct)
                 .ConfigureAwait(false);
             ServerBootstrap current = PaRuXServerController.Current.GetCurrentBootstrap();

@@ -118,6 +118,78 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         Assert.False(File.Exists(Database));
     }
 
+    [Fact]
+    public void Exact_file_outline_never_reads_another_case_file_repository_or_wildcard_match()
+    {
+        const string path = "src/file[1]%.cs";
+        using (var db = CreateSchema())
+        {
+            Add(db, Exact, path, "Zulu", """{"relativePath":"src/file[1]%.cs","line":2}""");
+            Add(db, Exact, path, "Alpha", """{"relativePath":"src/file[1]%.cs","line":7}""");
+            Add(db, Exact, "src/File[1]%.cs", "DifferentCase", null);
+            Add(db, Exact, "src/file1A.cs", "PatternSibling", null);
+            Add(db, Exact + "::other", path, "PrefixCollision", null);
+            Add(db, "neighbor", path, "ForeignRepository", null);
+        }
+        string before = Hash();
+        var result = SavedRepoSymbolReader.Read(Database, Exact, "", default, path);
+        Assert.Equal(path, result.FileScope);
+        Assert.Equal(new[] { "Alpha", "Zulu" }, result.Symbols.Select(row => row.Name));
+        Assert.Equal(new int?[] { 7, 2 }, result.Symbols.Select(row => row.IndexedLine));
+        Assert.All(result.Symbols, row => Assert.Equal(path, row.RelativePath));
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "", path));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "Alpha"));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "", "src/File[1]%.cs"));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, "neighbor", "", path));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result with { FileScope = null }, Exact, "", path));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result with
+        {
+            Symbols = [new("Alpha", "src/foreign.cs", 1)]
+        }, Exact, "", path));
+        Assert.Equal(before, Hash());
+    }
+
+    [Fact]
+    public void Only_an_explicit_safe_file_plus_exact_empty_query_admits_outline()
+    {
+        Assert.Null(SavedRepoSymbolSearchPolicy.NormalizeQuery("")); // Old Core rejects the wire payload.
+        Assert.True(SavedRepoSymbolSearchPolicy.IsExactFileOutline("", "src/file.cs"));
+        Assert.False(SavedRepoSymbolSearchPolicy.IsExactFileOutline(" ", "src/file.cs"));
+        Assert.False(SavedRepoSymbolSearchPolicy.IsExactFileOutline("name", "src/file.cs"));
+        Assert.False(SavedRepoSymbolSearchPolicy.IsExactFileOutline("", "../file.cs"));
+        Assert.False(SavedRepoSymbolSearchPolicy.IsExactFileOutline("", "src\\file.cs"));
+        Assert.False(SavedRepoSymbolSearchPolicy.IsExactFileOutline("", "C:/file.cs"));
+        Assert.Equal("unavailable", SavedRepoSymbolReader.Read(Database, Exact, "", default, "../file.cs").Status);
+        Assert.Equal("unavailable", SavedRepoSymbolReader.Read(Database, Exact, "name", default, "src/file.cs").Status);
+        Assert.False(File.Exists(Database));
+    }
+
+    [Fact]
+    public void File_outline_distinguishes_missing_file_from_indexed_file_with_no_declarations()
+    {
+        using (var db = CreateSchema()) Add(db, Exact, "file.cs", "file.cs", null, type: "file");
+        var present = SavedRepoSymbolReader.Read(Database, Exact, "", default, "file.cs");
+        Assert.Equal("indexed", present.Status);
+        Assert.Empty(present.Symbols);
+        var absent = SavedRepoSymbolReader.Read(Database, Exact, "", default, "not-there.cs");
+        Assert.Equal("not_indexed", absent.Status);
+        Assert.Equal("not-there.cs", absent.FileScope);
+    }
+
+    [Fact]
+    public void File_outline_caps_the_exact_projection_before_handing_rows_to_desktop()
+    {
+        using (var db = CreateSchema())
+            for (int i = 30; i >= 0; i--)
+                Add(db, Exact, "long.cs", $"Name{i:00}", null);
+        var result = SavedRepoSymbolReader.Read(Database, Exact, "", default, "long.cs");
+        Assert.True(result.Truncated);
+        Assert.Equal(25, result.Symbols.Count);
+        Assert.Equal("Name00", result.Symbols[0].Name);
+        Assert.Equal("Name24", result.Symbols[^1].Name);
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "", "long.cs"));
+    }
+
     private SavedRepoSymbolSearchResult Read(string query) => SavedRepoSymbolReader.Read(Database, Exact, query, default);
     private string Hash() => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Database)));
     private SqliteConnection OpenFixture()

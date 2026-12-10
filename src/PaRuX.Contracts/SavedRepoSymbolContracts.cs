@@ -4,10 +4,14 @@ using System.Text;
 
 namespace PaRuX.Contracts;
 
-public sealed record SavedRepoSymbolSearchRequest(string RepositoryPath, string Query);
+public sealed record SavedRepoSymbolSearchRequest(string RepositoryPath, string Query,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? ExactRelativePath = null);
 public sealed record SavedRepoSymbol(string Name, string RelativePath, int? IndexedLine);
 public sealed record SavedRepoSymbolSearchResult(string ScopeTag, string Status,
-    IReadOnlyList<SavedRepoSymbol> Symbols, bool Truncated);
+    IReadOnlyList<SavedRepoSymbol> Symbols, bool Truncated,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? FileScope = null);
 
 public static class SavedRepoSymbolSearchPolicy
 {
@@ -61,15 +65,20 @@ public static class SavedRepoSymbolSearchPolicy
         return true;
     }
 
-    public static bool ConfirmsResult(SavedRepoSymbolSearchResult? result, string key, string query) =>
-        NormalizeQuery(query) is { } exact && exact == query && result != null && result.ScopeTag == ScopeTag(key) &&
+    /// <summary>An outline uses exactly an empty query, so older Core rejects it without a repository search.</summary>
+    public static bool IsExactFileOutline(string? query, string? relativePath) =>
+        query == "" && IsSafeRelativePath(relativePath);
+
+    public static bool ConfirmsResult(SavedRepoSymbolSearchResult? result, string key, string query, string? exactRelativePath = null) =>
+        result != null && result.ScopeTag == ScopeTag(key) && result.FileScope == exactRelativePath &&
+        (exactRelativePath is null ? NormalizeQuery(query) is { } normalized && normalized == query : IsExactFileOutline(query, exactRelativePath)) &&
         result.Symbols is { Count: <= MaximumResults } &&
         (result.Status switch
         {
             "not_indexed" or "unavailable" => result.Symbols.Count == 0 && !result.Truncated,
             "indexed" => (!result.Truncated || result.Symbols.Count == MaximumResults) &&
                 result.Symbols.All(row => row != null && IsSafeName(row.Name) && IsSafeRelativePath(row.RelativePath)
-                    && row.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    && (exactRelativePath is null ? row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) : row.RelativePath == exactRelativePath)
                     && row.IndexedLine is null or (> 0 and <= MaximumIndexedLine)),
             _ => false
         });

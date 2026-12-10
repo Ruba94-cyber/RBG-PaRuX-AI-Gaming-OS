@@ -2645,13 +2645,15 @@ app.MapPost("/api/v1/repo-index/saved-symbols", (SavedRepoSymbolSearchRequest re
     if (runtime.GamingMode || gaming.IsCancellationRequested)
         return GamingHardOff.Conflict(new UnavailableDuringGamingException("Saved symbol search is unavailable during Gaming Mode."));
     string? key = SavedRepoSymbolSearchPolicy.RepositoryKey(request.RepositoryPath);
-    string? query = SavedRepoSymbolSearchPolicy.NormalizeQuery(request.Query);
+    string? query = request.ExactRelativePath is null
+        ? SavedRepoSymbolSearchPolicy.NormalizeQuery(request.Query)
+        : SavedRepoSymbolSearchPolicy.IsExactFileOutline(request.Query, request.ExactRelativePath) ? "" : null;
     if (key is null || query is null) return Results.BadRequest(new { error = "invalid_saved_symbol_search" });
     using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, gaming);
     read.CancelAfter(TimeSpan.FromSeconds(2));
     try
     {
-        SavedRepoSymbolSearchResult result = graph.BrowseSavedSymbols(key, query, read.Token);
+        SavedRepoSymbolSearchResult result = graph.BrowseSavedSymbols(key, query, read.Token, request.ExactRelativePath);
         read.Token.ThrowIfCancellationRequested();
         if (runtime.GamingMode)
             return GamingHardOff.Conflict(new UnavailableDuringGamingException("Saved symbol search is unavailable during Gaming Mode."));

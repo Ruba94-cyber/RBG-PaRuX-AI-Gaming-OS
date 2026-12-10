@@ -1,8 +1,10 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -80,6 +82,12 @@ public sealed partial class ChatView
             var search = new Button { Content = T("Search saved symbols", "Cerca nei simboli salvati"), IsEnabled = false };
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var results = new StackPanel { Spacing = 5 };
+            var exactFiles = new ComboBox { Header = T("File from these matches", "File tra queste corrispondenze") };
+            var outline = new Button { Content = T("Show saved file declarations", "Mostra le dichiarazioni salvate del file") };
+            var outlineAction = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed, Children = { exactFiles, outline } };
+            string[] matchedPaths = [];
+            AutomationProperties.SetAutomationId(exactFiles, "Chat_SavedRepoSymbol_ExactFile");
+            AutomationProperties.SetAutomationId(outline, "Chat_SavedRepoSymbol_Outline");
             AutomationProperties.SetAutomationId(input, "Chat_SavedRepoSymbol_Query");
             AutomationProperties.SetAutomationId(search, "Chat_SavedRepoSymbol_Search");
             AutomationProperties.SetAutomationId(status, "Chat_SavedRepoSymbol_Status");
@@ -87,30 +95,52 @@ public sealed partial class ChatView
             panel.Children.Add(input);
             panel.Children.Add(search);
             panel.Children.Add(status);
+            panel.Children.Add(outlineAction);
             panel.Children.Add(results);
+
+            void RetireMatches()
+            {
+                matchedPaths = [];
+                exactFiles.ItemsSource = null;
+                outlineAction.Visibility = Visibility.Collapsed;
+            }
 
             input.TextChanged += (_, _) =>
             {
                 currentRead?.Cancel();
                 currentRead = null;
+                RetireMatches();
                 results.Children.Clear();
                 status.Text = "";
                 search.IsEnabled = IsCurrent() && SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != null;
             };
             search.Click += async (_, _) =>
             {
-                string? query = SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text);
-                if (!IsCurrent() || query is null || currentRead != null) return;
+                if (SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) is { } query)
+                    await ReadSavedAsync(query, null);
+            };
+            outline.Click += async (_, _) =>
+            {
+                if (exactFiles.SelectedItem is string path && matchedPaths.Contains(path, StringComparer.Ordinal))
+                    await ReadSavedAsync("", path);
+            };
+
+            async Task ReadSavedAsync(string query, string? exactPath)
+            {
+                if (!IsCurrent() || currentRead != null || (exactPath is not null
+                    && (!matchedPaths.Contains(exactPath, StringComparer.Ordinal) || !SavedRepoSymbolSearchPolicy.IsExactFileOutline(query, exactPath))))
+                    return;
                 using var read = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 currentRead = read;
                 read.CancelAfter(TimeSpan.FromSeconds(5));
                 bool OwnsRead() => IsCurrent() && ReferenceEquals(currentRead, read);
                 search.IsEnabled = false;
+                RetireMatches();
                 status.Text = T("Reading saved symbols…", "Lettura dei simboli salvati…");
                 results.Children.Clear();
                 try
                 {
-                    var (response, unsupported) = await RepoIndexClient.Current.BrowseSavedSymbolsAsync(repository, query, read.Token);
+                    var (response, unsupported) = await RepoIndexClient.Current.BrowseSavedSymbolsAsync(repository, query, read.Token, exactPath);
                     if (!OwnsRead()) return;
                     if (read.IsCancellationRequested)
                     {
@@ -119,22 +149,48 @@ public sealed partial class ChatView
                     }
                     if (unsupported)
                     {
-                        status.Text = T("This version of Core does not support browsing saved symbols.",
-                            "Questa versione di Core non supporta la consultazione dei simboli salvati.");
+                        status.Text = exactPath is null
+                            ? T("This version of Core does not support browsing saved symbols.",
+                                "Questa versione di Core non supporta la consultazione dei simboli salvati.")
+                            : T("This version of Core did not accept an exact file outline. No broader search was attempted.",
+                                "Questa versione di Core non ha accettato l’elenco per il file esatto. Non è stata tentata una ricerca più ampia.");
                         return;
                     }
-                    if (response is null || !SavedRepoSymbolSearchPolicy.ConfirmsResult(response, key, query) || response.Status == "unavailable")
+                    if (response is null || !SavedRepoSymbolSearchPolicy.ConfirmsResult(response, key, query, exactPath) || response.Status == "unavailable")
                     {
                         status.Text = Unavailable();
                         return;
                     }
-                    status.Text = response.Status == "not_indexed"
-                        ? T("No saved index was found for this repository.", "Nessun indice salvato per questo repository.")
-                        : response.Symbols.Count == 0
-                            ? T("No saved symbol matches.", "Nessun simbolo salvato corrisponde.")
-                            : response.Truncated
-                                ? T("First 25 matches. Narrow the name to see other results.", "Prime 25 corrispondenze. Cerca un nome più preciso per vedere gli altri risultati.")
-                                : T("Matches in the saved index.", "Corrispondenze nell’indice salvato.");
+                    if (exactPath is not null)
+                    {
+                        status.Text = T("Exact indexed file: ", "File esatto nell’indice: ") + exactPath + "\n" +
+                            (response.Status == "not_indexed"
+                                ? T("This file is no longer in the saved index.", "Il file non è più nell’indice salvato.")
+                                : response.Symbols.Count == 0
+                                    ? T("No declarations are saved for this file.", "Non ci sono dichiarazioni salvate per questo file.")
+                                    : response.Truncated
+                                        ? T("First 25 saved declarations by name. Search again to find another symbol.",
+                                            "Prime 25 dichiarazioni salvate ordinate per nome. Cerca di nuovo per trovare un altro simbolo.")
+                                        : T("Saved declarations by name. The file was not opened.",
+                                            "Dichiarazioni salvate ordinate per nome. Il file non è stato aperto."));
+                    }
+                    else
+                    {
+                        status.Text = response.Status == "not_indexed"
+                            ? T("No saved index was found for this repository.", "Nessun indice salvato per questo repository.")
+                            : response.Symbols.Count == 0
+                                ? T("No saved symbol matches.", "Nessun simbolo salvato corrisponde.")
+                                : response.Truncated
+                                    ? T("First 25 matches. Narrow the name to see other results.", "Prime 25 corrispondenze. Cerca un nome più preciso per vedere gli altri risultati.")
+                                    : T("Matches in the saved index.", "Corrispondenze nell’indice salvato.");
+                        matchedPaths = response.Symbols.Select(symbol => symbol.RelativePath).Distinct(StringComparer.Ordinal).ToArray();
+                        if (matchedPaths.Length != 0)
+                        {
+                            exactFiles.ItemsSource = matchedPaths;
+                            exactFiles.SelectedIndex = 0;
+                            outlineAction.Visibility = Visibility.Visible;
+                        }
+                    }
                     foreach (var symbol in response.Symbols)
                     {
                         string location = symbol.RelativePath + (symbol.IndexedLine is int line
@@ -159,7 +215,7 @@ public sealed partial class ChatView
                         if (IsCurrent()) search.IsEnabled = SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != null;
                     }
                 }
-            };
+            }
 
             string Unavailable() => T("Could not read this repository’s saved symbols from the running Core. No search was run elsewhere.",
                 "Non è stato possibile leggere i simboli salvati dal Core in esecuzione. Non è stata eseguita una ricerca alternativa.");

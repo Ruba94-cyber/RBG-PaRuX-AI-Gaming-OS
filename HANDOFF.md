@@ -1,3 +1,14 @@
+## 2026-12-10 -- Browse the declaration outline of one exact saved indexed file
+
+- This commit (base `a04b583`) adds explicit read-only outline
+  inspection of one file from the already reviewed saved symbol
+  results. Exact path and scope are validated on both sides, and
+  an older Core cannot fall back to a broad query. No actual source
+  file is opened, and no indexing, model or LSP starts.
+- Twelve named local SQLite and admission cases and seven plan
+  contracts passed. Scoped route/client compilation and C# syntax
+  checked. Core live route, WinUI, LSP and native corpus: NOT RUN.
+
 ## 2026-12-10 -- Check one exact confirmed workflow step without repeating submission
 
 - This commit (base `26cc0a7`) freezes the confirmed ordered

@@ -10,12 +10,17 @@ internal static class SavedRepoSymbolReader
     private const string ExactSource = "source >= $lower AND source < $upper AND substr(source, 1, length($lower)) = $lower";
     private const string Relative = "substr(source, length($lower) + 1)";
 
-    internal static SavedRepoSymbolSearchResult Read(string databasePath, string key, string query, CancellationToken ct)
+    internal static SavedRepoSymbolSearchResult Read(string databasePath, string key, string query, CancellationToken ct,
+        string? exactRelativePath = null)
     {
         string prefix = "repo-index:" + key + "::";
         string tag = SavedRepoSymbolSearchPolicy.ScopeTag(key);
-        SavedRepoSymbolSearchResult Empty(string status) => new(tag, status, [], false);
+        SavedRepoSymbolSearchResult Empty(string status) => new(tag, status, [], false, exactRelativePath);
         ct.ThrowIfCancellationRequested();
+        bool outline = exactRelativePath is not null;
+        if (outline ? !SavedRepoSymbolSearchPolicy.IsExactFileOutline(query, exactRelativePath)
+            : SavedRepoSymbolSearchPolicy.NormalizeQuery(query) is not { } normalized || normalized != query)
+            return Empty("unavailable");
         try
         {
             FileAttributes attributes = File.GetAttributes(databasePath);
@@ -39,22 +44,37 @@ internal static class SavedRepoSymbolReader
             connection.CreateFunction<string, bool>("parux_saved_name", name =>
             {
                 ct.ThrowIfCancellationRequested();
-                return SavedRepoSymbolSearchPolicy.IsSafeName(name) && name.Contains(query, StringComparison.OrdinalIgnoreCase);
+                return SavedRepoSymbolSearchPolicy.IsSafeName(name)
+                    && (outline || name.Contains(query, StringComparison.OrdinalIgnoreCase));
             }, isDeterministic: true);
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
-            command.Parameters.AddWithValue("$lower", prefix);
-            command.Parameters.AddWithValue("$upper", prefix[..^1] + ";");
-            // Validate the suffix, not just a prefix: a different repository key can itself contain "::" on Unix.
+            string scope;
+            string relative;
+            if (outline)
+            {
+                command.Parameters.AddWithValue("$exact", prefix + exactRelativePath);
+                scope = "source COLLATE BINARY = $exact";
+                relative = "$requested";
+            }
+            else
+            {
+                command.Parameters.AddWithValue("$lower", prefix);
+                command.Parameters.AddWithValue("$upper", prefix[..^1] + ";");
+                // Validate the suffix: a different repository key can itself contain "::" on Unix.
+                scope = ExactSource + " AND parux_saved_path(" + Relative + ")";
+                relative = Relative;
+            }
             command.CommandText = "SELECT EXISTS(SELECT 1 FROM context_entities WHERE +entity_type IN ('file','symbol') AND "
-                + ExactSource + " AND parux_saved_path(" + Relative + "));";
+                + scope + ");";
             if (command.ExecuteScalar() is not long exists || exists != 1) return Empty("not_indexed");
             ct.ThrowIfCancellationRequested();
 
+            if (outline) command.Parameters.AddWithValue("$requested", exactRelativePath!);
             command.Parameters.AddWithValue("$limit", SavedRepoSymbolSearchPolicy.MaximumResults + 1);
-            command.CommandText = "SELECT name, " + Relative
+            command.CommandText = "SELECT name, " + relative
                 + ", CASE WHEN length(metadata_json) <= 65536 THEN metadata_json ELSE NULL END FROM context_entities"
-                + " WHERE +entity_type = 'symbol' AND " + ExactSource + " AND parux_saved_path(" + Relative + ")"
+                + " WHERE +entity_type = 'symbol' AND " + scope
                 + " AND parux_saved_name(name) ORDER BY name COLLATE NOCASE, source COLLATE BINARY, id COLLATE BINARY LIMIT $limit;";
             using var reader = command.ExecuteReader();
             var results = new List<SavedRepoSymbol>(SavedRepoSymbolSearchPolicy.MaximumResults);
@@ -62,11 +82,11 @@ internal static class SavedRepoSymbolReader
             {
                 ct.ThrowIfCancellationRequested();
                 if (results.Count == SavedRepoSymbolSearchPolicy.MaximumResults)
-                    return new(tag, "indexed", results, true);
+                    return new(tag, "indexed", results, true, exactRelativePath);
                 string path = reader.GetString(1);
                 results.Add(new(reader.GetString(0), path, reader.IsDBNull(2) ? null : ExactLine(reader.GetString(2), path)));
             }
-            return new(tag, "indexed", results, false);
+            return new(tag, "indexed", results, false, exactRelativePath);
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
