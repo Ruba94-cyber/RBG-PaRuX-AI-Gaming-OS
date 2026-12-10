@@ -1,3 +1,23 @@
+## 2026-12-10 -- Use one captured state for Microsoft exchange authority
+
+- This commit (base `b91c198`) uses the same stored readonly
+  Internet, caller and owner snapshot throughout the authority
+  check, without duplicate constructor captures or changes to
+  account linking or expiry.
+- Five explicitly named in-memory or private local authority
+  checks and seven plan contracts passed. The baseline produced
+  five CS9124 compiler diagnostics and the changed source
+  eliminated them. Listener, provider and native Windows:
+  NOT RUN.
+- Separate direct managed compiler probe on the exact source
+  integrated as `b91c198` completed Contracts, Intelligence and
+  Core with zero errors and the same 16 baseline warnings, 11
+  direct cross-target reference diagnostics plus five captures
+  addressed here. The direct compiler then checked this commit's
+  Core source with zero errors and only the 11 CS1701 reference
+  diagnostics, with no remaining source-capture warnings. No SDK
+  project build, suite or Windows acceptance ran.
+
 ## 2026-12-10 -- Support bounded native Ollama tool proposals without executing them
 
 - This commit (base `c019ad7`) implements a transport-only native

@@ -25,10 +25,10 @@ internal sealed class MicrosoftOAuthDesktopLoopbackResult(MicrosoftOAuthCallback
         internal CancellationToken OwnerEpoch { get; } = ownerEpoch;
         internal CancellationToken OriginalCaller { get; } = originalCaller;
         internal TimeProvider Clock { get; } = clock;
-        internal bool IsCurrent => ownerEpoch.CanBeCanceled && !ownerEpoch.IsCancellationRequested
-            && !originalCaller.IsCancellationRequested && !internetEpoch.IsCancellationRequested
-            && internet.SwitchOffToken == internetEpoch
-            && clock.GetElapsedTime(started) is var elapsed && elapsed >= TimeSpan.Zero
+        internal bool IsCurrent => OwnerEpoch.CanBeCanceled && !OwnerEpoch.IsCancellationRequested
+            && !OriginalCaller.IsCancellationRequested && !InternetEpoch.IsCancellationRequested
+            && Internet.SwitchOffToken == InternetEpoch
+            && Clock.GetElapsedTime(started) is var elapsed && elapsed >= TimeSpan.Zero
             && elapsed < MicrosoftOAuthTransactions.Lifetime;
     }
 

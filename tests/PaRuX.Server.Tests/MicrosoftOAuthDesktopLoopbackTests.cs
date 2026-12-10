@@ -6,6 +6,58 @@ using Xunit;
 
 namespace PaRuX.Server.Tests;
 
+public sealed class MicrosoftOAuthExchangeAuthorityTests
+{
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("caller")]
+    [InlineData("internet-cycle")]
+    [InlineData("clock-rollback")]
+    [InlineData("expiry")]
+    public void Authority_uses_original_properties_and_refuses_revoked_or_expired_epochs(string change)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-microsoft-authority-");
+        try
+        {
+            var internet = new InternetSettingsService(temp.FullName);
+            internet.SetEnabled(true);
+            using var owner = new CancellationTokenSource();
+            using var caller = new CancellationTokenSource();
+            var clock = new TestClock();
+            long start = clock.GetTimestamp();
+            CancellationToken internetEpoch = internet.SwitchOffToken;
+            var authority = new MicrosoftOAuthDesktopLoopbackResult.ExchangeAuthority(
+                internet, internetEpoch, owner.Token, caller.Token, clock, start);
+
+            Assert.Same(internet, authority.Internet);
+            Assert.Same(clock, authority.Clock);
+            Assert.Equal(owner.Token, authority.OwnerEpoch);
+            Assert.Equal(caller.Token, authority.OriginalCaller);
+            Assert.Equal(internetEpoch, authority.InternetEpoch);
+            Assert.True(authority.IsCurrent);
+
+            switch (change)
+            {
+                case "owner": owner.Cancel(); break;
+                case "caller": caller.Cancel(); break;
+                case "internet-cycle": internet.SetEnabled(false); internet.SetEnabled(true); break;
+                case "clock-rollback": clock.Timestamp--; break;
+                case "expiry": clock.Timestamp += MicrosoftOAuthTransactions.Lifetime.Ticks; break;
+                default: throw new ArgumentOutOfRangeException(nameof(change));
+            }
+            Assert.False(authority.IsCurrent);
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    private sealed class TestClock : TimeProvider
+    {
+        internal long Timestamp = 2L * TimeSpan.TicksPerSecond;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Timestamp;
+    }
+}
+
 public sealed class MicrosoftOAuthDesktopLoopbackTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("parux-microsoft-listener-");
