@@ -1,3 +1,8 @@
+## 2026-12-10 -- Make passive 4B idle timer yield to active process transitions
+
+- This commit (base `f6ed671`) gives the idle media assistant a zero-wait attempt at the process gate while the shared timer holds the GPU. If a foreground transition owns it, the passive attempt yields without starting or stopping anything.
+- Two named direct semaphore fixtures plus seven plan contracts passed; the old implementation reproduced queued waiting. Core syntax parsed. Actual process, native Windows/GPU contention and measured VRAM recovery: NOT RUN.
+
 ## 2026-12-10 -- Stop the exact current offline document search
 
 - This commit (base `6d45b13`) adds a Stop action only for the current Document Search request. It keeps the filters and retires its late results. Core propagates request cancellation through both search routes, candidate reads and result hydration without promising interruption of an executing call.

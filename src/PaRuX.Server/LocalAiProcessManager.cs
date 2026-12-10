@@ -2579,7 +2579,9 @@ public sealed class LocalAiProcessManager
     /// </summary>
     internal async Task<bool?> TryReleaseIdleMediaAssistantAsync(CancellationToken ct)
     {
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        // The shared idle timer already holds the exclusive GPU lease. Never
+        // queue behind a foreground process transition while holding that lease.
+        if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false)) return false;
         try
         {
             if (GamingActive || !HasMediaAssistantProfile ||
