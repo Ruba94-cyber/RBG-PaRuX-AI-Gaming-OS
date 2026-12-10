@@ -189,6 +189,25 @@ public sealed class MediaExecutionCoordinator
         }
     }
 
+    internal long CapturePrewarmActivityStamp()
+    {
+        lock (_gate) return _lastTrackedMediaTransition;
+    }
+
+    internal bool TryAcquirePrewarmExpiry(long capturedStamp, out Lease? lease)
+    {
+        lock (_gate)
+        {
+            if (_mediaQuarantined || capturedStamp != _lastTrackedMediaTransition)
+            {
+                lease = null;
+                return false;
+            }
+
+            return TryAcquireMaintenance("media-prewarm:expire", out lease);
+        }
+    }
+
     internal enum IdleReleaseAdmission { Acquired, Busy, Superseded, Quarantined }
 
     internal (IdleReleaseAdmission Outcome, Lease? Lease) TryAcquireIdleRelease(long endedTransition)

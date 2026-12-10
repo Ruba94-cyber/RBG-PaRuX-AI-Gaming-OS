@@ -202,6 +202,52 @@ public sealed class MediaSwapOverlapTests : IDisposable
     }
 
     [Fact]
+    public async Task Prewarm_cancelled_during_health_check_does_not_touch_an_existing_record()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(LocalAiPaths.MediaPidFile)!);
+        // An intentionally nonnumeric placeholder makes any attempted generic stop observable
+        // without looking up a process, starting a runtime or opening a socket.
+        File.WriteAllText(LocalAiPaths.MediaPidFile, "fixture-unreadable");
+        using var cancelled = new CancellationTokenSource();
+        var manager = new LocalAiProcessManager(16384)
+        {
+            MediaHealthProbeForTests = token =>
+            {
+                cancelled.Cancel();
+                return Task.FromCanceled<bool>(token);
+            }
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.PrewarmMediaRuntimeAsync(
+            _ => throw new InvalidOperationException("admission must not run"), cancelled.Token));
+        Assert.Equal("fixture-unreadable", File.ReadAllText(LocalAiPaths.MediaPidFile));
+    }
+
+    [Fact]
+    public async Task Passive_prewarm_release_does_not_wait_behind_a_foreground_runtime_transition()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var manager = new LocalAiProcessManager(16384)
+        {
+            MediaHealthProbeForTests = _ => { entered.TrySetResult(); return resume.Task; }
+        };
+        Task<LocalAiProcessManager.RuntimeResult> foreground = manager.PrewarmMediaRuntimeAsync(
+            _ => throw new InvalidOperationException("admission must not run"), CancellationToken.None);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            bool expired = await manager.ReleaseUnusedPrewarmedMediaAsync(new(101, 1000, "ordinary-fixture"),
+                CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(expired);
+        }
+        finally
+        {
+            resume.TrySetResult(true);
+            await foreground;
+        }
+    }
+
+    [Fact]
     public async Task Prewarm_of_a_runtime_that_is_already_up_launches_nothing()
     {
         int launches = 0;

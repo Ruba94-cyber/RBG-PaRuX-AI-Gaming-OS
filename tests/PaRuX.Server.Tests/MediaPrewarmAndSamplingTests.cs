@@ -102,11 +102,16 @@ public sealed class MediaPrewarmServiceTests
 {
     private sealed class Rig
     {
+        public static readonly LocalAiProcessManager.ManagedProcessRecord Owned = new(101, 1000, "ordinary-fixture");
+        public readonly MediaExecutionCoordinator Coordinator = new();
+        public readonly TaskCompletionSource Deadline = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public LocalAiProcessManager.ManagedProcessRecord? CurrentOwned = Owned;
+        public LocalAiProcessManager.ManagedProcessRecord? ReleasedProof;
         public bool Gaming;
         public MediaExecutionCoordinator.Status Schedule = new(null, null, 0, 0);
         public int PrewarmCalls;
         public Func<Func<CancellationToken, Task<string?>>, CancellationToken, Task<LocalAiProcessManager.RuntimeResult>> Prewarm =
-            (_, _) => Task.FromResult(new LocalAiProcessManager.RuntimeResult(true, "Started: ComfyUI"));
+            (_, _) => Task.FromResult(new LocalAiProcessManager.RuntimeResult(true, "Started: ComfyUI") { PrewarmStartedProcess = Owned });
         public int Releases;
         public bool ReleaseResult = true;
         public DateTime Now = new(2026, 10, 27, 12, 0, 0, DateTimeKind.Utc);
@@ -120,7 +125,15 @@ public sealed class MediaPrewarmServiceTests
             () => Schedule,
             (admit, ct) => { Interlocked.Increment(ref PrewarmCalls); return Prewarm(admit, ct); },
             _ => Task.FromResult<string?>(null),
-            _ => { Interlocked.Increment(ref Releases); return Task.FromResult(ReleaseResult); },
+            (expected, _) =>
+            {
+                Interlocked.Increment(ref Releases);
+                ReleasedProof = expected;
+                return Task.FromResult(ReleaseResult && expected == CurrentOwned);
+            },
+            Coordinator.CapturePrewarmActivityStamp,
+            Coordinator.TryAcquirePrewarmExpiry,
+            (_, ct) => Deadline.Task.WaitAsync(ct),
             () => Now,
             IdleExpiry,
             AttemptTimeout));
@@ -316,15 +329,67 @@ public sealed class MediaPrewarmServiceTests
     [Fact]
     public async Task An_unused_warm_runtime_is_stopped_after_the_idle_window()
     {
-        var rig = new Rig { IdleExpiry = TimeSpan.FromMilliseconds(30) };
+        var rig = new Rig();
         MediaPrewarmService service = rig.Build();
 
         service.Request("create-opened");
         await service.WhenIdleForTests();
+        rig.Deadline.SetResult();
+        await service.WhenExpiryForTests();
 
-        for (int i = 0; i < 200 && service.Snapshot().State == "warm"; i++) await Task.Delay(25);
         Assert.Equal("expired", service.Snapshot().State);
         Assert.Equal(1, rig.Releases);
+        Assert.Equal(Rig.Owned, rig.ReleasedProof);
+        Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
+    }
+
+    [Fact]
+    public async Task Already_warm_or_unknown_ownership_does_not_arm_an_eviction()
+    {
+        var rig = new Rig
+        {
+            Prewarm = (_, _) => Task.FromResult(new LocalAiProcessManager.RuntimeResult(true, "Already warm."))
+        };
+        MediaPrewarmService service = rig.Build();
+        service.Request("create-opened");
+        await service.WhenIdleForTests();
+        Assert.True(service.WhenExpiryForTests().IsCompleted);
+        Assert.Equal(0, rig.Releases);
+        Assert.Equal("warm", service.Snapshot().State);
+    }
+
+    [Theory]
+    [InlineData("finished-media")]
+    [InlineData("live-media")]
+    [InlineData("foreground-text")]
+    [InlineData("replacement")]
+    [InlineData("gaming-epoch")]
+    [InlineData("explicit-cancel")]
+    public async Task Obsolete_or_busy_prewarm_expiry_never_stops_a_different_or_used_runtime(string change)
+    {
+        var rig = new Rig();
+        MediaPrewarmService service = rig.Build();
+        service.Request("create-opened");
+        await service.WhenIdleForTests();
+        using MediaExecutionCoordinator.Lease? foreground = change switch
+        {
+            "live-media" => await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None),
+            "foreground-text" => await rig.Coordinator.AcquireTextAsync("chat:fixture", CancellationToken.None),
+            _ => null
+        };
+        if (change == "finished-media")
+            (await rig.Coordinator.AcquireAsync("music-generate", CancellationToken.None)).Dispose();
+        if (change == "replacement")
+            rig.CurrentOwned = Rig.Owned with { StartTimeUtcTicks = Rig.Owned.StartTimeUtcTicks + 1 };
+        if (change == "gaming-epoch") rig.GamingToken.Cancel();
+        if (change == "explicit-cancel") service.CancelPending();
+        rig.Deadline.TrySetResult();
+        await service.WhenExpiryForTests();
+
+        Assert.Equal(0, rig.Coordinator.Snapshot().Waiting);
+        Assert.Equal(change == "replacement" ? 1 : 0, rig.Releases);
+        if (change == "replacement") Assert.Equal(Rig.Owned, rig.ReleasedProof);
+        Assert.NotEqual("expired", service.Snapshot().State);
     }
 
     [Theory]

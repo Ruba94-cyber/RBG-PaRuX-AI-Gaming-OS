@@ -28,13 +28,18 @@ public sealed class MediaPrewarmService
     public sealed record PrewarmStatus(
         string State, string Reason, string Message, DateTime? StartedUtc, DateTime? FinishedUtc, long? DurationMs);
 
+    internal delegate bool TryExpiryLease(long stamp, out MediaExecutionCoordinator.Lease? lease);
+
     internal sealed record Hooks(
         Func<bool> GamingActive,
         Func<CancellationToken> GamingToken,
         Func<MediaExecutionCoordinator.Status> Schedule,
         Func<Func<CancellationToken, Task<string?>>, CancellationToken, Task<LocalAiProcessManager.RuntimeResult>> Prewarm,
         Func<CancellationToken, Task<string?>> Admission,
-        Func<CancellationToken, Task<bool>> ReleaseIfUnused,
+        Func<LocalAiProcessManager.ManagedProcessRecord, CancellationToken, Task<bool>> ReleaseIfUnused,
+        Func<long> CaptureActivityStamp,
+        TryExpiryLease TryAcquireExpiry,
+        Func<TimeSpan, CancellationToken, Task> DelayExpiry,
         Func<DateTime> UtcNow,
         TimeSpan IdleExpiry,
         TimeSpan AttemptTimeout);
@@ -46,6 +51,7 @@ public sealed class MediaPrewarmService
     private CancellationTokenSource? _expiry;
     private DateTime _nextAllowedUtc = DateTime.MinValue;
     private Task _running = Task.CompletedTask;
+    private Task _expiryWork = Task.CompletedTask;
 
     public MediaPrewarmService(LocalRuntimeService runtime, LocalAiProcessManager process)
         : this(new Hooks(
@@ -55,6 +61,9 @@ public sealed class MediaPrewarmService
             process.PrewarmMediaRuntimeAsync,
             DefaultAdmissionAsync,
             process.ReleaseUnusedPrewarmedMediaAsync,
+            MediaExecutionCoordinator.Current.CapturePrewarmActivityStamp,
+            MediaExecutionCoordinator.Current.TryAcquirePrewarmExpiry,
+            (delay, ct) => Task.Delay(delay, ct),
             () => DateTime.UtcNow,
             IdleExpiry,
             AttemptTimeout))
@@ -71,6 +80,7 @@ public sealed class MediaPrewarmService
 
     /// <summary>Test seam: completes when the attempt (and its bookkeeping) that is running now has finished.</summary>
     internal Task WhenIdleForTests() { lock (_gate) return _running; }
+    internal Task WhenExpiryForTests() { lock (_gate) return _expiryWork; }
 
     /// <summary>Asks for a prewarm. Never blocks: the work runs in the background and the returned status says what happens next.</summary>
     public PrewarmStatus Request(string? reason)
@@ -84,6 +94,7 @@ public sealed class MediaPrewarmService
                 return _status = Skipped(cleanReason, "Media prewarm is disabled (PARUX_MEDIA_PREWARM=0).");
             if (!_running.IsCompleted) return _status; // one attempt at a time; a repeat request joins it
 
+            long activityStamp = _hooks.CaptureActivityStamp();
             MediaExecutionCoordinator.Status schedule = _hooks.Schedule();
             if (schedule.ActiveOwner != null || schedule.Waiting > 0)
                 return _status = Skipped(cleanReason, "The GPU is busy with another transition; no prewarm was started.");
@@ -98,13 +109,14 @@ public sealed class MediaPrewarmService
             // The budget has its own source so a stop is attributed to the timeout by what fired, not by a stopwatch that only
             // starts once the worker runs (a busy thread pool could otherwise report an expired budget as a plain cancellation).
             var budget = new CancellationTokenSource();
-            CancellationTokenSource attempt = CancellationTokenSource.CreateLinkedTokenSource(_hooks.GamingToken(), budget.Token);
+            CancellationToken gamingToken = _hooks.GamingToken();
+            CancellationTokenSource attempt = CancellationTokenSource.CreateLinkedTokenSource(gamingToken, budget.Token);
             budget.CancelAfter(_hooks.AttemptTimeout);
             _attempt?.Dispose();
             _attempt = attempt;
             if (!wasWarm)
                 _status = new PrewarmStatus("starting", cleanReason, "Starting the local media runtime ahead of time.", now, null, null);
-            _running = Task.Run(() => RunAsync(attempt, budget, cleanReason, now));
+            _running = Task.Run(() => RunAsync(attempt, budget, gamingToken, activityStamp, cleanReason, now));
             return _status;
         }
     }
@@ -112,17 +124,25 @@ public sealed class MediaPrewarmService
     /// <summary>Cancels a prewarm in progress (shutdown, Gaming Mode). A warm ComfyUI is left to the normal lifecycle.</summary>
     public void CancelPending()
     {
-        lock (_gate) _attempt?.Cancel();
+        lock (_gate)
+        {
+            _attempt?.Cancel();
+            _expiry?.Cancel();
+        }
     }
 
-    private async Task RunAsync(CancellationTokenSource attempt, CancellationTokenSource budget, string reason, DateTime startedUtc)
+    private async Task RunAsync(CancellationTokenSource attempt, CancellationTokenSource budget, CancellationToken gamingToken,
+        long activityStamp, string reason, DateTime startedUtc)
     {
         using CancellationTokenSource ownedBudget = budget;
         var watch = Stopwatch.StartNew();
         PrewarmStatus result;
+        LocalAiProcessManager.ManagedProcessRecord? startedProcess = null;
         try
         {
             LocalAiProcessManager.RuntimeResult outcome = await _hooks.Prewarm(_hooks.Admission, attempt.Token).ConfigureAwait(false);
+            attempt.Token.ThrowIfCancellationRequested();
+            if (outcome.Success) startedProcess = outcome.PrewarmStartedProcess;
             result = outcome.Success
                 ? new PrewarmStatus("warm", reason, outcome.Message, startedUtc, _hooks.UtcNow(), (long)watch.Elapsed.TotalMilliseconds)
                 : new PrewarmStatus(IsRefusal(outcome.Message) ? "skipped" : "failed", reason, outcome.Message, startedUtc,
@@ -145,37 +165,49 @@ public sealed class MediaPrewarmService
         {
             if (!ReferenceEquals(_attempt, attempt)) return;
             _status = result;
-            if (result.State == "warm") ArmExpiryUnderLock();
-            else _nextAllowedUtc = _hooks.UtcNow() + RetryCooldown;
+            if (startedProcess is not null && !attempt.IsCancellationRequested)
+                ArmExpiryUnderLock(startedProcess, gamingToken, activityStamp);
+            else if (result.State != "warm") _nextAllowedUtc = _hooks.UtcNow() + RetryCooldown;
         }
     }
 
-    private void ArmExpiryUnderLock()
+    private void ArmExpiryUnderLock(LocalAiProcessManager.ManagedProcessRecord expected, CancellationToken gamingToken,
+        long activityStamp)
     {
         _expiry?.Cancel();
-        _expiry?.Dispose();
-        var expiry = new CancellationTokenSource();
+        var expiry = CancellationTokenSource.CreateLinkedTokenSource(gamingToken);
         _expiry = expiry;
-        TimeSpan delay = _hooks.IdleExpiry;
-        _ = Task.Run(async () =>
+        _expiryWork = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(delay, expiry.Token).ConfigureAwait(false);
-                // Taking the exclusive lease proves no media job and no text generation is mid-flight while ComfyUI is stopped.
-                await using MediaExecutionCoordinator.Lease lease = await MediaExecutionCoordinator.Current
-                    .AcquireAsync("media-prewarm:expire", expiry.Token).ConfigureAwait(false);
-                bool stopped = await _hooks.ReleaseIfUnused(expiry.Token).ConfigureAwait(false);
+                await _hooks.DelayExpiry(_hooks.IdleExpiry, expiry.Token).ConfigureAwait(false);
+                expiry.Token.ThrowIfCancellationRequested();
+                // This background expiry never becomes a queued writer. An actual
+                // media job permanently retires the captured prewarm activity stamp.
+                if (_hooks.GamingActive() || !_hooks.TryAcquireExpiry(activityStamp, out var acquired) || acquired is null)
+                    return;
+                await using MediaExecutionCoordinator.Lease lease = acquired;
+                expiry.Token.ThrowIfCancellationRequested();
+                if (!await _hooks.ReleaseIfUnused(expected, expiry.Token).ConfigureAwait(false)) return;
                 lock (_gate)
                 {
-                    if (!ReferenceEquals(_expiry, expiry)) return;
-                    _status = new PrewarmStatus(stopped ? "expired" : "idle", _status.Reason,
-                        stopped ? "The prewarmed media runtime was not used and was stopped." : "Media runtime not prewarmed.",
+                    if (!ReferenceEquals(_expiry, expiry) || expiry.IsCancellationRequested) return;
+                    _status = new PrewarmStatus("expired", _status.Reason,
+                        "The prewarmed media runtime was not used and was stopped.",
                         _status.StartedUtc, _hooks.UtcNow(), _status.DurationMs);
                 }
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { Trace.TraceWarning("Prewarm expiry failed: " + ex.Message); }
+            catch (Exception ex) { Trace.TraceWarning("Prewarm expiry failed: " + ex.GetType().Name); }
+            finally
+            {
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_expiry, expiry)) _expiry = null;
+                    expiry.Dispose();
+                }
+            }
         });
     }
 

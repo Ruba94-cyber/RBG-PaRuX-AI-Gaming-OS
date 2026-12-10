@@ -1,3 +1,16 @@
+## 2026-12-10 -- Limit passive ComfyUI prewarm expiry to the exact unused launch
+
+- This commit (base `2dd2f54`) arms expiry only for this prewarm's
+  recorded process. Foreground work, Gaming or a replaced process
+  retires the cleanup authority. The expiry cannot queue or wait on a
+  busy runtime transition. On Windows the stop retains the selected
+  process handle and samples its identity and exit before clearing a
+  still-matching record; descendant cleanup remains best-effort.
+  Cancelled preflight cannot stop an existing resident. No 4B change.
+- Eighteen explicitly named inert service/gate/extracted-manager checks
+  and seven plan contracts passed. Actual Windows handles, process-tree
+  shutdown, ComfyUI, GPU or VRAM behavior: NOT RUN.
+
 ## 2026-12-10 -- Require actual structured calls for buffered Ollama tool completion
 
 - This commit (base `1ef76ff`) refuses a buffered Ollama Chat

@@ -367,7 +367,10 @@ public sealed class LocalAiProcessManager
     private static readonly HttpClient TextHttp = new(ManagedRuntimePeers.CreateHandler()) { Timeout = TimeSpan.FromSeconds(20) };
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public sealed record RuntimeResult(bool Success, string Message);
+    public sealed record RuntimeResult(bool Success, string Message)
+    {
+        internal ManagedProcessRecord? PrewarmStartedProcess { get; init; }
+    }
 
     /// <summary>
     /// Smallest NVIDIA VRAM, in MiB, that qualifies for the CUDA flagship profile. nvidia-smi reports
@@ -2392,6 +2395,7 @@ public sealed class LocalAiProcessManager
     private sealed class ComfyLaunchState
     {
         public volatile bool ProcessStarted;
+        public ManagedProcessRecord? ExactProcess;
     }
 
     private const int LaunchHealthPollMs = 500;
@@ -2462,7 +2466,8 @@ public sealed class LocalAiProcessManager
     }
 
     /// <summary>ComfyUI half of the media start: reuse a healthy one, replace a half-dead one, otherwise launch with the measured flags.</summary>
-    private async Task<RuntimeResult> EnsureComfyRunningAsync(ComfyLaunchState state, CancellationToken ct)
+    private async Task<RuntimeResult> EnsureComfyRunningAsync(ComfyLaunchState state, CancellationToken ct,
+        bool capturePrewarmIdentity = false)
     {
         if (await IsMediaHealthyAsync(ct).ConfigureAwait(false)) return new RuntimeResult(true, "Already running.");
         if (ManagedRuntimeMayBeRunning(LocalAiPaths.MediaPidFile, "python", "pythonw") && !StopMedia())
@@ -2478,12 +2483,15 @@ public sealed class LocalAiProcessManager
         List<string> BuildArgs(IEnumerable<string> flags) => ComfyLaunchArguments.ForManagedLaunch(LocalAiPaths.ComfyMain, MediaPort, flags);
         state.ProcessStarted = true;
         RuntimeResult launched = await LaunchAndWaitAsync(LocalAiPaths.ComfyPython, BuildArgs(tuning.Arguments), LocalAiPaths.ComfyApp, null,
-            LocalAiPaths.MediaPidFile, null, () => IsMediaHealthyAsync(ct), () => StopMedia(), TimeSpan.FromMinutes(3), ct).ConfigureAwait(false);
+            LocalAiPaths.MediaPidFile, null, () => IsMediaHealthyAsync(ct), () => StopMedia(), TimeSpan.FromMinutes(3), ct,
+            onMediaProcessRecorded: capturePrewarmIdentity ? record => state.ExactProcess = record : null).ConfigureAwait(false);
         if (!launched.Success && tuning.Source != "default" && !ct.IsCancellationRequested)
         {
             if (tuning.Fingerprint is not null) new ComfyOptimizationStore().Invalidate(tuning.Fingerprint, launched.Message);
+            state.ExactProcess = null;
             launched = await LaunchAndWaitAsync(LocalAiPaths.ComfyPython, BuildArgs(ComfyLaunchArguments.Legacy), LocalAiPaths.ComfyApp, null,
-                LocalAiPaths.MediaPidFile, null, () => IsMediaHealthyAsync(ct), () => StopMedia(), TimeSpan.FromMinutes(3), ct).ConfigureAwait(false);
+                LocalAiPaths.MediaPidFile, null, () => IsMediaHealthyAsync(ct), () => StopMedia(), TimeSpan.FromMinutes(3), ct,
+                onMediaProcessRecorded: capturePrewarmIdentity ? record => state.ExactProcess = record : null).ConfigureAwait(false);
         }
         MediaSwapTimings.Record("comfyui-launch", comfyWatch.Elapsed, launched.Success ? "ready" : "failed");
         // A freshly adopted ComfyUI build is on probation: its first real launches decide whether it stays or is rolled back.
@@ -2500,6 +2508,7 @@ public sealed class LocalAiProcessManager
     {
         ArgumentNullException.ThrowIfNull(admit);
         await _gate.WaitAsync(ct).ConfigureAwait(false);
+        var state = new ComfyLaunchState();
         try
         {
             if (GamingActive) return new RuntimeResult(false, "A game is currently active; local AI start is blocked.");
@@ -2510,15 +2519,15 @@ public sealed class LocalAiProcessManager
             if (refusal != null) return new RuntimeResult(false, refusal);
             if (GamingActive) return new RuntimeResult(false, "A game is currently active; local AI start is blocked.");
 
-            var state = new ComfyLaunchState();
-            RuntimeResult result = await EnsureComfyRunningAsync(state, ct).ConfigureAwait(false);
-            if (!result.Success && state.ProcessStarted && ct.IsCancellationRequested) StopMedia();
-            return result;
+            RuntimeResult result = await EnsureComfyRunningAsync(state, ct, capturePrewarmIdentity: true).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return result.Success ? result with { PrewarmStartedProcess = state.ExactProcess } : result;
         }
         catch (OperationCanceledException)
         {
-            // A cancelled prewarm (Gaming Mode, timeout, shutdown) must not leave the half-started ComfyUI it began.
-            StopMedia();
+            // Cancellation during the probes or admission must not stop another
+            // resident. Only this call's exact, recorded process may be cleaned up.
+            if (state.ExactProcess is { } recorded) TryStopExactPrewarmedMedia(recorded);
             throw;
         }
         finally { _gate.Release(); }
@@ -2528,14 +2537,15 @@ public sealed class LocalAiProcessManager
     /// Stops a ComfyUI that was started only as a prewarm and was never needed. A ComfyUI that serves the media assistant profile is
     /// left alone (the shared media idle timer manages both residents). Returns whether something was stopped.
     /// </summary>
-    internal async Task<bool> ReleaseUnusedPrewarmedMediaAsync(CancellationToken ct)
+    internal async Task<bool> ReleaseUnusedPrewarmedMediaAsync(ManagedProcessRecord expected, CancellationToken ct)
     {
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        // Passive cleanup must not queue behind a foreground runtime transition
+        // while holding the maintenance lease.
+        if (!await _gate.WaitAsync(0, ct).ConfigureAwait(false)) return false;
         try
         {
-            if (HasMediaAssistantProfile) return false;
-            if (!ManagedRuntimeMayBeRunning(LocalAiPaths.MediaPidFile, "python", "pythonw")) return false;
-            return StopMedia();
+            ct.ThrowIfCancellationRequested();
+            return !GamingActive && !HasMediaAssistantProfile && TryStopExactPrewarmedMedia(expected);
         }
         finally { _gate.Release(); }
     }
@@ -2572,6 +2582,56 @@ public sealed class LocalAiProcessManager
             return StopText();
         }
         finally { _gate.Release(); }
+    }
+
+    private static bool TryStopExactPrewarmedMedia(ManagedProcessRecord expected)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            string pidFile = LocalAiPaths.MediaPidFile;
+            if (ReadManagedProcessRecord(pidFile) != expected
+                || !int.TryParse(ReadTrimmed(pidFile), out int pid) || pid != expected.ProcessId)
+                return false;
+            using Process process = Process.GetProcessById(pid);
+            // Bind the live Windows process object before checking identity and
+            // keep its handle until the existing best-effort tree stop returns.
+            // A PID/time sample alone does not retain the selected process.
+            var handle = process.SafeHandle;
+            if (handle.IsClosed || handle.IsInvalid || process.HasExited || ReadExactPrewarmIdentity(process) != expected)
+                return false;
+            bool terminated = TryTerminate(process, TimeSpan.FromSeconds(20));
+            GC.KeepAlive(handle);
+            // The common stop helper can report an already-exited race;
+            // clear these records only after observing this retained root exited.
+            if (!terminated || !process.HasExited) return false;
+            if (ReadManagedProcessRecord(pidFile) == expected
+                && int.TryParse(ReadTrimmed(pidFile), out int currentPid) && currentPid == expected.ProcessId)
+                ForgetManagedProcess(pidFile);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        { return false; }
+    }
+
+    private static ManagedProcessRecord? ReadExactPrewarmIdentity(Process process)
+    {
+        try
+        {
+            string pidFile = LocalAiPaths.MediaPidFile;
+            ManagedProcessRecord? record = ReadManagedProcessRecord(pidFile);
+            if (record is not { ProcessId: > 0, StartTimeUtcTicks: > 0, ImagePath.Length: > 0 }
+                || record.ProcessId != process.Id || !int.TryParse(ReadTrimmed(pidFile), out int pid)
+                || pid != record.ProcessId || process.ProcessName is not ("python" or "pythonw")
+                || ClassifyManagedIdentity(pidFile, process) != ManagedIdentity.Verified
+                || ReadManagedProcessRecord(pidFile) != record)
+                return null;
+            return record;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        { return null; }
     }
 
     /// <summary>Stops ComfyUI and, if it was really running, waits (bounded) for the driver to hand its VRAM back before a text model sizes
@@ -3122,10 +3182,11 @@ public sealed class LocalAiProcessManager
         string exe, List<string> args, string workingDirectory, string? profileToRecord,
         string pidFile, LlamaPerformanceProfileDto? launchProfile, Func<Task<bool>> isHealthy,
         Action stopOnFailure, TimeSpan timeout, CancellationToken ct,
-        Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? outputSanity = null)
+        Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? outputSanity = null,
+        Action<ManagedProcessRecord>? onMediaProcessRecorded = null)
     {
         RuntimeResult result = await LaunchAndWaitCoreAsync(exe, args, workingDirectory, profileToRecord, pidFile,
-            launchProfile, isHealthy, stopOnFailure, timeout, ct, outputSanity).ConfigureAwait(false);
+            launchProfile, isHealthy, stopOnFailure, timeout, ct, outputSanity, onMediaProcessRecorded).ConfigureAwait(false);
         // Tell the managed-runtime updater how a real text launch went (probation of a freshly adopted build).
         // Cancellation and a game start are not build faults.
         if (pidFile == LocalAiPaths.TextPidFile && LaunchInterceptForTests is null && !ct.IsCancellationRequested
@@ -3138,7 +3199,8 @@ public sealed class LocalAiProcessManager
         string exe, List<string> args, string workingDirectory, string? profileToRecord,
         string pidFile, LlamaPerformanceProfileDto? launchProfile, Func<Task<bool>> isHealthy,
         Action stopOnFailure, TimeSpan timeout, CancellationToken ct,
-        Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? outputSanity)
+        Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? outputSanity,
+        Action<ManagedProcessRecord>? onMediaProcessRecorded)
     {
         if (LaunchInterceptForTests is { } intercept) return intercept(exe, args);
         Directory.CreateDirectory(LocalAiPaths.LogsPath);
@@ -3209,6 +3271,9 @@ public sealed class LocalAiProcessManager
                 ? " started, but Windows did not report its start time, so it was stopped rather than tracked unverified."
                 : " started, but Windows did not report its start time, and it did not stop. It stays recorded so no runtime starts beside it."));
         }
+        if (onMediaProcessRecorded is not null && pidFile == LocalAiPaths.MediaPidFile
+            && ReadExactPrewarmIdentity(process) is { } mediaRecord)
+            onMediaProcessRecorded(mediaRecord);
         // Bound to the verified PID record above, so the launch fence never describes a process PaRuX did not track.
         if (pidFile == LocalAiPaths.TextPidFile) RecordTextLaunchIdentity(process.Id, launchDescriptor);
         if (profileToRecord != null)
