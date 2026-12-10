@@ -1,3 +1,14 @@
+## 2026-12-10 -- Restore the original height without discarding STL edits
+
+- This commit (base `9d3098f`) adds explicit English and Italian
+  same-chat restore-height commands. An existing editable artifact
+  is required. The height-only change uses the current recipe,
+  leaves later cuts in place and preserves the original file.
+  A geometry no-op produces no new artifact; no model is called.
+- Five explicitly named in-memory geometry, parser and shortening
+  cases and seven plan contracts passed. WinUI and physical print:
+  NOT RUN.
+
 ## 2026-12-10 -- Offer an explicit Keep blocked action to the desktop owner
 
 - This commit (base `53c09b3`) lets the desktop owner pin an active

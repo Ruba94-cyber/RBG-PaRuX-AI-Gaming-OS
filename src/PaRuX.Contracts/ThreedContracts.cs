@@ -122,6 +122,14 @@ public static partial class PrintableHeightRevision
         return text is "make it taller" or "make this taller" or "fallo più alto" or "rendilo più alto";
     }
 
+    public static bool IsOriginalHeightRestore(string? instruction)
+    {
+        if (instruction is null || instruction.Length > 80 || instruction.Any(char.IsControl)) return false;
+        string text = instruction.Trim().TrimEnd('.', '!').Trim().ToLowerInvariant();
+        return text is "restore the original height" or "restore original stl height"
+            or "ripristina l’altezza iniziale" or "ripristina l'altezza iniziale";
+    }
+
     [System.Text.RegularExpressions.GeneratedRegex(
         @"^(?:set (?:the )?height to|imposta (?:l['’])?altezza a|porta (?:l['’])?altezza a) (?<mm>[0-9]{1,3}(?:[.,][0-9]{1,2})?) mm$",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
@@ -172,7 +180,8 @@ public static partial class PrintableHeightRevision
     }
 
     public static bool IsSupported(string? instruction) =>
-        IsHeightIncrease(instruction) || TryExactHeight(instruction, out _) || TryRelativeHeightDelta(instruction, out _);
+        IsHeightIncrease(instruction) || IsOriginalHeightRestore(instruction)
+        || TryExactHeight(instruction, out _) || TryRelativeHeightDelta(instruction, out _);
 }
 
 /// <summary>A vertical bore in model-relative millimetres. X and Y are measured from the displayed mesh center.</summary>

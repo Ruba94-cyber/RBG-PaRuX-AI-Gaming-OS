@@ -49,6 +49,8 @@ public sealed class PrintableDesignService
     {
         string text = (request ?? string.Empty).Trim();
         if (text.Length is 0 or > 4000) return Fail("invalid_request", "Describe the object in up to 4,000 characters.");
+        if (PrintableHeightRevision.IsOriginalHeightRestore(text))
+            return Fail("revision_target_required", "Select the existing STL whose original height should be restored.");
         if (PrintableHeightRevision.LooksLikeRelativeHeightEdit(text))
             return Fail("revision_target_required", "Select the original reference cable clip or phone stand to change its height.");
 
@@ -131,16 +133,22 @@ public sealed class PrintableDesignService
         ct.ThrowIfCancellationRequested();
         bool exact = PrintableHeightRevision.TryExactHeight(instruction, out double requestedHeight);
         bool relative = PrintableHeightRevision.TryRelativeHeightDelta(instruction, out double delta);
-        if (!exact && !relative && !PrintableHeightRevision.IsHeightIncrease(instruction))
-            return Fail("unsupported_revision", "Specify a vertical 4–20 mm through hole, ask to make the STL taller, or set an exact height in millimetres.");
+        bool restore = PrintableHeightRevision.IsOriginalHeightRestore(instruction);
+        if (!exact && !relative && !restore && !PrintableHeightRevision.IsHeightIncrease(instruction))
+            return Fail("unsupported_revision", "Specify a vertical 4–20 mm through hole, change the STL height, or restore its original height.");
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
             return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
+
+        if (restore && (float)recipe.HeightScale == 1)
+            return Fail("height_unchanged", "The selected STL is already at its original height. No copy was created.");
 
         return await Task.Run(() =>
         {
             const double tolerance = 0.02; // Millimetres; output coordinates are binary STL floats.
             const double relativeTolerance = 0.001;
-            double scale = recipe.HeightScale * PrintableHeightRevision.ScaleFactor;
+            // Reset the existing recipe's output Z scale only; never go back to
+            // an earlier recipe that might not include newer cuts or features.
+            double scale = restore ? 1 : recipe.HeightScale * PrintableHeightRevision.ScaleFactor;
             double previousExtent = 0;
             if (relative)
             {
