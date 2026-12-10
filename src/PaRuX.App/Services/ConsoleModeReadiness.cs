@@ -129,7 +129,7 @@ namespace PaRuX.Services
             component.Detected && !component.Skipped && component.FullscreenExe is not null;
 
         public static IReadOnlyList<ConsoleReadinessRow> Build(PlayniteComponentDto playnite, PlayniteThemeComponentDto? theme,
-            bool displayChosen, IReadOnlyList<string> padNames, Func<string, string, string> t)
+            bool displayChosen, IReadOnlyList<string> padNames, Func<string, string, string> t, bool controllerInventoryComplete = true)
         {
             var rows = new List<ConsoleReadinessRow>();
 
@@ -190,9 +190,17 @@ namespace PaRuX.Services
                 displayChosen ? ConsoleReadinessState.Ok : ConsoleReadinessState.Attention,
                 displayChosen ? t("chosen", "scelto") : t("not chosen (set it in Console / TV)", "non scelto (impostalo in Console / TV)")));
 
-            rows.Add(new("Controller", t("Controller detected (any pad)", "Controller rilevato (qualsiasi pad)"),
-                padNames.Count > 0 ? ConsoleReadinessState.Ok : ConsoleReadinessState.Attention,
-                padNames.Count > 0 ? string.Join(", ", padNames) : t("no controller found right now", "nessun controller trovato adesso")));
+            string controllerDetail = padNames.Count == 0
+                ? controllerInventoryComplete
+                    ? t("No compatible raw controller detected by Windows in this reading.", "Windows non ha rilevato controller raw compatibili in questa lettura.")
+                    : t("Windows controller detection could not be confirmed. Refresh to check again.",
+                        "Il rilevamento dei controller di Windows non è confermato. Aggiorna per riprovare.")
+                : string.Join(", ", padNames) + (controllerInventoryComplete
+                    ? t(" · detected by Windows; input not tested.", " · rilevati da Windows; input non provato.")
+                    : t(" · partial Windows list; input not tested.", " · elenco di Windows parziale; input non provato."));
+            rows.Add(new("Controller", t("Controller detection (any pad)", "Rilevamento controller (qualsiasi pad)"),
+                controllerInventoryComplete && padNames.Count > 0 ? ConsoleReadinessState.Ok : ConsoleReadinessState.Attention,
+                controllerDetail));
             return rows;
         }
     }

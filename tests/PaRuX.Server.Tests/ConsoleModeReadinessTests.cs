@@ -202,6 +202,39 @@ public sealed class ConsoleModeReadinessTests
         Assert.Contains(rows, r => r.Id == "Controller" && r.State == ConsoleReadinessState.Ok && r.Detail.Contains("Wireless Controller"));
     }
 
+    [Theory]
+    [InlineData(true, false, ConsoleReadinessState.Attention, "No compatible raw controller")]
+    [InlineData(false, false, ConsoleReadinessState.Attention, "could not be confirmed")]
+    [InlineData(true, true, ConsoleReadinessState.Ok, "input not tested")]
+    [InlineData(false, true, ConsoleReadinessState.Attention, "partial Windows list; input not tested")]
+    public void Normal_Console_readiness_differentiates_inventory_from_controller_input(
+        bool complete, bool found, ConsoleReadinessState state, string detail)
+    {
+        var rows = ConsoleModeReadiness.Build(Installed(), null, false,
+            found ? new[] { "Fixture controller" } : System.Array.Empty<string>(), T, controllerInventoryComplete: complete);
+        ConsoleReadinessRow controller = Assert.Single(rows, row => row.Id == "Controller");
+        Assert.Equal(state, controller.State);
+        Assert.Contains(detail, controller.Detail);
+        if (found) Assert.Contains("Fixture controller", controller.Detail);
+    }
+
+    [Fact]
+    public void Playnite_settings_links_existing_controller_controls_and_passes_actual_enumeration_completeness()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string app = Path.Combine(root.FullName, "src", "PaRuX.App");
+        string view = File.ReadAllText(Path.Combine(app, "Views", "SettingsView.Playnite.cs"));
+        Assert.Contains("ShowPadButtons();", view);
+        Assert.Contains("PadButtonsEnabledSwitch.Focus(FocusState.Programmatic);", view);
+        Assert.Contains("controllerInventoryComplete: padInventory.Complete", view);
+        string reader = File.ReadAllText(Path.Combine(app, "Services", "WindowsRawGamepadSource.cs"));
+        Assert.Contains("if (list.Count >= 16) return (list, false);", reader);
+        Assert.Contains("catch (Exception) { return (list, false); }", reader);
+        Assert.Contains("complete &= !readFailed;", reader);
+    }
+
     [Fact]
     public void An_explicit_Console_request_ignores_the_TV_start_switch_but_never_Playnite_that_cannot_start()
     {

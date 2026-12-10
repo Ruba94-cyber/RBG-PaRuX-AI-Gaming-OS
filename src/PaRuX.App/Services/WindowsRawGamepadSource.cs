@@ -105,22 +105,30 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
         catch (Exception) { return false; }
     }
 
-    public static IReadOnlyList<RawGamepadDeviceInfo> ListDevices()
+    public static IReadOnlyList<RawGamepadDeviceInfo> ListDevices() => ReadSetupInventory().Devices;
+
+    /// <summary>Retains verified positive observations without treating a stopped, bounded read as complete.</summary>
+    internal static (IReadOnlyList<RawGamepadDeviceInfo> Devices, bool Complete) ReadSetupInventory()
     {
         var list = new List<RawGamepadDeviceInfo>();
+        bool complete = true;
         try
         {
             foreach (RawGameController device in RawGameController.RawGameControllers)
             {
-                if (list.Count >= 16) break;
-                if (!Valid(device)) continue;
+                if (list.Count >= 16) return (list, false);
+                if (!Valid(device, out bool readFailed))
+                {
+                    complete &= !readFailed;
+                    continue;
+                }
                 list.Add(new RawGamepadDeviceInfo(
                     Canonical(device.NonRoamableId), device.DisplayName, device.HardwareVendorId,
                     device.HardwareProductId, device.ButtonCount, device.AxisCount, device.SwitchCount));
             }
         }
-        catch (Exception) { /* device enumeration unavailable; return only verified entries */ }
-        return list;
+        catch (Exception) { return (list, false); }
+        return (list, complete);
     }
 
     /// <summary>One on-demand, complete RawGameControllers identity snapshot for
@@ -204,8 +212,11 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
         return id.Any(char.IsControl) ? new string(id.Select(c => char.IsControl(c) ? '_' : c).ToArray()) : id;
     }
 
-    private static bool Valid(RawGameController device)
+    private static bool Valid(RawGameController device) => Valid(device, out _);
+
+    private static bool Valid(RawGameController device, out bool readFailed)
     {
+        readFailed = false;
         try
         {
             return !string.IsNullOrWhiteSpace(device.NonRoamableId) &&
@@ -214,6 +225,6 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
                 device.AxisCount is >= 0 and <= 64 &&
                 device.SwitchCount is >= 0 and <= 8;
         }
-        catch (Exception) { return false; }
+        catch (Exception) { readFailed = true; return false; }
     }
 }

@@ -44,13 +44,18 @@ namespace PaRuX.Views
                 (T("Skip Playnite", "Salta Playnite"), () => _ = TogglePlayniteSkipAsync()),
                 (T("Install Playnite (official release)", "Installa Playnite (versione ufficiale)"), () => _ = PlayniteInstallPlanAsync()),
                 (T("Open the Console Mode launcher", "Apri il launcher Console Mode"), () => App.MainWin?.ShowPlayniteLauncher(PlayniteLauncherAction.Open)),
-                (T("Test console mode", "Prova la modalità console"), () => _ = TestConsoleModeAsync()));
+                (T("Test console mode", "Prova la modalità console"), () => _ = TestConsoleModeAsync()),
+                (T("Open controller button settings", "Apri impostazioni pulsanti del controller"), () =>
+                {
+                    ShowPadButtons();
+                    PadButtonsEnabledSwitch.Focus(FocusState.Programmatic);
+                }));
             AutomationProperties.SetAutomationId(section, PlayniteIdPrefix + "_Section");
             var card = (StackPanel)((Border)section.Children[1]).Child;
 
             if (card.Children.LastOrDefault() is StackPanel buttons)
             {
-                string[] ids = { "Refresh", "LaunchDesktop", "LaunchConsole", "Switch", "Skip", "Install", "OpenLauncher", "TestConsole" };
+                string[] ids = { "Refresh", "LaunchDesktop", "LaunchConsole", "Switch", "Skip", "Install", "OpenLauncher", "TestConsole", "ControllerSettings" };
                 for (int i = 0; i < buttons.Children.Count && i < ids.Length; i++)
                     AutomationProperties.SetAutomationId(buttons.Children[i], PlayniteIdPrefix + "_" + ids[i] + "_Button");
                 _plSkip = buttons.Children[4] as Button;
@@ -322,10 +327,11 @@ namespace PaRuX.Views
             try { theme = (await PlayniteClient.Current.GetThemeStatusAsync()).Value?.Component; }
             catch (Exception) { /* shown as "not checked yet" */ }
             bool displayChosen = !string.IsNullOrWhiteSpace(SettingsStore.Current.Data.ConsoleTargetDisplayId);
-            var pads = new System.Collections.Generic.List<string>();
-            try { foreach (var d in WindowsRawGamepadSource.ListDevices()) pads.Add(string.IsNullOrWhiteSpace(d.Name) ? "?" : d.Name); }
-            catch (Exception) { /* no pad enumeration available: reported as none found */ }
-            foreach (ConsoleReadinessRow row in ConsoleModeReadiness.Build(status.Component, theme, displayChosen, pads, T))
+            var padInventory = WindowsRawGamepadSource.ReadSetupInventory();
+            string[] pads = padInventory.Devices.Select(d => string.IsNullOrWhiteSpace(d.Name)
+                ? T("Unnamed controller", "Controller senza nome") : d.Name).ToArray();
+            foreach (ConsoleReadinessRow row in ConsoleModeReadiness.Build(status.Component, theme, displayChosen,
+                pads, T, controllerInventoryComplete: padInventory.Complete))
             {
                 if (row.Id == "Playnite") continue;   // already shown as the Playnite component row above
                 string mark = row.State switch { ConsoleReadinessState.Ok => "[OK] ", ConsoleReadinessState.Missing => "[x] ", ConsoleReadinessState.Skipped => "[-] ", _ => "[!] " };

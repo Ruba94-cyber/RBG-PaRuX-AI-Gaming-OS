@@ -1,3 +1,8 @@
+## 2026-12-10 -- Make controller evidence actionable in Playnite setup
+
+- This commit (base `8e0a671`) separates complete and partial Windows controller observations without changing the existing device list or routing. The owner can open existing controller button settings directly from Playnite setup; this does not launch Playnite or change a binding.
+- Twenty-seven named managed readiness cases including five new cases passed, plus seven plan contracts. Native controller hot-plug, WinUI focus, physical input and actual Playnite: NOT RUN.
+
 ## 2026-12-10 -- Explain Corporate access for an exact recorded pairing
 
 - This commit (base `4060484`) adds an explicit desktop-owner-only read of recorded Corporate policy for a selected pairing, bound to its exact creation time and bracketed by registry revision and expiry. The result is not live connectivity, changes no role or permission and returns no credential or network address.
