@@ -1,3 +1,16 @@
+## 2026-12-10 -- Align selective review ranges with the previewed result
+
+- This commit (base `1f2e55d`) computes result line
+  ranges from the original cursor and accepted edits.
+  Rejected changes no longer shift the labels. Invalid
+  ranges are withheld; review decisions, permissions,
+  and file-write behavior are unchanged.
+- 12 compiled allowlisted in-memory checks and seven
+  plan contracts passed. Four cases failed on baseline.
+  Exact preview comparisons covered start and EOF
+  insertions and zero-length deletion anchors. Native
+  WinUI and a real file application were NOT RUN.
+
 ## 2026-12-10 -- Preserve honest media search completeness
 
 - This commit (base `330b12b`) retains verified listings

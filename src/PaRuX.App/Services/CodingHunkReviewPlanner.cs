@@ -203,6 +203,7 @@ namespace PaRuX.Services
         }
 
         /// <summary>Returns every added and removed line from the accepted blocks, or nothing.
+        /// Result-side ranges describe the accepted subset, not the full task diff.
         /// Unchanged context and Git header labels are excluded; invisible whitespace
         /// and literal backslashes are escaped only for display.</summary>
         public static string? FormatAcceptedChanges(
@@ -215,12 +216,23 @@ namespace PaRuX.Services
 
             var body = new StringBuilder();
             var accepted = new HashSet<string>(plan.Accepted.Select(h => h.Id), StringComparer.Ordinal);
+            long acceptedDelta = 0;
             for (int index = 0; index < hunks.Count; index++)
             {
                 CodingReviewHunk hunk = hunks[index];
                 if (!accepted.Contains(hunk.Id)) continue;
+                if (hunk.OldCount < 0 || hunk.NewCount < 0) return null;
+
+                // Match the preview's preimage cursor. An empty Git range names
+                // the preceding line (zero at the file start), unlike a nonempty one.
+                long sourceOffset = hunk.OldCount == 0 ? hunk.OldStart : (long)hunk.OldStart - 1;
+                long resultOffset = sourceOffset + acceptedDelta;
+                if (sourceOffset < 0 || resultOffset < 0 || resultOffset + hunk.NewCount > int.MaxValue)
+                    return null;
+                long resultStart = resultOffset + (hunk.NewCount == 0 ? 0 : 1);
                 body.Append(CultureInfo.InvariantCulture,
-                    $"#{index + 1}  @@ -{hunk.OldStart},{hunk.OldCount} +{hunk.NewStart},{hunk.NewCount} @@");
+                    $"#{index + 1}  @@ -{hunk.OldStart},{hunk.OldCount} +{resultStart},{hunk.NewCount} @@");
+                acceptedDelta += (long)hunk.NewCount - hunk.OldCount;
                 bool hasChange = false;
                 ReadOnlySpan<char> remaining = hunk.Text.AsSpan();
                 while (!remaining.IsEmpty)
