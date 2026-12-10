@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using PaRuX.Services;
+using PaRuX.Models;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -26,6 +27,39 @@ public sealed class CodingSelectiveHunkApplyServiceTests : IDisposable
 
     public CodingSelectiveHunkApplyServiceTests() =>
         Directory.CreateDirectory(_root);
+
+    [Fact]
+    public void Selective_review_requires_exact_chat_card_task_and_loaded_anchor()
+    {
+        var message = new ChatMessage { MessageId = "message", CodeTaskId = "task" };
+        var owner = new Conversation { Messages = [message] };
+        var anchor = new object();
+        var claim = new CodingSelectiveHunkReviewOwnership(owner, message, "task", anchor);
+
+        Assert.True(claim.Matches(owner, anchor));
+        Assert.False(claim.Matches(new Conversation { Id = owner.Id, Messages = [message] }, anchor));
+        Assert.False(claim.Matches(owner, null));
+        Assert.False(claim.Matches(owner, new object()));
+        message.CodeTaskId = "TASK";
+        Assert.False(claim.Matches(owner, anchor));
+        message.CodeTaskId = "task";
+        owner.Messages[0] = new ChatMessage { MessageId = message.MessageId, CodeTaskId = "task" };
+        Assert.False(claim.Matches(owner, anchor));
+    }
+
+    [Fact]
+    public void Selective_review_invalidation_is_sticky_even_after_return_to_the_same_chat()
+    {
+        var message = new ChatMessage { CodeTaskId = "task" };
+        var owner = new Conversation { Messages = [message] };
+        var anchor = new object();
+        var claim = new CodingSelectiveHunkReviewOwnership(owner, message, "task", anchor);
+
+        Assert.True(claim.Matches(owner, anchor));
+        claim.Invalidate(); // ConversationChanged or Unloaded, even if the same references return.
+        Assert.False(claim.Matches(owner, anchor));
+        Assert.True(new CodingSelectiveHunkReviewOwnership(owner, message, "task", anchor).Matches(owner, anchor));
+    }
 
     private static string Sha(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

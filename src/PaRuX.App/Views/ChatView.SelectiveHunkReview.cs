@@ -25,14 +25,27 @@ namespace PaRuX.Views
         /// </summary>
         private async Task ReviewSingleFileHunksAsync(ChatMessage message, Button trigger)
         {
-            if (string.IsNullOrWhiteSpace(message.CodeTaskId)) return;
-            string taskId = message.CodeTaskId;
-            trigger.IsEnabled = false;
+            ChatSession session = ChatSession.Current;
+            if (message.CodeTaskId is not string taskId || string.IsNullOrWhiteSpace(taskId)
+                || CurrentAnchor() is not XamlRoot anchor)
+                return;
+            var ownership = new CodingSelectiveHunkReviewOwnership(session.Conversation, message, taskId, anchor);
+            XamlRoot? CurrentAnchor() => IsLoaded && trigger.IsLoaded ? trigger.XamlRoot : null;
+            bool IsCurrent() => ownership.Matches(session.Conversation, CurrentAnchor());
+            void OnAnchorUnloaded(object sender, RoutedEventArgs args) => ownership.Invalidate();
+
+            // Even returning to the same conversation object cannot revive an earlier review.
+            session.ConversationChanged += ownership.Invalidate;
+            trigger.Unloaded += OnAnchorUnloaded;
+            Unloaded += OnAnchorUnloaded;
             bool succeeded = false;
             try
             {
+                if (!IsCurrent()) return;
+                trigger.IsEnabled = false;
                 (bool admitted, string? verified) =
                     await GetFreshCodingTaskApplyApprovalAsync(taskId);
+                if (!IsCurrent()) return;
                 if (!admitted || string.IsNullOrWhiteSpace(verified))
                 {
                     ShowTransientStatus(GameUi.T(
@@ -42,6 +55,7 @@ namespace PaRuX.Views
                 }
 
                 string? worktree = await ResolveTaskWorktreeAsync(taskId);
+                if (!IsCurrent()) return;
                 if (string.IsNullOrWhiteSpace(worktree) || !Directory.Exists(worktree))
                 {
                     ShowTransientStatus(GameUi.T("Task worktree is unavailable.",
@@ -50,6 +64,7 @@ namespace PaRuX.Views
                 }
                 AgentRepositorySetDto authority = await AgentOrchestratorClient.Current
                     .GetRepositorySetAsync(taskId, CancellationToken.None);
+                if (!IsCurrent()) return;
                 if (authority.Repositories is null || authority.Repositories.Count != 1)
                 {
                     ShowTransientStatus(GameUi.T(
@@ -77,6 +92,7 @@ namespace PaRuX.Views
 
                 string? initialFingerprint = await FingerprintReviewedTaskDiffAsync(
                     authority, worktree, false, CancellationToken.None);
+                if (!IsCurrent()) return;
                 if (string.IsNullOrWhiteSpace(initialFingerprint) ||
                     !string.Equals(initialFingerprint, verified, StringComparison.Ordinal))
                 {
@@ -86,6 +102,7 @@ namespace PaRuX.Views
                 }
                 IReadOnlyList<string>? changed = await CodingHunkReviewDiffReader
                     .ChangedPathsAsync(worktree, CancellationToken.None);
+                if (!IsCurrent()) return;
                 if (changed is null || changed.Count == 0)
                 {
                     ShowTransientStatus(GameUi.T(
@@ -105,7 +122,7 @@ namespace PaRuX.Views
                 filePicker.SelectedIndex = 0;
                 var chooseFile = new ContentDialog
                 {
-                    XamlRoot = trigger.XamlRoot,
+                    XamlRoot = anchor,
                     Title = GameUi.T("Review individual changes", "Rivedi singole modifiche"),
                     Content = new StackPanel
                     {
@@ -127,12 +144,13 @@ namespace PaRuX.Views
                     DefaultButton = ContentDialogButton.Close
                 };
                 AutomationProperties.SetAutomationId(chooseFile, "Chat_CodingTask_HunkChooseDialog");
-                if (await chooseFile.ShowAsync() != ContentDialogResult.Primary) return;
+                if (await chooseFile.ShowAsync() != ContentDialogResult.Primary || !IsCurrent()) return;
                 if (filePicker.SelectedItem is not ComboBoxItem { Tag: string relativePath })
                     return;
 
                 CodingHunkDiffRead fetched = await CodingHunkReviewDiffReader.ReadAsync(
                     worktree, relativePath, CancellationToken.None);
+                if (!IsCurrent()) return;
                 if (!fetched.Ready || fetched.Diff is null
                     || fetched.Hunks.Count is < 1 or > 40)
                 {
@@ -197,7 +215,7 @@ namespace PaRuX.Views
                 }
                 var reviewDialog = new ContentDialog
                 {
-                    XamlRoot = trigger.XamlRoot,
+                    XamlRoot = anchor,
                     Title = GameUi.T("Choose exact code blocks", "Scegli i blocchi di codice"),
                     Content = new ScrollViewer
                     {
@@ -209,7 +227,7 @@ namespace PaRuX.Views
                     DefaultButton = ContentDialogButton.Close
                 };
                 AutomationProperties.SetAutomationId(reviewDialog, "Chat_CodingTask_HunkReviewDialog");
-                if (await reviewDialog.ShowAsync() != ContentDialogResult.Primary) return;
+                if (await reviewDialog.ShowAsync() != ContentDialogResult.Primary || !IsCurrent()) return;
 
                 CodingReviewChoice[] decisions = fetched.Hunks.Select((h, i) =>
                     new CodingReviewChoice(h.Id,
@@ -232,6 +250,7 @@ namespace PaRuX.Views
                 CodingHunkPreviewResult candidate = await Task.Run(() =>
                     CodingSelectiveHunkApplyService.PreparePreview(
                         targetRoot, relativePath, fetched.Diff, decisions));
+                if (!IsCurrent()) return;
                 if (!candidate.Ready || candidate.CandidateSha256 is null)
                 {
                     ShowTransientStatus(GameUi.T("Selective preview was refused: ",
@@ -241,7 +260,7 @@ namespace PaRuX.Views
 
                 var confirmation = new ContentDialog
                 {
-                    XamlRoot = trigger.XamlRoot,
+                    XamlRoot = anchor,
                     Title = GameUi.T("Apply only these approved blocks?",
                         "Applicare solo i blocchi approvati?"),
                     Content = new ScrollViewer
@@ -275,13 +294,15 @@ namespace PaRuX.Views
                     DefaultButton = ContentDialogButton.Close
                 };
                 AutomationProperties.SetAutomationId(confirmation, "Chat_CodingTask_HunkConfirmDialog");
-                if (await confirmation.ShowAsync() != ContentDialogResult.Primary) return;
+                if (await confirmation.ShowAsync() != ContentDialogResult.Primary || !IsCurrent()) return;
 
                 // No GUI-stored receipt or stale card may authorize a write.
                 (bool nowApproved, string? nowVerified) =
                     await GetFreshCodingTaskApplyApprovalAsync(taskId);
+                if (!IsCurrent()) return;
                 AgentRepositorySetDto currentAuthority = await AgentOrchestratorClient.Current
                     .GetRepositorySetAsync(taskId, CancellationToken.None);
+                if (!IsCurrent()) return;
                 string currentRoot = AgentRepositoryApplyAuthority.RequireSinglePrimaryRoot(
                     currentAuthority, taskId);
                 string? freshOriginal = ShadowWorkspaceService.IsShadowRepository(currentRoot)
@@ -289,8 +310,10 @@ namespace PaRuX.Views
                     : currentRoot;
                 string? newFingerprint = await FingerprintReviewedTaskDiffAsync(
                     currentAuthority, worktree, false, CancellationToken.None);
+                if (!IsCurrent()) return;
                 CodingHunkDiffRead freshDiff = await CodingHunkReviewDiffReader.ReadAsync(
                     worktree, relativePath, CancellationToken.None);
+                if (!IsCurrent()) return;
                 if (!freshDiff.Ready || !CodingSelectiveHunkAdmissionPolicy.Allows(
                     nowApproved, verified, nowVerified,
                     initialFingerprint, newFingerprint,
@@ -306,6 +329,7 @@ namespace PaRuX.Views
                 CodingHunkPreviewResult freshCandidate = await Task.Run(() =>
                     CodingSelectiveHunkApplyService.PreparePreview(
                         targetRoot, relativePath, fetched.Diff, decisions));
+                if (!IsCurrent()) return;
                 if (!freshCandidate.Ready
                     || !string.Equals(freshCandidate.PreimageSha256,
                         candidate.PreimageSha256, StringComparison.Ordinal)
@@ -318,33 +342,42 @@ namespace PaRuX.Views
                     return;
                 }
 
+                // Navigation after dispatch cannot cancel an already-authorized transaction.
+                if (!IsCurrent()) return;
                 CodingSelectiveHunkApplyResult result = await Task.Run(() =>
                     CodingSelectiveHunkApplyService.Apply(
                         targetRoot, relativePath, fetched.Diff, decisions,
                         candidate.PreimageSha256, candidate.CandidateSha256,
                         explicitOneShotApproval: true));
                 succeeded = result.Applied;
-                ChatSession.Current.AppendAssistantNotice(
+                if (!IsCurrent()) return;
+                session.AppendAssistantNotice(
                     "**PaRuX selective code review** — " + result.Explanation
                     + "\n\n" + relativePath
                     + "\n\n" + GameUi.T("Selected subset must be tested after apply.",
                         "La selezione parziale deve essere testata dopo l'applicazione."));
+                if (!IsCurrent()) return;
                 ShowTransientStatus(result.Applied
                     ? GameUi.T("Selected blocks applied. Re-run tests before continuing.",
                         "Blocchi selezionati applicati. Riesegui i test prima di continuare.")
                     : result.Explanation);
-                if (!result.Applied && !string.IsNullOrWhiteSpace(result.UnresolvedRecoveryPath))
+                if (IsCurrent() && !result.Applied && !string.IsNullOrWhiteSpace(result.UnresolvedRecoveryPath))
                     await ResolveUnresolvedShadowRecoveryAsync(
-                        trigger.XamlRoot, targetRoot, result.UnresolvedRecoveryPath);
+                        anchor, targetRoot, result.UnresolvedRecoveryPath, IsCurrent);
             }
             catch (Exception ex)
             {
                 Log.Write("Selective hunk review refused: " + ex.GetType().Name);
+                if (!IsCurrent()) return;
                 ShowTransientStatus(GameUi.T("Selective review was not completed. No success is claimed.",
                     "Revisione selettiva non completata. Nessuna riuscita confermata."));
             }
             finally
             {
+                session.ConversationChanged -= ownership.Invalidate;
+                trigger.Unloaded -= OnAnchorUnloaded;
+                Unloaded -= OnAnchorUnloaded;
+                // This is the operation's original button, not the current chat.
                 trigger.IsEnabled = !succeeded;
                 if (succeeded)
                     trigger.Content = GameUi.T("Selected hunks applied — run tests",

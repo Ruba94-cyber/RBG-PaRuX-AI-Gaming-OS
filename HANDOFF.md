@@ -1,3 +1,18 @@
+## 2026-12-10 -- Bind selective code review to its original Chat surface
+
+- This commit (base `76d064a4`) binds selective hunk
+  review and its opt-in recovery path to the exact active
+  conversation, message, task and attached surface. An observed
+  departure invalidates the confirmation even after returning
+  to the original chat. A dispatched write retains its journal;
+  the new chat does not receive its outcome or recovery controls.
+  Existing Core diff and receipt authorization are unchanged.
+- 37 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Two isolated exact binding
+  fixtures also passed and the four changed C# sources parsed.
+  Native WinUI, actual dialog lifecycle and write during
+  navigation are NOT RUN.
+
 ## 2026-12-10 -- Increase reference STL height by an exact amount from Chat
 
 - This commit (base `403c5be9`) adds a bounded positive

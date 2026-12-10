@@ -1595,10 +1595,11 @@ namespace PaRuX.Views
         /// a new attempt once the caller finishes.
         /// </summary>
         private async Task ResolveUnresolvedShadowRecoveryAsync(XamlRoot? xamlRoot, string originalRoot,
-            string journalDirectory)
+            string journalDirectory, Func<bool>? stillOwned = null)
         {
             IReadOnlyList<ShadowApplyRecoveryInspector.RecoveryAssessment> pending =
                 await Task.Run(() => ShadowApplyRecoveryService.ListPendingJournals(originalRoot));
+            if (stillOwned?.Invoke() == false) return;
             ShadowApplyRecoveryInspector.RecoveryAssessment? assessment = pending.FirstOrDefault(item =>
                 string.Equals(item.RecoveryDirectory, journalDirectory, StringComparison.OrdinalIgnoreCase));
             if (assessment == null)
@@ -1674,42 +1675,50 @@ namespace PaRuX.Views
             {
                 var openFolder = new Button { Content = ShadowRecoveryDialogModel.OpenFolderButtonText };
                 AutomationProperties.SetAutomationId(openFolder, "parux-recovery-open-folder");
-                openFolder.Click += async (_, _) => await OpenShadowRecoveryFolderAsync(folder);
+                openFolder.Click += async (_, _) =>
+                {
+                    if (stillOwned?.Invoke() != false)
+                        await OpenShadowRecoveryFolderAsync(folder, stillOwned);
+                };
                 actions.Children.Add(openFolder);
             }
             content.Children.Add(actions);
 
             await dialog.ShowAsync();
-            if (choice == null) return; // Cancel, Close or Escape: nothing was written or discarded.
+            if (choice == null || stillOwned?.Invoke() == false) return;
             ShadowRecoveryDialogModel.RecoveryChoice selected = choice.Value;
             if (selected == ShadowRecoveryDialogModel.RecoveryChoice.KeepCurrentFiles
                 && !await ConfirmKeepCurrentFilesAsync(xamlRoot))
             {
-                ShowTransientStatus(ShadowRecoveryDialogModel.KeepDeclinedText);
+                if (stillOwned?.Invoke() != false)
+                    ShowTransientStatus(ShadowRecoveryDialogModel.KeepDeclinedText);
                 return;
             }
 
+            if (stillOwned?.Invoke() == false) return;
             ShadowApplyRecoveryService.RestoreOutcome outcome = await Task.Run(() =>
                 selected == ShadowRecoveryDialogModel.RecoveryChoice.Restore
                     ? ShadowApplyRecoveryService.Restore(folder, originalRoot)
                     : ShadowApplyRecoveryService.DiscardJournalKeepingCurrentFiles(folder, originalRoot));
             string text = ShadowRecoveryDialogModel.DescribeOutcome(outcome, selected);
             Log.Write("Shadow apply recovery " + selected + ": success=" + outcome.Success + "; " + outcome.Message);
+            if (stillOwned?.Invoke() == false) return;
             ChatSession.Current.AppendAssistantNotice("**PaRuX recovery** — " + text);
-            ShowTransientStatus(text);
+            if (stillOwned?.Invoke() != false) ShowTransientStatus(text);
         }
 
-        private async Task OpenShadowRecoveryFolderAsync(string folder)
+        private async Task OpenShadowRecoveryFolderAsync(string folder, Func<bool>? stillOwned = null)
         {
             try
             {
-                if (!await global::Windows.System.Launcher.LaunchFolderPathAsync(folder))
+                if (!await global::Windows.System.Launcher.LaunchFolderPathAsync(folder) && stillOwned?.Invoke() != false)
                     ShowTransientStatus(T("Could not open the recovery folder.", "Impossibile aprire la cartella di ripristino."));
             }
             catch (Exception ex)
             {
                 Log.Write("Open shadow recovery folder failed: " + ex.Message);
-                ShowTransientStatus(T("Could not open the recovery folder.", "Impossibile aprire la cartella di ripristino."));
+                if (stillOwned?.Invoke() != false)
+                    ShowTransientStatus(T("Could not open the recovery folder.", "Impossibile aprire la cartella di ripristino."));
             }
         }
 

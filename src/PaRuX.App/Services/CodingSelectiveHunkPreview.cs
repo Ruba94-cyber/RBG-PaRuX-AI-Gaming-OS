@@ -3,9 +3,28 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
+using PaRuX.Models;
 
 namespace PaRuX.Services
 {
+    /// <summary>One UI review lifetime, independent of Core's workspace and write authorization.</summary>
+    internal sealed class CodingSelectiveHunkReviewOwnership(
+        Conversation owner, ChatMessage message, string taskId, object anchor)
+    {
+        private int _invalidated;
+
+        public void Invalidate() => Interlocked.Exchange(ref _invalidated, 1);
+
+        public bool Matches(Conversation active, object? loadedAnchor) =>
+            Volatile.Read(ref _invalidated) == 0
+            && ReferenceEquals(owner, active)
+            && ReferenceEquals(anchor, loadedAnchor)
+            && string.Equals(message.CodeTaskId, taskId, StringComparison.Ordinal)
+            && active.Messages.Exists(item => ReferenceEquals(item, message))
+            && Volatile.Read(ref _invalidated) == 0;
+    }
+
     /// <summary>
     /// An in-memory proposed result, NOT a file mutation or permission to write it.
     /// A real executor must compare the preimage hash again, check workspace containment
