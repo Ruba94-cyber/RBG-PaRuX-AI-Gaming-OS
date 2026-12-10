@@ -1,3 +1,14 @@
+## 2026-12-10 -- Accept only an unambiguous update asset pair after the repository rename
+
+- This commit (base `bc4fa30`) binds the exact asset pair and pins
+  request construction to the canonical repository. Both exact names
+  were checked through GitHub metadata and resolved to repository
+  `1433574938`. The historical signed manifest scope, signer, helper
+  and explicit install authority are unchanged.
+- Thirty named source-linked cases and seven plan contracts passed.
+  Live release asset HTTP/redirects, signing and Windows install:
+  NOT RUN. No release or tag was published.
+
 ## 2026-12-10 -- Show observed whole-adapter VRAM use with its source
 
 - This commit (base `11afdd9`) uses the same admitted sample and

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -29,8 +28,15 @@ namespace PaRuX.Services
     public sealed class AppUpdateClient
     {
         internal const string GitHubUpdateTokenEnvironmentVariable = "PARUX_GITHUB_UPDATE_TOKEN";
-        private const string LatestReleaseApi =
-            "https://api.github.com/repos/Ruba94-cyber/PaRuX-AI-Gaming-OS/releases/latest";
+        // GitHub repository 1433574938 was renamed. Discovery uses the current
+        // name while its existing detached manifests retain the historical name.
+        private const string CurrentRepository = "Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS";
+        private const string LegacyRepository = SignedAppUpdateVerifier.Repository;
+        private const string LatestReleaseApi = "https://api.github.com/repos/" + CurrentRepository + "/releases/latest";
+        private const string CurrentAssetApi = "https://api.github.com/repos/" + CurrentRepository + "/releases/assets/";
+        private const string LegacyAssetApi = "https://api.github.com/repos/" + LegacyRepository + "/releases/assets/";
+        private const string CurrentBrowserDownloads = "https://github.com/" + CurrentRepository + "/releases/download/v";
+        private const string LegacyBrowserDownloads = "https://github.com/" + LegacyRepository + "/releases/download/v";
 
         public static AppUpdateClient Current { get; } = new AppUpdateClient();
         private static readonly HttpClient ApiHttp = CreateApiClient();
@@ -115,21 +121,13 @@ namespace PaRuX.Services
                     return status;
                 }
 
-                string expectedMsi = "PaRuX-" + latest + "-win-x64.msi";
-                string expectedEnvelope = "PaRuX-" + latest + "-win-x64.update.json";
-                IReadOnlyList<ReleaseAsset> assets = release.Assets ?? new List<ReleaseAsset>();
-                ReleaseAsset? msi = assets.FirstOrDefault(a =>
-                    string.Equals(a.Name, expectedMsi, StringComparison.Ordinal));
-                ReleaseAsset? envelope = assets.FirstOrDefault(a =>
-                    string.Equals(a.Name, expectedEnvelope, StringComparison.Ordinal));
-                if (msi == null || envelope == null
-                    || string.IsNullOrWhiteSpace(msi.BrowserDownloadUrl)
-                    || string.IsNullOrWhiteSpace(envelope.BrowserDownloadUrl))
+                if (SelectInstallerAssets(latest, release.Assets) is not { } assets)
                 {
                     status.SecureInstallerMessage =
-                        "The GitHub Release does not contain the expected versioned MSI + signed update envelope.";
+                        "The GitHub Release does not identify one exact, unambiguous versioned MSI and signed update envelope.";
                     return status;
                 }
+                (ReleaseAsset msi, ReleaseAsset envelope) = assets;
 
                 if (!ReleaseTrustAnchor.IsConfigured)
                 {
@@ -149,7 +147,7 @@ namespace PaRuX.Services
                 }
 
                 string envelopeJson = await DownloadSmallTextAsync(
-                    envelope.BrowserDownloadUrl, envelope.ApiUrl,
+                    CurrentBrowserDownloads + latest + "/" + envelope.Name, envelope.ApiUrl,
                     SignedAppUpdateVerifier.MaximumEnvelopeBytes, githubToken, ct).ConfigureAwait(false);
                 SignedAppUpdateVerification verification = SignedAppUpdateVerifier.Verify(
                     envelopeJson, ReleaseTrustAnchor.PublicKeyPem);
@@ -160,9 +158,7 @@ namespace PaRuX.Services
                 }
 
                 SignedAppUpdateManifest manifest = verification.Manifest;
-                if (!string.Equals(NormalizeVersion(manifest.Version), latest, StringComparison.Ordinal)
-                    || !UrisEqual(manifest.PackageUrl, msi.BrowserDownloadUrl)
-                    || (msi.Size > 0 && manifest.PackageSizeBytes != msi.Size))
+                if (!MatchesSignedInstallerAsset(latest, manifest, msi))
                 {
                     status.SecureInstallerMessage =
                         "Signed MSI manifest does not match the GitHub Release asset metadata.";
@@ -236,8 +232,11 @@ namespace PaRuX.Services
             AppUpdateInstallBoundary.ResolveProtectedHelperPath();
 
             SignedAppUpdateManifest manifest = release.SignedManifest;
-            Uri packageUri = new(manifest.PackageUrl, UriKind.Absolute);
-            string fileName = Uri.UnescapeDataString(Path.GetFileName(packageUri.AbsolutePath));
+            if (SignedAppUpdateVerifier.ValidateManifest(manifest) is not null)
+                throw new InvalidDataException("The selected signed MSI metadata is no longer valid.");
+            string version = NormalizeVersion(manifest.Version);
+            string fileName = "PaRuX-" + version + "-win-x64.msi";
+            string browserUrl = CurrentBrowserDownloads + version + "/" + fileName;
             string updateRoot = Path.Combine(
                 PaRuX.Contracts.PaRuXDataRoot.Path, "updates", "app");
             Directory.CreateDirectory(updateRoot);
@@ -250,7 +249,7 @@ namespace PaRuX.Services
 
                 string? githubToken = ReadGitHubUpdateToken();
                 using HttpRequestMessage request = CreateAssetDownloadRequest(
-                    manifest.PackageUrl, release.InstallerAssetApiUrl, githubToken);
+                    browserUrl, release.InstallerAssetApiUrl, githubToken);
                 using HttpResponseMessage response = await DownloadHttp.SendAsync(
                     request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
@@ -372,12 +371,21 @@ namespace PaRuX.Services
             return System.Text.Encoding.UTF8.GetString(memory.ToArray());
         }
 
-        private static HttpRequestMessage CreateAssetDownloadRequest(
+        internal static HttpRequestMessage CreateAssetDownloadRequest(
             string browserUrl, string? apiUrl, string? githubToken)
         {
-            string url = githubToken != null && !string.IsNullOrWhiteSpace(apiUrl) ? apiUrl! : browserUrl;
+            // Validate again at request construction, independently of any
+            // earlier candidate review. No supplied destination may redirect
+            // the initial bearer-authenticated request away from this repo.
+            ulong assetId = 0;
+            if (apiUrl is not null && !TryReadOfficialAssetId(apiUrl, out assetId))
+                throw new InvalidDataException("The update asset API destination is not the official repository.");
+            bool usePrivateAsset = githubToken is not null && assetId > 0;
+            string url = usePrivateAsset
+                ? CurrentAssetApi + assetId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : browserUrl;
             var request = new HttpRequestMessage(HttpMethod.Get, url);
-            if (githubToken != null && !string.IsNullOrWhiteSpace(apiUrl))
+            if (usePrivateAsset)
             {
                 request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
                 ApplyGitHubAuthorization(request, githubToken);
@@ -397,12 +405,76 @@ namespace PaRuX.Services
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", githubToken);
         }
 
-        private static bool UrisEqual(string left, string right)
+        internal static (ReleaseAsset Msi, ReleaseAsset Envelope)? SelectInstallerAssets(
+            string version, IReadOnlyList<ReleaseAsset>? assets)
         {
-            if (!Uri.TryCreate(left, UriKind.Absolute, out Uri? l)
-                || !Uri.TryCreate(right, UriKind.Absolute, out Uri? r)) return false;
-            return string.Equals(l.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped),
-                r.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped), StringComparison.Ordinal);
+            if (assets is null || !SignedAppUpdateVerifier.TryNormalizeMsiVersion(version, out string? canonical)
+                || !string.Equals(version, canonical, StringComparison.Ordinal)) return null;
+
+            string assetStem = "PaRuX-" + version + "-win-x64";
+            ReleaseAsset? msi = null, envelope = null;
+            foreach (ReleaseAsset? asset in assets)
+            {
+                if (asset is null) continue;
+                if (string.Equals(asset.Name, assetStem + ".msi", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (msi is not null || !Matches(asset, assetStem + ".msi", SignedAppUpdateVerifier.MaximumPackageBytes))
+                        return null;
+                    msi = asset;
+                }
+                else if (string.Equals(asset.Name, assetStem + ".update.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (envelope is not null || !Matches(asset, assetStem + ".update.json", SignedAppUpdateVerifier.MaximumEnvelopeBytes))
+                        return null;
+                    envelope = asset;
+                }
+            }
+
+            return msi is not null && envelope is not null
+                && TryReadOfficialAssetId(msi.ApiUrl, out ulong msiId)
+                && TryReadOfficialAssetId(envelope.ApiUrl, out ulong envelopeId)
+                && msiId != envelopeId ? (msi, envelope) : null;
+
+            bool Matches(ReleaseAsset asset, string name, long maxSize) =>
+                string.Equals(asset.Name, name, StringComparison.Ordinal)
+                && IsExpectedBrowserAsset(asset.BrowserDownloadUrl, version, name)
+                && TryReadOfficialAssetId(asset.ApiUrl, out _)
+                && asset.Size > 0 && asset.Size <= maxSize;
+        }
+
+        // Call after detached signature verification. A legacy signed URL and a current
+        // API-advertised browser URL can refer to the same exact build; never compare by
+        // suffix alone or let unsigned metadata broaden the signer's trusted namespace.
+        internal static bool MatchesSignedInstallerAsset(string version, SignedAppUpdateManifest manifest,
+            ReleaseAsset msi)
+        {
+            string name = "PaRuX-" + version + "-win-x64.msi";
+            return string.Equals(NormalizeVersion(manifest.Version), version, StringComparison.Ordinal)
+                && string.Equals(msi.Name, name, StringComparison.Ordinal)
+                && string.Equals(manifest.PackageUrl, LegacyBrowserDownloads + version + "/" + name, StringComparison.Ordinal)
+                && IsExpectedBrowserAsset(msi.BrowserDownloadUrl, version, name)
+                && manifest.PackageSizeBytes == msi.Size;
+        }
+
+        private static bool IsExpectedBrowserAsset(string raw, string version, string name)
+        {
+            string suffix = version + "/" + name;
+            return string.Equals(raw, CurrentBrowserDownloads + suffix, StringComparison.Ordinal)
+                || string.Equals(raw, LegacyBrowserDownloads + suffix, StringComparison.Ordinal);
+        }
+
+        private static bool TryReadOfficialAssetId(string? raw, out ulong assetId)
+        {
+            assetId = 0;
+            if (raw is null) return false;
+            string? prefix = raw.StartsWith(CurrentAssetApi, StringComparison.Ordinal) ? CurrentAssetApi
+                : raw.StartsWith(LegacyAssetApi, StringComparison.Ordinal) ? LegacyAssetApi : null;
+            if (prefix is null) return false;
+            ReadOnlySpan<char> id = raw.AsSpan(prefix.Length);
+            return id is { Length: > 0 and <= 20 } && id[0] != '0'
+                && id.IndexOfAnyExceptInRange('0', '9') < 0
+                && ulong.TryParse(id, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out assetId);
         }
 
         private static string NormalizeInstalledVersion(string value)
@@ -432,7 +504,14 @@ namespace PaRuX.Services
 
         private static HttpClient CreateDownloadClient()
         {
-            var client = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+            // The .NET handler drops an explicit Authorization header on a
+            // redirect. Do not configure default headers or handler credentials
+            // that could attach it again to the redirected CDN request.
+            var client = new HttpClient(new HttpClientHandler
+            {
+                AllowAutoRedirect = true,
+                UseDefaultCredentials = false
+            }) { Timeout = TimeSpan.FromMinutes(30) };
             client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("PaRuX", "1.0"));
             return client;
         }
@@ -446,7 +525,7 @@ namespace PaRuX.Services
             [JsonPropertyName("assets")] public List<ReleaseAsset>? Assets { get; set; } = new();
         }
 
-        private sealed class ReleaseAsset
+        internal sealed class ReleaseAsset
         {
             [JsonPropertyName("name")] public string Name { get; set; } = string.Empty;
             [JsonPropertyName("url")] public string? ApiUrl { get; set; }

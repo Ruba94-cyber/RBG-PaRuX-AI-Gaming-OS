@@ -1,0 +1,187 @@
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class AppUpdateAssetIdentityTests
+{
+    private const string Version = "5.0.1";
+    private const string Stem = "PaRuX-" + Version + "-win-x64";
+    private const string Repository = "Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS";
+    private const string LegacyRepository = SignedAppUpdateVerifier.Repository;
+    private const string Browser = "https://github.com/" + Repository + "/releases/download/v" + Version + "/";
+    private const string AssetApi = "https://api.github.com/repos/" + Repository + "/releases/assets/";
+    private const string LegacyBrowser = "https://github.com/" + LegacyRepository + "/releases/download/v" + Version + "/";
+    private const string LegacyAssetApi = "https://api.github.com/repos/" + LegacyRepository + "/releases/assets/";
+
+    [Fact]
+    public void One_exact_pair_is_admitted_independently_of_order_and_unrelated_assets()
+    {
+        AppUpdateClient.ReleaseAsset msi = Msi(), envelope = Envelope();
+        var pair = AppUpdateClient.SelectInstallerAssets(Version, [envelope, new() { Name = "release-notes.txt" }, msi]);
+        Assert.NotNull(pair);
+        Assert.Same(msi, pair.Value.Msi);
+        Assert.Same(envelope, pair.Value.Envelope);
+    }
+
+    [Theory]
+    [InlineData("duplicate-msi")]
+    [InlineData("duplicate-envelope")]
+    [InlineData("case-variant")]
+    [InlineData("same-asset-id")]
+    [InlineData("same-asset-id-across-aliases")]
+    [InlineData("wrong-browser-location")]
+    [InlineData("wrong-api-repository")]
+    [InlineData("size-unavailable")]
+    [InlineData("envelope-oversize")]
+    [InlineData("envelope-absent")]
+    [InlineData("noncanonical-version")]
+    public void Ambiguous_or_incomplete_published_candidates_are_not_admitted(string scenario)
+    {
+        AppUpdateClient.ReleaseAsset msi = Msi(), envelope = Envelope();
+        string version = Version;
+        AppUpdateClient.ReleaseAsset[] rows = [msi, envelope];
+        switch (scenario)
+        {
+            case "duplicate-msi": rows = [msi, envelope, Msi()]; break;
+            case "duplicate-envelope": rows = [msi, envelope, Envelope()]; break;
+            case "case-variant": rows = [msi, envelope, new() { Name = msi.Name.ToLowerInvariant() }]; break;
+            case "same-asset-id": envelope.ApiUrl = msi.ApiUrl; break;
+            case "same-asset-id-across-aliases": envelope.ApiUrl = LegacyAssetApi + "1"; break;
+            case "wrong-browser-location": envelope.BrowserDownloadUrl = Browser + "wrong.update.json"; break;
+            case "wrong-api-repository": envelope.ApiUrl = "https://api.github.com/repos/example/example/releases/assets/2"; break;
+            case "size-unavailable": msi.Size = 0; break;
+            case "envelope-oversize": envelope.Size = SignedAppUpdateVerifier.MaximumEnvelopeBytes + 1; break;
+            case "envelope-absent": rows = [msi]; break;
+            case "noncanonical-version": version = "05.0.1"; break;
+            default: throw new ArgumentOutOfRangeException(nameof(scenario));
+        }
+        Assert.Null(AppUpdateClient.SelectInstallerAssets(version, rows));
+    }
+
+    [Theory]
+    [InlineData("https://example.invalid/repos/example/example/releases/assets/1")]
+    [InlineData("http://api.github.com/repos/" + Repository + "/releases/assets/1")]
+    [InlineData("https://api.github.com/repos/example/example/releases/assets/1")]
+    [InlineData(AssetApi + "1?preview=1")]
+    [InlineData(AssetApi + "01")]
+    [InlineData(AssetApi + "1/")]
+    public void Authenticated_download_refuses_a_noncanonical_target_before_creating_a_request(string apiUrl)
+    {
+        // Request construction only: no transport, real credentials or redirects.
+        Assert.Throws<InvalidDataException>(() =>
+            AppUpdateClient.CreateAssetDownloadRequest(Msi().BrowserDownloadUrl, apiUrl, "fixture"));
+    }
+
+    [Fact]
+    public void Private_request_is_pinned_and_public_request_has_no_authorization()
+    {
+        AppUpdateClient.ReleaseAsset asset = Msi();
+        using HttpRequestMessage privateRequest =
+            AppUpdateClient.CreateAssetDownloadRequest(asset.BrowserDownloadUrl, asset.ApiUrl, "fixture");
+        using HttpRequestMessage publicRequest =
+            AppUpdateClient.CreateAssetDownloadRequest(asset.BrowserDownloadUrl, asset.ApiUrl, null);
+        Assert.Equal(asset.ApiUrl, privateRequest.RequestUri!.OriginalString);
+        Assert.Equal("Bearer", privateRequest.Headers.Authorization?.Scheme);
+        Assert.Equal(asset.BrowserDownloadUrl, publicRequest.RequestUri!.OriginalString);
+        Assert.Null(publicRequest.Headers.Authorization);
+    }
+
+    [Fact]
+    public async Task Discovery_keeps_an_ambiguous_release_informational_only()
+    {
+        using var handler = new DiscoveryFixture();
+        using var http = new HttpClient(handler);
+        AppReleaseStatus status = await AppUpdateClient.Current.CheckLatestAsync(http,
+            "https://example.invalid/release-fixture", null, "4.10.0", CancellationToken.None);
+        Assert.True(status.CheckSucceeded);
+        Assert.True(status.UpdateAvailable);
+        Assert.False(status.SecureInstallerReady);
+        Assert.Null(status.SignedManifest);
+        Assert.Contains("unambiguous", status.SecureInstallerMessage, StringComparison.Ordinal);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    private sealed class DiscoveryFixture : HttpMessageHandler
+    {
+        internal int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            string body = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                tag_name = "v" + Version,
+                assets = new[] { Msi(), Envelope(), Msi() }.Select(asset => new
+                {
+                    name = asset.Name, url = asset.ApiUrl, browser_download_url = asset.BrowserDownloadUrl, size = asset.Size
+                })
+            });
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Stated_historical_signed_identity_binds_to_exact_current_or_historical_release_metadata(bool legacy)
+    {
+        AppUpdateClient.ReleaseAsset msi = Msi(), envelope = Envelope();
+        if (legacy)
+        {
+            msi.ApiUrl = LegacyAssetApi + "1";
+            msi.BrowserDownloadUrl = LegacyBrowser + msi.Name;
+            envelope.ApiUrl = LegacyAssetApi + "2";
+            envelope.BrowserDownloadUrl = LegacyBrowser + envelope.Name;
+        }
+        Assert.NotNull(AppUpdateClient.SelectInstallerAssets(Version, [msi, envelope]));
+        SignedAppUpdateManifest manifest = Manifest(msi.Size);
+        Assert.Null(SignedAppUpdateVerifier.ValidateManifest(manifest));
+        Assert.True(AppUpdateClient.MatchesSignedInstallerAsset(Version, manifest, msi));
+
+        using HttpRequestMessage request =
+            AppUpdateClient.CreateAssetDownloadRequest(msi.BrowserDownloadUrl, msi.ApiUrl, "fixture");
+        Assert.Equal(AssetApi + "1", request.RequestUri!.OriginalString);
+        Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+    }
+
+    [Theory]
+    [InlineData("manifest-version")]
+    [InlineData("signed-current-namespace")]
+    [InlineData("advertised-basename")]
+    [InlineData("advertised-version")]
+    [InlineData("advertised-size")]
+    public void Alias_matching_does_not_weaken_the_signed_install_identity(string mismatch)
+    {
+        AppUpdateClient.ReleaseAsset msi = Msi();
+        SignedAppUpdateManifest manifest = Manifest(msi.Size);
+        switch (mismatch)
+        {
+            case "manifest-version": manifest.Version = "5.0.2"; break;
+            case "signed-current-namespace": manifest.PackageUrl = Browser + msi.Name; break;
+            case "advertised-basename": msi.BrowserDownloadUrl = Browser + "other.msi"; break;
+            case "advertised-version": msi.BrowserDownloadUrl = msi.BrowserDownloadUrl.Replace("/v5.0.1/", "/v5.0.2/"); break;
+            case "advertised-size": msi.Size++; break;
+            default: throw new ArgumentOutOfRangeException(nameof(mismatch));
+        }
+        Assert.False(AppUpdateClient.MatchesSignedInstallerAsset(Version, manifest, msi));
+        if (mismatch == "signed-current-namespace") Assert.NotNull(SignedAppUpdateVerifier.ValidateManifest(manifest));
+    }
+
+    private static SignedAppUpdateManifest Manifest(long size) => new()
+    {
+        Version = Version, SourceCommit = new string('a', 40), PackageSha256 = new string('b', 64),
+        PackageUrl = LegacyBrowser + Stem + ".msi", PackageSizeBytes = size,
+        IssuedUtc = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+    };
+
+    private static AppUpdateClient.ReleaseAsset Msi() => new()
+    {
+        Name = Stem + ".msi", BrowserDownloadUrl = Browser + Stem + ".msi", ApiUrl = AssetApi + "1", Size = 30_000
+    };
+
+    private static AppUpdateClient.ReleaseAsset Envelope() => new()
+    {
+        Name = Stem + ".update.json", BrowserDownloadUrl = Browser + Stem + ".update.json", ApiUrl = AssetApi + "2", Size = 900
+    };
+}
