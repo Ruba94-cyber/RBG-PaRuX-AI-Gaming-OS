@@ -171,6 +171,76 @@ public sealed class ConsoleSupportAppLifecycleTests
         await next.EndAsync().WaitAsync(Timeout);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unconfirmed_early_stop_is_retried_only_at_final_exit(bool finalConfirms)
+    {
+        var lifecycle = new ConsoleSupportAppLifecycle(_ => { });
+        int stops = 0;
+        var session = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(true), NoOp, () => Task.FromResult(++stops == 2 && finalConfirms)));
+
+        Assert.False(await session.TryEndAfterStartupAsync(() => true));
+        Assert.False(await session.TryEndAfterStartupAsync(() => true));
+        Assert.Equal(1, stops);
+        Assert.Null(lifecycle.TryBegin(_ => Task.FromResult(true), NoOp, Confirmed));
+
+        var ending = session.EndAsync(retryUnconfirmedEarlyStop: true);
+        Assert.Same(ending, session.EndAsync(retryUnconfirmedEarlyStop: true));
+        await ending.WaitAsync(Timeout);
+        Assert.Equal(2, stops);
+        Assert.Equal(finalConfirms, await session.TryEndAfterStartupAsync(() => true));
+        var next = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(false), NoOp, Confirmed));
+        await next.EndAsync().WaitAsync(Timeout);
+    }
+
+    [Fact]
+    public async Task Final_exit_waits_for_an_in_flight_early_stop_before_retrying()
+    {
+        var lifecycle = new ConsoleSupportAppLifecycle(_ => { });
+        var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int stops = 0;
+        var session = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(true), NoOp, () => Interlocked.Increment(ref stops) == 1 ? reply.Task : Confirmed()));
+
+        Task<bool> early = session.TryEndAfterStartupAsync(() => true);
+        Task final = session.EndAsync(retryUnconfirmedEarlyStop: true);
+        Assert.False(early.IsCompleted);
+        Assert.False(final.IsCompleted);
+        Assert.Equal(1, stops);
+        reply.SetResult(false);
+
+        Assert.False(await early.WaitAsync(Timeout));
+        await final.WaitAsync(Timeout);
+        Assert.Equal(2, stops);
+        Assert.True(await session.TryEndAfterStartupAsync(() => true));
+    }
+
+    [Fact]
+    public async Task Unknown_exit_does_not_retry_and_a_retired_session_cannot_stop_a_new_one()
+    {
+        var lifecycle = new ConsoleSupportAppLifecycle(_ => { });
+        var requests = new List<string>();
+        var old = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(true), NoOp, () => { requests.Add("old"); return Task.FromResult(false); }));
+
+        Assert.False(await old.TryEndAfterStartupAsync(() => true));
+        await old.EndAsync(retryUnconfirmedEarlyStop: false).WaitAsync(Timeout);
+        Assert.Equal(new[] { "old" }, requests);
+        var next = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(true), NoOp, () => { requests.Add("new"); return Confirmed(); }));
+
+        // A delayed callback from the previous watch cannot add or retarget cleanup.
+        await old.EndAsync(retryUnconfirmedEarlyStop: true).WaitAsync(Timeout);
+        Assert.False(await old.TryEndAfterStartupAsync(() => true));
+        Assert.Equal(new[] { "old" }, requests);
+
+        await next.EndAsync().WaitAsync(Timeout);
+        Assert.Equal(new[] { "old", "new" }, requests);
+    }
+
     [Fact]
     public async Task Early_release_never_queues_stop_behind_start_or_bypasses_the_live_game_guard()
     {
@@ -214,7 +284,8 @@ public sealed class ConsoleSupportAppLifecycleTests
         Assert.Contains("if (!consoleHandoffWatcher &&", view);
         Assert.Contains("mayReleaseOnOwnedDesktop: explicitRequest && result.Value.Outcome == \"started\"", view);
         Assert.Contains("support.TryEndAfterStartupAsync(() => CanReturn() && !GamingManager.Current.IsActive)", view);
-        int end = view.IndexOf("await support.EndAsync()", StringComparison.Ordinal);
+        Assert.Contains("outcome is PlayniteReturnWatchOutcome.Returned or PlayniteReturnWatchOutcome.SettledNoReturn", view);
+        int end = view.IndexOf("await support.EndAsync(retryUnconfirmedEarlyStop: confirmedConsoleExit)", StringComparison.Ordinal);
         int release = view.LastIndexOf("_playniteConsoleHandoffActive = false;", StringComparison.Ordinal);
         Assert.InRange(end, 0, release - 1);
     }

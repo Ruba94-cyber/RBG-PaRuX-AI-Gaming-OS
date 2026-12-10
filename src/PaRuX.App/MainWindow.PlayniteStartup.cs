@@ -213,6 +213,7 @@ public sealed partial class MainWindow
             : "Playnite closed, returning to PaRuX";
         _ = Task.Run(async () =>
         {
+            bool confirmedConsoleExit = false;
             try
             {
                 PlayniteReturnWatchOutcome outcome = await PlayniteReturnWatcher.RunAsync(
@@ -225,6 +226,8 @@ public sealed partial class MainWindow
                     releaseOnOwnedDesktopReplacement: mayReleaseOnOwnedDesktop && support is not null
                         ? () => support.TryEndAfterStartupAsync(() => CanReturn() && !GamingManager.Current.IsActive)
                         : null);
+                confirmedConsoleExit = consoleHandoffWatcher && CanReturn() &&
+                    outcome is PlayniteReturnWatchOutcome.Returned or PlayniteReturnWatchOutcome.SettledNoReturn;
                 if (outcome == PlayniteReturnWatchOutcome.Returned && CanReturn())
                     if (!_dispatcher.TryEnqueue(() => { if (CanReturn()) ReturnToPaRuXAfterPlaynite(); }))
                         Log.Write("Playnite return: the UI queue refused the request.");
@@ -238,7 +241,7 @@ public sealed partial class MainWindow
                     {
                         _ = RestoreConsolePowerProfileAsync();
                         _ = RestoreConsoleGameBarBlockAsync();
-                        if (support is not null) await support.EndAsync();
+                        if (support is not null) await support.EndAsync(retryUnconfirmedEarlyStop: confirmedConsoleExit);
                     }
                     finally
                     {

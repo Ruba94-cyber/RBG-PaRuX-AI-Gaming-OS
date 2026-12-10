@@ -1,3 +1,15 @@
+## 2026-12-10 -- Retry an unconfirmed helper stop only at a settled Console exit
+
+- This commit (base `87cd7f7`) retains the exact Console support-app
+  session after an unconfirmed early stop. While waiting it does not
+  repeat the request. A positively settled same-epoch Console exit
+  may make one final retry; a timeout or stale watcher cannot add
+  a stop. The existing scoped action remains unchanged.
+- Thirteen explicitly named inert lifecycle tests and seven plan
+  contracts passed. Native Playnite, helper processes, controller
+  and Windows return behavior: NOT RUN. Changes remain local while
+  the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Withdraw an obsolete model speed comparison before presentation
 
 - This commit (base `2eeae99`) binds the optional measured pair to a

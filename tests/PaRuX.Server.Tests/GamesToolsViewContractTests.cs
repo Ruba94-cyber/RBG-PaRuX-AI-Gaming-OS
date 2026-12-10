@@ -174,7 +174,7 @@ public sealed class GamesToolsViewContractTests
         // session's ordered cleanup (only dispatched starts require a matching stop).
         Assert.Contains("RestoreConsolePowerProfileAsync();", start, StringComparison.Ordinal);
         Assert.Contains("RestoreConsoleGameBarBlockAsync();", start, StringComparison.Ordinal);
-        Assert.Contains("await support.EndAsync()", start, StringComparison.Ordinal);
+        Assert.Contains("await support.EndAsync(retryUnconfirmedEarlyStop: confirmedConsoleExit)", start, StringComparison.Ordinal);
 
         // Reachable from the Games tools page, the Gaming-tab footer button, the command palette, sign-in start and the pad.
         Assert.Contains("OpenPlayniteAsync(PlayniteLauncherAction.Console)", Read("src", "PaRuX.App", "Views", "GamesToolsView.cs"), StringComparison.Ordinal);

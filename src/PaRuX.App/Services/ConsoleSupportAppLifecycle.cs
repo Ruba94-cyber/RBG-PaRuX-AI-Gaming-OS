@@ -59,7 +59,8 @@ internal sealed class ConsoleSupportAppLifecycle(Action<string> log)
         private readonly CancellationTokenSource _beforeDispatch = new();
         private readonly object _endGate = new();
         private readonly Task _startup;
-        private Task? _ending;
+        private Task<bool>? _earlyEnding;
+        private Task<bool>? _finalEnding;
         private bool _startDispatched;
 
         internal Session(ConsoleSupportAppLifecycle owner, Func<CancellationToken, Task<bool>> preflight,
@@ -71,28 +72,41 @@ internal sealed class ConsoleSupportAppLifecycle(Action<string> log)
             _startup = RunStartAsync(preflight, start);
         }
 
-        public Task EndAsync()
+        public Task EndAsync(bool retryUnconfirmedEarlyStop = false)
         {
-            lock (_endGate) return _ending ??= RunEndAsync();
+            lock (_endGate) return _finalEnding ??= RunFinalEndAsync(_earlyEnding, retryUnconfirmedEarlyStop);
+        }
+
+        private async Task<bool> RunFinalEndAsync(Task<bool>? early, bool retryUnconfirmedEarlyStop)
+        {
+            if (early is null) return await RunEndAsync(releaseOnFailure: true).ConfigureAwait(false);
+            if (await early.ConfigureAwait(false)) return true;
+            if (retryUnconfirmedEarlyStop)
+            {
+                // A verified Console exit can retry that exact session once.
+                return await RunEndAsync(releaseOnFailure: true).ConfigureAwait(false);
+            }
+            Release();
+            return false;
         }
 
         // A confirmed Desktop replacement is an early release, not a fully ended
         // Playnite session. Never enqueue its Stop behind a still-pending Start.
         public async Task<bool> TryEndAfterStartupAsync(Func<bool> canEndNow)
         {
-            Task ending;
+            Task<bool> ending;
             lock (_endGate)
             {
-                if (_ending is not null) ending = _ending;
+                if (_finalEnding is not null) ending = _finalEnding;
+                else if (_earlyEnding is not null) ending = _earlyEnding;
                 else
                 {
                     if (!_startup.IsCompleted || !canEndNow()) return false;
-                    ending = _ending = RunEndAsync();
+                    ending = _earlyEnding = RunEndAsync(releaseOnFailure: false);
                 }
             }
 
-            await ending.ConfigureAwait(false);
-            return true;
+            return await ending.ConfigureAwait(false);
         }
 
         private async Task RunStartAsync(Func<CancellationToken, Task<bool>> preflight, Func<Task> start)
@@ -118,7 +132,7 @@ internal sealed class ConsoleSupportAppLifecycle(Action<string> log)
             catch (Exception ex) { _log("Console support apps start failed: " + ex.GetType().Name); }
         }
 
-        private async Task RunEndAsync()
+        private async Task<bool> RunEndAsync(bool releaseOnFailure)
         {
             bool stopConfirmed = false;
             try
@@ -134,9 +148,15 @@ internal sealed class ConsoleSupportAppLifecycle(Action<string> log)
             catch (Exception ex) { _log("Console support apps stop not confirmed: " + ex.GetType().Name); }
             finally
             {
-                _beforeDispatch.Dispose();
-                _owner.Release(this);
+                if (stopConfirmed || releaseOnFailure) Release();
             }
+            return stopConfirmed;
+        }
+
+        private void Release()
+        {
+            _beforeDispatch.Dispose();
+            _owner.Release(this);
         }
     }
 }
