@@ -1,3 +1,16 @@
+## 2026-12-10 -- Preserve direct display restore points on partial topology
+
+- This commit (base `f520703`) requires complete display
+  inventory for direct mode admission, confirmation and
+  recovery. A partial omission is not proof of disconnection.
+  A matched mode without complete post-write topology does
+  not discard the journal. Rollback authority is unchanged.
+- Twenty-three explicitly named managed adapter checks and
+  seven plan contracts passed. Baseline reproduced an
+  incorrect cleared journal on partial omission. Two
+  sources parsed. Native display effects and full HDR/VRR
+  transactions were NOT RUN.
+
 ## 2026-12-10 -- Preserve an unconfirmed backup outcome for undecodable replies
 
 - This commit (base `bb67359`) makes an undecodable

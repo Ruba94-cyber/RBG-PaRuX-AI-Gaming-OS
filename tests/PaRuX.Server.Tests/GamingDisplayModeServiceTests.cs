@@ -23,12 +23,17 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
         public Func<DisplayModeEntry, DisplayModeEntry?>? RestoreReadback;
         public bool CurrentUnavailable;
         public Action? OnPermanentAccepted;
+        public Action? OnTemporaryAccepted;
         private bool _restoreAccepted;
         public DisplayModeEntry? Current(string id) =>
             CurrentUnavailable ? null :
                 _restoreAccepted && RestoreReadback is { } readback ? readback(Now) : Now;
-        public IReadOnlyList<DisplayModeEntry> Supported(string id) =>
-            FailEnumeration ? throw new InvalidOperationException("Display temporarily disconnected.") : Modes;
+        public Action? OnSupported;
+        public IReadOnlyList<DisplayModeEntry> Supported(string id)
+        {
+            OnSupported?.Invoke();
+            return FailEnumeration ? throw new InvalidOperationException("Display temporarily disconnected.") : Modes;
+        }
         public Action? OnTest;
         public bool Test(string id, DisplayModeEntry m) { Log.Add("test"); OnTest?.Invoke(); return Accept; }
         public bool ApplyTemporary(string id, DisplayModeEntry m)
@@ -37,6 +42,7 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
             Log.Add($"temp {m.Width}x{m.Height}@{m.RefreshRateHz}");
             _restoreAccepted = m.Width == 1920;
             Now = m;
+            OnTemporaryAccepted?.Invoke();
             return true;
         }
         public bool ApplyPermanent(string id, DisplayModeEntry m)
@@ -52,13 +58,131 @@ public sealed class GamingDisplayModeServiceTests : IDisposable
     private static void Crash(GamingDisplayModeService service, GamingDisplayModeChangeRequest request) => service.Request(request);
 
     private bool _monitorPresent = true;
+    private bool _topologyIncomplete;
     private bool _gamingFlag;
 
     private GamingDisplayModeService Make(FakeApi api, bool gaming = false, TimeSpan? timeout = null, TimeProvider? clock = null) =>
-        new(api, new GamingDisplayTopologyService(() => _monitorPresent
-                ? new[] { new GamingDisplayModeDto(Monitor, true, 0, 0, 1920, 1080, 60) }
-                : new[] { new GamingDisplayModeDto(@"\.\DISPLAY2", true, 0, 0, 1920, 1080, 60) }),
+        new(api, new GamingDisplayTopologyService(() => new GamingDisplayTopologyService.TopologyRead(
+                _monitorPresent
+                    ? new[] { new GamingDisplayModeDto(Monitor, true, 0, 0, 1920, 1080, 60) }
+                    : new[] { new GamingDisplayModeDto(@"\.\DISPLAY2", true, 0, 0, 1920, 1080, 60) },
+                _topologyIncomplete)),
             () => gaming || _gamingFlag, _record, timeout ?? TimeSpan.FromMinutes(5), clock);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Partial_topology_cannot_admit_or_finish_testing_a_display_write(bool duringTest)
+    {
+        var api = new FakeApi();
+        if (duringTest) api.OnTest = () => _topologyIncomplete = true;
+        else _topologyIncomplete = true;
+        using var service = Make(api);
+
+        if (duringTest)
+            Assert.Throws<InvalidOperationException>(() => service.Request(new(Monitor, 3840, 2160, 60)));
+        else
+            Assert.Throws<ArgumentException>(() => service.Request(new(Monitor, 3840, 2160, 60)));
+        Assert.Equal(duringTest ? new[] { "test" } : Array.Empty<string>(), api.Log);
+        Assert.False(File.Exists(_record));
+    }
+
+    [Fact]
+    public void Partial_topology_leaves_the_confirmed_target_unsaved_until_inventory_recovers()
+    {
+        var api = new FakeApi();
+        using var service = Make(api);
+        service.Request(new(Monitor, 3840, 2160, 60));
+        byte[] receipt = File.ReadAllBytes(_record);
+        api.Log.Clear();
+        _topologyIncomplete = true;
+
+        Assert.True(service.Confirm().Pending);
+        Assert.Empty(api.Log);
+        Assert.Equal(receipt, File.ReadAllBytes(_record));
+
+        _topologyIncomplete = false;
+        Assert.False(service.Confirm().Pending);
+        Assert.Equal("perm 3840x2160@60", Assert.Single(api.Log));
+        Assert.False(File.Exists(_record));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Partial_omission_never_discards_the_display_restore_point(bool restart)
+    {
+        var api = new FakeApi();
+        using var original = Make(api);
+        original.Request(new(Monitor, 3840, 2160, 60));
+        byte[] receipt = File.ReadAllBytes(_record);
+        api.Log.Clear();
+        _topologyIncomplete = true;
+        _monitorPresent = false;
+
+        using var restarted = restart ? Make(api) : null;
+        GamingDisplayModeService service = restarted ?? original;
+        if (restart) Assert.False(service.RecoverPendingAfterRestart());
+        else Assert.True(service.Revert().Pending);
+        Assert.True(service.Status().Pending);
+        Assert.Empty(api.Log);
+        Assert.Equal(receipt, File.ReadAllBytes(_record));
+
+        _topologyIncomplete = false;
+        _monitorPresent = true;
+        Assert.False(service.Revert().Pending);
+        Assert.Equal("temp 1920x1080@60", Assert.Single(api.Log));
+        Assert.False(File.Exists(_record));
+    }
+
+    [Fact]
+    public void A_partial_inventory_after_listing_restore_modes_still_blocks_the_write()
+    {
+        var api = new FakeApi();
+        using var service = Make(api);
+        service.Request(new(Monitor, 3840, 2160, 60));
+        byte[] receipt = File.ReadAllBytes(_record);
+        api.Log.Clear();
+        api.OnSupported = () => _topologyIncomplete = true;
+
+        Assert.True(service.Revert().Pending);
+        Assert.Empty(api.Log);
+        Assert.Equal(receipt, File.ReadAllBytes(_record));
+
+        api.OnSupported = null;
+        _topologyIncomplete = false;
+        Assert.False(service.Revert().Pending);
+        Assert.Equal("temp 1920x1080@60", Assert.Single(api.Log));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void A_partial_inventory_after_a_write_does_not_complete_display_verification(bool confirm, bool restart)
+    {
+        var api = new FakeApi();
+        using var original = Make(api);
+        original.Request(new(Monitor, 3840, 2160, 60));
+        byte[] receipt = File.ReadAllBytes(_record);
+        api.Log.Clear();
+        if (confirm) api.OnPermanentAccepted = () => _topologyIncomplete = true;
+        else api.OnTemporaryAccepted = () => _topologyIncomplete = true;
+
+        using var restarted = restart ? Make(api) : null;
+        GamingDisplayModeService service = restarted ?? original;
+        if (restart) Assert.False(service.RecoverPendingAfterRestart());
+        else Assert.True((confirm ? service.Confirm() : service.Revert()).Pending);
+        Assert.True(service.Status().Pending);
+        Assert.Equal(confirm ? "perm 3840x2160@60" : "temp 1920x1080@60", Assert.Single(api.Log));
+        Assert.Equal(receipt, File.ReadAllBytes(_record));
+
+        _topologyIncomplete = false;
+        api.OnPermanentAccepted = null;
+        api.OnTemporaryAccepted = null;
+        Assert.False((confirm ? service.Confirm() : service.Revert()).Pending);
+        Assert.False(File.Exists(_record));
+    }
 
     [Fact]
     public void Hot_unplugged_monitor_does_not_leave_the_change_pending_forever()

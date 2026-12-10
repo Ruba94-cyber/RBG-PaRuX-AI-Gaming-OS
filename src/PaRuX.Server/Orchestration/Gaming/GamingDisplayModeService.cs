@@ -86,7 +86,7 @@ public sealed class GamingDisplayModeService : IDisposable
                 throw new InvalidOperationException("Confirm or revert the pending display change first.");
 
             string id = request.DisplayId ?? string.Empty;
-            GamingDisplaySnapshotDto topology = _topology.Snapshot();
+            GamingDisplaySnapshotDto topology = _topology.SnapshotForMutation();
             GamingDisplayModeDto[] matchingDisplays = topology is { Supported: true }
                 ? topology.Displays.Where(d =>
                     string.Equals(d.DisplayId, id, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray()
@@ -121,7 +121,7 @@ public sealed class GamingDisplayModeService : IDisposable
             // enable HDR between the driver test and the session mode write.
             if (_gamingActive())
                 throw new InvalidOperationException("Leave Gaming before changing the display mode.");
-            GamingDisplaySnapshotDto latest = _topology.Snapshot();
+            GamingDisplaySnapshotDto latest = _topology.SnapshotForMutation();
             GamingDisplayModeDto[] currentDisplay = latest is { Supported: true }
                 ? latest.Displays.Where(d =>
                     string.Equals(d.DisplayId, id, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray()
@@ -169,7 +169,7 @@ public sealed class GamingDisplayModeService : IDisposable
             if (_applied is null)
                 throw new InvalidOperationException("A previous display mode must be restored before applying a new one.");
             string id = _pending.DisplayId;
-            if (!HasExactCurrentMode(id, _applied))
+            if (!HasCompleteTarget(id) || !HasExactCurrentMode(id, _applied))
             {
                 _lastMessage = "The pending display mode changed or could not be verified. It was not saved; the restore point was kept.";
                 return Status();
@@ -184,7 +184,7 @@ public sealed class GamingDisplayModeService : IDisposable
                 _lastMessage = "Windows could not save that mode. It is still unconfirmed; revert or retry before the timeout.";
                 return Status();
             }
-            if (!HasExactCurrentMode(id, _applied))
+            if (!HasExactCurrentMode(id, _applied) || !HasCompleteTarget(id))
             {
                 _lastMessage = "Windows accepted the save, but PaRuX could not verify the active display mode. The restore point was kept.";
                 return Status();
@@ -295,9 +295,24 @@ public sealed class GamingDisplayModeService : IDisposable
     {
         try
         {
-            var snapshot = _topology.Snapshot();
+            var snapshot = _topology.SnapshotForMutation();
             return snapshot.Supported && snapshot.Displays.Count > 0 &&
                 !snapshot.Displays.Any(d => string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private bool HasCompleteTarget(string displayId)
+    {
+        try
+        {
+            var snapshot = _topology.SnapshotForMutation();
+            return snapshot.Supported && snapshot.Displays.Any(d =>
+                string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -325,8 +340,12 @@ public sealed class GamingDisplayModeService : IDisposable
         {
             // A driver acknowledgement is not proof of the active mode. Keep
             // the journal unless a new read confirms the entire saved mode.
-            return _api.ApplyTemporary(record.DisplayId, record.Previous) &&
-                HasExactCurrentMode(record.DisplayId, record.Previous);
+            // The previous mode list is a separate driver call. Recheck
+            // topology after it so an incomplete result cannot authorize a write.
+            return HasCompleteTarget(record.DisplayId) &&
+                _api.ApplyTemporary(record.DisplayId, record.Previous) &&
+                HasExactCurrentMode(record.DisplayId, record.Previous) &&
+                HasCompleteTarget(record.DisplayId);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
             ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -344,8 +363,7 @@ public sealed class GamingDisplayModeService : IDisposable
             return false;
         try
         {
-            if (!_topology.Snapshot().Displays.Any(d =>
-                    string.Equals(d.DisplayId, record.DisplayId, StringComparison.OrdinalIgnoreCase)))
+            if (!HasCompleteTarget(record.DisplayId))
                 return false;
             return _api.Supported(record.DisplayId).Any(m =>
                 m.Width == record.Previous.Width && m.Height == record.Previous.Height &&
