@@ -16,7 +16,8 @@ public sealed partial class RagStore
         int maxResults,
         CancellationToken cancellationToken)
     {
-        if (_managedProviderResolver == null) return Retrieve(queryText, maxResults);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_managedProviderResolver == null) return RetrieveBaseline();
         if (string.IsNullOrWhiteSpace(queryText)) return new();
         maxResults = Math.Clamp(maxResults, 1, 64);
 
@@ -24,10 +25,11 @@ public sealed partial class RagStore
             .ResolveEmbeddingAsync(cancellationToken).ConfigureAwait(false);
         ResolvedRetrievalRerankerProvider reranker = await _managedProviderResolver
             .ResolveRerankerAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
 
         // Preserve the fully validated legacy/HNSW path when neither provider has changed.
         if (embedding.BaselineFallback && reranker.BaselineFallback)
-            return Retrieve(queryText, maxResults);
+            return RetrieveBaseline();
 
         string[] queryWords = Tokenize(queryText);
         float[]? queryEmbedding = null;
@@ -103,23 +105,33 @@ public sealed partial class RagStore
 
         return await ApplyResolvedRerankerAsync(
             queryText, candidates, maxResults, reranker, cancellationToken).ConfigureAwait(false);
+
+        List<RagChunkMatch> RetrieveBaseline()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            List<RagChunkMatch> results = Retrieve(queryText, maxResults);
+            cancellationToken.ThrowIfCancellationRequested();
+            return results;
+        }
     }
 
-    private async Task<List<RagChunkMatch>> ApplyResolvedRerankerAsync(
+    internal static async Task<List<RagChunkMatch>> ApplyResolvedRerankerAsync(
         string query,
         List<RagChunkMatch> candidates,
         int maxResults,
         ResolvedRetrievalRerankerProvider reranker,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!reranker.IsAvailable || candidates.Count == 0)
             return candidates.Take(maxResults).ToList();
         try
         {
+            List<string> texts = candidates.Select(candidate => candidate.Content).ToList();
+            cancellationToken.ThrowIfCancellationRequested();
             IReadOnlyList<float?> scores = await reranker.ScoreBatchAsync(
-                query,
-                candidates.Select(candidate => candidate.Content).ToList(),
-                cancellationToken).ConfigureAwait(false);
+                query, texts, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (scores.Count != candidates.Count) return candidates.Take(maxResults).ToList();
             List<RagChunkMatch> result = candidates
                 .Select((candidate, index) => new { Candidate = candidate, Score = scores[index] })
@@ -128,10 +140,15 @@ public sealed partial class RagStore
                 .Take(maxResults)
                 .Select(item => item.Candidate)
                 .ToList();
+            cancellationToken.ThrowIfCancellationRequested();
             return result.Count > 0 ? result : candidates.Take(maxResults).ToList();
         }
         catch (OperationCanceledException) { throw; }
-        catch { return candidates.Take(maxResults).ToList(); }
+        catch
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return candidates.Take(maxResults).ToList();
+        }
     }
 
     private async Task<PaRuX.Contracts.RagReindexReportDto> IndexSourceWithManagedProviderAsync(

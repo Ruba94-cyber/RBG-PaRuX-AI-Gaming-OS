@@ -1,3 +1,16 @@
+## 2026-12-10 -- Do not return retired managed reranker results
+
+- This commit (base `23adad3`) checks caller cancellation
+  at scoring admission and after scoring or failure.
+  Late scores and fallback candidates cannot replace a
+  cancelled reply. Baseline retrieval checks before and
+  after its synchronous fallback.
+- Five explicitly named inert reranker checks and seven
+  plan contracts passed. The baseline returned fallback
+  after pre-cancellation. Two sources parsed. Full hosted
+  SQLite retrieval and actual ONNX cancellation timing
+  were NOT RUN.
+
 ## 2026-12-10 -- Round-trip buffered Ollama assistant tool calls
 
 - This commit (base `6851221`) accepts the exact nested
