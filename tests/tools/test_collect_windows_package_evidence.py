@@ -71,6 +71,8 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             arguments.extend(["--corporate-not-before-utc", changes["cutoff"]])
         if "msi_cutoff" in changes:
             arguments.extend(["--msi-not-before-utc", changes["msi_cutoff"]])
+        if changes.get("rehash_candidate_artifacts"):
+            arguments.append("--rehash-candidate-artifacts")
         result = subprocess.run(arguments, capture_output=True, check=False, text=True, timeout=10)
         self.assertNotIn(str(self.root), result.stdout)
         self.assertNotIn("must-not-echo", result.stdout)
@@ -158,7 +160,7 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
                     self.assertEqual("NOT MATCHED", result["corporateWrapperReceipt"])
                     self.assertIsNone(result.get("corporateWrapperSha256"))
 
-    def collect_after_final_report(self, mutation, *, ignore_change_time=False):
+    def collect_after_final_report(self, mutation, *, ignore_change_time=False, rehash_candidate_artifacts=False):
         self.emit("wrapper.json", self.wrapper_receipt())
         module = runpy.run_path(str(SCRIPT))
         inventory = module["INVENTORY"]
@@ -183,7 +185,8 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         with patch.dict(internal, **replacements), patch.dict(inventory, measure=measure_then_mutate, **replacements):
             try:
                 return module["collect"](self.root / "candidate.json", "clean.json", "upgrade.json",
-                                         "corp.json", self.previous, corporate_wrapper_name="wrapper.json")
+                                         "corp.json", self.previous, corporate_wrapper_name="wrapper.json",
+                                         rehash_candidate_artifacts=rehash_candidate_artifacts)
             finally:
                 self.assertTrue(touched, "selected failure must happen after the wrapper was read")
 
@@ -309,6 +312,92 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         for name in ("candidate.json", "windows-msi.json", "corporate-portable.json",
                      "clean.json", "upgrade.json", "corp.json", "wrapper.json"):
             self.assertEqual(2, inputs.count(name))
+
+    def test_explicit_content_recheck_has_a_distinct_label_without_certifying_native_acceptance(self):
+        code, report = self.run_collector()
+        self.assertEqual(0, code)
+        self.assertEqual("METADATA ONLY", report["candidateArtifactRecheck"])
+        code, report = self.run_collector(rehash_candidate_artifacts=True)
+        self.assertEqual(0, code)
+        self.assertEqual("CONTENT HASH", report["candidateArtifactRecheck"])
+        self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
+        self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+        code, report = self.run_collector(names=False, rehash_candidate_artifacts=True)
+        self.assertEqual(1, code)
+        self.assertEqual("NOT RUN", report["candidateArtifactRecheck"])
+
+    def test_exact_artifact_recheck_detects_same_metadata_byte_edits_in_only_its_windows_lanes(self):
+        for target, rejected in (("candidate.msi", {"msiClean", "msiUpgrade"}),
+                                 ("candidate.zip", {"corporateSyntheticPackage"})):
+            with self.subTest(target=target):
+                package = self.root / target
+                original = package.read_bytes()
+
+                def mutate():
+                    before = package.stat()
+                    raw = package.read_bytes()
+                    package.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+                    os.utime(package, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+                cheap = self.collect_after_final_report(mutate, ignore_change_time=True)
+                self.assertEqual("REPORTS MATCHED", cheap["collectionStatus"])
+                self.assertEqual("METADATA ONLY", cheap["candidateArtifactRecheck"])
+                package.write_bytes(original)
+                checked = self.collect_after_final_report(
+                    mutate, ignore_change_time=True, rehash_candidate_artifacts=True
+                )
+                package.write_bytes(original)
+                self.assertEqual("INCONSISTENT", checked["collectionStatus"])
+                self.assertEqual("CONTENT HASH", checked["candidateArtifactRecheck"])
+                for key, lane in checked["lanes"].items():
+                    self.assertEqual("FAIL" if key in rejected else "PASS", lane["status"])
+                    self.assertEqual(key not in rejected, "reportSha256" in lane)
+                    if key in rejected:
+                        self.assertIn("candidate artifact changed before collection completed", lane["reasons"])
+                if target.endswith(".zip"):
+                    self.assertEqual("NOT MATCHED", checked["corporateWrapperReceipt"])
+                    self.assertIsNone(checked["corporateWrapperSha256"])
+                else:
+                    self.assertEqual("MATCHED SUPPLIED RECEIPT", checked["corporateWrapperReceipt"])
+
+    def test_final_content_recheck_hashes_each_bound_windows_candidate_once_and_never_android(self):
+        _android = self.artifact("android-apk", "candidate.apk", b"inert Android APK")
+        plan_path = self.root / "candidate.json"
+        document = json.loads(plan_path.read_text(encoding="utf-8-sig"))
+        document["artifacts"]["android-apk"] = {"path": "candidate.apk", "receipt": "android-apk.json"}
+        self.emit("candidate.json", document)
+        module = runpy.run_path(str(SCRIPT))
+        inventory = module["INVENTORY"]
+        measure = inventory["measure"]
+        reads = []
+
+        def count_measurements(path, *args, **kwargs):
+            reads.append(path.name)
+            return measure(path, *args, **kwargs)
+
+        internal = inventory["_inventory_with_observations"].__globals__
+        with patch.dict(internal, measure=count_measurements), patch.dict(inventory, measure=count_measurements):
+            report = module["collect"](plan_path, "clean.json", "upgrade.json", "corp.json",
+                                       self.previous, rehash_candidate_artifacts=True)
+        self.assertEqual("REPORTS MATCHED", report["collectionStatus"])
+        self.assertEqual(2, reads.count("candidate.msi"))
+        self.assertEqual(2, reads.count("candidate.zip"))
+        self.assertEqual(1, reads.count("candidate.apk"))
+        final_hash = max(i for i, name in enumerate(reads) if name in ("candidate.msi", "candidate.zip"))
+        self.assertLess(final_hash, max(i for i, name in enumerate(reads) if name == "corp.json"))
+
+    def test_absent_candidate_on_rehash_cancels_only_reports_that_depended_on_it(self):
+        report = self.collect_after_final_report(
+            lambda: (self.root / "candidate.zip").unlink(), rehash_candidate_artifacts=True
+        )
+        self.assertEqual("INCONSISTENT", report["collectionStatus"])
+        self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+        self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+        corporate = report["lanes"]["corporateSyntheticPackage"]
+        self.assertEqual("FAIL", corporate["status"])
+        self.assertNotIn("reportSha256", corporate)
+        self.assertEqual(["candidate artifact changed before collection completed"], corporate["reasons"])
+        self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
 
     def test_absent_reports_do_not_pass_and_upgrade_needs_independent_previous_identity(self):
         code, report = self.run_collector(names=False)

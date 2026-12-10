@@ -79,6 +79,16 @@ Add the same flag to the standalone MSI checker when using it. These are
 declared times, not proof of clock accuracy or separate native hosts. No
 file name or filesystem modification time substitutes for a run receipt.
 
+For an explicit second content measurement, add
+`--rehash-candidate-artifacts`. The collector rereads each Windows candidate
+used by a supplied, initially bound lane once: clean and upgrade share the
+same MSI read, and the Corporate ZIP has its own read. Android is not reread.
+An observed package mismatch rejects only the lanes using that package.
+The report records `candidateArtifactRecheck` as `CONTENT HASH` for a requested
+pass with bound lanes, `NOT RUN` if no such lane is available, or `METADATA ONLY`
+by default. This is a measurement method, not a verdict. Keep the input
+directory stable even in the more expensive mode; the rechecks are not atomic.
+
 The redacted output includes `reportSha256` for each checked report and
 `corporateWrapperSha256` when the optional receipt is matched. Keep the
 original bytes with the collection record rather than reformatting the JSON.

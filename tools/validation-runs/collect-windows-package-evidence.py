@@ -119,7 +119,7 @@ def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, re
 
 
 def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None,
-            corporate_wrapper_name=None, msi_cutoff=None):
+            corporate_wrapper_name=None, msi_cutoff=None, *, rehash_candidate_artifacts=False):
     inventory, witness = INVENTORY["_inventory_with_observations"](plan)
     root = witness.canonical_plan.parent
     eligible = {entry["distribution"]: checked_input(entry) for entry in inventory["artifacts"]}
@@ -193,6 +193,19 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     corporate = evaluate(corporate_name, corporate_lane, corporate_zip, check_corporate,
                          "candidate Corporate ZIP bytes and producer receipt did not match")
     lanes = {"msiClean": clean, "msiUpgrade": upgrade, corporate_lane: corporate}
+    bound_lanes = {}
+    if current is not None and (clean_name is not None or upgrade_name is not None):
+        bound_lanes["windows-msi"] = [key for key, name in (("msiClean", clean_name), ("msiUpgrade", upgrade_name))
+                                      if name is not None]
+    if corporate_zip is not None and corporate_name is not None:
+        bound_lanes["corporate-portable"] = [corporate_lane]
+    # Only distributions used by a supplied Windows lane are reread. Clean
+    # and upgrade share one MSI measurement. Follow the slow content pass with
+    # the normal bounded report/receipt reads and a final metadata observation.
+    drift = INVENTORY["_reobserve_inventory"](
+        witness, bound_lanes, rehash_small_inputs=False, rehash_artifacts=True
+    ) if rehash_candidate_artifacts and bound_lanes else {}
+
     # Recheck bounded report bytes, not just timestamps that may stay unchanged.
     # These are new observations, not an atomic report snapshot.
     for name, stamp, digest, lane_key, is_wrapper in observations:
@@ -216,17 +229,13 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     # Keep the initial inventory observation through the last report read. A
     # receipt or artifact drift invalidates only lanes that relied on it, while
     # a different plan cannot establish any lane's candidate identity.
-    bound_lanes = {}
-    if current is not None and (clean_name is not None or upgrade_name is not None):
-        bound_lanes["windows-msi"] = [key for key, name in (("msiClean", clean_name), ("msiUpgrade", upgrade_name))
-                                      if name is not None]
-    if corporate_zip is not None and corporate_name is not None:
-        bound_lanes["corporate-portable"] = [corporate_lane]
-    for distribution, changed in INVENTORY["_reobserve_inventory"](witness, bound_lanes).items():
+    for distribution, changes in INVENTORY["_reobserve_inventory"](witness, bound_lanes).items():
+        drift.setdefault(distribution, []).extend(changes)
+    for distribution, changed in drift.items():
         for lane_key in bound_lanes[distribution]:
             result = lanes[lane_key]
             result["status"] = "FAIL"
-            result["reasons"].extend(name + " changed before collection completed" for name in changed)
+            result["reasons"].extend(name + " changed before collection completed" for name in dict.fromkeys(changed))
             result.pop("reportSha256", None)
             result["timestampEvidence"] = "NOT AVAILABLE"
             if lane_key == corporate_lane and corporate_wrapper_name is not None:
@@ -238,6 +247,8 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         "schemaVersion": 1,
         "scope": "supplied Windows package acceptance report consistency only",
         "sourceCommit": inventory["sourceCommit"],
+        "candidateArtifactRecheck": "CONTENT HASH" if rehash_candidate_artifacts and bound_lanes
+            else "NOT RUN" if rehash_candidate_artifacts else "METADATA ONLY",
         "corporateWrapperReceipt": wrapper_receipt,
         "corporateWrapperSha256": wrapper_sha256,
         "collectionStatus": "REPORTS MATCHED" if statuses == {"PASS"} else
@@ -265,6 +276,8 @@ def main():
     parser.add_argument("--previous-msi-size-bytes", type=int)
     parser.add_argument("--corporate-not-before-utc", help="optional cutoff: YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--msi-not-before-utc", help="optional cutoff for both MSI lanes: YYYY-MM-DDTHH:MM:SSZ")
+    parser.add_argument("--rehash-candidate-artifacts", action="store_true",
+                        help="reread exact Windows candidate bytes for supplied lanes (slower, not atomic)")
     args = parser.parse_args()
     previous = None
     if args.previous_msi_sha256 is not None or args.previous_msi_size_bytes is not None:
@@ -283,7 +296,8 @@ def main():
         parser.error("invalid MSI UTC cutoff; use YYYY-MM-DDTHH:MM:SSZ")
     try:
         result = collect(args.candidate_plan, args.msi_clean, args.msi_upgrade, args.corporate, previous, cutoff,
-                         args.corporate_lane_receipt, msi_cutoff)
+                         args.corporate_lane_receipt, msi_cutoff,
+                         rehash_candidate_artifacts=args.rehash_candidate_artifacts)
     except (OSError, ValueError, RuntimeError):
         print(json.dumps({"schemaVersion": 1, "collectionStatus": "BLOCKED",
                           "reason": "candidate plan is missing, unreadable, or invalid"}))

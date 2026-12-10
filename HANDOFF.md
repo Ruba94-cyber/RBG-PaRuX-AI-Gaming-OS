@@ -1,3 +1,8 @@
+## 2026-12-10 -- Rehash exact Windows artifacts in the package report collector on request
+
+- This commit (base `585b838`) adds an opt-in second content measurement to the Windows package collector. Dependent lanes lose credit if the exact MSI or ZIP changed, without rehashing Android or re-reading the same MSI within the second pass. Default metadata-only behavior remains explicit.
+- All twenty-nine offline package collector fixtures, including four new checks, passed, plus seven plan contracts. Native Windows, real MSI/ZIP lifecycle and signing: NOT RUN.
+
 ## 2026-12-10 -- Identify the exact reviewed workflow step on Android
 
 - This commit (base `78249da`) retains the bounded reviewed step label alongside the exact paired queue receipt and existing status. New workflow versions or later tasks cannot substitute the label; unsafe and missing names keep the existing numbered display. No permissions, requests or dispatch changes.
