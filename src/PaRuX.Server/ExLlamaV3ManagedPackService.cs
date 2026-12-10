@@ -84,9 +84,13 @@ public sealed class ExLlamaV3ManagedPackService
         return python;
     }
 
-    public async Task<IReadOnlyList<ExLlamaV3PackOption>> ListAvailableAsync(CancellationToken ct)
+    public Task<IReadOnlyList<ExLlamaV3PackOption>> ListAvailableAsync(CancellationToken ct) =>
+        ListAvailableAsync(ct, admission: null);
+
+    internal async Task<IReadOnlyList<ExLlamaV3PackOption>> ListAvailableAsync(
+        CancellationToken ct, RuntimeDependencyInternetAdmission? admission)
     {
-        List<RuntimeReleaseInfo> releases = await GetReleasesAsync(ct).ConfigureAwait(false);
+        List<RuntimeReleaseInfo> releases = await GetReleasesAsync(ct, admission).ConfigureAwait(false);
         string? active = GetActiveTag();
         var result = new List<ExLlamaV3PackOption>();
         foreach (RuntimeReleaseInfo release in releases)
@@ -205,11 +209,14 @@ public sealed class ExLlamaV3ManagedPackService
     private string VenvRoot(string tag) => Path.Combine(PackageRoot(tag), "venv");
     private string ActiveStatePath => Path.Combine(_root, "active-version.txt");
 
-    private async Task<List<RuntimeReleaseInfo>> GetReleasesAsync(CancellationToken ct)
+    private async Task<List<RuntimeReleaseInfo>> GetReleasesAsync(CancellationToken ct,
+        RuntimeDependencyInternetAdmission? admission = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get,
             $"https://api.github.com/repos/{ExLlamaV3BuildCatalog.Owner}/{ExLlamaV3BuildCatalog.Repo}/releases?per_page=10");
-        using HttpResponseMessage response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+        using HttpResponseMessage response = await (admission is null
+            ? _http.SendAsync(request, ct)
+            : admission.Start(() => _http.SendAsync(request, ct))).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         return RuntimeBuildCatalog.ParseReleases(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
     }

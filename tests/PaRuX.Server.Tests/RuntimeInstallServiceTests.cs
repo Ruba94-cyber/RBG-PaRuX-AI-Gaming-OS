@@ -274,6 +274,57 @@ public sealed class RuntimeInstallServiceTests : IDisposable
         Assert.Throws<InvalidDataException>(() => service.Rollback(new RuntimeRollbackRequest { Backend = Backend, Tag = neverInstalled }));
     }
 
+    [Theory]
+    [InlineData("text-cuda")]
+    [InlineData("text-vulkan")]
+    [InlineData("media-comfyui")]
+    [InlineData("exllamav3")]
+    public async Task Update_source_retires_during_its_actual_release_request(string backend)
+    {
+        using var policy = ModelNetworkPolicy.OverrideForTests(false);
+        var dir = Directory.CreateTempSubdirectory("runtime-release-admission-");
+        try
+        {
+            var internet = new InternetSettingsService(dir.FullName);
+            internet.SetEnabled(true);
+            CancellationToken current = internet.SwitchOffToken;
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int requests = 0;
+            var handler = new FakeHandler
+            {
+                OnSend = async (request, token) =>
+                {
+                    Assert.Equal("api.github.com", request.RequestUri!.Host);
+                    Interlocked.Increment(ref requests);
+                    entered.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    throw new InvalidOperationException("The inert handler must stay pending.");
+                }
+            };
+            var service = CreateService(handler);
+            using var packHttp = new HttpClient(handler, disposeHandler: false);
+            var pack = new ExLlamaV3ManagedPackService(packHttp, dir.FullName);
+            var asset = new ManagedAiAssetIdentity(ManagedAiAssetKind.RuntimeBuild, backend, backend);
+            var source = RuntimeHardwareEndpointExtensions.InternetUpdateSource(asset, internet, current,
+                async (admission, ct) =>
+                {
+                    if (backend == "exllamav3") await pack.ListAvailableAsync(ct, admission);
+                    else await service.ListAvailableAsync(backend, 12, ct, admission);
+                    return new(asset, true, "previous", "new", null, null, null);
+                });
+
+            var pending = source.CheckAsync(CancellationToken.None);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            internet.SetEnabled(false);
+            internet.SetEnabled(true);
+
+            Assert.False((await pending.WaitAsync(TimeSpan.FromSeconds(5))).UpdateAvailable);
+            Assert.False((await source.CheckAsync(CancellationToken.None)).UpdateAvailable);
+            Assert.Equal(1, requests);
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task ListAvailableAsync_parses_the_real_response_shape_and_marks_installed_active_flags()
     {

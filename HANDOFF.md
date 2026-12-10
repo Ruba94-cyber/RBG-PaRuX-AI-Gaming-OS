@@ -1,3 +1,17 @@
+## 2026-12-10 -- Stop managed runtime update checks on Internet revocation
+
+- This commit (base `478ca061`) captures one original
+  Internet period for the Update Manager's Hugging Face,
+  llama.cpp CUDA/Vulkan, ComfyUI and ExLlamaV3 checks. The
+  runtime adapters guard each existing release-feed request
+  and suppress retired results. Manual runtime listing and
+  Windows ML installed-version observation are unchanged.
+- 52 focused Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. Each of the four
+  runtime paths cancelled its held synthetic transport, and
+  an old check did not start a second request after OFF/ON.
+  Live provider requests, native egress and installs are NOT RUN.
+
 ## 2026-12-10 -- Rename numbered storyboard scenes without losing media
 
 - This commit (base `6eccee64`) adds exact English and

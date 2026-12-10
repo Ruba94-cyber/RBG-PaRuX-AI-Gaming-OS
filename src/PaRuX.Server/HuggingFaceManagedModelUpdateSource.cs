@@ -249,9 +249,9 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
 
 public static class HuggingFaceManagedModelUpdateSources
 {
-    public static IReadOnlyList<IManagedAiUpdateSource> Build(ModelDownloadService models, InternetSettingsService internet)
+    public static IReadOnlyList<IManagedAiUpdateSource> Build(ModelDownloadService models,
+        InternetSettingsService internet, CancellationToken expectedEpoch)
     {
-        CancellationToken expectedEpoch = internet.SwitchOffToken;
         return models.ListManagedModels()
             .Where(model => !string.IsNullOrWhiteSpace(model.RepoId))
             .Select(model => (IManagedAiUpdateSource)new HuggingFaceManagedModelUpdateSource(model,

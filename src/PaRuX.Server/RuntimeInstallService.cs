@@ -137,11 +137,12 @@ public sealed class RuntimeInstallService
 
     /// <summary>cudaMajorOverride lets the managed auto-updater (which owns the driver/compute-capability decision)
     /// pick the CUDA major instead of the installer's own hardware read.</summary>
-    internal async Task<List<RuntimeBuildOption>> ListAvailableAsync(string backend, int? cudaMajorOverride, CancellationToken ct)
+    internal async Task<List<RuntimeBuildOption>> ListAvailableAsync(string backend, int? cudaMajorOverride, CancellationToken ct,
+        RuntimeDependencyInternetAdmission? admission = null)
     {
         PaRuX.Contracts.StoreEditionPolicy.RequireExecutableDownloads(); // release-feed query: no network in the Store edition
         ValidateBackend(backend);
-        if (backend == MediaBackend) return await ListComfyAvailableAsync(ct);
+        if (backend == MediaBackend) return await ListComfyAvailableAsync(ct, admission);
 
         string activeTag = LocalAiPaths.GetActiveRuntimeBuildTag(backend) ?? LocalAiPaths.DefaultRuntimeBuildTag(backend);
         List<string> installed = LocalAiPaths.ListInstalledRuntimeBuildTags(backend);
@@ -152,7 +153,9 @@ public sealed class RuntimeInstallService
             ct.ThrowIfCancellationRequested();
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 $"https://api.github.com/repos/{LlamaOwner}/{LlamaRepo}/releases?per_page={ReleasePageSize}&page={page}");
-            using HttpResponseMessage response = await _http.SendAsync(request, ct);
+            using HttpResponseMessage response = await (admission is null
+                ? _http.SendAsync(request, ct)
+                : admission.Start(() => _http.SendAsync(request, ct)));
             response.EnsureSuccessStatusCode();
             string json = await response.Content.ReadAsStringAsync(ct);
             // ggml-org marks every llama.cpp build as a prerelease; skipping them left the catalog empty.
@@ -229,11 +232,14 @@ public sealed class RuntimeInstallService
         catch (Exception) { return 12; }
     }
 
-    private async Task<List<RuntimeBuildOption>> ListComfyAvailableAsync(CancellationToken ct)
+    private async Task<List<RuntimeBuildOption>> ListComfyAvailableAsync(CancellationToken ct,
+        RuntimeDependencyInternetAdmission? admission)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get,
             $"https://api.github.com/repos/{ComfyBuildCatalog.Owner}/{ComfyBuildCatalog.Repo}/releases?per_page=15");
-        using HttpResponseMessage response = await _http.SendAsync(request, ct);
+        using HttpResponseMessage response = await (admission is null
+                ? _http.SendAsync(request, ct)
+                : admission.Start(() => _http.SendAsync(request, ct)));
         response.EnsureSuccessStatusCode();
         string json = await response.Content.ReadAsStringAsync(ct);
         List<RuntimeReleaseInfo> releases = RuntimeBuildCatalog.ParseReleases(json);

@@ -638,14 +638,15 @@ public static class RuntimeHardwareEndpointExtensions
         ExLlamaV3ManagedPackService exLlamaPacks,
         InternetSettingsService internet)
     {
+        CancellationToken expectedEpoch = internet.SwitchOffToken;
         var sources = new List<IManagedAiUpdateSource>
         {
-            RuntimeUpdateSource(runtimeInstall, "text-cuda", ManagedAiAssetKind.RuntimeBuild, "llama.cpp CUDA"),
-            RuntimeUpdateSource(runtimeInstall, "text-vulkan", ManagedAiAssetKind.RuntimeBuild, "llama.cpp Vulkan"),
-            RuntimeUpdateSource(runtimeInstall, "media-comfyui", ManagedAiAssetKind.MediaEngine, "ComfyUI"),
-            ExLlamaUpdateSource(exLlamaPacks)
+            RuntimeUpdateSource(runtimeInstall, "text-cuda", ManagedAiAssetKind.RuntimeBuild, "llama.cpp CUDA", internet, expectedEpoch),
+            RuntimeUpdateSource(runtimeInstall, "text-vulkan", ManagedAiAssetKind.RuntimeBuild, "llama.cpp Vulkan", internet, expectedEpoch),
+            RuntimeUpdateSource(runtimeInstall, "media-comfyui", ManagedAiAssetKind.MediaEngine, "ComfyUI", internet, expectedEpoch),
+            ExLlamaUpdateSource(exLlamaPacks, internet, expectedEpoch)
         };
-        sources.AddRange(HuggingFaceManagedModelUpdateSources.Build(modelDownloads, internet));
+        sources.AddRange(HuggingFaceManagedModelUpdateSources.Build(modelDownloads, internet, expectedEpoch));
         return new ManagedAiUpdateDiscoveryService(updates, sources);
     }
 
@@ -653,12 +654,15 @@ public static class RuntimeHardwareEndpointExtensions
         RuntimeInstallService runtimeInstall,
         string backend,
         ManagedAiAssetKind kind,
-        string displayName)
+        string displayName,
+        InternetSettingsService internet,
+        CancellationToken expectedEpoch)
     {
         var asset = new ManagedAiAssetIdentity(kind, backend, displayName);
-        return new DelegateManagedAiUpdateSource(asset, async ct =>
+        return InternetUpdateSource(asset, internet, expectedEpoch, async (admission, ct) =>
         {
-            List<RuntimeBuildOption> available = await runtimeInstall.ListAvailableAsync(backend, ct).ConfigureAwait(false);
+            List<RuntimeBuildOption> available = await runtimeInstall.ListAvailableAsync(
+                backend, null, ct, admission).ConfigureAwait(false);
             List<RuntimeBuildOption> installed = runtimeInstall.ListInstalled(backend);
             RuntimeBuildOption? active = installed.FirstOrDefault(option => option.IsActive);
             RuntimeBuildOption? latest = available
@@ -690,15 +694,43 @@ public static class RuntimeHardwareEndpointExtensions
         });
     }
 
-    private static IManagedAiUpdateSource ExLlamaUpdateSource(ExLlamaV3ManagedPackService packs)
+    internal static IManagedAiUpdateSource InternetUpdateSource(ManagedAiAssetIdentity asset,
+        InternetSettingsService internet, CancellationToken expectedEpoch,
+        Func<RuntimeDependencyInternetAdmission, CancellationToken, Task<ManagedAiUpdateCheckResult>> check)
+    {
+        ManagedAiUpdateCheckResult Deferred() => new(asset, false, null, null, null, null, null,
+            Message: "Current Internet permission is required for an online update check.");
+        return new DelegateManagedAiUpdateSource(asset, async ct =>
+        {
+            ct.ThrowIfCancellationRequested();
+            RuntimeDependencyInternetAdmission? admission =
+                RuntimeDependencyInternetAdmission.Capture(internet, expectedEpoch);
+            if (admission is null) return Deferred();
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, admission.Epoch);
+            try
+            {
+                ManagedAiUpdateCheckResult result = await check(admission, linked.Token).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                return admission.IsCurrent ? result : Deferred();
+            }
+            catch (Exception ex) when ((ex is OperationCanceledException or InvalidOperationException)
+                && !ct.IsCancellationRequested && !admission.IsCurrent)
+            {
+                return Deferred();
+            }
+        });
+    }
+
+    private static IManagedAiUpdateSource ExLlamaUpdateSource(ExLlamaV3ManagedPackService packs,
+        InternetSettingsService internet, CancellationToken expectedEpoch)
     {
         var asset = new ManagedAiAssetIdentity(
             ManagedAiAssetKind.InferenceEngine,
             LocalInferenceEngineRegistry.ExLlamaV3Id,
             "ExLlamaV3");
-        return new DelegateManagedAiUpdateSource(asset, async ct =>
+        return InternetUpdateSource(asset, internet, expectedEpoch, async (admission, ct) =>
         {
-            IReadOnlyList<ExLlamaV3PackOption> available = await packs.ListAvailableAsync(ct).ConfigureAwait(false);
+            IReadOnlyList<ExLlamaV3PackOption> available = await packs.ListAvailableAsync(ct, admission).ConfigureAwait(false);
             ExLlamaV3PackOption? latest = available
                 .OrderByDescending(option => option.PublishedUtc ?? DateTime.MinValue)
                 .FirstOrDefault();
