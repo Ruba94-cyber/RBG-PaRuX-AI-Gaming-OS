@@ -1,3 +1,13 @@
+## 2026-12-10 -- Preserve the reviewed model digest across a restart and resume
+
+- This commit (base `d2f99ff`) keeps the saved expected digest
+  on resumed ordinary GGUF requests and the exact sidecar size
+  where known. Invalid or conflicting metadata cannot justify
+  reusing partial bytes. No transfer or retry is started by review.
+- Twelve named local checks against direct Core and desktop
+  sources and seven plan contracts passed. Real downloads,
+  Windows restart, WinUI and native runtime: NOT RUN.
+
 ## 2026-12-10 -- Require a reviewed local original before a Corporate citation handoff
 
 - This commit (base `6f35e2a`) leaves the citation available

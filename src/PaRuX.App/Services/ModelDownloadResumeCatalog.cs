@@ -27,6 +27,7 @@ namespace PaRuX.Services
             public string FileName { get; set; } = string.Empty;
             public string DownloadUrl { get; set; } = string.Empty;
             public long SizeBytes { get; set; }
+            public string? ExpectedSha256 { get; set; }
             public ModelDownloadLicenseEvidence? LicenseEvidence { get; set; }
             public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
             public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
@@ -63,6 +64,7 @@ namespace PaRuX.Services
                 existing.Revision = ModelRevisionIdentity.Normalize(request.Revision);
                 existing.DownloadUrl = request.DownloadUrl.Trim();
                 existing.SizeBytes = Math.Max(0, request.SizeBytes);
+                existing.ExpectedSha256 = NormalizeExpectedSha256(request.ExpectedSha256);
                 existing.LicenseEvidence = CloneLicenseEvidence(request.LicenseEvidence);
                 existing.UpdatedUtc = DateTime.UtcNow;
                 SaveUnsafe(entries);
@@ -79,7 +81,7 @@ namespace PaRuX.Services
             lock (_gate)
             {
                 Entry? entry = LoadUnsafe().FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.Ordinal));
-                if (entry == null || !PartialExists(entry.FileName)) return false;
+                if (entry == null || !HasValidExpectedSha256(entry.ExpectedSha256) || !PartialExists(entry.FileName)) return false;
                 request = new ModelDownloadRequest
                 {
                     RepoId = entry.RepoId,
@@ -87,6 +89,7 @@ namespace PaRuX.Services
                     FileName = entry.FileName,
                     DownloadUrl = entry.DownloadUrl,
                     SizeBytes = entry.SizeBytes,
+                    ExpectedSha256 = NormalizeExpectedSha256(entry.ExpectedSha256),
                     LicenseEvidence = CloneLicenseEvidence(entry.LicenseEvidence)
                 };
                 return true;
@@ -115,6 +118,8 @@ namespace PaRuX.Services
                         continue; // cancelled before first byte or manually removed
 
                     kept.Add(entry);
+                    if (!HasValidExpectedSha256(entry.ExpectedSha256))
+                        continue; // keep the bytes and metadata, but never downgrade a malformed stored pin
                     if (serverJobs.Any(j => string.Equals(j.FileName, entry.FileName, StringComparison.OrdinalIgnoreCase)))
                         continue;
 
@@ -131,6 +136,7 @@ namespace PaRuX.Services
                         Error = "Transfer was interrupted by a previous PaRuX Core session; the partial file is preserved and resumable.",
                         CreatedUtc = entry.CreatedUtc,
                         UpdatedUtc = File.GetLastWriteTimeUtc(partial),
+                        Sha256 = NormalizeExpectedSha256(entry.ExpectedSha256),
                         VerificationStatus = "pending"
                     });
                 }
@@ -175,6 +181,7 @@ namespace PaRuX.Services
             if (request == null || string.IsNullOrWhiteSpace(request.FileName) || string.IsNullOrWhiteSpace(request.DownloadUrl))
                 return false;
             if (request.Revision != null && !ModelRevisionIdentity.IsValid(request.Revision)) return false;
+            if (!HasValidExpectedSha256(request.ExpectedSha256)) return false;
             try
             {
                 string fileName = SafeFileName(request.FileName);
@@ -184,6 +191,13 @@ namespace PaRuX.Services
             }
             catch { return false; }
         }
+
+        private static bool HasValidExpectedSha256(string? value) =>
+            value is null || NormalizeExpectedSha256(value) is not null;
+
+        private static string? NormalizeExpectedSha256(string? value) =>
+            value?.Trim() is { Length: 64 } digest && digest.All(Uri.IsHexDigit)
+                ? digest.ToLowerInvariant() : null;
 
         private static ModelDownloadLicenseEvidence? CloneLicenseEvidence(ModelDownloadLicenseEvidence? evidence) => evidence == null
             ? null

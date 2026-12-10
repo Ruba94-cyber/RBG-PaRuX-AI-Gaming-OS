@@ -239,7 +239,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     Revision = identity.Revision,
                     FileName = identity.FileName,
                     DownloadUrl = identity.DownloadUrl,
-                    SizeBytes = identity.ExpectedSizeBytes ?? 0
+                    SizeBytes = identity.ExpectedSizeBytes ?? 0,
+                    // Restore publisher verification, not just the hash displayed on the paused card.
+                    ExpectedSha256 = identity.ExpectedSha256
                 });
                 if (!string.Equals(Path.GetFileName(partialPath), request.FileName + ".partial", StringComparison.OrdinalIgnoreCase))
                     continue;
@@ -247,6 +249,12 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 var partialInfo = new FileInfo(partialPath);
                 if (!partialInfo.Exists) continue;
                 long bytesDownloaded = partialInfo.Length;
+                // Older sidecars can legitimately lack a length. When a pinned sidecar
+                // did record the publisher's length, keep it as an exact transfer bound.
+                long? exactSize = request.ExpectedSha256 is null ? null : identity.ExpectedSizeBytes;
+                if (exactSize is long size && (size <= 0 || size > _maximumSingleDownloadBytes || bytesDownloaded > size))
+                    continue;
+
                 DateTime updatedUtc = partialInfo.LastWriteTimeUtc;
                 DateTime createdUtc = partialInfo.CreationTimeUtc;
                 var status = new ModelDownloadStatus
@@ -257,13 +265,13 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     Revision = request.Revision,
                     BytesDownloaded = bytesDownloaded,
                     TotalBytes = Math.Max(identity.ExpectedSizeBytes ?? 0, bytesDownloaded),
-                    Sha256 = identity.ExpectedSha256,
+                    Sha256 = request.ExpectedSha256,
                     VerificationStatus = "pending",
                     Error = "Paused after a previous PaRuX Core session. The partial file is preserved; resume this job to continue.",
                     CreatedUtc = createdUtc == DateTime.MinValue ? updatedUtc : createdUtc,
                     UpdatedUtc = updatedUtc
                 };
-                _jobs.TryAdd(status.Id, new Entry(status, request, triggerCompletionHandler: true, candidateKey: null, exactSizeBytes: null, allowUnclassifiedSafetensors: false));
+                _jobs.TryAdd(status.Id, new Entry(status, request, triggerCompletionHandler: true, candidateKey: null, exactSizeBytes: exactSize, allowUnclassifiedSafetensors: false));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException
                 or InvalidDataException or ArgumentException or NotSupportedException)
@@ -1685,7 +1693,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             && TryAnswerFromVerifiedFile(request, sha256, probedDeclaredSize) is { } inPlace)
             return inPlace;
 
-        long alreadyOnDisk = GetReusablePartialLength(request, createOnlyPublication, candidateKey, pairedPermit is not null);
+        long alreadyOnDisk = GetReusablePartialLength(request, createOnlyPublication, candidateKey, pairedPermit is not null, sha256);
         long additionalBytes = AdmissionBytes(knownSize, alreadyOnDisk, TransferPolicy);
 
         // Admission only needs the shared managed-storage quota. Avoid probing physical drive
@@ -2081,7 +2089,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// this sidecar; their main-branch rows remain resumable for compatibility, but an untracked
     /// partial is never appended to a newly revision-pinned download.
     /// </summary>
-    private static long GetReusablePartialLength(ModelDownloadRequest request, bool createOnlyPublication, string? candidateKey, bool paired)
+    private static long GetReusablePartialLength(ModelDownloadRequest request, bool createOnlyPublication, string? candidateKey, bool paired,
+        string? expectedSha256)
     {
         string partialPath = ModelPartialPath(Path.Combine(ModelsDirectory, request.FileName), createOnlyPublication, candidateKey, paired);
         string identityPath = partialPath + ".source.json";
@@ -2093,7 +2102,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 PartialSourceIdentity? existing = File.Exists(identityPath)
                     ? JsonSerializer.Deserialize<PartialSourceIdentity>(File.ReadAllText(identityPath))
                     : null;
-                if (existing == null ? !IsLegacyMainRevisionRequest(request) : !IsSamePartialSource(existing, request))
+                if (existing == null ? !IsLegacyMainRevisionRequest(request) : !IsSamePartialSource(existing, request)
+                    || !PreservesPartialDigest(existing.ExpectedSha256, expectedSha256))
                     return 0;
                 return new FileInfo(partialPath).Length;
             }
@@ -2146,6 +2156,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 bool sameSource = identityCouldBeVerified && (existing == null
                     ? IsLegacyMainRevisionRequest(request)
                     : IsSamePartialSource(existing, request)
+                        && PreservesPartialDigest(existing.ExpectedSha256, expectedSha256)
                         && (!createOnlyPublication || (existing.ExpectedSha256 == expectedSha256
                             && existing.ExpectedSizeBytes == expectedSizeBytes)));
 
@@ -2186,6 +2197,12 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             && string.Equals(segments[2], "resolve", StringComparison.Ordinal)
             && string.Equals(segments[3], "main", StringComparison.Ordinal);
     }
+
+    // A legacy unpinned partial may gain a verified expected digest, but a recorded
+    // pin must not be erased or changed by re-queuing the same source.
+    internal static bool PreservesPartialDigest(string? recorded, string? incoming) =>
+        recorded is null || (VerifiedDownload.IsValidSha256(recorded)
+            && string.Equals(recorded, incoming, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsSamePartialSource(PartialSourceIdentity existing, ModelDownloadRequest request) =>
         string.Equals(existing.RepoId, request.RepoId, StringComparison.Ordinal)
@@ -2727,7 +2744,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         string? hubToken = entry.PairedPermit is null ? ResolveHubToken() : null;
         bool pinnedStaging = entry.CreateOnlyPublication || entry.CandidateKey is not null;
         long alreadyDownloaded = PreparePartialForSource(request, partialPath,
-            pinnedStaging ? entry.ExactSizeBytes : entry.DeclaredSizeBytes, entry.Status.Sha256, pinnedStaging);
+            entry.ExactSizeBytes ?? entry.DeclaredSizeBytes, entry.Status.Sha256, pinnedStaging);
         if (alreadyDownloaded > _maximumSingleDownloadBytes
             || entry.ExactSizeBytes is long exactPartialSize && alreadyDownloaded > exactPartialSize)
         {

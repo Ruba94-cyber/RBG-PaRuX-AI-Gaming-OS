@@ -113,6 +113,79 @@ public sealed class ModelDownloadOrphanPartialTests : IDisposable
         Assert.Empty(enabled.List());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Restart_restores_the_publisher_pin_into_the_resumed_request_or_ignores_invalid_metadata(bool valid)
+    {
+        const string fileName = "exact.gguf";
+        string stored = valid ? new string('A', 64) : new string('z', 64);
+        WritePartial(fileName, CompleteModel[..3], identityJson: JsonSerializer.Serialize(new
+        {
+            RepoId = "owner/model", Revision, FileName = fileName, DownloadUrl = DownloadUrl(fileName),
+            ExpectedSizeBytes = CompleteModel.Length, ExpectedSha256 = stored
+        }));
+
+        using var modelsDirectory = ModelDownloadService.UseModelsDirectoryForTests(_directory);
+        var service = new ModelDownloadService(scanOrphanPartials: true);
+        if (!valid)
+        {
+            Assert.Empty(service.List());
+            Assert.Equal(CompleteModel[..3], File.ReadAllBytes(Path.Combine(_directory, fileName + ".partial")));
+            return;
+        }
+
+        string normalized = new('a', 64);
+        ModelDownloadStatus paused = Assert.Single(service.List());
+        Assert.Equal(normalized, paused.Sha256);
+        // Inspect the exact private resolver without admitting or starting a transfer.
+        var resolve = typeof(ModelDownloadService).GetMethod("ResolveDownloadRequest",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var request = new ModelDownloadRequest
+        {
+            ResumeFromDownloadId = paused.Id, ExpectedSha256 = new string('b', 64)
+        };
+        object?[] parameters = [request, null];
+        var resumed = Assert.IsType<ModelDownloadRequest>(resolve.Invoke(service, parameters));
+        Assert.Equal(normalized, resumed.ExpectedSha256);
+        Assert.Equal(CompleteModel.Length, resumed.SizeBytes);
+        Assert.NotNull(parameters[1]);
+        Assert.Equal((long)CompleteModel.Length, Assert.IsType<long>(parameters[1]!.GetType()
+            .GetField("ExactSizeBytes")!.GetValue(parameters[1])));
+        Assert.Equal(Revision, resumed.Revision);
+        Assert.False(resumed.DiscardPartial);
+        Assert.False(resumed.ReplaceExisting);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void Restart_preserves_pinned_partial_bytes_without_admitting_an_invalid_recorded_length(int size)
+    {
+        const string fileName = "length-mismatch.gguf";
+        WritePartial(fileName, CompleteModel[..3], identityJson: JsonSerializer.Serialize(new
+        {
+            RepoId = "owner/model", Revision, FileName = fileName, DownloadUrl = DownloadUrl(fileName),
+            ExpectedSizeBytes = size, ExpectedSha256 = new string('a', 64)
+        }));
+
+        using var modelsDirectory = ModelDownloadService.UseModelsDirectoryForTests(_directory);
+        var service = new ModelDownloadService(scanOrphanPartials: true);
+        Assert.Empty(service.List());
+        Assert.Equal(CompleteModel[..3], File.ReadAllBytes(Path.Combine(_directory, fileName + ".partial")));
+    }
+
+    [Fact]
+    public void Requeuing_the_same_partial_cannot_erase_or_change_its_recorded_digest()
+    {
+        string digest = new('a', 64);
+        Assert.True(ModelDownloadService.PreservesPartialDigest(digest, digest.ToUpperInvariant()));
+        Assert.True(ModelDownloadService.PreservesPartialDigest(null, digest));
+        Assert.False(ModelDownloadService.PreservesPartialDigest(digest, null));
+        Assert.False(ModelDownloadService.PreservesPartialDigest(digest, new string('b', 64)));
+        Assert.False(ModelDownloadService.PreservesPartialDigest(new string('z', 64), new string('z', 64)));
+    }
+
     private void WritePartial(string fileName, byte[] contents, string? directory = null, long? expectedSize = null, string? identityJson = null)
     {
         string targetDirectory = directory ?? _directory;

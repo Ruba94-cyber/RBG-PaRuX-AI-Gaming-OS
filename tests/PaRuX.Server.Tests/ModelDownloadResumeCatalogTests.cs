@@ -106,6 +106,52 @@ public sealed class ModelDownloadResumeCatalogTests : IDisposable
     }
 
     [Fact]
+    public void Reviewed_digest_survives_desktop_catalog_restart_without_destructive_consent()
+    {
+        const string fileName = "confirmed.gguf";
+        string digest = new('a', 64);
+        var request = new ModelDownloadRequest
+        {
+            RepoId = "owner/model", Revision = new string('b', 40), FileName = fileName,
+            DownloadUrl = "https://huggingface.co/owner/model/resolve/" + new string('b', 40) + "/" + fileName,
+            SizeBytes = 100, ExpectedSha256 = digest.ToUpperInvariant(), DiscardPartial = true, ReplaceExisting = true
+        };
+        new ModelDownloadResumeCatalog(_directory).Remember(request);
+        File.WriteAllBytes(Path.Combine(_directory, fileName + ".partial"), new byte[25]);
+        var catalog = new ModelDownloadResumeCatalog(_directory);
+        var status = Assert.Single(catalog.ListResumable(Array.Empty<ModelDownloadStatus>()));
+        Assert.Equal("pending", status.VerificationStatus);
+        Assert.Equal(digest, status.Sha256);
+        Assert.True(catalog.TryResolve(status.Id, out var restored));
+        Assert.Equal(digest, restored.ExpectedSha256);
+        Assert.Equal(request.Revision, restored.Revision);
+        Assert.False(restored.DiscardPartial);
+        Assert.False(restored.ReplaceExisting);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not-a-hash")]
+    public void Invalid_non_null_persisted_pin_never_becomes_a_legacy_unpinned_resume(string invalidDigest)
+    {
+        const string id = "exact-row";
+        const string fileName = "invalid-pin.gguf";
+        string journal = Path.Combine(_directory, ".download-resume.json");
+        File.WriteAllText(journal, System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            new { id, repoId = "owner/model", fileName, expectedSha256 = invalidDigest,
+                downloadUrl = "https://huggingface.co/owner/model/resolve/main/" + fileName, sizeBytes = 100 }
+        }));
+        string partial = Path.Combine(_directory, fileName + ".partial");
+        File.WriteAllBytes(partial, new byte[25]);
+        var catalog = new ModelDownloadResumeCatalog(_directory);
+        Assert.Empty(catalog.ListResumable(Array.Empty<ModelDownloadStatus>()));
+        Assert.False(catalog.TryResolve(ModelDownloadResumeCatalog.SyntheticIdPrefix + id, out _));
+        Assert.True(File.Exists(journal));
+        Assert.Equal(new byte[25], File.ReadAllBytes(partial));
+    }
+
+    [Fact]
     public void Live_server_job_suppresses_duplicate_synthetic_row_for_the_same_destination()
     {
         const string fileName = "same.gguf";
