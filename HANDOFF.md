@@ -1,3 +1,17 @@
+## 2026-12-10 -- Reuse the bounded JavaScript parse within one projection
+
+- This commit (base `02621c2b`) shares a lazy per-file parse
+  pipeline across declarations and relative bare imports in
+  full .js/.mjs projections. Syntax or size refusal is cached
+  for that projection. Cancellation, legacy import order,
+  stored schema and independent topology refresh are unchanged.
+- 141 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. Six linked fixture
+  tests, five source checks and three C# syntax parses passed.
+  Tests count one shared parse pipeline attempt, not an
+  underlying module-to-script fallback or an end-to-end
+  throughput gain. Current large-corpus and native remain NOT RUN.
+
 ## 2026-12-10 -- Preserve the exact Chat scope for STL revision
 
 - This commit (base `f705acf6`) binds the viewport and

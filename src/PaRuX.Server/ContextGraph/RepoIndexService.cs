@@ -617,10 +617,12 @@ public sealed class RepoIndexService
                 StringComparison.OrdinalIgnoreCase)) throw SnapshotChanged();
             return new IndexedFile(relativePath, fullPath, existing.Id);
         }
+        var jsSyntax = !appendDeclarationsOnly && JavaScriptDeclarationIndex.SupportsBareRelativeImports(extension)
+            ? new JavaScriptDeclarationIndex.FileSyntax(extension, lines, ct) : null;
         var declarations = syntax != null ? syntax.Select(x => (x.Name, x.Signature, x.LineNumber)).Distinct().ToList()
             : pythonSyntax != null ? pythonSyntax.Where(row => row.Kind is "class" or "function" or "async-function")
                 .Select(row => (row.Name, PythonDeclarationSignature(row), row.Line)).Distinct().ToList()
-            : ExtractSymbols(relativePath, lines, ct);
+            : ExtractSymbols(relativePath, lines, ct, jsSyntax);
         if (declarations.Count > maxSymbols) throw new InvalidDataException("Repository staging symbol limit exceeded.");
         foreach ((string name, string signature, int lineNumber) in declarations)
         {
@@ -656,7 +658,7 @@ public sealed class RepoIndexService
             return new IndexedFile(relativePath, fullPath, fileId);
         }
 
-        ContextGraphStore.TopologyInputs topologyInputs = BuildTopologyInputs(relativePath, lines, ct);
+        ContextGraphStore.TopologyInputs topologyInputs = BuildTopologyInputs(relativePath, lines, ct, jsSyntax);
         ct.ThrowIfCancellationRequested();
         if (!_graph.IsIsolatedRepoStage)
             PhaseObserver?.Invoke("parse", System.Diagnostics.Stopwatch.GetElapsedTime(parseStart));
@@ -1247,7 +1249,7 @@ public sealed class RepoIndexService
 
     /// <summary>Raw local-import specifiers, retaining the existing heuristic order and appending syntax-only imports.</summary>
     internal static IReadOnlyList<string> ExtractImportSpecs(string sourcePath, string[] lines,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null)
     {
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         var specs = new List<string>();
@@ -1278,7 +1280,7 @@ public sealed class RepoIndexService
             if (specs.Count >= MaximumImportSpecsPerFile) break;
         }
         if (specs.Count < MaximumImportSpecsPerFile)
-            foreach (string spec in JavaScriptDeclarationIndex.ReadBareRelativeImports(extension, lines, cancellationToken))
+            foreach (string spec in JavaScriptDeclarationIndex.ReadBareRelativeImports(extension, lines, cancellationToken, jsSyntax))
             {
                 if (seen.Add(spec)) specs.Add(spec);
                 if (specs.Count >= MaximumImportSpecsPerFile) break;
@@ -1315,8 +1317,8 @@ public sealed class RepoIndexService
         ResolveImportSpecs(root, sourcePath, ExtractImportSpecs(sourcePath, lines), allPaths);
 
     private static ContextGraphStore.TopologyInputs BuildTopologyInputs(string relativePath, string[] lines,
-        CancellationToken ct) =>
-        new(JsonSerializer.Serialize(ExtractImportSpecs(relativePath, lines, ct)),
+        CancellationToken ct, JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null) =>
+        new(JsonSerializer.Serialize(ExtractImportSpecs(relativePath, lines, ct, jsSyntax)),
             JsonSerializer.Serialize(ExtractCallIdentifiers(lines)));
 
     private static string[] ParseStringArray(string json)
@@ -1598,14 +1600,15 @@ public sealed class RepoIndexService
         RegexOptions.Compiled, SymbolMatchTimeout);
 
     internal static List<(string Name, string Signature, int LineNumber)> ExtractSymbols(
-        string relativePath, string[] lines, CancellationToken cancellationToken = default)
+        string relativePath, string[] lines, CancellationToken cancellationToken = default,
+        JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string extension = Path.GetExtension(relativePath).ToLowerInvariant();
         if (extension == ".cs" && PaRuX.Intelligence.CSharpDeclarationIndex.TryRead(lines, cancellationToken) is { } parsed)
             return parsed;
         if (JavaScriptDeclarationIndex.SupportsExtension(extension)
-            && JavaScriptDeclarationIndex.TryRead(extension, lines, cancellationToken) is { } jsDeclarations)
+            && JavaScriptDeclarationIndex.TryRead(extension, lines, cancellationToken, jsSyntax) is { } jsDeclarations)
             return jsDeclarations;
         return ExtractTextualSymbols(extension, lines, cancellationToken);
     }

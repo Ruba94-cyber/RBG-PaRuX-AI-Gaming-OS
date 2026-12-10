@@ -13,10 +13,38 @@ internal static class JavaScriptDeclarationIndex
     private const int MaxDeclarations = 1024;
     private const int MaxNameCharacters = 240;
 
-    internal static List<(string Name, string Signature, int LineNumber)>? TryRead(
-        string extension, string[] lines, CancellationToken cancellationToken)
+    /// <summary>One synchronous projection's exact source only; never shared across files or witnesses.</summary>
+    internal sealed class FileSyntax(string extension, string[] lines, CancellationToken cancellationToken,
+        Action? onParseAttempt = null)
     {
-        var syntax = Parse(extension, lines, cancellationToken);
+        private bool _attempted;
+        private Acornima.Ast.Program? _syntax;
+
+        internal bool IsFor(string requestedExtension, string[] requestedLines, CancellationToken requestedToken) =>
+            extension == requestedExtension && ReferenceEquals(lines, requestedLines) && cancellationToken == requestedToken;
+
+        internal Acornima.Ast.Program? GetOrParse()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_attempted)
+            {
+                onParseAttempt?.Invoke();
+                _syntax = Parse(extension, lines, cancellationToken);
+                _attempted = true; // a bounded refusal has also consumed this source's one parse
+            }
+            return _syntax;
+        }
+    }
+
+    private static Acornima.Ast.Program? SyntaxFor(string extension, string[] lines, CancellationToken ct,
+        FileSyntax? fileSyntax) =>
+        fileSyntax?.IsFor(extension, lines, ct) == true
+            ? fileSyntax.GetOrParse() : Parse(extension, lines, ct);
+
+    internal static List<(string Name, string Signature, int LineNumber)>? TryRead(
+        string extension, string[] lines, CancellationToken cancellationToken, FileSyntax? fileSyntax = null)
+    {
+        var syntax = SyntaxFor(extension, lines, cancellationToken, fileSyntax);
         if (syntax == null) return null;
 
         var rows = new List<(string Name, string Signature, int LineNumber)>();
@@ -135,7 +163,8 @@ internal static class JavaScriptDeclarationIndex
 
     internal static bool SupportsBareRelativeImports(string extension) => extension is ".js" or ".mjs";
 
-    internal static IEnumerable<string> ReadBareRelativeImports(string extension, string[] lines, CancellationToken ct)
+    internal static IEnumerable<string> ReadBareRelativeImports(string extension, string[] lines, CancellationToken ct,
+        FileSyntax? fileSyntax = null)
     {
         if (!SupportsBareRelativeImports(extension)) yield break;
         bool mightImport = false;
@@ -144,7 +173,7 @@ internal static class JavaScriptDeclarationIndex
             ct.ThrowIfCancellationRequested();
             if (line.Contains("import", StringComparison.Ordinal)) { mightImport = true; break; }
         }
-        if (!mightImport || Parse(extension, lines, ct) is not { } syntax) yield break;
+        if (!mightImport || SyntaxFor(extension, lines, ct, fileSyntax) is not { } syntax) yield break;
         foreach (Statement statement in syntax.Body)
         {
             ct.ThrowIfCancellationRequested();
