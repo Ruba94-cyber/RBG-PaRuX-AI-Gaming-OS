@@ -26,7 +26,11 @@ namespace PaRuX.Views
         private MediaDiscoverySearchResponse? _mediaSearchResults;
         private string _mediaSearchLane = string.Empty;
         private bool _mediaSearching;
-        private CancellationTokenSource? _mediaSearchCancellation;
+        private readonly ModelHubSearchRequest _mediaSearchRequest = new();
+        private Button? _mediaSearchButton;
+        private TextBlock? _mediaSearchStatusLine;
+        private StackPanel? _mediaSearchResultPanel;
+        private string _mediaSearchFeedback = string.Empty;
 
         private async Task<MediaCatalogueResponse?> TryGetMediaCatalogueAsync(CancellationToken ct)
         {
@@ -121,27 +125,22 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(searchBox, "ModelHub_MediaDiscovery_Search");
             var searchButton = new Button { Content = T("Search", "Cerca"), IsEnabled = !_mediaSearching };
             AutomationProperties.SetAutomationId(searchButton, "ModelHub_MediaDiscovery_Search_Button");
+            _mediaSearchButton = searchButton;
             searchButton.Click += async (_, _) => await SearchMediaDiscoveryAsync(searchBox.Text, searchButton);
             searchRow.Children.Add(searchBox);
             searchRow.Children.Add(searchButton);
             _media.Children.Add(searchRow);
-            if (_mediaSearchResults is { } search
-                && string.Equals(_mediaSearchLane, _mediaLane, StringComparison.OrdinalIgnoreCase))
+            _mediaSearchStatusLine = new TextBlock
             {
-                var searchStatus = new TextBlock
-                {
-                    Text = search.Message.Length == 0 ? T("Search results (not downloaded):", "Risultati della ricerca (non scaricati):") : search.Message,
-                    TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75, Margin = new Thickness(0, 4, 0, 0)
-                };
-                AutomationProperties.SetAutomationId(searchStatus, "ModelHub_MediaDiscovery_Search_Status");
-                _media.Children.Add(searchStatus);
-                foreach (MediaDiscoverySearchCandidateDto c in search.Candidates)
-                {
-                    MediaCatalogueEntryDto entry = SearchEntry(c);
-                    MediaHubCard card = MediaHubPresenter.Card(entry, best: false);
-                    _media.Children.Add(BuildMediaCatalogueCard(card, null));
-                }
-            }
+                Text = _mediaSearchFeedback,
+                Visibility = _mediaSearchFeedback.Length == 0 ? Visibility.Collapsed : Visibility.Visible,
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75, Margin = new Thickness(0, 4, 0, 0)
+            };
+            AutomationProperties.SetAutomationId(_mediaSearchStatusLine, "ModelHub_MediaDiscovery_Search_Status");
+            _media.Children.Add(_mediaSearchStatusLine);
+            _mediaSearchResultPanel = new StackPanel();
+            _media.Children.Add(_mediaSearchResultPanel);
+            RenderMediaSearchResults();
 
             var laneRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
             foreach (string lane in new[] { MediaHubPresenter.Standard, MediaHubPresenter.Uncensored })
@@ -159,9 +158,10 @@ namespace PaRuX.Views
                 {
                     if (!string.Equals(_mediaLane, captured, StringComparison.OrdinalIgnoreCase))
                     {
-                        _mediaSearchCancellation?.Cancel();
+                        InvalidatePendingMediaSearch();
                         _mediaSearchResults = null;
                         _mediaSearchLane = string.Empty;
+                        _mediaSearchFeedback = string.Empty;
                     }
                     _mediaLane = captured;
                     RenderMediaCatalogue(current);
@@ -211,6 +211,16 @@ namespace PaRuX.Views
             }
             RenderInstalledLoras();
             return true;
+        }
+
+        private void RenderMediaSearchResults()
+        {
+            if (_mediaSearchResultPanel is not { } panel) return;
+            panel.Children.Clear();
+            if (_mediaSearchResults is not { } search
+                || !string.Equals(_mediaSearchLane, _mediaLane, StringComparison.OrdinalIgnoreCase)) return;
+            foreach (MediaDiscoverySearchCandidateDto candidate in search.Candidates)
+                panel.Children.Add(BuildMediaCatalogueCard(MediaHubPresenter.Card(SearchEntry(candidate), best: false), null));
         }
 
         private static MediaCatalogueEntryDto SearchEntry(MediaDiscoverySearchCandidateDto c) => new()
@@ -411,63 +421,82 @@ namespace PaRuX.Views
 
         private async Task SearchMediaDiscoveryAsync(string? query, Button button)
         {
+            if (_activeTab != ModelHubTab.Media || _mediaSearching || !ReferenceEquals(_mediaSearchButton, button)) return;
             string q = (query ?? string.Empty).Trim();
             if (q.Length < 2 || q.Length > 100)
             {
-                _status.Text = T("Enter 2 to 100 characters.", "Inserisci da 2 a 100 caratteri.");
+                SetMediaSearchFeedback(T("Enter 2 to 100 characters.", "Inserisci da 2 a 100 caratteri."));
                 return;
             }
+
+            string requestedLane = _mediaLane;
             _mediaSearchQuery = q;
+            _mediaSearchResults = null;
+            _mediaSearchLane = string.Empty;
             _mediaSearching = true;
             button.IsEnabled = false;
-            _mediaSearchCancellation?.Cancel();
-            using var searchCancellation = new CancellationTokenSource();
-            _mediaSearchCancellation = searchCancellation;
-            string requestedLane = _mediaLane;
-            try
-            {
-                MediaDiscoverySearchResponse result = await MediaCheckpointsClient.Current.SearchDiscoveryAsync(q, requestedLane, searchCancellation.Token);
-                if (!searchCancellation.IsCancellationRequested
-                    && string.Equals(_mediaLane, requestedLane, StringComparison.OrdinalIgnoreCase))
+            SetMediaSearchFeedback(T("Searching public model listings…", "Ricerca negli elenchi pubblici dei modelli…"));
+            RenderMediaSearchResults();
+            await _mediaSearchRequest.RunAsync(
+                ct => MediaCheckpointsClient.Current.SearchDiscoveryAsync(q, requestedLane, ct),
+                result =>
                 {
                     _mediaSearchResults = result;
                     _mediaSearchLane = requestedLane;
-                }
-                _status.Text = result.Status switch
+                    _mediaSearchFeedback = MediaSearchResultLine(result);
+                },
+                ex => _mediaSearchFeedback = T("Media search failed: ", "Ricerca media non riuscita: ")
+                    + CustomCheckpointPresenter.ExtractServerError(ex.Message),
+                () =>
                 {
-                    "internet_disabled" => T("Internet access is disabled.", "L'accesso Internet è disabilitato."),
-                    "offline" => T("Offline mode is active.", "La modalità offline è attiva."),
-                    "skipped_gaming" => T("Media search is paused during Gaming mode.", "La ricerca media è sospesa durante la modalità Gaming."),
-                    "cancelled_internet_off" => T("Search cancelled because Internet was switched off.", "Ricerca annullata perché Internet è stato disattivato."),
-                    "empty" => T("No runnable media checkpoint matched.", "Nessun checkpoint multimediale eseguibile trovato."),
-                    "search_timeout" => T("Search incomplete: time limit reached before any model could be verified. This is not a \"no results\" answer; try again or refine the query.",
-                        "Ricerca incompleta: tempo limite raggiunto prima di verificare un modello. Non significa \"nessun risultato\"; riprova o affina la ricerca."),
-                    "partial_timeout" => T("Search incomplete: time limit reached. The models shown are verified, but others may be missing.",
-                        "Ricerca incompleta: tempo limite raggiunto. I modelli mostrati sono verificati, ma potrebbero mancarne altri."),
-                    "partial" or "search_incomplete" => T("Search incomplete: some repositories could not be read. ", "Ricerca incompleta: alcuni repository non sono leggibili. ") + result.Message,
-                    "search_failed" => T("Search incomplete: Hugging Face could not be queried. This is not a \"no results\" answer.",
-                        "Ricerca incompleta: impossibile interrogare Hugging Face. Non significa \"nessun risultato\"."),
-                    "ok" => T("Search complete. Metadata only; nothing was downloaded.", "Ricerca completata. Solo metadati; nessun download eseguito.")
-                        + (string.IsNullOrWhiteSpace(result.Message) ? string.Empty : " (" + result.Message + ")"),
-                    _ => T("Search finished with status ", "Ricerca terminata con stato ") + result.Status + ". " + result.Message
-                };
-                await RefreshAllAsync();
-            }
-            catch (OperationCanceledException) when (searchCancellation.IsCancellationRequested) { }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _status.Text = T("Media search failed: ", "Ricerca media non riuscita: ") + CustomCheckpointPresenter.ExtractServerError(ex.Message);
-            }
-            finally
-            {
-                if (ReferenceEquals(_mediaSearchCancellation, searchCancellation))
-                {
-                    _mediaSearchCancellation = null;
+                    // A hub refresh may already have replaced the button and status
+                    // that started this request. Finish on the currently rendered controls.
                     _mediaSearching = false;
-                    button.IsEnabled = true;
-                }
+                    if (_mediaSearchButton is { } currentButton) currentButton.IsEnabled = true;
+                    SetMediaSearchFeedback(_mediaSearchFeedback);
+                    RenderMediaSearchResults();
+                },
+                () => _activeTab == ModelHubTab.Media
+                    && string.Equals(_mediaLane, requestedLane, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private void InvalidatePendingMediaSearch()
+        {
+            _mediaSearchRequest.Invalidate();
+            if (!_mediaSearching) return;
+            _mediaSearching = false;
+            if (_mediaSearchButton is { } button) button.IsEnabled = true;
+            SetMediaSearchFeedback(T("Media search was interrupted.", "La ricerca multimediale è stata interrotta."));
+        }
+
+        private void SetMediaSearchFeedback(string message)
+        {
+            _mediaSearchFeedback = message;
+            if (_mediaSearchStatusLine is { } line)
+            {
+                line.Text = message;
+                line.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             }
         }
+
+        private static string MediaSearchResultLine(MediaDiscoverySearchResponse result) => result.Status switch
+        {
+            "internet_disabled" => T("Internet access is disabled.", "L'accesso Internet è disabilitato."),
+            "offline" => T("Offline mode is active.", "La modalità offline è attiva."),
+            "skipped_gaming" => T("Media search is paused during Gaming mode.", "La ricerca media è sospesa durante la modalità Gaming."),
+            "cancelled_internet_off" => T("Search cancelled because Internet was switched off.", "Ricerca annullata perché Internet è stato disattivato."),
+            "empty" => T("No runnable media checkpoint matched.", "Nessun checkpoint multimediale eseguibile trovato."),
+            "search_timeout" => T("Search incomplete: time limit reached before any model could be verified. This is not a \"no results\" answer; try again or refine the query.",
+                "Ricerca incompleta: tempo limite raggiunto prima di verificare un modello. Non significa \"nessun risultato\"; riprova o affina la ricerca."),
+            "partial_timeout" => T("Search incomplete: time limit reached. Only the shown listings passed the metadata checks; others may be missing.",
+                "Ricerca incompleta: tempo limite raggiunto. Solo gli elenchi mostrati hanno superato le verifiche dei metadati; potrebbero mancarne altri."),
+            "partial" or "search_incomplete" => T("Search incomplete: some repositories could not be read. ", "Ricerca incompleta: alcuni repository non sono leggibili. ") + result.Message,
+            "search_failed" => T("Search incomplete: Hugging Face could not be queried. This is not a \"no results\" answer.",
+                "Ricerca incompleta: impossibile interrogare Hugging Face. Non significa \"nessun risultato\"."),
+            "ok" => T("Search complete. Metadata only; nothing was downloaded.", "Ricerca completata. Solo metadati; nessun download eseguito.")
+                + (string.IsNullOrWhiteSpace(result.Message) ? string.Empty : " (" + result.Message + ")"),
+            _ => T("Search finished with status ", "Ricerca terminata con stato ") + result.Status + ". " + result.Message
+        };
 
         private async Task InstallMediaCheckpointForAutomaticAsync(RecommendedCheckpoint checkpoint)
         {

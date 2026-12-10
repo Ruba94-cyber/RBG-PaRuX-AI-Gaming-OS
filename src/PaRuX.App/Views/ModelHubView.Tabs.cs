@@ -89,6 +89,7 @@ namespace PaRuX.Views
         {
             if (CorporateMode.IsActive && (tab == ModelHubTab.Media || tab == ModelHubTab.Discover)) tab = ModelHubTab.Text;
             if (_activeTab == ModelHubTab.Discover && tab != ModelHubTab.Discover) InvalidateDiscoverSpeed();
+            if (_activeTab == ModelHubTab.Media && tab != ModelHubTab.Media) InvalidatePendingMediaSearch();
             _activeTab = tab;
             foreach (KeyValuePair<ModelHubTab, UIElement> pair in _tabPanels)
                 pair.Value.Visibility = pair.Key == tab ? Visibility.Visible : Visibility.Collapsed;

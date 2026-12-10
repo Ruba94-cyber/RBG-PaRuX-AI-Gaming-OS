@@ -1,3 +1,17 @@
+## 2026-12-10 -- Keep Model Hub media search on the active view
+
+- This commit (base `42354f1b`) retires media search
+  when its lane, tab, or visible view changes. The current
+  result restores the live Search control and replaces
+  only the search status and cards instead of reloading
+  the Model Hub. No eligibility or download policy changed.
+- 98 focused Release managed tests passed, zero failed
+  or skipped, including seven plan contracts. Two isolated
+  headless entry flows covered a rebuilt button and a
+  retired request fault; four changed C# sources parsed
+  without errors. Native WinUI, keyboard and live provider
+  acceptance remain NOT RUN.
+
 ## 2026-12-10 -- Audit Corporate plugin uninstall HTTP outcomes
 
 - This commit (base `bdfd065b`) records the fixed plugin

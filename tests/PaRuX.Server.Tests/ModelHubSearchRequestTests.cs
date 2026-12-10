@@ -106,6 +106,49 @@ public sealed class ModelHubSearchRequestTests
     }
 
     [Fact]
+    public void Media_search_finishes_on_live_controls_without_a_whole_hub_refresh()
+    {
+        string root = FindRepositoryRoot();
+        string media = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "Views", "ModelHubView.MediaCatalogue.cs"));
+        string hub = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "Views", "ModelHubView.cs"));
+        string tabs = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "Views", "ModelHubView.Tabs.cs"));
+        string search = Between(media, "private async Task SearchMediaDiscoveryAsync", "private void InvalidatePendingMediaSearch");
+        string invalidate = Between(media, "private void InvalidatePendingMediaSearch", "private void SetMediaSearchFeedback");
+
+        Assert.Contains("_mediaSearchButton = searchButton;", media, StringComparison.Ordinal);
+        Assert.Contains("!ReferenceEquals(_mediaSearchButton, button)", search, StringComparison.Ordinal);
+        Assert.Contains("await _mediaSearchRequest.RunAsync(", search, StringComparison.Ordinal);
+        Assert.Contains("() => _activeTab == ModelHubTab.Media", search, StringComparison.Ordinal);
+        Assert.Contains("string.Equals(_mediaLane, requestedLane, StringComparison.OrdinalIgnoreCase)", search, StringComparison.Ordinal);
+        Assert.Contains("_mediaSearching = false;", search, StringComparison.Ordinal);
+        Assert.Contains("if (_mediaSearchButton is { } currentButton) currentButton.IsEnabled = true;", search, StringComparison.Ordinal);
+        Assert.Contains("SetMediaSearchFeedback(_mediaSearchFeedback);", search, StringComparison.Ordinal);
+        Assert.Contains("RenderMediaSearchResults();", search, StringComparison.Ordinal);
+        Assert.DoesNotContain("RefreshAllAsync", search, StringComparison.Ordinal);
+        Assert.DoesNotContain("_status.Text", search, StringComparison.Ordinal);
+        Assert.Contains("_mediaSearchRequest.Invalidate();", invalidate, StringComparison.Ordinal);
+        Assert.Contains("InvalidatePendingMediaSearch();", Between(media, "tab.Click +=", "laneRow.Children.Add(tab)"), StringComparison.Ordinal);
+        Assert.Contains("InvalidatePendingMediaSearch();", Between(hub, "public void OnHidden", "private bool _shownByCaller"), StringComparison.Ordinal);
+        Assert.Contains("if (_activeTab == ModelHubTab.Media && tab != ModelHubTab.Media) InvalidatePendingMediaSearch();", tabs, StringComparison.Ordinal);
+    }
+
+    private static string Between(string text, string first, string after)
+    {
+        int start = text.IndexOf(first, StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        int end = text.IndexOf(after, start + first.Length, StringComparison.Ordinal);
+        Assert.True(end > start);
+        return text[start..end];
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
+            if (File.Exists(Path.Combine(directory.FullName, "PaRuX.sln"))) return directory.FullName;
+        throw new DirectoryNotFoundException("PaRuX.sln could not be located.");
+    }
+
+    [Fact]
     public async Task Current_provider_failure_keeps_its_error_and_clears_its_busy_indicator()
     {
         var request = new ModelHubSearchRequest();
