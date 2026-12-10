@@ -1,3 +1,14 @@
+## 2026-12-10 -- Keep TV opt-in live while Console power plans load
+
+- This commit (base `cc0a9b3`) narrows event suppression
+  to synchronous rendering. A pending power inventory no
+  longer swallows TV opt-in input; stale or failed replies
+  preserve the previous choices. Launch policy is unchanged.
+- Three explicitly named extracted production handler checks
+  with inert controls and seven plan contracts passed. The
+  baseline lost the saved TV opt-in with a pending list.
+  Native WinUI, Playnite startup and TV hot-plug were NOT RUN.
+
 ## 2026-12-10 -- Do not report unknown Corporate device inventory as empty
 
 - This commit (base `182934b`) distinguishes a confirmed

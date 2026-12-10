@@ -22,6 +22,7 @@ public sealed partial class SettingsView
     private bool _syncingOwnedGameRouteSwitch;
     private bool _consoleTvSettingsInitialized;
     private int _consoleDisplayRefreshVersion;
+    private int _consolePowerRefreshVersion;
     private int _gameBarStatusVersion;
     private readonly SemaphoreSlim _gameBarReadbackGate = new(1, 1);
 
@@ -152,28 +153,40 @@ public sealed partial class SettingsView
         // value is kept untouched (rollback-safe); only the switch and its explanation are no longer shown.
         ConsoleAutoReturnHomeSwitch.Visibility = Visibility.Collapsed;
         ConsoleAutoReturnExplanation.Visibility = Visibility.Collapsed;
-        _syncingOwnedGameRouteSwitch = true;
+        int version = ++_consolePowerRefreshVersion;
         try
         {
-            ConsolePowerSwitch.IsOn = SettingsStore.Current.Data.ConsolePowerProfileEnabled;
-            ConsolePowerPlanCombo.IsEnabled = ConsolePowerSwitch.IsOn;
+            // Keep Settings input live while the Core list is pending. The
+            // shared suppression flag is only for synchronous control updates.
             var reply = await PlayniteClient.Current.GetPowerProfileAsync();
-            ConsolePowerPlanCombo.Items.Clear();
-            if (!reply.Succeeded || reply.Value.ValueKind != System.Text.Json.JsonValueKind.Object
+            if (version != _consolePowerRefreshVersion || !reply.Succeeded
+                || reply.Value.ValueKind != System.Text.Json.JsonValueKind.Object
                 || !reply.Value.TryGetProperty("available", out var plans) || plans.ValueKind != System.Text.Json.JsonValueKind.Array) return;
-            string saved = SettingsStore.Current.Data.ConsolePowerPlanId ?? string.Empty;
+            var items = new List<ComboBoxItem>();
             foreach (var plan in plans.EnumerateArray())
             {
-                string? id = plan.TryGetProperty("id", out var i) ? i.GetString() : null;
-                string? name = plan.TryGetProperty("name", out var n) ? n.GetString() : null;
-                if (string.IsNullOrEmpty(id)) continue;
-                var item = new ComboBoxItem { Content = string.IsNullOrWhiteSpace(name) ? id : name, Tag = id };
-                ConsolePowerPlanCombo.Items.Add(item);
-                if (string.Equals(id, saved, StringComparison.OrdinalIgnoreCase)) ConsolePowerPlanCombo.SelectedItem = item;
+                if (plan.ValueKind != System.Text.Json.JsonValueKind.Object
+                    || !plan.TryGetProperty("id", out var i) || i.ValueKind != System.Text.Json.JsonValueKind.String
+                    || string.IsNullOrEmpty(i.GetString())) continue;
+                string id = i.GetString()!;
+                string? name = plan.TryGetProperty("name", out var n) &&
+                    n.ValueKind == System.Text.Json.JsonValueKind.String ? n.GetString() : null;
+                items.Add(new ComboBoxItem { Content = string.IsNullOrWhiteSpace(name) ? id : name, Tag = id });
             }
+
+            string? saved = SettingsStore.Current.Data.ConsolePowerPlanId;
+            _syncingOwnedGameRouteSwitch = true;
+            try
+            {
+                ConsolePowerPlanCombo.Items.Clear();
+                foreach (ComboBoxItem item in items)
+                    ConsolePowerPlanCombo.Items.Add(item);
+                ConsolePowerPlanCombo.SelectedItem = items.FirstOrDefault(item =>
+                    string.Equals(item.Tag as string, saved, StringComparison.OrdinalIgnoreCase));
+            }
+            finally { _syncingOwnedGameRouteSwitch = false; }
         }
         catch (Exception ex) { Log.Write("Console power plan list failed: " + ex.GetType().Name); }
-        finally { _syncingOwnedGameRouteSwitch = false; }
     }
 
     private void ConsoleStartWithoutTvCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -267,6 +280,8 @@ public sealed partial class SettingsView
                 SettingsStore.Current.Data.AutoShowConsoleAfterVerifiedGameExit;
             ConsoleStartOnTvSwitch.IsOn = SettingsStore.Current.Data.ConsoleStartOnTvWhenPresent;
             ConsoleStartOnTvConnectionSwitch.IsOn = SettingsStore.Current.Data.ConsoleStartOnTvConnection;
+            ConsolePowerSwitch.IsOn = SettingsStore.Current.Data.ConsolePowerProfileEnabled;
+            ConsolePowerPlanCombo.IsEnabled = ConsolePowerSwitch.IsOn;
             var gb = SettingsStore.Current.Data;
             GameBarBlockSwitch.IsOn = gb.BlockXboxGameBar;
             GameBarPermanentSwitch.IsOn = gb.GameBarBlockPermanent;
