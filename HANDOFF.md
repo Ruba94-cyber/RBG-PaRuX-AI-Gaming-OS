@@ -1,3 +1,15 @@
+## 2026-12-10 -- Block an execution whose recorded predecessor is missing
+
+- This commit (base `115fae4`) applies the same completed-predecessor
+  predicate to queued readiness and the durable running lease. Missing
+  rows after partial recovery cannot masquerade as completed work.
+  Diagnostics describe the missing record without its identifier.
+  A previously marked running row is not automatically rewritten.
+- Three explicitly named source-linked SQLite cases and seven plan
+  contracts passed. The baseline admitted the missing predecessor in
+  readiness. Live scheduling, model execution and native Windows:
+  NOT RUN.
+
 ## 2026-12-10 -- Index qualified C# enum member declarations
 
 - This commit (base `85d33c4`) adds exact token lines for qualified

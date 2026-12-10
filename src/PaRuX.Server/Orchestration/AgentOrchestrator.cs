@@ -220,7 +220,7 @@ public sealed class AgentOrchestrator
         return !hasLiveDelegatedChild;
     }
 
-    private string? FindUnreachableDependencyReason(AgentTaskDto task)
+    internal string? FindUnreachableDependencyReason(AgentTaskDto task)
     {
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var queue = new Queue<string>(task.DependsOnTaskIds);
@@ -231,7 +231,7 @@ public sealed class AgentOrchestrator
             if (!visited.Add(depId)) continue;
 
             AgentTaskDto? dep = _tasks.Get(depId);
-            if (dep == null) continue;
+            if (dep == null) return "a recorded predecessor task is missing";
             if (dep.Status == AgentTaskStatus.Failed || dep.Status == AgentTaskStatus.Cancelled)
             {
                 return "depends on task " + dep.Id + " (" + (dep.Role ?? "unassigned") + ") which is " +

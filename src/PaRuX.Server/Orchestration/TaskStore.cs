@@ -16,6 +16,10 @@ public sealed partial class TaskStore
     internal const string ProjectRepositoryProvisioningStage = "Project repository authority is being provisioned";
     internal const string GoalModeProvisioningStage = "Goal specification binding is being provisioned";
     private const string ComputerUseRole = "computer-use";
+    private const string AllDependenciesCompletedSql = @"NOT EXISTS (
+SELECT 1 FROM agent_task_edges e
+LEFT JOIN agent_tasks predecessor ON predecessor.id = e.depends_on_task_id
+WHERE e.task_id = $id AND (predecessor.id IS NULL OR predecessor.status IS NOT $completed))";
     private static bool IsComputerUseRole(string? role) =>
         string.Equals(role, ComputerUseRole, StringComparison.OrdinalIgnoreCase);
     internal const int MaximumDelegatedContextCharacters = 24_000;
@@ -662,9 +666,10 @@ FROM workflow_queue_receipts WHERE nonce = $nonce;";
             using (SqliteCommand read = connection.CreateCommand())
             {
                 read.Transaction = transaction;
-                read.CommandText = "SELECT execution_attempt_id, execution_owner_pid, execution_owner_start_ticks, updated_utc FROM agent_tasks WHERE id = $id AND status = $running;";
+                read.CommandText = "SELECT execution_attempt_id, execution_owner_pid, execution_owner_start_ticks, updated_utc FROM agent_tasks WHERE id = $id AND status = $running AND " + AllDependenciesCompletedSql + ";";
                 read.Parameters.AddWithValue("$id", taskId);
                 read.Parameters.AddWithValue("$running", AgentTaskStatus.Running);
+                read.Parameters.AddWithValue("$completed", AgentTaskStatus.Completed);
                 using SqliteDataReader reader = read.ExecuteReader();
                 if (!reader.Read()) return null;
                 if (!reader.IsDBNull(0)) priorAttempt = reader.GetString(0);
@@ -683,13 +688,15 @@ FROM workflow_queue_receipts WHERE nonce = $nonce;";
             claim.CommandText = @"UPDATE agent_tasks SET execution_attempt_id = $attempt, execution_owner_pid = $pid,
  execution_owner_start_ticks = $start, updated_utc = $updated
 WHERE id = $id AND status = $running AND execution_attempt_id IS $priorAttempt
- AND execution_owner_pid IS $priorPid AND execution_owner_start_ticks IS $priorStart AND updated_utc = $priorUpdated;";
+ AND execution_owner_pid IS $priorPid AND execution_owner_start_ticks IS $priorStart AND updated_utc = $priorUpdated
+ AND " + AllDependenciesCompletedSql + ";";
             claim.Parameters.AddWithValue("$attempt", attemptId);
             claim.Parameters.AddWithValue("$pid", Environment.ProcessId);
             claim.Parameters.AddWithValue("$start", CurrentProcessStartTicks);
             claim.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
             claim.Parameters.AddWithValue("$id", taskId);
             claim.Parameters.AddWithValue("$running", AgentTaskStatus.Running);
+            claim.Parameters.AddWithValue("$completed", AgentTaskStatus.Completed);
             claim.Parameters.AddWithValue("$priorAttempt", (object?)priorAttempt ?? DBNull.Value);
             claim.Parameters.AddWithValue("$priorPid", priorPid.HasValue ? priorPid.Value : DBNull.Value);
             claim.Parameters.AddWithValue("$priorStart", priorStart.HasValue ? priorStart.Value : DBNull.Value);
@@ -1147,13 +1154,10 @@ WHERE id = $id;";
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = @"SELECT COUNT(*) FROM agent_task_edges e
-JOIN agent_tasks t ON t.id = e.depends_on_task_id
-WHERE e.task_id = $id AND t.status <> $completed;";
+            command.CommandText = "SELECT EXISTS(SELECT 1 FROM agent_tasks WHERE id = $id AND " + AllDependenciesCompletedSql + ");";
             command.Parameters.AddWithValue("$id", id);
             command.Parameters.AddWithValue("$completed", AgentTaskStatus.Completed);
-            long blockingCount = (long)command.ExecuteScalar()!;
-            return blockingCount == 0;
+            return (long)command.ExecuteScalar()! != 0L;
         }
     }
 
