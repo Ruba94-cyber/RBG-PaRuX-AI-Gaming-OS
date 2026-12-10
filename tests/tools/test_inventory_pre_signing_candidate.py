@@ -40,10 +40,12 @@ class PreSigningInventoryTests(unittest.TestCase):
                                signature="unsigned", pairedDeviceAcceptance="NOT RUN")
             (self.root / receipt_path).write_text(json.dumps(receipt), encoding="utf-8")
 
-    def invoke(self, plan_text=None):
+    def invoke(self, plan_text=None, *, rehash_artifacts=False):
         self.plan_path.write_text(json.dumps(self.plan) if plan_text is None else plan_text, encoding="utf-8")
-        run = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.plan_path)], capture_output=True,
-                             text=True, timeout=10)
+        arguments = [sys.executable, "-B", str(SCRIPT), str(self.plan_path)]
+        if rehash_artifacts:
+            arguments.append("--rehash-artifacts")
+        run = subprocess.run(arguments, capture_output=True, text=True, timeout=10)
         self.assertEqual("", run.stderr)
         return run.returncode, json.loads(run.stdout), run.stdout
 
@@ -63,7 +65,7 @@ class PreSigningInventoryTests(unittest.TestCase):
         self.plan["artifacts"] = dict(reversed(list(self.artifacts.items())))
         self.assertEqual(output, self.invoke()[2])
 
-    def inventory_with_late_replacement(self, target, *, same_size_and_timestamps=False):
+    def inventory_with_late_replacement(self, target, *, same_size_and_timestamps=False, rehash_artifacts=False):
         self.plan_path.write_text(json.dumps(self.plan), encoding="utf-8")
         spec = importlib.util.spec_from_file_location("pre_signing_inventory", SCRIPT)
         module = importlib.util.module_from_spec(spec)
@@ -84,8 +86,10 @@ class PreSigningInventoryTests(unittest.TestCase):
                     # Keep valid JSON and the same inode, size and mtime.
                     if target == self.plan_path:
                         replacement = raw.replace(REVISION.encode(), b"b" * 40, 1)
-                    else:
+                    elif target.suffix == ".json":
                         replacement = raw.replace(b'"sizeBytes"', b'"sizebytes"', 1)
+                    else:
+                        replacement = raw[:-1] + bytes([raw[-1] ^ 1])
                     self.assertNotEqual(raw, replacement)
                     self.assertEqual(len(raw), len(replacement))
                     target.write_bytes(replacement)
@@ -105,8 +109,8 @@ class PreSigningInventoryTests(unittest.TestCase):
         with patch.object(module, "measure", side_effect=measure_and_replace):
             if same_size_and_timestamps:
                 with patch.object(module, "fingerprint", side_effect=stable_creation_time):
-                    return module.inventory(self.plan_path)
-            return module.inventory(self.plan_path)
+                    return module.inventory(self.plan_path, rehash_artifacts=rehash_artifacts)
+            return module.inventory(self.plan_path, rehash_artifacts=rehash_artifacts)
 
     def test_replacing_previously_hashed_artifact_revokes_the_match(self):
         target = self.root / self.artifacts["windows-msi"]["path"]
@@ -118,6 +122,34 @@ class PreSigningInventoryTests(unittest.TestCase):
         self.assertNotIn("sha256", msi)
         self.assertEqual("MATCHED SUPPLIED RECEIPT", corporate["receiptBinding"])
         self.assertEqual("MATCHED SUPPLIED RECEIPT", android["receiptBinding"])
+
+    def test_rehash_flag_checks_unchanged_bytes_without_certifying_signing_or_formats(self):
+        code, result, _ = self.invoke(rehash_artifacts=True)
+        self.assertEqual(0, code)
+        self.assertEqual("CONTENT HASH", result["artifactRecheck"])
+        self.assertEqual("RECEIPTS MATCHED", result["inventoryStatus"])
+        for field in ("signatures", "artifactFormats", "nativeAcceptance", "releaseReadiness"):
+            self.assertEqual("NOT VERIFIED", result[field])
+
+    def test_observed_same_metadata_artifact_drift_requires_opt_in_rehash(self):
+        target = self.root / self.artifacts["windows-msi"]["path"]
+        result = self.inventory_with_late_replacement(target, same_size_and_timestamps=True)
+        self.assertEqual("METADATA ONLY", result["artifactRecheck"])
+        self.assertEqual("RECEIPTS MATCHED", result["inventoryStatus"])
+        # The fixture flips exactly one byte. Restore it for an independent read.
+        raw = target.read_bytes()
+        target.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+
+        result = self.inventory_with_late_replacement(target, same_size_and_timestamps=True, rehash_artifacts=True)
+        self.assertEqual("CONTENT HASH", result["artifactRecheck"])
+        self.assertEqual("BLOCKED", result["inventoryStatus"])
+        msi, corporate, android = result["artifacts"]
+        self.assertEqual(["artifact changed before inventory completed"], msi["blockers"])
+        self.assertEqual("NOT VERIFIED", msi["receiptBinding"])
+        self.assertNotIn("sha256", msi)
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", corporate["receiptBinding"])
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", android["receiptBinding"])
+        self.assertEqual("NOT VERIFIED", result["nativeAcceptance"])
 
     def test_replacing_previously_read_receipt_revokes_the_match(self):
         target = self.root / self.artifacts["corporate-portable"]["receipt"]

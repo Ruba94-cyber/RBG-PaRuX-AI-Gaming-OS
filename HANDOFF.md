@@ -1,3 +1,15 @@
+## 2026-12-10 -- Offer an explicit second content hash before signing
+
+- This commit (base `756c501`) adds a full second artifact hash to
+  the standalone pre-signing inventory when explicitly requested.
+  Default collection retains the bounded metadata path for large
+  artifacts. Both reports identify their observation scope; neither
+  claims an atomic snapshot, authenticated receipt, format or signature.
+- Eight explicitly named synthetic inventory/collector checks and
+  seven plan contracts passed. No actual artifact, installer,
+  signature or release was verified or produced. Changes remain
+  local while the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Retry an unconfirmed helper stop only at a settled Console exit
 
 - This commit (base `87cd7f7`) retains the exact Console support-app

@@ -4,6 +4,7 @@
 Run with an input plan JSON path. Files are relative to the plan's directory. Writes JSON to
 stdout only. Exit 0 means matching supplied receipt tuples, 1 means inventory blocked, and 2
 means the plan was invalid. This checks neither artifact format nor the truth of producer claims.
+Use --rehash-artifacts for a full second read before handoff; even that is not an atomic snapshot.
 """
 from __future__ import annotations
 
@@ -122,7 +123,8 @@ class _InputObservation(NamedTuple):
     name: str
     suffix: str
     stamp: tuple
-    receipt_digest: str | None
+    digest: str
+    is_receipt: bool
 
 
 class _InventoryWitness(NamedTuple):
@@ -143,29 +145,31 @@ def _same_plan_path(requested_path, canonical_path, stamp):
             and requested_path.resolve(strict=True) == canonical_path)
 
 
-def _reobserve_inventory(witness, distributions, *, stage="collection", rehash_small_inputs=True):
+def _reobserve_inventory(witness, distributions, *, stage="collection", rehash_small_inputs=True,
+                         rehash_artifacts=False):
     """Recheck a private witness after the other input reads; this is not an atomic snapshot.
 
-    When requested, rehash the bounded plan and producer receipt bytes. Large artifacts are
-    reachable regular-file stat observations only; timestamp-preserving in-place
-    changes can evade that observation. No witness fields are returned publicly.
+    By default, large artifacts are only observed by stat; timestamp-preserving
+    in-place changes can evade this. An explicit artifact rehash observes their
+    bytes again. No witness fields are returned publicly.
     """
     changed = {}
     # Finish bounded receipt reads before the last large-artifact stat observations.
-    for observation in sorted(witness.inputs, key=lambda item: item.receipt_digest is None):
+    for observation in sorted(witness.inputs, key=lambda item: not item.is_receipt):
         if observation.kind not in distributions:
             continue
         try:
             path = relative_file(witness.canonical_plan.parent, observation.name, observation.suffix)
             unchanged = _same_regular_file(path, observation.stamp)
-            if unchanged and rehash_small_inputs and observation.receipt_digest is not None:
-                _, digest, stamp, _ = measure(path, MAX_JSON)
-                unchanged = stamp == observation.stamp and digest == observation.receipt_digest
+            rehash = rehash_small_inputs if observation.is_receipt else rehash_artifacts
+            if unchanged and rehash:
+                _, digest, stamp, _ = measure(path, MAX_JSON if observation.is_receipt else MAX_ARTIFACT)
+                unchanged = stamp == observation.stamp and digest == observation.digest
         except (OSError, ValueError, RuntimeError):
             unchanged = False
         if not unchanged:
             changed.setdefault(observation.kind, []).append(
-                "candidate producer receipt" if observation.receipt_digest is not None else "candidate artifact")
+                "candidate producer receipt" if observation.is_receipt else "candidate artifact")
 
     require(_same_plan_path(witness.requested_plan, witness.canonical_plan, witness.plan_stamp),
             f"input plan changed before {stage} completed")
@@ -177,12 +181,12 @@ def _reobserve_inventory(witness, distributions, *, stage="collection", rehash_s
     return changed
 
 
-def inventory(plan_path):
-    result, _ = _inventory_with_observations(plan_path, rehash_small_inputs=True)
+def inventory(plan_path, *, rehash_artifacts=False):
+    result, _ = _inventory_with_observations(plan_path, rehash_small_inputs=True, rehash_artifacts=rehash_artifacts)
     return result
 
 
-def _inventory_with_observations(plan_path, *, rehash_small_inputs=False):
+def _inventory_with_observations(plan_path, *, rehash_small_inputs=False, rehash_artifacts=False):
     require(not linked(plan_path.lstat()), "linked input plan is not allowed")
     path = plan_path.resolve(strict=True)
     _, plan_digest, plan_stamp, data = measure(path, MAX_JSON, collect=True)
@@ -210,7 +214,7 @@ def _inventory_with_observations(plan_path, *, rehash_small_inputs=False):
             used_artifact_digests.add(digest)
         used_paths.add(key)
         used_ids.add(identity)
-        observations.append(_InputObservation(record["distribution"], name, suffix, stamp, digest if is_receipt else None))
+        observations.append(_InputObservation(record["distribution"], name, suffix, stamp, digest, is_receipt))
         return candidate, size, digest, raw
 
     entries = []
@@ -254,7 +258,7 @@ def _inventory_with_observations(plan_path, *, rehash_small_inputs=False):
     witness = _InventoryWitness(plan_path, path, plan_stamp, plan_digest, tuple(observations))
     entries_by_kind = {record["distribution"]: record for record in entries}
     changed = _reobserve_inventory(witness, entries_by_kind, stage="inventory",
-                                   rehash_small_inputs=rehash_small_inputs)
+                                   rehash_small_inputs=rehash_small_inputs, rehash_artifacts=rehash_artifacts)
     for kind, changes in changed.items():
         record = entries_by_kind[kind]
         for change in changes:
@@ -271,6 +275,7 @@ def _inventory_with_observations(plan_path, *, rehash_small_inputs=False):
     status = "BLOCKED" if any(item["blockers"] for item in entries) else "RECEIPTS MATCHED"
     report = {"schemaVersion": 1, "sourceCommit": revision, "inventoryStatus": status,
               "scope": "raw checksums and supplied receipt tuple binding only; receipts and source claims are not authenticated",
+              "artifactRecheck": "CONTENT HASH" if rehash_artifacts else "METADATA ONLY",
               "signatures": UNVERIFIED, "artifactFormats": UNVERIFIED, "nativeAcceptance": UNVERIFIED,
               "releaseReadiness": UNVERIFIED, "artifacts": entries}
     return report, witness
@@ -279,9 +284,11 @@ def _inventory_with_observations(plan_path, *, rehash_small_inputs=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
+    parser.add_argument("--rehash-artifacts", action="store_true",
+                        help="read candidate artifact bytes again at the end (slower, not atomic)")
     args = parser.parse_args()
     try:
-        report = inventory(args.plan)
+        report = inventory(args.plan, rehash_artifacts=args.rehash_artifacts)
     except (OSError, ValueError, RuntimeError) as error:
         print(json.dumps({"inventoryStatus": "INVALID", "error": str(error) if isinstance(error, InvalidInput)
                           else "plan missing, unreadable or malformed"}, sort_keys=True))
