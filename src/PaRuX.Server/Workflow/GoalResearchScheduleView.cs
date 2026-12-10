@@ -29,10 +29,30 @@ internal static class GoalResearchScheduleView
     }
 
     internal static IReadOnlyList<MobileGoalResearchOverview> ListForPhone(GoalResearchApprovalStore approvals,
-        GoalResearchScheduleStore schedules, string deviceId, bool canChange) =>
-        schedules.ListRevisions().Select(revision => ReadForPhone(approvals, schedules, revision, deviceId, canChange)?.Overview)
-            .OfType<MobileGoalResearchOverview>().OrderByDescending(item => item.Schedule.Approval.ApprovedUtc)
+        GoalResearchScheduleStore schedules, string deviceId, bool canChange)
+    {
+        var items = new List<MobileGoalResearchOverview>();
+        foreach (var revision in schedules.ListRevisions())
+        {
+            try
+            {
+                if (schedules.ReadForPhone(revision, deviceId) is not { } state
+                    || approvals.Read(revision) is not { } approval)
+                    continue;
+                bool localDraft = approvals.ReadDraftRecipe(revision) is not null;
+                items.Add(new(Overview(approval, state, localDraft, includeCheckpoint: false),
+                    canChange, state.ShareDraftWithPhone));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                // A failed record cannot prove a grant. Do not count, identify or
+                // disclose it to this phone, and do not strand other verified rows.
+                // Exact detail and mutation calls still verify their own record.
+            }
+        }
+        return items.OrderByDescending(item => item.Schedule.Approval.ApprovedUtc)
             .ThenBy(item => item.Schedule.Approval.Revision, StringComparer.Ordinal).ToArray();
+    }
 
     internal static MobileGoalResearchDetails? ReadForPhone(GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
         string revision, string deviceId, bool canChange) =>

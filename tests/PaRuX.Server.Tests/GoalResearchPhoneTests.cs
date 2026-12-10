@@ -42,6 +42,35 @@ public sealed class GoalResearchPhoneTests : IDisposable
     }
 
     [Fact]
+    public void Malformed_sibling_does_not_hide_healthy_phone_schedule_or_expose_other_grants()
+    {
+        string healthy = Approve(), malformed = Approve(120), healthyOther = Approve(180);
+        Schedules.SetPhoneGrant(healthy, First, default);
+        Schedules.SetPhoneGrant(malformed, Second, default);
+        Schedules.SetPhoneGrant(healthyOther, Second, default);
+        Schedules.SetEnabled(healthy, true);
+        var clean = Assert.Single(GoalResearchScheduleView.ListForPhone(Approvals, Schedules, First, true));
+        string path = Path.Combine(_root, "schedules", malformed + ".json");
+        const string broken = "{ malformed private schedule";
+        File.WriteAllText(path, broken);
+
+        var first = Assert.Single(GoalResearchScheduleView.ListForPhone(Approvals, Schedules, First, true));
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(clean), System.Text.Json.JsonSerializer.Serialize(first));
+        Assert.Equal(healthy, first.Schedule.Approval.Revision);
+        Assert.True(first.CanChangeSchedule);
+        var other = Assert.Single(GoalResearchScheduleView.ListForPhone(Approvals, Schedules, Second, false));
+        Assert.Equal(healthyOther, other.Schedule.Approval.Revision);
+        Assert.False(other.CanChangeSchedule);
+        Assert.Empty(GoalResearchScheduleView.ListForPhone(Approvals, Schedules, Guid.NewGuid().ToString("N"), true));
+
+        Assert.False(GoalResearchScheduleView.SetEnabledFromPhone(Approvals, Schedules,
+            healthy, First, new(false, false), default)!.Overview.Schedule.Enabled);
+        Assert.Throws<InvalidOperationException>(() =>
+            GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, malformed, Second, true));
+        Assert.Equal(broken, File.ReadAllText(path));
+    }
+
+    [Fact]
     public void Cancelled_phone_mutation_preserves_the_persisted_schedule()
     {
         string selected = Approve();

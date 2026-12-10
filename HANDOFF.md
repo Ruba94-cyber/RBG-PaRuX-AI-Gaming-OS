@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve healthy authorized phone schedules
+
+- This commit (base `9450aca`) isolates unreadable
+  schedule records in the paired overview. Still
+  authorized healthy rows remain available for Pause
+  and Stop. Unproved rows are not identified, counted
+  or changed; detailed reads and writes keep their gates.
+- Three explicitly named private-directory checks and
+  seven plan contracts passed. The baseline lost the
+  entire overview on a malformed sibling. Two sources
+  parsed. Physical phone, hosted API and Windows were NOT RUN.
+
 ## 2026-12-10 -- Support measured STL shortening above its original height
 
 - This commit (base `2b3a89a`) adds explicit English and
