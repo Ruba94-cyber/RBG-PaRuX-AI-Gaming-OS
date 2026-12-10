@@ -3,7 +3,10 @@
 param(
     [ValidateRange(10, 180)]
     [int]$TimeoutSeconds = 45,
-    [switch]$ConfiguredForTest
+    [switch]$ConfiguredForTest,
+    [ValidateSet('HotPlug', 'PaRuXStartup')]
+    [string]$Scenario = 'HotPlug',
+    [string]$StartupDisplayDevice
 )
 
 Set-StrictMode -Version Latest
@@ -20,6 +23,19 @@ $report = [ordered]@{
     controllerAndBootAcceptance = 'NOT RUN'
 }
 
+if ($Scenario -eq 'PaRuXStartup') {
+    $report.schema = 2
+    $report.scenario = 'selected-tv-parux-startup-observation'
+    $report.Remove('newMonitorObserved')
+    $report.Remove('visibleWindowOnNewMonitor')
+    $report.Remove('controllerAndBootAcceptance')
+    $report.automaticAttribution = 'requires-operator-to-start-only-parux'
+    $report.targetDisplayPresentAtBaseline = $false
+    $report.paRuXStartupObserved = $false
+    $report.visibleWindowOnTarget = $false
+    $report.windowsBootAndControllerAcceptance = 'NOT RUN'
+}
+
 function Complete-Observation([string]$Status, [string]$Reason, [int]$ExitCode) {
     $report.status = $Status
     $report.reason = $Reason
@@ -30,8 +46,15 @@ function Complete-Observation([string]$Status, [string]$Reason, [int]$ExitCode) 
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not [Environment]::UserInteractive) {
     Complete-Observation 'NOT RUN' 'native-windows-interactive-session-required' 2
 }
+if ($Scenario -eq 'PaRuXStartup' -and $StartupDisplayDevice -notmatch '^\\\\\.\\DISPLAY[1-9][0-9]{0,2}$') {
+    Complete-Observation 'NOT RUN' 'exact-active-windows-display-alias-required' 2
+}
 if (-not $ConfiguredForTest) {
-    Write-Information 'Select the TV in PaRuX, enable the TV-connection option, choose the TV monitor in Playnite, close Playnite, and unplug the TV. Rerun with -ConfiguredForTest. Do not start Playnite manually or launch a game during observation.' -InformationAction Continue
+    if ($Scenario -eq 'PaRuXStartup') {
+        Write-Information 'Choose the connected TV in PaRuX and in Playnite, enable only the PaRuX startup-on-TV option, disable standalone Playnite autostart and quit PaRuX and Playnite. Rerun with -ConfiguredForTest. At ARMED, start only PaRuX normally, with no launcher arguments.' -InformationAction Continue
+    } else {
+        Write-Information 'Select the TV in PaRuX, enable the TV-connection option, choose the TV monitor in Playnite, close Playnite, and unplug the TV. Rerun with -ConfiguredForTest. Do not start Playnite manually or launch a game during observation.' -InformationAction Continue
+    }
     Complete-Observation 'NOT RUN' 'operator-preconditions-not-acknowledged' 2
 }
 
@@ -115,6 +138,65 @@ public static class ParuxPlayniteTvObservation
 
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
     if ($session -le 0) { Complete-Observation 'NOT RUN' 'native-windows-interactive-session-required' 2 }
+    if ($Scenario -eq 'PaRuXStartup') {
+        . (Join-Path $PSScriptRoot 'playnite-tv-startup-observation-policy.ps1')
+        function Get-ObservedPaRuX {
+            @(Get-Process -Name 'PaRuX' -ErrorAction SilentlyContinue) |
+                Where-Object { $_.SessionId -eq $session }
+        }
+
+        $startupBaseline = @([ParuxPlayniteTvObservation]::ActiveMonitors())
+        if ($StartupDisplayDevice -notin $startupBaseline -or @(Get-ObservedPaRuX).Count -ne 0 -or @(Get-ObservedPlaynite).Count -ne 0) {
+            Complete-Observation 'NOT RUN' 'connected-target-and-no-existing-parux-or-playnite-required' 2
+        }
+        Start-Sleep -Milliseconds 250
+        if (@(Compare-Object $startupBaseline @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -ne 0 -or
+            @(Get-ObservedPaRuX).Count -ne 0 -or @(Get-ObservedPlaynite).Count -ne 0) {
+            Complete-Observation 'NOT RUN' 'baseline-not-stable' 2
+        }
+        $report.targetDisplayPresentAtBaseline = $true
+        Write-Information 'ARMED. Start only PaRuX normally now. Do not launch Playnite or a game manually.' -InformationAction Continue
+        $startupClock = [Diagnostics.Stopwatch]::StartNew()
+        $startupState = New-PlayniteTvStartupObservation
+        while ($true) {
+            Start-Sleep -Milliseconds 300
+            $sameDisplays = @(Compare-Object $startupBaseline @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -eq 0
+            $paruxApps = @(Get-ObservedPaRuX)
+            $playniteApps = @(Get-ObservedPlaynite)
+            $paruxIdentity = $null
+            $playniteIdentity = $null
+            $playniteEarlier = $false
+            $fullscreen = $false
+            $placed = $false
+            if ($paruxApps.Count -eq 1) {
+                $paruxStartTicks = $paruxApps[0].StartTime.ToUniversalTime().Ticks
+                $paruxIdentity = "$($paruxApps[0].Id):$paruxStartTicks"
+                if ($playniteApps.Count -eq 1) {
+                    $playniteApp = $playniteApps[0]
+                    $playniteStartTicks = $playniteApp.StartTime.ToUniversalTime().Ticks
+                    $playniteEarlier = $playniteStartTicks -lt $paruxStartTicks
+                    $playniteIdentity = "$($playniteApp.Id):$playniteStartTicks"
+                    $fullscreen = $playniteApp.ProcessName -eq 'Playnite.FullscreenApp'
+                    $placed = $fullscreen -and [ParuxPlayniteTvObservation]::WindowMonitor(
+                        $playniteApp.MainWindowHandle, [uint32]$playniteApp.Id) -eq $StartupDisplayDevice
+                }
+            }
+            $elapsed = $startupClock.Elapsed.TotalSeconds
+            $verdict = Update-PlayniteTvStartupObservation -State $startupState -TopologyUnchanged $sameDisplays `
+                -PaRuXCount $paruxApps.Count -PaRuXIdentity $paruxIdentity -PlayniteCount $playniteApps.Count `
+                -IsFullscreen $fullscreen -PlayniteIdentity $playniteIdentity -PlayniteStartedBeforePaRuX $playniteEarlier `
+                -WindowOnTarget $placed -Seconds $elapsed -Deadline:($elapsed -ge $TimeoutSeconds)
+            $report.paRuXStartupObserved = $startupState.paRuXObserved
+            $report.fullscreenProcessObserved = $startupState.fullscreenObserved
+            $report.visibleWindowOnTarget = $startupState.visibleOnTarget
+            if ($verdict) {
+                $status, $reason = $verdict -split ':', 2
+                $exitCodes = @{ 'PASS' = 0; 'FAIL' = 1; 'NOT RUN' = 2 }
+                Complete-Observation $status $reason $exitCodes[$status]
+            }
+        }
+    }
+
     if (@(Get-Process -Name 'PaRuX' -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }).Count -ne 1) {
         Complete-Observation 'NOT RUN' 'one-parux-desktop-in-current-session-required' 2
     }

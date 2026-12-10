@@ -431,6 +431,21 @@ public sealed partial class SettingsView
                     entry.LastSeenUtc.ToLocalTime().ToString("d", CultureInfo.CurrentUICulture);
             panel.Children.Add(new TextBlock { Text = entry.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = detail + (string.IsNullOrEmpty(entry.MonitorCode) ? "" : " · " + entry.MonitorCode), TextWrapping = TextWrapping.Wrap, Opacity = 0.85 });
+            if (display is not null && snapshot is { InventoryIncomplete: false } &&
+                simulation == ConsoleTvSimulation.Mode.Off &&
+                snapshot.Displays.Count(d => string.Equals(d.DisplayId, display.DisplayId, StringComparison.OrdinalIgnoreCase)) == 1 &&
+                System.Text.RegularExpressions.Regex.IsMatch(display.DisplayId,
+                    @"\A\\\.\DISPLAY[1-9][0-9]{0,2}\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+                    System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = TvT("Current Windows display alias: ", "Alias Windows attuale dello schermo: ") + display.DisplayId,
+                    TextWrapping = TextWrapping.Wrap,
+                    Opacity = 0.85
+                });
+            }
+
 
             var roleBox = new ComboBox
             {

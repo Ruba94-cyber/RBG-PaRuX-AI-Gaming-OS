@@ -219,3 +219,39 @@ PARUX_OFFICE_SAMPLES="$work/office" dotnet test tests/PaRuX.Server.Tests \
 Preserve the exact revision, selected members, TRX and generated-fixture
 presence. Count skipped native cases as unexecuted, and do not infer mandatory
 pass rate, coverage, FPS or Windows/phone readiness from this rehearsal.
+
+### Read-only Playnite TV observation
+
+Hot-plug and startup are separate observations. Neither command starts or
+configures PaRuX, Playnite, games or displays.
+
+- **Hot-plug:** On an interactive Windows desktop, leave PaRuX running and
+  Playnite closed. Select the TV and enable the TV-connection preference in
+  PaRuX; select the output in Playnite. With the TV disconnected, run
+  `pwsh -File tools/validation-runs/watch-playnite-tv-connection.ps1 -ConfiguredForTest`.
+  At **ARMED**, connect the TV without manually starting Playnite.
+- **PaRuX startup:** With the TV active, note its current Windows display alias
+  from its PaRuX Console / TV display card (it can change between sessions).
+  Choose the output in Playnite and enable the chosen-TV startup option in
+  PaRuX. To isolate that option, disable unconditional Console startup, hot-plug
+  launch, and both standalone and unconditional Playnite autostart before the
+  test. Quit PaRuX and Playnite; leave the TV connected. Then run:
+
+  ```powershell
+  pwsh -File tools/validation-runs/watch-playnite-tv-connection.ps1 -Scenario PaRuXStartup -StartupDisplayDevice '\\.\DISPLAY2' -ConfiguredForTest
+  ```
+
+  Replace the example alias with the exact connected TV alias. At **ARMED**,
+  start only PaRuX through its normal shortcut (no arguments). Do not launch
+  Playnite or a game. Keep the display topology unchanged. The startup lane
+  checks for one newly started PaRuX instance followed by one Playnite Fullscreen
+  instance, whose visible, non-minimized window stays on the operator-identified
+  display for at least three seconds. Increase `-TimeoutSeconds` (maximum 180)
+  when the test machine starts slowly.
+
+The machine-readable result is PASS (exit 0), FAIL (exit 1), or NOT RUN (exit 2).
+Observation alone cannot attribute the launch to PaRuX if the operator
+preconditions are violated. A PASS does not prove cold boot/logon behavior,
+exclusive fullscreen, theme, controller support or an HDR change. No hardware
+IDs, display aliases, window titles, process IDs or executable paths are emitted
+in the JSON report. Keep operator notes and evidence local.

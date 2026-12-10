@@ -1,3 +1,14 @@
+## 2026-12-10 -- Prepare a separate passive acceptance lane for Playnite with a connected TV
+
+- This commit (base `3a6e5aa`) separates the observational
+  PaRuX-start scenario from the existing hot-plug scenario. The
+  operator starts only PaRuX; the tool observes one Playnite
+  Fullscreen window stably on the exact selected active display.
+  It changes no settings and reports no display alias or process ID.
+- Twenty named synthetic PowerShell cases and seven plan
+  contracts passed; C# UI syntax parsed. Actual Windows app start,
+  hot-plug, WinUI, Playnite placement, logon, controller and HDR: NOT RUN.
+
 ## 2026-12-10 -- Bind General Chat evaluation to the reviewed publisher revision and bytes
 
 - This commit (base `7312a6a`) passes the exact reviewed publisher

@@ -1,0 +1,82 @@
+# Direct fixture harness: this does not dot-source or run the native observer.
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$tools = Join-Path $PSScriptRoot '../../tools/validation-runs'
+. (Join-Path $tools 'playnite-tv-startup-observation-policy.ps1')
+
+$tokens = $null
+$issues = $null
+$observerAst = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path $tools 'watch-playnite-tv-connection.ps1'), [ref]$tokens, [ref]$issues)
+if ($issues.Count -gt 0) { throw ($issues -join '; ') }
+
+function Assert-Result($Name, $Actual, $Expected) {
+    if ($Actual -cne $Expected) { throw "$Name expected [$Expected], got [$Actual]" }
+    Write-Output "PASS: $Name"
+}
+
+$aliasCheck = $observerAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+        $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Inotmatch -and
+        $node.Left.Extent.Text -ceq '$StartupDisplayDevice'
+}, $true)
+$aliasPattern = $aliasCheck.Right.SafeGetValue()
+Assert-Result 'Exact Windows alias format accepted' ('\\.\DISPLAY2' -match $aliasPattern) $true
+Assert-Result 'Friendly name cannot be a target alias' ('Living room TV' -match $aliasPattern) $false
+Assert-Result 'Alias cannot contain embedded trailing text' ('\\.\DISPLAY2 extra' -match $aliasPattern) $false
+
+function New-Sample {
+    @{
+        TopologyUnchanged = $true
+        PaRuXCount = 1
+        PaRuXIdentity = 'p1'
+        PlayniteCount = 1
+        IsFullscreen = $true
+        PlayniteIdentity = 'f1'
+        PlayniteStartedBeforePaRuX = $false
+        WindowOnTarget = $true
+        Seconds = 1
+    }
+}
+
+$s = New-PlayniteTvStartupObservation
+$d = New-Sample
+Assert-Result 'First matching placement does not yet pass' (Update-PlayniteTvStartupObservation -State $s @d) $null
+$d.Seconds = 3.99
+Assert-Result 'Placement sustained less than three seconds does not pass' (Update-PlayniteTvStartupObservation -State $s @d) $null
+$d.Seconds = 4
+Assert-Result 'Same exact identities with stable placement pass' (Update-PlayniteTvStartupObservation -State $s @d) 'PASS:one-fullscreen-window-on-target-after-parux-startup'
+
+$s = New-PlayniteTvStartupObservation
+$d = New-Sample
+$null = Update-PlayniteTvStartupObservation -State $s @d
+$d.WindowOnTarget = $false
+$d.Seconds = 2
+$null = Update-PlayniteTvStartupObservation -State $s @d
+$d.WindowOnTarget = $true
+$d.Seconds = 4
+Assert-Result 'Wrong monitor breaks the placement dwell' (Update-PlayniteTvStartupObservation -State $s @d) $null
+$d.WindowOnTarget = $false
+Assert-Result 'Visible placement not confirmed at deadline' (Update-PlayniteTvStartupObservation -State $s @d -Deadline) 'FAIL:fullscreen-placement-not-confirmed-after-parux-startup'
+
+function Check-Variant($Name, $Expected, [hashtable]$Overrides, [switch]$Deadline, [switch]$AfterObservation) {
+    $s = New-PlayniteTvStartupObservation
+    $d = New-Sample
+    if ($AfterObservation) { $null = Update-PlayniteTvStartupObservation -State $s @d }
+    foreach ($key in $Overrides.Keys) { $d[$key] = $Overrides[$key] }
+    Assert-Result $Name (Update-PlayniteTvStartupObservation -State $s @d -Deadline:$Deadline) $Expected
+}
+
+Check-Variant 'Topology change' 'NOT RUN:target-display-topology-changed' @{ TopologyUnchanged = $false } -AfterObservation
+Check-Variant 'Competing PaRuX instance' 'NOT RUN:ambiguous-parux-startup' @{ PaRuXCount = 2 }
+Check-Variant 'PaRuX instance changes' 'NOT RUN:parux-startup-identity-changed' @{ PaRuXIdentity = 'p2' } -AfterObservation
+Check-Variant 'PaRuX exits before confirmation' 'FAIL:parux-exited-before-placement-confirmation' @{ PaRuXCount = 0 } -AfterObservation
+Check-Variant 'Playnite without PaRuX startup' 'NOT RUN:playnite-observed-before-parux' @{ PaRuXCount = 0 }
+Check-Variant 'Playnite start timestamp predates PaRuX' 'NOT RUN:playnite-observed-before-parux' @{ PlayniteStartedBeforePaRuX = $true }
+Check-Variant 'Neither process started by deadline' 'NOT RUN:no-parux-startup-observed' @{ PaRuXCount = 0; PlayniteCount = 0 } -Deadline
+Check-Variant 'Playnite absent after PaRuX startup' 'FAIL:no-fullscreen-process-after-parux-startup' @{ PlayniteCount = 0 } -Deadline
+Check-Variant 'Playnite starts in desktop mode' 'FAIL:unexpected-playnite-mode-or-duplicate' @{ IsFullscreen = $false }
+Check-Variant 'Competing Playnite instance' 'FAIL:unexpected-playnite-mode-or-duplicate' @{ PlayniteCount = 2 }
+Check-Variant 'Playnite restarts before confirmation' 'FAIL:fullscreen-process-changed-during-observation' @{ PlayniteIdentity = 'f2' } -AfterObservation
+Check-Variant 'Playnite exits before confirmation' 'FAIL:fullscreen-exited-before-placement-confirmation' @{ PlayniteCount = 0 } -AfterObservation
