@@ -24,6 +24,17 @@ namespace PaRuX.Services
         public Task<AuditReviewedSnapshot> ReviewRecentAuditAsync(int limit, CancellationToken ct) =>
             Get<AuditReviewedSnapshot>("/api/v2/audit/snapshot?limit=" + limit, ct);
 
+        public async Task<AuditVerifiedHistoryPage> ReviewEarlierAuditAsync(AuditHistoryCursor cursor, CancellationToken ct)
+        {
+            using HttpRequestMessage request = await Build(HttpMethod.Post, "/api/v2/audit/snapshot/earlier", cursor, ct).ConfigureAwait(false);
+            using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (response.StatusCode != System.Net.HttpStatusCode.OK)
+                throw new LocalAiException("Earlier audit page unavailable.");
+            await response.Content.LoadIntoBufferAsync(64 * 1024, ct).ConfigureAwait(false);
+            return await response.Content.ReadFromJsonAsync<AuditVerifiedHistoryPage>(cancellationToken: ct).ConfigureAwait(false)
+                ?? throw new LocalAiException("Earlier audit page unavailable.");
+        }
+
         public Task<List<WebhookDto>> ListWebhooksAsync(CancellationToken ct) => Get<List<WebhookDto>>("/api/v2/webhooks", ct);
         public Task<WebhookCreated> CreateWebhookAsync(CreateWebhookRequest request, CancellationToken ct) =>
             Send<WebhookCreated>(HttpMethod.Post, "/api/v2/webhooks", request, ct);

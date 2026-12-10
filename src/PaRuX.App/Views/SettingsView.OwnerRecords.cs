@@ -25,6 +25,12 @@ namespace PaRuX.Views
         private StackPanel? _auditList;
         private TextBlock? _auditStatus;
         private long _auditViewRevision;
+        private StackPanel? _auditEarlierSection;
+        private StackPanel? _auditEarlierPanel;
+        private long _auditEarlierGeneration;
+        private Button? _auditEarlierButton;
+        private TextBlock? _auditEarlierStatus;
+        private AuditHistoryCursor? _auditEarlierCursor;
         private StackPanel? _webhookList;
         private TextBlock? _webhookStatus;
         private TextBox? _webhookUrl;
@@ -50,6 +56,7 @@ namespace PaRuX.Views
             // Corporate hides the ordinary Privacy cards behind a compact local-only panel; the activity log stays visible there, because
             // an administrator needs it most.
             AutomationProperties.SetAutomationId(audit, "Settings_AuditLog_Section");
+            if (CorporateMode.IsActive) AddEarlierAuditControls(audit);
             SettingsContentPanel.Children.Add(audit);
             SettingsContentPanel.Children.Add(BuildRolesSection());
 
@@ -376,10 +383,103 @@ namespace PaRuX.Views
                         ? " · " + role : string.Empty), 0.9));
         }
 
+        private void AddEarlierAuditControls(StackPanel section)
+        {
+            var button = new Button
+            {
+                Content = T("Review earlier verified entries", "Rivedi le voci verificate precedenti"),
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(button, "Settings_AuditLog_Earlier_Button");
+            _auditEarlierSection = section;
+            _auditEarlierButton = button;
+            _auditEarlierStatus = Line(string.Empty, 0.8);
+            _auditEarlierPanel = new StackPanel { Spacing = 6 };
+            section.Children.Add(button);
+            section.Children.Add(_auditEarlierStatus);
+            section.Children.Add(_auditEarlierPanel);
+            button.Click += async (_, _) => await ReviewEarlierAuditAsync(section);
+            section.Unloaded += (_, _) => ResetEarlierAudit();
+            section.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+            {
+                if (section.Visibility != Visibility.Visible) ResetEarlierAudit();
+            });
+        }
+
+        private void ResetEarlierAudit()
+        {
+            _auditEarlierGeneration++;
+            _auditEarlierCursor = null;
+            if (_auditEarlierButton is { } button)
+            {
+                button.IsEnabled = false;
+                button.Visibility = Visibility.Collapsed;
+            }
+            if (_auditEarlierStatus is { } status) status.Text = string.Empty;
+            _auditEarlierPanel?.Children.Clear();
+        }
+
+        private void ShowEarlierAuditCursor(AuditHistoryCursor? cursor)
+        {
+            _auditEarlierCursor = cursor;
+            if (_auditEarlierButton is not { } button) return;
+            button.Visibility = cursor is null ? Visibility.Collapsed : Visibility.Visible;
+            button.IsEnabled = cursor != null;
+        }
+
+        private async Task ReviewEarlierAuditAsync(StackPanel section)
+        {
+            if (_auditEarlierCursor is not { } cursor || _auditEarlierButton is not { IsEnabled: true } button
+                || !section.IsLoaded || section.Visibility != Visibility.Visible
+                || _auditEarlierStatus is not { } status || _auditEarlierPanel is not { } panel) return;
+            long revision = Interlocked.Read(ref _auditViewRevision);
+            bool IsCurrent() => section.IsLoaded && section.Visibility == Visibility.Visible
+                && revision == Interlocked.Read(ref _auditViewRevision)
+                && ReferenceEquals(cursor, _auditEarlierCursor);
+            button.IsEnabled = false;
+            status.Text = T("Checking the exact local checkpoint again…", "Nuova verifica dello stesso checkpoint locale…");
+            try
+            {
+                AuditVerifiedHistoryPage page = await OwnerRecordsClient.Current.ReviewEarlierAuditAsync(cursor, CancellationToken.None);
+                if (!IsCurrent()) return;
+                if (!page.Matches(cursor)) throw new InvalidOperationException();
+                panel.Children.Clear();
+                foreach (AuditVerifiedHistoryRow row in page.Rows)
+                {
+                    string category = row.Category switch
+                    {
+                        AuditHistoryCategory.Access => T("Access", "Accesso"),
+                        AuditHistoryCategory.RoleChanged => T("Role changed", "Ruolo modificato"),
+                        AuditHistoryCategory.Runtime => T("Runtime", "Runtime"),
+                        AuditHistoryCategory.Models => T("Models", "Modelli"),
+                        AuditHistoryCategory.Documents => T("Documents", "Documenti"),
+                        AuditHistoryCategory.Automation => T("Automation", "Automazione"),
+                        AuditHistoryCategory.Backup => T("Backup", "Backup"),
+                        AuditHistoryCategory.Integrations => T("Integrations", "Integrazioni"),
+                        _ => T("Other event", "Altro evento")
+                    };
+                    panel.Children.Add(Line($"#{row.Sequence} · {row.TimestampUtc.ToLocalTime():g} · {category}", 0.9));
+                }
+                status.Text = T("Earlier entries from the same verified local checkpoint. Only event categories are shown.",
+                    "Voci precedenti dallo stesso checkpoint locale verificato. Sono mostrate solo le categorie degli eventi.");
+                ShowEarlierAuditCursor(page.Next);
+            }
+            catch (Exception)
+            {
+                if (!IsCurrent()) return;
+                // Keep the already reviewed latest and earlier pages. New
+                // evidence never replaces them when the checkpoint is stale.
+                ShowEarlierAuditCursor(null);
+                status.Text = T("The earlier page could not be verified. Check the local log again to continue.",
+                    "Impossibile verificare la pagina precedente. Verifica di nuovo il registro locale per proseguire.");
+            }
+        }
+
         private async Task RefreshAuditAsync()
         {
             if (_auditList == null || _auditStatus == null) return;
             long revision = Interlocked.Increment(ref _auditViewRevision);
+            ResetEarlierAudit();
             _auditStatus.Text = T("Reading local entries…", "Lettura delle voci locali…");
             try
             {
@@ -401,6 +501,8 @@ namespace PaRuX.Views
         {
             if (_auditList == null || _auditStatus == null) return;
             long revision = Interlocked.Increment(ref _auditViewRevision);
+            ResetEarlierAudit();
+            long earlierGeneration = _auditEarlierGeneration;
             _auditStatus.Text = T("Checking the displayed log snapshot…", "Verifica dell’istantanea del registro…");
             try
             {
@@ -409,6 +511,9 @@ namespace PaRuX.Views
                 AuditVerification v = snapshot.Verification;
                 if (v.Intact) ShowAuditRows(snapshot.Recent, checkpointMatched: v.Checkpointed);
                 else _auditList.Children.Clear();
+                if (earlierGeneration == _auditEarlierGeneration &&
+                    _auditEarlierSection is { IsLoaded: true, Visibility: Visibility.Visible })
+                    ShowEarlierAuditCursor(AuditHistoryCursor.FromLatest(snapshot));
                 _auditStatus.Text = !v.Intact
                     ? T("Integrity check failed. Preserve the log for review.", "Verifica di integrità non riuscita. Conserva il registro per la revisione.")
                     : v.Entries == 0

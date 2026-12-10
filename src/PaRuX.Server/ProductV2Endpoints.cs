@@ -187,6 +187,15 @@ public static class ProductV2Endpoints
             return Results.Ok(new AuditLogService().ReviewRecent(limit ?? 50));
         }).RequireDesktopOwner();
 
+        app.MapPost("/api/v2/audit/snapshot/earlier", (AuditHistoryCursor cursor, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!CorporateMode.IsActive) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (!cursor.IsValid()) return Results.BadRequest();
+            var page = new AuditLogService().ReviewEarlier(cursor);
+            return page is null ? Results.Conflict() : Results.Ok(page);
+        }).RequireDesktopOwner();
+
         app.MapGet("/api/v2/plugins", (SkillRegistryService skills, AutomationStore automations) =>
             Results.Ok(new PluginBundleService(skills, automations).ListInstalled())).RequireDesktopOwner();
 

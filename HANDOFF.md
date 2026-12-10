@@ -1,3 +1,14 @@
+## 2026-12-10 -- Review earlier Corporate audit categories from one verified checkpoint
+
+- This commit (base `9df5800`) lets the Desktop Owner explicitly
+  request an earlier bounded page from the exact current verified
+  Corporate log head. Returned rows contain only sequence, time
+  and category, not actors, subjects, details or raw actions. An
+  invalid or changed head cannot replace already reviewed rows.
+- Five named earlier-history fixtures, eight existing audit chain
+  regressions and seven plan contracts passed. Native WinUI,
+  actual route and independent Windows audit assurance: NOT RUN.
+
 ## 2026-12-10 -- Recheck distinct standalone MSI lifecycle evidence before accepting
 
 - This commit (base `657a24f`) disallows a single physical file

@@ -171,7 +171,41 @@ public sealed class AuditLogService
 
     public AuditReviewedSnapshot ReviewRecent(int limit = 50) => ReadSnapshot(Math.Clamp(limit, 1, 500));
 
-    private AuditReviewedSnapshot ReadSnapshot(int take)
+    /// <summary>Read one older redacted page only if the exact latest checkpoint
+    /// selected by the owner is still the fully verified head.</summary>
+    public AuditVerifiedHistoryPage? ReviewEarlier(AuditHistoryCursor cursor)
+    {
+        if (!cursor.IsValid()) return null;
+        var snapshot = ReadSnapshot(AuditHistoryCursor.PageSize, cursor);
+        if (!snapshot.Verification.Intact || !snapshot.Verification.Checkpointed || snapshot.Recent.Count == 0)
+            return null;
+
+        var rows = snapshot.Recent.Select(entry => new AuditVerifiedHistoryRow(
+            checked((int)entry.Sequence), entry.TimestampUtc, ReviewedCategory(entry.Action))).ToArray();
+        int first = rows[^1].Sequence;
+        var page = new AuditVerifiedHistoryPage(rows, first == 1 ? null : cursor with { BeforeSequence = first });
+        return page.Matches(cursor) ? page : null;
+    }
+
+    private static AuditHistoryCategory ReviewedCategory(string action)
+    {
+        if (action == "role.set") return AuditHistoryCategory.RoleChanged;
+        int separator = action.IndexOf('.');
+        ReadOnlySpan<char> category = separator >= 0 ? action.AsSpan(0, separator) : action;
+        return category switch
+        {
+            "role" or "remote" or "browser" or "apikey" => AuditHistoryCategory.Access,
+            "runtime" or "provider" => AuditHistoryCategory.Runtime,
+            "model" => AuditHistoryCategory.Models,
+            "rag" or "knowledge" or "semantic_index" => AuditHistoryCategory.Documents,
+            "automation" or "workflow" or "goal" => AuditHistoryCategory.Automation,
+            "backup" => AuditHistoryCategory.Backup,
+            "desktop" or "plugin" or "webhook" => AuditHistoryCategory.Integrations,
+            _ => AuditHistoryCategory.Other
+        };
+    }
+
+    private AuditReviewedSnapshot ReadSnapshot(int take, AuditHistoryCursor? earlier = null)
     {
         lock (Gate)
         {
@@ -179,7 +213,7 @@ public sealed class AuditLogService
                 ? Interlocked.Read(ref _observedWriteFailures) : 0;
             try
             {
-                AuditVerification check = Scan(take, out _, out IReadOnlyList<AuditEntry> rows);
+                AuditVerification check = Scan(take, out _, out IReadOnlyList<AuditEntry> rows, earlier);
                 check.ObservedWriteFailures = failedWrites;
                 return new(check, rows);
             }
@@ -196,7 +230,8 @@ public sealed class AuditLogService
 
     // Keep only the requested tail plus the immediately preceding hash, while checking all
     // records and comparing the checkpoint at its exact sequence (not just against the tail).
-    private AuditVerification Scan(int take, out AuditEntry? last, out IReadOnlyList<AuditEntry> rows)
+    private AuditVerification Scan(int take, out AuditEntry? last, out IReadOnlyList<AuditEntry> rows,
+        AuditHistoryCursor? earlier = null)
     {
         last = null;
         rows = Array.Empty<AuditEntry>();
@@ -227,7 +262,7 @@ public sealed class AuditLogService
             if (entries == head?.Sequence)
                 hashAtCheckpoint = entry.Hash;
             last = entry;
-            if (recent is not null)
+            if (recent is not null && (earlier is null || entries < earlier.BeforeSequence))
             {
                 if (recent.Count == take) recent.Dequeue();
                 recent.Enqueue(entry);
@@ -252,13 +287,21 @@ public sealed class AuditLogService
             return new AuditVerification { Intact = false, Entries = entries,
                 FirstBrokenSequence = Math.Min(head.Sequence, (long)entries + 1),
                 Message = "The audit log is shorter than, or disagrees with, its saved checkpoint." };
+        bool checkpointed = head != null && head.Sequence == entries;
+        if (earlier is not null && (!checkpointed || head is null || entries != earlier.HeadSequence
+            || !string.Equals(head.Hash, earlier.HeadHash, StringComparison.Ordinal)))
+            return new AuditVerification
+            {
+                Intact = false, Entries = entries,
+                Message = "The reviewed audit checkpoint is no longer the verified head."
+            };
+
         if (recent is not null)
         {
             AuditEntry[] ordered = recent.ToArray();
             Array.Reverse(ordered);
             rows = ordered;
         }
-        bool checkpointed = head != null && head.Sequence == entries;
         return new AuditVerification
         {
             Intact = true, Entries = entries, Checkpointed = checkpointed,
