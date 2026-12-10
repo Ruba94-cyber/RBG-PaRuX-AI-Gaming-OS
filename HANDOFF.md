@@ -1,3 +1,13 @@
+## 2026-12-10 -- Audit Corporate runtime lifecycle requests
+
+- This commit (base `8519d8f`) covers eleven exact existing lifecycle
+  request templates, without changing role checks or runtime behavior.
+  Denied, rejected and accepted requests retain distinct HTTP outcomes.
+- Seventeen named isolated middleware checks, eleven route template
+  matches and seven plan contracts passed. Direct Core compiler probe:
+  0 errors, 11 reference warnings. Native Windows, real HTTP pipeline
+  and actual runtime operations: NOT RUN.
+
 ## 2026-12-10 -- Keep a Playnite switch bound to its original process
 
 - This commit (base `4f521bf`) rechecks the exact owned process before
