@@ -1,3 +1,8 @@
+## 2026-12-10 -- Give coding context exact C# use locations from Roslyn
+
+- This commit (base `fe174e5`) adds bounded physical C# use coordinates for exact resolved internal calls and references in the already analyzed snapshot. It does not open files, broaden repository access, start a language server or change existing graph ranking.
+- Four new named use-location cases and six adjacent Roslyn regressions passed, plus seven plan contracts. Formatter syntax parsed. Native WinUI, LSP, and the 50,000-file Windows corpus: NOT RUN.
+
 ## 2026-12-10 -- Explain which exact model still needs comparable evaluation evidence
 
 - This commit (base `cb716d7`) shows targeted comparison recovery for incomplete fresh quality or performance evidence, with challenger labels limited to the exact reviewed scope. Older or ambiguous replies do not invent a side. Rank, thresholds, promotions and AUTO are unchanged.

@@ -38,10 +38,17 @@ public sealed record CodeIntelligenceEdge(
     CodeIntelligenceEdgeKind Kind,
     double Confidence = 1.0);
 
+/// <summary>One Roslyn-bound use, not a declaration location. Coordinates are physical,
+/// one-based UTF-16 line/column values in the analyzed source snapshot.</summary>
+public sealed record CodeIntelligenceUseSite(
+    string FromId, string ToId, CodeIntelligenceEdgeKind Kind, string RelativePath, int Line, int Column);
+
 public sealed class CSharpCodeIntelligenceGraph
 {
     public List<CodeIntelligenceNode> Nodes { get; set; } = new();
     public List<CodeIntelligenceEdge> Edges { get; set; } = new();
+    public List<CodeIntelligenceUseSite> UseSites { get; set; } = new();
+    public bool UseSitesTruncated { get; set; }
     public int ErrorDiagnosticCount { get; set; }
     public int WarningDiagnosticCount { get; set; }
     public DateTime IndexedUtc { get; set; } = DateTime.UtcNow;
@@ -55,6 +62,7 @@ public sealed class CSharpCodeIntelligenceGraph
 /// </summary>
 public sealed class CSharpCodeIntelligenceService
 {
+    internal const int MaximumUseSites = 4096;
     private static readonly HashSet<string> NoiseDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", ".vs", ".idea", "bin", "obj", "node_modules", "packages", ".parux-agents"
@@ -230,6 +238,7 @@ public sealed class CSharpCodeIntelligenceService
             }
         }
 
+        var useKeys = new HashSet<(string Path, int Start, string Target)>();
         foreach (SyntaxTree tree in trees)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -254,7 +263,18 @@ public sealed class CSharpCodeIntelligenceService
                 CodeIntelligenceNode? source = FindContainingNode(sourceSymbol, bySymbol);
                 CodeIntelligenceNode? target = FindNode(targetSymbol, bySymbol);
                 if (source != null && target != null && source.Id != target.Id)
+                {
                     graph.Edges.Add(new CodeIntelligenceEdge(source.Id, target.Id, CodeIntelligenceEdgeKind.Calls));
+                    SyntaxToken name = invocation.Expression switch
+                    {
+                        SimpleNameSyntax simple => simple.Identifier,
+                        MemberAccessExpressionSyntax access => access.Name.Identifier,
+                        MemberBindingExpressionSyntax binding => binding.Name.Identifier,
+                        _ => default
+                    };
+                    if (targetSymbol is not null && IsSourceSymbol(targetSymbol))
+                        AddUse(tree, path, source, target, name, CodeIntelligenceEdgeKind.Calls);
+                }
             }
 
             foreach (IdentifierNameSyntax identifier in root.DescendantNodes().OfType<IdentifierNameSyntax>())
@@ -265,7 +285,11 @@ public sealed class CSharpCodeIntelligenceService
                 CodeIntelligenceNode? source = FindContainingNode(sourceSymbol, bySymbol);
                 CodeIntelligenceNode? target = FindNode(targetSymbol, bySymbol);
                 if (source != null && target != null && source.Id != target.Id)
+                {
                     graph.Edges.Add(new CodeIntelligenceEdge(source.Id, target.Id, CodeIntelligenceEdgeKind.References));
+                    if (targetSymbol is not null && IsSourceSymbol(targetSymbol))
+                        AddUse(tree, path, source, target, identifier.Identifier, CodeIntelligenceEdgeKind.References);
+                }
             }
         }
 
@@ -286,6 +310,24 @@ public sealed class CSharpCodeIntelligenceService
         }
         cancellationToken.ThrowIfCancellationRequested();
         return graph;
+
+        void AddUse(SyntaxTree tree, string path, CodeIntelligenceNode source, CodeIntelligenceNode target,
+            SyntaxToken token, CodeIntelligenceEdgeKind kind)
+        {
+            if (token.RawKind == 0 || token.IsMissing) return;
+            var key = (path, token.SpanStart, target.Id);
+            // Calls are observed first so an identifier at the same token is not
+            // reported again as an independent reference.
+            if (useKeys.Contains(key)) return;
+            if (graph.UseSites.Count >= MaximumUseSites)
+            {
+                graph.UseSitesTruncated = true;
+                return;
+            }
+            useKeys.Add(key);
+            var position = tree.GetLineSpan(token.Span, cancellationToken).StartLinePosition;
+            graph.UseSites.Add(new(source.Id, target.Id, kind, path, position.Line + 1, position.Character + 1));
+        }
     }
 
     private static IEnumerable<MetadataReference> TrustedPlatformReferences()

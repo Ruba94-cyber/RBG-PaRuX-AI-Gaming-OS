@@ -323,11 +323,36 @@ namespace PaRuX.Services
                     hasTestRelation |= edge.Kind == CodeIntelligenceEdgeKind.Tests;
                 }
 
+                // Exact Roslyn observations supplement, but never replace the
+                // ranking or the declaration locations in the graph above.
+                AppendRoslynUseSites(output, graph, byId, cancellationToken);
+
                 double diffRelation = seeds.Any(node => changed.Contains(NormalizePath(node.RelativePath))) ? 1.0 : 0.0;
                 return new SemanticGraphEvidence(Limit(output.ToString(), 8_000), diffRelation, hasTestRelation ? 1.0 : 0.0);
             }
             catch (OperationCanceledException) { throw; }
             catch { return null; }
+        }
+
+        internal static void AppendRoslynUseSites(StringBuilder output, CSharpCodeIntelligenceGraph graph,
+            IReadOnlyDictionary<string, CodeIntelligenceNode> selected, CancellationToken cancellationToken)
+        {
+            const int MaxSites = 12;
+            int rendered = 0;
+            foreach (CodeIntelligenceUseSite use in graph.UseSites)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!selected.ContainsKey(use.FromId) || !selected.TryGetValue(use.ToId, out CodeIntelligenceNode? target))
+                    continue;
+                if (rendered == MaxSites) break;
+                if (rendered++ == 0)
+                    output.AppendLine("Roslyn use locations in the analyzed snapshot (verify against current source):");
+                output.Append("  ").Append(use.RelativePath).Append(':').Append(use.Line).Append(':').Append(use.Column)
+                    .Append(" [").Append(use.Kind == CodeIntelligenceEdgeKind.Calls ? "call" : "reference").Append("] ")
+                    .AppendLine(target.FullyQualifiedName);
+            }
+            if (rendered > 0 && graph.UseSitesTruncated)
+                output.AppendLine("The bounded Roslyn use-location inventory is incomplete.");
         }
 
         private static async Task<CSharpCodeIntelligenceGraph?> GetCodeGraphAsync(
