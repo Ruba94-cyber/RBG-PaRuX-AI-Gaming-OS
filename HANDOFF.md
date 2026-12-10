@@ -1,3 +1,8 @@
+## 2026-12-10 -- Reconfirm Playnite and game ownership before exposing a controller profile
+
+- This commit (base `d537790`) reconfirms the exact live game and owning Playnite root after profile registration and brackets publication against the same controller binding. Missing evidence is unknown, not a game exit; this adds no routing authority or polling schedule.
+- Fifty named in-memory cases (six new), plus seven plan contracts. Native controller, Playnite, game launch and profile forwarding: NOT RUN.
+
 ## 2026-12-10 -- Qualify Windows ML benchmarks only from exact terminal usage and elapsed output
 
 - This commit (base `f8555d7`) uses only exact same-request terminal totals and a nonempty first-visible frame with a valid token ordinal. It does not award decode rate without tokens after that frame and does not invent an interval when observed timing is zero. No comparison thresholds or activation changed.

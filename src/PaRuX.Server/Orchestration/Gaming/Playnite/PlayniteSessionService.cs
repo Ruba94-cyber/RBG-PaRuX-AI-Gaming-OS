@@ -144,11 +144,21 @@ internal sealed class PlayniteSessionService : BackgroundService
     internal ManualGamePadSessionReceipt? GetControllerSession()
     {
         long? authorizedVersion = _target.ActiveSessionVersion;
+        PadBinding? binding;
         lock (_gate)
-            return !_snapshotUnavailable && !_lastTickFailed && _pad is { } current &&
+            binding = !_snapshotUnavailable && !_lastTickFailed && _pad is { } current &&
                 authorizedVersion == current.Receipt.Identity.Version && _drivenVersion == authorizedVersion &&
                 _last?.ControllerCandidate is { } candidate && SameProcess(candidate, current.Process)
-                ? current.Receipt : null;
+                ? current : null;
+        // Only an otherwise publishable receipt needs a current ownership read,
+        // and the launcher lock must not be entered under the session lock.
+        if (binding?.Process.OwnedRoot is not { } root || _launcher.OwnedIdentity != root ||
+            _target.ActiveSessionVersion != authorizedVersion || _settings.Get() is not { AiYieldEnabled: true, Skipped: false })
+            return null;
+        lock (_gate)
+            return ReferenceEquals(_pad, binding) && !_snapshotUnavailable && !_lastTickFailed &&
+                _drivenVersion == authorizedVersion && _last?.ControllerCandidate is { } latest &&
+                SameProcess(latest, binding.Process) ? binding.Receipt : null;
     }
 
     /// <summary>True while a detected game is running, independently of automatic AI yield.</summary>
@@ -280,24 +290,39 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
         if (ended is not null) _padTarget.Finish(ended.Receipt.Identity, confirmed: true);
         if (held is not { } version || _target.ActiveSessionVersion != version ||
-            result.ControllerCandidate is not { Path: { } path } candidate) return;
+            result.ControllerCandidate is not { OwnedRoot: not null, Path: { Length: > 0 } path } candidate) return;
 
         var attempt = (version, candidate.Pid, candidate.StartUtc);
         if (_padAttempt == attempt) return;
         // Entering Gaming can await VRAM release. Do not select from a stale or reused PID.
-        ProcDetail? fresh = _source.Identify(candidate.Pid);
-        if (fresh is not { HasWindow: true } || fresh.StartUtc != candidate.StartUtc ||
-            !string.Equals(path, fresh.Path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
-            _launcher.OwnedIdentity != candidate.OwnedRoot || _target.ActiveSessionVersion != version) return;
+        if (!ConfirmControllerCandidate(candidate, path, version)) return;
         _padAttempt = attempt;
 
         ManualGamePadSessionReceipt? receipt = _padTarget.Register(version, path);
         if (receipt is not null)
         {
-            if (_target.ActiveSessionVersion != version)
+            // Resolving the saved game and creating the ledger entry can cross
+            // a process, ownership or policy change. A new receipt is not evidence
+            // that the candidate still has authority to change forwarded input.
+            if (!ConfirmControllerCandidate(candidate, path, version))
                 _padTarget.Finish(receipt.Identity, confirmed: false);
             else lock (_gate) { _pad = new PadBinding(receipt, candidate); }
         }
+    }
+
+    private bool ConfirmControllerCandidate(TrackedProcess candidate, string path, long version)
+    {
+        try
+        {
+            ProcDetail? fresh = _source.Identify(candidate.Pid);
+            return fresh is { HasWindow: true } && fresh.StartUtc == candidate.StartUtc &&
+                string.Equals(path, fresh.Path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+                candidate.OwnedRoot is { } root && _launcher.OwnedIdentity == root && _target.ActiveSessionVersion == version &&
+                _settings.Get() is { AiYieldEnabled: true, Skipped: false };
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception)
+        { return false; }
     }
 
     private void OnGameStarted(DateTime now, TimeSpan elapsed, bool allowYield)
