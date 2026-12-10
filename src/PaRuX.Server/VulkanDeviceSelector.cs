@@ -56,6 +56,41 @@ internal static partial class VulkanDeviceSelector
         return devices;
     }
 
+    private static bool TryParseCorporateListing(string? output, out List<VulkanDevice> devices)
+    {
+        devices = [];
+        const int maxListingChars = 256 * 1024;
+        const int maxDeviceRows = 64;
+        if (string.IsNullOrWhiteSpace(output) || output.Length > maxListingChars) return false;
+        var seen = new HashSet<int>();
+        foreach (string input in output.Split('\n'))
+        {
+            string line = input.Trim();
+            // The installed tool writes logs and headers around the rows. A line
+            // starting with a Vulkan adapter ordinal must be a complete row.
+            if (line.Length <= 6 || !line.StartsWith("Vulkan", StringComparison.Ordinal)
+                || !char.IsAsciiDigit(line[6])) continue;
+            Match match = DeviceLine().Match(line);
+            if (!match.Success || !line.AsSpan(match.Length).SequenceEqual(")")
+                || !int.TryParse(match.Groups["i"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int index)
+                || !long.TryParse(match.Groups["total"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out long total)
+                || total <= 0 || !seen.Add(index) || devices.Count >= maxDeviceRows)
+                return false;
+
+            long free = -1;
+            Group freeGroup = match.Groups["free"];
+            if (freeGroup.Success && (!long.TryParse(freeGroup.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out free)
+                || free > total))
+                return false;
+            devices.Add(new VulkanDevice(index, match.Groups["name"].Value.Trim(), total, free));
+        }
+        return devices.Count > 0;
+    }
+
+    private static DeviceChoice CorporateListingUnavailable() =>
+        new(null, "A complete Vulkan device listing could not be verified for the memory-checked GPU.",
+            UsedFallback: true, CpuFallback: true);
+
     /// <summary>Compatibility wrapper: the chosen device id, with no memory requirement and no override.</summary>
     internal static string Choose(IReadOnlyList<VulkanDevice> devices, GpuInventoryStatus? inventory) =>
         Select(devices, inventory).Device ?? DefaultDevice;
@@ -259,7 +294,9 @@ internal static partial class VulkanDeviceSelector
         {
             string exe = Path.Combine(LocalAiPaths.RuntimeVulkanPath, LocalAiPaths.LlamaServerExecutable);
             if (ListDevicesOverrideForTests == null && !File.Exists(exe))
-                return new DeviceChoice(DefaultDevice, "Vulkan runtime not installed; kept " + DefaultDevice + ".", UsedFallback: true);
+                return plannedAdapter is null
+                    ? new DeviceChoice(DefaultDevice, "Vulkan runtime not installed; kept " + DefaultDevice + ".", UsedFallback: true)
+                    : CorporateListingUnavailable();
             string key = RuntimeKey(exe);
             List<VulkanDevice>? devices = null;
             lock (CacheLock)
@@ -272,12 +309,18 @@ internal static partial class VulkanDeviceSelector
                 {
                     string output = ListDevicesOverrideForTests != null
                         ? await ListDevicesOverrideForTests(exe, ct).ConfigureAwait(false)
-                        : await ListDevicesAsync(exe, ct).ConfigureAwait(false);
-                    devices = ParseDevices(output);
+                        : await ListDevicesAsync(exe, ct, requireSuccess: plannedAdapter is not null).ConfigureAwait(false);
+                    if (plannedAdapter is not null)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (!TryParseCorporateListing(output, out devices)) return CorporateListingUnavailable();
+                    }
+                    else devices = ParseDevices(output);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { devices = []; }
                 catch (Exception) when (!ct.IsCancellationRequested) { devices = []; }
-                lock (CacheLock) { Cache.Clear(); Cache[key] = (devices, DateTime.UtcNow); }
+                if (plannedAdapter is null)
+                    lock (CacheLock) { Cache.Clear(); Cache[key] = (devices, DateTime.UtcNow); }
             }
             ct.ThrowIfCancellationRequested();
             return plannedAdapter is null
@@ -285,7 +328,13 @@ internal static partial class VulkanDeviceSelector
                 : SelectForPlannedAdapter(devices, inventory, plannedAdapter, requiredMib, userDevice, d => !IsMarkedFailed(d));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { return new DeviceChoice(DefaultDevice, "Device selection failed; kept " + DefaultDevice + ".", UsedFallback: true); }
+        catch
+        {
+            ct.ThrowIfCancellationRequested();
+            return plannedAdapter is null
+                ? new DeviceChoice(DefaultDevice, "Device selection failed; kept " + DefaultDevice + ".", UsedFallback: true)
+                : CorporateListingUnavailable();
+        }
     }
 
     /// <summary>Synchronous form for launch builders that have no async context. The DXGI inventory is cached briefly and the device
@@ -319,7 +368,7 @@ internal static partial class VulkanDeviceSelector
     /// <summary>The value to pass to --device / -dev for a choice: the device, or "none" (no offload) when every device failed.</summary>
     internal static string ArgumentFor(DeviceChoice choice) => choice.Device ?? "none";
 
-    private static async Task<string> ListDevicesAsync(string exe, CancellationToken ct)
+    private static async Task<string> ListDevicesAsync(string exe, CancellationToken ct, bool requireSuccess)
     {
         using var process = new Process
         {
@@ -340,7 +389,8 @@ internal static partial class VulkanDeviceSelector
             Task<string> stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
             Task<string> stderr = process.StandardError.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            return await stdout.ConfigureAwait(false) + "\n" + await stderr.ConfigureAwait(false);
+            string output = await stdout.ConfigureAwait(false) + "\n" + await stderr.ConfigureAwait(false);
+            return !requireSuccess || process.ExitCode == 0 ? output : string.Empty;
         }
         catch
         {

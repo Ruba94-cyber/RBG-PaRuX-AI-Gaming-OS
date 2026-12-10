@@ -1,3 +1,15 @@
+## 2026-12-10 -- Require a complete fresh Vulkan device report for Corporate offload
+
+- This commit (base `0c0214a`) refuses incomplete, duplicate, inconsistent
+  or unsuccessful hardware device observations in the strict planned
+  adapter path. It leaves the existing CPU fallback to decide what
+  can run safely. Exact matching and explicit non-Corporate selection
+  are unchanged. Strict observations do not populate the ordinary cache.
+- Twenty explicitly named selector fixtures and seven plan contracts
+  passed. Six baseline cases failed those contracts. No runtime was
+  started. Native Windows Vulkan process exit, GPU load, AMD/Intel
+  dedicated VRAM, and physical adapter identity: NOT RUN.
+
 ## 2026-12-10 -- Save a Chat video frame from an explicit timeline position
 
 - This commit (base `ca83bfe`) adds an optional exact millisecond
