@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Linq;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
@@ -16,8 +17,21 @@ namespace PaRuX.Services
         public bool ManualLock { get; set; }
         public bool FellBackToStandard { get; set; }
         public string Reason { get; set; } = string.Empty;
+        public ChatModelSelectionBasis? SelectionBasis { get; private set; }
+        internal bool HasVerifiedLocalComparison => SelectionBasis == ChatModelSelectionBasis.VerifiedLocalComparison;
+        // An older Core's diagnostic reason is not itself a typed evidence receipt.
+        internal string? DisplayableReason => Reason?.Trim() == ChatModelSelectionBasisWire.LegacyRecommendationReason
+            ? null : Reason;
         /// <summary>Why the audio/tool/computer step was routed as it was, when Core handled a modality before the text model.</summary>
         public string ModalityReason { get; set; } = string.Empty;
+
+        internal ChatModelRouteInfo WithoutTurnBoundSelection()
+        {
+            if (!HasVerifiedLocalComparison) return this;
+            var copy = (ChatModelRouteInfo)MemberwiseClone();
+            copy.SelectionBasis = null;
+            return copy;
+        }
 
         public static ChatModelRouteInfo? TryParse(string data)
         {
@@ -42,6 +56,7 @@ namespace PaRuX.Services
                     ManualLock = ReadBoolean(root, "manualLock"),
                     FellBackToStandard = ReadBoolean(root, "fellBackToStandard"),
                     Reason = ReadString(root, "reason") ?? string.Empty,
+                    SelectionBasis = ReadSelectionBasis(root),
                     ModalityReason = ReadString(root, "modalityReason") ?? string.Empty
                 };
             }
@@ -65,6 +80,30 @@ namespace PaRuX.Services
             return root.TryGetProperty("providerPromptTokens", out JsonElement value)
                 && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int count)
                 && count is > 0 and <= 131_072 ? count : null;
+        }
+
+        private static ChatModelSelectionBasis? ReadSelectionBasis(JsonElement root)
+        {
+            if (ReadString(root, "selectionBasis") != ChatModelSelectionBasisWire.VerifiedLocalComparison)
+                return null;
+            string? model = ReadString(root, "selectedModel");
+            // Ambiguous typed evidence is ignored, without breaking receipt parsing
+            // for older Core versions or for new, unknown selection bases.
+            var seen = new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
+            if (root.EnumerateObject().Any(property => !seen.Add(property.Name))) return null;
+
+            return ReadString(root, "mode") == RouteMode.Auto
+                && ReadString(root, "autoProfile") == AutoIntelligenceProfile.Balanced
+                && ReadString(root, "overrideMode") == ScopedRouteMode.Automatic
+                && ReadString(root, "provider") == "local" && ReadString(root, "locality") == "local"
+                && ReadString(root, "engineId") == "llama.cpp"
+                && root.TryGetProperty("manualLock", out JsonElement manual) && manual.ValueKind == JsonValueKind.False
+                && root.TryGetProperty("fellBackToStandard", out JsonElement roleFallback) && roleFallback.ValueKind == JsonValueKind.False
+                && root.TryGetProperty("fallbackTrace", out JsonElement trace) && trace.ValueKind == JsonValueKind.Array
+                && trace.GetArrayLength() == 0
+                && !root.TryGetProperty("fallbackReason", out _)
+                && !string.IsNullOrWhiteSpace(model) && ModelFileDisplayName.GetLeaf(model) == model
+                ? ChatModelSelectionBasis.VerifiedLocalComparison : null;
         }
 
         private static bool ReadBoolean(JsonElement root, string name) =>

@@ -1,3 +1,20 @@
+## 2026-12-10 -- Explain a verified model choice on the exact Chat reply
+
+- This commit (base `cd73ea7c`) adds a bilingual explanation
+  for the ordinary local route that actually consulted an earlier
+  verified comparison. Core checks the exact winning digest,
+  verified single-file launch, endpoint and submitted model. The
+  winner digest is private. Pool, manual, external, fallback or
+  substituted paths do not receive the marker.
+- Desktop attaches that evidence to the exact in-memory reply,
+  not to a global event or persisted conversation. It describes
+  a routing decision, never current speed, generated quality or
+  proof of the complete inference.
+- 130 focused Release managed tests passed, zero failed or
+  skipped, including seven exact plan contracts. Desktop syntax
+  checked. Real Windows Chat, alias acceptance, and the live
+  route-switch and conversation-switch checks are NOT RUN.
+
 ## 2026-12-10 -- Stop only the exact Playnite Console session's support apps
 
 - This commit (base `c2af80fd`) gives each Desktop Console

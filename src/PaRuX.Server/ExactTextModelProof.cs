@@ -33,7 +33,7 @@ internal sealed class ExactTextModelProof
         && _sha256 == ModelDiscoveryIdentity.NormalizeSha256(expectedSha256)
         && SameAbsolutePath(_fullPath, requestedPath) && SameAbsolutePath(_fullPath, activePath);
 
-    private static bool SameAbsolutePath(string? left, string? right)
+    internal static bool SameAbsolutePath(string? left, string? right)
     {
         if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)
             || !Path.IsPathFullyQualified(left) || !Path.IsPathFullyQualified(right))

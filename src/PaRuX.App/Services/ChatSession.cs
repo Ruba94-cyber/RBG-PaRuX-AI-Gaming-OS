@@ -2525,6 +2525,8 @@ namespace PaRuX.Services
                             reply.Locality = provenance.Locality;
                             reply.FallbackReason = provenance.FallbackReason;
                             reply.ManualLock = provenance.ManualLock;
+                            reply.VerifiedSelection = provenance.VerifiedSelectionRoute is { } selection
+                                ? (turnConversation, selection) : null;
                             Action<ChatMessage>? upd = MessageUpdated;
                             if (upd != null) upd(reply);
                         },

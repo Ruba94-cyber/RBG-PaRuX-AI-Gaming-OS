@@ -589,22 +589,9 @@ namespace PaRuX.Views
 
         public void RefreshSimpleModeAnsweringModel()
         {
-            ChatModelRouteInfo? route = _lastChatModelRoute;
-            if (route == null)
-            {
-                ChatMessage? lastAssistant = ChatSession.Current.Conversation?.Messages
-                    .LastOrDefault(m => m.Role == "assistant" && !string.IsNullOrWhiteSpace(m.ModelId));
-                if (lastAssistant != null)
-                {
-                    route = new ChatModelRouteInfo
-                    {
-                        SelectedModel = lastAssistant.ModelId!,
-                        Reason = lastAssistant.FallbackReason ?? string.Empty
-                    };
-                }
-            }
+            ChatModelRouteInfo? route = GetCurrentChatModelRoute();
 
-            AnsweringModelDisplayInfo info = AnsweringModelLabelFormatter.Format(route);
+            AnsweringModelDisplayInfo info = AnsweringModelLabelFormatter.Format(route, ChatItalian);
             if (SimpleModeAnsweringModelLabel != null)
             {
                 string badge = ApplyManualChoiceToBadge(info.BadgeText);

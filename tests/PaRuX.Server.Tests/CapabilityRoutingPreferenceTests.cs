@@ -883,6 +883,7 @@ public sealed class CapabilityRoutingPreferenceTests : IDisposable
         }
         RouteDecisionDto route = await routing.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.NotEqual("evidence_qualified_recommendation_fresh_exact_candidate", route.SelectionReason);
+        Assert.Null(route.SelectionBasis);
         Assert.Contains("recommendation not used: recommendation_policy_changed", route.SelectionReason);
         Assert.DoesNotContain("evidence_qualified", route.SelectionReason);
         Assert.False(route.Success, route.Message + " | " + route.SelectionReason);

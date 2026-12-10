@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration;
 
@@ -16,6 +17,13 @@ public sealed class SmartRouterService : IRoleRouter
     private readonly ModelBenchmarkService _benchmarks;
     private readonly CapabilityProfiler.CapabilityProfilerStore _profilerStore;
     private readonly CandidateEvidenceService? _candidateEvidence;
+
+    // The winning digest is private provenance of this exact decision object.
+    // It never becomes a field on the serialized route or its SSE event.
+    private sealed record ComparisonWitness(string WinnerSha256);
+    private static readonly ConditionalWeakTable<RouteDecisionDto, ComparisonWitness> ComparisonWitnesses = new();
+    internal static string? VerifiedComparisonWinnerSha256(RouteDecisionDto route) =>
+        ComparisonWitnesses.TryGetValue(route, out ComparisonWitness? witness) ? witness.WinnerSha256 : null;
 
     // Explicit media requests come first: "create an image of a code editor" is an image task, not a coding one.
     // Every keyword must start at a word boundary, and a short one (5 letters or fewer) must also end at one, so
@@ -515,6 +523,7 @@ public sealed class SmartRouterService : IRoleRouter
         string? recommendationSkip = null;
         string? escalationNote = null;
         bool recommendedApplied = false;
+        string? admittedWinnerSha256 = null;
         bool noCandidateForStageSize = false;
         Action? markStageSizeRefusal = minimumAutomaticCandidateBytes > 0
             ? () => noCandidateForStageSize = true : null;
@@ -555,7 +564,8 @@ public sealed class SmartRouterService : IRoleRouter
                     {
                         (RecommendedRoute? now, _) = await _recommendation.ConsultAsync(token).ConfigureAwait(false);
                         bool same = now is not null && now.CandidateKey == current.CandidateKey
-                            && now.Revision == current.Revision && now.ManagedFileName == current.ManagedFileName;
+                            && now.Revision == current.Revision && now.ManagedFileName == current.ManagedFileName
+                            && now.Sha256 == current.Sha256;
                         if (!same) changed = true;
                         return same;
                     }
@@ -564,7 +574,13 @@ public sealed class SmartRouterService : IRoleRouter
                         Role = "standard", Mode = RouteMode.Manual, ExactManagedModelFileName = current.ManagedFileName,
                         ScopedCandidateKey = current.CandidateKey, ScopedCandidateRevision = current.Revision
                     }, normalizedTextRole, ct, SameAsync).ConfigureAwait(false);
-                    if (attemptResult.Success) { recommended = attemptResult; recommendedApplied = true; break; }
+                    if (attemptResult.Success)
+                    {
+                        recommended = attemptResult;
+                        recommendedApplied = true;
+                        admittedWinnerSha256 = ModelDiscoveryIdentity.NormalizeSha256(current.Sha256);
+                        break;
+                    }
                     if (changed && attempt == 0)
                     {
                         (route, recommendationSkip) = await _recommendation.ConsultAsync(ct).ConfigureAwait(false);
@@ -787,7 +803,7 @@ public sealed class SmartRouterService : IRoleRouter
         stopwatch.Stop();
         string selectionReason = scopedForce ? "explicit_user_scoped_force_fresh_exact_candidate"
             : scopedPreferApplied ? "explicit_user_scoped_prefer_fresh_exact_candidate"
-            : recommendedApplied ? "evidence_qualified_recommendation_fresh_exact_candidate"
+            : recommendedApplied ? ChatModelSelectionBasisWire.LegacyRecommendationReason
             : ExplainSelection(
             mode, requestedRole, exactRegisteredForced, exactManagedForced,
             candidatesConsidered, selectedEvidence, autoProfile, requiredIntelligence,
@@ -819,6 +835,9 @@ public sealed class SmartRouterService : IRoleRouter
             SelectedBenchmarkTokensPerSecond = selectedEvidence?.BenchmarkTokensPerSecond,
             SelectedBenchmarkIsHistorical = selectedEvidence?.BenchmarkIsHistorical == true,
             SelectionReason = selectionReason,
+            SelectionBasis = recommendedApplied && admittedWinnerSha256 is not null && result.Success && !fellBack && !scopedPrefer
+                && (capOverride is null || capOverride.Mode == ScopedRouteMode.Automatic)
+                ? ChatModelSelectionBasis.VerifiedLocalComparison : null,
             FailureReasonCode = result.Success ? null
                 : noCandidateForStageSize ? NoCandidateForStageSize
                 : scopedForce ? ClassifyCapabilityPreferenceReason(result.Message) ?? "safety"
@@ -845,6 +864,9 @@ public sealed class SmartRouterService : IRoleRouter
         if (decision.FellBackToStandard) decision.FallbackTrace.Add("role_fallback:standard");
         if (!decision.Success && decision.EffectiveOverrideMode == ScopedRouteMode.Force)
             decision.FallbackTrace.Add("force_refused:" + (decision.FailureReasonCode ?? "unavailable") + ":no_substitution");
+
+        if (decision.SelectionBasis == ChatModelSelectionBasis.VerifiedLocalComparison && admittedWinnerSha256 is not null)
+            ComparisonWitnesses.Add(decision, new(admittedWinnerSha256));
 
         _decisions.Enqueue(decision);
         while (_decisions.Count > MaxDecisionHistory) _decisions.TryDequeue(out _);

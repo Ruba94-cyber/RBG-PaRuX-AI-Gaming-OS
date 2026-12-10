@@ -149,6 +149,15 @@ namespace PaRuX.Models
         /// Null for user turns, for replies that never reached a model, and for conversations saved before this field.</summary>
         public string? ModelId { get; set; }
 
+        /// <summary>Transient route basis from this live reply, never copied into saved history or forks.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal (Conversation Owner, PaRuX.Services.ChatModelRouteInfo Route)? VerifiedSelection { get; set; }
+
+        internal PaRuX.Services.ChatModelRouteInfo? VerifiedSelectionFor(Conversation conversation) =>
+            VerifiedSelection is { } selection && ReferenceEquals(selection.Owner, conversation)
+                ? selection.Route : null;
+
+
         /// <summary>Token usage of this reply exactly as the model server reported it. Null when the server reported none
         /// (external provider, tool-using turn, older chats). Never estimated. Additive to saved conversations.</summary>
         public PaRuX.Intelligence.ChatTokenUsage? Usage { get; set; }

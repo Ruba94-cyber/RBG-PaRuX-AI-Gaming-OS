@@ -94,6 +94,18 @@ public sealed class AddCandidateRequest
     public required string FileName { get; set; }
 }
 
+/// <summary>Optional provenance of the decision, not a measured result for the current turn.</summary>
+public enum ChatModelSelectionBasis
+{
+    VerifiedLocalComparison = 1
+}
+
+public static class ChatModelSelectionBasisWire
+{
+    public const string VerifiedLocalComparison = "verified_local_comparison";
+    public const string LegacyRecommendationReason = "evidence_qualified_recommendation_fresh_exact_candidate";
+}
+
 public sealed class RouteDecisionDto
 {
     public required string Mode { get; set; }
@@ -116,6 +128,8 @@ public sealed class RouteDecisionDto
     public double? SelectedBenchmarkTokensPerSecond { get; set; }
     public bool SelectedBenchmarkIsHistorical { get; set; }
     public string? SelectionReason { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ChatModelSelectionBasis? SelectionBasis { get; set; }
     /// <summary>Allowed reason category when a soft scoped preference fell back to automatic routing.</summary>
     public string? PreferenceFallbackReason { get; set; }
     /// <summary>Bare managed file name selected by automatic routing after a soft preference failed.</summary>

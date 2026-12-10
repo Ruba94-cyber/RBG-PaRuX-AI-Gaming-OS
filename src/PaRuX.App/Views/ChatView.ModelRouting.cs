@@ -46,35 +46,39 @@ namespace PaRuX.Views
                 string capability = route.SelectedIntelligence.HasValue
                     ? " · fit estimate " + (route.SelectedIntelligence.Value * 100).ToString("0") + "%"
                     : string.Empty;
-                string speed = route.TokensPerSecond.HasValue
+                string speed = !route.HasVerifiedLocalComparison && route.TokensPerSecond.HasValue
                     ? " · bench " + route.TokensPerSecond.Value.ToString("0.0") + " tok/s"
                     : string.Empty;
                 string selected = ChatModelRouteInfo.SanitizeModelName(route.SelectedModel);
                 if (string.IsNullOrWhiteSpace(selected)) selected = "configured model";
                 ShowTransientStatus(selected + " · " + profile + capability + speed);
+                string? reason = route.HasVerifiedLocalComparison
+                    ? AnsweringModelLabelFormatter.FormatOneLineReason(route, ChatItalian) : route.DisplayableReason;
                 ToolTipService.SetToolTip(ModelSelector,
-                    string.IsNullOrWhiteSpace(route.Reason)
+                    string.IsNullOrWhiteSpace(reason)
                         ? T("Last routed turn: ", "Ultimo turno instradato: ") + selected + " · " + profile
-                        : T("Last routed turn: ", "Ultimo turno instradato: ") + selected + " · " + profile + "\n\n" + route.Reason);
+                        : T("Last routed turn: ", "Ultimo turno instradato: ") + selected + " · " + profile + "\n\n" + reason);
             });
+        }
+
+        private ChatModelRouteInfo? GetCurrentChatModelRoute()
+        {
+            Conversation conversation = ChatSession.Current.Conversation;
+            ChatMessage? lastAssistant = conversation.Messages.LastOrDefault(message => message.Role == "assistant");
+            if (lastAssistant?.VerifiedSelectionFor(conversation) is { } receipt) return receipt;
+            if (_lastChatModelRoute is not null) return _lastChatModelRoute;
+            lastAssistant = conversation.Messages.LastOrDefault(
+                message => message.Role == "assistant" && !string.IsNullOrWhiteSpace(message.ModelId));
+            return lastAssistant is null ? null : new ChatModelRouteInfo
+            {
+                SelectedModel = lastAssistant.ModelId!,
+                Reason = lastAssistant.FallbackReason ?? string.Empty
+            };
         }
 
         private async void ModelRouteExplanationButton_Click(object sender, RoutedEventArgs e)
         {
-            ChatModelRouteInfo? route = _lastChatModelRoute;
-            if (route == null)
-            {
-                ChatMessage? lastAssistant = ChatSession.Current.Conversation?.Messages
-                    .LastOrDefault(m => m.Role == "assistant" && !string.IsNullOrWhiteSpace(m.ModelId));
-                if (lastAssistant != null)
-                {
-                    route = new ChatModelRouteInfo
-                    {
-                        SelectedModel = lastAssistant.ModelId!,
-                        Reason = lastAssistant.FallbackReason ?? string.Empty
-                    };
-                }
-            }
+            ChatModelRouteInfo? route = GetCurrentChatModelRoute();
 
             var content = new StackPanel { Spacing = 12, MaxWidth = 560 };
             foreach (ChatModelRouteExplanationLine line in ChatModelRouteExplanationBuilder.Build(route, ChatItalian))

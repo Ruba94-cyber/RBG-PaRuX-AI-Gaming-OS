@@ -17,13 +17,15 @@ namespace PaRuX.Services
 
         private const int MaximumTextLength = 160;
 
-        private ChatProvenance(string? modelId, string? provider, string? locality, string? fallbackReason, bool manualLock = false)
+        private ChatProvenance(string? modelId, string? provider, string? locality, string? fallbackReason, bool manualLock = false,
+            ChatModelRouteInfo? modelRoute = null)
         {
             ModelId = modelId;
             Provider = provider;
             Locality = locality;
             FallbackReason = fallbackReason;
             ManualLock = manualLock;
+            VerifiedSelectionRoute = modelRoute is { HasVerifiedLocalComparison: true } ? modelRoute : null;
         }
 
         /// <summary>Model file name or remote model id. Null when Core named none.</summary>
@@ -40,15 +42,20 @@ namespace PaRuX.Services
 
         /// <summary>Why the turn did not run on the route first requested. Null when it did.</summary>
         public string? FallbackReason { get; }
+        internal ChatModelRouteInfo? VerifiedSelectionRoute { get; }
+
 
         /// <summary>Parses a model_routed event. Returns null for any other event or a malformed payload.</summary>
-        public static ChatProvenance? TryParseModelRouted(string data) =>
+        public static ChatProvenance? TryParseModelRouted(string data) => TryParseModelRouted(data, null);
+
+        internal static ChatProvenance? TryParseModelRouted(string data, ChatModelRouteInfo? parsedRoute) =>
             ReadEvent(data, "model_routed", root => new ChatProvenance(
                 Clean(ChatModelRouteInfo.SanitizeModelName(ReadString(root, "selectedModel"))),
                 Clean(ReadString(root, "provider")),
                 ReadLocality(ReadString(root, "locality")),
                 Clean(ReadString(root, "fallbackReason")),
-                ReadBoolean(root, "manualLock")));
+                ReadBoolean(root, "manualLock"),
+                parsedRoute ?? (root.TryGetProperty("selectionBasis", out _) ? ChatModelRouteInfo.TryParse(data) : null)));
 
         /// <summary>
         /// Parses a cloud_fallback event, which names the remote provider that answered after the local runtime failed.

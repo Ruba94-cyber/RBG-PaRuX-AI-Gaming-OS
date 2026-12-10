@@ -49,18 +49,33 @@ namespace PaRuX.Services
                         + "%. This is a router estimate, not a verified score for answer quality.")
                 : new ChatModelRouteExplanationLine("Capability fit estimate", "Not measured for this model and role."));
 
-            lines.Add(route.TokensPerSecond.HasValue
-                ? new ChatModelRouteExplanationLine(
-                    "Speed evidence",
-                    "Recorded benchmark: " + route.TokensPerSecond.Value.ToString("0.0")
-                        + " tokens/s. This is stored benchmark evidence, not a live speed measurement.")
-                : new ChatModelRouteExplanationLine("Speed evidence", "No benchmark speed is recorded for this model."));
-
-            lines.Add(new ChatModelRouteExplanationLine(
-                "Why it was chosen",
-                string.IsNullOrWhiteSpace(route.Reason)
-                    ? "Core did not provide a detailed reason for this turn."
-                    : LimitText(route.Reason.Trim(), 600)));
+            if (route.HasVerifiedLocalComparison)
+            {
+                lines.Add(new ChatModelRouteExplanationLine(
+                    italian ? "Evidenza sulla velocità" : "Speed evidence",
+                    italian ? "Per questo turno non viene mostrata una misura di velocità in tempo reale."
+                        : "No live speed measurement is reported for this turn."));
+                lines.Add(new ChatModelRouteExplanationLine(
+                    italian ? "Perché è stato scelto" : "Why it was chosen",
+                    AnsweringModelLabelFormatter.FormatOneLineReason(route, italian)
+                        + (italian ? " Il confronto precedente non garantisce la qualità di questa risposta."
+                            : " The earlier comparison does not guarantee this answer's quality.")));
+            }
+            else
+            {
+                lines.Add(route.TokensPerSecond.HasValue
+                    ? new ChatModelRouteExplanationLine(
+                        "Speed evidence",
+                        "Recorded benchmark: " + route.TokensPerSecond.Value.ToString("0.0")
+                            + " tokens/s. This is stored benchmark evidence, not a live speed measurement.")
+                    : new ChatModelRouteExplanationLine("Speed evidence", "No benchmark speed is recorded for this model."));
+                string? reason = route.DisplayableReason;
+                lines.Add(new ChatModelRouteExplanationLine(
+                    "Why it was chosen",
+                    string.IsNullOrWhiteSpace(reason)
+                        ? "Core did not provide a detailed reason for this turn."
+                        : LimitText(reason.Trim(), 600)));
+            }
             if (route.ProviderRenderedPromptTokens is { } rendered)
                 lines.Add(new ChatModelRouteExplanationLine(
                     italian ? "Token del prompt" : "Prompt tokens",

@@ -33,7 +33,7 @@ namespace PaRuX.Services
     {
         private const string QualityDisclaimer = "Note: Router estimates reflect selection heuristics and do not guarantee answer quality.";
 
-        public static AnsweringModelDisplayInfo Format(ChatModelRouteInfo? route)
+        public static AnsweringModelDisplayInfo Format(ChatModelRouteInfo? route, bool? italian = null)
         {
             if (route == null || string.IsNullOrWhiteSpace(route.SelectedModel))
             {
@@ -53,7 +53,7 @@ namespace PaRuX.Services
             string modelName = ChatModelRouteInfo.SanitizeModelName(route.SelectedModel);
             string displayName = FormatModelDisplayName(modelName);
             string roleOrMode = FormatRoleOrMode(route);
-            string oneLineReason = FormatOneLineReason(route);
+            string oneLineReason = FormatOneLineReason(route, italian);
 
             string badgeText = string.IsNullOrWhiteSpace(displayName)
                 ? $"Model: Auto ({roleOrMode})"
@@ -71,7 +71,7 @@ namespace PaRuX.Services
                 tooltipBuilder.AppendLine($"Estimated capability fit: {(route.SelectedIntelligence.Value * 100).ToString("0", CultureInfo.InvariantCulture)}%.");
             }
 
-            if (route.TokensPerSecond.HasValue)
+            if (!route.HasVerifiedLocalComparison && route.TokensPerSecond.HasValue)
             {
                 tooltipBuilder.AppendLine($"Benchmark speed: {route.TokensPerSecond.Value.ToString("0.0", CultureInfo.InvariantCulture)} tok/s.");
             }
@@ -153,7 +153,7 @@ namespace PaRuX.Services
             return "Auto · Balanced";
         }
 
-        public static string FormatOneLineReason(ChatModelRouteInfo? route)
+        public static string FormatOneLineReason(ChatModelRouteInfo? route, bool? italian = null)
         {
             if (route == null) return UiText.Pick("No message has been answered yet in this chat.", "Nessun messaggio ha ancora ricevuto risposta in questa chat.");
 
@@ -163,9 +163,14 @@ namespace PaRuX.Services
             if (route.FellBackToStandard)
                 return "Standard role used because the requested role was unavailable.";
 
-            if (!string.IsNullOrWhiteSpace(route.Reason))
+            if (route.HasVerifiedLocalComparison)
+                return UiText.Pick("Chosen using a verified local model comparison.",
+                    "Scelto in base a un confronto verificato tra modelli locali.", italian ?? UiText.IsItalian);
+
+            string? reason = route.DisplayableReason;
+            if (!string.IsNullOrWhiteSpace(reason))
             {
-                string sanitized = SanitizeSingleLine(route.Reason);
+                string sanitized = SanitizeSingleLine(reason);
                 if (!string.IsNullOrWhiteSpace(sanitized))
                 {
                     return sanitized.Length <= 140

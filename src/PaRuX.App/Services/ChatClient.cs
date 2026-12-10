@@ -347,10 +347,11 @@ namespace PaRuX.Services
                 ChatModelRouteInfo? modelRoute = isControlEvent ? TryExtractModelRouted(data) : null;
                 if (modelRoute != null)
                 {
-                    Action<ChatModelRouteInfo>? routed = ModelRouted;
-                    if (routed != null) routed(modelRoute);
-                    if (onProvenance != null && ChatProvenance.TryParseModelRouted(data) is { } routedBy)
+                    if (onProvenance != null && ChatProvenance.TryParseModelRouted(data, modelRoute) is { } routedBy)
                         onProvenance(routedBy);
+                    // Singleton listeners have no reply/conversation identity. Only
+                    // the private request callback may carry verified selection evidence.
+                    ModelRouted?.Invoke(modelRoute.WithoutTurnBoundSelection());
                     continue;
                 }
 

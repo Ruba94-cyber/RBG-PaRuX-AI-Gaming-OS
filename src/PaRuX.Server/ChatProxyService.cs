@@ -253,6 +253,7 @@ public sealed class ChatProxyService
         ChatRoutingPreferenceStore.Preference routingPreference = ChatRoutingPreferenceStore.ResolveAndPersist(request.Model);
         trace?.Mark("pref_resolved");
         RouteDecisionDto? modelRoute = null;
+        ComparisonLaunchSelection? comparisonLaunch = null;
         bool scopedForce = false;
 
         if (!_runtime.UsesExternalProvider && !hasVisualInput)
@@ -293,6 +294,12 @@ public sealed class ChatProxyService
                     + (modelRoute.EffectiveOverrideMode is "force" or "prefer" && modelRoute.FailureReasonCode is { } routeFailureCode
                         ? " [" + routeFailureCode + "]" : string.Empty) + ": " + modelRoute.Message);
             }
+            if (modelRoute.SelectionBasis == ChatModelSelectionBasis.VerifiedLocalComparison
+                && !_runtime.UsesExternalProvider && !HotModelPoolCatalog.IsActive
+                && LocalAiProcessManager.GetVerifiedTextLaunchBinding() is { } launch)
+                comparisonLaunch = ComparisonLaunchSelection.Capture(modelRoute.ModelPath, launch,
+                    LocalAiProcessManager.VerifiedTextModelDigestForLaunch(launch),
+                    SmartRouterService.VerifiedComparisonWinnerSha256(modelRoute), _runtime.ProviderEndpoint);
         }
 
         // When cold, SmartRouterService.ResolveAsync loads the resolved target model directly above
@@ -462,14 +469,23 @@ public sealed class ChatProxyService
             await downstream.Body.FlushAsync(cancellationToken);
         }
 
+        JsonObject? pendingVerifiedRoute = null;
         if (modelRoute != null)
         {
-            string routeLine = "data: " + BuildModelRoutedEvent(
+            string routedEndpoint = mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint;
+            JsonObject routedEvent = BuildModelRoutedEvent(
                 modelRoute, enginePreparation, manualModelLock, structuredOutput != null,
                 request.Model, mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider,
-                mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint, modality.Route).ToJsonString() + "\n\n";
-            await downstream.WriteAsync(routeLine, cancellationToken);
-            await downstream.Body.FlushAsync(cancellationToken);
+                routedEndpoint, modality.Route,
+                allowComparisonBasis: toolLoop == null && !considerFallback && mcpRoute == null
+                    && comparisonLaunch is { } admission && admission.MatchesRequestModel(request.Model)
+                    && string.Equals(routedEndpoint, admission.Endpoint, StringComparison.Ordinal));
+            // Only say a verified comparison selected the local answering model
+            // once that upstream has opened, never before a possible cloud fallback.
+            if (routedEvent.ContainsKey("selectionBasis"))
+                pendingVerifiedRoute = routedEvent;
+            else
+                await WriteEventAsync(downstream, routedEvent, cancellationToken);
         }
 
         if (routed.Skill != null)
@@ -558,12 +574,23 @@ public sealed class ChatProxyService
         }
 
         HttpResponseMessage upstream;
-        try { upstream = await OpenUpstreamAsync(request, cancellationToken, mcpRoute); trace?.Mark("upstream_headers"); }
+        string? dispatchedComparisonModel = null;
+        Action<string?>? observeWireModel = pendingVerifiedRoute is null ? null : model => dispatchedComparisonModel = model;
+        try
+        {
+            upstream = await OpenUpstreamAsync(request, cancellationToken, mcpRoute, observeWireModel);
+            trace?.Mark("upstream_headers");
+        }
         catch (OperationCanceledException) { throw; }
         catch (McpRouteChangedException) { throw; }
         catch (Exception localFailure)
         {
             mcpRoute?.RequireCurrent(cancellationToken);
+            if (pendingVerifiedRoute != null)
+            {
+                pendingVerifiedRoute.Remove("selectionBasis");
+                await WriteEventAsync(downstream, pendingVerifiedRoute, cancellationToken);
+            }
             if (mcpRoute == null && await TryServeFromCloudFallbackAsync(request, downstream, localFailure, cancellationToken))
                 return;
             if (await TryReportStartedStreamFailureAsync(downstream, localFailure, cancellationToken)) return;
@@ -572,6 +599,16 @@ public sealed class ChatProxyService
 
         using (upstream)
         {
+            if (pendingVerifiedRoute != null)
+            {
+                TextLaunchBinding? current = LocalAiProcessManager.GetVerifiedTextLaunchBinding();
+                if (comparisonLaunch?.MatchesDispatch(current,
+                        current is null ? null : LocalAiProcessManager.VerifiedTextModelDigestForLaunch(current),
+                        dispatchedComparisonModel, _runtime.ProviderEndpoint, upstream.RequestMessage?.RequestUri,
+                        _runtime.UsesExternalProvider, HotModelPoolCatalog.IsActive) != true)
+                    pendingVerifiedRoute.Remove("selectionBasis");
+                await WriteEventAsync(downstream, pendingVerifiedRoute, cancellationToken);
+            }
             await using Stream stream = await upstream.Content.ReadAsStreamAsync(cancellationToken);
             using var reader = new StreamReader(stream, Encoding.UTF8);
 
@@ -991,7 +1028,8 @@ public sealed class ChatProxyService
         string? requestModel,
         bool usesExternalProvider,
         string providerEndpoint,
-        ModalityRouteOutcome? modality = null)
+        ModalityRouteOutcome? modality = null,
+        bool allowComparisonBasis = true)
     {
         LocalInferenceEngineSelection? selectedEngine = enginePreparation.Selection;
         ChatRouteDestination destination = ChatRouteDestination.Describe(usesExternalProvider, providerEndpoint);
@@ -1006,13 +1044,14 @@ public sealed class ChatProxyService
                     ? CorporateSmallModelFallback.CurrentFor(modelRoute.ModelPath)?.Combined
                     : null;
 
+        string? selectedModel = ModelFileDisplayName.GetLeaf(modelRoute.ModelPath);
         JsonObject routed = JsonSerializer.SerializeToNode(new
         {
             parux_event = "model_routed",
             mode = modelRoute.Mode,
             autoProfile = modelRoute.AutoProfile,
             requiredIntelligence = modelRoute.RequiredIntelligenceScore,
-            selectedModel = ModelFileDisplayName.GetLeaf(modelRoute.ModelPath),
+            selectedModel,
             selectedIntelligence = modelRoute.SelectedIntelligenceScore,
             tokensPerSecond = modelRoute.SelectedBenchmarkTokensPerSecond,
             fellBackToStandard = modelRoute.FellBackToStandard,
@@ -1035,10 +1074,51 @@ public sealed class ChatProxyService
             locality = destination.Locality
         })!.AsObject();
 
+        // A verified comparison explains selection of the exact managed baseline
+        // model. Do not copy it onto a manual, substituted or external execution.
+        if (allowComparisonBasis && modelRoute.SelectionBasis == ChatModelSelectionBasis.VerifiedLocalComparison
+            && modelRoute.Success && !usesExternalProvider && !manualModelLock
+            && modelRoute.Mode == RouteMode.Auto && modelRoute.AutoProfile == AutoIntelligenceProfile.Balanced
+            && modelRoute.ResolvedRole == "standard" && modelRoute.EffectiveOverrideMode == ScopedRouteMode.Automatic
+            && !modelRoute.ExactCandidateForced && !modelRoute.ExactManagedModelForced
+            && !modelRoute.FellBackToStandard && modelRoute.FallbackTrace.Count == 0
+            && selectedEngine is null && fallbackReason is null && selectedModel is not null)
+            routed["selectionBasis"] = ChatModelSelectionBasisWire.VerifiedLocalComparison;
+
         if (destination.EndpointHost is { } endpointHost) routed["endpointHost"] = endpointHost;
         if (fallbackReason is not null) routed["fallbackReason"] = fallbackReason;
         if (modality is not null) ModalityChatGate.Annotate(routed, modality);
         return routed;
+    }
+
+    // Bound to one verified single-file launch. This is presentation provenance,
+    // not a process lease or a claim that the provider generated a complete answer.
+    internal sealed record ComparisonLaunchSelection(TextLaunchBinding Launch, string Digest, string Endpoint)
+    {
+        internal static ComparisonLaunchSelection? Capture(string? modelPath, TextLaunchBinding launch, string? digest,
+            string? winnerSha256, string endpoint)
+        {
+            // The owned text launch uses the local-compare argv alias, while
+            // this endpoint sends local-default as its single-model selector.
+            // Neither relationship is assumed for pool or arbitrary aliases.
+            if (launch.Descriptor is not { ModelAlias: "local-compare" } descriptor
+                || ModelDiscoveryIdentity.NormalizeSha256(digest) is not { } exactDigest
+                || exactDigest != ModelDiscoveryIdentity.NormalizeSha256(winnerSha256)
+                || !ExactTextModelProof.SameAbsolutePath(modelPath, descriptor.ModelPath)) return null;
+            return new(launch, exactDigest, endpoint);
+        }
+
+        internal bool MatchesRequestModel(string? model) =>
+            string.Equals(model, "local-default", StringComparison.Ordinal);
+
+        internal bool MatchesDispatch(TextLaunchBinding? current, string? digest, string? wireModel,
+            string currentEndpoint, Uri? requestUri, bool externalNow, bool poolActive) =>
+            ReferenceEquals(Launch, current) && Digest == digest && MatchesRequestModel(wireModel)
+            && !poolActive && !externalNow && Endpoint == currentEndpoint && requestUri is { IsAbsoluteUri: true }
+            && !requestUri.IsFile && requestUri.UserInfo.Length == 0 && requestUri.Fragment.Length == 0
+            && Uri.TryCreate(Endpoint + "/v1/chat/completions", UriKind.Absolute, out Uri? expected)
+            && expected.IsLoopback && (expected.Scheme is "http" or "https") && expected.UserInfo.Length == 0
+            && expected.Equals(requestUri);
     }
 
     /// <summary>
@@ -1561,7 +1641,7 @@ public sealed class ChatProxyService
     }
 
     private async Task<HttpResponseMessage> OpenUpstreamAsync(ChatCompletionRequest request, CancellationToken cancellationToken,
-        McpTurnRoute? mcpRoute = null)
+        McpTurnRoute? mcpRoute = null, Action<string?>? observeWireModel = null)
     {
         mcpRoute?.RequireCurrent(cancellationToken);
         request.Stream = true;
@@ -1575,6 +1655,9 @@ public sealed class ChatProxyService
         // its terminal usage frame. Relayed untouched; the desktop parses it (ChatTokenUsageParser).
         if (!(mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider))
             streamPayload["stream_options"] = new JsonObject { ["include_usage"] = true };
+        if (observeWireModel is not null)
+            observeWireModel(streamPayload["model"] is JsonValue model && model.TryGetValue<string>(out string? alias)
+                ? alias : null);
         upstreamRequest.Content = new StringContent(
             streamPayload.ToJsonString(JsonOptions), Encoding.UTF8, "application/json");
         ExternalTextProviderService.ApplyRemoteAuthorization(upstreamRequest, mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint);
