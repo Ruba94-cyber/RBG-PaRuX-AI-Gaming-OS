@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 using Microsoft.Win32;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
@@ -15,6 +16,8 @@ namespace PaRuX.Services
     {
         public static async Task<string> OpenAsync(string path, int? page, string? sheet, string? cellRange, int? slide, string? heading)
         {
+            if (CorporateMode.IsActive)
+                return "Corporate requires a reviewed original-file handoff.";
             if (!File.Exists(path)) return "The file is no longer there: " + Path.GetFileName(path);
             OpenPlan plan = DocumentOpenPlanner.Plan(path, page, sheet, cellRange, slide, heading, FindExecutable,
                 ComClassRegistered("Excel.Application"), ComClassRegistered("PowerPoint.Application"));
@@ -42,6 +45,33 @@ namespace PaRuX.Services
                     + DocumentOpenPlanner.Describe(page, sheet, cellRange, slide, heading) + ".";
             }
             catch (Exception ex) { return "Could not open the file: " + ex.Message; }
+        }
+
+        internal static CorporateDocumentHandoff.Review? ReviewCorporateOriginal(string path) =>
+            CorporateDocumentHandoff.Observe(path, root => new DriveInfo(root).DriveType, File.GetAttributes, file =>
+            {
+                var info = new FileInfo(file);
+                return new CorporateDocumentHandoff.FileStamp(info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks);
+            });
+
+        internal static string OpenReviewedCorporateOriginal(CorporateDocumentHandoff.Review approved, bool italian)
+        {
+            if (ReviewCorporateOriginal(approved.Path) != approved)
+                return italian ? "Il file originale non è più verificabile. Nessuna apertura è stata richiesta."
+                    : "The original can no longer be checked. No open was requested.";
+
+            // The Windows file association receives an explicit handoff. No
+            // positioning script, browser command, or offline assurance.
+            try
+            {
+                using Process? opened = Process.Start(new ProcessStartInfo(approved.Path) { UseShellExecute = true });
+                return italian ? "Richiesta di apertura inviata a Windows. PaRuX non controlla l'app esterna."
+                    : "The open request was handed to Windows. PaRuX does not control the external app.";
+            }
+            catch (Exception)
+            {
+                return italian ? "Impossibile richiedere l'apertura del file originale." : "Could not request opening the original.";
+            }
         }
 
         private static async Task RunScriptAsync(string script, System.Collections.Generic.IReadOnlyList<string> args)

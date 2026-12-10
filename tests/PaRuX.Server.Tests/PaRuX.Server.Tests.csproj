@@ -93,6 +93,7 @@
     <Compile Include="..\..\src\PaRuX.App\Models\RouteKind.cs" Link="Routing\RouteKind.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelArenaPresenter.cs" Link="Linked\ModelArenaPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DocumentOpenPlanner.cs" Link="Linked\DocumentOpenPlanner.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\CorporateDocumentHandoff.cs" Link="Linked\CorporateDocumentHandoff.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DocumentSearchOpenFeedback.cs" Link="Linked\DocumentSearchOpenFeedback.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\InstalledModelMerge.cs" Link="Linked\InstalledModelMerge.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateWorkflowLoraPresenter.cs" Link="Linked\CreateWorkflowLoraPresenter.cs" />

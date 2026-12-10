@@ -694,6 +694,31 @@ namespace PaRuX.Views
             active?.Cancel();
         }
 
+        private async Task<string?> ReviewCorporateOriginalAsync(string path, Func<bool> isCurrent)
+        {
+            if (!isCurrent()) return null;
+            if (DocumentOpener.ReviewCorporateOriginal(path) is not { } reviewed)
+                return T("PaRuX could not confirm an ordinary local document for this citation.",
+                    "PaRuX non ha potuto confermare un documento locale ordinario per questo riferimento.");
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = T("Open the original in Windows?", "Aprire l'originale in Windows?"),
+                Content = new TextBlock
+                {
+                    Text = T("Windows will open this document in its associated app, outside PaRuX. There is no automatic jump to the citation. PaRuX cannot guarantee the external app stays offline. Follow your organization's policy.",
+                        "Windows aprirà il documento nell'app associata, fuori da PaRuX. Non verrà aperto direttamente al riferimento. PaRuX non può garantire che l'app esterna resti offline. Segui le regole della tua organizzazione."),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = T("Ask Windows to open", "Chiedi a Windows di aprire"),
+                CloseButtonText = T("Cancel", "Annulla"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !isCurrent()) return null;
+            return DocumentOpener.OpenReviewedCorporateOriginal(reviewed, UiText.IsItalian);
+        }
+
         private async Task SearchAsync()
         {
             string q = _query.Text.Trim();
@@ -723,19 +748,39 @@ namespace PaRuX.Views
                     string snippet = hit.Text.Length > 320 ? hit.Text[..320] + "…" : hit.Text;
                     item.Children.Add(new TextBlock { Text = snippet, TextWrapping = TextWrapping.Wrap, Opacity = 0.85, FontSize = 13 });
                     string where = DocumentOpenPlanner.Describe(hit.Page, hit.Sheet, hit.CellRange, hit.Slide, hit.Heading);
+                    bool corporate = CorporateMode.IsActive;
+                    bool available = !corporate || CorporateDocumentHandoff.CanReview(hit.FilePath);
                     var open = new Button
                     {
-                        Content = where.Length == 0 ? T("Open file", "Apri file") : T("Open at ", "Apri a ") + where,
+                        Content = corporate ? T("Review opening the original", "Valuta l'apertura dell'originale")
+                            : where.Length == 0 ? T("Open file", "Apri file") : T("Open at ", "Apri a ") + where,
                         HorizontalAlignment = HorizontalAlignment.Left
                     };
-                    AutomationProperties.SetName(open, T("Open ", "Apri ") + hit.FileName + (where.Length == 0 ? string.Empty : " " + where));
+                    AutomationProperties.SetName(open, corporate
+                        ? T("Review opening ", "Valuta l'apertura di ") + hit.FileName
+                        : T("Open ", "Apri ") + hit.FileName + (where.Length == 0 ? string.Empty : " " + where));
                     AutomationProperties.SetAutomationId(open, "DocSearch_Open_Button");
                     KnowledgeHitView captured = hit;
-                    open.Click += async (_, _) => await _openFeedback.OpenAsync(displayed,
-                        () => DocumentOpener.OpenAsync(captured.FilePath, captured.Page, captured.Sheet,
-                            captured.CellRange, captured.Slide, captured.Heading),
-                        status => _status.Text = status);
-                    item.Children.Add(open);
+                    if (available)
+                    {
+                        if (corporate)
+                            open.Click += async (_, _) => await _openFeedback.OpenReviewedAsync(displayed,
+                                isCurrent => ReviewCorporateOriginalAsync(captured.FilePath, isCurrent),
+                                status => _status.Text = status);
+                        else
+                            open.Click += async (_, _) => await _openFeedback.OpenAsync(displayed,
+                                () => DocumentOpener.OpenAsync(captured.FilePath, captured.Page, captured.Sheet,
+                                    captured.CellRange, captured.Slide, captured.Heading),
+                                status => _status.Text = status);
+                        item.Children.Add(open);
+                    }
+                    else
+                        item.Children.Add(new TextBlock
+                        {
+                            Text = T("Corporate did not offer to open this original. The citation remains available above.",
+                                "Corporate non offre l'apertura di questo originale. Il riferimento resta disponibile qui sopra."),
+                            TextWrapping = TextWrapping.Wrap, Opacity = 0.8
+                        });
                     _results.Children.Add(new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = item });
                 }
             }

@@ -1,3 +1,13 @@
+## 2026-12-10 -- Require a reviewed local original before a Corporate citation handoff
+
+- This commit (base `6f35e2a`) leaves the citation available
+  without opening anything. Corporate original handoff first
+  admits only an ordinary allowed local document and requires
+  an explicit confirmation followed by a point-in-time recheck.
+- Twenty-five named synthetic/source checks and seven plan
+  contracts passed. Actual Windows file metadata, viewer
+  invocation, Office and network behavior: NOT RUN.
+
 ## 2026-12-10 -- Refresh published coding findings without resetting the task card
 
 - This commit (base `43a7b3e`) detects a changed published review

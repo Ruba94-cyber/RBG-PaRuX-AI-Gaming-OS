@@ -32,14 +32,17 @@ internal sealed class DocumentSearchOpenFeedback
 
     public void Resume() => _suspended = false;
 
-    public async Task OpenAsync(ResultList displayed, Func<Task<string>> open, Action<string> publish)
+    public Task OpenAsync(ResultList displayed, Func<Task<string>> open, Action<string> publish) =>
+        OpenReviewedAsync(displayed, async _ => await open(), publish);
+
+    public async Task OpenReviewedAsync(ResultList displayed, Func<Func<bool>, Task<string?>> open, Action<string> publish)
     {
         if (_suspended || !ReferenceEquals(_current, displayed)) return;
 
         var click = new object();
         _latestClick = click;
-        string status = await open();
-        if (!_suspended && ReferenceEquals(_current, displayed) && ReferenceEquals(_latestClick, click))
-            publish(status);
+        bool IsCurrent() => !_suspended && ReferenceEquals(_current, displayed) && ReferenceEquals(_latestClick, click);
+        string? status = await open(IsCurrent);
+        if (status is not null && IsCurrent()) publish(status);
     }
 }
