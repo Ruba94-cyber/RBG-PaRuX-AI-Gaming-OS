@@ -1,3 +1,16 @@
+## 2026-12-10 -- Index C# operators without replacing existing declarations
+
+- This commit (base `00fc3ad`) projects C# operator
+  tokens and bounded signatures, including checked forms,
+  into spare declaration slots. The C# projection epoch
+  refresh is incremental and preserves existing file and
+  symbol IDs and owner links in a synthetic SQLite fixture.
+- Five explicitly named Roslyn and SQLite checks and seven
+  plan contracts passed. The baseline omitted the new
+  declarations. Three sources parsed. Native repository
+  acceptance, semantic LSP and conversion operators were
+  not verified; the latter are not added by this change.
+
 ## 2026-12-10 -- Edit one scene prompt in normal Chat
 
 - This commit (base `4447d55`) adds bounded English

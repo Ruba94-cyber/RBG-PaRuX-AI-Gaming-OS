@@ -30,11 +30,19 @@ public static class CSharpDeclarationIndex
             return null;
 
         var result = new List<(string, string, int)>();
+        var operators = new List<OperatorDeclarationSyntax>();
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (declaration is OperatorDeclarationSyntax op)
+            {
+                // Keep the existing declaration budget/order; operators occupy only spare rows.
+                if (operators.Count < MaxDeclarations) operators.Add(op);
+                continue;
+            }
+
             if (declaration is BaseFieldDeclarationSyntax field)
             {
                 if (field.Declaration.Variables.Count == 0) continue;
@@ -71,6 +79,16 @@ public static class CSharpDeclarationIndex
             Add(identifier, Signature(declaration, end, redactMemberDetails: declaration is BasePropertyDeclarationSyntax),
                 declaration is IndexerDeclarationSyntax ? "this[]" : null);
             if (result.Count == MaxDeclarations) break;
+        }
+        foreach (OperatorDeclarationSyntax op in operators)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (result.Count == MaxDeclarations) break;
+            int end = op.Body?.SpanStart ?? op.ExpressionBody?.SpanStart ?? op.SemicolonToken.SpanStart;
+            if (op.OperatorToken.IsMissing || end <= op.OperatorToken.SpanStart) continue;
+            string name = op.CheckedKeyword.RawKind == 0
+                ? "operator " + op.OperatorToken.Text : "operator checked " + op.OperatorToken.Text;
+            Add(op.OperatorToken, Signature(op, end, redactMemberDetails: true), name);
         }
         cancellationToken.ThrowIfCancellationRequested();
         return result;
