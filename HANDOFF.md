@@ -1,3 +1,19 @@
+## 2026-12-10 -- Use the retained checkpoint handle for explicit Music Verify
+
+- This commit (base `ee8282a`) issues the Windows verification
+  receipt only from the same held file that matches the exact
+  reviewed object identity, size and digest. The receipt remains
+  advisory; generation, downloads, polling and volume support
+  are unchanged. No claim is made about the file ComfyUI loads.
+- Fourteen explicitly named inert held-file and workflow cases
+  and seven plan contracts passed. Native Windows handles,
+  installed music assets and ComfyUI inference: NOT RUN.
+- Separate direct Roslyn compiler diagnostic on base `ee8282a`:
+  Contracts 205 sources and Intelligence 34 sources, zero
+  errors or warnings; Core 977 sources, zero errors, 11 CS1701
+  older assembly references and five CS9124 constructor captures.
+  This was not an SDK project build, Windows acceptance or a suite.
+
 ## 2026-12-10 -- Use only an exact compatible build for guided ComfyUI setup
 
 - This commit (base `ed53f4a`) refuses an unproven advertised

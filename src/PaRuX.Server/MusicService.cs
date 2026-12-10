@@ -83,35 +83,35 @@ public sealed class MusicService
         string expectedStamp, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!string.Equals(ReadCheckpointVerificationStamp(path, expectedBytes), expectedStamp, StringComparison.Ordinal))
-            throw new IOException("The local music checkpoint changed before verification. Nothing was changed.");
         if (OperatingSystem.IsWindows())
         {
-            // Validate and read the exact fixed-volume file through the existing no-reparse/no-recall
-            // Windows handles. The metadata stamp above does not authorize an ordinary pathname open.
+            // Never issue a receipt from two pathname snapshots surrounding a different file open.
+            // This proves only the local checkpoint inspected here, not what ComfyUI will load.
             if (!string.Equals(Path.GetFileName(path), MusicWorkflow.CheckpointFileName, StringComparison.Ordinal)
                 || expectedBytes <= 0 || !VerifiedDownload.IsValidSha256(sha256))
                 throw new IOException("The music checkpoint does not identify a supported pinned file.");
             string directory = Path.GetDirectoryName(path)
                 ?? throw new IOException("The music checkpoint directory is not available.");
-            LocalDepthAsset[] exact = [new(MusicWorkflow.CheckpointFileName, expectedBytes, sha256.ToLowerInvariant(), IsLfs: true)];
+            LocalDepthAsset exact = new(MusicWorkflow.CheckpointFileName, expectedBytes, sha256.ToLowerInvariant(), IsLfs: true);
+            string? verified;
             try
             {
-                await Task.Run(() => LocalDepthPackStorage.TransferWindows(directory, null, createParent: false, exact, ct), ct)
-                    .ConfigureAwait(false);
+                verified = await Task.Run(() => LocalDepthPackStorage.VerifyWindowsHeldAsset(directory, exact,
+                    "parux-local-music-v1\0"u8.ToArray(), expectedStamp, ct), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 // Do not surface the generic verifier's depth-specific wording or any local path.
                 throw new IOException("The music checkpoint could not be opened safely or did not match the pinned SHA-256 and size.");
             }
+            ct.ThrowIfCancellationRequested();
+            return verified ?? throw new IOException("The held checkpoint did not match the reviewed local file and its pinned digest. Verify it again.");
         }
-        else
-        {
-            // The managed host fixture checks digest/cancellation; this is not Windows handle evidence.
-            if (!await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(path, expectedBytes, sha256, ct).ConfigureAwait(false))
-                throw new IOException("The local music checkpoint changed during verification. Nothing was changed.");
-        }
+        // The managed host fixture checks digest/cancellation; this is not Windows handle evidence.
+        if (!string.Equals(ReadCheckpointVerificationStamp(path, expectedBytes), expectedStamp, StringComparison.Ordinal))
+            throw new IOException("The local music checkpoint changed before verification. Nothing was changed.");
+        if (!await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(path, expectedBytes, sha256, ct).ConfigureAwait(false))
+            throw new IOException("The local music checkpoint changed during verification. Nothing was changed.");
 
         if (!string.Equals(ReadCheckpointVerificationStamp(path, expectedBytes), expectedStamp, StringComparison.Ordinal))
             throw new IOException("The local music checkpoint changed during verification. Nothing was changed.");

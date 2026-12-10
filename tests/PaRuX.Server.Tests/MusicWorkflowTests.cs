@@ -14,6 +14,46 @@ public sealed class MusicWorkflowTests
         Nodes(workflow).Select(p => p.Value!.AsObject()).Single(n => (string?)n["class_type"] == classType);
 
     [Theory]
+    [InlineData("reviewed", "reviewed", true, true, 2)]
+    [InlineData("replacement", "reviewed", true, false, 1)]
+    [InlineData("reviewed", "replacement", true, false, 2)]
+    [InlineData("reviewed", null, true, false, 2)]
+    [InlineData("reviewed", "reviewed", false, false, 1)]
+    public void Held_music_receipt_requires_same_reviewed_identity_and_pinned_bytes(string before, string? after,
+        bool correctDigest, bool accepted, int expectedObservations)
+    {
+        byte[] bytes = [1, 2, 3];
+        byte[] pinned = correctDigest ? bytes : [1, 2, 4];
+        var asset = new LocalDepthAsset("music", bytes.Length,
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(pinned)), IsLfs: true);
+        using var input = new MemoryStream(bytes, writable: false);
+        int observed = 0;
+        string? receipt = LocalDepthPackStorage.VerifyHeldAsset(input, asset, "reviewed",
+            () => observed++ == 0 ? before : after, CancellationToken.None);
+        Assert.Equal(accepted ? "reviewed" : null, receipt);
+        Assert.Equal(expectedObservations, observed);
+        Assert.Equal(before == "replacement" ? 0L : bytes.Length, input.Position);
+    }
+
+    [Fact]
+    public void Cancellation_after_reading_the_held_file_cannot_issue_a_receipt()
+    {
+        byte[] bytes = [1, 2, 3];
+        var asset = new LocalDepthAsset("music", bytes.Length,
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), IsLfs: true);
+        using var input = new MemoryStream(bytes, writable: false);
+        using var cancelled = new CancellationTokenSource();
+        int observed = 0;
+        Assert.Throws<OperationCanceledException>(() => LocalDepthPackStorage.VerifyHeldAsset(input, asset, "reviewed",
+            () =>
+            {
+                if (++observed == 2) cancelled.Cancel();
+                return "reviewed";
+            }, cancelled.Token));
+        Assert.Equal(2, observed);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Music_verification_reads_the_exact_pinned_bytes_without_modifying_them(bool correctDigest)

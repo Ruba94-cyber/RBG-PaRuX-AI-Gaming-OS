@@ -128,23 +128,67 @@ public static class LocalDepthPackStorage
             {
                 string path = Path.Combine(source.Path, asset.Name);
                 using SafeFileHandle file = OpenExact(path, GenericRead, ShareRead, OpenExisting, directory: false);
-                long length = RandomAccess.GetLength(file);
-                if (length != asset.Length ||
-                    !GetBasicInfo(file, FileBasicInfo, out BasicInfo basic, (uint)Marshal.SizeOf<BasicInfo>()))
-                    return null;
-                Identity id = ReadIdentity(file);
-                BinaryPrimitives.WriteUInt64LittleEndian(record, id.Volume);
-                BinaryPrimitives.WriteUInt64LittleEndian(record[8..], id.Low);
-                BinaryPrimitives.WriteUInt64LittleEndian(record[16..], id.High);
-                BinaryPrimitives.WriteInt64LittleEndian(record[24..], basic.CreationTime);
-                BinaryPrimitives.WriteInt64LittleEndian(record[32..], basic.WriteTime);
-                BinaryPrimitives.WriteInt64LittleEndian(record[40..], basic.ChangeTime);
-                BinaryPrimitives.WriteInt64LittleEndian(record[48..], length);
+                if (!TryWriteInventoryRecord(file, asset.Length, record)) return null;
                 hash.AppendData(record);
             }
             return Convert.ToHexStringLower(hash.GetHashAndReset());
         }
         catch (Exception ex) when (IsReadFailure(ex)) { return null; }
+    }
+
+    private static bool TryWriteInventoryRecord(SafeFileHandle file, long expectedBytes, Span<byte> record)
+    {
+        long length = RandomAccess.GetLength(file);
+        if (length != expectedBytes ||
+            !GetBasicInfo(file, FileBasicInfo, out BasicInfo basic, (uint)Marshal.SizeOf<BasicInfo>()))
+            return false;
+        Identity id = ReadIdentity(file);
+        BinaryPrimitives.WriteUInt64LittleEndian(record, id.Volume);
+        BinaryPrimitives.WriteUInt64LittleEndian(record[8..], id.Low);
+        BinaryPrimitives.WriteUInt64LittleEndian(record[16..], id.High);
+        BinaryPrimitives.WriteInt64LittleEndian(record[24..], basic.CreationTime);
+        BinaryPrimitives.WriteInt64LittleEndian(record[32..], basic.WriteTime);
+        BinaryPrimitives.WriteInt64LittleEndian(record[40..], basic.ChangeTime);
+        BinaryPrimitives.WriteInt64LittleEndian(record[48..], length);
+        return true;
+    }
+
+    /// <summary>Issues a point-in-time receipt only from the same retained file whose bytes were read.</summary>
+    internal static string? VerifyWindowsHeldAsset(string directory, LocalDepthAsset asset, byte[] stampDomain,
+        string expectedStamp, CancellationToken ct)
+    {
+        RequireWindows();
+        ct.ThrowIfCancellationRequested();
+        if (asset.Name is "" or "." or ".." || asset.Name.IndexOfAny(['/', '\\', ':']) >= 0)
+            throw InvalidLocation();
+        using var parent = FolderLease.Open(directory, createMissing: false, ct);
+        using var stream = OpenSource(parent, asset);
+        return VerifyHeldAsset(stream, asset, expectedStamp, () =>
+        {
+            Span<byte> record = stackalloc byte[56];
+            if (!TryWriteInventoryRecord(stream.SafeFileHandle, asset.Length, record)
+                || BinaryPrimitives.ReadInt64LittleEndian(record[40..]) <= 0
+                || (BinaryPrimitives.ReadUInt64LittleEndian(record[8..]) == 0
+                    && BinaryPrimitives.ReadUInt64LittleEndian(record[16..]) == 0))
+                return null;
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            hash.AppendData(stampDomain);
+            hash.AppendData(record);
+            return Convert.ToHexStringLower(hash.GetHashAndReset());
+        }, ct);
+    }
+
+    internal static string? VerifyHeldAsset(Stream input, LocalDepthAsset asset, string expectedStamp,
+        Func<string?> readHeldStamp, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        string? before = readHeldStamp();
+        if (before is null || !string.Equals(before, expectedStamp, StringComparison.Ordinal)
+            || !VerifyAndCopy(input, null, asset, ct))
+            return null;
+        string? after = readHeldStamp();
+        ct.ThrowIfCancellationRequested();
+        return string.Equals(before, after, StringComparison.Ordinal) ? before : null;
     }
 
     private static void Transfer(string sourceDirectory, string? destination, bool createParent, CancellationToken ct)
