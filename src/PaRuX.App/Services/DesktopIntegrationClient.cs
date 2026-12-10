@@ -35,6 +35,12 @@ namespace PaRuX.Services
             return await GetStatusesAsync(ct).ConfigureAwait(false);
         }
 
+        public Task<LocalSourceReadPolicyResult> SetReadsPausedAsync(
+            string id, Guid revision, bool paused, CancellationToken ct) =>
+            SendAsync<LocalSourceReadPolicyResult>(HttpMethod.Put,
+                "/api/v1/desktop/integrations/" + Uri.EscapeDataString(id) + "/read-policy",
+                new SetLocalSourceReadPolicyRequest { SelectionRevision = revision, ReadsPaused = paused }, ct);
+
         /// <summary>A bounded look at exactly what PaRuX reads from a source, so trusting it with a
         /// question is a decision made after seeing the data rather than before.</summary>
         public Task<List<DesktopIntegrationItem>> PreviewAsync(string id, int limit, CancellationToken ct) =>

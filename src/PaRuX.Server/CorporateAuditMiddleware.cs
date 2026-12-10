@@ -98,6 +98,7 @@ internal static class CorporateAuditMiddleware
         ["DELETE /api/v1/remote/devices"] = "remote.device.revoke_all.request",
         ["POST /api/v1/desktop/integrations/{id}/connect"] = "desktop.integration.connect.request",
         ["DELETE /api/v1/desktop/integrations/{id}"] = "desktop.integration.disconnect.request",
+        ["PUT /api/v1/desktop/integrations/{id}/read-policy"] = "desktop.integration.read_policy.request",
         // User/imported skill lifecycle and enablement are local registry control requests.
         ["POST /api/v1/skills"] = "skills.create_or_update.request",
         ["POST /api/v1/mobile/skills"] = "skills.mobile.create_or_update.request",

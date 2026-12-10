@@ -37,15 +37,15 @@ public sealed class DesktopIntegrationTools
         string.Equals(name, SearchToolName, StringComparison.Ordinal)
         || string.Equals(name, ReadToolName, StringComparison.Ordinal);
 
-    private bool HasConnectedSources() => _integrations.GetStatuses().Any(s => s.Connected);
+    private bool HasReadableSources() => _integrations.GetStatuses().Any(s => s.Connected && !s.ReadsPaused);
 
     public JsonArray GetToolSchemas(IReadOnlyCollection<string>? allowedTools = null)
     {
         var schemas = new JsonArray();
-        if (!HasConnectedSources()) return schemas;
+        if (!HasReadableSources()) return schemas;
 
         List<string> kinds = _integrations.GetStatuses()
-            .Where(s => s.Connected)
+            .Where(s => s.Connected && !s.ReadsPaused)
             .Select(s => s.Kind)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(k => k, StringComparer.Ordinal)
@@ -143,7 +143,7 @@ public sealed class DesktopIntegrationTools
     private string Search(string query, string? kind)
     {
         if (string.IsNullOrWhiteSpace(query)) return "Desktop tool failed: a query is required.";
-        if (!HasConnectedSources()) return "No desktop apps are connected to PaRuX.";
+        if (!HasReadableSources()) return "No selected local sources are enabled for reading.";
 
         string[] terms = query
             .Split(new[] { ' ', '\t', '\n', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)

@@ -124,6 +124,17 @@ namespace PaRuX.Views
                 });
             }
 
+            if (status.Connected && status.ReadsPaused)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = T("Local reads paused. This keeps the selection and does not erase existing chat history or change online account permissions.",
+                        "Letture locali in pausa. La selezione resta salvata; la cronologia delle chat e i permessi degli account online non cambiano."),
+                    TextWrapping = TextWrapping.Wrap,
+                    Style = (Style)Application.Current.Resources["PaRuXSubtleCaptionStyle"]
+                });
+            }
+
             if (!string.IsNullOrWhiteSpace(status.LastError))
             {
                 panel.Children.Add(new TextBlock
@@ -145,9 +156,29 @@ namespace PaRuX.Views
 
             if (status.Connected)
             {
-                var preview = new Button { Content = T("Show me what it reads", "Mostrami cosa legge") };
-                preview.Click += async (_, _) => await PreviewDesktopIntegrationAsync(id, status.DisplayName);
-                buttons.Children.Add(preview);
+                if (!status.ReadsPaused)
+                {
+                    var preview = new Button { Content = T("Show me what it reads", "Mostrami cosa legge") };
+                    preview.Click += async (_, _) => await PreviewDesktopIntegrationAsync(id, status.DisplayName);
+                    buttons.Children.Add(preview);
+                }
+
+                if (status.SelectionRevision is Guid revision && revision != Guid.Empty)
+                {
+                    bool pause = !status.ReadsPaused;
+                    var readPolicy = new Button
+                    {
+                        Content = pause ? T("Pause local reads", "Metti in pausa le letture locali")
+                            : T("Resume local reads", "Riprendi le letture locali")
+                    };
+                    readPolicy.Click += async (_, _) =>
+                    {
+                        readPolicy.IsEnabled = false;
+                        try { await SetLocalSourceReadPolicyAsync(id, revision, pause); }
+                        finally { readPolicy.IsEnabled = true; }
+                    };
+                    panel.Children.Add(readPolicy);
+                }
 
                 var disconnect = new Button { Content = T("Remove local selection", "Rimuovi selezione locale") };
                 disconnect.Click += async (_, _) => await DisconnectDesktopIntegrationAsync(id);
@@ -215,6 +246,32 @@ namespace PaRuX.Views
                 _localSourceView.ObserveMutationResult();
                 ShowLocalSourceFailure("Could not confirm removal of the local source selection. Scan this PC again to check.",
                     "Impossibile confermare la rimozione della selezione della fonte locale. Ripeti la scansione del PC per verificare.");
+            }
+            finally
+            {
+                _localSourceView.EndMutation();
+            }
+        }
+
+        private async Task SetLocalSourceReadPolicyAsync(string id, Guid revision, bool paused)
+        {
+            _localSourceView.BeginMutation();
+            try
+            {
+                LocalSourceReadPolicyResult result = await DesktopIntegrationClient.Current.SetReadsPausedAsync(
+                    id, revision, paused, CancellationToken.None);
+                _localSourceView.ObserveMutationResult();
+                if (result.SourceId != id || result.ReadsPaused != paused || result.SelectionRevision == Guid.Empty)
+                    ShowLocalSourceFailure("Could not confirm the change to local reads. Scan this PC again to check.",
+                        "Impossibile confermare la modifica alle letture locali. Ripeti la scansione del PC per verificare.");
+                else
+                    await RefreshDesktopIntegrationsAsync();
+            }
+            catch (Exception)
+            {
+                _localSourceView.ObserveMutationResult();
+                ShowLocalSourceFailure("Could not confirm the change to local reads. Scan this PC again to check.",
+                    "Impossibile confermare la modifica alle letture locali. Ripeti la scansione del PC per verificare.");
             }
             finally
             {

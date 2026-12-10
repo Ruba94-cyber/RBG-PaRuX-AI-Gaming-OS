@@ -39,15 +39,20 @@ public sealed class DesktopIntegrationService
 
     private string StorePath => Path.Combine(_stateDirectory, "desktop-integrations.json");
 
+    // A paused selection keeps its path under an inactive key in the same store.
+    // Older Core builds look up only the exact active catalogue ID, so a normal
+    // downgrade does not interpret a newer pause flag as an active selection.
+    internal static string PausedKey(string id) => "paused:" + id;
+
     /// <summary>Saved source selections only, without exposing, probing or verifying paths.</summary>
     internal IReadOnlySet<string> ConfiguredSourceIds()
     {
         lock (_gate)
         {
             Dictionary<string, ConnectedSource> connected = LoadUnsafe();
-            return connected.Where(entry => !string.IsNullOrWhiteSpace(entry.Value?.Path))
-                .Select(entry => entry.Key)
-                .ToHashSet(connected.Comparer);
+            return DesktopIntegrationCatalog.All.Where(definition =>
+                    GetSelection(connected, definition.Id, out _) is { Path.Length: > 0 })
+                .Select(definition => definition.Id).ToHashSet(connected.Comparer);
         }
     }
 
@@ -60,7 +65,7 @@ public sealed class DesktopIntegrationService
 
         foreach (DesktopSourceDefinition definition in DesktopIntegrationCatalog.All)
         {
-            connected.TryGetValue(definition.Id, out ConnectedSource? state);
+            ConnectedSource? state = GetSelection(connected, definition.Id, out bool paused);
             string? detected = DesktopIntegrationCatalog.DetectPath(definition);
 
             results.Add(new DesktopIntegrationStatus
@@ -74,6 +79,8 @@ public sealed class DesktopIntegrationService
                 RequiresExplicitPath = definition.ProbePaths.Count == 0,
                 Connected = state != null,
                 ConnectedPath = state?.Path,
+                ReadsPaused = paused,
+                SelectionRevision = state?.Revision,
                 LastReadUtc = state?.LastReadUtc,
                 LastItemCount = state?.LastItemCount ?? 0,
                 LastError = state?.LastError
@@ -114,7 +121,9 @@ public sealed class DesktopIntegrationService
 
         lock (_gate)
         {
-            Dictionary<string, ConnectedSource> connected = LoadUnsafe();
+            Dictionary<string, ConnectedSource> retained = LoadUnsafe();
+            var connected = new Dictionary<string, ConnectedSource>(retained, retained.Comparer);
+            connected.Remove(PausedKey(definition.Id));
             connected[definition.Id] = new ConnectedSource { Path = resolved };
             SaveUnsafe(connected);
         }
@@ -128,9 +137,50 @@ public sealed class DesktopIntegrationService
     {
         lock (_gate)
         {
-            Dictionary<string, ConnectedSource> connected = LoadUnsafe();
-            if (connected.Remove(id)) SaveUnsafe(connected);
+            Dictionary<string, ConnectedSource> retained = LoadUnsafe();
+            var connected = new Dictionary<string, ConnectedSource>(retained, retained.Comparer);
+            bool active = connected.Remove(id);
+            bool paused = connected.Remove(PausedKey(id));
+            if (active || paused) SaveUnsafe(connected);
         }
+    }
+
+    internal LocalSourceReadPolicyResult? SetReadsPaused(string id, Guid expected, bool paused)
+    {
+        if (DesktopIntegrationCatalog.Find(id) is not { } definition) return null;
+        lock (_gate)
+            return ChangeCurrentReadPolicy(LoadUnsafe(), definition.Id, expected, paused, SaveUnsafe);
+    }
+
+    // Only the already reviewed local selection is eligible. A pause/resume
+    // replaces the in-memory identity after durable save; a reader admitted by
+    // the previous object can neither publish its result nor update history.
+    internal static LocalSourceReadPolicyResult? ChangeCurrentReadPolicy(
+        Dictionary<string, ConnectedSource> retained, string id, Guid expected, bool pause,
+        Action<Dictionary<string, ConnectedSource>> persist)
+    {
+        ConnectedSource? prior = GetSelection(retained, id, out bool paused);
+        if (prior is null || expected == Guid.Empty || prior.Revision != expected) return null;
+        if (pause == paused) return new(id, prior.Revision, paused);
+
+        var next = new Dictionary<string, ConnectedSource>(retained, retained.Comparer);
+        next.Remove(id);
+        next.Remove(PausedKey(id));
+        var selected = new ConnectedSource
+        {
+            Path = prior.Path, LastReadUtc = prior.LastReadUtc, LastItemCount = prior.LastItemCount, LastError = prior.LastError
+        };
+        next.Add(pause ? PausedKey(id) : id, selected);
+        persist(next);
+        return new(id, selected.Revision, pause);
+    }
+
+    internal static ConnectedSource? GetSelection(Dictionary<string, ConnectedSource> connected, string id, out bool paused)
+    {
+        // If both records exist (e.g. a legacy caller also picked the source),
+        // do not let an active row override a retained explicit pause.
+        paused = connected.TryGetValue(PausedKey(id), out ConnectedSource? selected);
+        return paused ? selected : connected.GetValueOrDefault(id);
     }
 
     /// <summary>
@@ -147,8 +197,9 @@ public sealed class DesktopIntegrationService
         ConnectedSource state;
         lock (_gate)
         {
-            if (!LoadUnsafe().TryGetValue(definition.Id, out ConnectedSource? found))
-                throw new InvalidOperationException(definition.DisplayName + " is not connected.");
+            ConnectedSource? found = GetSelection(LoadUnsafe(), definition.Id, out bool paused);
+            if (paused) throw new InvalidOperationException("Reads are paused for this local source.");
+            if (found is null) throw new InvalidOperationException(definition.DisplayName + " is not connected.");
             state = found;
         }
 
@@ -177,7 +228,7 @@ public sealed class DesktopIntegrationService
 
         foreach (DesktopIntegrationStatus status in GetStatuses())
         {
-            if (!status.Connected) continue;
+            if (!status.Connected || status.ReadsPaused) continue;
             if (!string.IsNullOrWhiteSpace(kind)
                 && !string.Equals(status.Kind, kind, StringComparison.OrdinalIgnoreCase)) continue;
 
@@ -288,7 +339,7 @@ public sealed class DesktopIntegrationService
     internal static bool TryRecordCurrentSelection(Dictionary<string, ConnectedSource> connected,
         string id, ConnectedSource admitted, int itemCount, string? error, DateTime observedUtc)
     {
-        if (!connected.TryGetValue(id, out ConnectedSource? current) || !ReferenceEquals(current, admitted))
+        if (!ReferenceEquals(GetSelection(connected, id, out bool paused), admitted) || paused)
             return false;
         admitted.LastReadUtc = observedUtc;
         admitted.LastItemCount = itemCount;
@@ -318,13 +369,33 @@ public sealed class DesktopIntegrationService
 
     private void SaveUnsafe(Dictionary<string, ConnectedSource> connected)
     {
-        _cache = connected;
         Directory.CreateDirectory(_stateDirectory);
-        File.WriteAllText(StorePath, JsonSerializer.Serialize(connected, JsonOptions));
+        string temporary = Path.Combine(_stateDirectory, ".desktop-integrations-" + Guid.NewGuid().ToString("N") + ".tmp");
+        bool created = false;
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                JsonSerializer.Serialize(stream, connected, JsonOptions);
+            }
+            if (File.Exists(StorePath))
+                File.Replace(temporary, StorePath, destinationBackupFileName: null, ignoreMetadataErrors: false);
+            else
+                File.Move(temporary, StorePath);
+            _cache = connected;
+        }
+        finally
+        {
+            if (created)
+                try { File.Delete(temporary); } catch { /* best effort cleanup */ }
+        }
     }
 
     internal sealed class ConnectedSource
     {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public Guid Revision { get; } = Guid.NewGuid();
         public string Path { get; set; } = string.Empty;
         public DateTime? LastReadUtc { get; set; }
         public int LastItemCount { get; set; }

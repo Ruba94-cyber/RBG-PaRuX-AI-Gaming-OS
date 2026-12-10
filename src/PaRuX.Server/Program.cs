@@ -1955,8 +1955,11 @@ PaRuX.Server.DesktopIntegration.AppConnectorDiscoveryEndpoints.MapAppConnectorDi
 
 // Apps already installed on this PC - notes, mail, calendar, bookmarks. Every source is off until
 // connected, read-only, and scoped to the one path it was given. Detection offers; it never enables.
-app.MapGet("/api/v1/desktop/integrations", (PaRuX.Server.DesktopIntegration.DesktopIntegrationService desktop) =>
-    Results.Ok(desktop.GetStatuses())).RequireDesktopOwner();
+app.MapGet("/api/v1/desktop/integrations", (PaRuX.Server.DesktopIntegration.DesktopIntegrationService desktop, HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(desktop.GetStatuses());
+}).RequireDesktopOwner();
 
 app.MapPost("/api/v1/desktop/integrations/{id}/connect", (
     string id, ConnectDesktopIntegrationRequest request,
@@ -1976,6 +1979,25 @@ app.MapDelete("/api/v1/desktop/integrations/{id}", (
     desktop.Disconnect(id);
     return Results.NoContent();
 });
+
+app.MapPut("/api/v1/desktop/integrations/{id}/read-policy", (
+    string id, SetLocalSourceReadPolicyRequest request,
+    PaRuX.Server.DesktopIntegration.DesktopIntegrationService desktop, HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    if (request?.ReadsPaused is not bool paused || request.SelectionRevision == Guid.Empty)
+        return Results.BadRequest(new { error = "An exact selection and a pause or resume choice are required." });
+    try
+    {
+        return desktop.SetReadsPaused(id, request.SelectionRevision, paused) is { } changed
+            ? Results.Ok(changed)
+            : Results.Conflict(new { error = "The local source selection changed. Refresh before trying again." });
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        return Results.Problem("The local read policy could not be saved.");
+    }
+}).RequireDesktopOwner();
 
 // A bounded preview, so someone can see exactly what PaRuX reads from a source before trusting it
 // with a question. Returns excerpts and provenance, never whole files.

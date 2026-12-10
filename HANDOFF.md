@@ -1,3 +1,13 @@
+## 2026-12-10 -- Pause readings for an exact retained local source
+
+- This commit (base `5fbeeb8`) adds owner-bound pause and resume
+  for the already selected local source. It changes no provider
+  permission and does not erase retained history. A paused source
+  does not send new results from late reads to the assistant.
+- Nine named synthetic/source checks and seven plan contracts
+  passed. The direct Core probe had zero errors and eleven
+  reference warnings. Live files, HTTP, WinUI and OAuth: NOT RUN.
+
 ## 2026-12-10 -- Bind single-model speed evidence to the exact selected file
 
 - This commit (base `78cae35`) carries only the exact managed

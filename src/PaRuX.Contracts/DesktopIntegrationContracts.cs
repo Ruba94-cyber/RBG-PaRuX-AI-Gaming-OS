@@ -16,6 +16,8 @@ public sealed class DesktopIntegrationStatus
     public bool RequiresExplicitPath { get; set; }
     public bool Connected { get; set; }
     public string? ConnectedPath { get; set; }
+    public bool ReadsPaused { get; set; }
+    public Guid? SelectionRevision { get; set; }
     public DateTime? LastReadUtc { get; set; }
     public int LastItemCount { get; set; }
     public string? LastError { get; set; }
@@ -25,6 +27,15 @@ public sealed class ConnectDesktopIntegrationRequest
 {
     public string? Path { get; set; }
 }
+
+public sealed class SetLocalSourceReadPolicyRequest
+{
+    public Guid SelectionRevision { get; set; }
+    // Omission is not consent to resume.
+    public bool? ReadsPaused { get; set; }
+}
+
+public sealed record LocalSourceReadPolicyResult(string SourceId, Guid SelectionRevision, bool ReadsPaused);
 
 public sealed class DesktopIntegrationItem
 {
