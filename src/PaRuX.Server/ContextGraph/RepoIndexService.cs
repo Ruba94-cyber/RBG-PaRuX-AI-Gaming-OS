@@ -1885,6 +1885,8 @@ public sealed class RepoIndexService
         if (goalTokens.Count == 0) return 0;
         var lookup = goalTokens.GetAlternateLookup<ReadOnlySpan<char>>();
         string? first = null;
+        string? second = null;
+        string? third = null;
         HashSet<string>? additional = null;
         ReadOnlySpan<char> content = text.AsSpan();
         int at = 0;
@@ -1906,7 +1908,7 @@ public sealed class RepoIndexService
             Record(content[wordStart..at]);
             if (partStart != wordStart) Record(content[partStart..at]);
         }
-        return first is null ? 0 : 1 + (additional?.Count ?? 0);
+        return (first is null ? 0 : second is null ? 1 : third is null ? 2 : 3) + (additional?.Count ?? 0);
 
         void Record(ReadOnlySpan<char> candidate)
         {
@@ -1914,6 +1916,12 @@ public sealed class RepoIndexService
             if (first is null) { first = key; return; }
             // The alternate lookup returns the canonical value already in the goal set.
             if (string.Equals(first, key, StringComparison.Ordinal)) return;
+            // Keep the common few distinct hits without a set; only a fourth
+            // distinct match needs a set. No candidate string is copied.
+            if (second is null) { second = key; return; }
+            if (string.Equals(second, key, StringComparison.Ordinal)) return;
+            if (third is null) { third = key; return; }
+            if (string.Equals(third, key, StringComparison.Ordinal)) return;
             (additional ??= new HashSet<string>(StringComparer.Ordinal)).Add(key);
         }
 

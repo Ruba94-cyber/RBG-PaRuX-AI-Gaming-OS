@@ -1,3 +1,15 @@
+## 2026-12-10 -- Avoid allocations for up to three lexical matches
+
+- This commit (base `89219a5`) holds the first three
+  distinct canonical matches directly, with no change to
+  scoring, tokenization, ranking or SQL.
+- Eight explicitly named checks on both variants (including
+  seeded lexical parity and SQLite projection) and seven
+  plan contracts passed. A 40,000-call synthetic loop had
+  identical 100,000 hits; managed calling-thread allocation
+  fell from 7,040,000 to zero bytes. Two sources parsed.
+  Native 50,000-file latency and LSP were NOT RUN.
+
 ## 2026-12-10 -- Verify bounded exact-dimension Diffusers image outputs
 
 - This commit (base `98558c1`) reads cold and resident

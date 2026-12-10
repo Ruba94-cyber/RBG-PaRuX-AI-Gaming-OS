@@ -7,6 +7,10 @@ public sealed class RepoIndexLexicalMatchesTests
 {
     [Theory]
     [InlineData("OpenFile OpenFile open", "open file", 2)]
+    [InlineData("OpenFile OpenFile open", "open file unused", 2)]
+    [InlineData("GridPanel grid panel cache", "grid panel cache unused", 3)]
+    [InlineData("GridPanel grid panel cache status cache status", "grid panel cache status missing", 4)]
+    [InlineData("GridPanel grid panel cache status status marker marker", "grid panel cache status marker", 5)]
     [InlineData("ParseURL_v2-ParseUrlV2", "parse url v2", 3)]
     [InlineData("HTTPError404", "http error404", 0)]
     [InlineData("résumé.md", "résumé", 1)]
