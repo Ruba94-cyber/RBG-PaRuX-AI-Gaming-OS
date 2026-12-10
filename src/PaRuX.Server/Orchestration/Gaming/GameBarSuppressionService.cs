@@ -146,7 +146,7 @@ internal sealed class GameBarSuppressionService
             var targets = GameBarSuppressionPolicy.Targets.Select(t =>
             {
                 GameBarRegState s = SafeRead(t);
-                return new GameBarTargetStatus(t.SubKey, t.Name, s.Exists, s.Dword);
+                return new GameBarTargetStatus(t.SubKey, t.Name, s.Exists, s.Readable ? s.Dword : null);
             }).ToArray();
             bool match = journal is not null && targets.All(t => t.Exists && t.Value == GameBarSuppressionPolicy.OffValue);
             string message = corrupt ? "The Xbox Game Bar restore point could not be read."
@@ -162,7 +162,10 @@ internal sealed class GameBarSuppressionService
         if (!consent) return new(GameBarOutcome.Refused, "Blocking the Xbox Game Bar changes Windows settings for your user and needs your explicit consent.");
         lock (_gate)
         {
-            GameBarJournal? journal = Load(out _);
+            // An unverified baseline is not the same as a missing restore point.
+            GameBarJournal? journal = Load(out bool corrupt, quarantineCorrupt: false);
+            if (corrupt)
+                return new(GameBarOutcome.Refused, "The existing Xbox Game Bar restore point could not be read; no settings were changed.");
             var existing = journal?.Values ?? new List<GameBarJournalValue>();
             IReadOnlyList<GameBarPlanItem> plan = GameBarSuppressionPolicy.PlanApply(SafeRead, existing);
             var writes = plan.Where(p => p.Kind == GameBarPlanKind.Write).ToList();
@@ -185,7 +188,7 @@ internal sealed class GameBarSuppressionService
             foreach (GameBarPlanItem w in writes)
             {
                 bool ok = SafeBool(() => { _registry.WriteDword(w.Id, GameBarSuppressionPolicy.OffValue); return true; })
-                    && SafeRead(w.Id) is { Exists: true, Dword: GameBarSuppressionPolicy.OffValue };
+                    && SafeRead(w.Id) is { Readable: true, Exists: true, Dword: GameBarSuppressionPolicy.OffValue };
                 if (ok) { written.Add(w); continue; }
                 // Undo what this call changed, keep what an earlier call journaled.
                 var pending = new List<GameBarJournalValue>();

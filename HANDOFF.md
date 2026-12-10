@@ -1,3 +1,13 @@
+## 2026-12-10 -- Preserve an unreadable Game Bar restore point on Apply
+
+- This commit (base `fdc7a21`) refuses a new consented change
+  when the existing rollback journal is unreadable, with no
+  journal move or setting change. State confirmation requires
+  a readable value; explicit recovery remains unchanged.
+- Ten explicitly named fake registry and journal cases and seven
+  plan contracts passed. The baseline admitted a corrupt journal.
+  Native Windows HKCU and actual Game Bar: NOT RUN.
+
 ## 2026-12-10 -- Recheck SMART fit against the effective execution profile
 
 - This commit (base `e9beab7`) retires warm route and fit memo

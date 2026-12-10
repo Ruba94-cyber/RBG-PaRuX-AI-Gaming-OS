@@ -26,10 +26,11 @@ public sealed class GameBarSuppressionServiceTests : IDisposable
         public bool RejectWrites;
         public Func<GameBarValueId, int, bool>? RejectWrite;
         public GameBarValueId? Unreadable;
+        public Func<GameBarValueId, GameBarRegState?>? Observe;
 
         public GameBarRegState Read(GameBarValueId id) => id == Unreadable
             ? throw new UnauthorizedAccessException()
-            : Values.TryGetValue(id, out var s) ? s : GameBarRegState.Absent;
+            : Observe?.Invoke(id) ?? (Values.TryGetValue(id, out var s) ? s : GameBarRegState.Absent);
 
         public void WriteDword(GameBarValueId id, int value)
         {
@@ -96,6 +97,60 @@ public sealed class GameBarSuppressionServiceTests : IDisposable
         Assert.Equal(GameBarOutcome.Refused, svc.Apply(false, false).Outcome);
         Assert.Empty(reg.Calls);
         Assert.False(File.Exists(JournalPath));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Apply_never_replaces_or_quarantines_an_unreadable_restore_point(bool permanent)
+    {
+        var (svc, reg) = Make();
+        // Keep values on as well as a damaged receipt: without the guard,
+        // Apply would turn them off and claim ownership using a new baseline.
+        byte[] receipt = """{"Permanent":false,"Values":[null]}"""u8.ToArray();
+        File.WriteAllBytes(JournalPath, receipt);
+
+        Assert.Equal(GameBarOutcome.Refused, svc.Apply(true, permanent).Outcome);
+
+        Assert.Empty(reg.Calls);
+        Assert.True(File.Exists(JournalPath));
+        Assert.Equal(receipt, File.ReadAllBytes(JournalPath));
+        Assert.Single(Directory.GetFiles(_dir));
+        Assert.False(svc.Status().RestorePointReadable);
+    }
+
+    [Fact]
+    public void Apply_does_not_confirm_a_write_when_readback_is_unreadable()
+    {
+        var (svc, reg) = Make();
+        reg.Observe = id => id == Nexus && reg.Calls.Count > 0
+            ? new GameBarRegState(true, 0, Readable: false) : null;
+
+        Assert.Equal(GameBarOutcome.Failed, svc.Apply(true, false).Outcome);
+
+        Assert.Equal(new[] { "set " + Nexus.Name + "=0" }, reg.Calls);
+        Assert.True(File.Exists(JournalPath));
+        reg.Observe = null;
+        Assert.Equal(GameBarOutcome.Ok, svc.RecoverAfterCrash().Outcome);
+        Assert.Equal(1, reg.Values[Nexus].Dword);
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    [Fact]
+    public void Status_does_not_count_an_unreadable_target_as_confirmed_off()
+    {
+        var (svc, reg) = Make();
+        Assert.Equal(GameBarOutcome.Ok, svc.Apply(true, false).Outcome);
+        int writes = reg.Calls.Count;
+        byte[] receipt = File.ReadAllBytes(JournalPath);
+        reg.Observe = id => id == Nexus ? new GameBarRegState(true, 0, Readable: false) : null;
+
+        var state = svc.Status();
+
+        Assert.Equal(GameBarBlockReadback.SettingsMismatch, Readback(state));
+        Assert.Null(state.Targets[0].Value);
+        Assert.Equal(writes, reg.Calls.Count);
+        Assert.Equal(receipt, File.ReadAllBytes(JournalPath));
     }
 
     [Fact]
