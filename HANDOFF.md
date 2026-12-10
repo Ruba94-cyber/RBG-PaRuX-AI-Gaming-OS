@@ -1,3 +1,15 @@
+## 2026-12-10 -- Do not count a republished older passage as fresh draft evidence
+
+- This commit (base `81aaa31`) filters comparison-equivalent
+  whole sentences already observed in a definitely older approved
+  source in the same bounded batch. New details, signed numeric
+  changes, uncertain dates and exact source text are preserved.
+  Resume verifies the same rule before synthesis without silently
+  substituting or changing finished results.
+- Eight explicitly named synthetic extraction and recovery cases
+  and seven plan contracts passed. Two cases reproduced the prior
+  behavior. Live research, model and Windows UI: NOT RUN.
+
 ## 2026-12-10 -- Use measured Chat content width for composer controls
 
 - This commit (base `0919cc9`) keeps the sidebar from being

@@ -156,6 +156,92 @@ public sealed class GoalResearchDraftPipelineTests
         Assert.Equal(2, calls);
     }
 
+    private const string OlderSentence = "The café’s “stable growth” claim was measured at −3%.";
+    private const string RepostSentence = "The cafe\u0301's \"stable growth\" claim was measured at −3%.";
+    private const string NovelSentence = "The recent workshop recorded a new coating trial.";
+
+    [Fact]
+    public async Task An_old_quoted_observation_does_not_make_a_later_repost_fresh_but_novel_text_survives()
+    {
+        var collection = WithPriorCopy(new("2026-10-01", "date"), Retrieval, RepostSentence + " " + NovelSentence);
+        string? extractionPrompt = null;
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, prompt, _) =>
+        {
+            if (stage == GoalResearchStage.ExtractEvidence) extractionPrompt = prompt;
+            return Task.FromResult<GoalResearchStageOutput?>(new(
+                stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : ValidIdea, "model.gguf", "standard", false));
+        });
+        var result = await pipeline.RunAsync(Recipe, collection, Retrieval, default);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.DoesNotContain("stable growth", extractionPrompt);
+        Assert.Equal(new GoalResearchDraftQuote(2, NovelSentence), Assert.Single(result.Draft!.Evidence));
+        Assert.Contains(RepostSentence, collection.Pages[1].Excerpt);
+    }
+
+    [Fact]
+    public async Task Recovered_extraction_must_not_replay_or_substitute_for_an_older_copy()
+    {
+        var collection = WithPriorCopy(new("2026-10-01", "date"), Retrieval, RepostSentence + " " + NovelSentence);
+        var recovered = new GoalResearchDraftExtraction(Retrieval, [new(2, RepostSentence)], "model.gguf", false, null);
+        Assert.True(GoalResearchDraftPipeline.IsValidExtraction(recovered, collection, exact: true)); // Legacy structure stays readable.
+        var pipeline = new GoalResearchDraftPipeline((_, _, _, _, _) => throw new Exception("No model or substitution."));
+        var result = await pipeline.RunAsync(Recipe, collection, Retrieval, default, recoveredExtraction: recovered);
+        Assert.Equal(GoalResearchDraftOutcome.NoEvidence, result.Outcome);
+        Assert.Null(result.Draft);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("2026-12-01", false)]
+    [InlineData("2026-11-08", false)] // The cutoff crosses this imprecise UTC day at noon.
+    [InlineData("2026-10-01", true)]  // A timestamp not observed by draft start cannot demote existing evidence.
+    public async Task Unknown_same_date_cutoff_crossing_and_later_observations_do_not_demote_a_passage(string? priorDate, bool futureReceipt)
+    {
+        var publication = priorDate is null ? null : new GoalResearchDeclaredPublication(priorDate, "date");
+        var collection = WithPriorCopy(publication, futureReceipt ? Retrieval.AddMinutes(1) : Retrieval, RepostSentence);
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) => Task.FromResult<GoalResearchStageOutput?>(new(
+            stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : ValidIdea, "model.gguf", "standard", false)));
+        var result = await pipeline.RunAsync(Recipe, collection, Retrieval, default);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        var quote = Assert.Single(result.Draft!.Evidence);
+        Assert.Contains("stable growth", quote.Quote);
+        Assert.Contains(quote.Quote, collection.Pages[quote.SourceIndex - 1].Excerpt);
+    }
+
+    [Fact]
+    public async Task Opposite_signed_observation_is_not_the_same_sentence()
+    {
+        string different = RepostSentence.Replace("−3%", "+3%", StringComparison.Ordinal);
+        var collection = WithPriorCopy(new("2026-10-01", "date"), Retrieval, different);
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) => Task.FromResult<GoalResearchStageOutput?>(new(
+            stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : ValidIdea, "model.gguf", "standard", false)));
+        var result = await pipeline.RunAsync(Recipe, collection, Retrieval, default);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.Equal(new GoalResearchDraftQuote(2, different), Assert.Single(result.Draft!.Evidence));
+    }
+
+    [Fact]
+    public async Task An_identical_partial_comma_chunk_is_not_a_whole_sentence_comparison()
+    {
+        const string prefix = "A repeated bounded heading introduces notes";
+        var fixture = WithPriorCopy(new("2026-10-01", "date"), Retrieval, prefix + ", " + new string('x', 240) + ".");
+        var collection = fixture with { Pages = [
+            fixture.Pages[0] with { Excerpt = prefix + ", " + new string('y', 240) + "." },
+            fixture.Pages[1]
+        ] };
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) => Task.FromResult<GoalResearchStageOutput?>(new(
+            stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : ValidIdea, "model.gguf", "standard", false)));
+        var result = await pipeline.RunAsync(Recipe, collection, Retrieval, default);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.Equal(new GoalResearchDraftQuote(2, prefix + ","), Assert.Single(result.Draft!.Evidence));
+    }
+
+    private static GoalResearchBatchResult WithPriorCopy(GoalResearchDeclaredPublication? oldPublication, DateTimeOffset oldRetrieved,
+        string newExcerpt) => new([
+            new("https://one.example.com/article", "Earlier fixture", OlderSentence + " Archive notes discussed catalog metadata.", false, oldRetrieved, oldPublication),
+            new("https://two.example.com/update", "Later fixture", newExcerpt, false, Retrieval, Recent)
+        ], 2, 0, 0, 0);
+
     [Fact]
     public async Task Social_draft_keeps_exact_source_and_matches_legacy_phone_text_projection()
     {

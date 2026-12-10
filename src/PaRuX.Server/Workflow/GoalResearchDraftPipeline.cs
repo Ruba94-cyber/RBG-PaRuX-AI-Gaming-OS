@@ -94,15 +94,19 @@ internal sealed class GoalResearchDraftPipeline
             return new(GoalResearchDraftOutcome.RejectedOutput);
         // Old and undated pages remain readable in the collection but are not evidence
         // for a new draft. Preserve original source indexes after filtering.
-        IReadOnlyList<GoalResearchDraftQuote> passages = RecentPassages(pages, draftStartedUtc);
+        IReadOnlyList<GoalResearchDraftQuote> legacyPassages = RecentPassages(pages, draftStartedUtc);
+        IReadOnlyList<GoalResearchDraftQuote> passages = ExcludeKnownOlderCopies(pages, draftStartedUtc, legacyPassages);
         if (passages.Count == 0) return new(GoalResearchDraftOutcome.NoEvidence);
 
         GoalResearchDraftExtraction extraction;
         if (recoveredExtraction is { } recovered)
         {
             checkAdmission?.Invoke();
-            if (recovered.StartedUtc != draftStartedUtc || !ExtractionMatches(recovered, passages))
+            if (recovered.StartedUtc != draftStartedUtc || !ExtractionMatches(recovered, legacyPassages))
                 return new(GoalResearchDraftOutcome.RejectedOutput);
+            // Old checkpoint validation remains readable, but new local synthesis
+            // cannot silently use (or substitute for) a now-excluded source passage.
+            if (!ExtractionMatches(recovered, passages)) return new(GoalResearchDraftOutcome.NoEvidence);
             extraction = recovered;
         }
         else
@@ -185,6 +189,39 @@ internal sealed class GoalResearchDraftPipeline
         var recent = pages.Select((page, index) => (Page: page, SourceIndex: index + 1))
             .Where(item => HasRecentPublication(item.Page, started, earliest)).ToArray();
         return recent.Length == 0 ? [] : Passages(recent);
+    }
+
+    private static IReadOnlyList<GoalResearchDraftQuote> ExcludeKnownOlderCopies(IReadOnlyList<GoalResearchPage> pages,
+        DateTimeOffset started, IReadOnlyList<GoalResearchDraftQuote> recentCandidates)
+    {
+        if (recentCandidates.Count == 0) return recentCandidates;
+        DateTimeOffset earliest = started - PublicationWindow;
+        var previouslyObserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var page in pages)
+        {
+            if (page.RetrievedUtc > started || GoalResearchPublicationMetadata.LowerBoundUtc(page) is not { } known
+                || known >= earliest || (page.DeclaredPublication!.Precision == "date" && earliest - known < TimeSpan.FromDays(1)))
+                continue; // An imprecise day must be fully outside the existing publication window.
+            foreach (var quote in WholeSentences(page.Excerpt)) previouslyObserved.Add(OlderCopyIdentity(quote));
+        }
+        if (previouslyObserved.Count == 0) return recentCandidates;
+
+        // Only subtract exact whole sentences from the existing bounded set.
+        // Partial chunks of a long sentence and all unrelated clauses retain their original scope.
+        var fullSentences = pages.Select(page => WholeSentences(page.Excerpt).ToHashSet(StringComparer.Ordinal)).ToArray();
+        return recentCandidates.Where(item => !fullSentences[item.SourceIndex - 1].Contains(item.Quote)
+            || !previouslyObserved.Contains(OlderCopyIdentity(item.Quote))).ToArray();
+    }
+
+    private static IEnumerable<string> WholeSentences(string excerpt) =>
+        SentenceEnd.Split(excerpt).Select(part => part.Trim())
+            .Where(part => Text(part, 20, 240) && part[^1] is '.' or '!' or '?');
+
+    private static string OlderCopyIdentity(string quote)
+    {
+        string comparison = PassageIdentity(quote);
+        try { return comparison.Normalize(NormalizationForm.FormC); }
+        catch (ArgumentException) { return comparison; }
     }
 
     internal static bool MatchesExtraction(GoalResearchDraft draft, GoalResearchDraftExtraction extraction) =>
