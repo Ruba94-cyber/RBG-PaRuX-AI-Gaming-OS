@@ -8,6 +8,71 @@ public sealed class FirstModelRecommendationPresenterTests
 {
     private const long Gb = 1024L * 1024 * 1024;
 
+    [Theory]
+    [InlineData(true, "live", "already on this PC", "già presenti sul PC")]
+    [InlineData(false, "stale", "no recent discovery", "ricerca recente")]
+    [InlineData(false, "live", "no Standard Chat options", "opzioni per la Chat standard")]
+    public void Discovery_starter_explains_the_observed_offline_or_catalog_state(
+        bool offline, string freshness, string english, string italian)
+    {
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, OfflineMode = offline, CatalogFreshness = freshness,
+            DiscoveryLastSuccessUtc = DateTime.UnixEpoch
+        };
+        Assert.Contains(english, FirstModelRecommendationPresenter.NoRecommendationReason(advice, italian: false));
+        Assert.Contains(italian, FirstModelRecommendationPresenter.NoRecommendationReason(advice, italian: true));
+        Assert.Contains(english, FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false));
+    }
+
+    [Theory]
+    [InlineData("memory", "estimated memory", "memoria stimata")]
+    [InlineData("storage", "free space or model quota", "spazio libero o la quota")]
+    [InlineData("runtime", "runtime update", "modifica del motore")]
+    [InlineData("licence", "licence or access", "licenza o l'accesso")]
+    [InlineData("mixed", "all recommendation checks", "tutte le verifiche")]
+    public void Starter_explanation_attributes_a_specific_blocker_only_when_the_observed_standard_cohort_agrees(
+        string blocker, string english, string italian)
+    {
+        FirstModelCandidate first = Hint("fixture/standard-a", "discovered");
+        FirstModelCandidate second = Hint("fixture/standard-b", "discovered");
+        FirstModelCandidate unrelated = Hint("fixture/unrelated", "discovered");
+        unrelated.Model.ContentProfileId = ModelContentProfileIds.Uncensored;
+        if (blocker == "memory") first.Suitability = second.Suitability = "TooLarge";
+        if (blocker == "storage") { first.DiskStatus = "not_enough_space"; second.DiskStatus = "quota_exceeded"; }
+        if (blocker == "runtime") { first.RuntimeRequirementState = "NeedsRuntimeUpdate"; second.RuntimeRequirementState = "NeedsUserAction"; }
+        if (blocker == "licence") { first.LicenseStatus = "gated"; second.LicenseStatus = "review_required"; }
+        if (blocker == "mixed") { first.Suitability = "TooLarge"; second.DiskStatus = "not_enough_space"; }
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = DateTime.UnixEpoch,
+            Candidates = [first, second, unrelated]
+        };
+        Assert.Contains(english, FirstModelRecommendationPresenter.NoRecommendationReason(advice, italian: false));
+        Assert.Contains(italian, FirstModelRecommendationPresenter.NoRecommendationReason(advice, italian: true));
+        Assert.Null(FirstModelRecommendationPresenter.PickRecommended(advice));
+        Assert.Equal("Get a model", FirstModelRecommendationPresenter.GetModelButtonText(advice, italian: false));
+    }
+
+    [Fact]
+    public void Missing_legacy_or_recommended_advice_does_not_invent_a_discovery_refusal()
+    {
+        FirstModelAdvice legacy = Advice("Unknown");
+        Assert.Null(FirstModelRecommendationPresenter.NoRecommendationReason(null, italian: false));
+        Assert.Null(FirstModelRecommendationPresenter.NoRecommendationReason(legacy, italian: false));
+
+        FirstModelAdvice ready = Advice("FitsOnGpu");
+        ready.DiscoveryFirst = true;
+        ready.OfflineMode = true;
+        Assert.NotNull(FirstModelRecommendationPresenter.PickRecommended(ready));
+        Assert.Null(FirstModelRecommendationPresenter.NoRecommendationReason(ready, italian: true));
+
+        ready.RecommendedId = null;
+        ready.BundledPortableStarterModel = "fixture.gguf";
+        Assert.Null(FirstModelRecommendationPresenter.NoRecommendationReason(ready, italian: true));
+    }
+
+
     private static FirstModelAdvice Advice(string suitability, int rank = 3, string? runtimeState = null, long vram = 16 * Gb, long ram = 32 * Gb)
     {
         var candidate = new FirstModelCandidate

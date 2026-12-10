@@ -1,3 +1,12 @@
+## 2026-12-10 -- Explain why Simple setup has no starter model
+
+- This commit (base `59f27c3`) explains offline, stale catalog,
+  no observed Standard Chat candidates, or a common identified
+  constraint. Mixed evidence is not turned into a guessed cause.
+- Fourteen named direct Roslyn checks and seven plan contracts
+  passed. The desktop source parsed; native WinUI, actual
+  discovery, downloads and model loading: NOT RUN.
+
 ## 2026-12-10 -- Make Model Hub quantization review reachable in a narrow dialog
 
 - This commit (base `3d52cd3`) provides a constrained, scrollable

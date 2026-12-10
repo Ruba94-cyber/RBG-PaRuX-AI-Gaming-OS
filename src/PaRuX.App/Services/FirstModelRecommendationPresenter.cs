@@ -95,6 +95,55 @@ namespace PaRuX.Services
             return (italian ? "Scarica un modello — consigliato: " : "Get a model — recommended: ") + pick.Model.Title;
         }
 
+        /// <summary>Explains the absence of a starter without selecting a model or interpreting
+        /// one candidate's refusal as the reason for an entire set.</summary>
+        public static string? NoRecommendationReason(FirstModelAdvice? advice, bool italian)
+        {
+            if (advice is not { DiscoveryFirst: true, Candidates: not null }
+                || !string.IsNullOrWhiteSpace(advice.BundledPortableStarterModel) || PickRecommended(advice) != null)
+                return null;
+            if (advice.OfflineMode)
+                return italian
+                    ? "PaRuX è offline e non ha un modello di partenza da suggerire. Nel Model Hub puoi controllare i modelli già presenti sul PC."
+                    : "PaRuX is offline and has no starter to suggest. Check the models already on this PC in Model Hub.";
+            if (advice.CatalogFreshness != "live" || !advice.DiscoveryLastSuccessUtc.HasValue)
+                return italian
+                    ? "Non c'è una ricerca recente da usare per il consiglio. Puoi aggiornare i metadati pubblici senza scaricare i modelli."
+                    : "There is no recent discovery to use for a recommendation. You can refresh public metadata without downloading models.";
+
+            var standardChat = advice.Candidates.Where(candidate =>
+                    candidate?.Model is { ContentProfileId: ModelContentProfileIds.Standard } model
+                    && model.CapabilityIds?.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal) == true
+                    && (candidate.IsInstalled || model.SourceKind == "discovered"))
+                .ToArray();
+
+            if (standardChat.Length == 0)
+                return italian
+                    ? "La ricerca disponibile non contiene opzioni per la Chat standard da valutare. Puoi consultare le altre opzioni nel Model Hub."
+                    : "The available discovery contains no Standard Chat options to assess. You can browse the other options in Model Hub.";
+            if (standardChat.All(candidate => candidate.Suitability == "TooLarge"))
+                return italian
+                    ? "Le opzioni Chat standard osservate superano la memoria stimata per questo PC. Cerca un modello più piccolo nel Model Hub."
+                    : "The observed Standard Chat options exceed the estimated memory available on this PC. Look for a smaller model in Model Hub.";
+            if (standardChat.All(candidate => candidate.RuntimeRequirementState is "NeedsRuntimeUpdate" or "NeedsUserAction"))
+                return italian
+                    ? "Le opzioni Chat standard osservate richiedono un aggiornamento o una modifica del motore. Controlla i dettagli nel Model Hub."
+                    : "The observed Standard Chat options need a runtime update or a setup change. Check the details in Model Hub.";
+            if (standardChat.All(candidate => !candidate.IsInstalled && candidate.DiskStatus is "not_enough_space" or "quota_exceeded"))
+                return italian
+                    ? "Le opzioni Chat standard osservate superano lo spazio libero o la quota dei modelli. Controlla lo spazio nel Model Hub."
+                    : "The observed Standard Chat options exceed the free space or model quota. Check storage in Model Hub.";
+            if (standardChat.All(candidate => !candidate.IsInstalled
+                    && candidate.LicenseStatus is "review_required" or "undeclared" or "gated"))
+                return italian
+                    ? "Per le opzioni Chat standard osservate, la licenza o l'accesso richiedono una verifica manuale nel Model Hub."
+                    : "For the observed Standard Chat options, licence or access needs manual review in Model Hub.";
+
+            return italian
+                ? "Nessuna opzione Chat standard ha superato tutte le verifiche per il consiglio. Nel Model Hub puoi controllare compatibilità, spazio, licenza e file disponibili."
+                : "No Standard Chat option passed all recommendation checks. In Model Hub, you can review fit, storage, licences and available files.";
+        }
+
         /// <summary>Calm explanation under the empty-chat headline (no error wording).</summary>
         public static string NoModelDescription(FirstModelAdvice? advice, bool italian)
         {
@@ -103,6 +152,8 @@ namespace PaRuX.Services
                 ? "PaRuX ha bisogno di un modello IA sul tuo PC per rispondere."
                 : "PaRuX needs an AI model on your PC to reply.";
             if (pick != null) return basis + " " + Reason(pick, advice!, italian);
+            if (NoRecommendationReason(advice, italian) is { } explanation)
+                return basis + " " + explanation;
             return basis + (italian
                 ? " Nessun modello di partenza consigliato per la chat generale. Puoi confrontare le opzioni nel Model Hub."
                 : " No general-chat starter is recommended. You can compare options in Model Hub.");

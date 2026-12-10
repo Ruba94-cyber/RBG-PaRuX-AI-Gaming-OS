@@ -265,7 +265,9 @@ namespace PaRuX.Views
             }
             else
             {
-                FirstModelDetailText.Visibility = Visibility.Collapsed;
+                string? explanation = FirstModelRecommendationPresenter.NoRecommendationReason(advice, UiText.IsItalian);
+                FirstModelDetailText.Text = explanation ?? string.Empty;
+                FirstModelDetailText.Visibility = explanation is null ? Visibility.Collapsed : Visibility.Visible;
                 if (FirstModelInstallButton != null)
                     FirstModelInstallButton.Content = T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub");
             }
