@@ -410,7 +410,7 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         byte[] source = BuildCubeGlb();
         Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 0, 0));
         Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 181, 0));
-        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 0, 91));
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 0, 181));
         Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(source, 0, 0, 100, -181));
         Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(source, 0, 0, 100, 181));
         Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(WithoutOrientationScene(), 90, 0));

@@ -1,3 +1,15 @@
+## 2026-12-10 -- Support full X-axis turns in the GLB copy editor
+
+- This commit (base `61f2a75`) supports model X rotation
+  from -180 to 180 degrees in the existing GLB transform
+  graph. A half-turn preset only selects the angle; preview
+  and explicit copy are still required. Original bytes and
+  mesh payload are unchanged.
+- Six explicitly named managed geometry checks and seven
+  plan contracts passed. Four valid angles were refused on
+  baseline. Four sources parsed. Native WinUI, rendered
+  visual appearance and interactive save were NOT RUN.
+
 ## 2026-12-10 -- Use a literal worktree-relative path for selected-file review
 
 - This commit (base `9d45030`) asks Git for one rooted

@@ -131,7 +131,11 @@ public sealed partial class ChatView
         if (editAvailable)
         {
             var yaw = new Slider { Header = T("Model yaw (degrees)", "Rotazione modello (gradi)"), Minimum = -180, Maximum = 180, StepFrequency = 5 };
-            var pitch = new Slider { Header = T("Model pitch (degrees)", "Inclinazione modello (gradi)"), Minimum = -90, Maximum = 90, StepFrequency = 5 };
+            var pitch = new Slider { Header = T("Model rotation around X (degrees)", "Rotazione modello attorno a X (gradi)"),
+                Minimum = -LocalGlbOrientation.MaximumAngleDegrees, Maximum = LocalGlbOrientation.MaximumAngleDegrees, StepFrequency = 5 };
+            var halfTurnX = new Button { Content = T("Set X to 180°", "Imposta X a 180°") };
+            AutomationProperties.SetAutomationId(halfTurnX, "Chat_GLB_Orientation_HalfTurnX");
+            halfTurnX.Click += (_, _) => { if (!closed && !busy && StillHere() && session.CanSaveGlbCopy(owner)) pitch.Value = LocalGlbOrientation.MaximumAngleDegrees; };
             var roll = new Slider { Header = T("Model roll around Z (degrees)", "Rotazione modello attorno a Z (gradi)"), Minimum = -180, Maximum = 180, StepFrequency = 5 };
             var scale = new Slider { Minimum = LocalGlbOrientation.MinimumScalePercent, Maximum = LocalGlbOrientation.MaximumScalePercent,
                 Value = 100, StepFrequency = 5, Header = ScaleLabel(100) };
@@ -162,7 +166,7 @@ public sealed partial class ChatView
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = T("View controls do not edit the file. Set the model angles, size or position below, preview the change, then save a separate copy.",
                 "I comandi della vista non modificano il file. Imposta orientamento, dimensione o posizione del modello, verifica l’anteprima e salva una copia separata.") };
             content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch);
-            content.Children.Add(roll); content.Children.Add(separateAxes);
+            content.Children.Add(halfTurnX); content.Children.Add(roll); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
             content.Children.Add(ground); content.Children.Add(displacement); content.Children.Add(review);
             foreach (TextBox axis in new[] { xOffset, yOffset, zOffset })
@@ -295,7 +299,7 @@ public sealed partial class ChatView
             }
 
             void SetEditControlsEnabled(bool enabled) =>
-                yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = scale.IsEnabled = ground.IsEnabled =
+                yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = halfTurnX.IsEnabled = scale.IsEnabled = ground.IsEnabled =
                 separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled =
                 xOffset.IsEnabled = yOffset.IsEnabled = zOffset.IsEnabled = enabled;
 

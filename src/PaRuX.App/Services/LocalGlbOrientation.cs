@@ -79,6 +79,8 @@ internal static class LocalGlbOrientation
     internal const int MaximumScalePercent = 400;
     private const int MaximumModelVertices = 250_000;
 
+    internal const int MaximumAngleDegrees = 180;
+
     internal static byte[] RotateCopy(byte[] source, int yawDegrees, int pitchDegrees) =>
         TransformCopy(source, yawDegrees, pitchDegrees, 100);
 
@@ -98,8 +100,9 @@ internal static class LocalGlbOrientation
     {
         placement = default;
         cancellationToken.ThrowIfCancellationRequested();
-        if (source.Length > MaximumSourceBytes || yawDegrees is < -180 or > 180 || rollDegrees is < -180 or > 180
-            || pitchDegrees is < -90 or > 90 || !scalePercent.IsSupported || !offset.IsSupported
+        if (source.Length > MaximumSourceBytes || yawDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees
+            || rollDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees
+            || pitchDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees || !scalePercent.IsSupported || !offset.IsSupported
             || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0
                 && scalePercent.IsIdentity && !groundModel && offset.IsIdentity))
             throw Invalid();

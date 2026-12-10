@@ -1,0 +1,80 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Text;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class GlbFullPitchTests
+{
+    [Theory]
+    [InlineData(90)]
+    [InlineData(120)]
+    [InlineData(-120)]
+    [InlineData(180)]
+    [InlineData(-180)]
+    public void Full_x_rotation_preserves_binary_and_topology_and_is_reversible(int angle)
+    {
+        byte[] source = Triangle(), snapshot = source.ToArray();
+        byte[] rotated = LocalGlbOrientation.RotateCopy(source, 0, angle);
+        byte[] reversed = LocalGlbOrientation.RotateCopy(rotated, 0, -angle);
+        var original = LocalGlbPreview.ReadMesh(source);
+        var after = LocalGlbPreview.ReadMesh(rotated);
+        var restored = LocalGlbPreview.ReadMesh(reversed);
+        Assert.Equal(snapshot, source);
+        Assert.Equal(original.TriangleIndices, after.TriangleIndices);
+        Assert.Equal(original.TriangleIndices, restored.TriangleIndices);
+        Assert.Equal(Binary(source), Binary(rotated));
+        Assert.Equal(Binary(source), Binary(reversed));
+        double radians = Math.PI * angle / 180;
+        for (int i = 0; i < original.Positions.Length; i++)
+        {
+            Vector3 p = original.Positions[i];
+            var expected = new Vector3(p.X, (float)(p.Y * Math.Cos(radians) - p.Z * Math.Sin(radians)),
+                (float)(p.Y * Math.Sin(radians) + p.Z * Math.Cos(radians)));
+            Assert.InRange(Vector3.Distance(expected, after.Positions[i]), 0, 0.00001f);
+            Assert.InRange(Vector3.Distance(p, restored.Positions[i]), 0, 0.00001f);
+        }
+    }
+
+    [Fact]
+    public void Full_x_rotation_does_not_accept_values_past_a_half_turn()
+    {
+        byte[] source = Triangle(), snapshot = source.ToArray();
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 0, -181));
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.RotateCopy(source, 0, 181));
+        Assert.Equal(snapshot, source);
+    }
+
+    private static byte[] Binary(byte[] glb) => glb[(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12)))..];
+
+    private static byte[] Triangle()
+    {
+        byte[] json = Encoding.UTF8.GetBytes("""
+            {"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+            "buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},
+            {"buffer":0,"byteOffset":36,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+            {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]}
+            """);
+        int paddedLength = (json.Length + 3) & ~3;
+        byte[] glb = new byte[20 + paddedLength + 8 + 44];
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(), 0x46546C67);
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(4), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(8), (uint)glb.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(12), (uint)paddedLength);
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(16), 0x4E4F534A);
+        glb.AsSpan(20, paddedLength).Fill(0x20);
+        json.CopyTo(glb.AsSpan(20));
+        int bin = 20 + paddedLength;
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(bin), 44);
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(bin + 4), 0x004E4942);
+        float[] vertices = [1, 2, 3, 5, 6, 3, 1, 4, 7];
+        for (int i = 0; i < vertices.Length; i++)
+            BinaryPrimitives.WriteSingleLittleEndian(glb.AsSpan(bin + 8 + i * 4), vertices[i]);
+        for (int i = 0; i < 3; i++)
+            BinaryPrimitives.WriteUInt16LittleEndian(glb.AsSpan(bin + 44 + i * 2), (ushort)i);
+        return glb;
+    }
+}
