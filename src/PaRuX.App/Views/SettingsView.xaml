@@ -1871,6 +1871,11 @@
                         <TextBlock x:Name="TtsStatus" Style="{StaticResource PaRuXCaptionTextStyle}" TextWrapping="Wrap" />
 
                         <TextBlock Text="Speech to text" loc:Loc.ItText="Riconoscimento vocale" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
+                        <Button x:Name="SttVerifyFilesButton" Content="Verify existing Parakeet files…"
+                                loc:Loc.ItContent="Verifica i file Parakeet esistenti…"
+                                Click="SttVerifyFiles_Click" HorizontalAlignment="Left" />
+                        <TextBlock x:Name="SttVerificationStatus" Style="{StaticResource PaRuXCaptionTextStyle}"
+                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                         <Grid ColumnSpacing="{StaticResource PaRuXSpaceL}">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="Transcribe an audio file (wav/mp3)" loc:Loc.ItText="Trascrivi un file audio (wav/mp3)" Style="{StaticResource PaRuXBodyTextStyle}" VerticalAlignment="Center" />

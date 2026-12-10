@@ -390,7 +390,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
     private void PrepareScript(CancellationToken ct)
     {
         if (_workerFactory == null)
-            OwnedMediaWorkerScript.Ensure(ScriptPath, OfflineKokoroWorkerPolicy.PythonSource + "\n" + ScriptSource, ct);
+            OwnedMediaWorkerScript.Ensure(ScriptPath, OfflineKokoroWorkerPolicy.PythonSource + "\n" + LocalParakeetPack.RenderPythonManifest() + ScriptSource, ct);
     }
 
     private static JsonElement ParseLastJsonObject(string output)
@@ -512,20 +512,6 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
 import contextlib, json, sys, time
 
 mode = sys.argv[1]
-
-
-_STT_REPO = 'nvidia/parakeet-tdt-0.6b-v3'
-_STT_COMPATIBILITY_REVISION = '541d1f99c6b0c3cd0b11a95167540bb8edefd82b'
-# File evidence from the publisher tree at the compatibility revision.
-# LFS records expose a raw SHA-256; regular Git records expose a blob OID.
-_STT_CACHE_FILES = {
-    'config.json': (1153, 'git-blob', '969c65410a736e4a3922f968b3481b2418aba786'),
-    'generation_config.json': (289, 'git-blob', 'e368b292e2ad5232aae2a3e45f4761097e5fc216'),
-    'model.safetensors': (2508311120, 'sha256', '3a2026366188c8c68598edbbff92f8d11590a08e0ae2e6775544e7b07d6a5e11'),
-    'processor_config.json': (392, 'git-blob', '7acffca89b7dd12e0ebcd085c7181c91cae6575c'),
-    'tokenizer.json': (1159960, 'git-blob', 'a10a554cf61e38108756650018d5781ae9675c1d'),
-    'tokenizer_config.json': (290, 'git-blob', '8a31c60ee8ce7b81b999061d3a233845cf8bd033'),
-}
 
 
 def verify_stt_file(path, length, kind, expected):

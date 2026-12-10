@@ -4,16 +4,57 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import re
 import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-SOURCE = Path(__file__).resolve().parents[1] / "src/PaRuX.Server/SpeechService.cs"
-script = SOURCE.read_text(encoding="utf-8").split('const string ScriptSource = @"', 1)[1]
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "src/PaRuX.Server/SpeechService.cs"
+MANIFEST = ROOT / "src/PaRuX.Contracts/LocalParakeetPack.cs"
+service = SOURCE.read_text(encoding="utf-8")
+script = service.split('const string ScriptSource = @"', 1)[1]
 script = script.split('\n";', 1)[0].replace('""', '"')
 fragment, modes = script.split("if mode == 'transcribe':", 1)
 modes = "if mode == 'transcribe':" + modes
+
+
+def load_manifest_fixture():
+    # Keep this runner Python-only. Read the checked-in shared pin initializers,
+    # not an independently maintained set. Unexpected layout is a test error.
+    production_composition = r'OfflineKokoroWorkerPolicy.PythonSource+"\n"+LocalParakeetPack.RenderPythonManifest()+ScriptSource'
+    if production_composition not in re.sub(r"\s+", "", service):
+        raise AssertionError("SpeechService no longer composes its worker source from the shared manifest")
+
+    source = MANIFEST.read_text(encoding="utf-8")
+
+    def get_constant(name, pattern):
+        match = re.search(rf'^\s*internal const string {name} = "({pattern})";$', source, re.MULTILINE)
+        if not match:
+            raise AssertionError(f"Unrecognized manifest constant: {name}")
+        return match[1]
+
+    table = re.search(r'Array\.AsReadOnly\(new LocalDepthAsset\[\]\s*\{\s*(.*?)\s*\}\);', source, re.DOTALL)
+    if not table:
+        raise AssertionError("Unrecognized shared pin table")
+    assets = {}
+    for row in table[1].splitlines():
+        match = re.fullmatch(r'\s*new\("([a-z0-9._]+)", ([1-9][0-9]*), "([a-f0-9]+)", (true|false)\),?\s*', row)
+        if not match:
+            raise AssertionError("Unrecognized shared pin initializer")
+        name, length, digest, lfs = match.groups()
+        kind, width = ("sha256", 64) if lfs == "true" else ("git-blob", 40)
+        if name in assets or len(digest) != width:
+            raise AssertionError("Repeated or malformed shared pin")
+        assets[name] = (int(length), kind, digest)
+    if len(assets) != 6:
+        raise AssertionError("The fixed speech worker must share exactly six pins")
+    return {
+        "_STT_REPO": get_constant("Repository", r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+"),
+        "_STT_COMPATIBILITY_REVISION": get_constant("Revision", r"[a-f0-9]{40}"),
+        "_STT_CACHE_FILES": assets,
+    }
 
 
 class MissingCache(Exception):
@@ -25,7 +66,7 @@ class SpeechLocalCacheTest(unittest.TestCase):
         tree = tempfile.TemporaryDirectory()
         self.addCleanup(tree.cleanup)
         self.snapshot = Path(tree.name)
-        self.scope = {}
+        self.scope = load_manifest_fixture()
         with patch("sys.argv", ["fixture", "transcribe"]):
             exec(compile(fragment, str(SOURCE), "exec"), self.scope)
         exact = self.scope["_STT_CACHE_FILES"]

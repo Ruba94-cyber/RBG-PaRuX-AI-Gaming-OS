@@ -1,3 +1,15 @@
+## 2026-12-10 -- Verify an existing Parakeet pack in Settings
+
+- This commit (base `40314c22`) offers an explicit,
+  read-only check of the six pinned offline transcription
+  assets using the existing Windows file-handle verifier.
+  It does not import, activate or run the selected model;
+  the worker and UI share the same exact asset manifest.
+- 44 Release managed tests passed, zero failed, 10 skipped;
+  seven plan contracts included. Six Python STT tests and
+  four adjacent Kokoro tests passed. Native folder-picker,
+  file-handle and inference checks remain NOT RUN.
+
 ## 2026-12-10 -- Audit Corporate semantic-index controls without repository data
 
 - This commit (base `6cf6c51e`) adds only the three

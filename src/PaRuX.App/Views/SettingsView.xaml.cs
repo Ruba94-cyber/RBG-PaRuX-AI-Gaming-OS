@@ -83,7 +83,12 @@ namespace PaRuX.Views
                 LoadFromSettings();
                 UpdateSettingsLayout(SettingsLayoutGrid.ActualWidth);
             };
-            Unloaded += (_, _) => ResetVoicePreview();
+            Unloaded += (_, _) =>
+            {
+                ResetVoicePreview();
+                _sttVerification?.Cancel();
+                SttVerificationStatus.Text = string.Empty;
+            };
         }
 
         // ------------------------------------------------------------------
@@ -4146,6 +4151,69 @@ namespace PaRuX.Views
         // ------------------------------------------------------------------
         // Speech (STT/TTS)
         // ------------------------------------------------------------------
+
+        private CancellationTokenSource? _sttVerification;
+
+        private async void SttVerifyFiles_Click(object sender, RoutedEventArgs e)
+        {
+            if (_sttVerification is { } active)
+            {
+                active.Cancel();
+                return;
+            }
+
+            var gaming = GamingManager.Current;
+            if (gaming.IsActive)
+            {
+                SttVerificationStatus.Text = T("Verification is unavailable during Gaming Mode.",
+                    "La verifica non è disponibile durante la modalità Gaming.");
+                return;
+            }
+            if (App.MainWin is not { } window) return;
+            using var verification = new CancellationTokenSource();
+            _sttVerification = verification;
+            bool IsCurrent() => IsLoaded && !gaming.IsActive && !verification.IsCancellationRequested;
+            EventHandler stopForGaming = (_, _) =>
+            {
+                if (gaming.IsActive)
+                    try { verification.Cancel(); } catch (ObjectDisposedException) { }
+            };
+            gaming.StateChanged += stopForGaming;
+            try
+            {
+                SttVerificationStatus.Text = string.Empty;
+                var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
+                picker.FileTypeFilter.Add("*");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
+                Windows.Storage.StorageFolder? folder = await picker.PickSingleFolderAsync();
+                if (folder is null || !IsCurrent() || gaming.IsActive) return;
+
+                SttVerifyFilesButton.Content = T("Cancel verification", "Annulla verifica");
+                SttVerificationStatus.Text = T("Checking six local model files. Nothing will be downloaded or changed.",
+                    "Verifica di sei file del modello locale. Nessun download o modifica.");
+                await LocalParakeetPack.VerifyExistingAsync(folder.Path, verification.Token);
+                if (IsCurrent())
+                    SttVerificationStatus.Text = T("All six pinned files passed. This check does not install or activate the model.",
+                        "Tutti e sei i file corrispondono alla versione prevista. La verifica non installa né attiva il modello.");
+            }
+            catch (OperationCanceledException) when (verification.IsCancellationRequested)
+            {
+                if (IsLoaded)
+                    SttVerificationStatus.Text = T("Verification cancelled.", "Verifica annullata.");
+            }
+            catch (Exception)
+            {
+                if (IsCurrent())
+                    SttVerificationStatus.Text = T("Verification failed. Choose an ordinary local Windows folder with all six exact files.",
+                        "Verifica non riuscita. Scegli una normale cartella locale Windows con tutti e sei i file esatti.");
+            }
+            finally
+            {
+                gaming.StateChanged -= stopForGaming;
+                _sttVerification = null;
+                SttVerifyFilesButton.Content = T("Verify existing Parakeet files…", "Verifica i file Parakeet esistenti…");
+            }
+        }
 
         private async Task RefreshSpeechEngineStatusAsync()
         {
