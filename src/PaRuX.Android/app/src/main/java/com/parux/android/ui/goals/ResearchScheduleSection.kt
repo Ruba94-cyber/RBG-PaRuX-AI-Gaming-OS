@@ -59,8 +59,9 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                 Text(stringResource(R.string.research_proposal_received, localTime(it.expiresUtc)),
                     style = MaterialTheme.typography.bodySmall)
             }
-            for (entry in state.entries) {
-                TextButton(onClick = { controller.open(entry.schedule.approval.revision) }, enabled = !state.busy) {
+            val displayedInventory = state
+            for (entry in displayedInventory.entries) {
+                TextButton(onClick = { controller.open(entry, displayedInventory.pcNonce) }, enabled = !displayedInventory.busy) {
                     Column {
                         Text(entry.schedule.approval.scope.searchPhrase)
                         Text(scheduleStatus(entry.schedule), style = MaterialTheme.typography.bodySmall)

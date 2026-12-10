@@ -53,8 +53,7 @@ internal class ResearchScheduleController(
     private data class ReviewedRead(
         val owner: ResearchScheduleSession,
         val client: PaRuXHttpClient.AuthenticatedClient,
-        val details: MobileResearchDetailsDto,
-        val nonce: Any
+        val ownsSnapshot: (ResearchScheduleUiState) -> Boolean
     )
 
     init {
@@ -79,9 +78,14 @@ internal class ResearchScheduleController(
         _state.value.copy(loaded = true, entries = entries, details = null)
     }
 
-    fun open(revision: String) {
-        if (_state.value.entries.none { it.schedule.approval.revision == revision }) return
-        start(mutation = false, detailsCall = true) { client ->
+    fun open(reviewed: MobileResearchScheduleDto, pcNonce: Any) {
+        val owner = session ?: return
+        val client = current ?: return
+        val selected = ReviewedRead(owner, client) { state ->
+            state.pcNonce === pcNonce && state.entries.any { it === reviewed }
+        }
+        val revision = reviewed.schedule.approval.revision
+        start(mutation = false, detailsCall = true, reviewedRead = selected) { client ->
             val detail = client.api.getResearchSchedule(revision)
             check(detail.overview.schedule.approval.revision == revision)
             _state.value.copy(details = detail, reviewNonce = Any())
@@ -103,7 +107,8 @@ internal class ResearchScheduleController(
             else owner.canRefreshDetails(clients.value, reviewed, visible.details)
         if (!allowed) return
         val revision = reviewed.overview.schedule.approval.revision
-        start(mutation = false, detailsCall = true, reviewedRead = ReviewedRead(owner, client, reviewed, reviewNonce)) { client ->
+        val selected = ReviewedRead(owner, client) { state -> state.details === reviewed && state.reviewNonce === reviewNonce }
+        start(mutation = false, detailsCall = true, reviewedRead = selected) { client ->
             val detail = client.api.getResearchSchedule(revision)
             check(detail.overview.schedule.approval.revision == revision)
             _state.value.copy(
@@ -241,7 +246,7 @@ internal class ResearchScheduleController(
             if (reviewedRead == null) return true
             val visible = _state.value
             return session === owner && current === client && owner.isCurrent(clients.value) &&
-                visible.details === reviewedRead.details && visible.reviewNonce === reviewedRead.nonce
+                reviewedRead.ownsSnapshot(visible)
         }
 
         fun retireOldState() {

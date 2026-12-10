@@ -55,7 +55,7 @@ class ResearchScheduleControllerTest {
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pcA)
             val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details != null }
             state.setEnabled(a, true)
             await { pending != null }
@@ -64,7 +64,7 @@ class ResearchScheduleControllerTest {
 
             clients.value = pcB
             await { state.state.value.entries.singleOrNull()?.schedule?.approval?.revision == "revision-b" }
-            state.open("revision-b")
+            state.openFixture("revision-b")
             await { state.state.value.details === b }
             pending!!.resume(details("revision-a", true))
             yield()
@@ -93,7 +93,7 @@ class ResearchScheduleControllerTest {
                 it === persisted
             }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === entry }
 
             persisted = null // Forget persisted; the old client is still in the flow.
@@ -123,7 +123,7 @@ class ResearchScheduleControllerTest {
                 it === persisted
             }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === entry }
             state.setEnabled(entry, false)
             await { pending != null }
@@ -152,7 +152,7 @@ class ResearchScheduleControllerTest {
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
             val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === entry }
             state.setEnabled(entry, true)
             await { state.state.value.message != null }
@@ -182,7 +182,7 @@ class ResearchScheduleControllerTest {
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
             val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === active }
             state.stopActiveRun(active)
             await { state.state.value.details?.overview?.schedule?.stopRequested == true }
@@ -216,7 +216,7 @@ class ResearchScheduleControllerTest {
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
             val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === active }
             state.stopActiveRun(active)
             await { state.state.value.details?.overview?.schedule?.stopRequested == true }
@@ -244,7 +244,7 @@ class ResearchScheduleControllerTest {
             }, read = { if (++reads == 1) active else other }) { error("Must not change schedule") }
             val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc), { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === active }
             state.stopActiveRun(active)
             await { reads == 2 }
@@ -268,7 +268,7 @@ class ResearchScheduleControllerTest {
             }, read = { reads++; active }) { error("Must not change schedule") }
             val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc), { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === active }
             state.stopActiveRun(active)
             await { state.state.value.details?.overview?.schedule?.stopRequested == true }
@@ -302,7 +302,7 @@ class ResearchScheduleControllerTest {
                 it === persisted
             }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === active }
             state.stopActiveRun(active)
             await { late != null }
@@ -329,7 +329,7 @@ class ResearchScheduleControllerTest {
             val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc),
                 { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === active }
             state.stopActiveRun(active)
             await { reads == 4 } // One explicit review, then three reads while the exact run is still active.
@@ -355,7 +355,7 @@ class ResearchScheduleControllerTest {
             val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc),
                 { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === active }
             state.stopActiveRun(active)
             await { !state.state.value.loaded }
@@ -473,7 +473,7 @@ class ResearchScheduleControllerTest {
                 it === pc
             }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === initial }
             val nonce = state.state.value.reviewNonce
             state.refreshDetails(initial.copy())
@@ -511,14 +511,14 @@ class ResearchScheduleControllerTest {
                 it === clients.value
             }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === first }
             val originalSession = state.state.value.pcNonce
             state.refreshDetails(first)
             await { pending != null }
             clients.value = b
             await { state.state.value.loaded && state.state.value.pcNonce !== originalSession }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === second }
             pending!!.resume(first)
             state.refreshDetails(first)
@@ -548,13 +548,13 @@ class ResearchScheduleControllerTest {
                 it === clients.value
             }
             await { state.state.value.loaded }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === first }
             val originalSession = state.state.value.pcNonce
             val originalReview = state.state.value.reviewNonce
             clients.value = b
             await { state.state.value.loaded && state.state.value.pcNonce !== originalSession }
-            state.open("revision-a")
+            state.openFixture("revision-a")
             await { state.state.value.details === second }
 
             state.checkRun(first, originalReview)
@@ -595,7 +595,7 @@ class ResearchScheduleControllerTest {
                 true
             }
             await { controller.state.value.loaded }
-            controller.open("revision-a")
+            controller.openFixture("revision-a")
             await { controller.state.value.details === first }
             closeWhenOwnershipChecked = true
             controller.checkRun(first, controller.state.value.reviewNonce)
@@ -619,7 +619,7 @@ class ResearchScheduleControllerTest {
                 persisted && it === pc
             }
             await { controller.state.value.loaded }
-            controller.open("revision-a")
+            controller.openFixture("revision-a")
             await { controller.state.value.details === first }
             controller.checkRun(first, controller.state.value.reviewNonce)
             persisted = false
@@ -629,6 +629,40 @@ class ResearchScheduleControllerTest {
             assertNull(controller.state.value.details)
             assertFalse(controller.state.value.paired)
         } finally { scope.cancel() }
+    }
+
+    @Test fun oldInventoryCannotOpenTheSameRevisionOnAReplacementPc() = runBlocking {
+        val job = SupervisorJob(coroutineContext[Job])
+        try {
+            val a = details("revision-a")
+            val b = details("revision-a")
+            var callsA = 0
+            var callsB = 0
+            val pcA = client("same-address", a, read = { callsA++; a }) { error("Unexpected update") }
+            val pcB = client("same-address", b, read = { callsB++; b }) { error("Unexpected update") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pcA)
+            val controller = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + job)) { true }
+            await { controller.state.value.loaded }
+            val first = controller.state.value
+            clients.value = pcB
+            await { controller.state.value.loaded && controller.state.value.pcNonce !== first.pcNonce }
+            val second = controller.state.value
+            controller.open(first.entries.single(), first.pcNonce)
+            controller.open(second.entries.single().copy(), second.pcNonce)
+            controller.open(second.entries.single(), first.pcNonce)
+            yield()
+            assertEquals(0, callsA)
+            assertEquals(0, callsB)
+            assertNull(controller.state.value.details)
+            controller.open(second.entries.single(), second.pcNonce)
+            await { controller.state.value.details === b }
+            assertEquals(1, callsB)
+        } finally { job.cancel() }
+    }
+
+    private fun ResearchScheduleController.openFixture(revision: String) {
+        val snapshot = state.value
+        open(snapshot.entries.single { it.schedule.approval.revision == revision }, snapshot.pcNonce)
     }
 
     private val proposal = ResearchProposalForm(" Private context\nsecond line ", "public trend", "one.example.com")

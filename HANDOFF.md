@@ -1,3 +1,15 @@
+## 2026-12-10 -- Bind Android workflow cards to the exact paired PC inventory
+
+- This commit (base `a820068`) binds the selected row to
+  the exact visible inventory and paired PC session before
+  dispatch and publication. A stale card cannot open a
+  replacement PC with the same revision. Pairing permission,
+  mutation and Stop paths are unchanged.
+- Four explicitly named direct Kotlin/JUnit tests and seven
+  plan contracts passed. The baseline called the replacement
+  PC for a retired card. Controller and Compose compiled with
+  the inert fixture; APK, real Android and transport were NOT RUN.
+
 ## 2026-12-10 -- Support full X-axis turns in the GLB copy editor
 
 - This commit (base `61f2a75`) supports model X rotation
