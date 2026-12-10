@@ -57,6 +57,23 @@ public static class TrainingPrecisionAdmission
         return null;
     }
 
+    public sealed record BaseModelRefusal(string Code, string Message);
+
+    private static readonly BaseModelRefusal UnsupportedGgufBase = new("gguf_training_base_unsupported",
+        "This Training Lab runtime cannot fine-tune directly from a GGUF file. Use the inference GGUF in Chat or select a compatible training checkpoint.");
+
+    /// <summary>Recognize an explicit GGUF file selector without opening it or claiming file eligibility.</summary>
+    public static BaseModelRefusal? RefuseUnsupportedBaseModel(string? baseModel)
+    {
+        ReadOnlySpan<char> selection = baseModel.AsSpan().Trim();
+        if (selection.Length > 1 && selection[0] == '"' && selection[^1] == '"')
+            selection = selection[1..^1].Trim();
+        // The final extension is the signal; GGUF occurring elsewhere in a repository
+        // name or a parent directory is not evidence that a selected checkpoint is a file.
+        return selection.EndsWith(".gguf".AsSpan(), StringComparison.OrdinalIgnoreCase)
+            ? UnsupportedGgufBase : null;
+    }
+
     /// <summary>True when the free VRAM covers the estimated full fine-tune footprint with a 10% margin.</summary>
     public static bool FullFineTuneFits(double billionParameters, double availableGib) =>
         availableGib > 0 && FullFineTuneGib(billionParameters) * 1.10 <= availableGib;

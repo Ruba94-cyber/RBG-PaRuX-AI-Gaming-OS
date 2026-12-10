@@ -2974,6 +2974,8 @@ app.MapPost("/api/v1/training/plan", async (
     TrainingPlanRequest request, RuntimeManagerService runtimeManager,
     LocalRuntimeService runtime, CancellationToken ct) =>
 {
+    if (TrainingPrecisionAdmission.RefuseUnsupportedBaseModel(request?.BaseModel) is { } baseRefusal)
+        return Results.BadRequest(new { error = baseRefusal.Message, code = baseRefusal.Code, field = "baseModel" });
     if (request == null || string.IsNullOrWhiteSpace(request.TrainJsonlPath))
         return Results.BadRequest(new { error = "A training file is required." });
     if (!TrainingMethod.All.Contains(request.Method))
@@ -3078,6 +3080,8 @@ app.MapPost("/api/v1/training/jobs", async (
     TrainingJobRequest request, TrainingLabService training,
     RuntimeManagerService runtimeManager, CancellationToken ct) =>
 {
+    if (TrainingPrecisionAdmission.RefuseUnsupportedBaseModel(request?.BaseModel) is { } baseRefusal)
+        return Results.BadRequest(new { error = baseRefusal.Message, code = baseRefusal.Code, field = "baseModel" });
     // The same check the wizard runs, enforced here so it is not merely advisory. A dataset that is
     // the wrong shape for the method fails several minutes in, after a model has been loaded and
     // VRAM allocated, with a Python traceback; refusing it in milliseconds with the reason is

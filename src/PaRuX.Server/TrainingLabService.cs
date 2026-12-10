@@ -546,6 +546,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
     public TrainingJobStatus CreateJob(TrainingJobRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ValidateBaseModelSource(request.BaseModel);
         if (string.IsNullOrWhiteSpace(request.TrainJsonlPath) || !File.Exists(request.TrainJsonlPath))
             throw new InvalidDataException("trainJsonlPath must point to a real existing JSONL file.");
         if (string.IsNullOrWhiteSpace(request.BaseModel)) throw new InvalidDataException("baseModel is required.");
@@ -558,6 +559,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(verifiedStatus);
+        ValidateBaseModelSource(request.BaseModel);
         if (string.IsNullOrWhiteSpace(request.TrainJsonlPath) || !File.Exists(request.TrainJsonlPath))
             throw new InvalidDataException("trainJsonlPath must point to a real existing JSONL file.");
         if (string.IsNullOrWhiteSpace(request.BaseModel)) throw new InvalidDataException("baseModel is required.");
@@ -748,8 +750,15 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         }
     }
 
+    private static void ValidateBaseModelSource(string? baseModel)
+    {
+        if (TrainingPrecisionAdmission.RefuseUnsupportedBaseModel(baseModel) is { } refusal)
+            throw new InvalidDataException(refusal.Message);
+    }
+
     internal static void ValidateRequest(TrainingJobRequest request, string method)
     {
+        ValidateBaseModelSource(request.BaseModel);
         string precision = TrainingPrecision.Normalize(request.Precision);
         string targets = TrainingTargetPreset.Normalize(request.TargetPreset);
         if (precision == TrainingPrecision.Lora16Bit
@@ -1370,6 +1379,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         if (entry.Request == null || string.IsNullOrWhiteSpace(entry.DatasetSha256)
             || string.IsNullOrWhiteSpace(entry.RuntimeFingerprint))
             throw new InvalidDataException("Training job has no durable recovery identity.");
+        ValidateBaseModelSource(entry.Request.BaseModel);
         if (!File.Exists(entry.Request.TrainJsonlPath))
             throw new InvalidDataException("Training dataset no longer exists at its recorded path.");
 

@@ -25,6 +25,32 @@ public sealed class TrainingRunPlannerTests
     private static TrainingDatasetShape.Shape PreferenceDataset(int examples) =>
         TrainingDatasetShape.Inspect(Enumerable.Range(0, examples).Select(index => PreferenceLine("a" + index.ToString())));
 
+    [Theory]
+    [InlineData("model.gguf")]
+    [InlineData("test-assets/models/checkpoint.Q4_K_M.GGUF")]
+    [InlineData(@"test-assets\models\checkpoint-00001-of-00002.gguf")]
+    [InlineData(""" "test-assets/folder with spaces/checkpoint.gguf" """)]
+    public void An_explicit_gguf_base_is_refused_in_training_plan_without_opening_it(string selector)
+    {
+        var refusal = Assert.IsType<TrainingPrecisionAdmission.BaseModelRefusal>(
+            TrainingPrecisionAdmission.RefuseUnsupportedBaseModel(selector));
+        Assert.Equal("gguf_training_base_unsupported", refusal.Code);
+        Assert.DoesNotContain(selector, refusal.Message, StringComparison.Ordinal);
+        TrainingRunPlanner.RunPlan plan = TrainingRunPlanner.Plan(
+            ChatDataset(64), "sft", selector, 16, 20, 0.0002, 32);
+        Assert.False(plan.CanStart);
+        Assert.Contains(plan.Blocking, finding => finding.Field == "baseModel" && finding.Message == refusal.Message);
+    }
+
+    [Theory]
+    [InlineData("model-org/Training-GGUF-Experiments")]
+    [InlineData("model-org/Example-GGUF-3B-bnb-4bit")]
+    [InlineData("test-assets/legacy.gguf/transformers-checkpoint")]
+    [InlineData("model-org/Model.Q4_K_M")]
+    [InlineData(null)]
+    public void Labels_and_checkpoints_without_a_final_dot_gguf_are_not_classified_as_files(string? selector) =>
+        Assert.Null(TrainingPrecisionAdmission.RefuseUnsupportedBaseModel(selector));
+
     // ---- Dataset shape ----
 
     [Fact]

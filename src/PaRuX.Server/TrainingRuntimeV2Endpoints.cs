@@ -87,6 +87,8 @@ public static class TrainingRuntimeV2Endpoints
             try
             {
                 ArgumentNullException.ThrowIfNull(request);
+                if (TrainingPrecisionAdmission.RefuseUnsupportedBaseModel(request.BaseModel) is { } baseRefusal)
+                    return Results.BadRequest(new { error = baseRefusal.Message, code = baseRefusal.Code, field = "baseModel" });
                 TrainingRuntimeStatus runtimeStatus = await TrainingRuntimeCatalog
                     .GetStatusAsync(RuntimeRoot, VenvRoot, ct).ConfigureAwait(false);
                 TrainingRuntimeJobGate.ValidateStatus(runtimeStatus, request.Method);

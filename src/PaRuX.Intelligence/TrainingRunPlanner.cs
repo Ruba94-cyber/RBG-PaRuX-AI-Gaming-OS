@@ -260,7 +260,10 @@ public static class TrainingRunPlanner
                     + ". Reduce the context length or select a larger GPU."));
         }
 
-        ValidateModelFamily(baseModelId, normalizedMethod, findings);
+        if (TrainingPrecisionAdmission.RefuseUnsupportedBaseModel(baseModelId) is { } baseRefusal)
+            findings.Add(new Finding(Severity.Blocking, "baseModel", baseRefusal.Message));
+        else
+            ValidateModelFamily(baseModelId, normalizedMethod, findings);
 
         // 16-bit LoRA holds a much larger base model in memory than 4-bit QLoRA.
         // This is an estimate and MUST be followed by actual device admission/measurement.

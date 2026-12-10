@@ -1,3 +1,14 @@
+## 2026-12-10 -- Refuse unsupported GGUF training inputs without starting a job
+
+- This commit (base `fb319cb`) rejects a GGUF file selector in
+  the planner, both job endpoints and the exact recovery admission
+  before reading the dataset or starting the trainer. Ordinary
+  checkpoint selectors and GGUF export are unchanged.
+- Nine direct training planner cases, seven source-order checks
+  and seven plan contracts passed; changed endpoint/service syntax
+  parsed. Actual HTTP, native training, Windows VRAM and reload
+  acceptance: NOT RUN.
+
 ## 2026-12-10 -- Specify the missing same-worker CUDA-to-DXGI acceptance evidence
 
 - This commit (base `6c7bdab`) records the precise missing
