@@ -1904,6 +1904,7 @@ namespace PaRuX.Views
             Conversation cropOwner = ChatSession.Current.Conversation;
             ChatAttachment? cropSource = null;
             ChatAttachment? coverSource = null;
+            ChatAttachment? canvasSource = null;
             ChatAttachment? rotationSource = null;
             List<ChatAttachment> images = cropOwner.Messages
                 .Where(m => m.Attachments != null)
@@ -1971,7 +1972,9 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(rotate, "Chat_ImageViewer_RotateCopy");
             var cover = new Button { Content = T("Cover area in copy…", "Oscura area nella copia…") };
             AutomationProperties.SetAutomationId(cover, "Chat_ImageViewer_CoverCopy");
-            toolbar.Children.Add(ArrangeImageViewerCommands(layout.FileColumns, save, external, folder, pinCharacter, crop, rotate, cover));
+            var canvas = new Button { Content = T("Fit canvas…", "Adatta tela…") };
+            AutomationProperties.SetAutomationId(canvas, "Chat_ImageViewer_FitCanvasCopy");
+            toolbar.Children.Add(ArrangeImageViewerCommands(layout.FileColumns, save, external, folder, pinCharacter, crop, rotate, cover, canvas));
 
             var content = new StackPanel { MaxWidth = 500, HorizontalAlignment = HorizontalAlignment.Stretch };
             content.Children.Add(toolbar);
@@ -1986,7 +1989,7 @@ namespace PaRuX.Views
                 scroll.ChangeView(null, null, 1.0f, true);
                 caption.Text = current.FileName + "   ·   " + (index + 1) + " / " + images.Count;
                 crop.IsEnabled = IsChatCropSource(current) && ChatSession.Current.CanEditChatMedia(cropOwner, current);
-                rotate.IsEnabled = cover.IsEnabled = crop.IsEnabled && !GamingManager.Current.IsActive;
+                rotate.IsEnabled = cover.IsEnabled = canvas.IsEnabled = crop.IsEnabled && !GamingManager.Current.IsActive;
                 previous.IsEnabled = index > 0;
                 next.IsEnabled = index < images.Count - 1;
             };
@@ -2041,6 +2044,14 @@ namespace PaRuX.Views
                 cropSource = current;
                 dialog.Hide();
             };
+            canvas.Click += (_, _) =>
+            {
+                ChatAttachment current = images[index];
+                if (GamingManager.Current.IsActive || !ChatSession.Current.CanEditChatMedia(cropOwner, current)
+                    || !IsChatCropSource(current)) return;
+                canvasSource = current;
+                dialog.Hide();
+            };
             cover.Click += (_, _) =>
             {
                 ChatAttachment current = images[index];
@@ -2060,7 +2071,8 @@ namespace PaRuX.Views
             try
             {
                 await dialog.ShowAsync();
-                if (coverSource != null) await ShowChatImageCropAsync(cropOwner, coverSource, opaqueCover: true);
+                if (canvasSource != null) await ShowChatImageCanvasFitAsync(cropOwner, canvasSource);
+                else if (coverSource != null) await ShowChatImageCropAsync(cropOwner, coverSource, opaqueCover: true);
                 else if (cropSource != null) await ShowChatImageCropAsync(cropOwner, cropSource);
                 else if (rotationSource != null) await ShowChatImageRotationAsync(cropOwner, rotationSource);
             }

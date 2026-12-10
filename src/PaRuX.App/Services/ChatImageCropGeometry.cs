@@ -196,3 +196,75 @@ internal static class ChatImageOpaqueCover
         return true;
     }
 }
+
+/// <summary>Exact centered transparent padding. Source pixels are never resampled for saving.</summary>
+internal static class ChatImageCanvasFit
+{
+    internal const int MaximumPixels = 8_500_000;
+
+    internal readonly record struct Layout(int Width, int Height, int Left, int Top);
+
+    internal static bool SupportsSize(int width, int height) =>
+        ChatImageCropGeometry.IsSupportedSize(width, height) && (long)width * height <= MaximumPixels;
+
+    internal static Layout? Plan(int width, int height, int ratioWidth, int ratioHeight)
+    {
+        if (!SupportsSize(width, height) || (ratioWidth, ratioHeight) is not ((1, 1) or (16, 9) or (9, 16)))
+            return null;
+        int scale = Math.Max((width + ratioWidth - 1) / ratioWidth, (height + ratioHeight - 1) / ratioHeight);
+        int columns = scale * ratioWidth, rows = scale * ratioHeight;
+        return (columns != width || rows != height) && SupportsSize(columns, rows)
+            ? new(columns, rows, (columns - width) / 2, (rows - height) / 2)
+            : null;
+    }
+
+    internal static byte[] CopyBgra(byte[] source, int width, int height, Layout layout, CancellationToken ct)
+    {
+        Validate(source, width, height, layout, ct);
+        var pixels = new byte[layout.Width * layout.Height * 4];
+        for (int y = 0; y < height; y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            source.AsSpan(y * width * 4, width * 4)
+                .CopyTo(pixels.AsSpan(((layout.Top + y) * layout.Width + layout.Left) * 4));
+        }
+        ct.ThrowIfCancellationRequested();
+        return pixels;
+    }
+
+    /// <summary>Small display-only sample, with straight source alpha converted to premultiplied BGRA.</summary>
+    internal static (byte[] Pixels, int Width, int Height) Preview(byte[] source, int width, int height,
+        Layout layout, CancellationToken ct)
+    {
+        Validate(source, width, height, layout, ct);
+        double scale = Math.Min(1, Math.Min(440d / layout.Width, 310d / layout.Height));
+        int columns = Math.Max(1, (int)Math.Round(layout.Width * scale));
+        int rows = Math.Max(1, (int)Math.Round(layout.Height * scale));
+        var pixels = new byte[columns * rows * 4];
+        for (int y = 0; y < rows; y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            int sy = y * layout.Height / rows - layout.Top;
+            if ((uint)sy >= height) continue;
+            for (int x = 0; x < columns; x++)
+            {
+                int sx = x * layout.Width / columns - layout.Left;
+                if ((uint)sx >= width) continue;
+                int from = (sy * width + sx) * 4, to = (y * columns + x) * 4;
+                int alpha = pixels[to + 3] = source[from + 3];
+                for (int i = 0; i < 3; i++) pixels[to + i] = (byte)((source[from + i] * alpha + 127) / 255);
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        return (pixels, columns, rows);
+    }
+
+    private static void Validate(byte[] source, int width, int height, Layout layout, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!SupportsSize(width, height) || source.Length != width * height * 4
+            || (Plan(width, height, 1, 1) != layout && Plan(width, height, 16, 9) != layout
+                && Plan(width, height, 9, 16) != layout))
+            throw new InvalidDataException("The reviewed image does not fit the bounded transparent canvas.");
+    }
+}

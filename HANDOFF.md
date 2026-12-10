@@ -1,3 +1,8 @@
+## 2026-12-10 -- Fit a chat image to a transparent canvas as a verified copy
+
+This commit (base `9e4638a`) adds explicit transparent canvas padding using the current exact local image and same-chat scope. It preserves the decoded pixel colors and alpha, refuses an oversized or unchanged canvas, and never modifies the original. Encoded PNG readback must match before the existing scoped copy publisher runs.
+Seven named canvas cases, two existing copy-scope regressions and seven plan contracts passed. WinUI, WIC round-trip, NTFS and DPI: NOT RUN.
+
 ## 2026-12-10 -- Keep exact lookups separate from verified Trending comparisons
 
 This commit (base `535a5ad`) records broad refresh success and failure separately from the latest exact repository lookup. Unrelated observations retain their original expiry; refreshed exact rows lose cohort membership. A successful lookup cannot rehabilitate a failed broad batch.

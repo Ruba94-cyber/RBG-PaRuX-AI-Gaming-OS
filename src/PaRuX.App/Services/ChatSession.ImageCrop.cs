@@ -24,6 +24,13 @@ public sealed partial class ChatSession
                     $"Copia ritagliata: {area.Width} × {area.Height} px. L’originale è invariato."),
             regionEdit, CancellationToken.None);
 
+    internal Task<bool> SavePaddedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
+        byte[] png, int width, int height, CancellationToken ct) =>
+        SaveChatImageCopyAsync(owner, source, selectedPath, png, "canvas-",
+            T($"Padded image copy: {width} × {height} px. The original is unchanged.",
+                $"Copia con margini: {width} × {height} px. L’originale è invariato."),
+            requireGamingIdle: true, ct: ct);
+
     internal Task<bool> SaveOpaqueCoveredImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, CancellationToken ct) =>
         SaveChatImageCopyAsync(owner, source, selectedPath, png, "covered-",
