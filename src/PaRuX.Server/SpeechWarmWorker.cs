@@ -225,13 +225,28 @@ internal sealed class SpeechWarmWorker : IDisposable
         }
 
         using JsonDocument document = await ReadOutputAsync(process, ct).ConfigureAwait(false);
-        JsonElement root = document.RootElement;
-        if (!root.TryGetProperty("ready", out JsonElement readyElement) || readyElement.ValueKind != JsonValueKind.True)
-            throw new InvalidDataException("Speech warm worker returned an invalid readiness frame.");
+        ct.ThrowIfCancellationRequested();
+        _admission.Check(generation);
+        CheckReadiness(_mode, document.RootElement);
         MediaModelProcessRevocation.ThrowIfRevoked(process);
         // A spawn that completed after a hard-off began must not be left resident: BlockForGaming already
         // killed every registered child, and this ticket check turns the late readiness into a typed refusal.
         _admission.Check(generation);
+    }
+
+    internal static void CheckReadiness(string mode, JsonElement root)
+    {
+        if (root.TryGetProperty("ready", out JsonElement ready))
+        {
+            if (ready.ValueKind == JsonValueKind.True) return;
+            if (mode == "transcribe" && ready.ValueKind == JsonValueKind.False
+                && root.EnumerateObject().Count() == 2
+                && root.TryGetProperty("code", out JsonElement code)
+                && code.ValueKind == JsonValueKind.String
+                && code.GetString() == LocalSttAssetsUnavailableException.Code)
+                throw new LocalSttAssetsUnavailableException();
+        }
+        throw new InvalidDataException("Speech warm worker returned an invalid readiness frame.");
     }
 
     private async ValueTask<JsonDocument> ReadOutputAsync(Process process, CancellationToken ct)

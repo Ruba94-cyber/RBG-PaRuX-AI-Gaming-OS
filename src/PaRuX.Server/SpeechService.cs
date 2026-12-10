@@ -240,6 +240,11 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
                     language = request.Language ?? string.Empty
                 }, ct, TimeSpan.FromMinutes(3), generation).ConfigureAwait(false);
             }
+            catch (LocalSttAssetsUnavailableException)
+            {
+                ct.ThrowIfCancellationRequested();
+                throw;
+            }
             catch (OperationCanceledException) { throw; }
             catch
             {
@@ -511,19 +516,63 @@ mode = sys.argv[1]
 
 _STT_REPO = 'nvidia/parakeet-tdt-0.6b-v3'
 _STT_COMPATIBILITY_REVISION = '541d1f99c6b0c3cd0b11a95167540bb8edefd82b'
+# File evidence from the publisher tree at the compatibility revision.
+# LFS records expose a raw SHA-256; regular Git records expose a blob OID.
 _STT_CACHE_FILES = {
-    'config.json': 1153,
-    'generation_config.json': 289,
-    'model.safetensors': 2508311120,
-    'processor_config.json': 392,
-    'tokenizer.json': 1159960,
-    'tokenizer_config.json': 290,
+    'config.json': (1153, 'git-blob', '969c65410a736e4a3922f968b3481b2418aba786'),
+    'generation_config.json': (289, 'git-blob', 'e368b292e2ad5232aae2a3e45f4761097e5fc216'),
+    'model.safetensors': (2508311120, 'sha256', '3a2026366188c8c68598edbbff92f8d11590a08e0ae2e6775544e7b07d6a5e11'),
+    'processor_config.json': (392, 'git-blob', '7acffca89b7dd12e0ebcd085c7181c91cae6575c'),
+    'tokenizer.json': (1159960, 'git-blob', 'a10a554cf61e38108756650018d5781ae9675c1d'),
+    'tokenizer_config.json': (290, 'git-blob', '8a31c60ee8ce7b81b999061d3a233845cf8bd033'),
 }
 
 
+def verify_stt_file(path, length, kind, expected):
+    import hashlib, os, stat
+    # Hugging Face may symlink snapshot entries to cache blobs.
+    discovered = path.stat()
+    if not stat.S_ISREG(discovered.st_mode) or discovered.st_size != length:
+        return False
+
+    if kind == 'sha256':
+        digest = hashlib.sha256()
+    elif kind == 'git-blob':
+        digest = hashlib.sha1(usedforsecurity=False)
+        digest.update(b'blob ' + str(length).encode('ascii') + b'\0')
+    else:
+        return False
+
+    with path.open('rb') as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or opened.st_size != length or not os.path.samestat(discovered, opened):
+            return False
+        remaining = length
+        while remaining:
+            block = stream.read(min(remaining, 1024 * 1024))
+            if not block:
+                return False
+            remaining -= len(block)
+            digest.update(block)
+        if stream.read(1):
+            return False
+        final = os.fstat(stream.fileno())
+        current = path.stat()
+        return (os.path.samestat(opened, current) and final.st_size == current.st_size == length
+                and opened.st_mtime_ns == final.st_mtime_ns == current.st_mtime_ns
+                and opened.st_ctime_ns == final.st_ctime_ns == current.st_ctime_ns
+                and digest.hexdigest() == expected)
+
+
+class LocalSttAssetsUnavailable(RuntimeError):
+    def __init__(self):
+        super().__init__('The compatible local speech-to-text model is unavailable. '
+                         'PaRuX does not download speech-to-text model files during inference.')
+
+
 def load_stt():
-    # Keep the existing Transformers lane working with an exact local cache
-    # layout. This is not a discovery rule or a publisher integrity receipt.
+    # Preflight the existing Transformers lane only. The loader subsequently
+    # opens paths itself, so this is not attestation of the bytes it loaded.
     # Inference never becomes an implicit model installer.
     with contextlib.redirect_stdout(sys.stderr):
         from pathlib import Path
@@ -534,12 +583,12 @@ def load_stt():
                             revision=_STT_COMPATIBILITY_REVISION,
                             local_files_only=True, token=False,
                             allow_patterns=list(_STT_CACHE_FILES)))
-            if not all((snapshot / name).is_file() and (snapshot / name).stat().st_size == length
-                       for name, length in _STT_CACHE_FILES.items()):
-                raise OSError('incomplete local speech snapshot')
+            # Check small configs first so invalid metadata avoids reading the weights.
+            assets = sorted(_STT_CACHE_FILES.items(), key=lambda entry: entry[1][0])
+            if not all(verify_stt_file(snapshot / name, *evidence) for name, evidence in assets):
+                raise OSError('unverified local speech snapshot')
         except (LocalEntryNotFoundError, OSError):
-            raise RuntimeError('The compatible local speech-to-text model is unavailable. '
-                               'PaRuX does not download speech-to-text model files during inference.') from None
+            raise LocalSttAssetsUnavailable() from None
 
         import torch
         from transformers import pipeline
@@ -596,7 +645,10 @@ def synthesize(KPipeline, sf, np, pipelines, text_path, voice, output_path):
 
 
 if mode == 'transcribe':
-    asr = load_stt()
+    try:
+        asr = load_stt()
+    except LocalSttAssetsUnavailable as exc:
+        sys.exit(str(exc))
     payload = transcribe(asr, sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else '')
     print(json.dumps(payload), flush=True)
 
@@ -606,7 +658,11 @@ elif mode == 'synthesize':
     print(json.dumps(payload), flush=True)
 
 elif mode == 'worker-transcribe':
-    asr = load_stt()
+    try:
+        asr = load_stt()
+    except LocalSttAssetsUnavailable:
+        print(json.dumps({'ready': False, 'code': 'local_stt_assets_unavailable'}), flush=True)
+        sys.exit(1)
     print(json.dumps({'ready': True}), flush=True)
     for line in sys.stdin:
         try:
@@ -634,4 +690,10 @@ else:
     print(json.dumps({'error': 'unknown mode ' + mode}), flush=True)
     sys.exit(1)
 ";
+}
+
+internal sealed class LocalSttAssetsUnavailableException() : InvalidOperationException(
+    "The compatible local speech-to-text model is unavailable. PaRuX does not download speech-to-text model files during inference.")
+{
+    internal const string Code = "local_stt_assets_unavailable";
 }

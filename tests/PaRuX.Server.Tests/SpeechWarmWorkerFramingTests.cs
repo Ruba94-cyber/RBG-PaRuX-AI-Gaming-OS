@@ -7,6 +7,59 @@ namespace PaRuX.Server.Tests;
 
 public sealed class SpeechWarmWorkerFramingTests
 {
+    [Fact]
+    public async Task Transcribe_service_does_not_retry_a_typed_local_asset_refusal()
+    {
+        using var admission = new CancellationTokenSource();
+        var gate = new SpeechProcessAdmission(() => false);
+        int starts = 0;
+        var worker = new SpeechWarmWorker("transcribe", "unused", "unused", gate,
+            startInfoForTests: () =>
+            {
+                starts++;
+                bool windows = OperatingSystem.IsWindows();
+                var info = new System.Diagnostics.ProcessStartInfo(windows
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe")
+                    : "/bin/sh")
+                {
+                    UseShellExecute = false, RedirectStandardOutput = true,
+                    RedirectStandardError = true, RedirectStandardInput = true
+                };
+                if (windows)
+                {
+                    info.Arguments = """/d /c echo {"ready":false,"code":"local_stt_assets_unavailable"}""";
+                }
+                else
+                {
+                    info.ArgumentList.Add("-c");
+                    info.ArgumentList.Add("""printf '%s\n' '{"ready":false,"code":"local_stt_assets_unavailable"}'; exit 1""");
+                }
+                return info;
+            }, cacheOnlyInference: true);
+        using var speech = new SpeechService(gate, () => false, () => admission.Token, _ => worker);
+        var request = new PaRuX.Contracts.TranscribeRequest
+        {
+            AudioBase64 = Convert.ToBase64String(new byte[] { 1, 2, 3, 4 }),
+            FileName = "fixture.wav"
+        };
+        var unavailable = await Assert.ThrowsAsync<LocalSttAssetsUnavailableException>(
+            () => speech.TranscribeAsync(request, CancellationToken.None));
+        Assert.DoesNotContain("fixture.wav", unavailable.Message, StringComparison.Ordinal);
+        Assert.Equal(1, starts);
+        Assert.Null(worker.ChildProcessId);
+        Assert.Equal(0, gate.TrackedCount);
+    }
+
+    [Theory]
+    [InlineData("transcribe", """{"ready":false,"code":"other"}""")]
+    [InlineData("synthesize", """{"ready":false,"code":"local_stt_assets_unavailable"}""")]
+    [InlineData("transcribe", """{"ready":false,"code":"local_stt_assets_unavailable","detail":"untrusted"}""")]
+    public void Other_readiness_errors_are_not_classified_as_stt_asset_refusal(string mode, string wire)
+    {
+        using JsonDocument document = JsonDocument.Parse(wire);
+        Assert.Throws<InvalidDataException>(() => SpeechWarmWorker.CheckReadiness(mode, document.RootElement));
+    }
+
     [Theory]
     [InlineData("\n")]
     [InlineData("\r\n")]

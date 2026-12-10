@@ -1,3 +1,19 @@
+## 2026-12-10 -- Verify offline speech assets before starting the recognizer
+
+- This commit (base `21d04bf9`) verifies the six existing
+  Parakeet snapshot inputs, streaming SHA-256 for the weights
+  and comparing the publisher's Git blob identities for regular
+  metadata. The cold worker preflights local files before
+  importing the recognizer. An explicit asset refusal bypasses
+  the one-shot retry, with no path details or model download.
+- Six production-source Python fixtures and 79 focused Release
+  managed tests passed, zero failed, including seven exact plan
+  contracts. Seven cases were NOT RUN (native Gaming child
+  lifecycle and optional allocation measurement). Publisher tree
+  metadata matched all six pins; real Windows cold latency,
+  slow storage, and inference are NOT RUN. The preflight does
+  not attest bytes subsequently reopened by Transformers.
+
 ## 2026-12-10 -- Stop using an active Model Hub recommendation
 
 - This commit (base `0e0e8ef9`) adds a separate, confirmed
