@@ -1,3 +1,17 @@
+## 2026-12-10 -- Rename numbered storyboard scenes without losing media
+
+- This commit (base `6eccee64`) adds exact English and
+  Italian normal-Chat commands for changing only the title
+  of an existing numbered scene. The same-story render
+  guard and exact numbered-scene selection are reused.
+  The scene revision, order, prompts and still, clip and
+  narration associations survive reopen unchanged.
+- 258 focused Release managed tests passed, zero failed
+  or skipped, including seven plan contracts. This covered
+  the linked policy, serialized reopen and render archive.
+  Three changed C# sources parsed without errors; native
+  WinUI command dispatch, render and playback are NOT RUN.
+
 ## 2026-12-10 -- Ignore retired Playnite return observations
 
 - This commit (base `6853910`) ignores a live Playnite

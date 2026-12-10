@@ -98,6 +98,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
         if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
         if (TryStoryboardDuplicateFollowUp(trimmed) is { } duplicate) return (Story, duplicate);
+        if (TryStoryboardSceneTitleFollowUp(trimmed) is { } sceneTitle) return (Story, sceneTitle);
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
@@ -241,6 +242,20 @@ internal static class ChatCharacterReferencePolicy
         if (!IsBoundedLine(text, renameLength + 1 + 96)) return "invalid";
         string title = text[renameLength..].Trim();
         return IsStoryboardRenameTitle(title) ? "rename " + title : "invalid";
+    }
+
+    private static readonly Regex SceneTitleFollowUp = new(
+        @"^(?:rename storyboard scene (?<number>[0-9]{1,2})|rinomina la scena (?<number>[0-9]{1,2}) dello storyboard):(?<title>.*)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+    private static string? TryStoryboardSceneTitleFollowUp(string text)
+    {
+        if (text.Length > 160) return null;
+        Match match = SceneTitleFollowUp.Match(text);
+        if (!match.Success) return null;
+        string title = match.Groups["title"].Value.Trim();
+        return !text.Any(char.IsControl) && TrySceneNumber(match.Groups["number"].Value, out int scene)
+            && IsSceneTitle(title) ? FormattableString.Invariant($"rename-scene {scene} {title}") : "invalid";
     }
 
     private static readonly Regex DuplicateSceneFollowUp = new(
@@ -465,13 +480,15 @@ internal static class ChatCharacterReferencePolicy
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command == "duplicate" && !input.Any(char.IsControl) && TrySceneNumber(value, out int duplicate))
             return new(command, string.Empty, duplicate);
-        if (command is "edit" or "move")
+        if (command is "edit" or "move" or "rename-scene")
         {
             string[] args = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
             if (args.Length != 2 || !TrySceneNumber(args[0], out int source))
                 return new("invalid", string.Empty);
             if (command == "edit" && ParseScene("pending", args[1].Trim()) != null)
                 return new("edit", args[1].Trim(), source);
+            if (command == "rename-scene" && !input.Any(char.IsControl) && IsSceneTitle(args[1]))
+                return new(command, args[1], source);
             if (command == "move" && TrySceneNumber(args[1].Trim(), out int destination))
                 return new("move", string.Empty, source, destination);
             return new("invalid", string.Empty);
@@ -737,28 +754,47 @@ internal static class ChatCharacterReferencePolicy
     internal static (SceneDuplicateAdmission Admission, string? Fields) PrepareSceneDuplicate(Conversation chat,
         Storyboard board, int number, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
     {
-        var admission = AdmitIdleStoryboardChange(chat, board, pin, digest, resume);
-        if (admission != StoryboardChangeAdmission.Allowed)
-            return (admission switch
-            {
-                StoryboardChangeAdmission.Busy => SceneDuplicateAdmission.Busy,
-                StoryboardChangeAdmission.HasResume => SceneDuplicateAdmission.HasResume,
-                _ => SceneDuplicateAdmission.ChangedBoard
-            }, null);
-
-        // Render identity intentionally ignores titles. A duplicate copies the visible title,
-        // so it must additionally refuse a stale projection before selecting a numbered scene.
-        Storyboard? current = ReadStoryboard(chat);
-        if (current is null || current.ScopeId != board.ScopeId || current.Title != board.Title
-            || !current.Scenes.SequenceEqual(board.Scenes))
-            return (SceneDuplicateAdmission.ChangedBoard, null);
-        if (number < 1 || number > current.Scenes.Count) return (SceneDuplicateAdmission.MissingScene, null);
-        if (current.Scenes.Count >= MaximumScenes) return (SceneDuplicateAdmission.FullBoard, null);
-        Scene source = current.Scenes[number - 1];
+        var admission = AdmitSceneCopyOrTitleChange(chat, board, number, pin, digest, resume);
+        if (admission != SceneDuplicateAdmission.Allowed) return (admission, null);
+        if (board.Scenes.Count >= MaximumScenes) return (SceneDuplicateAdmission.FullBoard, null);
+        Scene source = board.Scenes[number - 1];
         string fields = string.Join('|', source.Title, source.Still, source.Motion);
         Scene? roundTrip = ParseScene("pending", fields);
         return roundTrip is not null && roundTrip.Title == source.Title && roundTrip.Still == source.Still && roundTrip.Motion == source.Motion
             ? (SceneDuplicateAdmission.Allowed, fields) : (SceneDuplicateAdmission.ChangedBoard, null);
+    }
+
+    internal static (SceneDuplicateAdmission Admission, string? Fields) PrepareSceneTitleChange(Conversation chat,
+        Storyboard board, int number, string title, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
+    {
+        var admission = AdmitSceneCopyOrTitleChange(chat, board, number, pin, digest, resume);
+        if (admission != SceneDuplicateAdmission.Allowed) return (admission, null);
+        if (!IsSceneTitle(title)) return (SceneDuplicateAdmission.ChangedBoard, null);
+        Scene source = board.Scenes[number - 1];
+        string fields = string.Join('|', title, source.Still, source.Motion);
+        return (SceneDuplicateAdmission.Allowed, fields);
+    }
+
+    private static SceneDuplicateAdmission AdmitSceneCopyOrTitleChange(Conversation chat,
+        Storyboard board, int number, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
+    {
+        var admission = AdmitIdleStoryboardChange(chat, board, pin, digest, resume);
+        if (admission != StoryboardChangeAdmission.Allowed)
+            return admission switch
+            {
+                StoryboardChangeAdmission.Busy => SceneDuplicateAdmission.Busy,
+                StoryboardChangeAdmission.HasResume => SceneDuplicateAdmission.HasResume,
+                _ => SceneDuplicateAdmission.ChangedBoard
+            };
+
+        // Render identity intentionally ignores titles. These commands also require the
+        // exact visible board before choosing a numbered scene or preserving its prompts.
+        Storyboard? current = ReadStoryboard(chat);
+        if (current is null || current.ScopeId != board.ScopeId || current.Title != board.Title
+            || !current.Scenes.SequenceEqual(board.Scenes))
+            return SceneDuplicateAdmission.ChangedBoard;
+        return number >= 1 && number <= current.Scenes.Count
+            ? SceneDuplicateAdmission.Allowed : SceneDuplicateAdmission.MissingScene;
     }
 
     // The existing command stays a small batch. Only the exact whole-board command
@@ -998,6 +1034,8 @@ internal static class ChatCharacterReferencePolicy
             && IsBoundedLine(fields[1], 1000) && IsBoundedLine(fields[2], 1000)
             ? new Scene(id, id, fields[0], fields[1], fields[2]) : null;
     }
+
+    private static bool IsSceneTitle(string title) => IsStoryboardRenameTitle(title) && !title.Contains('|');
 
     private static bool IsStoryboardRenameTitle(string? title) =>
         IsBoundedLine(title, 96) && string.Equals(title, title!.Trim(), StringComparison.Ordinal);
