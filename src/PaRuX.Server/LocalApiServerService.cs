@@ -886,7 +886,11 @@ public sealed class LocalApiEmbeddingsService
 
     public LocalApiEmbeddingsService(EmbeddingService embeddings) => _embeddings = embeddings;
 
-    public LocalApiCompletionResult CreateEmbeddings(string rawBody)
+    public LocalApiCompletionResult CreateEmbeddings(string rawBody) => CreateEmbeddings(rawBody, truncate: true);
+
+    // Ollama's modern /api/embed can request an exact no-truncation check. The
+    // OpenAI-compatible and legacy Ollama callers retain the original default.
+    internal LocalApiCompletionResult CreateEmbeddings(string rawBody, bool truncate, CancellationToken ct = default)
     {
         JsonNode? parsed;
         try { parsed = JsonNode.Parse(rawBody); }
@@ -922,11 +926,30 @@ public sealed class LocalApiEmbeddingsService
                 }));
         }
 
+        List<(float[] Vector, int TokenCount)>? strict = null;
+        if (!truncate)
+        {
+            strict = _embeddings.TryEmbedStrictBatch(inputs, ct, out int tooLongIndex);
+            if (tooLongIndex >= 0)
+                return LocalApiCompletionResult.BadRequest(
+                    "Embedding input at index " + tooLongIndex + " exceeds the local model's token limit with truncate=false.");
+            if (strict is null)
+                return LocalApiCompletionResult.UpstreamError(503, JsonSerializer.Serialize(new
+                {
+                    error = new { message = "The local PaRuX embedding engine failed to embed the batch." }
+                }));
+        }
+
         var data = new JsonArray();
         int totalTokens = 0;
         for (int index = 0; index < inputs.Count; index++)
         {
-            float[]? vector = _embeddings.TryEmbed(inputs[index], out int encodedTokenCount);
+            float[]? vector;
+            int encodedTokenCount;
+            if (strict is not null)
+                (vector, encodedTokenCount) = strict[index];
+            else
+                vector = _embeddings.TryEmbed(inputs[index], out encodedTokenCount);
             if (vector == null)
             {
                 return new LocalApiCompletionResult(

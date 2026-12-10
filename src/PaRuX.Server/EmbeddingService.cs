@@ -327,38 +327,8 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
             if (ids.Count == 0) return null;
             if (ids.Count > MaxTokens) ids = ids.Take(MaxTokens).ToList();
 
-            int n = ids.Count;
-            var inputIds = new DenseTensor<long>(new[] { 1, n });
-            var attentionMask = new DenseTensor<long>(new[] { 1, n });
-            var tokenTypeIds = new DenseTensor<long>(new[] { 1, n });
-            for (int i = 0; i < n; i++)
-            {
-                inputIds[0, i] = ids[i];
-                attentionMask[0, i] = 1;
-                tokenTypeIds[0, i] = 0;
-            }
-
-            var inputs = new List<NamedOnnxValue>
-            {
-                NamedOnnxValue.CreateFromTensor("input_ids", inputIds),
-                NamedOnnxValue.CreateFromTensor("attention_mask", attentionMask),
-                NamedOnnxValue.CreateFromTensor("token_type_ids", tokenTypeIds)
-            };
-
-            using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs = _session!.Run(inputs);
-            Tensor<float> tokenEmbeddings = outputs.First(o => o.Name == "last_hidden_state").AsTensor<float>();
-
-            // Mean-pool over the real (non-padding) tokens, then L2-normalize - the standard
-            // sentence-transformers pooling for this model, confirmed live via the smoke test
-            // in this feature's verification (similar sentences ~0.55 cosine, unrelated ~0.05).
-            var pooled = new float[Dimensions];
-            for (int t = 0; t < n; t++)
-                for (int d = 0; d < Dimensions; d++)
-                    pooled[d] += tokenEmbeddings[0, t, d];
-            for (int d = 0; d < Dimensions; d++) pooled[d] /= n;
-
-            Normalize(pooled);
-            encodedTokenCount = n;
+            float[] pooled = EmbedTokens(ids);
+            encodedTokenCount = ids.Count;
             return pooled;
         }
         catch
@@ -371,6 +341,104 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
             FinishBorrow();
         }
+    }
+
+    /// <summary>Tokenize the whole strict batch against one borrowed serving engine before running any item.
+    /// A too-long item causes no tensor/model execution and no partial response.</summary>
+    internal List<(float[] Vector, int TokenCount)>? TryEmbedStrictBatch(
+        IReadOnlyList<string> texts, CancellationToken ct, out int tooLongIndex)
+    {
+        tooLongIndex = -1;
+        ct.ThrowIfCancellationRequested();
+        lock (_loadGate)
+            if (_switchDrain != null || !InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed))
+                return null;
+        try
+        {
+            if (!TryEnsureLoaded()) return null;
+            Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
+            _inferenceReady?.Invoke();
+            IReadOnlyList<int>[]? batch = PrepareStrictBatchTokens(texts,
+                text => _tokenizer!.EncodeToIds(text, addSpecialTokens: true), ct, out tooLongIndex);
+            if (batch is null) return null;
+
+            var result = new List<(float[] Vector, int TokenCount)>(batch.Length);
+            foreach (IReadOnlyList<int> ids in batch)
+            {
+                ct.ThrowIfCancellationRequested();
+                result.Add((EmbedTokens(ids), ids.Count));
+            }
+            ct.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
+            FinishBorrow();
+        }
+    }
+
+    internal static IReadOnlyList<int>[]? PrepareStrictBatchTokens(IReadOnlyList<string> texts,
+        Func<string, IReadOnlyList<int>> tokenize, CancellationToken ct, out int tooLongIndex)
+    {
+        tooLongIndex = -1;
+        var batch = new IReadOnlyList<int>[texts.Count];
+        for (int index = 0; index < texts.Count; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(texts[index])) return null;
+            IReadOnlyList<int> ids = tokenize(texts[index]);
+            ct.ThrowIfCancellationRequested();
+            if (ids.Count == 0) return null;
+            if (ids.Count > MaxTokens)
+            {
+                tooLongIndex = index;
+                return null;
+            }
+            batch[index] = ids;
+        }
+        return batch;
+    }
+
+    private float[] EmbedTokens(IReadOnlyList<int> ids)
+    {
+        int n = ids.Count;
+        var inputIds = new DenseTensor<long>(new[] { 1, n });
+        var attentionMask = new DenseTensor<long>(new[] { 1, n });
+        var tokenTypeIds = new DenseTensor<long>(new[] { 1, n });
+        for (int i = 0; i < n; i++)
+        {
+            inputIds[0, i] = ids[i];
+            attentionMask[0, i] = 1;
+            tokenTypeIds[0, i] = 0;
+        }
+
+        var inputs = new List<NamedOnnxValue>
+        {
+            NamedOnnxValue.CreateFromTensor("input_ids", inputIds),
+            NamedOnnxValue.CreateFromTensor("attention_mask", attentionMask),
+            NamedOnnxValue.CreateFromTensor("token_type_ids", tokenTypeIds)
+        };
+
+        using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs = _session!.Run(inputs);
+        Tensor<float> tokenEmbeddings = outputs.First(o => o.Name == "last_hidden_state").AsTensor<float>();
+
+        // Mean-pool over the real (non-padding) tokens, then L2-normalize - the standard
+        // sentence-transformers pooling for this model, confirmed live via the smoke test
+        // in this feature's verification (similar sentences ~0.55 cosine, unrelated ~0.05).
+        var pooled = new float[Dimensions];
+        for (int t = 0; t < n; t++)
+            for (int d = 0; d < Dimensions; d++)
+                pooled[d] += tokenEmbeddings[0, t, d];
+        for (int d = 0; d < Dimensions; d++) pooled[d] /= n;
+
+        Normalize(pooled);
+        return pooled;
     }
 
     /// <summary>Both vectors are expected to be L2-normalized (as TryEmbed always returns), so

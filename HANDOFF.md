@@ -1,3 +1,15 @@
+## 2026-12-10 -- Honor exact no-truncation requests for modern Ollama embeddings
+
+- This commit (base `2eda6c4`) aligns the modern local Ollama
+  request with the [official embed contract](https://docs.ollama.com/api/embed).
+  One borrowed MiniLM engine tokenizes the whole strict batch
+  before any inference. It reuses admitted IDs and refuses an
+  overlong item without partial vectors. Default, legacy and OpenAI
+  behavior stay unchanged.
+- Eleven named inert parser and managed tokenizer cases, three
+  source-order checks and seven plan contracts passed; C# syntax
+  parsed. Actual native client, serving ONNX and Windows: NOT RUN.
+
 ## 2026-12-10 -- Keep workflow library actions reachable at narrow widths
 
 - This commit (base `74829ea`) measures all three localized

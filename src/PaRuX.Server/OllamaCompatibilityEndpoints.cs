@@ -120,7 +120,7 @@ public static class OllamaCompatibilityEndpoints
         {
             string? body = await ReadBodyAsync(request, response, ct);
             if (body == null) return Results.Empty;
-            return HandleEmbed(body, embeddingsApi);
+            return HandleEmbed(body, embeddingsApi, ct);
         });
     }
 
@@ -159,6 +159,7 @@ public static class OllamaCompatibilityEndpoints
         },
         embeddings = true,
         embed = true,
+        embed_truncate = true,
         ps = true,
         options = new[] { "temperature", "top_p", "seed", "stop", "num_predict" },
         unsupported_status = 400
@@ -253,22 +254,30 @@ public static class OllamaCompatibilityEndpoints
 
     /// <summary>
     /// The embedding service takes only a model and text. Every other Ollama embedding field
-    /// (truncate, options, keep_alive, dimensions, unknown names) would change the result or
-    /// residency, so a non-null value is rejected instead of silently ignored.
+    /// (options, keep_alive, dimensions, unknown names) would change the result or residency,
+    /// so a non-null value is rejected. Only the modern route has explicit truncation control.
     /// </summary>
-    private static IResult? ReadEmbeddingRequest(string body, bool legacy, out JsonNode? input)
+    internal static IResult? ReadEmbeddingRequest(string body, bool legacy,
+        out JsonNode? input, out bool truncate)
     {
         input = null;
+        truncate = true;
         try
         {
             JsonObject root = ReadCompletionRequest(body);
             foreach ((string name, JsonNode? value) in root)
             {
                 if (value == null || EmbeddingFields.Contains(name)) continue;
+                if (!legacy && name == "truncate")
+                {
+                    if (value is not JsonValue flag || !flag.TryGetValue(out truncate))
+                        return InvalidEmbeddingRequest("'truncate' must be a boolean");
+                    continue;
+                }
                 string guidance = name switch
                 {
                     "keep_alive" => "PaRuX owns model residency",
-                    "truncate" => "PaRuX does not alter input truncation per request",
+                    "truncate" => "use /api/embed for explicit truncation control",
                     "dimensions" => "the embedding dimension is fixed by the local embedding model",
                     "options" => "embedding runtime options are not configurable per request",
                     _ => "this field is not supported"
@@ -311,7 +320,7 @@ public static class OllamaCompatibilityEndpoints
 
     internal static IResult HandleEmbeddings(string body, LocalApiEmbeddingsService embeddingsApi)
     {
-        if (ReadEmbeddingRequest(body, legacy: true, out JsonNode? input) is IResult rejected) return rejected;
+        if (ReadEmbeddingRequest(body, legacy: true, out JsonNode? input, out _) is IResult rejected) return rejected;
 
         var openAiRequest = new JsonObject
         {
@@ -348,9 +357,9 @@ public static class OllamaCompatibilityEndpoints
         }
     }
 
-    internal static IResult HandleEmbed(string body, LocalApiEmbeddingsService embeddingsApi)
+    internal static IResult HandleEmbed(string body, LocalApiEmbeddingsService embeddingsApi, CancellationToken ct = default)
     {
-        if (ReadEmbeddingRequest(body, legacy: false, out JsonNode? input) is IResult rejected) return rejected;
+        if (ReadEmbeddingRequest(body, legacy: false, out JsonNode? input, out bool truncate) is IResult rejected) return rejected;
 
         var openAiRequest = new JsonObject
         {
@@ -358,7 +367,7 @@ public static class OllamaCompatibilityEndpoints
             ["input"] = input!.DeepClone()
         };
 
-        LocalApiCompletionResult result = embeddingsApi.CreateEmbeddings(openAiRequest.ToJsonString());
+        LocalApiCompletionResult result = embeddingsApi.CreateEmbeddings(openAiRequest.ToJsonString(), truncate, ct);
         if (result.StatusCode != StatusCodes.Status200OK)
         {
             string message = ExtractErrorMessage(result.Body);

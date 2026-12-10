@@ -911,7 +911,8 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     [InlineData("/api/generate", "{\"model\":\"parux-main\",\"prompt\":\"x\",\"context\":[1,2]}", "request field 'context'")]
     [InlineData("/api/generate", "{\"model\":\"parux-main\",\"prompt\":\"x\",\"images\":\"notanarray\"}", "images")]
     // /api/embed and /api/embeddings
-    [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"truncate\":false}", "truncate")]
+    [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"truncate\":\"false\"}", "truncate")]
+    [InlineData("/api/embeddings", "{\"model\":\"parux-embedding\",\"prompt\":\"x\",\"truncate\":false}", "truncate")]
     [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"keep_alive\":\"5m\"}", "keep_alive")]
     [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"options\":{\"num_ctx\":8}}", "options")]
     [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"dimensions\":64}", "dimensions")]
