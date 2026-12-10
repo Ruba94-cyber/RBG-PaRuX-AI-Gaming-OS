@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -73,6 +74,7 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         {
             if (string.IsNullOrWhiteSpace(record.SourceUri) || string.IsNullOrWhiteSpace(record.ExpectedSha256))
                 throw new InvalidOperationException("Model update lacks an authenticated source URI/SHA-256 and cannot be installed automatically.");
+            _ = ValidateSource(record);
         }
 
         var status = new ManagedModelUpdateInstallJobStatus
@@ -303,7 +305,28 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             throw new InvalidDataException("Model update source is outside the declared Hugging Face repository.");
         if (!string.Equals(Path.GetFileName(decoded), update.Asset.VariantId, StringComparison.Ordinal))
             throw new InvalidDataException("Model update source filename does not match the discovered variant.");
+        ModelDownloadProvenance? provenance = ModelDownloadProvenanceManifestStore.Get(
+            ModelDownloadService.ModelsDirectory, update.Asset.VariantId!);
+        ValidateRecordedPublisherSource(update, uri, provenance);
         return uri;
+    }
+
+    internal static void ValidateRecordedPublisherSource(
+        ManagedAiUpdateRecord update, Uri source, ModelDownloadProvenance? provenance)
+    {
+        if (update.UserManaged)
+            throw new InvalidDataException("User-managed model updates cannot be staged automatically.");
+        if (update.Asset.VariantId is { } variant && GgufFileNaming.TryParseSplitPart(variant, out _))
+            throw new InvalidDataException("Split model updates require a verified whole set.");
+        if (string.IsNullOrWhiteSpace(provenance?.RepoFilePath))
+            return; // Old installs have only the existing repository+basename boundary.
+        if (!string.Equals(provenance.RepoId, update.Asset.AssetId, StringComparison.Ordinal)
+            || !ModelDiscoveryIdentity.IsSafeRepoFilePath(provenance.RepoFilePath))
+            throw new InvalidDataException("The update does not match the installed publisher identity.");
+        string expected = HuggingFaceManagedModelUpdateSource.BuildResolveUrl(
+            update.Asset.AssetId, update.SourceRevision ?? "main", provenance.RepoFilePath);
+        if (!string.Equals(source.AbsoluteUri, new Uri(expected).AbsoluteUri, StringComparison.Ordinal))
+            throw new InvalidDataException("The update does not match the installed publisher file path.");
     }
 
     private static void ValidateFinalDownloadHost(Uri? uri)

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -40,6 +41,8 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
 
     public async Task<ManagedAiUpdateCheckResult> CheckAsync(CancellationToken cancellationToken)
     {
+        if (_model.SplitSet is not null || GgufFileNaming.TryParseSplitPart(_model.FileName, out _))
+            return NoUpdate("Split model updates require a verified whole set.");
         if (!File.Exists(_model.FilePath))
             return NoUpdate("The managed model file no longer exists.");
         if (ModelNetworkPolicy.IsOffline())
@@ -171,8 +174,7 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
     private static string? NormalizeExactRepoPath(string value)
     {
         string path = value.Replace('\\', '/');
-        return path.Any(char.IsControl) || path.Split('/').Any(segment =>
-            string.IsNullOrWhiteSpace(segment) || segment is "." or "..") ? null : path;
+        return ModelDiscoveryIdentity.IsSafeRepoFilePath(path) ? path : null;
     }
 
     private static string? NormalizeSha(string? value)

@@ -1,3 +1,17 @@
+## 2026-12-10 -- Recheck stored model update sources before staging
+
+- This commit (base `56017f15`) rechecks a stored update
+  against available exact publisher provenance before queuing
+  and before staging. The single-file updater refuses GGUF
+  split parts and user-managed records. Whole-set updates
+  remain open; absent legacy provenance still uses the
+  existing repository and basename check.
+- 25 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. A stored mismatched
+  offer was refused without queuing with a synthetic manifest.
+  The initial compile lacked two imports; both were added
+  before the passing run. No provider, model or download ran.
+
 ## 2026-12-10 -- Match managed model update offers to the recorded publisher path
 
 - This commit (base `adc78258`) checks the recorded publisher

@@ -126,6 +126,74 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
             Assert.Null(revisions.Find(model.FileName, model.RepoId!));
     }
 
+    [Theory]
+    [InlineData("reviewed/model.gguf", "rev-b", true)]
+    [InlineData("different/model.gguf", "rev-b", false)]
+    [InlineData("Reviewed/model.gguf", "rev-b", false)]
+    [InlineData("reviewed/model.gguf", "rev-a", false)]
+    public void Stored_update_is_rechecked_against_the_current_publisher_path(string path, string revision, bool allowed)
+    {
+        var update = new ManagedAiUpdateRecord
+        {
+            Asset = new(ManagedAiAssetKind.Model, "owner/repo", "Model", VariantId: "model.gguf"),
+            SourceRevision = "rev-b"
+        };
+        var provenance = new ModelDownloadProvenance { RepoId = "owner/repo", RepoFilePath = "reviewed/model.gguf" };
+        Uri uri = new(HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", revision, path));
+        if (allowed)
+            ManagedModelUpdateInstallJobService.ValidateRecordedPublisherSource(update, uri, provenance);
+        else
+            Assert.Throws<InvalidDataException>(() =>
+                ManagedModelUpdateInstallJobService.ValidateRecordedPublisherSource(update, uri, provenance));
+    }
+
+    [Fact]
+    public async Task Single_file_updater_refuses_split_parts_before_requesting_metadata()
+    {
+        ManagedModelInfo model = WriteModel("model-00001-of-00002.gguf", Encoding.UTF8.GetBytes("only one part"));
+        using var http = Client("this would throw if requested");
+        var source = new HuggingFaceManagedModelUpdateSource(model,
+            new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json")), http);
+
+        Assert.False((await source.CheckAsync(CancellationToken.None)).UpdateAvailable);
+        var update = new ManagedAiUpdateRecord { Asset = source.Asset };
+        Uri uri = new(HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", "rev-b", model.FileName));
+        Assert.Throws<InvalidDataException>(() =>
+            ManagedModelUpdateInstallJobService.ValidateRecordedPublisherSource(update, uri, null));
+    }
+
+    [Fact]
+    public void Previously_saved_wrong_path_is_rejected_before_queuing_install()
+    {
+        using var root = ModelDownloadService.UseModelsDirectoryForTests(_root);
+        byte[] bytes = Encoding.UTF8.GetBytes("installed fixture");
+        ManagedModelInfo model = WriteModel("model.gguf", bytes);
+        string previous = new('a', 40);
+        string current = new('b', 40);
+        ModelDownloadProvenanceManifestStore.Upsert(_root, model.FileName, new ModelDownloadProvenance
+        {
+            RepoId = "owner/repo",
+            Revision = previous,
+            ModelCardUrl = "https://huggingface.co/owner/repo/tree/" + previous,
+            RepoFilePath = "reviewed/model.gguf",
+            PinnedSourceUrl = HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", previous, "reviewed/model.gguf"),
+            ComputedSha256 = Sha(bytes),
+            SizeBytes = bytes.Length,
+            CompletedUtc = DateTime.UtcNow,
+            FileLastWriteUtc = File.GetLastWriteTimeUtc(model.FilePath)
+        });
+        var store = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));
+        var asset = new ManagedAiAssetIdentity(ManagedAiAssetKind.Model, "owner/repo", "Model", VariantId: model.FileName);
+        store.UpsertAvailable(asset, previous, current, current,
+            HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", current, "different/model.gguf"), new string('c', 64));
+        using var http = Client("{}");
+        var jobs = new ManagedModelUpdateInstallJobService(store, httpClient: http);
+
+        Assert.Contains("publisher file path", Assert.Throws<InvalidDataException>(() => jobs.Start(asset)).Message);
+        Assert.Equal(ManagedAiUpdateState.Available, store.Find(asset)!.State);
+        Assert.Single(Directory.EnumerateFiles(_root, "*.gguf"));
+    }
+
     [Fact]
     public void Unsafe_repo_id_is_rejected_before_network_use()
     {
