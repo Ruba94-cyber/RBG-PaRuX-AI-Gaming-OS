@@ -1,3 +1,14 @@
+## 2026-12-10 -- Support an explicit exact seed for Create Image
+
+- This commit (base `46bd92b`) accepts an optional positive Int64
+  seed without a floating-point conversion. Blank keeps the existing
+  random request and invalid input cannot silently produce another
+  seed. The result reports the asset's seed when available; repeatable
+  output is not claimed.
+- Seventeen explicitly named inert parsing and typed request checks
+  and seven plan contracts passed. Native WinUI, actual queueing,
+  model/runtime and image generation: NOT RUN.
+
 ## 2026-12-10 -- Preserve indexed symbol locations in multi-repository search
 
 - This commit (base `88698a4`) keeps an eligible indexed declaration

@@ -38,6 +38,11 @@ namespace PaRuX.Views
         private readonly TextBox _imagePrompt = new TextBox { PlaceholderText = T("Describe the image to create", "Descrivi l'immagine da creare"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 72 };
         private readonly NumberBox _imageWidth = DimensionBox(1024);
         private readonly NumberBox _imageHeight = DimensionBox(1024);
+        private readonly TextBox _imageSeed = new TextBox
+        {
+            Header = T("Seed (optional)", "Seed (facoltativo)"),
+            PlaceholderText = T("Random when blank", "Casuale se vuoto")
+        };
 
         private readonly TextBox _videoPrompt = new TextBox { PlaceholderText = T("Describe the video to create", "Descrivi il video da creare"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 72 };
         private readonly NumberBox _videoWidth = DimensionBox(1280);
@@ -309,6 +314,14 @@ namespace PaRuX.Views
             dimensions.Children.Add(Labeled("Width", _imageWidth, ControlHelpIds.MediaWidth));
             dimensions.Children.Add(Labeled("Height", _imageHeight, ControlHelpIds.MediaHeight));
             panel.Children.Add(dimensions);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_imageSeed, "Create_Image_Seed");
+            panel.Children.Add(_imageSeed);
+            panel.Children.Add(new TextBlock
+            {
+                Text = T("A fixed seed does not guarantee identical images.", "Un seed fisso non garantisce immagini identiche."),
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = 0.72
+            });
             panel.Children.Add(BuildLoraStackPanel());
             panel.Children.Add(SizePresets("Create_Image_Size", _imageWidth, _imageHeight,
                 ("Square", T("Square", "Quadrato"), 1024, 1024), ("Portrait", T("Portrait", "Verticale"), 896, 1152),
@@ -698,6 +711,13 @@ namespace PaRuX.Views
                 long selectedStartImageRevision = _videoStartImageRevision;
                 if (type == "image")
                 {
+                    if (!CreateImageSeed.TryRead(_imageSeed.Text, out long imageSeed))
+                    {
+                        FinishOperation(null, T("Enter a whole-number image seed from 1 to 9223372036854775807, or leave it blank.",
+                            "Inserisci un seed immagine intero da 1 a 9223372036854775807, oppure lascia il campo vuoto."));
+                        return;
+                    }
+                    request.Seed = imageSeed;
                     request.Prompt = RequireText(_imagePrompt.Text, T("An image prompt is required.", "Serve una descrizione dell'immagine."));
                     if (!await ApplyPromptEnhancementAsync(_enhanceImage, request, "image")) return;
                     request.Width = IntValue(_imageWidth, 1024);
@@ -768,13 +788,20 @@ namespace PaRuX.Views
                     : !string.IsNullOrWhiteSpace(asset.FileName) ? asset.FileName : Path.GetFileName(path);
                 if (type == "video" && modelRecorded && jobProvenance?.SecondaryModelFileName is { Length: > 0 } second)
                     modelName += " + " + second;
+                IReadOnlyDictionary<string, string>? details = _pendingEnhancementDetails;
+                if (type == "image" && asset.Seed > 0)
+                {
+                    var imageDetails = details == null ? new Dictionary<string, string>() : new Dictionary<string, string>(details);
+                    imageDetails[T("Seed used", "Seed usato")] = asset.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    details = imageDetails;
+                }
                 SetProvenance(new MediaProvenanceRecord
                 {
                     EngineFamily = "Local Media Engine",
                     Model = modelName,
                     IsLocal = true,
                     SelectionReason = modelRecorded ? jobProvenance?.ModelSelectionReason : null,
-                    AdditionalDetails = _pendingEnhancementDetails
+                    AdditionalDetails = details
                 });
                 _pendingEnhancementDetails = null;
                 FinishOperation(ticket);
