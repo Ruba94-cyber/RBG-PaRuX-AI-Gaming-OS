@@ -1,3 +1,14 @@
+## 2026-12-10 -- Preserve the broad Model Hub capacity observation across reopen
+
+- This commit (base `d5eaa85`) records the original UTC observation for
+  a capacity-limited broad result. A new exact lookup or failed update
+  cannot renew or discard it. Model Hub preserves that provenance while
+  offline, paused or refreshing. A later broad success retires the
+  previous observation without claiming a complete publisher listing.
+- Nineteen explicitly named disk-store, in-memory HTTP and presenter
+  cases and seven plan contracts passed. Native WinUI, live publisher
+  discovery, downloads and actual model ranking: NOT RUN.
+
 ## 2026-12-10 -- Use the exact Core-verified digest for multi-repository review
 
 - This commit (base `19ea33b`) checks the same workspace fingerprint

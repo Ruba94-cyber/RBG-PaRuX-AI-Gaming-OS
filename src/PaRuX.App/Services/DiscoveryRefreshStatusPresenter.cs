@@ -106,7 +106,9 @@ namespace PaRuX.Services
             Func<DateTime>? clock = null)
         {
             bool offline = isOffline ?? IsFailedRefreshCode(catalog?.LastErrorCode);
-            return Present(catalog?.LastSuccessUtc, catalog?.NextRefreshUtc, pausedReason, offline, clock);
+            DateTime now = (clock ?? (() => DateTime.UtcNow))();
+            return WithCapacityNotice(Present(catalog?.LastSuccessUtc, catalog?.NextRefreshUtc, pausedReason, offline,
+                now), catalog, now);
         }
 
         public static DiscoveryRefreshStatusPresentation Present(
@@ -133,7 +135,7 @@ namespace PaRuX.Services
 
             if (onlinePolicyAllowed == true && !refreshUnconfirmed && catalog is not null
                 && !IsFailedRefreshCode(catalog.LastErrorCode))
-                return Present(lastCheck, catalog.NextRefreshUtc, null, false, now);
+                return WithCapacityNotice(Present(lastCheck, catalog.NextRefreshUtc, null, false, now), catalog, now);
 
             string label = onlinePolicyAllowed switch
             {
@@ -147,7 +149,27 @@ namespace PaRuX.Services
                 ? UiText.Pick("Last successful check: ", "Ultimo controllo riuscito: ")
                     + verified.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC"
                 : UiText.Pick("No verified previous check", "Nessun controllo precedente verificato");
-            return new DiscoveryRefreshStatusPresentation(label + "; " + details);
+            return WithCapacityNotice(new DiscoveryRefreshStatusPresentation(label + "; " + details), catalog, now);
+        }
+
+        private static DiscoveryRefreshStatusPresentation WithCapacityNotice(
+            DiscoveryRefreshStatusPresentation presentation, ModelDiscoveryCatalog? catalog, DateTime now)
+        {
+            if (now.Kind == DateTimeKind.Local) now = now.ToUniversalTime();
+            if (now.Kind != DateTimeKind.Utc
+                || catalog?.CapacityLimitedBroadRefreshUtc is not { Kind: DateTimeKind.Utc } limited
+                || catalog.LastSuccessUtc is not { Kind: DateTimeKind.Utc } success
+                || limited <= DateTime.UnixEpoch || limited > success || success > now)
+                return presentation;
+
+            string notice = UiText.Pick("The last broad results excluded some repositories due to the catalog limit.",
+                "L’ultima ricerca generale ha escluso alcuni repository per il limite del catalogo.");
+            return presentation with
+            {
+                StatusText = presentation.StatusText + " · " + notice,
+                TooltipText = (presentation.TooltipText is { Length: > 0 } tooltip ? tooltip + "\n" : string.Empty)
+                    + notice + " " + ToUtcString(limited)
+            };
         }
 
         /// <summary>

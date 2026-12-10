@@ -176,17 +176,21 @@ internal sealed class ModelDiscoveryService
                     }
                     nextCandidates.Add(retainedCandidate.Key, retainedCandidate);
                 }
+                bool capacityLimited = discovered is BoundedModelDiscoveryBatch;
                 var updated = new ModelDiscoveryCatalog
                 {
                     Candidates = nextCandidates.Values.OrderBy(value => value.Key, StringComparer.Ordinal).ToList(),
                     LastAttemptUtc = now,
                     LastSuccessUtc = now,
+                    CapacityLimitedBroadRefreshUtc = explicitRepositoryIds is not null
+                        ? current.CapacityLimitedBroadRefreshUtc
+                        : capacityLimited ? now : null,
                     NextRefreshUtc = now + SuccessCooldown
                 };
                 cancellationToken.ThrowIfCancellationRequested();
                 if (internetSwitchOffToken.IsCancellationRequested) return CancelledByInternet(current);
                 _store.Save(updated);
-                return discovered is BoundedModelDiscoveryBatch
+                return capacityLimited
                     ? Result("refreshed", updated, "catalogue_capacity_limited",
                         "Only whole repositories fitting the candidate limit were refreshed.")
                     : Result("refreshed", updated);

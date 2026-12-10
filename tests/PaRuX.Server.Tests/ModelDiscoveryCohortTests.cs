@@ -221,6 +221,64 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
             again.Select(file => file.Key).Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task Capacity_observation_survives_reopen_exact_lookup_and_failure_until_new_broad_success()
+    {
+        using var offline = ModelNetworkPolicy.OverrideForTests(false);
+        DateTime observed = new(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        DateTime now = observed;
+        var provider = new CapacityTimelineProvider();
+        ModelDiscoveryService Reopen() => new(provider, new ModelDiscoveryCatalogStore(_directory), () => now);
+
+        Assert.Equal("refreshed", (await Reopen().RefreshAsync(CancellationToken.None)).Outcome);
+        Assert.Equal(observed, Reopen().GetCatalog().CapacityLimitedBroadRefreshUtc);
+        Assert.Null(Reopen().GetCatalog().LastErrorCode);
+
+        now += TimeSpan.FromMinutes(6);
+        var exact = new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = ["org/model"] };
+        Assert.Equal(now, (await Reopen().RefreshExplicitAsync(exact, CancellationToken.None)).ObservedUtc);
+        Assert.Equal(observed, Reopen().GetCatalog().CapacityLimitedBroadRefreshUtc);
+        Assert.Equal(now, Reopen().GetCatalog().LastSuccessUtc);
+
+        now += TimeSpan.FromMinutes(6);
+        provider.Fails = true;
+        Assert.Equal("failed", (await Reopen().RefreshAsync(CancellationToken.None)).Outcome);
+        Assert.Equal(observed, Reopen().GetCatalog().CapacityLimitedBroadRefreshUtc);
+        Assert.Equal("network_unavailable", Reopen().GetCatalog().LastErrorCode);
+
+        now += TimeSpan.FromMinutes(6);
+        provider.Fails = false;
+        provider.CapacityLimited = false;
+        Assert.Equal(now, (await Reopen().RefreshAsync(CancellationToken.None)).ObservedUtc);
+        Assert.Null(Reopen().GetCatalog().CapacityLimitedBroadRefreshUtc);
+        Assert.Null(Reopen().GetCatalog().LastErrorCode);
+    }
+
+    private sealed class CapacityTimelineProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
+    {
+        internal bool CapacityLimited = true;
+        internal bool Fails;
+
+        public Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverAsync(CancellationToken cancellationToken)
+        {
+            if (Fails) throw new ModelDiscoveryFetchException("network_unavailable");
+            List<ModelDiscoveryCandidate> rows = [Candidate()];
+            return Task.FromResult<IReadOnlyList<ModelDiscoveryCandidate>>(
+                CapacityLimited ? new BoundedModelDiscoveryBatch(rows) : rows);
+        }
+
+        public Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverExplicitAsync(
+            IReadOnlyList<string> repositoryIds, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ModelDiscoveryCandidate>>([Candidate()]);
+
+        private static ModelDiscoveryCandidate Candidate() => new()
+        {
+            Key = ModelDiscoveryIdentity.Key("org/model", Revision, "model.gguf"),
+            RepoId = "org/model", RepoFilePath = "model.gguf", Revision = Revision,
+            PinnedUrl = ModelDiscoveryIdentity.PinnedUrl("org/model", Revision, "model.gguf")
+        };
+    }
+
     private static HttpResponseMessage Reply(HttpRequestMessage request, Dictionary<string, string[]> feeds)
     {
         string path = request.RequestUri!.AbsolutePath;

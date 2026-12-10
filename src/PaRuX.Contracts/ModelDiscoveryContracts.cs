@@ -50,6 +50,10 @@ public sealed class ModelDiscoveryCatalog
     public List<ModelDiscoveryCandidate> Candidates { get; set; } = new();
     public DateTime? LastAttemptUtc { get; set; }
     public DateTime? LastSuccessUtc { get; set; }
+    /// <summary>When the stored broad discovery was capacity-limited. An exact repository lookup
+    /// does not reset or renew this observation. Absence does not prove broad completeness.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? CapacityLimitedBroadRefreshUtc { get; set; }
     public DateTime? NextRefreshUtc { get; set; }
     public string? LastErrorCode { get; set; }
 }

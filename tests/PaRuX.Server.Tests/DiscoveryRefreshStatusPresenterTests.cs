@@ -12,6 +12,41 @@ namespace PaRuX.Server.Tests
     {
         private static readonly DateTime BaseTimeUtc = new(2026, 10, 21, 14, 0, 0, DateTimeKind.Utc);
 
+        [Theory]
+        [InlineData(true, false, "Last checked")]
+        [InlineData(false, false, "Online discovery is disabled")]
+        [InlineData(true, true, "Candidate catalog refresh could not be confirmed")]
+        public void Reopened_capacity_notice_is_independent_of_current_permission_and_recent_exact_check(
+            bool allowed, bool unconfirmed, string prefix)
+        {
+            var catalog = new ModelDiscoveryCatalog
+            {
+                LastSuccessUtc = BaseTimeUtc.AddMinutes(-1),
+                CapacityLimitedBroadRefreshUtc = BaseTimeUtc.AddHours(-2)
+            };
+            var status = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
+                catalog, allowed, pausedReason: null, refreshUnconfirmed: unconfirmed, clock: () => BaseTimeUtc);
+            Assert.StartsWith(prefix, status.StatusText);
+            Assert.Contains("excluded some repositories due to the catalog limit", status.StatusText);
+            Assert.Contains("12:00", status.TooltipText);
+            Assert.Null(catalog.LastErrorCode);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Missing_or_newer_than_success_capacity_observation_is_not_claimed(bool newer)
+        {
+            var catalog = new ModelDiscoveryCatalog
+            {
+                LastSuccessUtc = BaseTimeUtc.AddMinutes(-2),
+                CapacityLimitedBroadRefreshUtc = newer ? BaseTimeUtc.AddMinutes(-1) : null
+            };
+            var status = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
+                catalog, true, pausedReason: null, refreshUnconfirmed: false, clock: () => BaseTimeUtc);
+            Assert.DoesNotContain("catalog limit", status.StatusText);
+        }
+
         [Fact]
         public void AutomationId_MatchesExpected()
         {
