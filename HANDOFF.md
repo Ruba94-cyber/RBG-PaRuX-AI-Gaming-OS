@@ -1,3 +1,19 @@
+## 2026-12-10 -- Preserve update offers on ambiguous managed model metadata
+
+- This commit (base `13a8c9a`) refuses repeated fields
+  bound by the managed Hugging Face update DTO, including
+  escaped or case-alias member names. Unknown metadata
+  is still ignored. The existing streaming reader,
+  ordinal publisher path and Internet admission remain
+  separate; a refused check leaves its prior offer and
+  revision cache unchanged.
+- 33 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Eight baseline
+  cases replaced trusted evidence after ambiguous metadata.
+  Two C# files parsed cleanly. The publisher responses
+  were inert, not live; native Windows, downloads and
+  installation remain NOT RUN.
+
 ## 2026-12-10 -- Show exact saved citation dates without implying freshness
 
 - This commit (base `87eb36c`) joins a saved Goal Mode

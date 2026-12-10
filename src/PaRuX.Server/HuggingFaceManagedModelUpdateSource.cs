@@ -244,7 +244,12 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         [JsonPropertyName("oid")] public string? Oid { get; set; }
     }
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    // The Web serializer binds these DTO members case-insensitively. Refuse a repeated
+    // bound member rather than selecting its final value; unknown metadata remains ignored.
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false
+    };
 }
 
 public static class HuggingFaceManagedModelUpdateSources
