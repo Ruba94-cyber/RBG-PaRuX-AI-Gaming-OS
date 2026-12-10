@@ -1,3 +1,12 @@
+## 2026-12-10 -- Keep a chosen storyboard narration interval
+
+- This commit (base `0f5cd2a`) adds a bounded start-to-end trim in normal Chat.
+  It uses the current verified local file receipt, preserves interleaved
+  PCM frames and leaves the previous WAV and existing video unchanged.
+- Fifteen named parser and local WAV cases passed; two desktop files
+  passed syntax checks, and seven plan contracts passed. Native WinUI,
+  Windows file ACLs and playback: NOT RUN.
+
 ## 2026-12-10 -- Invalidate measured Coding fit on profile change
 
 - This commit (base `eeb0d2b`) binds the warm Coding decision to

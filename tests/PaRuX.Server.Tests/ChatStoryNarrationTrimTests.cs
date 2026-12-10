@@ -89,6 +89,61 @@ public sealed class ChatStoryNarrationTrimTests
         Assert.Single(Directory.GetFiles(dir));
     }
 
+    [Theory]
+    [InlineData("Keep narration from 0.001 to 0.003 seconds for storyboard scene 2.", "narration-range", 2, 1, 3)]
+    [InlineData("Mantieni la narrazione da 0,025 a 0,1 secondi della scena 1 dello storyboard", "narration-range", 1, 25, 100)]
+    [InlineData("Keep narration from 2 to 1 seconds for storyboard scene 2.", "invalid", 0, 0, 0)]
+    [InlineData("Keep narration from 0 to 20.001 seconds for storyboard scene 2.", "invalid", 0, 0, 0)]
+    public void Normal_chat_accepts_only_an_exact_bounded_narration_interval(string text, string operation,
+        int scene, int start, int end)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal((operation, scene, start, end),
+            (command.Operation, command.Number, command.StartMilliseconds, command.Milliseconds));
+        Assert.Null(ChatCharacterReferencePolicy.Parse("Explain how to " + text, RouteKind.ChatNormal).Action);
+    }
+
+    [Fact]
+    public void Range_copies_only_wholly_selected_stereo_frames_and_rejects_overrun()
+    {
+        byte[] source = Wave();
+        var originalHash = SHA256.HashData(source);
+        var selected = StoryNarrationWav.TrimCanonicalRange(source, 1, 3, default);
+        const int first = 45;   // ceil(44.1)
+        const int after = 132;  // floor(132.3)
+        Assert.Equal(after - first, selected.Frames);
+        Assert.Equal(source.AsSpan(44 + first * 4, (after - first) * 4).ToArray(), selected.Bytes[44..]);
+        Assert.Equal(selected.Frames, StoryNarrationWav.Parse(selected.Bytes).Frames);
+        Assert.Equal(originalHash, SHA256.HashData(source));
+        Assert.Equal(2205, StoryNarrationWav.TrimCanonicalRange(source, 50, 100, default).Frames);
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.TrimCanonicalRange(source, 0, 100, default));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.TrimCanonicalRange(source, 50, 101, default));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.TrimCanonicalRange(source, -1, 3, default));
+    }
+
+    [Fact]
+    public async Task Verified_range_saves_a_separate_wav_and_refuses_a_stale_receipt()
+    {
+        using var root = new Root();
+        var (chat, target) = Story();
+        string dir = StoryNarrationWav.ScopedDirectory(root.Path, target);
+        byte[] originalBytes = Wave();
+        var original = await StoryNarrationWav.SaveAsync(dir, StoryNarrationWav.Parse(originalBytes), default);
+        Attach(chat, target, original.Receipt);
+        var plan = ChatCharacterReferencePolicy.CaptureNarrationReplacement(chat, target)!;
+        var audio = await StoryNarrationWav.ReadVerifiedTrimAsync(root.Path, chat, target, plan, 50, default, 25);
+        var result = await StoryNarrationWav.SaveAsync(dir, audio, default);
+        Assert.NotEqual(original.FullPath, result.FullPath);
+        Assert.Equal(originalBytes, await File.ReadAllBytesAsync(original.FullPath));
+        Assert.Equal(audio.Bytes, await StoryNarrationWav.ReadVerifiedAsync(dir, result.Receipt, default));
+        Assert.Same(original.Receipt, ChatCharacterReferencePolicy.ActiveNarration(chat, target)?.CharacterStoryNarration);
+        Attach(chat, target, result.Receipt);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            StoryNarrationWav.ReadVerifiedTrimAsync(root.Path, chat, target, plan, 50, default, 25));
+    }
+
     private static byte[] Wave()
     {
         const int frames = 4410; // 100 ms of stereo, 44.1 kHz.

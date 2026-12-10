@@ -175,7 +175,7 @@ internal static class StoryNarrationWav
 
     internal static async Task<Audio> ReadVerifiedTrimAsync(string managedRoot, Conversation owner,
         ChatCharacterReferencePolicy.NarrationTarget target, ChatCharacterReferencePolicy.NarrationReplacement replacement,
-        int milliseconds, CancellationToken ct)
+        int milliseconds, CancellationToken ct, int? startMilliseconds = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming: false, replacement))
@@ -185,7 +185,8 @@ internal static class StoryNarrationWav
         ct.ThrowIfCancellationRequested();
         if (!ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming: false, replacement))
             throw Invalid();
-        return TrimCanonicalPrefix(bytes, milliseconds, ct);
+        return startMilliseconds is { } start ? TrimCanonicalRange(bytes, start, milliseconds, ct)
+            : TrimCanonicalPrefix(bytes, milliseconds, ct);
     }
 
     internal static Audio TrimCanonicalPrefix(ReadOnlySpan<byte> original, int milliseconds, CancellationToken ct)
@@ -195,13 +196,38 @@ internal static class StoryNarrationWav
             || !StoryCanonicalPcm.TryInspect(original, out var witness)) throw Invalid();
         int frames = (int)((long)milliseconds * witness.Rate / 1000);
         if (frames < 1 || frames >= witness.Frames) throw Invalid();
-        int bytes = checked(frames * witness.Channels * 2);
-        // Same complete interleaved frames, without re-encoding or copying trailing source samples.
-        byte[] trimmed = original[..(44 + bytes)].ToArray();
+        return KeepFrames(original, 0, frames, witness.Rate, witness.Channels, ct);
+    }
+
+    internal static Audio TrimCanonicalRange(ReadOnlySpan<byte> original, int startMilliseconds,
+        int endMilliseconds, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (startMilliseconds < 0 || endMilliseconds <= startMilliseconds
+            || endMilliseconds > MaximumSeconds * 1000
+            || !StoryCanonicalPcm.TryInspect(original, out var witness)
+            || (long)endMilliseconds * witness.Rate > (long)witness.Frames * 1000)
+            throw Invalid();
+
+        // Take only frames wholly inside the requested interval.
+        int first = (int)(((long)startMilliseconds * witness.Rate + 999) / 1000);
+        int end = (int)((long)endMilliseconds * witness.Rate / 1000);
+        if (first >= end || (first == 0 && end == witness.Frames)) throw Invalid();
+        return KeepFrames(original, first, end - first, witness.Rate, witness.Channels, ct);
+    }
+
+    private static Audio KeepFrames(ReadOnlySpan<byte> original, int first, int frames, int rate, int channels,
+        CancellationToken ct)
+    {
+        int alignment = channels * 2;
+        int bytes = checked(frames * alignment);
+        byte[] trimmed = new byte[44 + bytes];
+        original[..44].CopyTo(trimmed);
+        original.Slice(checked(44 + first * alignment), bytes).CopyTo(trimmed.AsSpan(44));
         BinaryPrimitives.WriteUInt32LittleEndian(trimmed.AsSpan(4, 4), (uint)trimmed.Length - 8);
         BinaryPrimitives.WriteUInt32LittleEndian(trimmed.AsSpan(40, 4), (uint)bytes);
         ct.ThrowIfCancellationRequested();
-        return new(trimmed, frames, witness.Rate, witness.Channels);
+        return new(trimmed, frames, rate, channels);
     }
 
     internal static async Task<byte[]> ReadVerifiedAsync(string managedRoot, StoryNarrationReceipt receipt, CancellationToken ct)

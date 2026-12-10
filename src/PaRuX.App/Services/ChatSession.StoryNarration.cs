@@ -72,7 +72,7 @@ public sealed partial class ChatSession
             StoryNarrationWav.ReadVerifiedCopyAsync(StoryNarrationRoot, owner, copy, token), copy: copy);
     }
 
-    private async Task TrimStoryNarrationAsync(int scene, int milliseconds)
+    private async Task TrimStoryNarrationAsync(int scene, int milliseconds, int? startMilliseconds)
     {
         Conversation owner = Conversation;
         if (ChooseStoryNarrationTarget(scene) is not { } target || GamingManager.Current.IsActive
@@ -84,7 +84,7 @@ public sealed partial class ChatSession
             return;
         }
         await SaveStoryNarrationAsync(owner, target, generated: false, token =>
-            StoryNarrationWav.ReadVerifiedTrimAsync(StoryNarrationRoot, owner, target, prior, milliseconds, token),
+            StoryNarrationWav.ReadVerifiedTrimAsync(StoryNarrationRoot, owner, target, prior, milliseconds, token, startMilliseconds),
             replacement: prior, trim: true);
     }
 
