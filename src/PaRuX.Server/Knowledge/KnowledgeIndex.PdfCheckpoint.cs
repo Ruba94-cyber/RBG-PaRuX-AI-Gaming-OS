@@ -89,17 +89,18 @@ VALUES($s,$p,$h,$n,1,0,0,$ocr,$recipe);";
     }
 
     internal static bool PdfCheckpointIsCurrent(SqliteConnection db, SqliteTransaction tx,
-        string sourceId, string path, string hash, int totalPages, string recipe, PdfCheckpoint expected)
+        string sourceId, string path, string hash, int totalPages, bool ocrMode, string recipe, PdfCheckpoint expected)
     {
         using var check = db.CreateCommand();
         check.Transaction = tx;
         check.CommandText = @"SELECT 1 FROM kn_pdf_progress
-WHERE source_id=$s AND path=$p AND hash=$h AND total_pages=$total AND recipe_key=$recipe
+WHERE source_id=$s AND path=$p AND hash=$h AND total_pages=$total AND ocr_mode=$ocr AND recipe_key=$recipe
 AND next_page=$n AND next_ord=$o AND empty_pages=$e;";
         check.Parameters.AddWithValue("$s", sourceId);
         check.Parameters.AddWithValue("$p", path);
         check.Parameters.AddWithValue("$h", hash);
         check.Parameters.AddWithValue("$total", totalPages);
+        check.Parameters.AddWithValue("$ocr", ocrMode ? 1 : 0);
         check.Parameters.AddWithValue("$recipe", recipe);
         check.Parameters.AddWithValue("$n", expected.NextPage);
         check.Parameters.AddWithValue("$o", expected.NextOrdinal);

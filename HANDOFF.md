@@ -1,3 +1,13 @@
+## 2026-12-10 -- Preserve requested OCR mode at PDF checkpoint writes
+
+- This commit (base `b4563c5`) checks the same requested OCR
+  mode when staging pages and publishing results, even if neither
+  candidate has an available OCR engine. A different request cannot
+  certify the old checkpoint; no schema or admission change.
+- Six explicitly named SQLite and embedding admission checks and
+  seven plan contracts passed. Disabling only the predicate
+  reproduced the mismatch. Full PDF/native OCR: NOT RUN.
+
 ## 2026-12-10 -- Bind large PDF checkpoint recovery to its extraction recipe
 
 - This commit (base `85a2669`) keeps an exact chunking, OCR

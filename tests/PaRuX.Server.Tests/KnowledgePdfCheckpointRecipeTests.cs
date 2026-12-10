@@ -74,11 +74,28 @@ public sealed class KnowledgePdfCheckpointRecipeTests
         Assert.Equal(1L, fixture.Count("kn_pdf_staging"));
         using var db = fixture.Open();
         using var tx = db.BeginTransaction();
-        Assert.True(KnowledgeIndex.PdfCheckpointIsCurrent(db, tx, "source", "synthetic.pdf", "digest", 30, recipe, checkpoint));
-        Assert.False(KnowledgeIndex.PdfCheckpointIsCurrent(db, tx, "source", "synthetic.pdf", "digest", 30,
+        Assert.True(KnowledgeIndex.PdfCheckpointIsCurrent(db, tx, "source", "synthetic.pdf", "digest", 30, true, recipe, checkpoint));
+        Assert.False(KnowledgeIndex.PdfCheckpointIsCurrent(db, tx, "source", "synthetic.pdf", "digest", 30, true,
             Recipe(model: "second"), checkpoint));
-        Assert.False(KnowledgeIndex.PdfCheckpointIsCurrent(db, tx, "source", "synthetic.pdf", "digest", 30, recipe,
+        Assert.False(KnowledgeIndex.PdfCheckpointIsCurrent(db, tx, "source", "synthetic.pdf", "digest", 30, true, recipe,
             checkpoint with { NextPage = 30 }));
+    }
+
+    [Fact]
+    public void Requested_OCR_remains_exact_when_effective_OCR_is_unavailable()
+    {
+        using var fixture = new Fixture();
+        using var index = fixture.Index();
+        string recipe = Recipe(ocr: null);
+        var checkpoint = index.GetOrCreatePdfCheckpoint("source", "synthetic.pdf", "digest", 30, true, recipe, default);
+        using var db = fixture.Open();
+        using var tx = db.BeginTransaction();
+        Assert.True(KnowledgeIndex.PdfCheckpointIsCurrent(db, tx, "source", "synthetic.pdf", "digest", 30,
+            true, recipe, checkpoint));
+        Assert.False(KnowledgeIndex.PdfCheckpointIsCurrent(db, tx, "source", "synthetic.pdf", "digest", 30,
+            false, recipe, checkpoint));
+        tx.Commit();
+        Assert.Equal(1L, fixture.Count("kn_files"));
     }
 
     [Fact]

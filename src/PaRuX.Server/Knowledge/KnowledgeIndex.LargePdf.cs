@@ -42,7 +42,7 @@ public sealed partial class KnowledgeIndex
     private PdfCheckpoint StagePdfPages(string sourceId, string path,
         PdfCheckpoint previous, int nextPage, int emptyInBatch, List<(int page, long offset, string text)> passages,
         IRetrievalEmbeddingProvider? provider, RetrievalEmbeddingIdentity? identity, string hash,
-        int totalPages, string recipe, CancellationToken ct)
+        int totalPages, bool ocrMode, string recipe, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (provider?.Identity != identity) throw PdfRecipeChanged();
@@ -53,7 +53,7 @@ public sealed partial class KnowledgeIndex
             ct.ThrowIfCancellationRequested();
             using SqliteConnection db = Open();
             using SqliteTransaction tx = db.BeginTransaction();
-            if (!PdfCheckpointIsCurrent(db, tx, sourceId, path, hash, totalPages, recipe, previous))
+            if (!PdfCheckpointIsCurrent(db, tx, sourceId, path, hash, totalPages, ocrMode, recipe, previous))
                 throw PdfRecipeChanged();
             using SqliteCommand insert = db.CreateCommand();
             insert.Transaction = tx;
@@ -189,7 +189,7 @@ WHERE source_id=$s AND path=$p;";
                 ? a.page.CompareTo(b.page) : a.offset.CompareTo(b.offset));
             CheckProvider();
             state = StagePdfPages(sourceId, path, state, currentPage + 1, stillBlank, pending, pinnedProvider, pinnedIdentity,
-                hash, totalPages, recipe, ct);
+                hash, totalPages, ocrMode, recipe, ct);
             pending.Clear();
             blankPages.Clear();
             processed = 0;
@@ -293,7 +293,7 @@ WHERE source_id=$s AND path=$p;";
             ct.ThrowIfCancellationRequested();
             using SqliteConnection db = Open();
             using SqliteTransaction tx = db.BeginTransaction();
-            if (!PdfCheckpointIsCurrent(db, tx, sourceId, path, hash, totalPages, recipe, state))
+            if (!PdfCheckpointIsCurrent(db, tx, sourceId, path, hash, totalPages, ocrMode, recipe, state))
                 throw PdfRecipeChanged();
             // This single commit keeps old content searchable until the complete
             // replacement (chunks AND FTS) is durable.
