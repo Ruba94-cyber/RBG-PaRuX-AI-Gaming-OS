@@ -94,6 +94,43 @@ public sealed class RepoIndexJavaScriptAstTests
         Assert.DoesNotContain(rows, row => row.Name == "first");
     }
 
+    [Theory]
+    [InlineData(".js")]
+    [InlineData(".mjs")]
+    [InlineData(".cjs")]
+    public void Reads_direct_class_expressions_at_the_local_binding(string extension)
+    {
+        var rows = RepoIndexService.ExtractSymbols("src/bindings" + extension,
+        [
+            "const notAClass = 0,",
+            "    Local =",
+            "      class Internal { nestedMethod() {} },",
+            "    Anonymous = class {};",
+            "const Factory = build(class Input {});",
+            "consume(class Argument {});",
+            "class Old { callable = () => true; }"
+        ]);
+        Assert.Equal(new[]
+        {
+            ("Old", "class Old", 7),
+            ("callable", "callable field callable", 7),
+            ("Local", "class Local", 2),
+            ("Anonymous", "class Anonymous", 4)
+        }, rows);
+    }
+
+    [Fact]
+    public void Class_bindings_do_not_displace_existing_callable_fields_at_the_budget()
+    {
+        string[] lines = ["const Local = class {};",
+            "class Widget { retained = () => true; }",
+            .. Enumerable.Range(1, 1022).Select(n => $"function existing{n}() {{}}")];
+        var rows = RepoIndexService.ExtractSymbols("src/widget.mjs", lines);
+        Assert.Equal(1024, rows.Count);
+        Assert.Equal("retained", rows[^1].Name);
+        Assert.DoesNotContain(rows, row => row.Name == "Local");
+    }
+
     [Fact]
     public void Keeps_incomplete_and_TypeScript_sources_on_the_existing_textual_path()
     {

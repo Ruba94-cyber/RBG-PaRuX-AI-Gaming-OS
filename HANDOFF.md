@@ -1,3 +1,21 @@
+## 2026-12-10 -- Index the local binding of a JavaScript class expression
+
+- This commit (base `8d2711d5`) indexes the outer name of a
+  direct class-expression binding in JS, MJS and CJS. It
+  does not expose the expression-private name, infer a
+  factory result or run the workspace. A projection-epoch
+  refresh preserves previous IDs and declaration priority;
+  detached and live indexing agree.
+- 55 Release managed tests passed, zero failed/skipped. All
+  seven exact plan contracts passed. One same-host paired
+  synthetic six-language 50,000-file benchmark kept 25/25
+  at top 1 and top 5, with 500 edits and 50 adds/removals
+  per run. Initial/delta/no-op were 50.679/3.286/0.228 s
+  before and 54.197/3.992/0.318 s after. This single slower
+  timing sample does not establish a performance trend.
+  Native Windows, LSP and real-repository scale acceptance
+  remain NOT RUN.
+
 ## 2026-12-10 -- Duplicate a workflow step without redirecting existing edges
 
 - This commit (base `40701e67`) adds an explicit bilingual

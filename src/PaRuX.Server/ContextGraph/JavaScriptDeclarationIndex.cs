@@ -55,6 +55,7 @@ internal static class JavaScriptDeclarationIndex
         var rows = new List<(string Name, string Signature, int LineNumber)>();
         var seen = new HashSet<(string Name, string Signature, int LineNumber)>();
         var callableFields = new List<Identifier>();
+        List<Identifier>? classBindings = null;
         foreach (Statement statement in syntax.Body)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -91,6 +92,10 @@ internal static class JavaScriptDeclarationIndex
                         cancellationToken.ThrowIfCancellationRequested();
                         if (variable is { Id: Identifier binding, Init: ArrowFunctionExpression or FunctionExpression })
                             Add(binding, "function");
+                        else if ((classBindings?.Count ?? 0) < MaxDeclarations
+                            && variable is { Id: Identifier localClass, Init: ClassExpression }
+                            && localClass.Name.Length <= MaxNameCharacters)
+                            (classBindings ??= []).Add(localClass);
                         if (rows.Count == MaxDeclarations) break;
                     }
                     break;
@@ -105,6 +110,15 @@ internal static class JavaScriptDeclarationIndex
             if (rows.Count == MaxDeclarations) break;
             Add(field, "callable field");
         }
+        // A class expression's optional identifier is private to the class
+        // body. Index the outer binding after all previous projections.
+        if (classBindings is not null)
+            foreach (Identifier binding in classBindings)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) break;
+                Add(binding, "class");
+            }
         cancellationToken.ThrowIfCancellationRequested();
         return rows;
 
