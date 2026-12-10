@@ -142,6 +142,61 @@ public sealed class VirtualPadActivationTests : IDisposable
         Assert.True(condition(), "Never reached: " + what);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Owner_stop_without_confirmed_cleanup_retains_the_exact_pad_until_retry(bool pauseFirst)
+    {
+        Assert.True(_gameStore.Save("game-1", Pad, MapTo(Xbox360Report.B), out _));
+        await using var rig = MakeRig();
+        var cleanupEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseCleanup = new ManualResetEventSlim();
+        rig.Backend.Pad.BeforeDispose = () =>
+        {
+            cleanupEntered.TrySetResult();
+            if (!releaseCleanup.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("Fixture did not release cleanup.");
+        };
+
+        try
+        {
+            var started = await rig.Service.StartAsync(Identity(), true, null);
+            Assert.Equal(VirtualPadPhase.Running, started.Phase);
+            if (pauseFirst)
+                await rig.Service.OnDeviceRemovedAsync(Pad).WaitAsync(TimeSpan.FromSeconds(8));
+
+            using var interrupted = new CancellationTokenSource();
+            var stopping = rig.Service.StopAsync(interrupted.Token);
+            await cleanupEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            interrupted.Cancel();
+            var unconfirmed = await stopping.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(pauseFirst ? VirtualPadPhase.PausedRemoved : VirtualPadPhase.Running, unconfirmed.Phase);
+            Assert.Contains("ownership remains", unconfirmed.Message);
+            Assert.Equal(unconfirmed.Phase, rig.Service.Status.Phase);
+            Assert.Equal(1, rig.Backend.Attempts);
+            Assert.Equal(0, Volatile.Read(ref rig.Backend.Pad.Disposals));
+            await rig.Service.OnGameStartedAsync("game-1").WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(PadMappingSource.DeviceMapping, rig.Service.Status.MappingSource);
+            Assert.Equal(unconfirmed.GameId, rig.Service.Status.GameId);
+            Assert.Equal(1, rig.Backend.Attempts);
+        }
+        finally { releaseCleanup.Set(); }
+
+        await WaitUntil(() => Volatile.Read(ref rig.Backend.Pad.Disposals) == 1, "pending pad cleaned up");
+        await rig.Service.OnGameStoppedAsync();
+        await rig.Service.OnDeviceAddedAsync(Pad);
+        Assert.False(rig.Service.Status.CanRearm);
+        Assert.Equal(1, rig.Backend.Attempts);
+        Assert.Contains("previous Stop", (await rig.Service.StartAsync(Identity(), true, null)).Message);
+
+        var stopped = await rig.Service.StopAsync();
+        Assert.Equal(VirtualPadPhase.Idle, stopped.Phase);
+        Assert.Equal(default(Xbox360Report), rig.Backend.Pad.Last);
+        Assert.Equal(1, rig.Backend.Attempts);
+        Assert.Equal(1, rig.Backend.Pad.Disposals);
+    }
+
     // ------------------------------------------------------------ binding verification (fail closed)
 
     private static HidGamingDevice Hid(string path, ushort v = 0x054C, ushort p = 0x09CC) => new(path, v, p);

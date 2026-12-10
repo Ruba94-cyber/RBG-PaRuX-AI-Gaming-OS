@@ -39,7 +39,7 @@ internal sealed class VirtualPadActivationController
             feelResolver: ResolveFeelAsync);
         _manualPadSessions = new(GamingOrchestratorClient.Current.ObserveManualPadSessionAsync,
             () => Service.Status.Phase is VirtualPadPhase.Running or VirtualPadPhase.PausedRemoved,
-            ApplyOwnedGameProfileAsync, RestoreDefaultProfileAsync);
+            ApplyOwnedGameProfileAsync, RestoreDefaultProfileAsync, mayBegin: () => Service.CanTrackNewGameSession);
     }
 
     // Library title key of the game each pad-profile game id belongs to (the controller feel is stored per title).
@@ -63,41 +63,44 @@ internal sealed class VirtualPadActivationController
     /// <param name="allowUnhidden">The owner chose to forward with hiding OFF (HidHide is not needed then).</param>
     public async Task<VirtualPadServiceStatus> StartAsync(RawGamepadDeviceInfo device, bool consentToHide, string? gameId, bool allowUnhidden = false)
     {
-        Subscribe();
         try
         {
-            return await _manualPadSessions.RunOwnerActionAsync(
-                () => Service.StartAsync(IdentityFor(device), consentToHide, gameId, default, allowUnhidden),
-                () => Service.Status.Phase is not (VirtualPadPhase.Running or VirtualPadPhase.Starting))
+            return await _manualPadSessions.RunOwnerActionAsync(async () =>
+            {
+                // A Start queued behind a successful Stop must subscribe after
+                // that Stop retires its own listeners, not before.
+                Subscribe();
+                try
+                {
+                    return await Service.StartAsync(IdentityFor(device), consentToHide, gameId, default, allowUnhidden)
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (Service.Status.Phase is not (VirtualPadPhase.Running or VirtualPadPhase.PausedRemoved))
+                        Unsubscribe();
+                }
+            }, () => Service.CanTrackNewGameSession
+                && Service.Status.Phase is not (VirtualPadPhase.Running or VirtualPadPhase.Starting))
                 .ConfigureAwait(false);
         }
-        finally
-        {
-            // Driver/mapping/isolation errors can throw before the service
-            // returns a status. Never leave a global WinRT hot-plug listener
-            // armed when forwarding isn't running or awaiting manual re-arm.
-            // Conversely, don't lose removal events if a real pad remains live.
-            if (Service.Status.Phase is not (VirtualPadPhase.Running or VirtualPadPhase.PausedRemoved))
-                Unsubscribe();
-            Changed?.Invoke();
-        }
+        finally { Changed?.Invoke(); }
     }
 
     public async Task<VirtualPadServiceStatus> StopAsync()
     {
         try
         {
-            return await _manualPadSessions.RunOwnerActionAsync(() => Service.StopAsync(), () => true).ConfigureAwait(false);
+            return await _manualPadSessions.RunOwnerActionAsync(async () =>
+            {
+                VirtualPadServiceStatus result = await Service.StopAsync().ConfigureAwait(false);
+                // Keep both the hot-plug listeners and Playnite observation
+                // until this exact owner Stop confirms it disarmed the pad.
+                if (result.Phase == VirtualPadPhase.Idle) Unsubscribe();
+                return result;
+            }, discardWatchAfter: result => result.Phase == VirtualPadPhase.Idle).ConfigureAwait(false);
         }
-        finally
-        {
-            // A failed Stop can leave the virtual pad alive; retaining the
-            // removal listener in that state is safer than assuming cleanup
-            // succeeded. Only detach after confirmed non-running state.
-            if (Service.Status.Phase is not (VirtualPadPhase.Running or VirtualPadPhase.PausedRemoved))
-                Unsubscribe();
-            Changed?.Invoke();
-        }
+        finally { Changed?.Invoke(); }
     }
 
     public async Task<VirtualPadServiceStatus> RearmAsync()

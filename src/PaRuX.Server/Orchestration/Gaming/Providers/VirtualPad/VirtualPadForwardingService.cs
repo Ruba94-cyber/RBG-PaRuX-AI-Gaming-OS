@@ -72,6 +72,7 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
     private VirtualPadPhase _phase = VirtualPadPhase.Idle;
     private string _message = "Not active.";
     private bool _rearmOffered;
+    private bool _ownerStopPending;
 
     public VirtualPadForwardingService(IVirtualControllerBackend backend, Func<string, IRawGamepadSource?> openSource,
         Func<(bool Present, string? Message)> driverProbe, IPadIsolation isolation, GamePadProfileStore profiles,
@@ -94,7 +95,7 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
             lock (_gate)
             {
                 // A worker that ended by itself (pad unplugged, isolation lost, I/O fault) must not read as "running".
-                if (_phase == VirtualPadPhase.Running && _session is { } s && !s.Status.Running)
+                if (!_ownerStopPending && _phase == VirtualPadPhase.Running && _session is { } s && !s.Status.Running)
                 {
                     string end = s.Status.Message;
                     if (end.Contains("disconnected", StringComparison.OrdinalIgnoreCase))
@@ -108,10 +109,18 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
                         _message = end;
                     }
                 }
-                return new(_phase, _message,
-                    _phase == VirtualPadPhase.PausedRemoved && _rearmOffered, _gameId, _source, !_unhidden);
+                string message = _ownerStopPending && _session?.Status.Running == false
+                    ? "The worker exited. Press Stop again to confirm cleanup before starting forwarding."
+                    : _message;
+                return new(_phase, message,
+                    !_ownerStopPending && _phase == VirtualPadPhase.PausedRemoved && _rearmOffered, _gameId, _source, !_unhidden);
             }
         }
+    }
+
+    public bool CanTrackNewGameSession
+    {
+        get { lock (_gate) return !_ownerStopPending; }
     }
 
     private void Set(VirtualPadPhase phase, string message)
@@ -138,6 +147,8 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         try
         {
             if (ct.IsCancellationRequested) return Status with { Message = "Start cancelled." };
+            lock (_gate)
+                if (_ownerStopPending) return Status with { Message = "Confirm the previous Stop before starting forwarding." };
             if (Status.Phase is VirtualPadPhase.Running or VirtualPadPhase.Starting)
                 return Status with { Message = "Stop the current forwarding first." };
             if (await TearDownAsync(ct).ConfigureAwait(false) is { Running: true } stuck)
@@ -278,10 +289,20 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         try
         {
             VirtualPadForwardingStatus? ended = await TearDownAsync(ct).ConfigureAwait(false);
-            lock (_gate) { _rearmOffered = false; }
-            Set(VirtualPadPhase.Idle, ended is { Running: true }
-                ? ended.Message
-                : _unhidden
+            lock (_gate)
+            {
+                _rearmOffered = false;
+                _ownerStopPending = ended is { Running: true };
+                if (_ownerStopPending)
+                {
+                    if (_phase != VirtualPadPhase.PausedRemoved) _phase = VirtualPadPhase.Running;
+                    _message = ended!.Message;
+                    // Report what this Stop confirmed, even if the worker completes
+                    // just after the wait ended. A subsequent Stop can disarm it.
+                    return new(_phase, _message, false, _gameId, _source, !_unhidden);
+                }
+            }
+            Set(VirtualPadPhase.Idle, _unhidden
                     ? "Stopped. The virtual pad was neutralised and removed. Nothing was hidden, so there is nothing to restore."
                     : "Stopped. The virtual pad was neutralised and removed. The physical pad stays hidden until you restore visibility (after leaving Gaming).");
             return Status;
@@ -319,7 +340,15 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         try
         {
             if (!IsActiveDevice(deviceId)) return;
-            lock (_gate) { _rearmOffered = false; }
+            lock (_gate)
+            {
+                _rearmOffered = false;
+                if (_ownerStopPending)
+                {
+                    _phase = VirtualPadPhase.PausedRemoved;
+                    return; // A removal must neither replace nor restart a pending owner Stop.
+                }
+            }
             var ended = await TearDownAsync().ConfigureAwait(false);
             Set(VirtualPadPhase.PausedRemoved, ended is { Running: true }
                 ? "Controller removed, but the virtual pad did not stop in time. Do not start another."
@@ -340,7 +369,7 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
             lock (_gate)
             {
                 _ = Status; // lets a worker that already ended on its own become "paused" first
-                if (_phase != VirtualPadPhase.PausedRemoved || _device is null ||
+                if (_ownerStopPending || _phase != VirtualPadPhase.PausedRemoved || _device is null ||
                     !string.Equals(_device.DeviceId, deviceId, StringComparison.Ordinal)
                     || _session?.Status.Running == true) return;
                 _rearmOffered = true;
@@ -361,7 +390,7 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
             lock (_gate)
             {
                 _ = Status;
-                if (_phase != VirtualPadPhase.PausedRemoved || !_rearmOffered || _device is null || (_isolatedPath is null && !_unhidden))
+                if (_ownerStopPending || _phase != VirtualPadPhase.PausedRemoved || !_rearmOffered || _device is null || (_isolatedPath is null && !_unhidden))
                     return Status with { Message = "Nothing to re-arm." };
                 device = _device; path = _isolatedPath; game = _gameId;
             }
@@ -403,7 +432,12 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         try
         {
             PadDeviceIdentity? device; string? path; VirtualPadPhase phase;
-            lock (_gate) { _gameId = gameId; device = _device; path = _isolatedPath; phase = _phase; }
+            lock (_gate)
+            {
+                if (_ownerStopPending) return Status;
+                _gameId = gameId;
+                device = _device; path = _isolatedPath; phase = _phase;
+            }
             if (device is null || (path is null && !_unhidden)) return Status;
             ResolvedPadMapping resolved = _profiles.Resolve(device.DeviceId, gameId);
             if (phase == VirtualPadPhase.Running && Status.Phase == VirtualPadPhase.Running)

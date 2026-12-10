@@ -1,3 +1,19 @@
+## 2026-12-10 -- Keep exact controller ownership after an unconfirmed Stop
+
+- This commit (base `255d23b9`) does not report cleanup
+  when a stopped controller worker still owns the pad.
+  An outstanding owner Stop keeps the exact observation and
+  game mapping, refuses new forwarding, and suppresses profile
+  switches and reconnect re-arm until a confirmed Stop.
+  Exact event endings can still settle their own observation.
+  Playnite launch and TV/controller settings are unchanged.
+- 72 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Inert pads exercised blocked
+  cleanup, retry, newer game/reconnect refusal and exact watch
+  retention. The changed Desktop controller source passed
+  syntax parsing; native driver, controller, TV and Playnite
+  checks remain NOT RUN.
+
 ## 2026-12-10 -- Verify the installed ACE-Step checkpoint without starting it
 
 - This commit (base `b7ab8259`) adds explicit local Verify

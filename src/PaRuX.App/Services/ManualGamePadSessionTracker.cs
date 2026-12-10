@@ -10,6 +10,7 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
 {
     private readonly Func<ManualGamePadSessionIdentity, CancellationToken, Task<ManualGamePadSessionStatus?>> _observe;
     private readonly Func<bool> _armed;
+    private readonly Func<bool> _mayBegin;
     private readonly Func<ManualGamePadSessionReceipt, Task> _apply;
     private readonly Func<Task> _restoreDefault;
     private readonly Func<CancellationToken, Task> _wait;
@@ -24,9 +25,10 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
     internal ManualGamePadSessionTracker(
         Func<ManualGamePadSessionIdentity, CancellationToken, Task<ManualGamePadSessionStatus?>> observe,
         Func<bool> armed, Func<ManualGamePadSessionReceipt, Task> apply, Func<Task> restoreDefault,
-        Func<CancellationToken, Task>? wait = null, TimeSpan? observationTimeout = null)
+        Func<CancellationToken, Task>? wait = null, TimeSpan? observationTimeout = null, Func<bool>? mayBegin = null)
     {
         _observe = observe; _armed = armed; _apply = apply; _restoreDefault = restoreDefault;
+        _mayBegin = mayBegin ?? (() => true);
         _observationTimeout = observationTimeout ?? TimeSpan.FromSeconds(4);
         _wait = wait ?? (ct => Task.Delay(TimeSpan.FromSeconds(2), ct));
     }
@@ -41,10 +43,11 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
         {
             if (_disposed || !_armed()) return false;
             if (_fence?.Active == identity) return true;
+            if (!_mayBegin()) return false;
             // Verify the receipt against the currently authenticated, running
             // Core before even replacing a tracker from another lifetime.
             var status = await ObserveAsync(identity, admission).ConfigureAwait(false);
-            if (status is not { State: ManualGamePadSessionStates.Active } || status.Identity != identity || !_armed())
+            if (status is not { State: ManualGamePadSessionStates.Active } || status.Identity != identity || !_armed() || !_mayBegin())
                 return false;
             admission.ThrowIfCancellationRequested();
             if (_fence is null || _coreEpoch != epoch)
@@ -118,14 +121,17 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
     }
 
     /// <summary>Serialize an explicit owner change with both automatic mapping operations.</summary>
-    internal async Task<T> RunOwnerActionAsync<T>(Func<Task<T>> action, Func<bool>? discardWatch = null)
+    internal async Task<T> RunOwnerActionAsync<T>(Func<Task<T>> action, Func<bool>? discardWatch = null,
+        Func<T, bool>? discardWatchAfter = null)
     {
         await _serial.WaitAsync().ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (discardWatch?.Invoke() == true) CancelLocked();
-            return await action().ConfigureAwait(false);
+            T result = await action().ConfigureAwait(false);
+            if (discardWatchAfter?.Invoke(result) == true) CancelLocked();
+            return result;
         }
         finally { _serial.Release(); }
     }

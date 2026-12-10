@@ -119,6 +119,52 @@ public sealed class ManualGamePadSessionBridgeTests
         Assert.False(changed.Reader.TryRead(out _));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stop_retires_the_exact_watch_only_when_disarm_is_confirmed(bool confirmed)
+    {
+        using var tick = new SemaphoreSlim(0);
+        var watching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int probes = 0, restores = 0;
+        bool mayBegin = true;
+        var receipt = Receipt(1, FirstGame);
+        await using var tracker = new ManualGamePadSessionTracker((identity, _) =>
+        {
+            Assert.Equal(receipt.Identity, identity);
+            return Task.FromResult<ManualGamePadSessionStatus?>(Interlocked.Increment(ref probes) switch
+            {
+                1 => new(identity, ManualGamePadSessionStates.Active),
+                2 => new(identity with { GameId = SecondGame }, ManualGamePadSessionStates.Ended),
+                _ => new(identity, ManualGamePadSessionStates.Ended)
+            });
+        }, () => true, _ => Task.CompletedTask, () =>
+        {
+            Interlocked.Increment(ref restores); restored.TrySetResult(); return Task.CompletedTask;
+        }, ct =>
+        {
+            watching.TrySetResult();
+            return tick.WaitAsync(ct);
+        }, mayBegin: () => mayBegin);
+
+        Assert.True(await tracker.BeginAsync(receipt));
+        await watching.Task.WaitAsync(Timeout);
+        Assert.Equal(confirmed, await tracker.RunOwnerActionAsync(() =>
+        {
+            mayBegin = false;
+            return Task.FromResult(confirmed);
+        }, discardWatchAfter: disarmed => disarmed));
+        Assert.False(await tracker.BeginAsync(Receipt(2, SecondGame)));
+        Assert.Equal(1, probes);
+        tick.Release(2);
+        if (!confirmed) await restored.Task.WaitAsync(Timeout);
+        await tracker.DisposeAsync();
+
+        Assert.Equal(confirmed ? 1 : 3, probes);
+        Assert.Equal(confirmed ? 0 : 1, restores);
+    }
+
     [Fact]
     public async Task Active_status_received_after_deadline_does_not_change_the_profile()
     {
