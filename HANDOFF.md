@@ -1,3 +1,17 @@
+## 2026-12-10 -- Index multiline JavaScript default and namespace imports
+
+- This commit (base `a6ebc470`) adds explicit local
+  static default and namespace imports to the bounded
+  JavaScript AST topology after the existing import lanes.
+  A topology-only epoch refreshes unchanged files without
+  changing symbol IDs or unrelated edges.
+- 91 focused Release managed tests passed, zero failed
+  or skipped, including seven plan contracts. Both new
+  baseline extraction cases failed before the patch; live
+  and detached indexing agreed on the local fixtures.
+  Native Windows, real mixed-language LSP and its
+  competitive performance benchmark remain NOT RUN.
+
 ## 2026-12-10 -- Stop managed runtime update checks on Internet revocation
 
 - This commit (base `478ca061`) captures one original

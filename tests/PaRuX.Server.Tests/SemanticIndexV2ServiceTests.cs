@@ -279,15 +279,16 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Missing_or_old_JavaScript_topology_witness_refreshes_exact_unchanged_bytes_without_replacing_symbols(bool priorEpoch)
+    [InlineData(0, "import /* side effect */")]
+    [InlineData(1, "import { configure as init } from")]
+    [InlineData(2, "import configure from")]
+    [InlineData(2, "import * as configured from")]
+    public void Missing_or_old_JavaScript_topology_witness_refreshes_exact_unchanged_bytes_without_replacing_symbols(
+        int priorEpoch, string moduleDeclaration)
     {
         const string importer = "src/main.mjs";
         const string imported = "src/configure.mjs";
-        string sourceText = priorEpoch
-            ? "import { configure as init } from\n './configure.mjs';\nexport function retained() {}"
-            : "import /* side effect */\n './configure.mjs';\nexport function retained() {}";
+        string sourceText = moduleDeclaration + "\n './configure.mjs';\nexport function retained() {}";
         Write(_repoOne, importer, sourceText);
         Write(_repoOne, imported, "export function configure() {}");
         ContextGraphStore graph = new(_stateDir);
@@ -309,7 +310,7 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         var ownerEdge = graph.CreateRelation(new CreateContextRelationRequest
             { FromEntityId = source.Id, ToEntityId = note.Id, RelationType = "DEPENDS_ON", Source = "owner" });
         ExecuteGraphSql("UPDATE repo_topology_inputs SET imports_json='[]' WHERE entity_id=$file;");
-        if (priorEpoch) ExecuteSemanticSql("UPDATE semantic_javascript_topology SET epoch=1;");
+        if (priorEpoch != 0) ExecuteSemanticSql(FormattableString.Invariant($"UPDATE semantic_javascript_topology SET epoch={priorEpoch};"));
         else ExecuteSemanticSql("DROP TABLE semantic_javascript_topology;");
         var projected = new List<string>();
         index.AfterFileProjectedForTest = projected.Add;
@@ -327,7 +328,7 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         };
         Assert.Throws<IOException>(() => raced.Sync(request));
         Assert.Equal("[]", ExecuteGraphSql("SELECT imports_json FROM repo_topology_inputs WHERE entity_id=$file;"));
-        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=2;"));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=3;"));
         Write(_repoOne, importer, sourceText);
         File.SetLastWriteTimeUtc(inputFile, scannedWriteTime);
 
@@ -336,7 +337,7 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
  WHEN NEW.relation_type='DEPENDS_ON' BEGIN SELECT RAISE(ABORT,'fixture refusal'); END;");
         Assert.Throws<SqliteException>(() => service.Sync(request));
         Assert.Equal("[]", ExecuteGraphSql("SELECT imports_json FROM repo_topology_inputs WHERE entity_id=$file;"));
-        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=2;"));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=3;"));
         ExecuteGraphSql("DROP TRIGGER fixture_abort_dependency;");
 
         SemanticRepositorySyncResult migrated = Assert.Single(service.Sync(request).Repositories);
@@ -345,7 +346,7 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         Assert.Empty(projected);
         Assert.Equal(symbolId, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "retained").Id);
         Assert.Equal("[\"./configure.mjs\"]", ExecuteGraphSql("SELECT imports_json FROM repo_topology_inputs WHERE entity_id=$file;"));
-        Assert.Equal(1L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=2;"));
+        Assert.Equal(1L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology WHERE epoch=3;"));
         Assert.Contains(graph.GetNeighborhood(source.Id)!.OutgoingRelations, relation => relation.Id == ownerEdge.Id);
         string restored = Assert.Single(graph.GetNeighborhood(source.Id)!.OutgoingRelations, relation =>
             relation.RelationType == "DEPENDS_ON" && relation.Source == scope && relation.ToEntityId == target.Id).Id;

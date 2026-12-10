@@ -115,6 +115,49 @@ public sealed class RepoIndexServiceTests : IDisposable
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "src/selected.ts", "src/star.cjs", "nested/named.mjs" }));
     }
 
+    [Theory]
+    [InlineData(".js")]
+    [InlineData(".mjs")]
+    public void Default_and_namespace_imports_append_after_existing_exact_module_lanes(string extension)
+    {
+        string[] lines =
+        [
+            "import main from",
+            "  './default.js';",
+            "import * as config from",
+            "  '../lib/namespace.mjs';",
+            "import both, * as all from",
+            "  './combined.cjs';",
+            "import older from './same-line.js';",
+            "import './bare.js';",
+            "import { x } from",
+            "  './named.js';",
+            "export * from",
+            "  './export.cjs';",
+            "import mixed, { y } from",
+            "  './mixed-named.js';",
+            "import escape from",
+            "  './esc\\u0061ped.js';",
+            "import * as noExtension from",
+            "  './extensionless';",
+            "import externalPackage from",
+            "  'package.js';",
+            "import wrong from",
+            "  './wrong.ts';",
+            "import * as query from",
+            "  './query.js?token';",
+            "const dynamic = import(",
+            "  './dynamic.js');"
+        ];
+        Assert.Equal(new[]
+        {
+            "./same-line.js", "./bare.js", "./named.js", "./export.cjs", "./mixed-named.js",
+            "./default.js", "../lib/namespace.mjs", "./combined.cjs"
+        }, RepoIndexService.ExtractImportSpecs("src/main" + extension, lines));
+        Assert.Equal(new[] { "./same-line.js" }, RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
+        Assert.Equal(new[] { "./same-line.js" }, RepoIndexService.ExtractImportSpecs("src/main.ts", lines));
+    }
+
     // ---- Symbol extraction ----
 
     [Fact]

@@ -16,8 +16,10 @@ public sealed class RepoIndexStageLanguageParityTests : IDisposable
         string repository = _temp.CreateSubdirectory("repo").FullName;
         Dictionary<string, string> inputs = new(StringComparer.Ordinal)
         {
-            ["js/main.mjs"] = "import { named } from\n './other.js';\nexport * from\n './star.mjs';\nexport { last } from\n './reexport.cjs';\nexport function start() { return named(); }",
+            ["js/main.mjs"] = "import { named } from\n './other.js';\nimport defaultValue from\n './default.js';\nimport * as ns from\n './namespace.mjs';\nexport * from\n './star.mjs';\nexport { last } from\n './reexport.cjs';\nexport function start() { return named(); }",
             ["js/other.js"] = "export function named() {}",
+            ["js/default.js"] = "export default 1;",
+            ["js/namespace.mjs"] = "export const example = 1;",
             ["js/star.mjs"] = "export function star() {}",
             ["js/reexport.cjs"] = "function last() {}",
             ["ui/Widget.tsx"] = "export function RenderWidget() { return <span />; }\n",
@@ -78,6 +80,8 @@ public sealed class RepoIndexStageLanguageParityTests : IDisposable
             Assert.Contains(detached.Entities, row => row.Kind == RepoIndexStageEvidence.EntityKind.Symbol && row.Name == name);
         var byId = detached.Entities.ToDictionary(row => row.StageId, StringComparer.Ordinal);
         AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "js/main.mjs", "js/other.js");
+        AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "js/main.mjs", "js/default.js");
+        AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "js/main.mjs", "js/namespace.mjs");
         AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "js/main.mjs", "js/star.mjs");
         AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "js/main.mjs", "js/reexport.cjs");
         AssertEdge(RepoIndexStageEvidence.EdgeKind.DependsOn, "ui/Widget.test.tsx", "ui/Widget.tsx");

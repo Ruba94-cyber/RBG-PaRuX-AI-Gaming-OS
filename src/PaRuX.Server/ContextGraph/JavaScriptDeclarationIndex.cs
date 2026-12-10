@@ -199,6 +199,27 @@ internal static class JavaScriptDeclarationIndex
             if (literal is not null && TryReadSimpleRelativeModule(literal, out string spec))
                 yield return spec;
         }
+
+        // Default and namespace bindings are a lower-priority addition. The
+        // earlier heuristic, bare, named and re-export lanes retain their budget.
+        foreach (Statement statement in syntax.Body)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (statement is ImportDeclaration import && HasOnlyDefaultOrNamespaceBindings(import, ct)
+                && TryReadSimpleRelativeModule(import.Source, out string spec))
+                yield return spec;
+        }
+    }
+
+    private static bool HasOnlyDefaultOrNamespaceBindings(ImportDeclaration import, CancellationToken ct)
+    {
+        if (import.Specifiers.Count == 0) return false;
+        foreach (var specifier in import.Specifiers)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (specifier is not (ImportDefaultSpecifier or ImportNamespaceSpecifier)) return false;
+        }
+        return true;
     }
 
     private static bool HasNamedBindings(ImportDeclaration import, CancellationToken ct)
