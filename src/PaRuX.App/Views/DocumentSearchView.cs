@@ -85,6 +85,10 @@ namespace PaRuX.Views
             var title = new TextBlock { Text = T("Document search", "Ricerca documenti"), FontSize = 28, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
             AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
             root.Children.Add(title);
+            var jumpToSearch = new Button { Content = T("Jump to document search", "Vai alla ricerca documenti"), MinHeight = 40 };
+            AutomationProperties.SetAutomationId(jumpToSearch, "DocSearch_JumpToSearch_Button");
+            jumpToSearch.Click += (_, _) => FocusDocumentControl(_query);
+            root.Children.Add(jumpToSearch);
             root.Children.Add(new TextBlock
             {
                 Text = T("Search the folders you choose. Everything stays on this PC; documents are only read, never changed. No AI model is needed to search.",
@@ -102,7 +106,10 @@ namespace PaRuX.Views
             root.Children.Add(workbookPrivacy);
             root.Children.Add(GuidanceUi.Intro(WorkspaceGuideIds.Knowledge));
             root.Children.Add(GuidanceUi.TemplateRow("DocSearch_Template", WorkspaceTemplateCatalog.For(TemplateWorkspaces.Knowledge), t => { _query.Text = t.Prompt.Pick(); _query.Focus(FocusState.Programmatic); }));
-            root.Children.Add(new TextBlock { Text = T("FOLDERS", "CARTELLE"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.72 });
+            var foldersHeading = new TextBlock { Text = T("FOLDERS", "CARTELLE"), FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.72 };
+            AutomationProperties.SetHeadingLevel(foldersHeading, AutomationHeadingLevel.Level2);
+            root.Children.Add(foldersHeading);
             // 1,000 registered folders must not create 1,000 focusable
             // controls or fire a status HTTP call for each on every open.
             _folderFilter.PlaceholderText = T("Filter indexed folders by name or path", "Filtra le cartelle per nome o percorso");
@@ -146,7 +153,14 @@ namespace PaRuX.Views
             add.Click += async (_, _) => await AddFolderAsync();
             root.Children.Add(add);
 
-            root.Children.Add(new TextBlock { Text = T("SEARCH", "RICERCA"), FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.72, Margin = new Thickness(0, 8, 0, 0) });
+            var searchHeading = new TextBlock { Text = T("SEARCH", "RICERCA"), FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = 0.72, Margin = new Thickness(0, 8, 0, 0) };
+            AutomationProperties.SetHeadingLevel(searchHeading, AutomationHeadingLevel.Level2);
+            root.Children.Add(searchHeading);
+            var jumpToFolders = new Button { Content = T("Jump to indexed folders", "Vai alle cartelle indicizzate"), MinHeight = 40 };
+            AutomationProperties.SetAutomationId(jumpToFolders, "DocSearch_JumpToFolders_Button");
+            jumpToFolders.Click += (_, _) => FocusDocumentControl(_folderFilter);
+            root.Children.Add(jumpToFolders);
             AutomationProperties.SetAutomationId(_searchScope, "DocSearch_SearchScope_Text");
             AutomationProperties.SetLiveSetting(_searchScope, AutomationLiveSetting.Polite);
             AutomationProperties.SetAutomationId(_clearSearchScope, "DocSearch_ClearScope_Button");
@@ -196,6 +210,17 @@ namespace PaRuX.Views
             Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             _poll.Tick += async (_, _) => { if (!UiPollCadence.IsWindowHidden()) await RefreshFoldersAsync(false); };
             Unloaded += (_, _) => OnHidden();
+        }
+
+        private void FocusDocumentControl(Control target)
+        {
+            if (XamlRoot is not { } root) return;
+            bool IsCurrent() => _shown && IsLoaded && Visibility == Visibility.Visible
+                && ReferenceEquals(XamlRoot, root) && ReferenceEquals(target.XamlRoot, root);
+            // Move focus only. A navigation shortcut cannot change the active
+            // folder scope or dispatch Search/Index on its owner's behalf.
+            if (IsCurrent() && target.Focus(FocusState.Programmatic) && IsCurrent())
+                target.StartBringIntoView();
         }
 
         public async void OnShown()

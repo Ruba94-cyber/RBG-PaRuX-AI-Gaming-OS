@@ -6,6 +6,31 @@ namespace PaRuX.Server.Tests;
 public sealed class WorkspaceNavigationLayoutContractTests
 {
     [Fact]
+    public void Documents_can_skip_the_folder_controls_or_return_to_the_filter_without_invoking_an_action()
+    {
+        string view = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "PaRuX.App", "Views", "DocumentSearchView.cs"));
+        int folderRows = view.IndexOf("root.Children.Add(_folders);", StringComparison.Ordinal);
+        int searchJump = view.IndexOf("jumpToSearch.Click += (_, _) => FocusDocumentControl(_query);", StringComparison.Ordinal);
+        int folderJump = view.IndexOf("jumpToFolders.Click += (_, _) => FocusDocumentControl(_folderFilter);", StringComparison.Ordinal);
+        int query = view.IndexOf("root.Children.Add(_query);", StringComparison.Ordinal);
+        Assert.True(searchJump >= 0 && searchJump < folderRows);
+        Assert.True(folderRows < folderJump && folderJump < query);
+        Assert.Contains("DocSearch_JumpToSearch_Button", view, StringComparison.Ordinal);
+        Assert.Contains("DocSearch_JumpToFolders_Button", view, StringComparison.Ordinal);
+        Assert.Contains("SetHeadingLevel(foldersHeading, AutomationHeadingLevel.Level2)", view, StringComparison.Ordinal);
+        Assert.Contains("SetHeadingLevel(searchHeading, AutomationHeadingLevel.Level2)", view, StringComparison.Ordinal);
+        int focus = view.IndexOf("private void FocusDocumentControl(", StringComparison.Ordinal);
+        int shown = view.IndexOf("public async void OnShown()", focus, StringComparison.Ordinal);
+        string body = view[focus..shown];
+        Assert.Contains("_shown && IsLoaded", body, StringComparison.Ordinal);
+        Assert.Contains("target.Focus(FocusState.Programmatic)", body, StringComparison.Ordinal);
+        Assert.Contains("target.StartBringIntoView();", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("SearchAsync", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("SetSearchScope", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("KnowledgeClient", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Permanent_workspaces_and_recent_chats_share_the_native_menu_scroll_surface()
     {
         string root = FindRepositoryRoot();

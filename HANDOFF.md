@@ -1,3 +1,12 @@
+## 2026-12-10 -- Make both ends of Documents reachable without tabbing through folders
+
+- This commit (base `6aad4db`) adds explicit focus-only
+  navigation between the Documents search and folder controls.
+  The active view is rechecked before scrolling.
+- Two named source contracts and seven plan contracts passed.
+  WinUI source parsed; native keyboard, touch, Narrator and
+  DPI acceptance: NOT RUN.
+
 ## 2026-12-10 -- Reduce repeated work when preparing the Chat crop preview
 
 - This commit (base `ccf7c7f`) preserves the previous preview
