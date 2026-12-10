@@ -68,12 +68,8 @@ CREATE TABLE IF NOT EXISTS workflows (
 
     public WorkflowDto Create(CreateWorkflowRequest request)
     {
-        WorkflowDto? previous = null;
-        if (!string.IsNullOrWhiteSpace(request.PreviousVersionId))
-        {
-            previous = Get(request.PreviousVersionId);
-            if (previous == null) throw new InvalidDataException("Previous workflow version not found.");
-        }
+        string? previousId = string.IsNullOrWhiteSpace(request.PreviousVersionId) ? null : request.PreviousVersionId;
+        string stepsJson = JsonSerializer.Serialize(request.Steps, JsonOptions);
 
         DateTime now = DateTime.UtcNow;
         var dto = new WorkflowDto
@@ -82,8 +78,7 @@ CREATE TABLE IF NOT EXISTS workflows (
             Name = request.Name,
             Description = request.Description,
             Steps = request.Steps,
-            VersionNumber = previous == null ? 1 : previous.VersionNumber + 1,
-            PreviousVersionId = previous?.Id,
+            PreviousVersionId = previousId,
             CreatedUtc = now,
             UpdatedUtc = now,
         };
@@ -91,19 +86,43 @@ CREATE TABLE IF NOT EXISTS workflows (
         lock (Gate)
         {
             using SqliteConnection connection = Open();
+            // Gate coordinates local backup/restore. SQLite's writer transaction owns
+            // lineage admission even when another process writes the same database.
+            using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+            if (previousId is not null)
+            {
+                using SqliteCommand lineage = connection.CreateCommand();
+                lineage.Transaction = transaction;
+                lineage.CommandText = @"SELECT parent.version_number,
+    EXISTS (SELECT 1 FROM workflows child WHERE child.previous_version_id = parent.id)
+FROM workflows parent WHERE parent.id = $previous;";
+                lineage.Parameters.AddWithValue("$previous", previousId);
+                using SqliteDataReader reader = lineage.ExecuteReader();
+                if (!reader.Read()) throw new InvalidDataException("Previous workflow version not found.");
+                int parentVersion = reader.GetInt32(0);
+                if (reader.GetBoolean(1))
+                    throw new InvalidDataException(
+                        $"Workflow v{parentVersion} already has a successor. Create the next revision from the latest version instead of branching history.");
+                if (parentVersion == int.MaxValue)
+                    throw new InvalidDataException("The previous workflow reached the maximum version number.");
+                dto.VersionNumber = parentVersion + 1;
+            }
+
             using SqliteCommand command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = @"INSERT INTO workflows
 (id, name, description, steps_json, version_number, previous_version_id, created_utc, updated_utc)
 VALUES ($id, $name, $description, $steps, $version, $previous, $created, $updated);";
             command.Parameters.AddWithValue("$id", dto.Id);
             command.Parameters.AddWithValue("$name", dto.Name);
             command.Parameters.AddWithValue("$description", (object?)dto.Description ?? DBNull.Value);
-            command.Parameters.AddWithValue("$steps", JsonSerializer.Serialize(dto.Steps, JsonOptions));
+            command.Parameters.AddWithValue("$steps", stepsJson);
             command.Parameters.AddWithValue("$version", dto.VersionNumber);
             command.Parameters.AddWithValue("$previous", (object?)dto.PreviousVersionId ?? DBNull.Value);
             command.Parameters.AddWithValue("$created", dto.CreatedUtc.ToString("O"));
             command.Parameters.AddWithValue("$updated", dto.UpdatedUtc.ToString("O"));
             command.ExecuteNonQuery();
+            transaction.Commit();
         }
         return dto;
     }
@@ -137,28 +156,16 @@ previous_version_id, created_utc, updated_utc FROM workflows WHERE id = $id;";
         }
     }
 
-    public bool HasSuccessor(string id)
-    {
-        lock (Gate)
-        {
-            using SqliteConnection connection = Open();
-            using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT 1 FROM workflows WHERE previous_version_id = $id LIMIT 1;";
-            command.Parameters.AddWithValue("$id", id);
-            return command.ExecuteScalar() != null;
-        }
-    }
-
     /// <summary>Only a leaf version may be deleted. This keeps every remaining version's
     /// PreviousVersionId resolvable and prevents a client from punching a hole in history.</summary>
     public bool Delete(string id)
     {
-        if (HasSuccessor(id)) return false;
         lock (Gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "DELETE FROM workflows WHERE id = $id;";
+            command.CommandText = @"DELETE FROM workflows WHERE id = $id
+    AND NOT EXISTS (SELECT 1 FROM workflows child WHERE child.previous_version_id = $id);";
             command.Parameters.AddWithValue("$id", id);
             return command.ExecuteNonQuery() > 0;
         }

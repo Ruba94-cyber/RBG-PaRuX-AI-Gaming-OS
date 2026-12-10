@@ -1,3 +1,17 @@
+## 2026-12-10 -- Preserve linear workflow revisions during concurrent edits
+
+- This commit (base `305dff00`) moves the existing immutable
+  workflow predecessor and successor checks into the immediate
+  SQLite write transaction that creates the revision. The DTO
+  is returned only after commit. Leaf deletion is one conditional
+  statement. Existing legacy branches are preserved, not repaired
+  or reinterpreted. The transaction changes stored definitions
+  only; it does not dispatch a workflow.
+- 86 exact Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Four focused linked SQLite
+  tests and three C# syntax parses passed. Native Windows Builder,
+  production schedules and real provider execution are NOT RUN.
+
 ## 2026-12-10 -- Translate an exact reviewed GLB from normal Chat
 
 - This commit (base `f2d75811`) adds bounded model-space offsets

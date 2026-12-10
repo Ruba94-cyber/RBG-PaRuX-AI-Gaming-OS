@@ -31,15 +31,6 @@ public sealed class WorkflowService
         if (request.Steps.Count > MaximumSteps)
             throw new InvalidDataException($"A workflow may contain at most {MaximumSteps} steps.");
 
-        if (!string.IsNullOrWhiteSpace(request.PreviousVersionId))
-        {
-            WorkflowDto previous = _store.Get(request.PreviousVersionId)
-                ?? throw new InvalidDataException("Previous workflow version not found.");
-            if (_store.HasSuccessor(previous.Id))
-                throw new InvalidDataException(
-                    $"Workflow v{previous.VersionNumber} already has a successor. Create the next revision from the latest version instead of branching history.");
-        }
-
         for (int i = 0; i < request.Steps.Count; i++)
         {
             WorkflowStepTemplate step = request.Steps[i];
