@@ -144,9 +144,9 @@ public static class ConsoleStartupProbePolicy
     public const int DefaultAbsentConfirmations = 2;
 
     /// <param name="probeIndex">Zero-based number of the probe that just finished.</param>
-    /// <param name="topologyReadable">Core answered with the display list.</param>
+    /// <param name="topologyReadable">Core answered with a complete display list.</param>
     /// <param name="tvPresent">The chosen TV is in that list.</param>
-    /// <param name="absentSeen">Readable-but-absent answers so far, including this one (the caller counts).</param>
+    /// <param name="absentSeen">Consecutive readable-but-absent answers, including this one (the caller counts).</param>
     public static ConsoleProbeStep Next(int probeIndex, int maxProbes, bool topologyReadable, bool tvPresent, int absentSeen, int absentConfirmations)
     {
         if (topologyReadable)

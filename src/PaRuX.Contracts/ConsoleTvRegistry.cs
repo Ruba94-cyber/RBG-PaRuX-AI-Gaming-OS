@@ -377,11 +377,13 @@ public static class ConsoleStartupTvProbe
             GamingDisplaySnapshotDto? snapshot = null;
             try { snapshot = await provider.ReadAsync(ct).ConfigureAwait(false); }
             catch (Exception ex) when (ex is not OperationCanceledException) { snapshot = null; }
-            bool readable = snapshot is { Supported: true };
+            // Partial inventory can omit the selected TV or hide a competing identity.
+            // Neither presence nor absence from that sample should decide this startup.
+            bool readable = snapshot is { Supported: true, InventoryIncomplete: false };
             if (readable) last = snapshot;
-            List<GamingDisplayModeDto> tvs = ConsoleTvRegistry.ConnectedTvs(selection(), snapshot, simulation);
-            bool present = readable && tvs.Count > 0;
-            if (readable && !present) absentSeen++;
+            List<GamingDisplayModeDto> tvs = ConsoleTvRegistry.ConnectedTvs(selection(), readable ? snapshot : null, simulation);
+            bool present = tvs.Count > 0;
+            absentSeen = readable && !present ? absentSeen + 1 : 0;
             ConsoleProbeStep step = ConsoleStartupProbePolicy.Next(probe, maxProbes, readable, present, absentSeen, absentConfirmations);
             if (step == ConsoleProbeStep.Present) return new Result(true, true, tvs[0].DisplayId, last);
             if (step is ConsoleProbeStep.Absent or ConsoleProbeStep.GiveUp) break;

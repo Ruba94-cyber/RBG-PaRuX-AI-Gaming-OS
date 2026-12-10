@@ -1,3 +1,14 @@
+## 2026-12-10 -- Use complete display evidence for the chosen-TV startup
+
+- This commit (base `2e14818`) keeps an incomplete read from
+  determining TV presence or absence. An interrupted read resets
+  the consecutive-absence count and cannot overwrite the last
+  complete topology. The startup cap, existing consent and separate
+  hot-plug behavior are unchanged.
+- Six explicitly named inert startup cases and seven plan contracts
+  passed. The baseline reproduced three premature or incorrect
+  decisions. Physical TV, WinUI and Playnite: NOT RUN.
+
 ## 2026-12-10 -- Use dispatched final evidence for reference stream accounting
 
 - This commit (base `3b9131d`) derives comparable decode evidence
