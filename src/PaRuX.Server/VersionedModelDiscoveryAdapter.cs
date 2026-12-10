@@ -100,7 +100,7 @@ internal sealed class VersionedModelDiscoveryAdapter : IModelDiscoveryProvider
                 size = value;
             }
             string key = ModelDiscoveryIdentity.Key(repoId!, revision, path);
-            if (!seen.Add(key)) continue;
+            if (!seen.Add(key)) throw new ModelDiscoveryFetchException("invalid_feed");
             result.Add(new ModelDiscoveryCandidate
             {
                 Key = key, RepoId = repoId!, Revision = revision, RepoFilePath = path,

@@ -113,7 +113,8 @@ internal sealed class ModelDiscoveryService
                     candidate.LastSeenUtc = now;
                     var probe = new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { candidate } };
                     ModelDiscoveryCatalogStore.Validate(probe);
-                    if (!nextCandidates.TryAdd(candidate.Key, candidate)) continue;
+                    if (!nextCandidates.TryAdd(candidate.Key, candidate))
+                        throw new InvalidDataException("The discovery feed repeats an exact Candidate identity.");
                     if (previous.TryGetValue(candidate.Key, out ModelDiscoveryCandidate? old))
                     {
                         candidate.FirstSeenUtc = old.FirstSeenUtc;

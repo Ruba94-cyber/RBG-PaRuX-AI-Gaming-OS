@@ -1,3 +1,24 @@
+## 2026-12-10 -- Reject repeated exact model discovery identities
+
+- This commit (base `7b5a75a1`) rejects duplicate
+  exact runnable GGUF paths in the bounded publisher
+  scan, not different paths or case variants. Broader
+  cohorts retain independent valid repositories; a
+  failed explicit refresh keeps the previous catalogue.
+  Versioned feeds and Core refuse repeated exact keys.
+- 21 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Five new cases
+  failed on the baseline, and nine adjacent cohort checks
+  still passed. Four C# sources parsed cleanly. The exact
+  store was tested with inert responses, not a live feed,
+  actual download, or native runtime.
+- The validation guard interrupted the broad coverage
+  attempt on a reported external telemetry connection.
+  No valid broad verdict or replacement coverage was
+  produced. The last valid diagnostic remains historical;
+  do not retry the broad run until a verified no-egress
+  environment is available.
+
 ## 2026-12-10 -- Withhold ambiguous explicit remote token costs
 
 - This commit (base `1d23d90a`) rejects duplicate

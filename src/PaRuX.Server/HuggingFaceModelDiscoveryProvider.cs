@@ -195,6 +195,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                      tag.GetString() is not { Length: > 0 and <= 128 }))))
             throw new ModelDiscoveryFetchException("invalid_repository_details");
         int before = candidates.Count;
+        var seenGgufPaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement sibling in siblings.EnumerateArray().Take(MaxFilesPerRepository))
         {
             string? path = ReadString(sibling, "rfilename", 512);
@@ -203,6 +204,13 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
                 continue;
             }
+            // Fingerprint each runnable exact publisher path at most once. Do this before
+            // parsing file metadata: an invalid duplicate must not leave the other row trusted.
+            bool runnableGguf = path!.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+                && !IsCompanionOrDraftGguf(path);
+            if (runnableGguf && !seenGgufPaths.Add(path))
+                throw new ModelDiscoveryFetchException("invalid_feed");
+
             JsonElement lfs = sibling.TryGetProperty("lfs", out JsonElement value) ? value : default;
             string? sha256 = ModelDiscoveryIdentity.NormalizeSha256(ReadString(lfs, "sha256", 72));
             string? oid = ModelDiscoveryIdentity.NormalizeSha256(ReadString(lfs, "oid", 72));
@@ -218,8 +226,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 continue;
             }
 
-            if (!path!.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) continue;
-            if (IsCompanionOrDraftGguf(path)) continue;
+            if (!runnableGguf) continue;
             long? size = entrySize ?? lfsSize;
             candidates.Add(new ModelDiscoveryCandidate
             {
