@@ -92,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.12)
             if self.mode == 'reasoning':
                 self.event({'choices': [{'delta': {'reasoning_content': 'reason first'}}]})
-            self.event({'choices': [{'delta': {'content': 'Answer '}}]})
+            self.event({'model': requested_model, 'choices': [{'delta': {'content': 'Answer '}}]})
             time.sleep(.10 if slower else .03)
             self.event({'choices': [{'delta': {'content': 'complete.'}}]})
             completion = {'usage_string': '10', 'usage_budget': 17}.get(self.mode, 10)

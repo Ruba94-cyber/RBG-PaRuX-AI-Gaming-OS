@@ -2,7 +2,8 @@
 <#
 Reference-grade OpenAI-compatible streaming benchmark.
 Never treats SSE chunks as tokens. Exact decode tok/s requires visible output, a non-truncated
-finish reason, explicit usage, explicit zero reasoning-token usage and no reasoning deltas.
+finish reason, explicit usage, explicit zero reasoning-token usage, no reasoning deltas,
+and the requested model ID reported by the provider in the same response.
 Responses that do not satisfy those conditions are INCONCLUSIVE, never estimated.
 AssertProvider requires an operator-attested parity manifest: artifact bytes are locally re-hashed
 and each provider must attest endpointSha256 as the SHA-256 of the UTF-8 normalized chat request URL
@@ -93,10 +94,11 @@ function Get-ReferenceChatUri([object]$Case) {
 # Decode only dispatched one-data OpenAI SSE message events. The transport is
 # supplied separately so this exact evidence path can be tested without sockets.
 function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
-    [System.Diagnostics.Stopwatch]$Clock, [int]$TokenLimit, [int]$DeadlineSeconds) {
+    [System.Diagnostics.Stopwatch]$Clock, [int]$TokenLimit, [int]$DeadlineSeconds, [string]$ExpectedModel = '') {
     $outcome = @{
         firstMs = $null; lastVisibleMs = $null; completionTokens = $null; reasoningTokens = $null
         reasoningObserved = $false; finishReason = $null; usageConflict = $false; invalidStream = $false
+        modelIdentityRequired = $ExpectedModel.Length -gt 0; matchingModelObserved = $false; modelIdentityConflict = $false
         text = [System.Text.StringBuilder]::new()
     }
     $eventName = ''
@@ -141,6 +143,14 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
         if ((Has-Property $chunk 'error') -and $null -ne $chunk.error) {
             $outcome.invalidStream = $true
             continue
+        }
+
+        $matchesModel = $false
+        if ($outcome.modelIdentityRequired -and (Has-Property $chunk 'model')) {
+            if ($chunk.model -is [string] -and
+                [string]::Equals($chunk.model, $ExpectedModel, [StringComparison]::Ordinal)) {
+                $matchesModel = $true
+            } else { $outcome.modelIdentityConflict = $true }
         }
 
         $choice = $null
@@ -206,6 +216,13 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
             } else { $outcome.finishReason = $reported }
         }
 
+        if ($matchesModel -and ($content.Length -gt 0 -or
+                ((Has-Property $choice 'finish_reason') -and $choice.finish_reason -is [string] -and
+                    -not [string]::IsNullOrWhiteSpace($choice.finish_reason)) -or
+                ((Has-Property $chunk 'usage') -and (Has-Property $chunk.usage 'completion_tokens')))) {
+            $outcome.matchingModelObserved = $true
+        }
+
         if (Has-Property $chunk 'usage') {
             $usage = $chunk.usage
             if (Has-Property $usage 'completion_tokens') {
@@ -266,7 +283,7 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
             try {
                 $reader = [System.IO.StreamReader]::new($stream)
                 try {
-                    $evidence = Read-ReferenceSseEvidence $reader $clock $TokenLimit $TimeoutSeconds
+                    $evidence = Read-ReferenceSseEvidence $reader $clock $TokenLimit $TimeoutSeconds ([string]$Case.Model)
                 } finally { $reader.Dispose() }
             } finally { $stream.Dispose() }
         } finally { $response.Dispose() }
@@ -294,6 +311,13 @@ function Build-ReferenceSample([hashtable]$Evidence, [System.Diagnostics.Stopwat
         $completionTokens = $null
         $reasoningTokens = $null
         $inconclusiveReason = 'provider stream did not contain unambiguous dispatched evidence'
+    } elseif ($evidence.modelIdentityRequired -and
+            ($evidence.modelIdentityConflict -or -not $evidence.matchingModelObserved)) {
+        $completionTokens = $null
+        $reasoningTokens = $null
+        $inconclusiveReason = if ($evidence.modelIdentityConflict) {
+            'provider response model disagreed with the requested model ID or was malformed'
+        } else { 'provider response did not identify the requested model in completion evidence' }
     } elseif ($evidence.usageConflict -or ($null -ne $completionTokens -and $null -ne $reasoningTokens -and
             $reasoningTokens -gt $completionTokens)) {
         $completionTokens = $null
@@ -322,6 +346,10 @@ function Build-ReferenceSample([hashtable]$Evidence, [System.Diagnostics.Stopwat
     return [pscustomobject]@{
         comparable = ($null -eq $inconclusiveReason)
         inconclusiveReason = $inconclusiveReason
+        responseModelEvidence = if (-not $evidence.modelIdentityRequired) { 'not-checked' }
+            elseif ($evidence.modelIdentityConflict) { 'contradictory' }
+            elseif ($evidence.matchingModelObserved) { 'matched' }
+            else { 'not-observed' }
         totalMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 2)
         ttftMs = [Math]::Round([double]$firstMs, 2)
         lastVisibleMs = [Math]::Round([double]$lastVisibleMs, 2)
@@ -927,7 +955,7 @@ foreach ($name in $report.providers.Keys) {
     $null = $md.AppendLine("| $name | $($entry.model) | $($entry.firstRequestMs) | $($entry.medianTtftMs) | $($entry.p95TtftMs) | $($entry.medianLastVisibleMs) | $($entry.p95LastVisibleMs) | $($entry.medianOutputCharsPerSecond) | $($entry.medianCompletionTokensPerSecondEndToEnd) | $exactText | $comparableText |")
 }
 $null = $md.AppendLine()
-$null = $md.AppendLine("First request does not prove a cold model load, and this script does not independently unload or verify a provider's warm/cold cache state. TTFT is request-submit to the first non-empty visible content delta; last-visible is request-submit to the last non-empty visible content delta and is distinct from stream closure. p95 is smoke-only below 20 repeated samples; 20 is a minimum sample-count floor, not a statistical confidence guarantee, and AssertProvider requires at least 20 repetitions. The stream-derived decode rate uses provider-reported token totals, not individual token timestamps. It requires visible output, a dispatched stop finish, consistent integer usage for the last generated output, explicit reasoning_tokens=0 and no reasoning deltas; otherwise it is withheld as inconclusive. End-to-end token throughput includes all valid reported completion tokens. Quality must be assessed separately from the saved outputs; this report alone cannot prove superiority.")
+$null = $md.AppendLine("First request does not prove a cold model load, and this script does not independently unload or verify a provider's warm/cold cache state. TTFT is request-submit to the first non-empty visible content delta; last-visible is request-submit to the last non-empty visible content delta and is distinct from stream closure. p95 is smoke-only below 20 repeated samples; 20 is a minimum sample-count floor, not a statistical confidence guarantee, and AssertProvider requires at least 20 repetitions. The stream-derived decode rate uses provider-reported token totals, not individual token timestamps. It requires visible output, a dispatched stop finish, consistent integer usage for the last generated output, explicit reasoning_tokens=0, no reasoning deltas and the requested model ID observed without contradiction in the same response; otherwise it is withheld as inconclusive. End-to-end token throughput includes all valid reported completion tokens. Quality must be assessed separately from the saved outputs; this report alone cannot prove superiority.")
 $mdPath = Join-Path $OutputDirectory 'reference-stream-benchmark.md'
 $md.ToString() | Set-Content -Path $mdPath -Encoding UTF8
 

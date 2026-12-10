@@ -22,9 +22,9 @@ $usage = 'data: {"choices":[],"usage":{"completion_tokens":9,"completion_tokens_
 $newUsage = $usage.Replace(':9', ':11')
 $done = "data: [DONE]`n`n"
 
-function Observe([string]$Source) {
+function Observe([string]$Source, [string]$ExpectedModel = '') {
     $reader = [System.IO.StringReader]::new($Source)
-    try { Read-ReferenceSseEvidence $reader ([System.Diagnostics.Stopwatch]::StartNew()) 64 5 }
+    try { Read-ReferenceSseEvidence $reader ([System.Diagnostics.Stopwatch]::StartNew()) 64 5 $ExpectedModel }
     finally { $reader.Dispose() }
 }
 
@@ -101,3 +101,32 @@ foreach ($case in $cases.GetEnumerator()) {
 $role = 'data: {"choices":[{"delta":{"role":"assistant","content":null,"refusal":"","audio":{}}}]}' + "`n`n"
 $sample = Build-ReferenceSample (Observe ($role + $visible + $stop + $usage + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
 Assert-Case ($sample.comparable -and $sample.output -ceq 'sample') 'ordinary role delta and empty placeholders remain neutral'
+
+$exactVisible = $visible.Replace('"choices"', '"model":"fixture-exact","choices"')
+$exactUsage = $usage.Replace('"choices"', '"model":"fixture-exact","choices"')
+foreach ($reply in @(
+    ($exactVisible + $stop + $usage),
+    ($visible + $stop + $exactUsage)
+)) {
+    $sample = Build-ReferenceSample (Observe ($reply + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+    Assert-Case ($sample.comparable -and $sample.exactTokensPerSecond -gt 0 -and
+        $sample.responseModelEvidence -ceq 'matched') 'reported completion model matches exact request'
+}
+
+$identityCases = [ordered]@{
+    'missing model' = $visible + $stop + $usage
+    'case-only disagreement' = $exactVisible.Replace('fixture-exact', 'Fixture-exact') + $stop + $usage
+    'other model after an exact report' = $exactVisible + $stop + $exactUsage.Replace('fixture-exact', 'other-model')
+    'malformed model after an exact report' = $exactVisible + $stop + $exactUsage.Replace('"fixture-exact"', 'null')
+    'model in custom event only' = $visible + $stop + $usage + "event: custom`n" + $exactUsage
+    'model in unrelated metadata only' = $visible + $stop + $usage + 'data: {"model":"fixture-exact"}' + "`n`n"
+}
+foreach ($entry in $identityCases.GetEnumerator()) {
+    $sample = Build-ReferenceSample (Observe ($entry.Value + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+    $expectedEvidence = if ($entry.Key -in ('case-only disagreement', 'other model after an exact report',
+            'malformed model after an exact report')) { 'contradictory' } else { 'not-observed' }
+    Assert-Case (-not $sample.comparable -and $null -eq $sample.exactTokensPerSecond -and
+        $sample.responseModelEvidence -ceq $expectedEvidence -and
+        $null -eq $sample.completionTokensPerSecondEndToEnd -and $sample.output -ceq 'sample' -and
+        $sample.inconclusiveReason -like 'provider response*') $entry.Key
+}

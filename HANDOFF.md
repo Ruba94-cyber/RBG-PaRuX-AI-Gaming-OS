@@ -1,3 +1,12 @@
+## 2026-12-10 -- Require reported model identity for comparable reference results
+
+- This commit (base `32b0d62`) checks exact model ID in dispatched
+  completion evidence and records matched, missing or contradictory
+  identity without treating visible timing as comparable token speed.
+- Thirty-one named inert PowerShell checks and seven plan contracts
+  passed. The Python fixture parsed; socket-backed integration,
+  real providers, matched Windows benchmark and hardware: NOT RUN.
+
 ## 2026-12-10 -- Set the video clip start from a fixed end and duration
 
 - This commit (base `f1e916e`) adds the reverse duration control in
