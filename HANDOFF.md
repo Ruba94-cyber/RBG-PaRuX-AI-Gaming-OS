@@ -1,3 +1,14 @@
+## 2026-12-10 -- Do not attribute a PASS to an unbound Computer Use receipt
+
+- This commit (base `f007969`) binds the receipt line's reported
+  verdict to the already-existing verification of the exact task
+  and run signature. Historical status stays readable, and the
+  receipt remains an observation if that provenance is absent.
+  No action permission or independent effect claim is added.
+- Five explicitly named in-memory presenter cases and seven plan
+  contracts passed. Native WinUI/CNG and independent event effect
+  validation: NOT RUN.
+
 ## 2026-12-10 -- Refuse incomplete or ambiguous runtime fingerprints
 
 - This commit (base `13ef6e0`) admits a measured host only with an

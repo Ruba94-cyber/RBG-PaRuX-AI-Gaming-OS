@@ -59,7 +59,7 @@ public sealed class ComputerUseGuiReceiptPresenterTests
         Assert.Contains("independent goal verification required", pending);
 
         string? passed = ComputerUseGuiReceiptPresenter.BuildLine(
-            "computer-use", Receipt(), "completed", "pass");
+            "computer-use", Receipt(), "completed", "pass", boundRunSignatureVerified: true);
         Assert.NotNull(passed);
         Assert.Contains("goal verifier reports PASS", passed);
 
@@ -72,6 +72,16 @@ public sealed class ComputerUseGuiReceiptPresenterTests
             "computer-use", Receipt(), "completed", "unverified");
         Assert.NotNull(unverified);
         Assert.DoesNotContain("reports PASS", unverified);
+    }
+
+    [Fact]
+    public void Reported_pass_is_not_attributed_to_a_receipt_without_current_signed_run_provenance()
+    {
+        string? line = ComputerUseGuiReceiptPresenter.BuildLine(
+            "computer-use", Receipt(), "completed", "pass");
+        Assert.NotNull(line);
+        Assert.Contains("independent goal verification required", line);
+        Assert.DoesNotContain("reports PASS", line);
     }
 
     [Theory]

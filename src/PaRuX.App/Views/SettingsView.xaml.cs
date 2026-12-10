@@ -6951,6 +6951,13 @@ namespace PaRuX.Views
                 bool executorSignatureVerified = receiptJson is not null
                     && task.ComputerUseRunId is Guid expectedRun
                     && WindowsComputerUseReceiptKey.TryVerify(task.Id, expectedRun, receiptJson, out hasActionSet);
+                // Keep historical task status readable, but do not attribute a
+                // reported PASS to this receipt without its exact task/run signature.
+                if (executorSignatureVerified
+                    && string.Equals(task.Status, AgentTaskStatus.Completed, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(task.VerificationStatus, "pass", StringComparison.OrdinalIgnoreCase))
+                    guiReceiptLine = ComputerUseGuiReceiptPresenter.BuildLine(task.Role, receiptJson, task.Status,
+                        task.VerificationStatus, boundRunSignatureVerified: true) ?? guiReceiptLine;
                 guiReceiptLine += executorSignatureVerified
                     ? T(" · Local executor signature verified (not goal proof)", " · Firma dell'esecutore locale verificata (non prova dell'esito)")
                     : T(" · Local executor signature unverified", " · Firma dell'esecutore locale non verificata");

@@ -16,7 +16,8 @@ namespace PaRuX.Services
 
         internal static string? BuildLine(
             string? role, string? resultJson,
-            string? taskStatus = null, string? verificationStatus = null)
+            string? taskStatus = null, string? verificationStatus = null,
+            bool boundRunSignatureVerified = false)
         {
             if (!string.Equals(role, "computer-use", StringComparison.OrdinalIgnoreCase)
                 // Older Core builds may retain a preceding run receipt while a retry is active.
@@ -95,9 +96,9 @@ namespace PaRuX.Services
                 };
                 if (status.Length == 0) return null;
                 // The receipt alone never says PASS. A later PASS may be
-                // shown only when supplied by the orchestrator's separate,
-                // authoritative terminal status and verifier result.
-                if (ready && string.Equals(taskStatus, "completed",
+                // shown only when the reported verdict has current, locally
+                // verified run provenance. This still does not prove OS effects.
+                if (ready && boundRunSignatureVerified && string.Equals(taskStatus, "completed",
                         StringComparison.OrdinalIgnoreCase)
                     && string.Equals(verificationStatus, "pass",
                         StringComparison.OrdinalIgnoreCase))
