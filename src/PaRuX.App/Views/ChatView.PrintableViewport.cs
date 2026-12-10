@@ -70,6 +70,15 @@ public sealed partial class ChatView
             IsEnabled = canPick
         };
         AutomationProperties.SetAutomationId(pick, "Chat_Printable_PickHole");
+        var ruler = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
+        {
+            Content = T("Measure projected distance", "Misura distanza proiettata")
+        };
+        AutomationProperties.SetAutomationId(ruler, "Chat_Printable_XYRuler");
+        AutomationProperties.SetHelpText(ruler, T("Select two points in top view. Measures only the XY projection, not the surface.",
+            "Scegli due punti nella vista dall’alto. Misura solo la proiezione XY, non la superficie."));
+        var measurement = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(measurement, "Chat_Printable_XYRuler_Result");
         var move = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = T("Move view", "Sposta vista") };
         AutomationProperties.SetAutomationId(move, "Chat_Printable_MoveView");
         AutomationProperties.SetHelpText(move, T("Turn on, then drag the model or use arrow keys here.",
@@ -86,6 +95,8 @@ public sealed partial class ChatView
         content.Children.Add(toolbar);
         content.Children.Add(pick);
         content.Children.Add(selection);
+        content.Children.Add(ruler);
+        content.Children.Add(measurement);
         content.Children.Add(yaw);
         content.Children.Add(pitch);
         content.Children.Add(zoom);
@@ -100,7 +111,8 @@ public sealed partial class ChatView
         {
             XamlRoot = scope.Root,
             Title = T("Inspect and edit this STL", "Esamina e modifica questo STL"),
-            Content = content,
+            Content = new ScrollViewer { Content = content, MaxHeight = 480,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
             PrimaryButtonText = T("Add a hole…", "Aggiungi un foro…"),
             SecondaryButtonText = T("Change height…", "Modifica altezza…"),
             CloseButtonText = T("Done", "Fine"),
@@ -110,6 +122,7 @@ public sealed partial class ChatView
         bool pending = false, closed = false;
         uint? pointerId = null;
         Vector2? picked = null;
+        PrintableStlViewport.TopRuler rulerSelection = default;
         PrintableStlViewport.AxisView? axisView = null;
         bool IsTopView() => axisView is null && yaw.Value == 0 && pitch.Value == 0;
         Vector2 pan = default;
@@ -138,10 +151,32 @@ public sealed partial class ChatView
             selection.Visibility = Visibility.Collapsed;
             Invalidate();
         };
+        ruler.Checked += (_, _) =>
+        {
+            pick.IsChecked = false;
+            pick.IsEnabled = false;
+            move.IsChecked = false;
+            SetView(0, 0, resetFraming: false);
+            dialog.IsPrimaryButtonEnabled = false;
+            dialog.IsSecondaryButtonEnabled = false;
+            measurement.Visibility = Visibility.Visible;
+            ShowMeasurement();
+        };
+        ruler.Unchecked += (_, _) =>
+        {
+            rulerSelection = default;
+            measurement.Visibility = Visibility.Collapsed;
+            pick.IsEnabled = canPick;
+            dialog.IsPrimaryButtonEnabled = pick.IsChecked != true || picked.HasValue;
+            dialog.IsSecondaryButtonEnabled = true;
+            Invalidate();
+        };
         move.Checked += (_, _) =>
         {
             if (pick.IsChecked == true)
                 selection.Text = T("Turn off Move view to pick a hole center.", "Disattiva Sposta vista per scegliere il centro del foro.");
+            if (ruler.IsChecked == true)
+                measurement.Text = T("Turn off Move view to select measurement points.", "Disattiva Sposta vista per scegliere i punti della misura.");
         };
         move.Unchecked += (_, _) =>
         {
@@ -149,6 +184,7 @@ public sealed partial class ChatView
                 selection.Text = picked is { } position
                     ? FormattableString.Invariant($"X={position.X:0.#} · Y={position.Y:0.#} mm")
                     : T("Click inside the model in top view.", "Tocca il modello nella vista dall’alto.");
+            if (ruler.IsChecked == true) ShowMeasurement();
         };
         move.PreviewKeyDown += (_, e) =>
         {
@@ -159,6 +195,21 @@ public sealed partial class ChatView
         image.PointerPressed += (_, e) =>
         {
             if (pointerId.HasValue) return;
+            if (move.IsChecked != true && ruler.IsChecked == true && IsTopView())
+            {
+                if (!scope.IsCurrent()) return;
+                var point = e.GetCurrentPoint(image).Position;
+                if (scene.PickTopProjected(width, height, (float)zoom.Value, point.X, point.Y, pan) is { } location)
+                {
+                    rulerSelection = rulerSelection.Add(location);
+                    ShowMeasurement();
+                    Invalidate();
+                }
+                else measurement.Text = T("Choose a point inside the model’s projected bounds.",
+                    "Scegli un punto dentro i limiti della proiezione del modello.");
+                e.Handled = true;
+                return;
+            }
             if (move.IsChecked != true && pick.IsChecked == true && IsTopView())
             {
                 var point = e.GetCurrentPoint(image).Position;
@@ -219,7 +270,7 @@ public sealed partial class ChatView
         }
         finally { closed = true; }
 
-        if (!scope.IsCurrent()) return;
+        if (!scope.IsCurrent() || ruler.IsChecked == true) return;
         if (choice == ContentDialogResult.Primary)
         {
             if (pick.IsChecked == true && !picked.HasValue) return;
@@ -247,9 +298,38 @@ public sealed partial class ChatView
                 int x = (int)MathF.Round(pixel.X), y = (int)MathF.Round(pixel.Y);
                 for (int d = -6; d <= 6; d++) { Mark(x + d, y); Mark(x, y + d); }
             }
+            if (ruler.IsChecked == true && IsTopView())
+            {
+                DrawRulerPoint(rulerSelection.First);
+                DrawRulerPoint(rulerSelection.Second);
+            }
             using Stream pixels = bitmap.PixelBuffer.AsStream();
             pixels.Write(frame, 0, frame.Length);
             bitmap.Invalidate();
+        }
+
+        void DrawRulerPoint((double X, double Y)? point)
+        {
+            if (point is not { } p) return;
+            Vector2 pixel = scene.ProjectTop(width, height, (float)zoom.Value, new((float)p.X, (float)p.Y), pan);
+            int x = (int)MathF.Round(pixel.X), y = (int)MathF.Round(pixel.Y);
+            for (int d = -6; d <= 6; d++) { Mark(x + d, y); Mark(x, y + d); }
+        }
+
+        void ShowMeasurement()
+        {
+            string label = T("Projected XY only, not a surface measurement.", "Solo proiezione XY, non una misura sulla superficie.");
+            if (rulerSelection.Measure() is { } measure)
+            {
+                string dimensions = FormattableString.Invariant(
+                    $"≈ {measure.Distance:0.0} mm · |ΔX| {measure.XSpan:0.0} mm · |ΔY| {measure.YSpan:0.0} mm");
+                measurement.Text = dimensions + "\n" + label + " "
+                    + T("Select another first point to measure again.", "Scegli un nuovo primo punto per misurare ancora.");
+            }
+            else
+                measurement.Text = (rulerSelection.First is null
+                    ? T("Select the first point.", "Scegli il primo punto.")
+                    : T("Select the second point.", "Scegli il secondo punto.")) + " " + label;
         }
 
         void Mark(int x, int y)
@@ -269,6 +349,7 @@ public sealed partial class ChatView
         void ApplyOrientation()
         {
             if (!IsTopView() && pick.IsChecked == true) pick.IsChecked = false;
+            if (!IsTopView() && ruler.IsChecked == true) ruler.IsChecked = false;
             Invalidate();
         }
 

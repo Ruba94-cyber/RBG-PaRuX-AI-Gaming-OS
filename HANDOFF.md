@@ -1,3 +1,12 @@
+## 2026-12-10 -- Measure projected distances in the local STL preview
+
+- This commit (base `2e2120c`) adds a separate two-point
+  top-view ruler bounded to the model XY projection. It can
+  inspect preview-only content without offering any edit.
+- Nine named inert geometry/source checks and seven plan contracts
+  passed. The desktop source parsed; native pointer, runtime
+  preview, device DPI and physical printing: NOT RUN.
+
 ## 2026-12-10 -- Pause readings for an exact retained local source
 
 - This commit (base `5fbeeb8`) adds owner-bound pause and resume

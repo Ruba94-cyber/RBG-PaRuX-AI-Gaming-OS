@@ -7,6 +7,74 @@ namespace PaRuX.Server.Tests;
 
 public sealed class PrintableStlViewportTests
 {
+    [Theory]
+    [InlineData(0.65f)]
+    [InlineData(1f)]
+    [InlineData(2.5f)]
+    public void Ruler_measures_top_projection_after_zoom_and_pan_without_editing_stl_bytes(float zoom)
+    {
+        const int width = 420, height = 288;
+        byte[] source = Mesh().Stl, original = source.ToArray();
+        var scene = PrintableStlViewport.Read(source);
+        var pan = new Vector2(17, -11);
+        Vector2 a = scene.ProjectTop(width, height, zoom, new(1, -3), pan);
+        Vector2 b = scene.ProjectTop(width, height, zoom, new(4, 1), pan);
+        var ruler = new PrintableStlViewport.TopRuler();
+        Assert.Null(ruler.Measure());
+        var first = scene.PickTopProjected(width, height, zoom, a.X, a.Y, pan);
+        Assert.NotNull(first);
+        ruler = ruler.Add(first!.Value);
+        Assert.Null(ruler.Measure());
+        var second = scene.PickTopProjected(width, height, zoom, b.X, b.Y, pan);
+        Assert.NotNull(second);
+        ruler = ruler.Add(second!.Value);
+        var measured = ruler.Measure()!.Value;
+        Assert.InRange(measured.Distance, 4.9999, 5.0001);
+        Assert.InRange(measured.XSpan, 2.9999, 3.0001);
+        Assert.InRange(measured.YSpan, 3.9999, 4.0001);
+        Assert.Equal(original, source);
+        ruler = ruler.Add(second.Value);
+        Assert.Equal(second, ruler.First);
+        Assert.Null(ruler.Measure());
+    }
+
+    [Fact]
+    public void Ruler_respects_viewport_bounds_without_relaxing_the_edit_coordinates()
+    {
+        const int width = 420, height = 288;
+        var scene = PrintableStlViewport.FromGlbMesh(
+            [new(-120, 0, 0), new(120, 0, -40), new(0, 1, 0)], [0, 1, 2]);
+        Vector2 target = scene.ProjectTop(width, height, 1, new(110, 0));
+        Assert.Null(scene.PickTop(width, height, 1, target.X, target.Y));
+        Assert.InRange(scene.PickTopProjected(width, height, 1, target.X, target.Y)!.Value.X, 109.9999, 110.0001);
+        Assert.Null(scene.PickTopProjected(width, height, 1, -1, 100));
+        Assert.Null(scene.PickTopProjected(width, height, float.PositiveInfinity, 100, 100));
+        Assert.Null(scene.PickTopProjected(width, height, 1, double.NaN, 100));
+        var beyond = scene.ProjectTop(width, height, 1, new(121, 0));
+        Assert.Null(scene.PickTopProjected(width, height, 1, beyond.X, beyond.Y));
+    }
+
+    [Fact]
+    public void Chat_top_ruler_is_a_separate_read_only_interaction()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.PrintableViewport.cs"));
+        int enter = view.IndexOf("ruler.Checked +=", StringComparison.Ordinal);
+        int leave = view.IndexOf("ruler.Unchecked +=", StringComparison.Ordinal);
+        Assert.True(enter >= 0 && leave > enter);
+        Assert.Contains("pick.IsEnabled = false", view[enter..leave]);
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = false", view[enter..leave]);
+        Assert.Contains("dialog.IsSecondaryButtonEnabled = false", view[enter..leave]);
+        int pickStart = view.IndexOf("scene.PickTopProjected(", StringComparison.Ordinal);
+        int editStart = view.IndexOf("scene.PickTop(", StringComparison.Ordinal);
+        Assert.True(pickStart >= 0 && editStart > pickStart);
+        Assert.DoesNotContain("ShowPrintableRevisionAsync", view[pickStart..editStart]);
+        Assert.Contains("if (!scope.IsCurrent() || ruler.IsChecked == true) return;", view);
+        Assert.Contains("Projected XY only, not a surface measurement.", view);
+    }
+
     [Fact]
     public void Preview_read_cancels_after_one_bounded_read_without_probing_the_tail()
     {

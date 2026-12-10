@@ -176,16 +176,40 @@ internal sealed class PrintableStlViewport
 
     internal Vector2? PickTop(int width, int height, float zoom, double pixelX, double pixelY, Vector2 pan = default)
     {
+        if (PickTopProjected(width, height, zoom, pixelX, pixelY, pan) is not { } point
+            || Math.Abs(point.X) > 90 || Math.Abs(point.Y) > 90)
+            return null;
+        return new((float)Math.Round(point.X, 1), (float)Math.Round(point.Y, 1));
+    }
+
+    /// <summary>Projected XY offset from the bounds center. This does not intersect the surface or prove material exists.</summary>
+    internal (double X, double Y)? PickTopProjected(
+        int width, int height, float zoom, double pixelX, double pixelY, Vector2 pan = default)
+    {
         if (width <= 0 || height <= 0 || !float.IsFinite(zoom)
             || !double.IsFinite(pixelX) || !double.IsFinite(pixelY)
             || pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height)
             return null;
         float scale = Scale(width, height, zoom);
+        if (!float.IsFinite(scale) || scale <= 0) return null;
         pan = ClampPan(width, height, pan);
         double x = (pixelX - width / 2.0 - pan.X) / scale, y = (height / 2.0 + pan.Y - pixelY) / scale;
-        if (Math.Abs(x) > Math.Min(SizeMm.X / 2, 90) || Math.Abs(y) > Math.Min(SizeMm.Y / 2, 90))
+        if (Math.Abs(x) > SizeMm.X / 2 || Math.Abs(y) > SizeMm.Y / 2)
             return null;
-        return new((float)Math.Round(x, 1), (float)Math.Round(y, 1));
+        return (x, y);
+    }
+
+    internal readonly record struct TopRuler((double X, double Y)? First = null, (double X, double Y)? Second = null)
+    {
+        internal TopRuler Add((double X, double Y) point) =>
+            First is not null && Second is null ? new(First, point) : new(First: point);
+
+        internal (double Distance, double XSpan, double YSpan)? Measure()
+        {
+            if (First is not { } a || Second is not { } b) return null;
+            double x = Math.Abs(b.X - a.X), y = Math.Abs(b.Y - a.Y);
+            return (Math.Sqrt(x * x + y * y), x, y);
+        }
     }
 
     internal Vector2 ProjectTop(int width, int height, float zoom, Vector2 offset, Vector2 pan = default)
