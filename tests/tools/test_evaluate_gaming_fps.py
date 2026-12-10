@@ -117,6 +117,80 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         code, result = self.invoke()
         self.assertEqual(0, code)
         self.assertEqual("NOT SUPPLIED", result["capture_receipt_binding"])
+        self.assertNotIn("attempt_summary", result)
+
+    def declare_attempts(self):
+        self.bind_receipts()
+        self.data.update(version=3, attempts=[
+            {"id": pair["id"], "first": ("baseline", "parux")[index % 2], "outcome": "captured"}
+            for index, pair in enumerate(self.data["pairs"])
+        ])
+
+    def test_complete_alternating_attempts_preserve_strict_capture_gate(self):
+        self.declare_attempts()
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        self.assertEqual("PASS", result["status"])
+        self.assertEqual(5, result["attempt_summary"]["declared_attempts"])
+        self.assertEqual([], result["attempt_summary"]["uncaptured_pair_ids"])
+        self.assertIn("cannot be detected", result["attempt_summary"]["scope"])
+
+    def test_uncaptured_attempt_prevents_pass_even_with_five_valid_pairs(self):
+        self.declare_attempts()
+        self.data["attempts"].append({"id": "blocked-attempt", "first": "parux", "outcome": "not-captured"})
+        code, result = self.invoke()
+        self.assertEqual(2, code)
+        self.assertEqual("INCOMPLETE", result["status"])
+        self.assertEqual(5, result["paired_summary"]["valid_pairs"])
+        self.assertEqual(["blocked-attempt"], result["attempt_summary"]["uncaptured_pair_ids"])
+
+    def test_all_uncaptured_attempts_report_no_measured_statistics(self):
+        self.declare_attempts()
+        self.data["pairs"] = []
+        for attempt in self.data["attempts"]:
+            attempt["outcome"] = "not-captured"
+        code, result = self.invoke()
+        self.assertEqual(2, code)
+        self.assertEqual("INCOMPLETE", result["status"])
+        self.assertEqual(0, result["paired_summary"]["valid_pairs"])
+        self.assertIsNone(result["paired_summary"]["fps_loss_percent"])
+        self.assertIsNone(result["paired_summary"]["p99_interval_change_percent"])
+
+    def test_attempt_order_and_pair_binding_are_strict(self):
+        self.declare_attempts()
+        original = copy.deepcopy(self.data)
+        first = self.data["attempts"][0]
+        self.data["attempts"][1]["first"] = first["first"]
+        self.assert_invalid("declared attempt order must alternate")
+        self.data = copy.deepcopy(original)
+        self.data["attempts"][1]["id"] = first["id"].upper()
+        self.assert_invalid("duplicate attempt ID")
+        self.data = copy.deepcopy(original)
+        self.data["attempts"][1]["id"] = "PAIR-1"
+        self.assert_invalid("exact ordered captured attempt IDs")
+        self.data = copy.deepcopy(original)
+        self.data["pairs"].reverse()
+        self.assert_invalid("exact ordered captured attempt IDs")
+
+    def test_real_gate_failure_not_hidden_by_uncaptured_attempt(self):
+        self.bind_receipts(frame_ms=45)
+        # Keep a duration-matched candidate window but reduce the average FPS beyond the limit.
+        record = self.data["pairs"][0]["parux"]
+        path = self.root / record["path"]
+        receipt_path = path.with_name("receipt.json")
+        self.capture(record, pid=102, duration=46, intervals=975)
+        receipt = json.loads(receipt_path.read_text())
+        receipt["capture"].update(sizeBytes=path.stat().st_size, sha256=record["sha256"])
+        receipt_path.write_text(json.dumps(receipt))
+        self.data.update(version=3, attempts=[
+            {"id": pair["id"], "first": ("baseline", "parux")[index % 2], "outcome": "captured"}
+            for index, pair in enumerate(self.data["pairs"])
+        ] + [{"id": "missing", "first": "parux", "outcome": "not-captured"}])
+        code, result = self.invoke()
+        self.assertEqual(1, code)
+        self.assertEqual("FAIL", result["status"])
+        self.assertEqual(["pair-0"], result["paired_summary"]["failed_pair_ids"])
+        self.assertEqual(["missing"], result["attempt_summary"]["uncaptured_pair_ids"])
 
     def test_version_two_rejects_missing_or_different_tool_and_duration_receipts(self):
         path = self.bind_receipts()

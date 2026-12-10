@@ -1,3 +1,17 @@
+## 2026-12-10 -- Track missing attempts in matched gaming evidence
+
+- This commit (base `6e35ebd`) adds an optional
+  receipt-bound version 3 PresentMon campaign manifest.
+  It records the declared alternating order and uncaptured
+  pair IDs. A measured FPS failure still fails; otherwise
+  missing captures or fewer than five measured pairs
+  cannot produce PASS. Earlier schemas remain readable.
+- All 26 offline gaming evaluator tests and seven
+  source-linked plan contracts passed. The baseline
+  rejected version 3 instead of reporting incomplete
+  evidence. Actual order and omissions are not verifiable
+  from the manifest. Native FPS capture was NOT RUN.
+
 ## 2026-12-10 -- Preserve Internet admission for fresh ExLlamaV3 pack jobs
 
 - This commit (base `0e44f47`) refuses a new ExLlamaV3

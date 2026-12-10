@@ -2,7 +2,8 @@
 """Evaluate one owner-declared matched PresentMon application-present FPS experiment offline.
 
 Invocation: python tools/validation-runs/evaluate-gaming-fps.py PATH/manifest.json
-Exit: 0 all pairs strictly <2% loss; 1 at least one valid pair fails; 2 invalid evidence.
+Exit: 0 all qualifying pairs strictly <2% loss; 1 at least one valid pair fails;
+2 invalid or incomplete evidence.
 The tool emits JSON on stdout and never captures, uploads, edits, or attests the source files.
 
 Manifest version 1 (every capture repeats its exact declared context; 5–20 pair objects):
@@ -25,6 +26,8 @@ Manifest version 2 additionally requires presentmon_sha256 and duration_seconds
 at the top level, matches each capture to its adjacent original receipt.json,
 and checks the selected chain's measured span against the requested duration.
 Version 1 remains usable for diagnostics but supplies no capture receipt evidence.
+Version 3 adds an owner-declared ordered attempts list. It records uncaptured
+pairs and requires alternating run order, without attesting to actual order.
 
 Paths are manifest-relative regular .csv files, not aliases; hashes and file identities cannot
 repeat. Optional swap_chain is per capture, because addresses are not stable across processes.
@@ -276,6 +279,26 @@ def evaluate(manifest):
         return evaluate_exact(manifest)
 
 
+def parse_attempts(attempts):
+    require(isinstance(attempts, list) and 1 <= len(attempts) <= 40,
+            "expected 1–40 declared pair attempts")
+    seen = set()
+    captured, uncaptured = [], []
+    previous_first = None
+    for attempt in attempts:
+        fields(attempt, {"id", "first", "outcome"})
+        name, first, outcome = attempt["id"], attempt["first"], attempt["outcome"]
+        require(isinstance(name, str) and PAIR_ID.fullmatch(name) and name.casefold() not in seen,
+                "invalid or duplicate attempt ID")
+        require(first in ("baseline", "parux") and first != previous_first,
+                "declared attempt order must alternate baseline and PaRuX")
+        require(outcome in ("captured", "not-captured"), "invalid attempt outcome")
+        (captured if outcome == "captured" else uncaptured).append(name)
+        seen.add(name.casefold())
+        previous_first = first
+    return captured, uncaptured
+
+
 def evaluate_exact(manifest):
     source = manifest.resolve(strict=True)
     require(stat.S_ISREG(source.stat().st_mode), "manifest must be a regular file")
@@ -283,10 +306,14 @@ def evaluate_exact(manifest):
     obj = json.loads(data.decode("utf-8-sig"), object_pairs_hook=strict_object)
     base_fields = {"version", "source_commit", "parux_artifact_sha256", "pairs"}
     version = obj.get("version") if isinstance(obj, dict) else None
-    require(type(version) is int and version in (1, 2), "unsupported manifest version")
-    fields(obj, base_fields if version == 1 else base_fields | {"presentmon_sha256", "duration_seconds"})
+    require(type(version) is int and version in (1, 2, 3), "unsupported manifest version")
+    if version >= 2:
+        base_fields |= {"presentmon_sha256", "duration_seconds"}
+    if version == 3:
+        base_fields |= {"attempts"}
+    fields(obj, base_fields)
     receipt_context = None
-    if version == 2:
+    if version >= 2:
         tool, duration = obj["presentmon_sha256"], obj["duration_seconds"]
         require(isinstance(tool, str) and HEX64.fullmatch(tool)
                 and type(duration) is int and 30 <= duration <= 180, "invalid PresentMon tool or requested duration")
@@ -295,7 +322,17 @@ def evaluate_exact(manifest):
     require(isinstance(commit, str) and HEX40.fullmatch(commit), "invalid PaRuX source commit")
     require(isinstance(digest, str) and HEX64.fullmatch(digest), "invalid PaRuX candidate artifact digest")
     records = obj["pairs"]
-    require(isinstance(records, list) and 5 <= len(records) <= 20, "expected 5–20 matched pairs")
+    require(isinstance(records, list), "expected a matched pairs list")
+    attempt_summary = None
+    if version == 3:
+        captured, uncaptured = parse_attempts(obj["attempts"])
+        require(len(records) <= 20 and all(isinstance(pair, dict) for pair in records)
+                and [pair.get("id") for pair in records] == captured,
+                "matched pairs must follow the exact ordered captured attempt IDs")
+        attempt_summary = {"declared_attempts": len(obj["attempts"]), "uncaptured_pair_ids": uncaptured,
+                           "scope": "owner-declared order and attempts; omitted attempts cannot be detected"}
+    else:
+        require(5 <= len(records) <= 20, "expected 5–20 matched pairs")
     used_ids, used_paths, used_hashes, used_files = set(), set(), set(), set()
     context = None
     results = []
@@ -337,17 +374,20 @@ def evaluate_exact(manifest):
         results.append({"id": name, "baseline": base, "parux": parux, "loss_percent": float(loss),
                         "application_present_interval_p99_change_percent": float(tail_change), "status": "PASS" if passed else "FAIL"})
     failures = [item["id"] for item in results if item["status"] == "FAIL"]
-    verdict = "FAIL" if failures else "PASS"
+    incomplete = attempt_summary is not None and (len(results) < 5 or bool(uncaptured))
+    verdict = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
 
     def spread(key):
         values = [item[key] for item in results]
-        return {"min": min(values), "median": median(values), "max": max(values)}
+        return {"min": min(values), "median": median(values), "max": max(values)} if values else None
 
     return {"status": verdict,
             "paired_summary": {"valid_pairs": len(results), "passing_pairs": len(results) - len(failures),
                                "failed_pair_ids": failures, "fps_loss_percent": spread("loss_percent"),
                                "p99_interval_change_percent": spread("application_present_interval_p99_change_percent"),
-                               "scope": "supplied valid pairs only; uncaptured or omitted attempts are not counted"}, "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
+                               "scope": "supplied valid pairs only; uncaptured or omitted attempts are not counted"},
+            **({"attempt_summary": attempt_summary} if attempt_summary is not None else {}),
+            "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
             "interval_diagnostics": "nearest-rank p95/p99 and maximum, same application-present chain; not displayed-frame time or an acceptance gate",
             "scope": "provided digest-matched captures only; build identity, provenance and capture conditions are unverified owner declarations",
             "capture_receipt_binding": "MATCHED SUPPLIED RECEIPTS" if receipt_context else "NOT SUPPLIED",
@@ -368,7 +408,7 @@ def main():
         print(json.dumps({"status": "INVALID", "error": message}))
         return 2
     print(json.dumps(result, indent=2))
-    return 0 if result["status"] == "PASS" else 1
+    return {"PASS": 0, "FAIL": 1, "INCOMPLETE": 2}[result["status"]]
 
 
 if __name__ == "__main__":

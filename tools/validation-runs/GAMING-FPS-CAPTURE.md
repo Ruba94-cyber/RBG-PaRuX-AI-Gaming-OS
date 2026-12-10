@@ -57,6 +57,26 @@ Version 1 without receipts remains diagnostic and reports `NOT SUPPLIED`.
 A receipt match does not prove which hardware, game build or PaRuX session
 actually produced the files.
 
+### Account for every declared attempt
+
+Use manifest version 3 for a campaign that records attempt order and misses.
+Keep the version 2 fields and add `"attempts"` in the order attempted:
+
+```json
+[
+  {"id": "run-01", "first": "baseline", "outcome": "captured"},
+  {"id": "run-02", "first": "parux", "outcome": "not-captured"}
+]
+```
+
+Alternate the first condition even when a capture fails. Put only complete
+pairs in `"pairs"`, in the same order and with the exact captured IDs. A
+measured pair exceeding or equaling the 2% limit still fails. Otherwise
+fewer than five measured pairs or any declared uncaptured pair yields
+`INCOMPLETE` (exit 2), with missing IDs separate from measured results.
+Versions 1 and 2 remain usable without an attempt ledger. The evaluator
+cannot detect omitted attempts or verify the actual order.
+
 ### Evaluator evidence stability
 
 The paired evaluator (`feff8925`) keeps the strict less-than-two-percent
