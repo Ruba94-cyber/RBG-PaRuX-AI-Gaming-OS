@@ -118,7 +118,17 @@ namespace PaRuX.Views
                 };
                 AutomationProperties.SetAutomationId(filePicker, "Chat_CodingTask_HunkFile");
                 foreach (string file in changed)
-                    filePicker.Items.Add(new ComboBoxItem { Content = file, Tag = file });
+                {
+                    string? display = CodingHunkReviewPlanner.FormatPickerPath(file);
+                    if (display is null)
+                    {
+                        ShowTransientStatus(GameUi.T(
+                            "A file path cannot be shown safely in this dialog. Nothing was applied.",
+                            "Non è possibile mostrare in sicurezza il percorso di un file qui. Nessuna modifica applicata."));
+                        return;
+                    }
+                    filePicker.Items.Add(new ComboBoxItem { Content = display, Tag = file });
+                }
                 filePicker.SelectedIndex = 0;
                 var chooseFile = new ContentDialog
                 {
@@ -132,8 +142,8 @@ namespace PaRuX.Views
                             new TextBlock
                             {
                                 Text = GameUi.T(
-                                    "Only existing tracked UTF-8 files with ordinary Git text hunks are supported. New, deleted, binary or renamed files need whole-file review.",
-                                    "Sono supportati solo file UTF-8 esistenti e tracciati con normali blocchi Git. File nuovi, eliminati, binari o rinominati richiedono la revisione completa."),
+                                    "Only existing tracked UTF-8 files with ordinary Git text hunks are supported. New, deleted, binary or renamed files need whole-file review. Non-ASCII path characters are shown as Unicode escapes.",
+                                    "Sono supportati solo file UTF-8 esistenti e tracciati con normali blocchi Git. File nuovi, eliminati, binari o rinominati richiedono la revisione completa. I caratteri non ASCII dei percorsi sono mostrati come escape Unicode."),
                                 TextWrapping = TextWrapping.Wrap
                             },
                             filePicker
@@ -145,7 +155,7 @@ namespace PaRuX.Views
                 };
                 AutomationProperties.SetAutomationId(chooseFile, "Chat_CodingTask_HunkChooseDialog");
                 if (await chooseFile.ShowAsync() != ContentDialogResult.Primary || !IsCurrent()) return;
-                if (filePicker.SelectedItem is not ComboBoxItem { Tag: string relativePath })
+                if (filePicker.SelectedItem is not ComboBoxItem { Tag: string relativePath, Content: string displayPath })
                     return;
 
                 CodingHunkDiffRead fetched = await CodingHunkReviewDiffReader.ReadAsync(
@@ -272,7 +282,7 @@ namespace PaRuX.Views
                             FontFamily = new FontFamily("Consolas"),
                             IsTextSelectionEnabled = true,
                             Text = GameUi.T(
-                                "One file: ", "Un solo file: ") + relativePath
+                                "One file: ", "Un solo file: ") + displayPath
                                 + "\n" + GameUi.T("Accepted blocks: ", "Blocchi accettati: ")
                                 + decisions.Count(c => c.Decision == CodingHunkDecision.Accept)
                                 + "/" + decisions.Length
@@ -353,7 +363,7 @@ namespace PaRuX.Views
                 if (!IsCurrent()) return;
                 session.AppendAssistantNotice(
                     "**PaRuX selective code review** — " + result.Explanation
-                    + "\n\n" + relativePath
+                    + "\n\n" + displayPath
                     + "\n\n" + GameUi.T("Selected subset must be tested after apply.",
                         "La selezione parziale deve essere testata dopo l'applicazione."));
                 if (!IsCurrent()) return;

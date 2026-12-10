@@ -12,6 +12,48 @@ public sealed class CodingHunkReviewPlannerTests
         "@@ -5 +5 @@\n-before\n+after\n";
 
     [Theory]
+    [InlineData("src/a.txt", "src/a.txt")]
+    [InlineData("src/a\u200B.txt", @"src/a\u200B.txt")]
+    [InlineData("src/\u00E9.txt", @"src/\u00E9.txt")]
+    [InlineData("src/\U0001F680.txt", @"src/\U0001F680.txt")]
+    public void Picker_path_shows_exact_unicode_without_altering_ascii(string path, string expected)
+    {
+        Assert.Equal(expected, CodingHunkReviewPlanner.FormatPickerPath(path));
+    }
+
+    [Theory]
+    [InlineData("src/a\u202E.txt")]
+    [InlineData("src/a\u2066.txt")]
+    [InlineData("../file.txt")]
+    public void Picker_path_refuses_unsafe_or_unrepresentable_names(string path)
+    {
+        Assert.Null(CodingHunkReviewPlanner.FormatPickerPath(path));
+    }
+
+    [Fact]
+    public void Picker_path_refuses_unpaired_surrogate_and_oversized_input()
+    {
+        Assert.Null(CodingHunkReviewPlanner.FormatPickerPath("src/" + (char)0xD800 + ".txt"));
+        Assert.Null(CodingHunkReviewPlanner.FormatPickerPath(new string('a', 513)));
+    }
+
+    [Fact]
+    public void Selective_review_shows_escaped_path_but_dispatches_the_literal_identity()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Views",
+            "ChatView.SelectiveHunkReview.cs"));
+        Assert.Contains("CodingHunkReviewPlanner.FormatPickerPath(file)", view, StringComparison.Ordinal);
+        Assert.Contains("Content = display, Tag = file", view, StringComparison.Ordinal);
+        Assert.Contains("Tag: string relativePath, Content: string displayPath", view, StringComparison.Ordinal);
+        Assert.Contains(@"""One file: "", ""Un solo file: "") + displayPath", view, StringComparison.Ordinal);
+        Assert.Contains("targetRoot, relativePath, fetched.Diff, decisions", view, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("100644")]
     [InlineData("100755")]
     public void Ordinary_text_index_modes_are_reviewable(string mode)

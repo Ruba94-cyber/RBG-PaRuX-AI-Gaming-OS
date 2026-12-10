@@ -274,7 +274,18 @@ namespace PaRuX.Services
             return display.Length < MaximumPreviewCharacters ? result : null;
         }
 
-        private static bool TryAppendVisibleLine(StringBuilder body, ReadOnlySpan<char> line, int leadingMarkers)
+        /// <summary>A display-only, unambiguous spelling of the exact relative path.</summary>
+        public static string? FormatPickerPath(string? path)
+        {
+            if (path is null || !CodingHunkReviewDiffReader.SafePath(path)) return null;
+            var display = new StringBuilder(path.Length);
+            return TryAppendVisibleLine(display, path.AsSpan(), leadingMarkers: 0, escapeNonAscii: true)
+                ? display.ToString()
+                : null;
+        }
+
+        private static bool TryAppendVisibleLine(StringBuilder body, ReadOnlySpan<char> line,
+            int leadingMarkers, bool escapeNonAscii = false)
         {
             if (line.Length >= MaximumPreviewCharacters - body.Length) return false;
             int trailingStart = line.Length;
@@ -290,7 +301,8 @@ namespace PaRuX.Services
                 {
                     if (column + 1 >= line.Length || !Rune.TryCreate(character, line[column + 1], out Rune rune))
                         return false;
-                    if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format || Rune.IsWhiteSpace(rune))
+                    if (escapeNonAscii || Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format
+                        || Rune.IsWhiteSpace(rune))
                         body.Append('\\').Append('U').Append(rune.Value.ToString("X8", CultureInfo.InvariantCulture));
                     else
                         body.Append(character).Append(line[column + 1]);
@@ -302,7 +314,7 @@ namespace PaRuX.Services
                     case '\t': body.Append(@"\t"); break;
                     case ' ' when column >= trailingStart: body.Append(@"\s"); break;
                     default:
-                        if (character > 127 && (char.IsWhiteSpace(character)
+                        if (character > 127 && (escapeNonAscii || char.IsWhiteSpace(character)
                             || char.GetUnicodeCategory(character) == UnicodeCategory.Format))
                             body.Append(CultureInfo.InvariantCulture, $"\\u{(int)character:X4}");
                         else

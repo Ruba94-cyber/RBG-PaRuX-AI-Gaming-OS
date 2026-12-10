@@ -1,3 +1,17 @@
+## 2026-12-10 -- Display exact paths clearly during selective hunk review
+
+- This commit (base `81906f89`) displays the same bounded
+  escaped path for the file picker, confirmation and result
+  notice. A path that cannot be shown safely prevents
+  selective review. The original path still drives the
+  fingerprint, tracked-file check and apply dispatch.
+- 56 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Nine focused
+  picker cases were included and the wiring regression
+  failed on the baseline. Three C# files parsed cleanly.
+  This proof did not run Git apply or launch native WinUI;
+  Windows keyboard, rendering and dispatch are NOT RUN.
+
 ## 2026-12-10 -- Reject repeated exact model discovery identities
 
 - This commit (base `7b5a75a1`) rejects duplicate
