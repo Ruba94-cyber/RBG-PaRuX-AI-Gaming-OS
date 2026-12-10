@@ -554,39 +554,105 @@ namespace PaRuX.Views
                     revise.Click += (_, _) => { reviseDraft = true; review.Hide(); };
                     panel.Children.Insert(4, revise);
                 }
-                if (overview.StopRequested)
-                    Add(T("Stop requested. Reopen this schedule to see when the run finishes.",
-                        "Stop richiesto. Riapri la pianificazione per vedere quando termina."));
-                else if (overview.ActiveRunId is { } runId)
+                using var reviewLifetime = new CancellationTokenSource();
+                bool reviewOpen = true;
+                void EndReview()
                 {
-                    var stop = new Button { Content = T("Stop current research", "Ferma la ricerca in corso") };
-                    AutomationProperties.SetAutomationId(stop, "Workflows_ResearchSchedules_Stop");
-                    panel.Children.Insert(4, stop);
-                    stop.Click += async (_, _) =>
+                    if (!reviewOpen) return;
+                    reviewOpen = false;
+                    reviewLifetime.Cancel();
+                }
+                review.Closed += (_, _) => EndReview();
+                if (overview.ActiveRunId is { } runId && runId != Guid.Empty && overview.Running)
+                {
+                    bool italian = T("en", "it") == "it";
+                    var runObservation = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+                    AutomationProperties.SetAutomationId(runObservation, "Workflows_ResearchSchedules_RunStatus");
+                    AutomationProperties.SetLiveSetting(runObservation, AutomationLiveSetting.Polite);
+                    void ShowObservation(string message)
                     {
-                        stop.IsEnabled = false;
-                        review.IsPrimaryButtonEnabled = false;
-                        review.IsSecondaryButtonEnabled = false;
-                        if (revise != null) revise.IsEnabled = false;
+                        runObservation.Text = message;
+                        runObservation.Visibility = Visibility.Visible;
+                    }
+
+                    var checkRun = new Button
+                    {
+                        Content = T("Check this run status", "Controlla lo stato di questa esecuzione"),
+                        Visibility = overview.StopRequested ? Visibility.Visible : Visibility.Collapsed
+                    };
+                    AutomationProperties.SetAutomationId(checkRun, "Workflows_ResearchSchedules_CheckRun");
+                    checkRun.Click += async (_, _) =>
+                    {
+                        if (!reviewOpen || !checkRun.IsEnabled) return;
+                        checkRun.IsEnabled = false;
                         try
                         {
-                            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                            var receipt = await WorkflowClient.Current.StopGoalResearchRunAsync(revision, runId, deadline.Token);
-                            _status.Text = receipt.RunId == runId && receipt.Status == "requested"
-                                ? T("Stop requested for the current run. The schedule is unchanged.",
-                                    "Stop richiesto per la ricerca in corso. La pianificazione non cambia.")
-                                : T("Stop not confirmed. Reopen the schedule to check.",
-                                    "Stop non confermato. Riapri la pianificazione per controllare.");
+                            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(reviewLifetime.Token);
+                            deadline.CancelAfter(TimeSpan.FromSeconds(15));
+                            var observed = await WorkflowClient.Current.GetGoalResearchScheduleAsync(revision, deadline.Token);
+                            if (reviewOpen)
+                                ShowObservation(GoalResearchSavedCollectionPresenter.PresentStopObservation(
+                                    revision, runId, observed.Overview, italian));
                         }
                         catch (Exception)
                         {
-                            _status.Text = T("Stop not confirmed. Reopen the schedule to check.",
-                                "Stop non confermato. Riapri la pianificazione per controllare.");
+                            if (reviewOpen)
+                                ShowObservation(GoalResearchSavedCollectionPresenter.PresentStopObservation(revision, runId, null, italian));
                         }
-                        review.Hide();
+                        finally
+                        {
+                            if (reviewOpen) checkRun.IsEnabled = true;
+                        }
                     };
+                    panel.Children.Insert(4, runObservation);
+                    panel.Children.Insert(5, checkRun);
+
+                    if (overview.StopRequested)
+                        ShowObservation(GoalResearchSavedCollectionPresenter.PresentStopObservation(revision, runId, overview, italian));
+                    else
+                    {
+                        var stop = new Button { Content = T("Stop current research", "Ferma la ricerca in corso") };
+                        AutomationProperties.SetAutomationId(stop, "Workflows_ResearchSchedules_Stop");
+                        panel.Children.Insert(4, stop);
+                        stop.Click += async (_, _) =>
+                        {
+                            if (!reviewOpen || !stop.IsEnabled) return;
+                            stop.IsEnabled = false;
+                            review.IsPrimaryButtonEnabled = false;
+                            review.IsSecondaryButtonEnabled = false;
+                            if (revise != null) revise.IsEnabled = false;
+                            ShowObservation(T("Requesting Stop…", "Richiesta di stop in corso…"));
+                            bool accepted = false;
+                            try
+                            {
+                                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                                var receipt = await WorkflowClient.Current.StopGoalResearchRunAsync(revision, runId, deadline.Token);
+                                accepted = receipt.RunId == runId && receipt.Status == "requested";
+                            }
+                            catch (Exception)
+                            {
+                                // A missing receipt is not a reason to replay the mutation.
+                            }
+                            string message = accepted
+                                ? T("Stop requested for this run. Future scheduling is unchanged.",
+                                    "Stop richiesto per questa esecuzione. La pianificazione futura non cambia.")
+                                : T("Stop not confirmed. Check this run status before trying again.",
+                                    "Stop non confermato. Controlla lo stato di questa esecuzione prima di riprovare.");
+                            if (reviewOpen)
+                            {
+                                _status.Text = message;
+                                ShowObservation(message);
+                                checkRun.Visibility = Visibility.Visible;
+                            }
+                        };
+                    }
+                }
+                else if (overview.StopRequested)
+                {
+                    Add(T("Stop status is unavailable for an unknown run.", "Lo stato dello stop non è disponibile per un’esecuzione non identificata."));
                 }
                 var action = await review.ShowAsync();
+                EndReview();
                 if (reviseDraft)
                 {
                     await ReviseGoalResearchDraftAsync(details);

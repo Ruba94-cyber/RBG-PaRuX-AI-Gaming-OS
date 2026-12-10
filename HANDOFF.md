@@ -1,3 +1,15 @@
+## 2026-12-10 -- Observe an exact Desktop Stop request
+
+- This commit (base `6d95df6`) keeps the Stop review open
+  and allows a manual read of the exact reviewed run.
+  Known pending, parked and settled states are distinct;
+  conflicting or different runs are unconfirmed. Stop
+  is not replayed and the read cannot prove causation.
+- Four explicitly allowlisted inert tests and seven
+  plan contracts passed. The baseline UI wiring failed.
+  Three sources parsed cleanly. Native WinUI, a real
+  Stop and hosted scheduling were NOT RUN.
+
 ## 2026-12-10 -- Treat incomplete TV observations as unknown
 
 - This commit (base `dd29d79`) retains readable display

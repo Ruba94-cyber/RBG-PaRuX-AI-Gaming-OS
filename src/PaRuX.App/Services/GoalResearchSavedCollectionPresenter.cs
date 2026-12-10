@@ -8,6 +8,30 @@ internal static class GoalResearchSavedCollectionPresenter
 {
     internal readonly record struct Lines(string Heading, string? SavedTime);
 
+    internal static string PresentStopObservation(string revision, Guid runId, GoalResearchScheduleOverview? observed, bool italian)
+    {
+        string Text(string en, string it) => italian ? it : en;
+        if (!string.IsNullOrEmpty(revision) && runId != Guid.Empty
+            && observed is not null && observed.Approval?.Revision == revision)
+        {
+            if (observed.Running && observed.ActiveRunId == runId && observed.LastSettledRunId != runId)
+            {
+                if (observed.StopRequested)
+                    return Text("Stop is pending for this run.", "Lo stop di questa esecuzione è in attesa.");
+                if (observed.WaitingToResume)
+                    return Text("This run is waiting to resume; Stop is not confirmed.",
+                        "Questa esecuzione è in attesa di riprendere; stop non confermato.");
+                return Text("This run is still active; Stop is not confirmed.", "Questa esecuzione è ancora attiva; stop non confermato.");
+            }
+            if (!observed.Running && !observed.WaitingToResume && !observed.StopRequested
+                && observed.ActiveRunId is null && observed.LastSettledRunId == runId)
+                return Text("This run has ended. The recorded state does not establish that Stop caused it.",
+                    "Questa esecuzione è terminata. Lo stato registrato non dimostra che lo stop ne sia stato la causa.");
+        }
+        return Text("The outcome of this exact run could not be confirmed.",
+            "Non è stato possibile confermare l’esito di questa esecuzione.");
+    }
+
     internal static string PresentSavedCitation(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection,
         int evidenceId, bool italian)
     {
