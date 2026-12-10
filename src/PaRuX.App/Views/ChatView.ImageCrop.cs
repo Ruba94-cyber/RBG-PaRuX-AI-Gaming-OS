@@ -133,6 +133,23 @@ public sealed partial class ChatView
             };
             content.Children.Add(presetHeading);
             content.Children.Add(ArrangeImageViewerCommands(3, presets[0].Button, presets[1].Button, presets[2].Button));
+            var customAspect = new TextBox
+            {
+                Header = T("Custom aspect ratio", "Proporzioni personalizzate"),
+                PlaceholderText = "3:2"
+            };
+            AutomationProperties.SetAutomationId(customAspect, "Chat_ImageCrop_CustomAspect");
+            AutomationProperties.SetHelpText(customAspect,
+                T("Enter two whole numbers separated by a colon, then center the largest exact crop that fits.",
+                    "Inserisci due numeri interi separati da due punti, poi centra il ritaglio esatto più grande possibile."));
+            var applyAspect = new Button
+            {
+                Content = T("Center custom crop", "Centra ritaglio personalizzato"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(applyAspect, "Chat_ImageCrop_ApplyAspect");
+            content.Children.Add(customAspect);
+            content.Children.Add(applyAspect);
             if (ChatImageRegionPixels.Supports(width, height, new ChatImageCropBounds(0, 0, 1, 1)))
             {
                 content.Children.Add(oval);
@@ -165,6 +182,15 @@ public sealed partial class ChatView
                     Select(ReadFields());
                 };
             }
+            customAspect.TextChanged += (_, _) => RefreshCustomAspect();
+            applyAspect.Click += (_, _) =>
+            {
+                if (pointerId.HasValue || !CanMoveSelection()
+                    || ChatImageCropGeometry.CenteredCustomAspect(width, height, customAspect.Text) is not { } area)
+                    return;
+                SetFields(area);
+                Select(ReadFields());
+            };
             foreach (var field in new[] { leftInput, topInput, widthInput, heightInput })
                 field.TextChanged += (_, _) =>
                 {
@@ -392,6 +418,14 @@ public sealed partial class ChatView
                 static string AsInput(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "";
             }
 
+            void RefreshCustomAspect()
+            {
+                bool enabled = !pointerId.HasValue && CanMoveSelection();
+                customAspect.IsEnabled = enabled;
+                applyAspect.IsEnabled = enabled
+                    && ChatImageCropGeometry.CenteredCustomAspect(width, height, customAspect.Text).HasValue;
+            }
+
             void Select(ChatImageCropBounds? area)
             {
                 selected = area;
@@ -399,6 +433,7 @@ public sealed partial class ChatView
                 bool useOval = !useLasso && oval.IsChecked == true;
                 foreach (var (button, presetArea) in presets)
                     button.IsEnabled = presetArea.HasValue && !pointerId.HasValue && !useOval && !useLasso;
+                RefreshCustomAspect();
                 // Keep the checked state while its own pointer move is active.
                 moveSelection.IsEnabled = area.HasValue && !useOval && !useLasso
                     && !pointerId.HasValue && !GamingManager.Current.IsActive;

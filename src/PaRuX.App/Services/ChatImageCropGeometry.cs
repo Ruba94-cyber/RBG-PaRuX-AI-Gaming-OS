@@ -54,8 +54,27 @@ internal static class ChatImageCropGeometry
     // the left/top margins use floor, so the two margins differ by at most one pixel.
     internal static ChatImageCropBounds? CenteredAspect(int width, int height, int ratioWidth, int ratioHeight)
     {
-        if (!IsSupportedSize(width, height)
-            || (ratioWidth, ratioHeight) is not ((1, 1) or (16, 9) or (9, 16))) return null;
+        if ((ratioWidth, ratioHeight) is not ((1, 1) or (16, 9) or (9, 16))) return null;
+        return CenteredReducedAspect(width, height, ratioWidth, ratioHeight);
+    }
+
+    internal static ChatImageCropBounds? CenteredCustomAspect(int width, int height, string? ratio)
+    {
+        if (ratio is null || ratio.Length is < 3 or > 9) return null;
+        int separator = ratio.IndexOf(':');
+        if (separator <= 0 || !TryReadPixelNumber(ratio.AsSpan(0, separator), out int horizontal)
+            || !TryReadPixelNumber(ratio.AsSpan(separator + 1), out int vertical)
+            || horizontal is < 1 or > 8192 || vertical is < 1 or > 8192)
+            return null;
+
+        int a = horizontal, b = vertical;
+        while (b != 0) (a, b) = (b, a % b);
+        return CenteredReducedAspect(width, height, horizontal / a, vertical / a);
+    }
+
+    private static ChatImageCropBounds? CenteredReducedAspect(int width, int height, int ratioWidth, int ratioHeight)
+    {
+        if (!IsSupportedSize(width, height)) return null;
         int scale = Math.Min(width / ratioWidth, height / ratioHeight);
         if (scale == 0) return null;
         int columns = ratioWidth * scale, rows = ratioHeight * scale;
@@ -69,22 +88,23 @@ internal static class ChatImageCropGeometry
     internal static ChatImageCropBounds? ResolveExact(int width, int height,
         string? x, string? y, string? cropWidth, string? cropHeight)
     {
-        if (Parse(x) is not { } left || Parse(y) is not { } top
-            || Parse(cropWidth) is not { } columns || Parse(cropHeight) is not { } rows) return null;
+        if (!TryReadPixelNumber(x.AsSpan(), out int left) || !TryReadPixelNumber(y.AsSpan(), out int top)
+            || !TryReadPixelNumber(cropWidth.AsSpan(), out int columns)
+            || !TryReadPixelNumber(cropHeight.AsSpan(), out int rows)) return null;
         var area = new ChatImageCropBounds(left, top, columns, rows);
         return IsInside(width, height, area) ? area : null;
+    }
 
-        static int? Parse(string? value)
+    private static bool TryReadPixelNumber(ReadOnlySpan<char> value, out int number)
+    {
+        number = 0;
+        if (value.Length is < 1 or > 4) return false;
+        foreach (char ch in value)
         {
-            if (value is null || value.Length is < 1 or > 4) return null;
-            int number = 0;
-            foreach (char ch in value)
-            {
-                if (ch is < '0' or > '9') return null;
-                number = number * 10 + ch - '0';
-            }
-            return number;
+            if (ch is < '0' or > '9') return false;
+            number = number * 10 + ch - '0';
         }
+        return true;
     }
 
     internal static byte[] CopyBgra(byte[] pixels, int width, int height, ChatImageCropBounds area)

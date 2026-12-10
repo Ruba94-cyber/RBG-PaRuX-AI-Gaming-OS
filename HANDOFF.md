@@ -1,3 +1,12 @@
+## 2026-12-10 -- Choose a custom aspect ratio for a local Chat image crop
+
+- This commit (base `843af8b`) adds an explicit custom rectangle
+  ratio in local image preview. It reduces equivalent ratios, keeps
+  whole source pixels and never resamples or changes the original.
+- Twenty-nine named source-linked checks and seven plan contracts
+  passed. The desktop source parsed; native WIC, WinUI and
+  interactive preview/export remain NOT RUN.
+
 ## 2026-12-10 -- Show verified saved discovery dates without claiming freshness
 
 - This commit (base `4469b8a`) shows the same historical UTC

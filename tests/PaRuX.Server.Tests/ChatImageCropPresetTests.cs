@@ -36,4 +36,40 @@ public sealed class ChatImageCropPresetTests
         Assert.Equal(source[..36], ChatImageCropGeometry.CopyBgra(source, 3, 4, area!.Value));
         Assert.Equal(original, source);
     }
+
+    [Theory]
+    [InlineData(100, 100, "4:3", 0, 12, 100, 75)]
+    [InlineData(101, 80, "3:2", 1, 7, 99, 66)]
+    [InlineData(1280, 720, "1920:1080", 0, 0, 1280, 720)]
+    [InlineData(11, 10, "2:3", 2, 0, 6, 9)]
+    public void Custom_ratio_reduces_the_parts_and_centers_the_largest_exact_crop(int width, int height,
+        string ratio, int x, int y, int w, int h)
+    {
+        Assert.Equal(new ChatImageCropBounds(x, y, w, h), ChatImageCropGeometry.CenteredCustomAspect(width, height, ratio));
+    }
+
+    [Theory]
+    [InlineData("10000:1")]
+    [InlineData("2048:2047")]
+    [InlineData("١:1")]
+    [InlineData("1|1")]
+    [InlineData("1 :1")]
+    [InlineData("0:1")]
+    [InlineData("4.5:2")]
+    [InlineData("3:2:1")]
+    [InlineData(null)]
+    public void Invalid_or_impossible_custom_ratio_remains_unselected(string? ratio) =>
+        Assert.Null(ChatImageCropGeometry.CenteredCustomAspect(100, 100, ratio));
+
+    [Fact]
+    public void Custom_ratio_crop_uses_exact_pixels_and_leaves_the_source_unchanged()
+    {
+        byte[] source = Enumerable.Range(0, 64).Select(value => (byte)value).ToArray();
+        byte[] original = source.ToArray();
+        var area = ChatImageCropGeometry.CenteredCustomAspect(4, 4, "3:2");
+        Assert.Equal(ChatImageCropGeometry.ResolveExact(4, 4, "0", "1", "3", "2"), area);
+        Assert.Equal(source[16..28].Concat(source[32..44]), ChatImageCropGeometry.CopyBgra(source, 4, 4, area!.Value));
+        Assert.Equal(original, source);
+    }
+
 }
