@@ -1,3 +1,8 @@
+## 2026-12-10 -- Reuse only motion between scenes of the current Chat storyboard
+
+- This commit (base `a468df7`) adds explicit English, Italian and slash commands to copy only one scene motion into the exact current revision of another scene in the same board. The destination preserves its title and still prompt; prior video and narration remain in the old revision. No generation or file copy starts.
+- Eight named motion-copy cases and two adjacent regressions passed, plus seven plan contracts. Both changed App sources parsed. Native WinUI, rendered story continuity and speech-to-video production: NOT RUN.
+
 ## 2026-12-10 -- Confirm the reviewed GGUF file set against the immutable publisher tree
 
 - This commit (base `8836994`) validates the entire exact reviewed file set on a bounded immutable publisher tree before acquiring a guided download slot. A full page without a continuation, an empty continuation, or a changed digest does not start a transfer. Existing mainline metadata is still only a stale-review guard; manual and AUTO behavior are unchanged.

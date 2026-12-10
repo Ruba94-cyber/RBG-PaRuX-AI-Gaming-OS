@@ -100,6 +100,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
         if (TryNarrationCopyFollowUp(trimmed) is { } copyNarration) return (Story, copyNarration);
+        if (TryMotionCopyFollowUp(trimmed) is { } copyMotion) return (Story, copyMotion);
         if (TryNarrationTrimFollowUp(trimmed) is { } trimNarration) return (Story, trimNarration);
         if (TryNarrationRangeFollowUp(trimmed) is { } rangeNarration) return (Story, rangeNarration);
         if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
@@ -231,6 +232,20 @@ internal static class ChatCharacterReferencePolicy
             "export the storyboard without narration" or "esporta lo storyboard senza narrazione" => "assemble",
             _ => null
         };
+    }
+
+    private static readonly Regex MotionCopyFollowUp = new(
+        @"\A(?:copy motion from storyboard scene (?<from>[0-9]{1,2}) to scene (?<to>[0-9]{1,2})|copia il movimento dalla scena (?<from>[0-9]{1,2}) alla scena (?<to>[0-9]{1,2}) dello storyboard)\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? TryMotionCopyFollowUp(string text)
+    {
+        if (text.Length > 120 || text.Any(char.IsControl)) return null;
+        Match match = MotionCopyFollowUp.Match(text);
+        if (!match.Success) return null;
+        return TrySceneNumber(match.Groups["from"].Value, out int from)
+            && TrySceneNumber(match.Groups["to"].Value, out int to) && from != to
+            ? FormattableString.Invariant($"motion-copy {from} {to}") : "invalid";
     }
 
     private static readonly Regex NarrationCopyFollowUp = new(
@@ -778,7 +793,7 @@ internal static class ChatCharacterReferencePolicy
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command == "duplicate" && !input.Any(char.IsControl) && TrySceneNumber(value, out int duplicate))
             return new(command, string.Empty, duplicate);
-        if (command is "edit" or "move" or "rename-scene" or "edit-still" or "edit-motion" or "narration-copy" or "swap")
+        if (command is "edit" or "move" or "rename-scene" or "edit-still" or "edit-motion" or "motion-copy" or "narration-copy" or "swap")
         {
             string[] args = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
             if (args.Length != 2 || !TrySceneNumber(args[0], out int source))
@@ -791,7 +806,7 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, args[1], source);
             if (command == "move" && TrySceneNumber(args[1].Trim(), out int destination))
                 return new("move", string.Empty, source, destination);
-            if ((command is "narration-copy" or "swap") && !input.Any(char.IsControl)
+            if ((command is "motion-copy" or "narration-copy" or "swap") && !input.Any(char.IsControl)
                 && TrySceneNumber(args[1], out int other) && source != other)
                 return new(command, string.Empty, source, other);
             return new("invalid", string.Empty);
@@ -1362,6 +1377,27 @@ internal static class ChatCharacterReferencePolicy
         Scene? roundTrip = ParseScene("pending", fields);
         return roundTrip is not null && roundTrip.Title == source.Title && roundTrip.Still == source.Still && roundTrip.Motion == source.Motion
             ? (SceneDuplicateAdmission.Allowed, fields) : (SceneDuplicateAdmission.ChangedBoard, null);
+    }
+
+    internal static (SceneDuplicateAdmission Admission, string? Fields) PrepareMotionCopy(Conversation chat,
+        Storyboard board, StoryCommand command, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
+    {
+        if (command.Operation != "motion-copy" || command.Text.Length != 0 || command.Number == command.Destination
+            || chat.IsIncognito || pin is null || !IsDigest(digest)
+            || !string.Equals(LastPin(chat)?.CharacterReferenceDigest, digest, StringComparison.OrdinalIgnoreCase))
+            return (SceneDuplicateAdmission.ChangedBoard, null);
+        var admission = AdmitSceneCopyOrTitleChange(chat, board, command.Number, pin, digest, resume);
+        if (admission != SceneDuplicateAdmission.Allowed) return (admission, null);
+        if (NumberedScene(board, command.Destination) is not { } target)
+            return (SceneDuplicateAdmission.MissingScene, null);
+        Scene source = board.Scenes[command.Number - 1];
+        if (source.Id == target.Id || !LocalStoryboardRenderArchive.IsCanonicalId(source.Id)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(source.RevisionId)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(target.Id)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(target.RevisionId))
+            return (SceneDuplicateAdmission.ChangedBoard, null);
+        return PrepareScenePromptChange(chat, board, new StoryCommand("edit-motion", source.Motion, command.Destination),
+            pin, digest, resume);
     }
 
     internal static (SceneDuplicateAdmission Admission, string? Fields) PrepareScenePromptChange(Conversation chat,
