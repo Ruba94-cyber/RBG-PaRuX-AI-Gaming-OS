@@ -540,6 +540,7 @@
     <string name="goals_err_criteria">Add at least one acceptance criterion, one per line.</string>
     <string name="goals_created">Goal v%1$d is immutable and the Windows task is queued.</string>
     <string name="goals_err_create">Could not create Goal Mode task.</string>
+    <string name="goals_task_unconfirmed">The PC did not confirm whether it queued this task. Check Goal Mode on the PC before trying again.</string>
     <string name="goals_err_refresh">Could not refresh Goal Mode verification.</string>
     <string name="settings_err_profile_unavailable">Execution profile is unavailable on this Core.</string>
     <string name="settings_err_profile_update">Could not update the shared execution profile.</string>

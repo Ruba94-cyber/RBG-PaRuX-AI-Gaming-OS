@@ -535,6 +535,7 @@
     <string name="goals_err_criteria">Aggiungi almeno un criterio di accettazione, uno per riga.</string>
     <string name="goals_created">L\'obiettivo v%1$d è immutabile e l\'attività su Windows è in coda.</string>
     <string name="goals_err_create">Impossibile creare l\'attività Goal Mode.</string>
+    <string name="goals_task_unconfirmed">Il PC non ha confermato se l’attività è stata messa in coda. Controlla Goal Mode sul PC prima di riprovare.</string>
     <string name="goals_err_refresh">Impossibile aggiornare la verifica di Goal Mode.</string>
     <string name="settings_err_profile_unavailable">Il profilo di esecuzione non è disponibile su questo PC.</string>
     <string name="settings_err_profile_update">Impossibile aggiornare il profilo di esecuzione condiviso.</string>

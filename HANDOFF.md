@@ -1,3 +1,16 @@
+## 2026-12-10 -- Bind Android Goal Mode acknowledgments to the exact task
+
+- This commit (base `b5ecc05`) checks the immutable goal specification
+  before the task request, then requires matching task, binding and
+  specification echoes. Verification cannot overwrite the exact selected
+  task with a mismatched reply. An attempted task request without a valid
+  acknowledgment remains unconfirmed and tells the operator to check the
+  PC before retrying. No new capability, automatic replay or publication.
+- Six exact Kotlin/JUnit tests passed (including two pairing-epoch controls).
+  English and Italian resource XML parsed; seven plan contracts passed.
+  Android APK build, Compose, live Core, physical phone and pairing:
+  NOT RUN. Receipt checks are not independent PC effect evidence.
+
 ## 2026-12-10 -- Audit existing Corporate skill lifecycle requests
 
 - This commit (base `a2f30a6`) includes the existing local skill

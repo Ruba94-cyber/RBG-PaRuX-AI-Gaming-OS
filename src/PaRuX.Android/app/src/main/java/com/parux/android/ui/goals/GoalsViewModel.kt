@@ -83,6 +83,7 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = _state.value.copy(loading = true, error = null, message = null)
         creation = viewModelScope.launch {
             if (!owns(owner)) return@launch
+            var taskPostAttempted = false
             try {
                 val specification = owner.client.api.createGoal(
                     CreateGoalSpecificationRequestDto(
@@ -93,6 +94,8 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 currentCoroutineContext().ensureActive()
                 if (!owns(owner)) return@launch
+                check(GoalReceiptBinding.confirmsNewGoal(specification, normalizedGoal, criteria))
+                taskPostAttempted = true
                 val task = owner.client.api.createGoalTask(
                     CreateGoalModeTaskRequestDto(
                         goalId = specification.goalId,
@@ -103,6 +106,7 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 currentCoroutineContext().ensureActive()
                 if (!owns(owner)) return@launch
+                check(GoalReceiptBinding.confirmsQueuedTask(specification, task))
                 _state.value = GoalsUiState(
                     latestSpecification = specification,
                     latestTask = task,
@@ -113,16 +117,22 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (error: Exception) {
-                if (owns(owner)) publishError(error, R.string.goals_err_create)
+                if (owns(owner)) {
+                    val message = if (GoalReceiptBinding.isTaskAdmissionUnconfirmed(taskPostAttempted,
+                            (error as? HttpException)?.code())) R.string.goals_task_unconfirmed
+                        else R.string.goals_err_create
+                    publishError(error, message)
+                }
             }
         }
     }
 
     fun refreshVerification() {
-        val taskId = _state.value.latestTask?.task?.id ?: return
+        val selected = _state.value.latestTask ?: return
+        val taskId = selected.task.id
         val owner = pairing.borrow(container.client.value) ?: return
         if (_state.value.loading || !owns(owner)) return
-        fun stillCurrent() = owns(owner) && _state.value.latestTask?.task?.id == taskId
+        fun stillCurrent() = owns(owner) && _state.value.latestTask === selected
         verification?.cancel()
         verification = viewModelScope.launch {
             if (!stillCurrent()) return@launch
@@ -130,9 +140,11 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
                 val detail = owner.client.api.getGoalTaskDetail(taskId)
                 currentCoroutineContext().ensureActive()
                 if (!stillCurrent()) return@launch
+                check(GoalReceiptBinding.confirmsDetail(selected, detail))
                 val records = owner.client.api.getGoalVerificationRecords(taskId)
                 currentCoroutineContext().ensureActive()
                 if (!stillCurrent()) return@launch
+                check(GoalReceiptBinding.confirmsVerification(selected, records))
                 _state.value = _state.value.copy(
                     latestSpecification = detail.specification,
                     verificationRecords = records,
