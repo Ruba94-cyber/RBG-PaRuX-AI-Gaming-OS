@@ -42,7 +42,7 @@ internal static class GroupedDatasetSplitPlanner
         ArgumentNullException.ThrowIfNull(request);
         ct.ThrowIfCancellationRequested();
         // Freeze the complete caller-owned snapshot and exact options before deriving any evidence.
-        string column = request.GroupColumn;
+        string column = request.GroupColumn, sourcePath = request.SourcePath;
         int train = request.TrainBasisPoints, validation = request.ValidationBasisPoints, seed = request.Seed;
         ValidateOptions(column, train, validation);
         if (admittedSource.Length is < 1 or > MaximumSourceBytes)
@@ -121,7 +121,7 @@ internal static class GroupedDatasetSplitPlanner
         ct.ThrowIfCancellationRequested();
         string previewSha = Hex(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            AlgorithmVersion, SourceSha256 = sourceSha, GroupColumn = column, Seed = seed,
+            AlgorithmVersion, SourcePath = sourcePath, SourceSha256 = sourceSha, GroupColumn = column, Seed = seed,
             TrainBasisPoints = train, ValidationBasisPoints = validation,
             SourceRows = rows.Count, TotalGroups = groups.Count,
             Train = a.Evidence, Validation = b.Evidence, Test = c.Evidence

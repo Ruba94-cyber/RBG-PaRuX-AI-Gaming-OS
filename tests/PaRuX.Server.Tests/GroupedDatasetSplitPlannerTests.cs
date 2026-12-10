@@ -88,6 +88,26 @@ public sealed class GroupedDatasetSplitPlannerTests
     }
 
     [Fact]
+    public void Identical_bytes_from_a_different_selected_path_do_not_reuse_the_review_receipt()
+    {
+        byte[] data = Rows("fixture-a", "fixture-b", "fixture-c");
+        var request = Options();
+        request.SourcePath = @"C:\synthetic\first.ndjson";
+        var first = GroupedDatasetSplitPlanner.Prepare(data, request, default);
+        Assert.True(GroupedDatasetSplitPlanner.Prepare(data, request, default)
+            .MatchesReviewedSha256(first.Preview.PreviewSha256));
+
+        request.SourcePath = @"C:\synthetic\second.ndjson";
+        var second = GroupedDatasetSplitPlanner.Prepare(data, request, default);
+        Assert.False(second.MatchesReviewedSha256(first.Preview.PreviewSha256));
+        Assert.Equal(first.Preview.SourceSha256, second.Preview.SourceSha256);
+        Assert.Equal(first.Preview.Train.Sha256, second.Preview.Train.Sha256);
+        Assert.Equal(first.Preview.Validation.Sha256, second.Preview.Validation.Sha256);
+        Assert.Equal(first.Preview.Test.Sha256, second.Preview.Test.Sha256);
+        Assert.DoesNotContain("synthetic", JsonSerializer.Serialize(second.Preview));
+    }
+
+    [Fact]
     public void Seed_reorders_equal_sized_groups_without_changing_group_conservation()
     {
         byte[] data = Rows(Enumerable.Range(0, 12).Select(i => "group-" + i).ToArray());

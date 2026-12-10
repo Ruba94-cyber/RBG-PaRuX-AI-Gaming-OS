@@ -1,3 +1,14 @@
+## 2026-12-10 -- Bind grouped dataset previews to the exact source selection
+
+- This commit (base `17edd1c`) updates only the existing read-only
+  split preview. Identical data selected at another exact source
+  path cannot reuse the reviewed receipt; no path is exposed in the
+  preview response and partition bytes stay unchanged. No staged
+  grouped save or publication is shipped.
+- Five explicitly named in-memory planner cases and seven plan
+  contracts passed. Native source and publication leases, collision
+  cleanup and the Windows UI: NOT RUN. Grouped save remains held.
+
 ## 2026-12-10 -- Bind displayed per-file review to its verified worktree
 
 - This commit (base `d4943c3`) associates a single-repository
