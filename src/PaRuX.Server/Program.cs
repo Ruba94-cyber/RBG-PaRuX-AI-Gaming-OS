@@ -3114,12 +3114,10 @@ app.MapPost("/api/v1/speech/synthesize", async (SynthesizeRequest request, Speec
     catch (InvalidOperationException exception) { return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status503ServiceUnavailable); }
 });
 
-app.MapGet("/api/v1/models/search", async (string query, int? limit, string? sort, ModelDownloadService models, CancellationToken ct) =>
-{
-    // An unknown sort key is refused with 400 rather than silently ignored.
-    try { return Results.Ok(await models.SearchAsync(query, limit ?? 15, ct, sort)); }
-    catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
-});
+app.MapGet("/api/v1/models/search", (string query, int? limit, string? sort, ModelDownloadService models,
+    InternetSettingsService internet, HttpContext context, CancellationToken ct) =>
+    ModelHubMetadataAdmission.RunAsync(context, internet, ct,
+        token => models.SearchAsync(query, limit ?? 15, token, sort), reportInvalidDataAsBadRequest: true));
 
 // Desktop control-plane routes. Paired-device allowlisting remains deny-by-default.
 app.MapGet("/api/v1/models/discovery", (ModelDiscoveryService discovery) =>
@@ -3437,8 +3435,9 @@ app.MapPost("/api/v1/models/evaluation-jobs/{id}/cancel", (string id,
 app.MapGet("/api/v1/models/license", async (string repoId, ModelDownloadService models, CancellationToken ct) =>
     Results.Ok(await models.GetLicenseAsync(repoId, ct)));
 
-app.MapGet("/api/v1/models/details", async (string repoId, ModelDownloadService models, CancellationToken ct) =>
-    Results.Ok(await models.GetDetailsAsync(repoId, ct)));
+app.MapGet("/api/v1/models/details", (string repoId, ModelDownloadService models,
+    InternetSettingsService internet, HttpContext context, CancellationToken ct) =>
+    ModelHubMetadataAdmission.RunAsync(context, internet, ct, token => models.GetDetailsAsync(repoId, token)));
 
 app.MapGet("/api/v1/models/recommended", () => Results.Ok(RecommendedModelsService.List));
 

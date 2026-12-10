@@ -1,3 +1,16 @@
+## 2026-12-10 -- Stop Model Hub metadata when Internet consent changes
+
+- This commit (base `2497e633`) scopes the existing model
+  search and repository-detail routes to the captured Internet
+  permission. Turning Internet off cancels the lookup; an old
+  response cannot become eligible again after Off-to-On. This
+  does not alter the separately authorized Corporate model lane,
+  licences, download admission or promotion.
+- 26 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. TestServer exercised both
+  production routes against a bounded fake provider. Physical
+  transport guarantees, public provider and native Windows are NOT RUN.
+
 ## 2026-12-10 -- Verify an existing Parakeet pack in Settings
 
 - This commit (base `40314c22`) offers an explicit,
