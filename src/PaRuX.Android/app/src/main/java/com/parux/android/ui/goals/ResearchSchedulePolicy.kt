@@ -64,6 +64,21 @@ internal fun MobileResearchDetailsDto.savedCollectionOrigin(): SavedCollectionOr
     }
 }
 
+/**
+ * Older Core uses draft_ready for any completed run with a draft recipe.
+ * Only the exact latest authorized draft receipt can establish that a draft exists.
+ */
+internal fun MobileResearchDetailsDto.latestRunOutcomeLabel(): Int? = when (overview.schedule.lastOutcome) {
+    "collected" -> R.string.research_schedule_result_collected
+    "draft_ready" -> if (savedCollectionOrigin() == SavedCollectionOrigin.LATEST_SETTLED &&
+        sharedDraft()?.outcome == "ready") R.string.research_schedule_result_draft
+        else R.string.research_schedule_result_draft_unconfirmed
+    "draft_finished" -> R.string.research_schedule_result_draft_unconfirmed
+    "failed" -> R.string.research_schedule_result_failed
+    "interrupted" -> R.string.research_schedule_result_interrupted
+    else -> null
+}
+
 internal fun String.savedCollectionTime(): OffsetDateTime? =
     if (length in 20..40) runCatching { OffsetDateTime.parse(this) }.getOrNull() else null
 

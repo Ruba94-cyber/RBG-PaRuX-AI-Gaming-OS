@@ -1,3 +1,16 @@
+## 2026-12-10 -- Limit paired draft-ready status to the exact shared run
+
+- This commit (base `344fc3d`) uses the same coarse authorized
+  projection for phone listing and detail. A current shared durable
+  draft can report ready; private draft completion uses a neutral
+  label. Older or mismatched phone receipts cannot attest readiness.
+  Durable failed/no-evidence runs remain Failed. No sharing, Stop,
+  pause, publication or replay permission changed.
+- Thirteen exact Kotlin policy cases, two managed durable-view
+  fixtures and seven plan contracts passed. Native Android, live
+  pairing and HTTP execution: NOT RUN. Changes remain local while
+  the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Verify an existing owner-selected Standard Chat model during setup
 
 - This commit (base `e10f4fa`) reuses a current compatible installed

@@ -700,6 +700,7 @@
     <string name="research_schedule_publication_unknown">Data di pubblicazione non dichiarata o ambigua.</string>
     <string name="research_schedule_confirm_draft">Il PC ripete la ricerca approvata e prepara bozze con l’IA locale. Non pubblica nulla.</string>
     <string name="research_schedule_result_draft">Ultima esecuzione: bozza pronta sul PC.</string>
+    <string name="research_schedule_result_draft_unconfirmed">L’ultima esecuzione è terminata sul PC. Il telefono non può confermare che sia stata prodotta una bozza.</string>
     <string name="research_schedule_draft_not_shared">Le bozze non sono condivise con questo telefono.</string>
     <string name="research_schedule_source_heading">Fonte %1$d: %2$s</string>
     <string name="research_schedule_draft_review">Bozza salvata: proposte da valutare, non fatti accertati.</string>

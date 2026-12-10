@@ -705,6 +705,7 @@
     <string name="research_schedule_publication_unknown">Publication date not declared or ambiguous.</string>
     <string name="research_schedule_confirm_draft">This lets the PC repeat the approved search and prepare drafts with local AI. It does not publish.</string>
     <string name="research_schedule_result_draft">Last run: draft ready on the PC.</string>
+    <string name="research_schedule_result_draft_unconfirmed">Last run finished on the PC. This phone cannot confirm that a draft was produced.</string>
     <string name="research_schedule_draft_not_shared">Drafts are not shared with this phone.</string>
     <string name="research_schedule_source_heading">Source %1$d: %2$s</string>
     <string name="research_schedule_draft_review">Saved draft: ideas to review, not verified claims.</string>

@@ -40,7 +40,7 @@ internal static class GoalResearchScheduleView
                     || approvals.Read(revision) is not { } approval)
                     continue;
                 bool localDraft = approvals.ReadDraftRecipe(revision) is not null;
-                items.Add(new(Overview(approval, state, localDraft, includeCheckpoint: false),
+                items.Add(new(MobileOverview(approval, state, localDraft),
                     canChange, state.ShareDraftWithPhone));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -73,8 +73,19 @@ internal static class GoalResearchScheduleView
     {
         var details = Details(approval, state);
         bool share = state.ShareDraftWithPhone;
-        return new(new(Overview(approval, state, localDraft, includeCheckpoint: false), canChange, share), details.LastCollection,
+        return new(new(MobileOverview(approval, state, localDraft), canChange, share), details.LastCollection,
             share ? ProjectDraft(state.LastCollection) : null);
+    }
+
+    private static GoalResearchScheduleOverview MobileOverview(GoalResearchScopeApproval approval,
+        GoalResearchScheduleState state, bool localDraft)
+    {
+        var overview = Overview(approval, state, localDraft, includeCheckpoint: false);
+        if (overview.LastOutcome != "draft_ready") return overview;
+        bool ready = state.ShareDraftWithPhone &&
+            state.LastCollection is { DraftResult: { Outcome: GoalResearchDraftOutcome.Ready, Draft: not null } } receipt &&
+            state.LastSettledRun == receipt.Run;
+        return ready ? overview : overview with { LastOutcome = "draft_finished" };
     }
 
     private static GoalResearchScheduleOverview Overview(GoalResearchScopeApproval approval,

@@ -125,14 +125,7 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                             TextButton(onClick = { controller.refreshDetails(details) }, enabled = !state.busy) {
                                 Text(stringResource(R.string.research_schedule_refresh_details))
                             }
-                        val outcome = when (schedule.lastOutcome) {
-                            "collected" -> R.string.research_schedule_result_collected
-                            "draft_ready" -> R.string.research_schedule_result_draft
-                            "failed" -> R.string.research_schedule_result_failed
-                            "interrupted" -> R.string.research_schedule_result_interrupted
-                            else -> null
-                        }
-                        outcome?.let { Text(stringResource(it)) }
+                        details.latestRunOutcomeLabel()?.let { Text(stringResource(it)) }
                         if (schedule.localDraft && !details.overview.canReadDraft)
                             Text(stringResource(R.string.research_schedule_draft_not_shared))
                         details.lastCollection?.let { collection ->

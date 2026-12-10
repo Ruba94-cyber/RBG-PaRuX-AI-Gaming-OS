@@ -227,6 +227,33 @@ class ResearchSchedulePolicyTest {
         )).sharedDraft())
     }
 
+    @Test fun lastRunDoesNotClaimDraftReadyWithoutExactLatestSharedReadyReceipt() {
+        val existing = sharedDetailsFixture()
+        val latest = "d56fdfff-f037-42d3-afa7-67790333280f"
+        val current = existing.copy(
+            overview = existing.overview.copy(schedule = existing.overview.schedule.copy(
+                lastOutcome = "draft_ready", lastSettledRunId = latest)),
+            lastCollection = existing.lastCollection!!.copy(runId = latest),
+            lastDraft = existing.lastDraft!!.copy(runId = latest)
+        )
+        assertEquals(R.string.research_schedule_result_draft, current.latestRunOutcomeLabel())
+        val neutral = R.string.research_schedule_result_draft_unconfirmed
+        assertEquals(neutral, current.copy(overview = current.overview.copy(schedule =
+            current.overview.schedule.copy(lastOutcome = "draft_finished"))).latestRunOutcomeLabel())
+        assertEquals(neutral, current.copy(lastDraft = null).latestRunOutcomeLabel())
+        assertEquals(neutral, current.copy(overview = current.overview.copy(canReadDraft = false)).latestRunOutcomeLabel())
+        assertEquals(neutral, current.copy(overview = current.overview.copy(schedule =
+            current.overview.schedule.copy(lastSettledRunId = null))).latestRunOutcomeLabel())
+        assertEquals(neutral, current.copy(overview = current.overview.copy(schedule =
+            current.overview.schedule.copy(lastSettledRunId = "f269dc4a-c6bb-4224-9005-a6ddecef8fd6"))).latestRunOutcomeLabel())
+        for (outcome in listOf("no_evidence", "model_unavailable", "rejected")) {
+            assertEquals(neutral, current.copy(lastDraft = ResearchSavedDraftDto(latest, outcome)).latestRunOutcomeLabel())
+        }
+        assertEquals(neutral, current.copy(lastDraft = current.lastDraft!!.copy(evidence = emptyList())).latestRunOutcomeLabel())
+        assertEquals(R.string.research_schedule_result_failed, current.copy(overview = current.overview.copy(schedule =
+            current.overview.schedule.copy(lastOutcome = "failed"))).latestRunOutcomeLabel())
+    }
+
     @Test fun socialFieldsKeepTheExactSharedTextAndRespectTheOriginalReadGate() {
         val hook = " A useful idea  "
         val body = "Test it on a spare part. 🚀"

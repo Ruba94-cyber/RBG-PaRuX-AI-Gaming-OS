@@ -65,13 +65,38 @@ public sealed class GoalResearchScheduleViewTests : IDisposable
             "extract.gguf", "draft.gguf", false, false);
         Assert.True(run.TrySaveDraft(new([source], 1, 0, 0, 0), new(GoalResearchDraftOutcome.Ready, draft), default));
 
-        Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, false)!.LastDraft);
+        var hidden = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, false)!;
+        Assert.Null(hidden.LastDraft);
+        Assert.Equal("draft_finished", hidden.Overview.Schedule.LastOutcome);
+        Assert.Equal("draft_finished", Assert.Single(GoalResearchScheduleView.ListForPhone(Approvals, Schedules, device, false)).Schedule.LastOutcome);
         Schedules.SetPhoneGrant(revision, device, default, shareDraft: true);
         var mobile = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, false)!;
         Assert.False(mobile.Overview.CanChangeSchedule);
+        Assert.Equal("draft_ready", mobile.Overview.Schedule.LastOutcome);
+        Assert.Equal("draft_ready", Assert.Single(GoalResearchScheduleView.ListForPhone(Approvals, Schedules, device, false)).Schedule.LastOutcome);
         Assert.True(mobile.LastDraft!.SocialDraftOnly);
         Assert.Null(Assert.Single(mobile.LastDraft.Ideas!).SocialPost);
         Assert.Null(GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, Guid.NewGuid().ToString("N"), false));
+    }
+
+    [Fact]
+    public void A_settled_run_without_a_draft_does_not_claim_readiness_on_the_phone()
+    {
+        var approval = Approvals.ApproveDraft(new(new("public design research", ["one.example.com"], 4), 60, true),
+            new(1, "Create a private draft.", 2), true);
+        string revision = approval.Revision;
+        string device = Guid.NewGuid().ToString("N");
+        Schedules.SetPhoneGrant(revision, device, default, shareDraft: true);
+        Schedules.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = Schedules.TryClaim(revision, allowLocalDraft: true)!;
+        Assert.True(run.TrySaveDraft(new([], 1, 0, 0, 1), new(GoalResearchDraftOutcome.NoEvidence, null), default));
+
+        var detail = GoalResearchScheduleView.ReadForPhone(Approvals, Schedules, revision, device, false)!;
+        Assert.Equal("failed", detail.Overview.Schedule.LastOutcome);
+        Assert.Equal(run.Claim.RunId, detail.Overview.Schedule.LastSettledRunId);
+        Assert.Equal("no_evidence", detail.LastDraft!.Outcome);
+        Assert.Equal("failed", Assert.Single(GoalResearchScheduleView.ListForPhone(Approvals, Schedules, device, false)).Schedule.LastOutcome);
     }
 
     [Fact]
