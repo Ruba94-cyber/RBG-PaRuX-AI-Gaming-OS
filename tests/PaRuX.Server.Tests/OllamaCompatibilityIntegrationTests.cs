@@ -611,7 +611,7 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     [Fact]
-    public async Task Streaming_chat_keeps_valid_text_when_optional_usage_is_unknown_or_incomplete()
+    public async Task Streaming_chat_keeps_both_text_chunks_and_finish_but_omits_stale_partial_usage()
     {
         const string upstream = "data: {\"choices\":[null]}\n\n" +
             "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}],\"usage\":{\"prompt_tokens\":null,\"completion_tokens\":4}}\n\n" +
@@ -635,7 +635,7 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.Equal(" second", second.RootElement.GetProperty("message").GetProperty("content").GetString());
         Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
         Assert.Equal("stop", terminal.RootElement.GetProperty("done_reason").GetString());
-        Assert.Equal(4, terminal.RootElement.GetProperty("eval_count").GetInt32());
+        Assert.False(terminal.RootElement.TryGetProperty("eval_count", out _));
         Assert.False(terminal.RootElement.TryGetProperty("prompt_eval_count", out _));
     }
 

@@ -28,6 +28,10 @@ internal sealed class OllamaStreamTranslator : Stream
     private readonly StringBuilder _pending = new();
     private string? _doneReason;
     private OllamaReportedTokenUsage _usage;
+    private OllamaReportedTokenUsage _eventUsage;
+    private int _eventDataLines;
+    private bool _eventIsMessage = true;
+    private bool _usagePredatesContent;
 
     internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking = false)
         : this(destination, model, generate, includeThinking, false, null)
@@ -84,9 +88,9 @@ internal sealed class OllamaStreamTranslator : Stream
             _pending.Append(text[(newline + 1)..]);
 
             StreamEvent? parsed = ExtractEvent(line, _includeLogprobs, _requestedTopLogprobs);
+            ObserveUsageFrame(line, parsed);
             if (parsed == null) continue;
             if (!string.IsNullOrWhiteSpace(parsed.DoneReason)) _doneReason = parsed.DoneReason;
-            _usage = _usage.Merge(parsed.Usage);
 
             if (_includeLogprobs && parsed.Content is { Length: > 0 } && parsed.Logprobs is not { Count: > 0 })
                 throw new IOException(OllamaLogprobs.Unavailable);
@@ -107,6 +111,43 @@ internal sealed class OllamaStreamTranslator : Stream
                 WroteAnyContent = true;
                 await WriteFrameAsync(string.Empty, parsed.Thinking, done: false, cancellationToken).ConfigureAwait(false);
             }
+        }
+    }
+
+    // The local API pump sends physically delimited lines. As with its
+    // terminal gate, only one data field in a dispatched message certifies
+    // usage. A custom event or an unfinished EOF fragment cannot do so.
+    private void ObserveUsageFrame(string line, StreamEvent? parsed)
+    {
+        if (line.Length == 0)
+        {
+            if (_eventDataLines == 1 && _eventIsMessage)
+                _usage = _usage.Merge(_eventUsage);
+            _eventDataLines = 0;
+            _eventIsMessage = true;
+            _eventUsage = default;
+        }
+        else if (line == "data" || line.StartsWith("data:", StringComparison.Ordinal))
+        {
+            if (_eventDataLines == 0)
+            {
+                _eventDataLines = 1;
+                _eventUsage = parsed?.Usage ?? default;
+            }
+            else _eventDataLines = 2;
+
+            // Both visible and suppressed reasoning text are provider output.
+            // A previously dispatched count cannot serve as this reply's total.
+            if (_usage.HasEvidence && parsed is { } piece
+                && (piece.Content is { Length: > 0 } || piece.Thinking is { Length: > 0 }))
+                _usagePredatesContent = true;
+        }
+        else if (line == "event") _eventIsMessage = true;
+        else if (line.StartsWith("event:", StringComparison.Ordinal))
+        {
+            ReadOnlySpan<char> name = line.AsSpan(6);
+            if (!name.IsEmpty && name[0] == ' ') name = name[1..];
+            _eventIsMessage = name.IsEmpty || name.SequenceEqual("message");
         }
     }
 
@@ -158,8 +199,11 @@ internal sealed class OllamaStreamTranslator : Stream
         if (done)
         {
             if (!string.IsNullOrWhiteSpace(_doneReason)) payload["done_reason"] = _doneReason;
-            if (_usage is { Conflict: false, Prompt: int prompt }) payload["prompt_eval_count"] = prompt;
-            if (_usage is { Conflict: false, Completion: int completion }) payload["eval_count"] = completion;
+            if (!_usagePredatesContent && !_usage.Conflict)
+            {
+                if (_usage.Prompt is int prompt) payload["prompt_eval_count"] = prompt;
+                if (_usage.Completion is int completion) payload["eval_count"] = completion;
+            }
         }
 
         byte[] bytes = Encoding.UTF8.GetBytes(payload.ToJsonString(JsonOptions) + "\n");

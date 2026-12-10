@@ -1,3 +1,17 @@
+## 2026-12-10 -- Use dispatched usage for Ollama streaming totals
+
+- This commit (base `e7db5b3`) accepts token evidence
+  only from dispatched single-data message events.
+  Later visible content or hidden reasoning withholds
+  previously reported counts. Response text and finish
+  forwarding remain unchanged; a final completion-only
+  report does not invent an input count.
+- 23 targeted compiled in-memory cases (including six
+  terminal regressions) and seven plan contracts passed.
+  Nine cases failed on baseline. Three sources parsed
+  cleanly. The adjusted real-route fixture, native
+  Windows and live clients/providers were NOT RUN.
+
 ## 2026-12-10 -- Bind local Speech output to the completed attempt
 
 - This commit (base `ac13d9e`) separates warm speech
