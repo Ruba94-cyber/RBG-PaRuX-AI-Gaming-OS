@@ -1,3 +1,13 @@
+## 2026-12-10 -- Undo one exact workflow step move without losing draft edits
+
+- This commit (base `21008d8`) adds an explicit undo for the
+  current editor draft’s last step move. It works for adjacent
+  and direct moves, keeps current card edits and dependency
+  targets, and refuses an invalid inverse move without changes.
+- Four new local undo cases, nine existing move cases and
+  seven plan contracts passed; C# UI syntax parsed. Native WinUI
+  focus, button and editor flows: NOT RUN.
+
 ## 2026-12-10 -- Insert a new scene before an exact storyboard scene in normal Chat
 
 - This commit (base `ce28f0a`) adds explicit bilingual placement

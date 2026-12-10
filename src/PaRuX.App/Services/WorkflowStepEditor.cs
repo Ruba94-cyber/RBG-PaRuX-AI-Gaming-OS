@@ -259,6 +259,23 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    internal sealed record MovedStep(int OriginalPosition, int NewPosition,
+        IReadOnlyList<WorkflowStepTemplate> CurrentOrder);
+
+    internal static MovedStep? MoveWithUndo(List<WorkflowStepTemplate> steps, int index, int target, bool direct)
+    {
+        if (!HasCanonicalEdges(steps) || !(direct ? TryMoveTo(steps, index, target) : TryMoveAdjacent(steps, index, target)))
+            return null;
+        return new(index, target, Array.AsReadOnly(steps.ToArray()));
+    }
+
+    internal static bool MatchesMoveDraft(IReadOnlyList<WorkflowStepTemplate> steps, MovedStep moved) =>
+        steps.SequenceEqual(moved.CurrentOrder, ReferenceEqualityComparer.Instance);
+
+    internal static bool TryUndoMove(List<WorkflowStepTemplate> steps, MovedStep moved) =>
+        MatchesMoveDraft(steps, moved) && HasCanonicalEdges(steps)
+        && TryMoveTo(steps, moved.NewPosition, moved.OriginalPosition);
+
     internal static bool TryMoveAdjacent(List<WorkflowStepTemplate> steps, int index, int target) =>
         Math.Abs((long)target - index) == 1 && TryMoveTo(steps, index, target);
 

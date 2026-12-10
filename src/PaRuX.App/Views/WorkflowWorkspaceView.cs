@@ -1321,6 +1321,9 @@ namespace PaRuX.Views
             WorkflowStepEditor.RemovedStep? lastRemoval = null;
             var undoRemove = new Button { Content = T("Undo step removal", "Annulla rimozione passaggio"), IsEnabled = false };
             AutomationProperties.SetAutomationId(undoRemove, "Workflows_UndoStepRemoval_Button");
+            WorkflowStepEditor.MovedStep? lastMove = null;
+            var undoMove = new Button { Content = T("Undo step move", "Annulla spostamento passaggio"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(undoMove, "Workflows_UndoStepMove_Button");
 
             void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false,
                 bool focusGoal = false, int focusDependency = -1)
@@ -1329,6 +1332,9 @@ namespace PaRuX.Views
                 if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
                     lastRemoval = null;
                 undoRemove.IsEnabled = lastRemoval is not null;
+                if (lastMove is { } move && !WorkflowStepEditor.MatchesMoveDraft(steps, move))
+                    lastMove = null;
+                undoMove.IsEnabled = lastMove is not null;
                 add.IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps;
                 for (int i = 0; i < steps.Count; i++)
                 {
@@ -1428,14 +1434,14 @@ namespace PaRuX.Views
                     void MoveStep(int target, bool direct = false)
                     {
                         if (index >= steps.Count || !ReferenceEquals(steps[index], step) || target == index) return;
-                        bool moved = direct ? WorkflowStepEditor.TryMoveTo(steps, index, target)
-                            : WorkflowStepEditor.TryMoveAdjacent(steps, index, target);
-                        if (!moved)
+                        if (WorkflowStepEditor.MoveWithUndo(steps, index, target, direct) is not { } moved)
                         {
                             error.Text = T("That move would put a step before one it depends on. No steps were changed.",
                                 "Lo spostamento metterebbe un passaggio prima di una sua dipendenza. Nessun passaggio è stato modificato.");
                             return;
                         }
+                        lastMove = moved;
+                        lastRemoval = null;
                         error.Text = T("Step moved to position ", "Passaggio spostato in posizione ") + (target + 1) + ".";
                         RenderSteps(target, target - index, focusPosition: direct);
                     }
@@ -1617,6 +1623,19 @@ namespace PaRuX.Views
             }
 
             add.Click += (_, _) => InsertBlankAt(steps.Count);
+            undoMove.Click += (_, _) =>
+            {
+                if (lastMove is not { } ticket) return;
+                if (!WorkflowStepEditor.TryUndoMove(steps, ticket))
+                {
+                    error.Text = T("The previous order is no longer valid for this draft. No steps were changed.",
+                        "L’ordine precedente non è più valido per questa bozza. Nessun passaggio è stato modificato.");
+                    return;
+                }
+                lastMove = null;
+                error.Text = T("Previous step order restored.", "Ordine precedente dei passaggi ripristinato.");
+                RenderSteps(ticket.OriginalPosition, focusGoal: true);
+            };
             undoRemove.Click += (_, _) =>
             {
                 if (lastRemoval is not { } ticket) return;
@@ -1668,6 +1687,7 @@ namespace PaRuX.Views
             });
             panel.Children.Add(cards);
             panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, undoRemove } });
+            panel.Children.Add(undoMove);
             RenderSteps();
 
             var scroll = new ScrollViewer
