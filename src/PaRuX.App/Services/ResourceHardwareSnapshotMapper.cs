@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using PaRuX.Contracts;
@@ -21,34 +22,35 @@ namespace PaRuX.Services
         private const long MinimumMemoryTotalTolerance = 512 * MiB;
         private static readonly char[] AsciiNameSeparators = [' ', '\t'];
 
-        internal sealed record NvidiaTelemetrySample(
-            string Name, long UsedMb, long TotalMb, int Utilization, bool UniqueNameInCompleteSample)
+        internal sealed record NvidiaTelemetryRow(string Name, long UsedMb, long TotalMb, int Utilization);
+
+        internal sealed record NvidiaTelemetrySample(NvidiaTelemetryRow First, IReadOnlyList<NvidiaTelemetryRow>? CompleteRows)
         {
             internal void PopulateStandalone(ResourceSnapshot snapshot)
             {
                 snapshot.GpuAvailable = true;
                 snapshot.GpuUsageMeasured = true;
-                snapshot.GpuName = Name;
-                snapshot.VramUsedMb = UsedMb;
-                snapshot.VramTotalMb = TotalMb;
-                snapshot.GpuUtilizationPercent = Utilization;
+                snapshot.GpuName = First.Name;
+                snapshot.VramUsedMb = First.UsedMb;
+                snapshot.VramTotalMb = First.TotalMb;
+                snapshot.GpuUtilizationPercent = First.Utilization;
             }
         }
 
         internal static NvidiaTelemetrySample? ReadNvidiaSample(string output)
         {
             if (output.Length > MaximumNvidiaOutputChars) return null;
-            using var rows = new StringReader(output);
-            if (!TryReadNvidiaRow(rows.ReadLine(), out var first)) return null;
-            int count = 1;
+            using var reader = new StringReader(output);
+            if (!TryReadNvidiaRow(reader.ReadLine(), out var first)) return null;
+            var rows = new List<NvidiaTelemetryRow> { first };
             string? line;
-            while ((line = rows.ReadLine()) != null)
+            while ((line = reader.ReadLine()) != null)
             {
-                if (++count > MaximumGpuRows || !TryReadNvidiaRow(line, out var other)
-                    || string.Equals(first.Name, other.Name, StringComparison.OrdinalIgnoreCase))
-                    return first; // First standalone row, without complete cross-source evidence.
+                if (rows.Count >= MaximumGpuRows || !TryReadNvidiaRow(line, out var other))
+                    return new(first, null); // Standalone diagnostic only: evidence about other rows is incomplete.
+                rows.Add(other);
             }
-            return first with { UniqueNameInCompleteSample = true };
+            return new(first, rows.AsReadOnly());
         }
 
         private static string? NormalizedName(string? value)
@@ -60,7 +62,7 @@ namespace PaRuX.Services
             return normalized.Length == 0 ? null : normalized;
         }
 
-        private static bool TryReadNvidiaRow(string? line, out NvidiaTelemetrySample value)
+        private static bool TryReadNvidiaRow(string? line, out NvidiaTelemetryRow value)
         {
             value = null!;
             if (line == null) return false;
@@ -71,43 +73,47 @@ namespace PaRuX.Services
                 || !int.TryParse(parts[3].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int utilization)
                 || total <= 0 || used > total || utilization is < 0 or > 100)
                 return false;
-            value = new(name, used, total, utilization, false);
+            value = new(name, used, total, utilization);
             return true;
         }
 
-        private static bool CanAttributeNvidiaUsage(
+        private static NvidiaTelemetryRow? MatchNvidiaUsage(
             ResourceSnapshot snapshot, RuntimeManagerHardwareStatus status, RuntimeAcceleratorProfile profile,
             NvidiaTelemetrySample? cli)
         {
             long dedicated = Math.Max(0, profile.DedicatedVideoMemoryBytes) / MiB;
-            if (cli is not { UniqueNameInCompleteSample: true }
+            if (cli is not { CompleteRows: { Count: > 0 and <= MaximumGpuRows } complete }
                 || !snapshot.GpuUsageMeasured || !status.GpuInventoryAvailable
                 || !string.Equals(status.GpuInventorySource, "dxgi", StringComparison.Ordinal)
                 || !string.IsNullOrEmpty(status.GpuInventoryError)
                 || !string.Equals(profile.Vendor, "nvidia", StringComparison.Ordinal)
                 || NormalizedName(profile.AdapterName) is not { } selected
-                || !string.Equals(selected, cli.Name, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(NormalizedName(snapshot.GpuName), cli.Name, StringComparison.OrdinalIgnoreCase)
-                || snapshot.VramUsedMb != cli.UsedMb || snapshot.VramTotalMb != cli.TotalMb
-                || snapshot.GpuUtilizationPercent != cli.Utilization
-                || dedicated <= 0 || cli.UsedMb > dedicated
-                || !HasCompatibleMemoryTotal(profile.DedicatedVideoMemoryBytes, cli.TotalMb)
+                || !string.Equals(NormalizedName(snapshot.GpuName), cli.First.Name, StringComparison.OrdinalIgnoreCase)
+                || snapshot.VramUsedMb != cli.First.UsedMb || snapshot.VramTotalMb != cli.First.TotalMb
+                || snapshot.GpuUtilizationPercent != cli.First.Utilization
+                || dedicated <= 0
                 || status.GpuAdapters is not { Count: > 0 and <= MaximumGpuRows } adapters)
-                return false;
+                return null;
 
-            // No shared LUID/PCI identifier exists on this wire. Name uniqueness
-            // in both bounded observations is a conservative diagnostic check.
+            // This CLI query and the Core wire do not share a physical identifier.
+            // Neither sample order nor adapter index is an identity witness.
+            var rows = complete.Where(row => string.Equals(row.Name, selected, StringComparison.OrdinalIgnoreCase))
+                .Take(2).ToArray();
+            if (rows.Length != 1 || rows[0].UsedMb > dedicated
+                || !HasCompatibleMemoryTotal(profile.DedicatedVideoMemoryBytes, rows[0].TotalMb))
+                return null;
+
             int matches = 0;
             foreach (var adapter in adapters)
             {
-                if (adapter == null) return false;
+                if (adapter == null) return null;
                 if (adapter.IsSoftware || adapter.VendorId != 0x10de) continue;
-                if (NormalizedName(adapter.Name) is not { } name) return false;
+                if (NormalizedName(adapter.Name) is not { } name) return null;
                 if (string.Equals(name, selected, StringComparison.OrdinalIgnoreCase)
                     && (++matches > 1 || adapter.DedicatedVideoMemoryBytes != profile.DedicatedVideoMemoryBytes))
-                    return false;
+                    return null;
             }
-            return matches == 1;
+            return matches == 1 ? rows[0] : null;
         }
 
         private static bool HasCompatibleMemoryTotal(long adapterBytes, long telemetryTotalMb)
@@ -147,7 +153,7 @@ namespace PaRuX.Services
                 }
 
                 string name = profile.AdapterName ?? string.Empty;
-                bool mayAttributeUsage = !profile.SharedMemoryPrimary && CanAttributeNvidiaUsage(snapshot, status, profile, cli);
+                NvidiaTelemetryRow? measured = profile.SharedMemoryPrimary ? null : MatchNvidiaUsage(snapshot, status, profile, cli);
                 // A selected Core profile owns the display identity, even
                 // if inventory cannot name the selected adapter.
                 snapshot.GpuName = string.IsNullOrWhiteSpace(name) ? string.Empty : name;
@@ -169,12 +175,9 @@ namespace PaRuX.Services
                     snapshot.VramTotalMb = dedicated;
                     // Selected-adapter capacity is still available when telemetry
                     // cannot be safely attributed to it.
-                    if (!mayAttributeUsage)
-                    {
-                        snapshot.GpuUsageMeasured = false;
-                        snapshot.VramUsedMb = 0;
-                        snapshot.GpuUtilizationPercent = 0;
-                    }
+                    snapshot.GpuUsageMeasured = measured is not null;
+                    snapshot.VramUsedMb = measured?.UsedMb ?? 0;
+                    snapshot.GpuUtilizationPercent = measured?.Utilization ?? 0;
                 }
                 return;
             }

@@ -159,7 +159,12 @@ public sealed class ResourceHardwareSnapshotMapperTests
     [InlineData("SELECTED GPU, 1024, 6144, 41\nmalformed row", 1, "dxgi", true, false)]
     [InlineData("SELECTED GPU, 1024, 6144, 41", 1, "dxgi-error", true, false)]
     [InlineData("SELECTED GPU, 1024, 6144, 41", 1, "dxgi", false, false)]
-    [InlineData("OTHER GPU, 1024, 6144, 41\nSELECTED GPU, 1024, 6144, 41", 1, "dxgi", true, false)]
+    [InlineData("OTHER GPU, 4095, 4096, 90\nSELECTED GPU, 1024, 6144, 41", 1, "dxgi", true, true)]
+    [InlineData("OTHER GPU, 4095, 4096, 90\nSELECTED GPU, 1024, 6144, 41\nsecond unrelated, 4096, 8192, 55", 1, "dxgi", true, true)]
+    [InlineData("OTHER GPU, 4095, 4096, 90\nSELECTED GPU, 1024, 6144, 41\nSelected GPU, 1024, 8192, 82", 1, "dxgi", true, false)]
+    [InlineData("OTHER GPU, 4095, 4096, 90\nSELECTED GPU, 1024, 6144, 41\nmalformed", 1, "dxgi", true, false)]
+    [InlineData("OTHER GPU, 4095, 4096, 90\nSELECTED GPU, 1024, 6144, 41", 2, "dxgi", true, false)]
+    [InlineData("OTHER GPU, 4095, 4096, 90\nSELECTED GPU, 1024, 2048, 41", 1, "dxgi", true, false)]
     [InlineData("SELECTED GPU, 1024, 6144, 41", 0, "dxgi", true, false)]
     public void Identified_nvidia_usage_requires_a_unique_match_in_both_complete_observations(
         string output, int coreMatches, string source, bool complete, bool measured)
@@ -189,7 +194,7 @@ public sealed class ResourceHardwareSnapshotMapperTests
         var tooMany = ResourceHardwareSnapshotMapper.ReadNvidiaSample("Selected GPU, 1024, 8192, 41\n" +
             string.Join("\n", Enumerable.Range(1, 64).Select(i => $"Other {i}, 0, 4096, 1")));
         Assert.NotNull(tooMany);
-        Assert.False(tooMany.UniqueNameInCompleteSample);
+        Assert.Null(tooMany.CompleteRows);
 
         var state = new ResourceSnapshot();
         tooMany.PopulateStandalone(state);

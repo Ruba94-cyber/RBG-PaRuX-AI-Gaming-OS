@@ -1,3 +1,16 @@
+## 2026-12-10 -- Use the selected NVIDIA row in a complete telemetry sample
+
+- This commit (base `1fa6371`) retains the bounded rows
+  and reports the unique normalized name and compatible
+  capacity match in both observations, not the first row
+  by default. Incomplete and ambiguous rows stay unknown.
+  Standalone telemetry, hardware identity and admission
+  authority are unchanged.
+- Twenty-seven explicitly allowlisted inert mapper checks
+  and seven plan contracts passed. The baseline ignored
+  a valid second-row match. Two sources parsed. Native
+  DXGI, NVIDIA CLI, Windows eGPU, AMD and Intel were NOT RUN.
+
 ## 2026-12-10 -- Add exact aspect presets to the Chat crop preview
 
 - This commit (base `5133599`) adds centered 1:1, 16:9
