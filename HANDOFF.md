@@ -1,3 +1,15 @@
+## 2026-12-10 -- Retire stale Device Access role reviews
+
+- This commit (base `2367304`) keeps only the newest
+  Device Access refresh and matching row outcome.
+  Old editable rows are retired while refreshing.
+  An ambiguous save reports that it could not be
+  confirmed and rereads Core without resending the edit.
+- Two compiled source contracts and seven plan
+  contracts passed. The stale-read wiring failed on
+  baseline. Native WinUI, device permissions and
+  actual role modifications were NOT RUN.
+
 ## 2026-12-10 -- Preserve searchable text when replacement bytes change
 
 - This commit (base `c88a8a8`) extends the existing

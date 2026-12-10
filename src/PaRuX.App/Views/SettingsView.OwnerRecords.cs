@@ -87,6 +87,7 @@ namespace PaRuX.Views
 
         private StackPanel? _rolesList;
         private TextBlock? _rolesStatus;
+        private long _rolesViewRevision;
 
         /// <summary>Read-only access for a paired device: the owner picks, per device, between full access and looking only.</summary>
         private StackPanel BuildRolesSection()
@@ -106,15 +107,22 @@ namespace PaRuX.Views
             : T($"Paired devices by role: Operator {summary.Operator}, Viewer {summary.Viewer}, Blocked {summary.Blocked}, expired pairing {summary.Expired}. This is not a connection check.",
                 $"Dispositivi abbinati per ruolo: Operator {summary.Operator}, Viewer {summary.Viewer}, Bloccati {summary.Blocked}, abbinamento scaduto {summary.Expired}. Non è una verifica della connessione.");
 
-        private async Task RefreshRolesAsync()
+        private async Task RefreshRolesAsync(string? currentNotice = null)
         {
             if (_rolesList == null || _rolesStatus == null) return;
+            long revision = Interlocked.Increment(ref _rolesViewRevision);
+            bool IsCurrent() => revision == Interlocked.Read(ref _rolesViewRevision);
+            // Old controls no longer represent the permission view being refreshed.
+            _rolesList.Children.Clear();
+            _rolesStatus.Text = T("Reading device access…", "Lettura dell’accesso dei dispositivi…");
             try
             {
                 RemoteAccessStatus remote = await OwnerRecordsClient.Current.RemoteStatusAsync(CancellationToken.None);
+                if (!IsCurrent()) return;
                 PrincipalRolePolicyStatus policy = await OwnerRecordsClient.Current.GetRolePolicyAsync(CancellationToken.None);
+                if (!IsCurrent()) return;
                 List<PrincipalRoleEntry> roles = await OwnerRecordsClient.Current.ListRolesAsync(CancellationToken.None);
-                _rolesList.Children.Clear();
+                if (!IsCurrent()) return;
                 _rolesStatus.Text = !policy.StoreHealthy
                     ? T("Role policy unreadable; remote access blocked. Restore a valid file and restart Core.",
                         "Policy ruoli illeggibile; accessi remoti bloccati. Ripristina un file valido e riavvia Core.")
@@ -122,6 +130,7 @@ namespace PaRuX.Views
                         ? T("Corporate: remote principals are blocked until explicitly authorized. Viewer can read basic status only.",
                             "Corporate: accessi remoti bloccati fino ad autorizzazione esplicita. Viewer può leggere solo lo stato di base.")
                         : T("Standard: existing device permissions remain the default.", "Standard: i permessi esistenti dei dispositivi restano predefiniti.");
+                if (currentNotice != null) _rolesStatus.Text = currentNotice + " " + _rolesStatus.Text;
                 TextBlock? inventory = null;
                 int inventoryRefresh = 0;
                 if (policy.Corporate)
@@ -152,11 +161,12 @@ namespace PaRuX.Views
                     choice.SelectedIndex = current switch { PrincipalRoles.Operator => 0, PrincipalRoles.Viewer => 1, _ => 2 };
                     choice.SelectionChanged += async (_, _) =>
                     {
-                        if (choice.SelectedItem is not ComboBoxItem { Tag: string role }) return;
+                        if (!IsCurrent() || choice.SelectedItem is not ComboBoxItem { Tag: string role }) return;
                         choice.IsEnabled = false;
                         try
                         {
                             await OwnerRecordsClient.Current.SetRoleAsync(principal, role, current, CancellationToken.None);
+                            if (!IsCurrent()) return;
                             current = role;
                             _rolesStatus!.Text = T("Saved.", "Salvato.");
                             if (inventory is not null)
@@ -166,29 +176,37 @@ namespace PaRuX.Views
                                 try
                                 {
                                     PrincipalRolePolicyStatus updated = await OwnerRecordsClient.Current.GetRolePolicyAsync(CancellationToken.None);
-                                    if (refresh == inventoryRefresh)
+                                    if (IsCurrent() && refresh == inventoryRefresh)
                                         inventory.Text = DescribePairedDeviceRoles(updated.PairedDeviceRoles);
                                 }
                                 catch
                                 {
-                                    if (refresh == inventoryRefresh) inventory.Text = DescribePairedDeviceRoles(null);
+                                    if (IsCurrent() && refresh == inventoryRefresh) inventory.Text = DescribePairedDeviceRoles(null);
                                 }
                             }
                         }
-                        catch (Exception ex)
+                        catch (Exception)
                         {
-                            // Refresh from Core instead of showing an uncommitted grant.
-                            await RefreshRolesAsync();
-                            _rolesStatus!.Text = T("Could not save: ", "Impossibile salvare: ") + ex.Message;
+                            if (!IsCurrent()) return;
+                            // The request may have committed even if the reply was lost.
+                            // The next view owns its own notice as well as the new role rows.
+                            await RefreshRolesAsync(T("Could not confirm the role change.",
+                                "Impossibile confermare la modifica del ruolo."));
                         }
-                        finally { choice.IsEnabled = policy.StoreHealthy; }
+                        finally { if (IsCurrent()) choice.IsEnabled = policy.StoreHealthy; }
                     };
                     Grid.SetColumn(choice, 1);
                     row.Children.Add(choice);
                     _rolesList.Children.Add(row);
                 }
             }
-            catch (Exception ex) { _rolesStatus.Text = T("Could not read device access: ", "Impossibile leggere l'accesso dei dispositivi: ") + ex.Message; }
+            catch (Exception)
+            {
+                if (!IsCurrent()) return;
+                _rolesList.Children.Clear();
+                string failure = T("Could not read device access.", "Impossibile leggere l’accesso dei dispositivi.");
+                _rolesStatus.Text = currentNotice == null ? failure : currentNotice + " " + failure;
+            }
         }
 
         private sealed class AccessibleStackPanel : StackPanel
