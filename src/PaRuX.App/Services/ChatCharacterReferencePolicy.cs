@@ -176,6 +176,10 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:check storyboard scene (?<number>-?[0-9]+)|controlla la scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex RestoreSceneNarrationFollowUp = new(
+        @"^(?:restore narration for storyboard scene (?<number>-?[0-9]+)|ripristina la narrazione della scena (?<number>-?[0-9]+) dello storyboard)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex DetachSceneNarrationFollowUp = new(
         @"^(?:detach narration from storyboard scene (?<number>-?[0-9]+)|scollega la narrazione dalla scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -200,6 +204,10 @@ internal static class ChatCharacterReferencePolicy
         if (video.Success)
             return TrySceneNumber(video.Groups["number"].Value, out int videoScene)
                 ? FormattableString.Invariant($"video {videoScene}") : "invalid";
+        Match restore = RestoreSceneNarrationFollowUp.Match(text);
+        if (restore.Success)
+            return TrySceneNumber(restore.Groups["number"].Value, out int sceneToRestore)
+                ? FormattableString.Invariant($"narration-restore {sceneToRestore}") : "invalid";
         Match detach = DetachSceneNarrationFollowUp.Match(text);
         if (detach.Success)
             return TrySceneNumber(detach.Groups["number"].Value, out int narrationScene)
@@ -685,7 +693,7 @@ internal static class ChatCharacterReferencePolicy
         }
         if ((command is "show-scene" or "check-scene") && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
             return new(command, string.Empty, sceneToShow);
-        if ((command is "image" or "video" or "narration" or "narration-clear" or "remove") && TrySceneNumber(value, out int number))
+        if ((command is "image" or "video" or "narration" or "narration-clear" or "narration-restore" or "remove") && TrySceneNumber(value, out int number))
             return new(command, string.Empty, number);
         return new("invalid", string.Empty);
     }
@@ -875,6 +883,28 @@ internal static class ChatCharacterReferencePolicy
             scene => scene.Id == target.SceneId && scene.RevisionId == target.RevisionId);
     }
 
+    internal sealed record NarrationRestore(NarrationTarget Target, ChatMessage Detach, ChatMessage Prior, StoryNarrationReceipt Receipt);
+
+    internal static NarrationRestore? CaptureNarrationRestore(Conversation chat, int number)
+    {
+        if (MakeNarrationTarget(chat, number) is not { } target || HasActiveStoryJobs(chat)
+            || LatestNarrationMarker(chat, target) is not { CharacterReferenceAction: StoryNarrationClear,
+                CharacterStoryNarration: null } detach)
+            return null;
+        var prior = NarrationMarkerBefore(chat, target, chat.Messages.IndexOf(detach));
+        return prior is { CharacterReferenceAction: StoryNarration, CharacterStoryNarration: { } receipt }
+            && StoryNarrationWav.IsReceipt(receipt) ? new(target, detach, prior, receipt) : null;
+    }
+
+    internal static bool MatchesNarrationRestore(Conversation chat, NarrationRestore restore) =>
+        !HasActiveStoryJobs(chat) && MatchesNarrationTarget(chat, restore.Target)
+        && ReferenceEquals(LatestNarrationMarker(chat, restore.Target), restore.Detach)
+        && restore.Detach is { CharacterReferenceAction: StoryNarrationClear, CharacterStoryNarration: null }
+        && ReferenceEquals(NarrationMarkerBefore(chat, restore.Target, chat.Messages.IndexOf(restore.Detach)), restore.Prior)
+        && restore.Prior.CharacterReferenceAction == StoryNarration
+        && ReferenceEquals(restore.Prior.CharacterStoryNarration, restore.Receipt)
+        && StoryNarrationWav.IsReceipt(restore.Receipt);
+
     internal sealed record NarrationCopy(NarrationTarget Source, NarrationTarget Destination, ChatMessage Marker, StoryNarrationReceipt Receipt);
 
     internal static NarrationCopy? CaptureNarrationCopy(Conversation chat, int from, int to)
@@ -921,9 +951,12 @@ internal static class ChatCharacterReferencePolicy
             && StoryNarrationWav.IsReceipt(marker.CharacterStoryNarration) ? marker : null;
     }
 
-    private static ChatMessage? LatestNarrationMarker(Conversation chat, NarrationTarget target)
+    private static ChatMessage? LatestNarrationMarker(Conversation chat, NarrationTarget target) =>
+        NarrationMarkerBefore(chat, target, chat.Messages.Count);
+
+    private static ChatMessage? NarrationMarkerBefore(Conversation chat, NarrationTarget target, int endExclusive)
     {
-        for (int i = chat.Messages.Count - 1; i >= 0; i--)
+        for (int i = endExclusive - 1; i >= 0; i--)
         {
             ChatMessage message = chat.Messages[i];
             if (message.Role == "assistant" && IsOwnedBy(chat, message)

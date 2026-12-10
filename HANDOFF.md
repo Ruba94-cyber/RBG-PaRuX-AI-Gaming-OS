@@ -1,3 +1,14 @@
+## 2026-12-10 -- Restore a scene's most recently detached narration
+
+- This commit (base `64e5973`) lets normal Chat restore the exact
+  previously verified narration for the same current storyboard
+  scene revision. It rechecks the current marker and WAV and does
+  not copy or resynthesize audio. Changed, malformed, retired or
+  replaced attachments are not substituted.
+- Eight explicitly named inert history, parser, WAV and copy checks
+  and seven plan contracts passed. WinUI, audio playback and native
+  storyboard acceptance: NOT RUN.
+
 ## 2026-12-10 -- Preserve exact supported video loader selectors across clips
 
 - This commit (base `f42c104`) records a versioned digest of the

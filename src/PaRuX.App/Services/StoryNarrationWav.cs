@@ -150,6 +150,17 @@ internal static class StoryNarrationWav
         && (receipt.Channels is 1 or 2) && receipt.Frames > 0 && receipt.Frames <= receipt.SampleRate * MaximumSeconds
         && receipt.SizeBytes == 44 + (long)receipt.Frames * receipt.Channels * 2;
 
+    internal static async Task VerifyRestoreAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationRestore selection, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!ChatCharacterReferencePolicy.MatchesNarrationRestore(owner, selection)) throw Invalid();
+        string source = ScopedDirectory(managedRoot, selection.Target);
+        _ = await ReadVerifiedAsync(source, selection.Receipt, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!ChatCharacterReferencePolicy.MatchesNarrationRestore(owner, selection)) throw Invalid();
+    }
+
     internal static async Task<Audio> ReadVerifiedCopyAsync(string managedRoot, Conversation owner,
         ChatCharacterReferencePolicy.NarrationCopy selection, CancellationToken ct)
     {

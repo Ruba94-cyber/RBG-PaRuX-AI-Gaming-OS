@@ -213,6 +213,61 @@ public sealed partial class ChatSession
         return new(selection, parts);
     }
 
+    private async Task RestoreStoryNarrationAsync(int number)
+    {
+        Conversation owner = Conversation;
+        if (IsBusy || _characterIntake) return;
+        var restore = ChatCharacterReferencePolicy.CaptureNarrationRestore(owner, number);
+        if (restore is null)
+        {
+            RecordStoryNotice(T("This current scene has no detached narration that can be restored.",
+                "Questa scena corrente non ha una narrazione scollegata che possa essere ripristinata."), error: true);
+            return;
+        }
+
+        using var cts = new CancellationTokenSource();
+        _cts = cts;
+        IsBusy = true;
+        Status = T("Verifying the previous narration…", "Verifica della narrazione precedente…");
+        try
+        {
+            RaiseState();
+            if (!ReferenceEquals(owner, Conversation) || !ReferenceEquals(_cts, cts)) return;
+            await StoryNarrationWav.VerifyRestoreAsync(StoryNarrationRoot, owner, restore, cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(owner, Conversation) || !ReferenceEquals(_cts, cts)) return;
+            if (!PersistStoryNarrationMarker(owner, restore.Target, restore.Receipt,
+                    T("The previous narration was restored to this scene. The WAV was not changed.",
+                        "La narrazione precedente è stata ripristinata in questa scena. Il WAV non è stato modificato."),
+                    writeOperation: cts, restore: restore))
+                RecordStoryNotice(T("The narration could not be restored. Nothing was changed.",
+                    "Non è stato possibile ripristinare la narrazione. Non è stato modificato nulla."), error: true);
+        }
+        catch (OperationCanceledException)
+        {
+            if (ReferenceEquals(owner, Conversation))
+                RecordStoryNotice(T("Narration restore stopped. Nothing was changed.",
+                    "Ripristino della narrazione interrotto. Non è stato modificato nulla."));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            if (ReferenceEquals(owner, Conversation))
+                RecordStoryNotice(T("The previous WAV or its scene could not be verified. No narration was restored.",
+                    "Non è stato possibile verificare il WAV precedente o la scena. Nessuna narrazione è stata ripristinata."), error: true);
+        }
+        finally
+        {
+            if (ReferenceEquals(_cts, cts))
+            {
+                _cts = null;
+                IsBusy = false;
+                Status = null;
+                RaiseState();
+            }
+        }
+    }
+
     private void ClearStoryNarration(int number)
     {
         Conversation owner = Conversation;
@@ -231,7 +286,7 @@ public sealed partial class ChatSession
     private bool PersistStoryNarrationMarker(Conversation owner, ChatCharacterReferencePolicy.NarrationTarget target,
         StoryNarrationReceipt? receipt, string text, bool generated = false,
         ChatCharacterReferencePolicy.NarrationReplacement? replacement = null, CancellationTokenSource? writeOperation = null,
-        ChatCharacterReferencePolicy.NarrationCopy? copy = null)
+        ChatCharacterReferencePolicy.NarrationCopy? copy = null, ChatCharacterReferencePolicy.NarrationRestore? restore = null)
     {
         var marker = new ChatMessage
         {
@@ -248,6 +303,8 @@ public sealed partial class ChatSession
             if (writeOperation is not null && (!ReferenceEquals(_cts, writeOperation) || writeOperation.IsCancellationRequested)
                 || !ReferenceEquals(owner, Conversation) || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
                 || (copy is not null && (copy.Destination != target || !ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, copy)))
+                || (restore is not null && (restore.Target != target || !ReferenceEquals(restore.Receipt, receipt)
+                    || !ChatCharacterReferencePolicy.MatchesNarrationRestore(owner, restore)))
                 || (generated && !ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, GamingManager.Current.IsActive, replacement)))
                 return false;
             owner.Messages.Add(marker);

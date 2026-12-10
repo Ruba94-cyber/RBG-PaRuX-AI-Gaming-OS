@@ -1,0 +1,143 @@
+using System.Buffers.Binary;
+using System.Text.Json;
+using PaRuX.Models;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class ChatStoryNarrationRestoreTests
+{
+    [Theory]
+    [InlineData("Restore narration for storyboard scene 2.", "narration-restore", 2)]
+    [InlineData("Ripristina la narrazione della scena 1 dello storyboard", "narration-restore", 1)]
+    [InlineData("Restore narration for storyboard scene 13.", "invalid", 0)]
+    public void Normal_chat_names_the_exact_current_scene_without_a_file_path(string text, string operation, int number)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal((operation, number), (command.Operation, command.Number));
+        Assert.Null(ChatCharacterReferencePolicy.Parse("Can you " + text, RouteKind.ChatNormal).Action);
+    }
+
+    [Fact]
+    public async Task Detached_narration_reopens_and_verifies_without_making_another_file()
+    {
+        using var root = new Fixture();
+        var story = new Story();
+        var target = ChatCharacterReferencePolicy.MakeNarrationTarget(story.Chat, 1)!;
+        string folder = StoryNarrationWav.ScopedDirectory(root.Root, target);
+        var source = await StoryNarrationWav.SaveAsync(folder, StoryNarrationWav.Parse(Wave()), default);
+        story.Attach(source.Receipt);
+        story.Detach();
+        var chat = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(story.Chat))!;
+        var plan = Assert.IsType<ChatCharacterReferencePolicy.NarrationRestore>(ChatCharacterReferencePolicy.CaptureNarrationRestore(chat, 1));
+        Assert.Null(ChatCharacterReferencePolicy.ActiveNarration(chat, target));
+        await StoryNarrationWav.VerifyRestoreAsync(root.Root, chat, plan, default);
+        Assert.Equal(new[] { source.FullPath }, Directory.GetFiles(folder));
+        Assert.Equal(Wave(), await File.ReadAllBytesAsync(source.FullPath));
+        Assert.True(ChatCharacterReferencePolicy.MatchesNarrationRestore(chat, plan));
+        Attach(chat, target, plan.Receipt);
+        Assert.Equal(source.Receipt, ChatCharacterReferencePolicy.ActiveNarration(chat, target)?.CharacterStoryNarration);
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarrationRestore(chat, plan));
+    }
+
+    [Fact]
+    public async Task Cancelling_or_changing_the_verified_detached_wav_never_restores_it()
+    {
+        using var root = new Fixture();
+        var story = new Story();
+        var target = ChatCharacterReferencePolicy.MakeNarrationTarget(story.Chat, 1)!;
+        var source = await StoryNarrationWav.SaveAsync(StoryNarrationWav.ScopedDirectory(root.Root, target),
+            StoryNarrationWav.Parse(Wave()), default);
+        story.Attach(source.Receipt);
+        story.Detach();
+        var plan = ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1)!;
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            StoryNarrationWav.VerifyRestoreAsync(root.Root, story.Chat, plan, cancelled.Token));
+        byte[] changed = Wave();
+        changed[^1]++;
+        File.WriteAllBytes(source.FullPath, changed);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            StoryNarrationWav.VerifyRestoreAsync(root.Root, story.Chat, plan, default));
+        Assert.Null(ChatCharacterReferencePolicy.ActiveNarration(story.Chat, plan.Target));
+    }
+
+    [Fact]
+    public void Stale_revision_new_marker_or_malformed_receipt_does_not_restore_an_earlier_track()
+    {
+        var story = new Story();
+        var target = ChatCharacterReferencePolicy.MakeNarrationTarget(story.Chat, 1)!;
+        var receipt = new StoryNarrationReceipt(Guid.NewGuid().ToString("N"), new string('A', 64), 46, 1, 24_000, 1);
+        story.Attach(receipt);
+        story.Detach();
+        var plan = ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1)!;
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(ConversationBranching.Duplicate(story.Chat), 1));
+        story.Attach(receipt with { SizeBytes = 47 });
+        story.Detach();
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1));
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarrationRestore(story.Chat, plan));
+        story.Append("user", ChatCharacterReferencePolicy.StoryEdit, "First | Revised | Sit", target.ScopeId, target.SceneId);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1));
+    }
+
+    private static byte[] Wave()
+    {
+        byte[] wave = new byte[46];
+        "RIFF"u8.CopyTo(wave);
+        BinaryPrimitives.WriteUInt32LittleEndian(wave.AsSpan(4), 38);
+        "WAVEfmt "u8.CopyTo(wave.AsSpan(8));
+        BinaryPrimitives.WriteUInt32LittleEndian(wave.AsSpan(16), 16);
+        BinaryPrimitives.WriteUInt16LittleEndian(wave.AsSpan(20), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(wave.AsSpan(22), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(wave.AsSpan(24), 24_000);
+        BinaryPrimitives.WriteUInt32LittleEndian(wave.AsSpan(28), 48_000);
+        BinaryPrimitives.WriteUInt16LittleEndian(wave.AsSpan(32), 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(wave.AsSpan(34), 16);
+        "data"u8.CopyTo(wave.AsSpan(36));
+        BinaryPrimitives.WriteUInt32LittleEndian(wave.AsSpan(40), 2);
+        wave[^2] = 3;
+        return wave;
+    }
+
+    private static void Attach(Conversation chat, ChatCharacterReferencePolicy.NarrationTarget target, StoryNarrationReceipt receipt) =>
+        chat.Messages.Add(new ChatMessage { MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceOwnerId = chat.Id,
+            Role = "assistant", Content = "Narration", CharacterReferenceAction = ChatCharacterReferencePolicy.StoryNarration,
+            CharacterStoryScopeId = target.ScopeId, CharacterStorySceneId = target.RevisionId, CharacterStoryNarration = receipt });
+
+    private sealed class Story
+    {
+        internal Conversation Chat { get; } = new();
+        internal Story()
+        {
+            Append("user", ChatCharacterReferencePolicy.Pin, "Pin").CharacterReferenceDigest = new string('a', 64);
+            string scope = Append("user", ChatCharacterReferencePolicy.StoryStart, "Local story").MessageId!;
+            Append("user", ChatCharacterReferencePolicy.StoryScene, "First | Dawn | Walk", scope);
+        }
+        internal void Attach(StoryNarrationReceipt receipt) =>
+            ChatStoryNarrationRestoreTests.Attach(Chat, ChatCharacterReferencePolicy.MakeNarrationTarget(Chat, 1)!, receipt);
+        internal void Detach()
+        {
+            var target = ChatCharacterReferencePolicy.MakeNarrationTarget(Chat, 1)!;
+            Append("assistant", ChatCharacterReferencePolicy.StoryNarrationClear, "Detach", target.ScopeId, target.RevisionId);
+        }
+        internal ChatMessage Append(string role, string action, string content, string? scope = null, string? revision = null)
+        {
+            var message = new ChatMessage { MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceOwnerId = Chat.Id,
+                Role = role, Content = content, CharacterReferenceAction = action,
+                CharacterStoryScopeId = scope, CharacterStorySceneId = revision };
+            Chat.Messages.Add(message);
+            return message;
+        }
+    }
+
+    private sealed class Fixture : IDisposable
+    {
+        internal string Root { get; } = Directory.CreateTempSubdirectory("parux-narration-restore-").FullName;
+        public void Dispose() => Directory.Delete(Root, recursive: true);
+    }
+}
