@@ -1,3 +1,22 @@
+## 2026-12-10 -- Stop using an active Model Hub recommendation
+
+- This commit (base `0e0e8ef9`) adds a separate, confirmed
+  Desktop action to remove an active recommendation without a
+  previous winner. The owner-only loopback endpoint checks the
+  exact generation, no pending transaction, and current verified
+  non-AUTO policy under the mutation gates. It does not stop or
+  reload the runtime, change preferences, or change AUTO.
+- 155 focused Release managed tests passed, zero failed or
+  skipped, including all seven exact plan contracts. Reopened
+  state and a previously warm route consult see the withdrawal;
+  refused requests preserve durable state byte for byte. The
+  initial equality assertion depended on deserialized immutable
+  collection identity and was replaced by the byte comparison.
+  All 17 browser-session route tests passed separately; the new
+  owner action has an explicit browser-session deny decision.
+  Desktop syntax checked; native Model Hub and actual GPU
+  routing after withdrawal are NOT RUN.
+
 ## 2026-12-10 -- Stop video continuation on changed loaders or an unresolved submission
 
 - This commit (base `bc32da8d`) saves the finalized first graph's

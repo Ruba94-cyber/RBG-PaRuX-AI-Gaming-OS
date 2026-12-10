@@ -263,6 +263,10 @@ namespace PaRuX.Services
             RollbackCandidateRecommendationRequest request, CancellationToken ct) =>
             SendRecommendationTransitionAsync("/api/v1/models/candidate-recommendation/rollback", request, ct);
 
+        public Task<CandidateRecommendationTransitionResponse> WithdrawCandidateRecommendationAsync(
+            WithdrawCandidateRecommendationRequest request, CancellationToken ct) =>
+            SendRecommendationTransitionAsync("/api/v1/models/candidate-recommendation/withdraw", request, ct);
+
         private static async Task<CandidateRecommendationTransitionResponse> SendRecommendationTransitionAsync(
             string path, object body, CancellationToken ct)
         {

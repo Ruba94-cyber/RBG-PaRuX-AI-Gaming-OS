@@ -30,13 +30,18 @@ internal sealed class ModelDiscoveryPolicyStore
         _path = Path.Combine(stateDirectory, FileName);
     }
 
+    // A recommendation withdrawal keeps the policy it observed through its durable CAS.
+    internal static T WithGate<T>(Func<T> body)
+    {
+        lock (SyncRoot) return body();
+    }
+
     internal ModelDiscoveryPolicyLoadResult Load()
     {
         lock (SyncRoot)
         {
-            if (!File.Exists(_path))
-                return new ModelDiscoveryPolicyLoadResult(new ModelDiscoveryPolicySettings(), null);
-
+            // File.Exists also returns false for an inaccessible path. Only an actual
+            // missing file or directory can use the default policy without a warning.
             try
             {
                 byte[] document = ReadBoundedDocument();
@@ -46,6 +51,10 @@ internal sealed class ModelDiscoveryPolicyStore
                     return Warning("policy_file_corrupt");
 
                 return new ModelDiscoveryPolicyLoadResult(settings!, null);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return new ModelDiscoveryPolicyLoadResult(new ModelDiscoveryPolicySettings(), null);
             }
             catch (PolicyFileTooLargeException)
             {

@@ -12,8 +12,14 @@ internal static class CandidateRecommendationEndpoints
             LocalAiProcessManager process, CandidateRecommendationService service, HttpContext context) =>
         {
             if (!CandidateUtilityEndpoints.IsDesktopLoopbackOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            try { return Results.Ok(BuildStatus(store.Load(), ManualSelectionGate.GetUserPinReason(
-                CandidateGeneralChatQualitySuite.RouteRole, CandidateGeneralChatQualitySuite.AutoProfile), process.GamingActive, service.LastAutomaticAttempt)); }
+            try
+            {
+                CandidateRecommendationSnapshot snapshot = store.Load();
+                return Results.Ok(BuildStatus(snapshot, ManualSelectionGate.GetUserPinReason(
+                    CandidateGeneralChatQualitySuite.RouteRole, CandidateGeneralChatQualitySuite.AutoProfile),
+                    process.GamingActive, service.LastAutomaticAttempt,
+                    snapshot.Active is not null && snapshot.Pending is null ? service.GetWithdrawPolicyBlock() : null));
+            }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             { return Results.Json(Unavailable("store_unreadable", -1), statusCode: StatusCodes.Status503ServiceUnavailable); }
         });
@@ -37,10 +43,20 @@ internal static class CandidateRecommendationEndpoints
             return Respond(await service.RollbackAsync(request.ExpectedGeneration, request.Confirmed, cancellationToken)
                 .ConfigureAwait(false));
         });
+
+        app.MapPost("/api/v1/models/candidate-recommendation/withdraw", async (WithdrawCandidateRecommendationRequest request,
+            CandidateRecommendationService service, HttpContext context, CancellationToken cancellationToken) =>
+        {
+            if (!CandidateUtilityEndpoints.IsDesktopLoopbackOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (request is null) return Results.BadRequest(new { error = "invalid_request" });
+            return Respond(await service.WithdrawAsync(request.ExpectedGeneration, request.Confirmed, cancellationToken)
+                .ConfigureAwait(false));
+        });
     }
 
     internal static CandidateRecommendationStatusResponse BuildStatus(CandidateRecommendationSnapshot snapshot,
-        string? pinReason, bool gaming, CandidateRecommendationService.AutomaticPromotionAttempt? lastAutomatic = null)
+        string? pinReason, bool gaming, CandidateRecommendationService.AutomaticPromotionAttempt? lastAutomatic = null,
+        string? withdrawPolicyBlock = null)
     {
         CandidateRecommendationRecord? active = snapshot.GetActiveRecord();
         string state = snapshot.Pending is not null ? "Pending" : active is not null ? "Active"
@@ -55,7 +71,9 @@ internal static class CandidateRecommendationEndpoints
             pinReason is null ? null : CandidateReasonText.Explain(pinReason), gaming,
             CanPromote: snapshot.Pending is null && pinReason is null && !gaming,
             CanRollback: previousAvailable && pinReason is null && !gaming,
-            lastAutomatic?.ReasonCode, lastAutomatic?.Outcome, lastAutomatic?.AtUtc);
+            lastAutomatic?.ReasonCode, lastAutomatic?.Outcome, lastAutomatic?.AtUtc,
+            CanWithdraw: snapshot.Active is not null && snapshot.Pending is null && withdrawPolicyBlock is null,
+            WithdrawBlockCode: snapshot.Active is not null && snapshot.Pending is null ? withdrawPolicyBlock : null);
     }
 
     /// <summary>The single mapping from a coordinator result to the typed HTTP outcome (see the response contract).</summary>
@@ -65,7 +83,7 @@ internal static class CandidateRecommendationEndpoints
         int status;
         if (result.IsCommitted) status = StatusCodes.Status200OK;
         else if (result.Outcome == RecommendationTransitionResult.FailedRuntimeStopped
-            || reason is "gaming_active" or "server_stopping" or "store_unreadable")
+            || reason is "gaming_active" or "server_stopping" or "store_unreadable" or "withdraw_policy_unavailable")
             status = StatusCodes.Status503ServiceUnavailable;
         else if (reason == "consent_required") status = StatusCodes.Status400BadRequest;
         else status = StatusCodes.Status409Conflict;

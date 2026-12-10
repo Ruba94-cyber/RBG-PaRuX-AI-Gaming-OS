@@ -363,7 +363,12 @@ builder.Services.AddSingleton(services => new CandidateRecommendationService(
     services.GetRequiredService<CandidateRecommendationStore>(), services.GetRequiredService<IRecommendationRuntime>(),
     services.GetRequiredService<IRecommendationProofSource>(), services.GetRequiredService<ICandidateLaunchFenceSource>(),
     ModelDownloadService.ModelsDirectory,
-    promotionPolicy: () => services.GetRequiredService<ModelDiscoveryPolicyStore>().Load().Settings.PromotionPolicy));
+    promotionPolicy: () =>
+    {
+        ModelDiscoveryPolicyLoadResult policy = services.GetRequiredService<ModelDiscoveryPolicyStore>().Load();
+        if (policy.WarningCode is not null) throw new InvalidDataException("Model discovery policy could not be verified.");
+        return policy.Settings.PromotionPolicy;
+    }));
 builder.Services.AddHostedService(services => new RecommendationReconcileHostedService(
     services.GetRequiredService<CandidateRecommendationService>()));
 builder.Services.AddSingleton(services => new CandidateTextPerformanceRunner(

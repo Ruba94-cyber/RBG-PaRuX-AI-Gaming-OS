@@ -56,6 +56,8 @@ internal interface ICandidateRecommendationStore
     bool TryBeginRollback(long expectedGeneration, Guid transactionId, CandidateLaunchAdmission liveAdmission,
         RecommendationTransitionChecks checks);
     bool TryClearAuthority(long expectedGeneration);
+    RecommendationTransitionResult WithdrawActive(long expectedGeneration, Func<string?> readPolicyBlock,
+        CancellationToken cancellationToken);
     bool TryAbortPending(long expectedGeneration, Guid transactionId);
 }
 
@@ -100,6 +102,9 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
         CandidateLaunchAdmission liveAdmission, RecommendationTransitionChecks checks) =>
         TryBeginRollback(expectedGeneration, transactionId, liveAdmission, checks);
     bool ICandidateRecommendationStore.TryClearAuthority(long expectedGeneration) => TryClearAuthority(expectedGeneration);
+    RecommendationTransitionResult ICandidateRecommendationStore.WithdrawActive(long expectedGeneration,
+        Func<string?> readPolicyBlock, CancellationToken cancellationToken) =>
+        WithdrawActive(expectedGeneration, readPolicyBlock, cancellationToken);
     bool ICandidateRecommendationStore.TryAbortPending(long expectedGeneration, Guid transactionId) =>
         TryAbortPending(expectedGeneration, transactionId);
 
@@ -256,6 +261,33 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
                 Pending = null
             });
             return true;
+        }
+    }
+
+    internal RecommendationTransitionResult WithdrawActive(long expectedGeneration, Func<string?> readPolicyBlock,
+        CancellationToken cancellationToken)
+    {
+        lock (Gate)
+        {
+            using FileStream mutationLock = AcquireMutationLock();
+            Document current = LoadCore();
+            RecommendationTransitionResult Refuse(string reason) =>
+                new(RecommendationTransitionResult.Refused, reason, current.Generation);
+
+            if (current.Generation != expectedGeneration) return Refuse("stale_generation");
+            if (current.Pending is not null) return Refuse("pending_unreconciled");
+            if (current.Active is null) return Refuse("no_current_recommendation");
+
+            // Same lock order as promotion's final AUTO check: recommendation, then discovery policy.
+            return ModelDiscoveryPolicyStore.WithGate(() =>
+            {
+                if (readPolicyBlock() is { } reason) return Refuse(reason);
+                cancellationToken.ThrowIfCancellationRequested();
+                long generation = checked(current.Generation + 1);
+                SaveCore(current with { Generation = generation, Active = null, Previous = null, Fallback = null });
+                return new RecommendationTransitionResult(RecommendationTransitionResult.Committed,
+                    "recommendation_withdrawn", generation);
+            });
         }
     }
 

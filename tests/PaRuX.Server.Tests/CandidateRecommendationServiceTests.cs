@@ -376,6 +376,114 @@ public sealed class CandidateRecommendationServiceTests : IDisposable
             (await Service().RollbackAsync(_store.Load().Generation, true, CancellationToken.None)).Reason);
     }
 
+    [Fact]
+    public async Task Withdraw_first_recommendation_is_durable_and_leaves_running_model_and_pin_untouched()
+    {
+        Assert.True((await Promote(Service())).IsCommitted);
+        CandidateRecommendationSnapshot before = _store.Load();
+        Assert.Null(before.Previous);
+        Assert.NotNull(before.Fallback);
+        var consult = new RecommendationRouteConsult(Path.Combine(_root, "state"), _ => true, () => false, _root);
+        Assert.Equal("challenger.gguf", consult.Consult().Route?.ManagedFileName);
+        var pin = new SetScopedRoutingOverrideRequest
+        { Mode = "force", CandidateKey = new string('a', 64), Revision = new string('b', 40), ManagedFileName = "x.gguf" };
+        CapabilityRoutingPreferenceStore.Set("standard", "balanced", pin, _root);
+        var loads = _runtime.Loads.ToArray();
+        int stops = _runtime.Stops;
+
+        RecommendationTransitionResult result = await Service(runtime: new BlockedWriterRuntime(_runtime))
+            .WithdrawAsync(before.Generation, true, CancellationToken.None);
+        Assert.True(result.IsCommitted, result.Reason);
+        Assert.Equal("recommendation_withdrawn", result.Reason);
+        Assert.Null(result.RuntimeRestored);
+        var reopened = new CandidateRecommendationStore(Path.Combine(_root, "state")).Load();
+        Assert.Equal(before.Generation + 1, reopened.Generation);
+        Assert.Equal(reopened.Generation, result.Generation);
+        Assert.Null(reopened.GetActiveRecord());
+        Assert.Null(reopened.Active);
+        Assert.Null(reopened.Previous);
+        Assert.Null(reopened.Fallback);
+        Assert.Null(reopened.Pending);
+        Assert.True(_runtime.Running);
+        Assert.Equal(loads, _runtime.Loads.ToArray());
+        Assert.Equal(stops, _runtime.Stops);
+        Assert.Equal("manual_pin_scoped", ManualSelectionGate.GetUserPinReason("standard", "balanced", _root));
+        Assert.False(CandidateRecommendationEndpoints.BuildStatus(reopened, null, false).CanWithdraw);
+        // Even a pre-existing, warm consult sees the withdrawal on its next routing decision.
+        Assert.Equal((null, null), consult.Consult());
+        Assert.Equal(2, consult.Parses);
+    }
+
+    [Theory]
+    [InlineData("unconfirmed", "consent_required")]
+    [InlineData("stale", "stale_generation")]
+    [InlineData("auto", "withdraw_auto_enabled")]
+    [InlineData("invalid_policy", "withdraw_policy_unavailable")]
+    [InlineData("policy_read_failed", "withdraw_policy_unavailable")]
+    public async Task Withdraw_refuses_without_changing_the_active_record(string condition, string reason)
+    {
+        Assert.True((await Promote(Service())).IsCommitted);
+        CandidateRecommendationSnapshot before = _store.Load();
+        string statePath = Path.Combine(_root, "state", CandidateRecommendationStore.FileName);
+        byte[] beforeBytes = File.ReadAllBytes(statePath);
+        Func<string> policy = condition switch
+        {
+            "auto" => () => ModelDiscoveryPolicyValues.PromotionAutoPromoteClearlyBetter,
+            "invalid_policy" => () => "invalid",
+            "policy_read_failed" => () => throw new IOException("fixture"),
+            _ => () => ModelDiscoveryPolicyValues.PromotionAskBeforeReplacing
+        };
+        var service = new CandidateRecommendationService(_store, new BlockedWriterRuntime(_runtime), _proofs, _fence,
+            RecFx.Models, pinRoot: _root, promotionPolicy: policy);
+        var status = CandidateRecommendationEndpoints.BuildStatus(before, null, false, withdrawPolicyBlock: service.GetWithdrawPolicyBlock());
+        Assert.Equal(condition is "unconfirmed" or "stale", status.CanWithdraw);
+        RecommendationTransitionResult result = await service.WithdrawAsync(
+            condition == "stale" ? before.Generation - 1 : before.Generation, condition != "unconfirmed", CancellationToken.None);
+        Assert.False(result.IsCommitted);
+        Assert.Equal(reason, result.Reason);
+        Assert.Equal(before.Generation, _store.Load().Generation);
+        Assert.Equal(beforeBytes, File.ReadAllBytes(statePath));
+    }
+
+    [Fact]
+    public async Task Withdraw_does_not_treat_an_unreadable_policy_path_as_explicitly_disabled_auto()
+    {
+        Assert.True((await Promote(Service())).IsCommitted);
+        Directory.CreateDirectory(Path.Combine(_root, ModelDiscoveryPolicyStore.FileName));
+        var settings = new ModelDiscoveryPolicyStore(_root);
+        var service = new CandidateRecommendationService(_store, _runtime, _proofs, _fence, RecFx.Models,
+            promotionPolicy: () =>
+            {
+                var policy = settings.Load();
+                if (policy.WarningCode is not null) throw new InvalidDataException(policy.WarningCode);
+                return policy.Settings.PromotionPolicy;
+            });
+
+        CandidateRecommendationSnapshot before = _store.Load();
+        string statePath = Path.Combine(_root, "state", CandidateRecommendationStore.FileName);
+        byte[] beforeBytes = File.ReadAllBytes(statePath);
+        Assert.Equal("policy_file_corrupt", settings.Load().WarningCode);
+        Assert.Equal("withdraw_policy_unavailable", service.GetWithdrawPolicyBlock());
+        var result = await service.WithdrawAsync(before.Generation, true, CancellationToken.None);
+        Assert.Equal("withdraw_policy_unavailable", result.Reason);
+        Assert.Equal(before.Generation, _store.Load().Generation);
+        Assert.Equal(beforeBytes, File.ReadAllBytes(statePath));
+    }
+
+    [Fact]
+    public async Task Withdraw_refuses_to_mutate_pending_even_at_the_current_generation()
+    {
+        SeedPendingWithChallengerLive();
+        CandidateRecommendationSnapshot before = _store.Load();
+        string statePath = Path.Combine(_root, "state", CandidateRecommendationStore.FileName);
+        byte[] beforeBytes = File.ReadAllBytes(statePath);
+        var result = await Service().WithdrawAsync(before.Generation, true, CancellationToken.None);
+        Assert.Equal("pending_unreconciled", result.Reason);
+        Assert.Equal(before.Generation, _store.Load().Generation);
+        Assert.Equal(beforeBytes, File.ReadAllBytes(statePath));
+        Assert.False(CandidateRecommendationEndpoints.BuildStatus(before, null, false).CanWithdraw);
+    }
+
     // ---- restart reconciliation ----
 
     private void SeedPendingWithChallengerLive()
@@ -644,6 +752,9 @@ public sealed class CandidateRecommendationServiceTests : IDisposable
             RecommendationTransitionChecks checks) => inner.TryCommitPending(expectedGeneration, transactionId, admission, checks);
         public bool TryBeginRollback(long expectedGeneration, Guid transactionId, CandidateLaunchAdmission liveAdmission,
             RecommendationTransitionChecks checks) => inner.TryBeginRollback(expectedGeneration, transactionId, liveAdmission, checks);
+        public RecommendationTransitionResult WithdrawActive(long expectedGeneration, Func<string?> readPolicyBlock,
+            CancellationToken cancellationToken) => inner.WithdrawActive(expectedGeneration, readPolicyBlock, cancellationToken);
+
         public bool TryClearAuthority(long expectedGeneration)
         {
             int attempt = Interlocked.Increment(ref _clearAttempts);

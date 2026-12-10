@@ -58,6 +58,10 @@ public static class CandidateReasonText
             case "challenger_load_failed": return "The new model could not be loaded safely, so it was not adopted and the previous model was restored where possible.";
             case "challenger_unhealthy": return "The new model started but did not respond in time, so it was not adopted and the previous model was restored where possible.";
             case "cancelled": return "The change was cancelled before it completed; the previous model was restored where possible.";
+            case "no_current_recommendation": return "There is no current recommendation to stop using.";
+            case "withdraw_auto_enabled": return "Turn off automatic promotion in Model Hub settings before removing this recommendation.";
+            case "withdraw_policy_unavailable": return "The automatic promotion setting could not be verified. Check it in Model Hub settings and try again.";
+            case "recommendation_withdrawn": return "The saved recommendation was removed. The running model and your preferences were not changed.";
             case "no_previous_winner": return "There is no earlier recommended model to go back to.";
             case "rollback_rejected": return "Going back is not possible right now (the earlier model or the settings it was approved under changed); nothing was changed.";
             case "incumbent_not_admissible": return "The model that is running now cannot serve as the comparison reference (it was not started under the evaluated launch). See how to fix this in the comparison result.";

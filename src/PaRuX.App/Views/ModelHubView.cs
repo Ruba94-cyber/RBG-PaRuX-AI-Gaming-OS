@@ -154,6 +154,7 @@ namespace PaRuX.Views
         // comparison met the configured margin while Core reports nothing blocks a change; Roll back only on the
         // current winner's card when Core reports a previous winner. Both always ask for confirmation.
         private CandidateRecommendationStatusResponse? _recommendationStatus;
+        private string? _recommendationWithdrawalMessage;
         private readonly HashSet<string> _candidatePromotable = new HashSet<string>(StringComparer.Ordinal);
         private bool _recommendationTransitionInFlight;
         private bool _candidateUtilityPolicyUnavailable = true;
@@ -2041,6 +2042,29 @@ namespace PaRuX.Views
         {
             RenderDiscoveryRefreshStatus();
             _candidates.Children.Clear();
+            // The recommendation is independent of whether the current candidate is in the
+            // discovery feed, the selected filter, or the first 50 results.
+            if (_recommendationStatus is { CanWithdraw: true })
+            {
+                var withdraw = new Button
+                {
+                    Content = StartItalian ? "Smetti di usare la raccomandazione…" : "Stop using the recommendation…",
+                    IsEnabled = !_recommendationTransitionInFlight
+                };
+                AutomationProperties.SetAutomationId(withdraw, "ModelHub_CandidateRecommendationWithdraw_Button");
+                withdraw.Click += async (_, _) => await WithdrawRecommendationAsync();
+                _candidates.Children.Add(withdraw);
+            }
+            else if (_recommendationStatus?.WithdrawBlockCode is { } block)
+                _candidates.Children.Add(new TextBlock { Text = DescribeWithdrawalBlock(block), TextWrapping = TextWrapping.Wrap });
+
+            if (_recommendationWithdrawalMessage is { } withdrawalMessage)
+            {
+                var notice = new TextBlock { Text = withdrawalMessage, TextWrapping = TextWrapping.Wrap };
+                AutomationProperties.SetLiveSetting(notice, AutomationLiveSetting.Polite);
+                _candidates.Children.Add(notice);
+            }
+
             if (_discoveryCatalog == null)
             {
                 _candidateFilterCount.Text = StartItalian ? "Catalogo non disponibile" : "Catalog unavailable";
@@ -2973,7 +2997,40 @@ namespace PaRuX.Views
                     new RollbackCandidateRecommendationRequest(status.Generation, true), CancellationToken.None));
         }
 
-        private async Task RunRecommendationTransitionAsync(string candidateKey,
+        private string DescribeWithdrawalBlock(string reason) => (StartItalian, reason) switch
+        {
+            (true, "withdraw_auto_enabled") => "Per rimuovere la raccomandazione, disattiva prima la promozione automatica nelle impostazioni di Model Hub.",
+            (true, "withdraw_policy_unavailable") => "Impossibile verificare l’impostazione di promozione automatica. Controllala nelle impostazioni di Model Hub e riprova.",
+            (true, "stale_generation") => "La raccomandazione è cambiata. Aggiorna e riprova.",
+            (true, "no_current_recommendation") => "Non c’è una raccomandazione attiva da rimuovere.",
+            (true, "transition_in_progress") => "È in corso un’altra modifica della raccomandazione. Attendi e riprova.",
+            (true, "consent_required") => "Conferma la rimozione prima di proseguire.",
+            (true, "store_unreadable") => "Impossibile leggere o aggiornare la raccomandazione salvata.",
+            _ => CandidateReasonText.Explain(reason)
+        };
+
+        private async Task WithdrawRecommendationAsync()
+        {
+            if (_recommendationTransitionInFlight || _recommendationStatus is not { CanWithdraw: true } status) return;
+            var confirm = new ContentDialog
+            {
+                Title = StartItalian ? "Smettere di usare la raccomandazione?" : "Stop using the recommendation?",
+                Content = StartItalian
+                    ? "Le prossime chat Standard / Bilanciato in modalità automatica torneranno alla selezione ordinaria. Il modello in esecuzione non viene fermato e le tue scelte non cambiano. L’opzione per tornare alla raccomandazione precedente non ripristinerà questa scelta."
+                    : "Future Standard / Balanced chats in Automatic mode return to ordinary model selection. This will not stop the running model or change your choices. This recommendation will no longer be available through rollback.",
+                PrimaryButtonText = StartItalian ? "Rimuovi raccomandazione" : "Remove recommendation",
+                CloseButtonText = StartItalian ? "Mantieni" : "Keep recommendation",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot
+            };
+            if (!await ConfirmRecommendationTransitionAsync(confirm) || _recommendationTransitionInFlight) return;
+            _recommendationWithdrawalMessage = null;
+            await RunRecommendationTransitionAsync(null,
+                () => ModelDownloadClient.Current.WithdrawCandidateRecommendationAsync(
+                    new WithdrawCandidateRecommendationRequest(status.Generation, true), CancellationToken.None));
+        }
+
+        private async Task RunRecommendationTransitionAsync(string? candidateKey,
             Func<Task<CandidateRecommendationTransitionResponse>> send)
         {
             _recommendationTransitionInFlight = true;
@@ -2982,15 +3039,28 @@ namespace PaRuX.Views
             try
             {
                 CandidateRecommendationTransitionResponse response = await send();
-                message = string.Equals(response.Outcome, "Committed", StringComparison.Ordinal)
-                    ? (StartItalian ? "Raccomandazione aggiornata." : "Recommendation updated.")
-                    : LimitDisplay(response.Message, 400);
+                message = candidateKey is null
+                    ? (string.Equals(response.Outcome, "Committed", StringComparison.Ordinal)
+                        ? (StartItalian ? "Raccomandazione rimossa. Il modello in esecuzione e le tue scelte non sono cambiati."
+                            : "Recommendation removed. The running model and your choices were not changed.")
+                        : DescribeWithdrawalBlock(response.ReasonCode))
+                    : (string.Equals(response.Outcome, "Committed", StringComparison.Ordinal)
+                        ? (StartItalian ? "Raccomandazione aggiornata." : "Recommendation updated.")
+                        : LimitDisplay(response.Message, 400));
             }
-            catch (Exception ex) { message = (StartItalian ? "Modifica della raccomandazione non disponibile: " : "Recommendation change unavailable: ") + LimitDisplay(ex.Message, 120) + (StartItalian ? ". Nessuna modifica apportata." : ". Nothing was changed."); }
+            catch (Exception ex)
+            {
+                message = candidateKey is null
+                    ? (StartItalian ? "Esito non confermato. Controlla lo stato prima di riprovare."
+                        : "Outcome not confirmed. Check the current status before trying again.")
+                    : (StartItalian ? "Modifica della raccomandazione non disponibile: " : "Recommendation change unavailable: ")
+                        + LimitDisplay(ex.Message, 120) + (StartItalian ? ". Nessuna modifica apportata." : ". Nothing was changed.");
+            }
             finally { _candidatePromotable.Clear(); }
             try { _recommendationStatus = await ModelDownloadClient.Current.GetCandidateRecommendationStatusAsync(CancellationToken.None); }
             catch (Exception) { _recommendationStatus = null; }
-            _candidateUtilityResultMessages[candidateKey] = message;
+            if (candidateKey is null) _recommendationWithdrawalMessage = message;
+            else _candidateUtilityResultMessages[candidateKey] = message;
             _recommendationTransitionInFlight = false;
             RenderCandidates();
         }

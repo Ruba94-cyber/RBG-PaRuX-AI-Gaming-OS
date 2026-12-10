@@ -25,7 +25,9 @@ public sealed class CandidateRecommendationEndpointTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(Base + "/status")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync(Base + "/rollback",
             new RollbackCandidateRecommendationRequest(0, true))).StatusCode);
-        foreach (string path in new[] { "/status", "/promote", "/rollback" })
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync(Base + "/withdraw",
+            new WithdrawCandidateRecommendationRequest(0, true))).StatusCode);
+        foreach (string path in new[] { "/status", "/promote", "/rollback", "/withdraw" })
         {
             Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", Base + path));
             Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", Base + path));
@@ -37,6 +39,19 @@ public sealed class CandidateRecommendationEndpointTests
         CandidateRecommendationStatusResponse? body = await status.Content.ReadFromJsonAsync<CandidateRecommendationStatusResponse>();
         Assert.Equal("None", body!.State);
         Assert.False(body.CanRollback);
+        Assert.False(body.CanWithdraw);
+
+        HttpResponseMessage withdrawUnconfirmed = await client.PostAsJsonAsync(Base + "/withdraw",
+            new WithdrawCandidateRecommendationRequest(0, false));
+        Assert.Equal(HttpStatusCode.BadRequest, withdrawUnconfirmed.StatusCode);
+        Assert.Equal("consent_required",
+            (await withdrawUnconfirmed.Content.ReadFromJsonAsync<CandidateRecommendationTransitionResponse>())!.ReasonCode);
+
+        HttpResponseMessage withdrawNone = await client.PostAsJsonAsync(Base + "/withdraw",
+            new WithdrawCandidateRecommendationRequest(0, true));
+        Assert.Equal(HttpStatusCode.Conflict, withdrawNone.StatusCode);
+        Assert.Equal("no_current_recommendation",
+            (await withdrawNone.Content.ReadFromJsonAsync<CandidateRecommendationTransitionResponse>())!.ReasonCode);
 
         // Unconfirmed: 400 with a typed, plain-language body; nothing is attempted.
         HttpResponseMessage unconfirmed = await client.PostAsJsonAsync(Base + "/promote",

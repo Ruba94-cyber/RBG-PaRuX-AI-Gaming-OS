@@ -366,6 +366,9 @@ public sealed class CandidateActivationLicenseGateTests : IDisposable
             WriteAttempts++;
             return inner.TryBeginRollback(expectedGeneration, transactionId, liveAdmission, checks);
         }
+        public RecommendationTransitionResult WithdrawActive(long expectedGeneration, Func<string?> readPolicyBlock,
+            CancellationToken cancellationToken) => inner.WithdrawActive(expectedGeneration, readPolicyBlock, cancellationToken);
+
         public bool TryClearAuthority(long expectedGeneration)
         {
             WriteAttempts++;

@@ -272,6 +272,35 @@ internal sealed class CandidateRecommendationService
     }
 
     /// <summary>Explicit rollback to the stored previous winner (validated, not re-compared).</summary>
+    internal string? GetWithdrawPolicyBlock()
+    {
+        try
+        {
+            return (_promotionPolicy is null ? ModelDiscoveryPolicyValues.PromotionAskBeforeReplacing : _promotionPolicy()) switch
+            {
+                ModelDiscoveryPolicyValues.PromotionAutoPromoteClearlyBetter => "withdraw_auto_enabled",
+                ModelDiscoveryPolicyValues.PromotionAskBeforeReplacing or
+                    ModelDiscoveryPolicyValues.PromotionNeverReplacePinnedOrManual => null,
+                _ => "withdraw_policy_unavailable"
+            };
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        { return "withdraw_policy_unavailable"; }
+    }
+
+    // Removing a saved recommendation is not a transition of the current text runtime.
+    internal async Task<RecommendationTransitionResult> WithdrawAsync(long expectedGeneration, bool consent,
+        CancellationToken cancellationToken)
+    {
+        if (!consent) return Refuse("consent_required", expectedGeneration);
+        if (!await _single.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+            return Refuse("transition_in_progress", expectedGeneration);
+        try { return _store.WithdrawActive(expectedGeneration, GetWithdrawPolicyBlock, cancellationToken); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        { return Refuse("store_unreadable", expectedGeneration); }
+        finally { _single.Release(); }
+    }
+
     internal async Task<RecommendationTransitionResult> RollbackAsync(long expectedGeneration, bool consent,
         CancellationToken cancellationToken)
     {

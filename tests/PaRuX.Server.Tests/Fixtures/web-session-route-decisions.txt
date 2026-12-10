@@ -674,6 +674,7 @@ DENY POST /api/v1/models/benchmarks
 DENY POST /api/v1/models/benchmarks/{id}/cancel
 DENY POST /api/v1/models/candidate-recommendation/promote
 DENY POST /api/v1/models/candidate-recommendation/rollback
+DENY POST /api/v1/models/candidate-recommendation/withdraw
 DENY POST /api/v1/models/candidate-utility/compare
 DENY POST /api/v1/models/candidate-utility/measured-shortlist
 DENY POST /api/v1/models/candidate-utility/verified-speed
