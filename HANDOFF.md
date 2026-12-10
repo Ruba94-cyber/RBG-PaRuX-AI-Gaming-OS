@@ -1,3 +1,15 @@
+## 2026-12-10 -- Do not let quote typography refresh copied short evidence
+
+- This commit (base `185843d`) normalizes only four quote
+  variants in in-batch equality, not in displayed evidence.
+  A short reprint retains the earlier declared observation;
+  a genuine punctuation, sign or text difference is not
+  collapsed by the exact comparison.
+- Five explicitly named offline collection/draft checks and
+  seven plan contracts passed. Both input orders reproduced
+  the false freshness on baseline. Two sources parsed.
+  Native workflow and live source review were NOT RUN.
+
 ## 2026-12-10 -- Preserve healthy authorized phone schedules
 
 - This commit (base `9450aca`) isolates unreadable

@@ -112,6 +112,11 @@ internal static class GoalResearchBatch
             // original characters and timestamp on the returned evidence.
             try { comparisonText = comparisonText.Normalize(NormalizationForm.FormC); }
             catch (ArgumentException) { /* Unexpected ill-formed UTF-16: keep the original comparison text. */ }
+            // A reprint may only swap quote styling. This also applies when the
+            // excerpt is too short to admit the longer word-sequence comparison.
+            // Keep quote boundaries and other punctuation, especially numeric signs.
+            comparisonText = comparisonText.Replace('\u2018', '\'').Replace('\u2019', '\'')
+                .Replace('\u201c', '"').Replace('\u201d', '"');
             var words = new List<string>();
             var word = new StringBuilder();
             foreach (Rune rune in comparisonText.EnumerateRunes())

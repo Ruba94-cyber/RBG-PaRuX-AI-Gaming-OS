@@ -138,6 +138,38 @@ public sealed class GoalResearchBatchTests
         Assert.Equal(first, Assert.Single(result.Pages).Excerpt);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Short_quote_typography_reprint_does_not_make_an_older_observation_recent(bool olderFirst)
+    {
+        const string older = "The trial’s “stable growth” claim was measured at −3%.";
+        const string later = "The trial's \"stable growth\" claim was measured at −3%.";
+        var scope = new GoalResearchScope("report design trends", ["one.example.com", "second.example.com"], 2);
+        var fetched = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var result = await GoalResearchBatch.RunAsync(new(scope, true), (phrase, _, _) =>
+            Task.FromResult(new List<WebSearchResult>
+            {
+                new() { Url = $"https://{phrase.Split("site:")[1]}/story" }
+            }), (request, _) =>
+        {
+            bool old = (request.ApprovedHost == "one.example.com") == olderFirst;
+            return Task.FromResult(new GoalResearchPage(request.Url, request.ApprovedHost, old ? older : later, false, fetched,
+                new GoalResearchDeclaredPublication(old ? "2026-10-01" : "2026-11-26", "date")));
+        }, default);
+
+        Assert.Equal(1, result.DuplicateExcerpts);
+        var kept = Assert.Single(result.Pages);
+        Assert.Equal(older, kept.Excerpt);
+        Assert.Equal(olderFirst ? "https://one.example.com/story" : "https://second.example.com/story", kept.Url);
+        Assert.Equal("2026-10-01", kept.DeclaredPublication!.Value);
+        var pipeline = new GoalResearchDraftPipeline((_, _, _, _, _) =>
+            throw new InvalidOperationException("No fresh evidence; no model may be called."));
+        var draft = await pipeline.RunAsync(new GoalResearchDraftRecipe(1, "Local fixture task", 1),
+            result, fetched.AddMinutes(1), default);
+        Assert.Equal(GoalResearchDraftOutcome.NoEvidence, draft.Outcome);
+    }
+
     [Fact]
     public async Task Canonical_comparison_does_not_strip_accents_or_punctuation_from_distinct_sources()
     {
@@ -145,6 +177,9 @@ public sealed class GoalResearchBatchTests
         Assert.Equal(0, accents.DuplicateExcerpts);
         var punctuation = await CollectPair("The field trial was successful.", "The field trial was successful?");
         Assert.Equal(0, punctuation.DuplicateExcerpts);
+        var signs = await CollectPair("The trial’s “stable growth” claim was measured at −3%.",
+            "The trial's \"stable growth\" claim was measured at +3%.");
+        Assert.Equal(0, signs.DuplicateExcerpts);
     }
 
     [Fact]
