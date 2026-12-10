@@ -172,6 +172,10 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:animate storyboard scene (?<number>-?[0-9]+)|anima la scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex CheckSceneFollowUp = new(
+        @"^(?:check storyboard scene (?<number>-?[0-9]+)|controlla la scena (?<number>-?[0-9]+) dello storyboard)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex DetachSceneNarrationFollowUp = new(
         @"^(?:detach narration from storyboard scene (?<number>-?[0-9]+)|scollega la narrazione dalla scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -184,6 +188,10 @@ internal static class ChatCharacterReferencePolicy
         if (show.Success)
             return TrySceneNumber(show.Groups["number"].Value, out int sceneToShow)
                 ? FormattableString.Invariant($"show-scene {sceneToShow}") : "invalid";
+        Match check = CheckSceneFollowUp.Match(text);
+        if (check.Success)
+            return TrySceneNumber(check.Groups["number"].Value, out int sceneToCheck)
+                ? FormattableString.Invariant($"check-scene {sceneToCheck}") : "invalid";
         Match image = ImageSceneFollowUp.Match(text);
         if (image.Success)
             return TrySceneNumber(image.Groups["number"].Value, out int imageScene)
@@ -675,7 +683,7 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, narration[1].Trim(), scene);
             return new("invalid", string.Empty);
         }
-        if (command == "show-scene" && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
+        if ((command is "show-scene" or "check-scene") && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
             return new(command, string.Empty, sceneToShow);
         if ((command is "image" or "video" or "narration" or "narration-clear" or "remove") && TrySceneNumber(value, out int number))
             return new(command, string.Empty, number);
@@ -1307,6 +1315,22 @@ internal static class ChatCharacterReferencePolicy
             catch (StoryClipCheckException) { return false; }
         }
         return true;
+    }
+
+    internal static bool MatchesSingleStoryClipSelection(Conversation chat, Storyboard before, int number,
+        StoryClipManifest manifest, long imageLimit)
+    {
+        if (!LocalStoryboardRenderArchive.IsCanonicalId(before.ScopeId)
+            || NumberedScene(before, number) is not { } expectedScene || !MatchesRenderStoryboard(chat, before)
+            || manifest.LocalSelection.Count != 1 || manifest.Clips.Count != 1) return false;
+        try
+        {
+            SceneClipInput expected = manifest.LocalSelection[0];
+            var (receipt, clip) = ReadRecordedSceneClip(chat, before, imageLimit, expectedScene, number);
+            return receipt == expected.Receipt && manifest.Clips[0] == receipt && clip.Id == expected.AttachmentId
+                && string.Equals(clip.LocalPath, expected.RecordedPath, StringComparison.Ordinal);
+        }
+        catch (StoryClipCheckException) { return false; }
     }
 
     private static async Task VerifyClipAsync(SceneClipInput clip, string managedVideoRoot, CancellationToken ct)

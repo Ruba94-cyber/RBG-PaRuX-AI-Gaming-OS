@@ -1,3 +1,15 @@
+## 2026-12-10 -- Verify one current storyboard clip without rendering the story
+
+- This commit (base `ccd1efb`) adds explicit English and Italian
+  checks for one current scene, independent of unfinished neighbors.
+  It binds the reviewed scope, revision, clip and local Core receipt,
+  refusing Gaming or changed selection before the report can attach.
+  No renderer or editor is invoked by this path.
+- Seven explicitly named parser, byte and scene-identity cases and
+  seven plan contracts passed. Live local Core receipt, native WinUI
+  and codecs: NOT RUN. Changes remain local while the GitHub ref
+  update is unavailable.
+
 ## 2026-12-10 -- Use only an exact current managed runtime offer during Simple setup
 
 - This commit (base `e3f59d5`) ends synthesized CUDA/Vulkan install
