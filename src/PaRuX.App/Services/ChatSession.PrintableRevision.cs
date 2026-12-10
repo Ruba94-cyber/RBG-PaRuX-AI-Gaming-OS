@@ -41,16 +41,19 @@ public sealed partial class ChatSession
         return Task.CompletedTask;
     }
 
-    internal Task<bool> RevisePrintableAsync(Conversation owner, ChatMessage target, string instruction)
+    internal Task<bool> RevisePrintableAsync(Conversation owner, ChatMessage target, string instruction,
+        Func<bool>? stillOwned = null)
     {
-        if (IsBusy || _characterIntake || !ReferenceEquals(owner, Conversation)
-            || !PrintableHoleRevision.IsSupportedRevision(instruction)
+        bool CanStart() => (stillOwned?.Invoke() ?? true)
+            && !IsBusy && !_characterIntake && ReferenceEquals(owner, Conversation);
+        if (!CanStart() || !PrintableHoleRevision.IsSupportedRevision(instruction)
             || !ChatPrintableRevisionPolicy.IsSelectable(owner, target))
             return Task.FromResult(false);
 
+        string selectedInstruction = instruction.Trim();
         var request = new ChatMessage
         {
-            Role = "user", Content = instruction.Trim(), Route = RouterService.Label(RouteKind.PrintableModel),
+            Role = "user", Content = selectedInstruction, Route = RouterService.Label(RouteKind.PrintableModel),
             PrintableRecipeOwnerId = owner.Id,
             PrintableRevisionTargetId = ConversationBranching.EnsureMessageId(target)
         };
@@ -63,6 +66,15 @@ public sealed partial class ChatSession
 
         LastRoute = RouteKind.PrintableModel;
         MessageAdded?.Invoke(request);
+
+        // Message observers can reenter Chat synchronously. Never let a different
+        // conversation or newly inserted request become the implicit turn owner.
+        // Leave the already announced message alone if admission was lost.
+        if (!CanStart()
+            || !ReferenceEquals(owner.Messages.LastOrDefault(item => item.Role == "user"), request)
+            || !string.Equals(request.Content, selectedInstruction, StringComparison.Ordinal)
+            || !ReferenceEquals(ChatPrintableRevisionPolicy.ResolveTarget(owner, request), target))
+            return Task.FromResult(false);
         return RunPrintableRevisionAsync();
     }
 

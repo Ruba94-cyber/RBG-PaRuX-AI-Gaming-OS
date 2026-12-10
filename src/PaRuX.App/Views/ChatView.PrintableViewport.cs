@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -20,28 +21,23 @@ public sealed partial class ChatView
 {
     private async Task ShowPrintableViewportAsync(ChatMessage message)
     {
-        ChatSession session = ChatSession.Current;
-        Conversation owner = session.Conversation;
-        if (session.IsBusy || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return;
-        ChatAttachment[] meshes = message.Attachments.Where(a => a?.MediaType == "model/stl").Take(2).ToArray();
-        if (meshes.Length != 1) return;
-
-        string? receipt = message.PrintableStlSha256;
-        string? recipe = message.PrintableRecipeJson;
+        using var scope = TryCapturePrintableRevision(message);
+        if (scope == null || !scope.IsCurrent()) return;
         PrintableStlViewport scene;
         string actualSha;
         try
         {
-            (scene, actualSha) = await Task.Run(() => ReadGeneratedViewport(meshes[0].LocalPath));
+            (scene, actualSha) = await Task.Run(() => ReadGeneratedViewport(scope.SourcePath, scope.Token), scope.Token);
         }
+        catch (OperationCanceledException) when (scope.Token.IsCancellationRequested) { return; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            ShowTransientStatus(T("This STL cannot be opened in the local preview.", "Impossibile aprire questo STL nell’anteprima locale."));
+            if (scope.IsCurrent())
+                ShowTransientStatus(T("This STL cannot be opened in the local preview.", "Impossibile aprire questo STL nell’anteprima locale."));
             return;
         }
 
-        if (!ReferenceEquals(owner, session.Conversation) || XamlRoot == null
-            || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return;
+        if (!scope.IsCurrent()) return;
 
         const int width = 420, height = 288;
         var bitmap = new WriteableBitmap(width, height);
@@ -67,7 +63,7 @@ public sealed partial class ChatView
         elevationMenu.Items.Add(front);
         elevationMenu.Items.Add(side);
         elevations.Flyout = elevationMenu;
-        bool canPick = PrintableStlViewport.MatchesReceipt(receipt, actualSha);
+        bool canPick = PrintableStlViewport.MatchesReceipt(scope.SourceReceipt, actualSha);
         var pick = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
         {
             Content = T("Pick hole center", "Scegli il centro del foro"),
@@ -102,7 +98,7 @@ public sealed partial class ChatView
         });
         var dialog = new ContentDialog
         {
-            XamlRoot = XamlRoot,
+            XamlRoot = scope.Root,
             Title = T("Inspect and edit this STL", "Esamina e modifica questo STL"),
             Content = content,
             PrimaryButtonText = T("Add a hole…", "Aggiungi un foro…"),
@@ -213,30 +209,31 @@ public sealed partial class ChatView
 
         Draw();
         ContentDialogResult choice;
-        try { choice = await dialog.ShowAsync(); }
-        catch (InvalidOperationException)
+        try { choice = await scope.ShowAsync(dialog); }
+        catch (OperationCanceledException) when (scope.Token.IsCancellationRequested) { return; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            ShowTransientStatus(T("The preview could not be opened.", "Impossibile aprire l’anteprima."));
+            if (scope.IsCurrent())
+                ShowTransientStatus(T("The preview could not be opened.", "Impossibile aprire l’anteprima."));
             return;
         }
         finally { closed = true; }
 
-        if (!ReferenceEquals(owner, session.Conversation) || session.IsBusy
-            || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return;
+        if (!scope.IsCurrent()) return;
         if (choice == ContentDialogResult.Primary)
         {
+            if (pick.IsChecked == true && !picked.HasValue) return;
             string? instruction = null;
             if (picked is { } point)
             {
-                if (!canPick || !IsTopView() || pick.IsChecked != true || !string.Equals(message.PrintableRecipeJson, recipe, StringComparison.Ordinal)
-                    || !PrintableStlViewport.MatchesReceipt(message.PrintableStlSha256, actualSha)) return;
+                if (!canPick || !IsTopView() || pick.IsChecked != true) return;
                 instruction = T(
                     FormattableString.Invariant($"Add a 5 mm through hole at X={point.X:0.#} Y={point.Y:0.#} mm"),
                     FormattableString.Invariant($"Aggiungi un foro passante da 5 mm a X={point.X:0.#} Y={point.Y:0.#} mm"));
             }
-            await ShowPrintableRevisionAsync(message, hole: true, initialInstruction: instruction);
+            await ShowPrintableRevisionAsync(scope, hole: true, initialInstruction: instruction);
         }
-        else if (choice == ContentDialogResult.Secondary) await ShowPrintableRevisionAsync(message, hole: false);
+        else if (choice == ContentDialogResult.Secondary) await ShowPrintableRevisionAsync(scope, hole: false);
 
         void Draw()
         {
@@ -277,12 +274,12 @@ public sealed partial class ChatView
 
         void Invalidate()
         {
-            if (closed || pending) return;
+            if (closed || pending || !scope.IsLive()) return;
             pending = true;
             if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 pending = false;
-                if (!closed) Draw();
+                if (!closed && scope.IsLive()) Draw();
             })) pending = false;
         }
 
@@ -323,9 +320,103 @@ public sealed partial class ChatView
         }
     }
 
-    private static (PrintableStlViewport Scene, string Sha256) ReadGeneratedViewport(string localPath)
+    private PrintableRevisionScope? TryCapturePrintableRevision(ChatMessage message)
     {
-        byte[] bytes = PrintableStlViewport.ReadGeneratedBytes(AppPaths.GeneratedModelsDir, localPath);
-        return (PrintableStlViewport.Read(bytes), Convert.ToHexString(SHA256.HashData(bytes)));
+        if (XamlRoot is not { } root || GamingManager.Current.IsActive) return null;
+        ChatSession session = ChatSession.Current;
+        Conversation owner = session.Conversation;
+        if (session.IsBusy || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return null;
+        ChatAttachment? source = message.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl");
+        return source == null ? null : new(this, root, session, owner, message, source);
+    }
+
+    /// <summary>One nonrenewable owner for both the viewport and its eventual confirmation.</summary>
+    private sealed class PrintableRevisionScope : IDisposable
+    {
+        private readonly ChatView _view;
+        private readonly ChatAttachment _source;
+        private readonly string? _recipe;
+        private readonly string? _messageId;
+        private readonly GamingManager _gaming;
+        private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
+        private readonly CancellationTokenSource _lifetime = new();
+        private ContentDialog? _showing;
+
+        internal XamlRoot Root { get; }
+        internal ChatSession Session { get; }
+        internal Conversation Owner { get; }
+        internal ChatMessage Message { get; }
+        internal string SourcePath { get; }
+        internal string? SourceReceipt { get; }
+        internal CancellationToken Token { get; }
+
+        internal PrintableRevisionScope(ChatView view, XamlRoot root, ChatSession session, Conversation owner,
+            ChatMessage message, ChatAttachment source)
+        {
+            _view = view; Root = root; Session = session; Owner = owner; Message = message; _source = source;
+            SourcePath = source.LocalPath;
+            SourceReceipt = message.PrintableStlSha256;
+            _recipe = message.PrintableRecipeJson;
+            _messageId = message.MessageId;
+            _gaming = GamingManager.Current;
+            _dispatcher = view.DispatcherQueue;
+            Token = _lifetime.Token;
+            session.ConversationChanged += Revoke;
+            view.Unloaded += OnUnloaded;
+            _gaming.StateChanged += OnGamingChanged;
+        }
+
+        internal bool IsLive() => !Token.IsCancellationRequested && ReferenceEquals(_view.XamlRoot, Root)
+            && !Session.IsBusy && ReferenceEquals(Session.Conversation, Owner);
+
+        internal bool IsCurrent() => IsLive() && !_gaming.IsActive
+            && ChatPrintableRevisionPolicy.IsSelectable(Owner, Message)
+            // The session may assign a missing legacy ID when creating the bound request.
+            && (string.IsNullOrEmpty(_messageId) || string.Equals(_messageId, Message.MessageId, StringComparison.Ordinal))
+            && ReferenceEquals(_source, Message.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl"))
+            && string.Equals(SourcePath, _source.LocalPath, StringComparison.Ordinal)
+            && string.Equals(SourceReceipt, Message.PrintableStlSha256, StringComparison.Ordinal)
+            && string.Equals(_recipe, Message.PrintableRecipeJson, StringComparison.Ordinal);
+
+        internal async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
+        {
+            if (!IsCurrent()) return ContentDialogResult.None;
+            dialog.PrimaryButtonClick += (_, args) => { if (!IsCurrent()) args.Cancel = true; };
+            dialog.SecondaryButtonClick += (_, args) => { if (!IsCurrent()) args.Cancel = true; };
+            _showing = dialog;
+            try { return await dialog.ShowAsync(); }
+            finally { _showing = null; }
+        }
+
+        private void Revoke()
+        {
+            try { _lifetime.Cancel(); }
+            catch (ObjectDisposedException) { return; }
+            _dispatcher.TryEnqueue(() =>
+            {
+                try { _showing?.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            });
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs args) => Revoke();
+        private void OnGamingChanged(object? sender, EventArgs args) { if (_gaming.IsActive) Revoke(); }
+
+        public void Dispose()
+        {
+            _showing = null;
+            Session.ConversationChanged -= Revoke;
+            _view.Unloaded -= OnUnloaded;
+            _gaming.StateChanged -= OnGamingChanged;
+            _lifetime.Dispose();
+        }
+    }
+
+    private static (PrintableStlViewport Scene, string Sha256) ReadGeneratedViewport(string localPath, CancellationToken ct)
+    {
+        byte[] bytes = PrintableStlViewport.ReadGeneratedBytes(AppPaths.GeneratedModelsDir, localPath, ct);
+        var scene = PrintableStlViewport.Read(bytes);
+        ct.ThrowIfCancellationRequested();
+        return (scene, Convert.ToHexString(SHA256.HashData(bytes)));
     }
 }

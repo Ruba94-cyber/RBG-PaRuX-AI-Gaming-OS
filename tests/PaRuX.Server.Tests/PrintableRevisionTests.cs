@@ -401,6 +401,87 @@ public sealed class PrintableRevisionTests
         Assert.Equal(recipe.Serialize(), target.PrintableRecipeJson);
     }
 
+    [Theory]
+    [InlineData("Create a tilted phone stand for a phone 72 mm wide and 8 mm thick", "X=0 Y=-25 mm", true)]
+    [InlineData("Create a tilted phone stand for a phone 72 mm wide and 8 mm thick", "in the center", false)]
+    [InlineData("Create a cable clip for a 5 mm cable", "X=1.2 Y=0 mm", false)]
+    public async Task Short_same_chat_five_mm_bore_checks_the_actual_reference_geometry(
+        string design, string answer, bool shouldSucceed)
+    {
+        var service = new PrintableDesignService((_, _) => throw new InvalidOperationException("No model needed."));
+        PrintableModelResponse original = await service.DesignAsync(design, default);
+        Assert.Empty(original.ErrorCode);
+        var recipe = PrintableRecipe.Read(original.RecipeJson!);
+        Assert.NotNull(recipe);
+        var chat = Clarification("Add a 5 mm hole", out ChatMessage target);
+        target.PrintableRecipeJson = original.RecipeJson;
+        byte[] source = Convert.FromBase64String(original.StlBase64);
+        string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source));
+        target.PrintableStlSha256 = digest;
+        var plan = ChatPrintableRevisionPolicy.InspectFollowUp(chat, answer);
+        Assert.Same(target, plan.Target);
+        Assert.True(PrintableHoleRevision.TryParse(plan.ResolvedInstruction, out var placement));
+        Assert.Equal(5d, placement.DiameterMm);
+        PrintableModelResponse result = await service.ReviseAsync(plan.ResolvedInstruction!, target.PrintableRecipeJson!, default);
+
+        Assert.Equal(recipe.Serialize(), target.PrintableRecipeJson);
+        Assert.Equal(digest, target.PrintableStlSha256);
+        Assert.Equal(digest, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Convert.FromBase64String(original.StlBase64))));
+        if (!shouldSucceed)
+        {
+            Assert.Equal("hole_position_required", result.ErrorCode);
+            Assert.Null(result.RecipeJson);
+            Assert.Empty(result.StlBase64);
+            return;
+        }
+
+        Assert.Empty(result.ErrorCode);
+        var editedRecipe = PrintableRecipe.Read(result.RecipeJson!);
+        Assert.NotNull(editedRecipe);
+        Assert.Equal(recipe.Parts, editedRecipe.Parts[..^1]);
+        var before = PrintableStlBuilder.Build(recipe.Parts, default, recipe.HeightScale).Mesh;
+        var after = PrintableStlBuilder.Build(editedRecipe.Parts, default, editedRecipe.HeightScale).Mesh;
+        Assert.NotNull(before);
+        Assert.NotNull(after);
+        Assert.Equal((original.WidthMm, original.DepthMm, original.HeightMm), (result.WidthMm, result.DepthMm, result.HeightMm));
+        Assert.Equal(after.Stl, Convert.FromBase64String(result.StlBase64));
+        var center = before.WorldCenter + new System.Numerics.Vector2((float)placement.XOffsetMm, (float)placement.YOffsetMm);
+        Assert.True(PrintableBoreEvidence.Confirms(before, after, center, 5, 5, default));
+    }
+
+    [Fact]
+    public void Printable_viewport_and_confirmation_require_the_same_sticky_card_scope()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string views = Path.Combine(root!.FullName, "src", "PaRuX.App", "Views");
+        string viewport = File.ReadAllText(Path.Combine(views, "ChatView.PrintableViewport.cs"));
+        Assert.Contains("!Token.IsCancellationRequested && ReferenceEquals(_view.XamlRoot, Root)", viewport, StringComparison.Ordinal);
+        Assert.Contains("session.ConversationChanged += Revoke;", viewport, StringComparison.Ordinal);
+        Assert.Contains("view.Unloaded += OnUnloaded;", viewport, StringComparison.Ordinal);
+        Assert.Contains("Session.ConversationChanged -= Revoke;", viewport, StringComparison.Ordinal);
+        Assert.Contains("_view.Unloaded -= OnUnloaded;", viewport, StringComparison.Ordinal);
+        Assert.Contains("ReferenceEquals(_source, Message.Attachments.SingleOrDefault", viewport, StringComparison.Ordinal);
+        Assert.Contains("ShowPrintableRevisionAsync(scope, hole: true, initialInstruction: instruction)", viewport, StringComparison.Ordinal);
+
+        string confirm = File.ReadAllText(Path.Combine(views, "ChatView.PrintableRevision.cs"));
+        Assert.Contains("using var scope = TryCapturePrintableRevision(message);", confirm, StringComparison.Ordinal);
+        Assert.Contains("await scope.ShowAsync(dialog) != ContentDialogResult.Primary || !scope.IsCurrent()", confirm, StringComparison.Ordinal);
+        Assert.Contains("scope.Session.RevisePrintableAsync(scope.Owner, scope.Message, instruction, scope.IsCurrent)",
+            confirm, StringComparison.Ordinal);
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ChatSession.PrintableRevision.cs"));
+        int observer = session.IndexOf("MessageAdded?.Invoke(request);", session.IndexOf("internal Task<bool> RevisePrintableAsync(", StringComparison.Ordinal),
+            StringComparison.Ordinal);
+        int finalAdmission = session.IndexOf("if (!CanStart()", observer, StringComparison.Ordinal);
+        int dispatch = session.IndexOf("return RunPrintableRevisionAsync();", finalAdmission, StringComparison.Ordinal);
+        Assert.True(observer < finalAdmission && finalAdmission < dispatch);
+        Assert.Contains("ReferenceEquals(owner, Conversation)", session, StringComparison.Ordinal);
+        Assert.Contains("stillOwned?.Invoke() ?? true", session, StringComparison.Ordinal);
+        Assert.Contains("!ReferenceEquals(owner.Messages.LastOrDefault(item => item.Role == \"user\"), request)", session,
+            StringComparison.Ordinal);
+    }
+
     private static Conversation Clarification(string request, out ChatMessage target)
     {
         var chat = new Conversation();

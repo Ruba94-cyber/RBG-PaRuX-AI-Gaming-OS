@@ -1,3 +1,20 @@
+## 2026-12-10 -- Preserve the exact Chat scope for STL revision
+
+- This commit (base `f705acf6`) binds the viewport and
+  subsequent confirmation to the original Chat, window, card,
+  attachment and receipt. After synchronous message notification,
+  the service rechecks the owner and unchanged latest request
+  before dispatch. Already admitted work is not cancelled by
+  this gate; an announced user message is retained.
+- The managed same-chat reference stand accepts an explicit
+  forward 5 mm bore without changed bounds. The centered stand
+  and cable clip refuse inadequate clearance. No cutting rules
+  or receipt authority changed.
+- 126 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 84 linked geometry
+  and policy tests, six admission checks and four C# syntax
+  parses passed. Native WinUI, printer and material are NOT RUN.
+
 ## 2026-12-10 -- Refuse ambiguous Playnite controller selection
 
 - This commit (base `f8a97a40`) suppresses the controller

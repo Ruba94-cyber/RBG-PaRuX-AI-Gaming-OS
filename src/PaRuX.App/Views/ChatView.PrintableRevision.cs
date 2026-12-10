@@ -46,11 +46,15 @@ public sealed partial class ChatView
         }
     }
 
-    private async Task ShowPrintableRevisionAsync(ChatMessage message, bool hole, string? initialInstruction = null)
+    private async Task ShowPrintableRevisionAsync(ChatMessage message, bool hole)
     {
-        ChatSession session = ChatSession.Current;
-        Conversation owner = session.Conversation;
-        if (session.IsBusy || !ChatPrintableRevisionPolicy.IsSelectable(owner, message)) return;
+        using var scope = TryCapturePrintableRevision(message);
+        if (scope != null) await ShowPrintableRevisionAsync(scope, hole);
+    }
+
+    private async Task ShowPrintableRevisionAsync(PrintableRevisionScope scope, bool hole, string? initialInstruction = null)
+    {
+        if (!scope.IsCurrent()) return;
         var input = new TextBox
         {
             Header = T("Revision instruction", "Istruzione per la modifica"),
@@ -74,20 +78,23 @@ public sealed partial class ChatView
         content.Children.Add(input);
         var dialog = new ContentDialog
         {
-            XamlRoot = XamlRoot, Title = T("Revise this STL", "Modifica questo STL"),
+            XamlRoot = scope.Root, Title = T("Revise this STL", "Modifica questo STL"),
             Content = content, PrimaryButtonText = T("Create revised STL", "Crea STL modificato"),
             CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
         };
         try
         {
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (await scope.ShowAsync(dialog) != ContentDialogResult.Primary || !scope.IsCurrent()) return;
         }
-        catch (InvalidOperationException)
+        catch (OperationCanceledException) when (scope.Token.IsCancellationRequested) { return; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            ShowTransientStatus(T("The revision dialog could not be opened.", "Impossibile aprire la finestra della modifica."));
+            if (scope.IsCurrent())
+                ShowTransientStatus(T("The revision dialog could not be opened.", "Impossibile aprire la finestra della modifica."));
             return;
         }
-        bool supported = hole ? PrintableHoleRevision.TryDiameter(input.Text, out _) : PrintableHeightRevision.IsSupported(input.Text);
+        string instruction = input.Text;
+        bool supported = hole ? PrintableHoleRevision.TryDiameter(instruction, out _) : PrintableHeightRevision.IsSupported(instruction);
         if (!supported)
         {
             ShowTransientStatus(hole
@@ -96,7 +103,8 @@ public sealed partial class ChatView
                 : T("Use ‘Make it taller’ or set an exact height in millimetres.", "Usa «Fallo più alto» oppure imposta un’altezza esatta in millimetri."));
             return;
         }
-        if (!await session.RevisePrintableAsync(owner, message, input.Text))
+        if (!scope.IsCurrent()) return;
+        if (!await scope.Session.RevisePrintableAsync(scope.Owner, scope.Message, instruction, scope.IsCurrent) && scope.IsCurrent())
             ShowTransientStatus(T("That STL is no longer an available revision target in this chat.",
                 "Questo STL non è più disponibile per la modifica in questa chat."));
     }
