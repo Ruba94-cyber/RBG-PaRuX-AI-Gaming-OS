@@ -143,6 +143,15 @@ namespace PaRuX.Views
                     return;
                 }
 
+                var pickerText = CodingHunkReviewPlanner.FormatPickerHunks(fetched.Hunks);
+                if (pickerText is null)
+                {
+                    ShowTransientStatus(GameUi.T(
+                        "The blocks cannot all be shown in full here. Use full-file review. Nothing was applied.",
+                        "Non è possibile mostrare tutti i blocchi per intero qui. Usa la revisione completa. Nessuna modifica applicata."));
+                    return;
+                }
+
                 var hunkBoxes = new List<CheckBox>();
                 var hunkStack = new StackPanel { Spacing = 14, MaxWidth = 740 };
                 hunkStack.Children.Add(new TextBlock
@@ -152,9 +161,16 @@ namespace PaRuX.Views
                         "Seleziona ogni blocco da applicare; inizialmente non ne è selezionato nessuno. Il risultato parziale deve essere testato separatamente."),
                     TextWrapping = TextWrapping.Wrap
                 });
+                hunkStack.Children.Add(new TextBlock
+                {
+                    Text = GameUi.T(
+                        @"Tabs: \t. Trailing spaces: \s. Escaped Unicode characters: \uXXXX / \UXXXXXXXX. Literal backslashes: \\. This notation is for display only.",
+                        @"Tabulazioni: \t. Spazi a fine riga: \s. Caratteri Unicode con escape: \uXXXX / \UXXXXXXXX. Barre inverse letterali: \\. Questa notazione vale solo per la visualizzazione."),
+                    TextWrapping = TextWrapping.Wrap
+                });
                 for (int index = 0; index < fetched.Hunks.Count; index++)
                 {
-                    CodingReviewHunk hunk = fetched.Hunks[index];
+                    var hunk = pickerText[index];
                     var checkbox = new CheckBox
                     {
                         IsChecked = false,
@@ -166,7 +182,7 @@ namespace PaRuX.Views
                     hunkStack.Children.Add(checkbox);
                     var body = new TextBlock
                     {
-                        Text = hunk.Text,
+                        Text = hunk.Body,
                         FontFamily = new FontFamily("Consolas"),
                         FontSize = 11,
                         IsTextSelectionEnabled = true,

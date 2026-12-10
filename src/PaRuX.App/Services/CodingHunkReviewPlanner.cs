@@ -35,6 +35,7 @@ namespace PaRuX.Services
             @"\Aindex [a-f0-9]{4,64}\.\.[a-f0-9]{4,64} (?:100644|100755)\z",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
         private const int MaximumReviewHunks = 500;
+        private const int MaximumPreviewCharacters = 32_000;
 
         public static IReadOnlyList<CodingReviewHunk> Parse(string? unifiedDiff)
         {
@@ -207,7 +208,6 @@ namespace PaRuX.Services
         public static string? FormatAcceptedChanges(
             IReadOnlyList<CodingReviewHunk> hunks, IReadOnlyList<CodingReviewChoice> choices)
         {
-            const int maximumPreviewCharacters = 32_000;
             CodingHunkApplyPlan plan = Plan(hunks, choices);
             if (!plan.Ready || hunks.Count > 40
                 || hunks.Any(h => !string.Equals(h.RelativePath, hunks[0].RelativePath, StringComparison.Ordinal)))
@@ -230,50 +230,90 @@ namespace PaRuX.Services
                     remaining = newline < 0 ? default : remaining[(newline + 1)..];
                     if (line.IsEmpty || line[0] is not (' ' or '+' or '-')) return null;
                     if (line[0] == ' ') continue;
-                    if (line.Length >= maximumPreviewCharacters - body.Length) return null;
-                    int trailingStart = line.Length;
-                    while (trailingStart > 1 && line[trailingStart - 1] == ' ') trailingStart--;
                     body.Append('\n');
-                    for (int column = 0; column < line.Length; column++)
-                    {
-                        char character = line[column];
-                        if ((char.IsControl(character) && character != '\t') ||
-                            character is '\u061c' or '\u200e' or '\u200f' or >= '\u2028' and <= '\u202e'
-                            or >= '\u2066' and <= '\u2069')
-                            return null;
-                        if (char.IsSurrogate(character))
-                        {
-                            if (column + 1 >= line.Length || !Rune.TryCreate(character, line[column + 1], out Rune rune))
-                                return null;
-                            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format || Rune.IsWhiteSpace(rune))
-                                body.Append('\\').Append('U').Append(rune.Value.ToString("X8", CultureInfo.InvariantCulture));
-                            else
-                                body.Append(character).Append(line[column + 1]);
-                            column++;
-                        }
-                        else switch (character)
-                        {
-                            case '\\': body.Append(@"\\"); break;
-                            case '\t': body.Append(@"\t"); break;
-                            case ' ' when column >= trailingStart: body.Append(@"\s"); break;
-                            default:
-                                if (character > 127 && (char.IsWhiteSpace(character)
-                                    || char.GetUnicodeCategory(character) == UnicodeCategory.Format))
-                                    body.Append(CultureInfo.InvariantCulture, $"\\u{(int)character:X4}");
-                                else
-                                    body.Append(character);
-                                break;
-                        }
-                        // The cap also applies after escaping; never show a truncated,
-                        // visually ambiguous approximation of the selected lines.
-                        if (body.Length >= maximumPreviewCharacters) return null;
-                    }
+                    if (!TryAppendVisibleLine(body, line, leadingMarkers: 1)) return null;
                     hasChange = true;
                 }
-                if (!hasChange || body.Length >= maximumPreviewCharacters) return null;
+                if (!hasChange || body.Length >= MaximumPreviewCharacters) return null;
                 body.Append('\n');
             }
             return body.ToString();
+        }
+
+        public sealed record PickerHunkText(string Header, string Body);
+
+        /// <summary>Renders all picker labels, changed lines and context without touching source.
+        /// A single shared display budget fails closed rather than hiding later blocks.</summary>
+        public static IReadOnlyList<PickerHunkText>? FormatPickerHunks(IReadOnlyList<CodingReviewHunk> hunks)
+        {
+            if (hunks.Count is < 1 or > 40) return null;
+            var result = new List<PickerHunkText>(hunks.Count);
+            var display = new StringBuilder();
+            foreach (CodingReviewHunk hunk in hunks)
+            {
+                int headerStart = display.Length;
+                if (!TryAppendVisibleLine(display, hunk.Header.AsSpan(), leadingMarkers: 0)) return null;
+                string header = display.ToString(headerStart, display.Length - headerStart);
+                display.Append('\n');
+                int bodyStart = display.Length;
+                ReadOnlySpan<char> remaining = hunk.Text.AsSpan();
+                while (!remaining.IsEmpty)
+                {
+                    int newline = remaining.IndexOf('\n');
+                    ReadOnlySpan<char> line = newline < 0 ? remaining : remaining[..newline];
+                    remaining = newline < 0 ? default : remaining[(newline + 1)..];
+                    if (line.IsEmpty || line[0] is not (' ' or '+' or '-')
+                        || !TryAppendVisibleLine(display, line, leadingMarkers: 1))
+                        return null;
+                    if (newline >= 0) display.Append('\n');
+                }
+                if (display.Length >= MaximumPreviewCharacters) return null;
+                result.Add(new(header, display.ToString(bodyStart, display.Length - bodyStart)));
+                display.Append('\n');
+            }
+            return display.Length < MaximumPreviewCharacters ? result : null;
+        }
+
+        private static bool TryAppendVisibleLine(StringBuilder body, ReadOnlySpan<char> line, int leadingMarkers)
+        {
+            if (line.Length >= MaximumPreviewCharacters - body.Length) return false;
+            int trailingStart = line.Length;
+            while (trailingStart > leadingMarkers && line[trailingStart - 1] == ' ') trailingStart--;
+            for (int column = 0; column < line.Length; column++)
+            {
+                char character = line[column];
+                if ((char.IsControl(character) && character != '\t') ||
+                    character is '\u061c' or '\u200e' or '\u200f' or >= '\u2028' and <= '\u202e'
+                    or >= '\u2066' and <= '\u2069')
+                    return false;
+                if (char.IsSurrogate(character))
+                {
+                    if (column + 1 >= line.Length || !Rune.TryCreate(character, line[column + 1], out Rune rune))
+                        return false;
+                    if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format || Rune.IsWhiteSpace(rune))
+                        body.Append('\\').Append('U').Append(rune.Value.ToString("X8", CultureInfo.InvariantCulture));
+                    else
+                        body.Append(character).Append(line[column + 1]);
+                    column++;
+                }
+                else switch (character)
+                {
+                    case '\\': body.Append(@"\\"); break;
+                    case '\t': body.Append(@"\t"); break;
+                    case ' ' when column >= trailingStart: body.Append(@"\s"); break;
+                    default:
+                        if (character > 127 && (char.IsWhiteSpace(character)
+                            || char.GetUnicodeCategory(character) == UnicodeCategory.Format))
+                            body.Append(CultureInfo.InvariantCulture, $"\\u{(int)character:X4}");
+                        else
+                            body.Append(character);
+                        break;
+                }
+                // The cap also applies after escaping; never show a truncated,
+                // visually ambiguous approximation of the selected lines.
+                if (body.Length >= MaximumPreviewCharacters) return false;
+            }
+            return true;
         }
 
         private static bool IsSafeRelativePath(string value)

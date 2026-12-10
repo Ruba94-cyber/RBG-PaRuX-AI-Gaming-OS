@@ -80,6 +80,48 @@ public sealed class CodingHunkReviewPlannerTests
     }
 
     [Fact]
+    public void Picker_distinguishes_invisible_changes_and_preserves_every_original_block()
+    {
+        const string label = "@@ -1,3 +1,3 @@ label\t\\s  ";
+        const string raw = " \n \tcontext\u00A0  \n-\tfoo\\t  \n+ foo\u200B\U000E0020\\s";
+        var hunk = CodingHunkReviewPlanner.Parse(Diff)[0] with { Header = label, Text = raw };
+        var other = CodingHunkReviewPlanner.Parse(Diff)[1];
+        var rendered = Assert.IsAssignableFrom<IReadOnlyList<CodingHunkReviewPlanner.PickerHunkText>>(
+            CodingHunkReviewPlanner.FormatPickerHunks([hunk, other]));
+
+        Assert.Equal(2, rendered.Count);
+        Assert.Equal(@"@@ -1,3 +1,3 @@ label\t\\s\s\s", rendered[0].Header);
+        Assert.Equal(" \n" + @" \tcontext\u00A0\s\s" + "\n"
+            + @"-\tfoo\\t\s\s" + "\n" + @"+ foo\u200B\U000E0020\\s", rendered[0].Body);
+        Assert.Equal(other.Text, rendered[1].Body);
+        Assert.Equal(raw, hunk.Text);
+        Assert.Equal(label, hunk.Header);
+        Assert.Equal(CodingHunkReviewPlanner.Parse(Diff)[0].Id, hunk.Id);
+    }
+
+    [Fact]
+    public void Picker_refuses_if_expanded_text_across_all_blocks_exceeds_its_budget()
+    {
+        var parsed = CodingHunkReviewPlanner.Parse(Diff);
+        string text = " " + new string('\u00a0', 3_000) + "\n-before\n+after";
+        var first = parsed[0] with { Text = text };
+        var second = parsed[1] with { Text = text };
+        Assert.NotNull(CodingHunkReviewPlanner.FormatPickerHunks([first]));
+        Assert.NotNull(CodingHunkReviewPlanner.FormatPickerHunks([second]));
+        Assert.Null(CodingHunkReviewPlanner.FormatPickerHunks([first, second]));
+    }
+
+    [Theory]
+    [InlineData("\u202e")]
+    [InlineData("\u001b")]
+    public void Picker_refuses_unsafe_header_labels_or_unchanged_context(string control)
+    {
+        var hunk = CodingHunkReviewPlanner.Parse(Diff)[0];
+        Assert.Null(CodingHunkReviewPlanner.FormatPickerHunks([hunk with { Header = hunk.Header + control }]));
+        Assert.Null(CodingHunkReviewPlanner.FormatPickerHunks([hunk with { Text = " context" + control + "\n-before\n+after" }]));
+    }
+
+    [Fact]
     public void Final_review_rejects_changes_that_only_exceed_the_cap_after_escaping()
     {
         var hunk = CodingHunkReviewPlanner.Parse(Diff)[0] with

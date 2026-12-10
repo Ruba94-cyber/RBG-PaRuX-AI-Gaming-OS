@@ -1,3 +1,16 @@
+## 2026-12-10 -- Show whitespace before selecting a reviewed code hunk
+
+- This commit (base `9caf79f1`) applies the existing
+  visible-whitespace rendering to the initial selection:
+  bounded context, diff prefixes and the entire displayed
+  hunk are checked before selection. Unrepresentable or
+  oversized text routes to whole-file review guidance. The
+  raw diff, authority, hunk IDs and application are unchanged.
+- 76 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Seven isolated source-led
+  formatter checks passed. Native WinUI, font shaping and
+  editor interaction are NOT RUN.
+
 ## 2026-12-10 -- Select an advertised embedding model explicitly in the matrix
 
 - This commit (base `1e5b37ff`) makes an exact, optional
