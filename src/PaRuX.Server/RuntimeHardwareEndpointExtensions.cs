@@ -55,7 +55,8 @@ public static class RuntimeHardwareEndpointExtensions
         var backendRace = new RuntimeBackendRaceService(process, serverProbe);
         var engineRegistry = new LocalInferenceEngineRegistry();
         var updateStore = new ManagedAiUpdateStore();
-        var exLlamaPacks = new ExLlamaV3ManagedPackService();
+        var exLlamaPacks = new ExLlamaV3ManagedPackService(
+            internet: app.Services.GetRequiredService<InternetSettingsService>());
         var engineRace = new ManagedRuntimeEngineRaceService(
             process, serverProbe, modelDownloads, engineRegistry, exLlamaPacks);
         var exLlamaJobs = new ExLlamaV3InstallJobService(exLlamaPacks, updateStore);

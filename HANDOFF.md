@@ -1,3 +1,20 @@
+## 2026-12-10 -- Preserve Internet admission for fresh ExLlamaV3 pack jobs
+
+- This commit (base `0e44f47`) refuses a new ExLlamaV3
+  pack job offline before creating an offer or job.
+  Fresh metadata, wheel downloads and dependency
+  helpers use the original Internet permission period.
+  Permission loss cancels that attempt without starting
+  a new one. Local installed-pack reuse remains available;
+  install authority and AUTO are unchanged.
+- 12 targeted source-linked checks passed, zero failed,
+  including seven plan contracts. The cold-offline inert
+  transport and original-epoch wiring checks failed on
+  baseline. Four C# sources parsed cleanly. Native
+  Windows, helper processes, live downloads and OS
+  egress were NOT RUN. Generic build install/resume
+  was not changed or tested here.
+
 ## 2026-12-10 -- Treat unavailable Playnite process snapshots as unknown
 
 - This commit (base `337c20d`) reports unavailable

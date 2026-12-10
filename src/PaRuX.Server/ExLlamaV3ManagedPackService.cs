@@ -24,16 +24,23 @@ public sealed class ExLlamaV3ManagedPackService
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly string _root;
     private readonly Func<GpuInventoryStatus> _detectGpuInventory;
+    private readonly InternetSettingsService _internet;
+    internal const string InternetUnavailable = "Current Internet permission is required for a new managed ExLlamaV3 pack.";
+
+    internal RuntimeDependencyInternetAdmission? CaptureInstallAdmission() =>
+        RuntimeDependencyInternetAdmission.Capture(_internet);
 
     public ExLlamaV3ManagedPackService(
         HttpClient? httpClient = null,
         string? root = null,
-        Func<GpuInventoryStatus>? detectGpuInventory = null)
+        Func<GpuInventoryStatus>? detectGpuInventory = null,
+        InternetSettingsService? internet = null)
     {
         _http = httpClient ?? SharedHttp;
         _root = root ?? Path.Combine(
             PaRuX.Contracts.PaRuXDataRoot.Path, "ai-runtimes", "exllamav3");
         _detectGpuInventory = detectGpuInventory ?? (() => new GpuInventoryService().GetStatus());
+        _internet = internet ?? new InternetSettingsService();
     }
 
     public string? GetActiveTag()
@@ -116,17 +123,27 @@ public sealed class ExLlamaV3ManagedPackService
         return ExLlamaV3BuildCatalog.SelectLatestCompatible(releases)?.Tag;
     }
 
-    public async Task<string> InstallAsync(string tag, IProgress<string>? progress, CancellationToken ct)
+    public Task<string> InstallAsync(string tag, IProgress<string>? progress, CancellationToken ct) =>
+        InstallAsync(tag, progress, ct, CaptureInstallAdmission());
+
+    internal async Task<string> InstallAsync(string tag, IProgress<string>? progress, CancellationToken caller,
+        RuntimeDependencyInternetAdmission? admission)
     {
         ValidateTag(tag);
         // Refused before the gate, the release lookup, the CUDA PyTorch download or any pip work.
         ExLlamaV3BuildCatalog.RequireNvidiaCudaGpu(_detectGpuInventory());
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        await _gate.WaitAsync(caller).ConfigureAwait(false);
         try
         {
+            // Local reuse never starts a transport or a dependency helper.
             if (IsInstalled(tag)) return PackageRoot(tag);
+            if (admission is null || !admission.IsCurrent) throw new InvalidOperationException(InternetUnavailable);
 
-            RuntimeReleaseInfo release = await GetReleaseByTagAsync(tag, ct).ConfigureAwait(false);
+            using var online = CancellationTokenSource.CreateLinkedTokenSource(caller, admission.Epoch);
+            CancellationToken ct = online.Token;
+            ct.ThrowIfCancellationRequested();
+            RuntimeReleaseInfo release = await GetReleaseByTagAsync(tag, ct, admission).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             RuntimeArtifactSecurityPolicy.ValidateReleaseIdentity(release, tag);
             RuntimeReleaseAsset wheel = ExLlamaV3BuildCatalog.RequireVerifiedWheel(release);
 
@@ -139,7 +156,7 @@ public sealed class ExLlamaV3ManagedPackService
                 string venv = Path.Combine(staging, "venv");
                 progress?.Report("Preparing PaRuX-managed Python " + ExLlamaV3BuildCatalog.PythonVersion + "...");
                 await ManagedPythonRuntime.EnsureVenvAsync(
-                    venv, ExLlamaV3BuildCatalog.PythonVersion, ct).ConfigureAwait(false);
+                    venv, ExLlamaV3BuildCatalog.PythonVersion, ct, admission).ConfigureAwait(false);
 
                 progress?.Report("Installing CUDA PyTorch " + ExLlamaV3BuildCatalog.TorchVersion + "...");
                 await ManagedPythonRuntime.PipInstallAsync(
@@ -150,15 +167,15 @@ public sealed class ExLlamaV3ManagedPackService
                         "--index-url", ExLlamaV3BuildCatalog.TorchIndexUrl
                     },
                     ct,
-                    TimeSpan.FromMinutes(30)).ConfigureAwait(false);
+                    TimeSpan.FromMinutes(30), null, admission).ConfigureAwait(false);
 
                 string wheelPath = Path.Combine(staging, wheel.Name);
                 progress?.Report("Downloading verified ExLlamaV3 " + tag + " wheel...");
-                await DownloadVerifiedAssetAsync(wheel, wheelPath, progress, ct).ConfigureAwait(false);
+                await DownloadVerifiedAssetAsync(wheel, wheelPath, progress, ct, admission).ConfigureAwait(false);
 
                 progress?.Report("Installing ExLlamaV3 " + tag + "...");
                 await ManagedPythonRuntime.PipInstallAsync(
-                    venv, new[] { wheelPath }, ct, TimeSpan.FromMinutes(30), unlockedSetId: "exllamav3-wheel").ConfigureAwait(false);
+                    venv, new[] { wheelPath }, ct, TimeSpan.FromMinutes(30), "exllamav3-wheel", admission).ConfigureAwait(false);
 
                 progress?.Report("Validating ExLlamaV3 CUDA import...");
                 string validation = await ValidateImportAsync(venv, ct).ConfigureAwait(false);
@@ -221,11 +238,12 @@ public sealed class ExLlamaV3ManagedPackService
         return RuntimeBuildCatalog.ParseReleases(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
     }
 
-    private async Task<RuntimeReleaseInfo> GetReleaseByTagAsync(string tag, CancellationToken ct)
+    private async Task<RuntimeReleaseInfo> GetReleaseByTagAsync(string tag, CancellationToken ct,
+        RuntimeDependencyInternetAdmission admission)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get,
             $"https://api.github.com/repos/{ExLlamaV3BuildCatalog.Owner}/{ExLlamaV3BuildCatalog.Repo}/releases/tags/{Uri.EscapeDataString(tag)}");
-        using HttpResponseMessage response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+        using HttpResponseMessage response = await admission.Start(() => _http.SendAsync(request, ct)).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         RuntimeReleaseInfo? release = RuntimeBuildCatalog.ParseReleases("[" + json + "]").SingleOrDefault();
@@ -236,12 +254,13 @@ public sealed class ExLlamaV3ManagedPackService
         RuntimeReleaseAsset asset,
         string destination,
         IProgress<string>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        RuntimeDependencyInternetAdmission admission)
     {
         RuntimeArtifactSecurityPolicy.ValidateAsset(asset, ExLlamaV3BuildCatalog.Owner, ExLlamaV3BuildCatalog.Repo);
         using var request = new HttpRequestMessage(HttpMethod.Get, asset.DownloadUrl);
-        using HttpResponseMessage response = await _http.SendAsync(
-            request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        using HttpResponseMessage response = await admission.Start(() => _http.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, ct)).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         RuntimeArtifactSecurityPolicy.ValidateDownloadResponse(response, asset);
 

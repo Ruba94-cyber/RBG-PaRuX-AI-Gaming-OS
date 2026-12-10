@@ -55,6 +55,9 @@ public sealed class ExLlamaV3InstallJobService : IDisposable
     {
         if (string.IsNullOrWhiteSpace(tag)) throw new InvalidDataException("ExLlamaV3 release tag is required.");
         tag = tag.Trim();
+        RuntimeDependencyInternetAdmission? admission = _packs.CaptureInstallAdmission();
+        if (admission is null && !_packs.IsInstalled(tag))
+            throw new InvalidOperationException(ExLlamaV3ManagedPackService.InternetUnavailable);
         ManagedAiAssetIdentity asset = Asset();
         _updates.UpsertAvailable(
             asset,
@@ -75,7 +78,7 @@ public sealed class ExLlamaV3InstallJobService : IDisposable
         };
         var entry = new Entry(status);
         _jobs[status.Id] = entry;
-        _ = Task.Run(() => RunAsync(entry));
+        _ = Task.Run(() => RunAsync(entry, admission));
         return Clone(status);
     }
 
@@ -98,7 +101,7 @@ public sealed class ExLlamaV3InstallJobService : IDisposable
         }
     }
 
-    private async Task RunAsync(Entry entry)
+    private async Task RunAsync(Entry entry, RuntimeDependencyInternetAdmission? admission)
     {
         bool entered = false;
         ManagedAiAssetIdentity asset = Asset();
@@ -111,7 +114,7 @@ public sealed class ExLlamaV3InstallJobService : IDisposable
             TryTransition(asset, ManagedAiUpdateState.Downloading, "Downloading/installing the managed ExLlamaV3 pack…");
             Set(entry, "installing", "Preparing managed ExLlamaV3 pack…");
             var progress = new Progress<string>(message => Set(entry, "installing", message));
-            string path = await _packs.InstallAsync(entry.Status.Tag, progress, gaming.Token).ConfigureAwait(false);
+            string path = await _packs.InstallAsync(entry.Status.Tag, progress, gaming.Token, admission).ConfigureAwait(false);
             lock (entry.Gate)
             {
                 entry.Status.State = "completed";
@@ -124,15 +127,21 @@ public sealed class ExLlamaV3InstallJobService : IDisposable
                 ManagedAiUpdateState.Staged,
                 "ExLlamaV3 " + entry.Status.Tag + " was downloaded, SHA-256 verified, imported successfully and staged side-by-side. Engine Race promotion is still required.");
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException
+            || ex is InvalidOperationException && admission is not null && !admission.IsCurrent)
         {
-            bool pausedForGaming = gaming.Triggered && !entry.Cancellation.IsCancellationRequested;
-            Set(entry, "cancelled", pausedForGaming
+            bool cancelledByUser = entry.Cancellation.IsCancellationRequested;
+            bool pausedForGaming = gaming.Triggered && !cancelledByUser;
+            bool pausedForInternet = !cancelledByUser && !pausedForGaming && admission is not null && !admission.IsCurrent;
+            string message = pausedForGaming
                 ? ModelDownloadService.GamingPauseReason + "; start the ExLlamaV3 installation again after Gaming."
-                : "ExLlamaV3 installation cancelled.");
+                : pausedForInternet
+                    ? "The original Internet permission ended; start a new ExLlamaV3 installation if needed."
+                    : "ExLlamaV3 installation cancelled.";
+            Set(entry, "cancelled", message);
             TryTransition(asset, ManagedAiUpdateState.Cancelled, pausedForGaming
                 ? "ExLlamaV3 installation paused for Gaming; it will not restart automatically."
-                : "ExLlamaV3 installation cancelled by the user.");
+                : pausedForInternet ? message : "ExLlamaV3 installation cancelled by the user.");
         }
         catch (Exception ex)
         {
