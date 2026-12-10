@@ -38,6 +38,14 @@ namespace PaRuX.Views
         private readonly TextBox _imagePrompt = new TextBox { PlaceholderText = T("Describe the image to create", "Descrivi l'immagine da creare"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 72 };
         private readonly NumberBox _imageWidth = DimensionBox(1024);
         private readonly NumberBox _imageHeight = DimensionBox(1024);
+        private readonly TextBox _imageNegativePrompt = new TextBox
+        {
+            Header = T("What to avoid (optional)", "Cosa evitare (facoltativo)"),
+            PlaceholderText = T("For example: blur, text, watermarks", "Per esempio: sfocatura, testo, filigrane"),
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 60
+        };
         private readonly TextBox _imageSeed = new TextBox
         {
             Header = T("Seed (optional)", "Seed (facoltativo)"),
@@ -310,6 +318,15 @@ namespace PaRuX.Views
             panel.Children.Add(GuidanceUi.TemplateRow("Create_Image_Template", WorkspaceTemplateCatalog.For(TemplateWorkspaces.MediaImage), ApplyImageTemplate));
             panel.Children.Add(_enhanceImage);
             panel.Children.Add(_imageModelRow);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_imageNegativePrompt, "Create_Image_NegativePrompt");
+            panel.Children.Add(_imageNegativePrompt);
+            panel.Children.Add(new TextBlock
+            {
+                Text = T("Only compatible image models can use these exclusions. Leave blank for the model default.",
+                    "Solo i modelli immagine compatibili possono usare queste esclusioni. Lascia vuoto per mantenere le impostazioni del modello."),
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = 0.72
+            });
             var dimensions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             dimensions.Children.Add(Labeled("Width", _imageWidth, ControlHelpIds.MediaWidth));
             dimensions.Children.Add(Labeled("Height", _imageHeight, ControlHelpIds.MediaHeight));
@@ -718,6 +735,13 @@ namespace PaRuX.Views
                         return;
                     }
                     request.Seed = imageSeed;
+                    if (!MediaNegativePromptInput.TryNormalize(_imageNegativePrompt.Text, out string? avoid))
+                    {
+                        FinishOperation(null, T("Use valid text of at most 2000 characters and no unsupported control characters in What to avoid.",
+                            "In Cosa evitare inserisci un testo valido di massimo 2000 caratteri, senza caratteri di controllo non supportati."));
+                        return;
+                    }
+                    request.NegativePrompt = avoid;
                     request.Prompt = RequireText(_imagePrompt.Text, T("An image prompt is required.", "Serve una descrizione dell'immagine."));
                     if (!await ApplyPromptEnhancementAsync(_enhanceImage, request, "image")) return;
                     request.Width = IntValue(_imageWidth, 1024);
@@ -805,6 +829,11 @@ namespace PaRuX.Views
                 });
                 _pendingEnhancementDetails = null;
                 FinishOperation(ticket);
+            }
+            catch (LocalAiException ex) when (type == "image" && ex.Message == MediaNegativePromptInput.UnsupportedGraphMessage)
+            {
+                FinishOperation(ticket, T("This image model cannot use What to avoid. Choose a compatible model or leave the field blank.",
+                    "Questo modello immagine non può usare Cosa evitare. Scegli un modello compatibile o lascia vuoto il campo."));
             }
             catch (OperationCanceledException) { FinishOperation(ticket, T("Generation cancelled.", "Generazione annullata.")); }
             catch (MediaDependencyJobException ex) { FinishOperation(ticket, WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }

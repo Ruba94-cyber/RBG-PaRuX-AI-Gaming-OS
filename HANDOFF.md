@@ -1,3 +1,13 @@
+## 2026-12-10 -- Support optional negative conditioning in Create Image
+
+- This commit (base `39c6737`) adds a bilingual What to avoid input
+  and shares its bounded text validation with Core. Blank leaves the
+  selected graph unchanged; unsupported conditioning is refused without
+  rerouting or resubmission. Invalid text stops before prompt enhancement.
+- Twenty-two explicitly named in-memory input and graph cases and seven
+  plan contracts passed. Native WinUI, live Core/ComfyUI and generation:
+  NOT RUN.
+
 ## 2026-12-10 -- Refuse tokenizer counts that contradict provider errors
 
 - This commit (base `ac8271a`) refuses a tokenizer count when the

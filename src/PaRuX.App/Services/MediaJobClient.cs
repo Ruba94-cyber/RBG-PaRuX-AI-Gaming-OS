@@ -53,6 +53,9 @@ namespace PaRuX.Services
                 create.Content = JsonContent.Create(request);
                 using HttpResponseMessage accepted = await Http.SendAsync(create, ct).ConfigureAwait(false);
                 MediaJobStatus? created = await accepted.Content.ReadFromJsonAsync<MediaJobStatus>(cancellationToken: ct).ConfigureAwait(false);
+                if (accepted.StatusCode == System.Net.HttpStatusCode.BadRequest
+                    && MediaNegativePromptInput.IsGraphRefusal(request, created?.Error))
+                    throw new LocalAiException(MediaNegativePromptInput.UnsupportedGraphMessage);
                 if (!accepted.IsSuccessStatusCode || created == null) throw new LocalAiException("The media job could not be created.");
                 jobId = created.Id;
                 }

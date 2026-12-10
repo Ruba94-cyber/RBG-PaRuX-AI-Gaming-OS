@@ -8,14 +8,11 @@ namespace PaRuX.Server;
 /// Never changes guidance/CFG or invents nodes for an incompatible model.</summary>
 internal static class MediaNegativePrompt
 {
-    internal const int MaximumCharacters = 2000;
-
     internal static string? Normalize(string? text)
     {
-        if (text == null) return null;
-        if (text.Length > MaximumCharacters || text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
-            throw new InvalidDataException("Negative prompt must contain at most 2000 characters and no unsupported control characters.");
-        return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        if (!MediaNegativePromptInput.TryNormalize(text, out string? normalized))
+            throw new InvalidDataException("Negative prompt must be valid Unicode text of at most 2000 characters with no unsupported control characters.");
+        return normalized;
     }
 
     internal static void ValidateRequest(MediaJobRequest request, string type)
@@ -77,6 +74,5 @@ internal static class MediaNegativePrompt
         inputs[field] = string.IsNullOrWhiteSpace(existing) ? negative : existing.TrimEnd() + ", " + negative;
     }
 
-    private static InvalidDataException Unsupported() => new(
-        "The selected image model does not expose active negative conditioning (for example a CFG=1 distilled model). Choose a compatible image model on the PC or leave the negative prompt blank.");
+    private static InvalidDataException Unsupported() => new(MediaNegativePromptInput.UnsupportedGraphMessage);
 }

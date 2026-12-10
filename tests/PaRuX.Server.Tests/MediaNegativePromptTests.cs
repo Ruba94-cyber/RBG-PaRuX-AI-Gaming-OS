@@ -42,7 +42,8 @@ public sealed class MediaNegativePromptTests
         JsonNode original = request.DeepClone();
         MediaNegativePrompt.Apply(request, "  ");
         Assert.True(JsonNode.DeepEquals(original, request));
-        Assert.Throws<InvalidDataException>(() => MediaNegativePrompt.Apply(request, "blur"));
+        InvalidDataException refusal = Assert.Throws<InvalidDataException>(() => MediaNegativePrompt.Apply(request, "blur"));
+        Assert.True(MediaNegativePromptInput.IsGraphRefusal(new MediaJobRequest { NegativePrompt = "blur" }, refusal.Message));
         Assert.True(JsonNode.DeepEquals(original, request));
     }
 
