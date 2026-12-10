@@ -42,6 +42,28 @@ public sealed class RepoIndexSearchProjectionTests
     }
 
     [Fact]
+    public void Repository_keyword_search_finds_exact_non_latin_identifiers_without_embeddings()
+    {
+        var temp = Directory.CreateTempSubdirectory("parux-unicode-repo-");
+        try
+        {
+            string root = temp.CreateSubdirectory(".parux-agents").CreateSubdirectory("repo").FullName;
+            Assert.False(AgentWorktreeGitTrust.IsTrustedGitWorkingDirectory(root, out _));
+            const string file = "測定記録.cs";
+            File.WriteAllText(Path.Combine(root, file), "public class 測定記録 { public void 校正() {} }");
+            var graph = new ContextGraphStore(Path.Combine(temp.FullName, "db"));
+            var index = new RepoIndexService(graph);
+            Assert.Equal(2, index.IndexRepository(root).SymbolsIndexed);
+            var results = index.SearchContext(root, "測定記録");
+            Assert.Equal(file, Assert.Single(results.RelevantFiles));
+            Assert.Contains("測定記録", Assert.Single(results.RelevantSymbols));
+            Assert.Contains("校正", Assert.Single(index.SearchContext(root, "校正").RelevantSymbols));
+            Assert.Empty(index.SearchContext(root, "測定会議").RelevantSymbols);
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Fact]
     public void Slim_rows_match_the_legacy_source_scope_and_order_without_cross_project_results()
     {
         DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-query-projection-");

@@ -1,3 +1,15 @@
+## 2026-12-10 -- Find repository files and symbols by exact Unicode names
+
+- This commit (base `61328e8`) extends the local lexical scorer and
+  query tokens together, alongside the existing ASCII and camel-case
+  rules. Valid non-Latin C# declarations can be found without embeddings
+  or a language server. No schema, ranking weight or execution grant changed.
+- Eight explicitly named checks passed, including SQLite publication,
+  10,000 seeded overlap comparisons, and the previous clean ASCII
+  projection. The original implementation returned nothing in the
+  non-Latin fixture. Seven direct plan contracts passed. Native
+  LSP, WinUI and a full 50,000-file benchmark: NOT RUN.
+
 ## 2026-12-10 -- Retain HDR recovery evidence across monitor changes during readback
 
 - This commit (base `4ee9d65`) checks complete stable monitor identity

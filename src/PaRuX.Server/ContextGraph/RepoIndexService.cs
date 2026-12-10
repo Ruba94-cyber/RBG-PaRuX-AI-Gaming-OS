@@ -1855,9 +1855,56 @@ public sealed class RepoIndexService
             if (raw.Length == 0) continue;
             words.AddRange(SplitCamelCase(raw));
         }
-        return words.Select(word => word.ToLowerInvariant())
+        var result = words.Select(word => word.ToLowerInvariant())
             .Where(word => word.Length > 1 && !StopWords.Contains(word))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int start = 0;
+        while (NextNonAsciiWord(text, ref start) is { Length: > 0 } word)
+            result.Add(word.ToString());
+        return result;
+    }
+
+    // Add complete Unicode words alongside the legacy ASCII fragments. ASCII
+    // queries keep their established matching/ranking, while a non-Latin
+    // identifier can be found with no embeddings or active language server.
+    private static ReadOnlySpan<char> NextNonAsciiWord(ReadOnlySpan<char> text, ref int at)
+    {
+        int start = at;
+        bool inWord = false, nonAscii = false;
+        while (at < text.Length)
+        {
+            int before = at;
+            char ch = text[at];
+            bool letterOrDigit;
+            bool mark = false;
+            if (ch <= '\x7f')
+            {
+                at++;
+                letterOrDigit = ch is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9';
+            }
+            else
+            {
+                bool valid = Rune.DecodeFromUtf16(text[at..], out Rune rune, out int consumed)
+                    == System.Buffers.OperationStatus.Done;
+                at += valid ? consumed : 1;
+                letterOrDigit = valid && Rune.IsLetterOrDigit(rune);
+                mark = valid && Rune.GetUnicodeCategory(rune) is System.Globalization.UnicodeCategory.NonSpacingMark
+                    or System.Globalization.UnicodeCategory.SpacingCombiningMark
+                    or System.Globalization.UnicodeCategory.EnclosingMark;
+            }
+            if (letterOrDigit || (inWord && mark))
+            {
+                if (!inWord) start = before;
+                inWord = true;
+                nonAscii |= ch > '\x7f';
+            }
+            else
+            {
+                if (inWord && nonAscii) return text[start..before];
+                inWord = nonAscii = false;
+            }
+        }
+        return inWord && nonAscii ? text[start..at] : default;
     }
 
     private static IEnumerable<string> SplitCamelCase(string word)
@@ -1878,7 +1925,7 @@ public sealed class RepoIndexService
         return parts;
     }
 
-    /// <summary>Same ASCII words, camel-case components, and distinct overlap as Tokenize,
+    /// <summary>Same words, ASCII camel-case components, and distinct overlap as Tokenize,
     /// without building token strings/sets for every indexed candidate on every query.</summary>
     internal static int CountLexicalMatches(string text, HashSet<string> goalTokens)
     {
@@ -1890,9 +1937,14 @@ public sealed class RepoIndexService
         HashSet<string>? additional = null;
         ReadOnlySpan<char> content = text.AsSpan();
         int at = 0;
+        bool nonAscii = false;
         while (at < content.Length)
         {
-            while (at < content.Length && !IsAsciiWord(content[at])) at++;
+            while (at < content.Length && !IsAsciiWord(content[at]))
+            {
+                nonAscii |= content[at] > '\x7f';
+                at++;
+            }
             if (at == content.Length) break;
             int wordStart = at;
             int partStart = at++;
@@ -1908,11 +1960,17 @@ public sealed class RepoIndexService
             Record(content[wordStart..at]);
             if (partStart != wordStart) Record(content[partStart..at]);
         }
+        if (nonAscii)
+        {
+            at = 0;
+            while (NextNonAsciiWord(content, ref at) is { Length: > 0 } word)
+                Record(word, unicodeWord: true);
+        }
         return (first is null ? 0 : second is null ? 1 : third is null ? 2 : 3) + (additional?.Count ?? 0);
 
-        void Record(ReadOnlySpan<char> candidate)
+        void Record(ReadOnlySpan<char> candidate, bool unicodeWord = false)
         {
-            if (candidate.Length < 2 || !lookup.TryGetValue(candidate, out string? key)) return;
+            if ((!unicodeWord && candidate.Length < 2) || !lookup.TryGetValue(candidate, out string? key)) return;
             if (first is null) { first = key; return; }
             // The alternate lookup returns the canonical value already in the goal set.
             if (string.Equals(first, key, StringComparison.Ordinal)) return;
