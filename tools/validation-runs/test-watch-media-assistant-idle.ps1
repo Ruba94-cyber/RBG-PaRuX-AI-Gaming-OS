@@ -6,7 +6,7 @@ $tokens = $null; $errors = $null
 $path = Join-Path $PSScriptRoot 'watch-media-assistant-idle.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Watcher syntax error: $errors" }
-foreach ($name in @('Test-ExactBusyStamp', 'Get-ObservedBusyPeak')) {
+foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-ObservedBusyPeak')) {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -48,4 +48,15 @@ $dt = [datetime]::Parse($stamp, [Globalization.CultureInfo]::InvariantCulture, [
 Check 'parsed UTC busy stamp' $high (Get-ObservedBusyPeak $base $high $dt (State busy $dt) (State busy $dt))
 Check 'sub-millisecond busy replacement' $base (Get-ObservedBusyPeak $base $high $dt (State busy $dt) (State busy ($dt.AddTicks(1))))
 Check 'timestamp representation changed' $base (Get-ObservedBusyPeak $base $high $dt (State busy $dt) $busy)
+# A terminal state cannot settle the observed interval without its own strictly later UTC stamp.
+Check 'missing armed stamp' 0 ([int](Test-IdleStampAfter $null $stamp))
+Check 'same timestamp' 0 ([int](Test-IdleStampAfter $stamp $stamp))
+Check 'older terminal state' 0 ([int](Test-IdleStampAfter $stamp $later))
+Check 'non-UTC release revision' 0 ([int](Test-IdleStampAfter '2026-01-01T10:00:01' $stamp))
+Check 'invalid release revision' 0 ([int](Test-IdleStampAfter '2026-02-31T10:00:01Z' $stamp))
+Check 'future ticks in same exact format' 1 ([int](Test-IdleStampAfter $later $stamp))
+Check 'future ticks in parsed dates' 1 ([int](Test-IdleStampAfter ($dt.AddTicks(1)) $dt))
+Check 'representation switch' 0 ([int](Test-IdleStampAfter $later $dt))
+Check 'malformed identical release stamps' 0 ([int](Test-ExactIdleStamp 'bad' 'bad'))
+Check 'exact repeated valid release' 1 ([int](Test-ExactIdleStamp $later $later))
 Write-Output "Passed $count offline VRAM phase checks."

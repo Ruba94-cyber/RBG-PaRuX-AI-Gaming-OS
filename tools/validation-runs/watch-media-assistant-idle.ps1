@@ -18,25 +18,40 @@ function Complete-Observation([string]$state, [string]$reason, [int]$code, [hash
     exit $code
 }
 
-function Test-ExactBusyStamp($expected, $observed) {
+function Get-IdleStampTicks($value) {
+    if ($value -is [datetime]) {
+        if ($value.Kind -eq [DateTimeKind]::Utc) { return $value.Ticks }
+        return $null
+    }
+    # PowerShell versions that retain ISO timestamps as strings must preserve all ticks.
+    if ($value -isnot [string] -or $value -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[.]\d{1,7})?Z$') { return $null }
+    $parsed = [datetime]::MinValue
+    if ([datetime]::TryParse($value, [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed)) { return $parsed.Ticks }
+    return $null
+}
+
+function Test-ExactIdleStamp($expected, $observed) {
     if ($expected -is [datetime]) {
         return ($observed -is [datetime] -and $expected.Kind -eq [DateTimeKind]::Utc -and
             $observed.Kind -eq $expected.Kind -and $observed.Ticks -eq $expected.Ticks)
     }
-    # PowerShell versions that keep ISO timestamps as strings must compare the exact text.
-    if ($expected -isnot [string] -or $observed -isnot [string] -or
-        $expected -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[.]\d{1,7})?Z$') { return $false }
-    $parsed = [datetime]::MinValue
-    return ($observed -ceq $expected -and [datetime]::TryParse(
-        $expected, [Globalization.CultureInfo]::InvariantCulture,
-        [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed))
+    return ($expected -is [string] -and $observed -is [string] -and $observed -ceq $expected -and
+        $null -ne (Get-IdleStampTicks $expected))
+}
+
+function Test-IdleStampAfter($later, $earlier) {
+    if ($null -eq $later -or $null -eq $earlier -or $later.GetType() -ne $earlier.GetType()) { return $false }
+    $first = Get-IdleStampTicks $earlier
+    $second = Get-IdleStampTicks $later
+    return ($null -ne $first -and $null -ne $second -and $second -gt $first)
 }
 
 function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $after) {
     # Total adapter VRAM, not memory attributed to the assistant or a specific process.
     if ($null -ne $before -and $before.state -ceq 'busy' -and
         $null -ne $after -and $after.state -ceq 'busy' -and
-        (Test-ExactBusyStamp $busyStamp $before.atUtc) -and (Test-ExactBusyStamp $busyStamp $after.atUtc)) {
+        (Test-ExactIdleStamp $busyStamp $before.atUtc) -and (Test-ExactIdleStamp $busyStamp $after.atUtc)) {
         return [Math]::Max($peak, $used)
     }
     return $peak
@@ -185,19 +200,22 @@ try {
                 $busyAt = $seconds
                 $busyStamp = $state.atUtc
             }
-            if (-not (Test-ExactBusyStamp $busyStamp $state.atUtc)) {
+            if (-not (Test-ExactIdleStamp $busyStamp $state.atUtc)) {
                 Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
             }
             $afterGpu = Read-IdleStatus
-            if ($afterGpu.state -ceq 'busy' -and -not (Test-ExactBusyStamp $busyStamp $afterGpu.atUtc)) {
+            if ($afterGpu.state -ceq 'busy' -and -not (Test-ExactIdleStamp $busyStamp $afterGpu.atUtc)) {
                 Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
             }
             $peak = Get-ObservedBusyPeak $peak $gpu.used $busyStamp $state $afterGpu
         } elseif ($state.state -ceq 'armed' -and $null -ne $busyAt) {
+            if (-not (Test-IdleStampAfter $state.atUtc $busyStamp)) {
+                Complete-Observation 'NOT RUN' 'idle-window-timestamp-unconfirmed' 2
+            }
             if ($null -eq $armedAt) {
                 $armedAt = $seconds
                 $armedStamp = $state.atUtc
-            } elseif ($state.atUtc -ne $armedStamp) {
+            } elseif (-not (Test-ExactIdleStamp $armedStamp $state.atUtc)) {
                 Complete-Observation 'NOT RUN' 'idle-window-replaced' 2
             }
         } elseif ($null -ne $armedAt) {
@@ -214,6 +232,9 @@ try {
     if ($null -eq $armedAt -or $state.state -cnotin @('failed', 'not-released', 'partially-released', 'released')) {
         Complete-Observation 'NOT RUN' 'release-not-observed' 2
     }
+    if (-not (Test-IdleStampAfter $state.atUtc $armedStamp)) {
+        Complete-Observation 'NOT RUN' 'release-timestamp-unconfirmed' 2
+    }
     $elapsed = [int][Math]::Floor($seconds - $armedAt)
     $sample = @{ baselineMib = $base; peakMib = $peak; observedIdleSeconds = $elapsed }
     if ($state.assistantUnloaded -eq $false -or $state.cachedModelsReleased -eq $false -or $state.state -ceq 'failed') {
@@ -227,7 +248,7 @@ try {
     $after = @(for ($i = 0; $i -lt 3; $i++) {
         $state = Read-IdleStatus
         $gpu = Read-Vram
-        if ($state.state -cne 'released' -or $state.atUtc -ne $releasedStamp -or $gpu.identity -cne $device -or $gpu.total -ne $total) {
+        if ($state.state -cne 'released' -or -not (Test-ExactIdleStamp $releasedStamp $state.atUtc) -or $gpu.identity -cne $device -or $gpu.total -ne $total) {
             Complete-Observation 'NOT RUN' 'post-release-observation-interrupted' 2 $sample
         }
         $gpu.used

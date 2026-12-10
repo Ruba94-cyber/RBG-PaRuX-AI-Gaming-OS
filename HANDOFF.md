@@ -1,3 +1,16 @@
+## 2026-12-10 -- Reject ambiguous phase timestamps in idle VRAM acceptance
+
+- This commit (base `318366f`) requires strictly ordered
+  UTC busy, armed and terminal stamps, and exact repeated
+  observations during the idle and post-release windows.
+  Stale or missing phase evidence cannot certify a release.
+  No process ownership, adapter attribution, or timing
+  guarantee is inferred from this evidence.
+- Twenty-seven explicitly enumerated offline PowerShell
+  checks and seven plan contracts passed. No watcher,
+  NVIDIA helper, authenticated request, or Windows service
+  ran. Native 4B and ComfyUI VRAM retirement were NOT RUN.
+
 ## 2026-12-10 -- Explain recorded role changes in the verified Activity Log
 
 - This commit (base `b877aa6`) displays fixed bilingual
