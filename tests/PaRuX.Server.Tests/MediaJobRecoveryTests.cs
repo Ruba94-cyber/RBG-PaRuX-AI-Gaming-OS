@@ -640,6 +640,8 @@ public sealed class MediaJobRecoveryTests : IDisposable
     [InlineData("matching", true)]
     [InlineData("changed", false)]
     [InlineData("legacy", false)]
+    [InlineData("legacy-names-only", false)]
+    [InlineData("companion-changed", false)]
     [InlineData("unresolved-client", false)]
     [InlineData("unresolved-prompt", false)]
     public async Task Recovery_only_posts_an_unattempted_clip_with_matching_saved_loader_choices(string receipt, bool expectedSubmission)
@@ -668,11 +670,14 @@ public sealed class MediaJobRecoveryTests : IDisposable
         record.VideoRequestedFrames = 73;
         ConfigAssets.EnsureAll();
         var graph = JsonNode.Parse(ConfigAssets.ReadEmbedded("wan-video-smoke-api.json")!)!.AsObject();
+        if (receipt == "companion-changed")
+            graph["prompt"]!["2"]!["inputs"]!["clip_name"] = "previous-text-encoder.safetensors";
         var defaultLoaders = Assert.IsType<VideoSubmissionModels.Checkpoints>(
-            VideoSubmissionModels.Read(graph, VideoFamilyContracts.Wan));
+            VideoSubmissionModels.ReadContinuation(graph, VideoFamilyContracts.Wan));
         record.VideoContinuationLoaders = receipt switch
         {
-            "matching" or "unresolved-client" or "unresolved-prompt" => defaultLoaders,
+            "matching" or "companion-changed" or "unresolved-client" or "unresolved-prompt" => defaultLoaders,
+            "legacy-names-only" => defaultLoaders with { LoaderBundleSha256 = null },
             "changed" => defaultLoaders with { Primary = "previous-selection.safetensors" },
             _ => null
         };
@@ -723,7 +728,7 @@ public sealed class MediaJobRecoveryTests : IDisposable
             Assert.Equal(unresolved ? "video_continuation_submission_unresolved" : "video_continuation_checkpoint_changed",
                 status.ErrorCode);
             Assert.Equal(Encoding.ASCII.GetBytes("clip-one"), File.ReadAllBytes(firstPath));
-            if (receipt == "legacy" || unresolved)
+            if (receipt is "legacy" or "legacy-names-only" || unresolved)
                 Assert.Equal(0, comfy.CountRequests("POST /upload/image"));
         }
     }

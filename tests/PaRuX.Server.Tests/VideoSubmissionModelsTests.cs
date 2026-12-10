@@ -88,6 +88,92 @@ public sealed class VideoSubmissionModelsTests
         Assert.Equal("verified.gguf", models.Confirmed?.Primary);
     }
 
+    [Theory]
+    [InlineData("wan-video-smoke-api.json")]
+    [InlineData("wan-video-fast-api.json")]
+    [InlineData("ltxv-t2v-api.json")]
+    public void The_shipped_continuation_graphs_keep_the_same_bundle_across_variable_clip_inputs(string firstTemplate)
+    {
+        bool wan = firstTemplate.StartsWith("wan-", StringComparison.Ordinal);
+        VideoFamilyContract contract = wan ? VideoFamilyContracts.Wan : VideoFamilyContracts.Ltx;
+        JsonObject first = Load(firstTemplate);
+        JsonObject next = Load(wan ? firstTemplate : "ltxv-i2v-api.json");
+        next["client_id"] = "next-clip";
+        Inputs(next, "4")["text"] = "another prompt";
+        Inputs(next, "8")[wan ? "seed" : "noise_seed"] = 91;
+        Inputs(next, "6")["length"] = 17;
+        Inputs(next, "6")["width"] = 640;
+        Inputs(next, "10")["fps"] = 24;
+        Inputs(next, "11")["filename_prefix"] = "a-following-clip";
+        JsonObject graph = next["prompt"]!.AsObject();
+        if (!wan) Inputs(next, "14")["image"] = "new-image.png";
+        else
+        {
+            graph["14"] = new JsonObject { ["class_type"] = "LoadImage", ["inputs"] = new JsonObject { ["image"] = "new.png" } };
+            Inputs(next, "6")["start_image"] = new JsonArray("14", 0);
+        }
+
+        VideoSubmissionModels.Checkpoints captured = Assert.IsType<VideoSubmissionModels.Checkpoints>(
+            VideoSubmissionModels.ReadContinuation(first, contract));
+        Assert.Equal(64, captured.LoaderBundleSha256!.Length);
+        var saved = JsonSerializer.Deserialize<VideoSubmissionModels.Checkpoints>(JsonSerializer.Serialize(captured));
+        Assert.Equal(captured, saved);
+        VideoSubmissionModels.RequireSameContinuationLoaders(next, contract,
+            VideoSubmissionModels.RequireContinuationReceipt(saved, contract));
+    }
+
+    [Theory]
+    [InlineData("clip")]
+    [InlineData("vae")]
+    [InlineData("dtype")]
+    [InlineData("device")]
+    [InlineData("format")]
+    [InlineData("codec")]
+    [InlineData("clip-link")]
+    [InlineData("vae-link")]
+    [InlineData("main-link")]
+    [InlineData("unknown-loader")]
+    [InlineData("unexpected-loader-input")]
+    [InlineData("invalid-companion-unicode")]
+    public void Same_primary_name_never_authorizes_a_changed_bundle_or_unbound_loader_closure(string change)
+    {
+        var contract = VideoFamilyContracts.Wan;
+        var first = Load("wan-video-smoke-api.json");
+        var saved = Assert.IsType<VideoSubmissionModels.Checkpoints>(VideoSubmissionModels.ReadContinuation(first, contract));
+        var next = first.DeepClone().AsObject();
+        switch (change)
+        {
+            case "clip": Inputs(next, "2")["clip_name"] = "alternate.safetensors"; break;
+            case "vae": Inputs(next, "3")["vae_name"] = "other.safetensors"; break;
+            case "dtype": Inputs(next, "1")["weight_dtype"] = "fp8_e4m3fn"; break;
+            case "device": Inputs(next, "2")["device"] = "cpu"; break;
+            case "format": Inputs(next, "11")["format"] = "webm"; break;
+            case "codec": Inputs(next, "11")["codec"] = "vp9"; break;
+            case "clip-link": Inputs(next, "4")["clip"] = new JsonArray("1", 1); break;
+            case "vae-link": Inputs(next, "9")["vae"] = new JsonArray("1", 2); break;
+            case "main-link": Inputs(next, "8")["model"] = new JsonArray("1", 0); break;
+            case "unknown-loader": next["prompt"]!["42"] = new JsonObject { ["class_type"] = "LoraLoaderModelOnly" }; break;
+            case "unexpected-loader-input": Inputs(next, "1")["option"] = "changed"; break;
+            case "invalid-companion-unicode": Inputs(next, "2")["clip_name"] = "bad-\uD800.safetensors"; break;
+        }
+        // Public attribution still names the actual primary, not its companions.
+        Assert.Equal(VideoSubmissionModels.Read(first, contract), VideoSubmissionModels.Read(next, contract));
+        Assert.Throws<VideoContinuationLoaderException>(() =>
+            VideoSubmissionModels.RequireSameContinuationLoaders(next, contract, saved));
+    }
+
+    [Fact]
+    public void Legacy_names_only_receipts_are_readable_but_cannot_authorize_new_clips()
+    {
+        const string prior = """{"Primary":"old.safetensors","Secondary":null}""";
+        var old = Assert.IsType<VideoSubmissionModels.Checkpoints>(
+            JsonSerializer.Deserialize<VideoSubmissionModels.Checkpoints>(prior));
+        Assert.Equal("old.safetensors", old.Primary);
+        Assert.Null(old.LoaderBundleSha256);
+        Assert.Throws<VideoContinuationLoaderException>(() =>
+            VideoSubmissionModels.RequireContinuationReceipt(old, VideoFamilyContracts.Wan));
+    }
+
     private static JsonObject Load(string template) => JsonNode.Parse(ConfigAssets.ReadEmbedded(template)!)!.AsObject();
     private static JsonObject Inputs(JsonObject graph, string id) => graph["prompt"]![id]!["inputs"]!.AsObject();
 }

@@ -368,7 +368,7 @@ public sealed class ComfyWorkflowRunner
                         if (clipIndex == 0 && clipFrameCounts.Count > 1)
                         {
                             continuationLoaders = VideoSubmissionModels.RequireContinuationReceipt(
-                                VideoSubmissionModels.Read(request, contract), contract);
+                                VideoSubmissionModels.ReadContinuation(request, contract), contract);
                             VideoContinuationLoadersObserver.Value?.Invoke(continuationLoaders);
                         }
                         if (clipIndex > 0)

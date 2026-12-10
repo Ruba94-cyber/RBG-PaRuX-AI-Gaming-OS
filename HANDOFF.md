@@ -1,3 +1,16 @@
+## 2026-12-10 -- Preserve exact supported video loader selectors across clips
+
+- This commit (base `f42c104`) records a versioned digest of the
+  finalized known Wan/LTX inference loader and output choices.
+  Changed companion selectors or unfamiliar graph links cannot
+  authorize the next clip. Legacy receipts do not permit another
+  dispatch but retain already completed output. Single-clip and
+  public checkpoint attribution are unchanged; no file-byte or
+  runtime attestation is implied.
+- Twenty-three explicitly named graph and JSON cases and seven plan
+  contracts passed. Expanded fake-Core recovery fixtures, native
+  ComfyUI, codecs, GPU and live playback: NOT RUN.
+
 ## 2026-12-10 -- Rebind the exact Playnite pad session after owner's explicit restart
 
 - This commit (base `a245dd3`) lets a newly armed controller
