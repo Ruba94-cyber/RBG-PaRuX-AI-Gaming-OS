@@ -26,7 +26,7 @@ public sealed partial class ChatSession
             StoryNarrationWav.ReadPickedAsync(selectedFilePath,
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), token));
 
-    private async Task GenerateStoryNarrationAsync(int scene, string text, string? voice)
+    private async Task GenerateStoryNarrationAsync(int scene, string text, string? voice, bool replace)
     {
         Conversation owner = Conversation;
         if (ChooseStoryNarrationTarget(scene) is not { } target || GamingManager.Current.IsActive
@@ -36,10 +36,17 @@ public sealed partial class ChatSession
                 "Scegli una scena esistente nello storyboard salvato, fuori dalla modalità Gaming e dopo la fine degli altri lavori sulle scene."), error: true);
             return;
         }
-        if (ChatCharacterReferencePolicy.ActiveNarration(owner, target) != null)
+        var prior = ChatCharacterReferencePolicy.CaptureNarrationReplacement(owner, target);
+        if (!replace && prior != null)
         {
-            RecordStoryNotice(T("This scene already has narration. Say Detach narration from storyboard scene N before generating another track.",
-                "Questa scena ha già una narrazione. Scrivi Scollega la narrazione dalla scena N dello storyboard prima di generare un’altra traccia."), error: true);
+            RecordStoryNotice(T("This scene already has narration. Use Replace narration for storyboard scene N: <text> to keep the current track until a new one is saved.",
+                "Questa scena ha già una narrazione. Usa Sostituisci la narrazione della scena N dello storyboard: <testo> per conservare la traccia corrente fino al salvataggio della nuova."), error: true);
+            return;
+        }
+        if (replace && prior == null)
+        {
+            RecordStoryNotice(T("There is no current narration to replace. Use Narrate storyboard scene N: <text> to create one.",
+                "Non c’è una narrazione da sostituire. Usa Narra la scena N dello storyboard: <testo> per crearne una."), error: true);
             return;
         }
         await SaveStoryNarrationAsync(owner, target, generated: true, async token =>
@@ -47,43 +54,56 @@ public sealed partial class ChatSession
             byte[] wave = await SpeechClient.Current.SynthesizeBytesAsync(text, voice, token);
             token.ThrowIfCancellationRequested();
             return StoryNarrationWav.Parse(wave);
-        }, voice);
+        }, voice, prior);
     }
 
     private async Task SaveStoryNarrationAsync(Conversation owner,
         ChatCharacterReferencePolicy.NarrationTarget target, bool generated,
-        Func<CancellationToken, Task<StoryNarrationWav.Audio>> intake, string? voice = null)
+        Func<CancellationToken, Task<StoryNarrationWav.Audio>> intake, string? voice = null,
+        ChatCharacterReferencePolicy.NarrationReplacement? replacement = null)
     {
+        var gaming = GamingManager.Current;
         bool StillOwnsScene() => ReferenceEquals(owner, Conversation)
             && ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
-            && (!generated || ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, GamingManager.Current.IsActive));
+            && (!generated || ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming.IsActive, replacement));
         if (IsBusy || _characterIntake || !StillOwnsScene()) return;
         using var cts = new CancellationTokenSource();
         _cts = cts;
         IsBusy = true;
         Status = generated ? T("Generating narration with the offline voice…", "Generazione della narrazione con la voce offline…")
             : T("Checking narration WAV locally…", "Verifica locale del WAV di narrazione…");
-        RaiseState();
         string? pendingPath = null;
+        void StopForGaming(object? sender, EventArgs e)
+        {
+            if (gaming.IsActive) cts.Cancel();
+        }
+        if (generated) gaming.StateChanged += StopForGaming;
         try
         {
+            RaiseState();
+            if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             var audio = await intake(cts.Token);
             cts.Token.ThrowIfCancellationRequested();
-            if (!StillOwnsScene()) return;
+            if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             StorageQuotaService.EnsureCapacity(audio.Bytes.LongLength);
             string directory = StoryNarrationWav.ScopedDirectory(StoryNarrationRoot, target);
             var saved = await StoryNarrationWav.SaveAsync(directory, audio, cts.Token);
             pendingPath = saved.FullPath;
+            if (replacement is not null)
+                await StoryNarrationWav.ReadVerifiedAsync(directory, saved.Receipt, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
-            if (!StillOwnsScene()) return;
+            if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             string duration = audio.DurationSeconds.ToString("0.00", System.Globalization.CultureInfo.CurrentUICulture);
-            string notice = generated
+            string notice = replacement is not null
+                ? T($"Offline narration replaced ({duration} s). The previous WAV was not changed.",
+                    $"Narrazione offline sostituita ({duration} s). Il WAV precedente non è stato modificato.")
+                : generated
                 ? T($"Offline narration generated ({duration} s). Play it here or say Export the storyboard with narration.",
                     $"Narrazione generata offline ({duration} s). Ascoltala qui o scrivi Esporta lo storyboard con narrazione.")
                 : T($"Local narration attached ({duration} s). Play it here or use /character story assemble-narrated to include it in the export.",
                     $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui o includerla nel filmato con /character story assemble-narrated.");
             if (voice != null) notice += T($" Voice preset: {voice}.", $" Preset voce: {voice}.");
-            if (!PersistStoryNarrationMarker(owner, target, saved.Receipt, notice, generated))
+            if (!PersistStoryNarrationMarker(owner, target, saved.Receipt, notice, generated, replacement, cts))
             {
                 RecordStoryNotice(T("The narration could not be linked to this scene. The new copy was not kept.",
                     "Non è stato possibile associare la narrazione a questa scena. La nuova copia non è stata conservata."), error: true);
@@ -111,6 +131,7 @@ public sealed partial class ChatSession
         }
         finally
         {
+            if (generated) gaming.StateChanged -= StopForGaming;
             if (pendingPath != null) { try { File.Delete(pendingPath); } catch { } }
             if (ReferenceEquals(_cts, cts))
             {
@@ -187,7 +208,8 @@ public sealed partial class ChatSession
     }
 
     private bool PersistStoryNarrationMarker(Conversation owner, ChatCharacterReferencePolicy.NarrationTarget target,
-        StoryNarrationReceipt? receipt, string text, bool generated = false)
+        StoryNarrationReceipt? receipt, string text, bool generated = false,
+        ChatCharacterReferencePolicy.NarrationReplacement? replacement = null, CancellationTokenSource? writeOperation = null)
     {
         var marker = new ChatMessage
         {
@@ -201,8 +223,9 @@ public sealed partial class ChatSession
         };
         lock (_persistGate)
         {
-            if (!ReferenceEquals(owner, Conversation) || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
-                || (generated && !ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, GamingManager.Current.IsActive)))
+            if (writeOperation is not null && (!ReferenceEquals(_cts, writeOperation) || writeOperation.IsCancellationRequested)
+                || !ReferenceEquals(owner, Conversation) || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
+                || (generated && !ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, GamingManager.Current.IsActive, replacement)))
                 return false;
             owner.Messages.Add(marker);
             bool saved = false;

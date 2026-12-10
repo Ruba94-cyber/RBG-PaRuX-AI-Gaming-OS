@@ -193,13 +193,15 @@ internal static class ChatCharacterReferencePolicy
     }
 
     private static readonly Regex NarrateSceneFollowUp = new(
-        @"^(?:narrate storyboard scene (?<number>-?[0-9]+)(?: with voice (?<voice>[a-z0-9_-]{1,40}))?|narra la scena (?<number>-?[0-9]+) dello storyboard(?: con la voce (?<voice>[a-z0-9_-]{1,40}))?):(?<line>[\s\S]*)\z",
+        @"^(?:(?:narrate storyboard scene|(?<replace>replace narration for storyboard scene)) (?<number>-?[0-9]+)(?: with voice (?<voice>[a-z0-9_-]{1,40}))?|(?:narra la scena|(?<replace>sostituisci la narrazione della scena)) (?<number>-?[0-9]+) dello storyboard(?: con la voce (?<voice>[a-z0-9_-]{1,40}))?):(?<line>[\s\S]*)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static string? TryStoryboardNarrationFollowUp(string text)
     {
-        bool english = text.StartsWith("narrate storyboard scene ", StringComparison.OrdinalIgnoreCase);
-        bool italian = text.StartsWith("narra la scena ", StringComparison.OrdinalIgnoreCase)
+        bool english = text.StartsWith("narrate storyboard scene ", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("replace narration for storyboard scene ", StringComparison.OrdinalIgnoreCase);
+        bool italian = (text.StartsWith("narra la scena ", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("sostituisci la narrazione della scena ", StringComparison.OrdinalIgnoreCase))
             && text.Contains(" dello storyboard", StringComparison.OrdinalIgnoreCase);
         if (!english && !italian) return null;
         if (text.Length > 2400) return "invalid";
@@ -208,10 +210,11 @@ internal static class ChatCharacterReferencePolicy
         string line = match.Groups["line"].Value.Trim();
         if (!TrySceneNumber(match.Groups["number"].Value, out int scene)
             || !IsBoundedLine(line, MaximumNarrationTextLength)) return "invalid";
+        string command = match.Groups["replace"].Success ? "narration-replace" : "narrate";
         string voice = match.Groups["voice"].Value;
         return voice.Length == 0
-            ? FormattableString.Invariant($"narrate {scene} {line}")
-            : IsNarrationVoice(voice) ? FormattableString.Invariant($"narrate-voice {scene} {voice.ToLowerInvariant()} {line}") : "invalid";
+            ? FormattableString.Invariant($"{command} {scene} {line}")
+            : IsNarrationVoice(voice) ? FormattableString.Invariant($"{command}-voice {scene} {voice.ToLowerInvariant()} {line}") : "invalid";
     }
 
     private static readonly Regex RemoveSceneFollowUp = new(
@@ -399,20 +402,20 @@ internal static class ChatCharacterReferencePolicy
                 return new("move", string.Empty, source, destination);
             return new("invalid", string.Empty);
         }
-        if (command == "narrate-voice")
+        if (command is "narrate-voice" or "narration-replace-voice")
         {
             string[] narration = value.Split((char[]?)null, 3, StringSplitOptions.RemoveEmptyEntries);
             if (narration.Length == 3 && TrySceneNumber(narration[0], out int scene)
                 && IsNarrationVoice(narration[1]) && IsBoundedLine(narration[2].Trim(), MaximumNarrationTextLength))
-                return new("narrate", narration[2].Trim(), scene, Voice: narration[1].ToLowerInvariant());
+                return new(command == "narrate-voice" ? "narrate" : "narration-replace", narration[2].Trim(), scene, Voice: narration[1].ToLowerInvariant());
             return new("invalid", string.Empty);
         }
-        if (command == "narrate")
+        if (command is "narrate" or "narration-replace")
         {
             string[] narration = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
             if (narration.Length == 2 && TrySceneNumber(narration[0], out int scene)
                 && IsBoundedLine(narration[1].Trim(), MaximumNarrationTextLength))
-                return new("narrate", narration[1].Trim(), scene);
+                return new(command, narration[1].Trim(), scene);
             return new("invalid", string.Empty);
         }
         if ((command is "image" or "video" or "narration" or "narration-clear" or "remove") && TrySceneNumber(value, out int number))
@@ -576,9 +579,23 @@ internal static class ChatCharacterReferencePolicy
             scene => scene.Id == target.SceneId && scene.RevisionId == target.RevisionId);
     }
 
-    internal static bool MayWriteGeneratedNarration(Conversation chat, NarrationTarget target, bool gaming) =>
-        !gaming && MatchesNarrationTarget(chat, target) && !HasActiveStoryJobs(chat)
-        && ActiveNarration(chat, target) is null;
+    internal sealed record NarrationReplacement(ChatMessage Marker, StoryNarrationReceipt Receipt);
+
+    internal static NarrationReplacement? CaptureNarrationReplacement(Conversation chat, NarrationTarget target)
+    {
+        ChatMessage? marker = ActiveNarration(chat, target);
+        return marker?.CharacterStoryNarration is { } receipt ? new(marker, receipt) : null;
+    }
+
+    internal static bool MayWriteGeneratedNarration(Conversation chat, NarrationTarget target, bool gaming,
+        NarrationReplacement? replacement = null)
+    {
+        if (gaming || !MatchesNarrationTarget(chat, target) || HasActiveStoryJobs(chat)) return false;
+        ChatMessage? active = ActiveNarration(chat, target);
+        // Keep the old track active until the same marker and immutable receipt are replaced durably.
+        return replacement is null ? active is null
+            : ReferenceEquals(active, replacement.Marker) && ReferenceEquals(active?.CharacterStoryNarration, replacement.Receipt);
+    }
 
     internal static ChatMessage? ActiveNarration(Conversation chat, NarrationTarget target)
     {

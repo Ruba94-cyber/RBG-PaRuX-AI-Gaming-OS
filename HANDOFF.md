@@ -1,3 +1,18 @@
+## 2026-12-10 -- Replace a storyboard narration without detaching its current track
+
+- This commit (base `fdeebd4a`) adds explicit English and
+  Italian normal-Chat replacement commands for offline
+  narration. The previous track stays active during synthesis
+  and verification. Only the exact originating conversation,
+  scene revision and current narration receipt can accept
+  the new WAV. The previous audio file is not deleted.
+- 249 focused Release managed tests passed, zero failed;
+  the one deferred FFmpeg case then passed separately with
+  real local synthetic narration assembly. All seven exact
+  plan contracts passed. Desktop syntax was checked; native
+  WinUI, offline voice synthesis, playback, and stop during
+  real narration remain NOT RUN.
+
 ## 2026-12-10 -- Locate an exact existing local Image-to-3D depth pack
 
 - This commit (base `490dd22f`) adds a Desktop folder

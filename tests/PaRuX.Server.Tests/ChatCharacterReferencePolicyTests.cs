@@ -1415,6 +1415,78 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
             chat, ChatCharacterReferencePolicy.MakeNarrationTarget(chat, 1)!, gaming: false));
     }
 
+    [Theory]
+    [InlineData("Replace narration for storyboard scene 2: One line.", 2, null, "One line.")]
+    [InlineData("Replace narration for storyboard scene 2 with voice IF_SARA: Dawn: at sea.", 2, "if_sara", "Dawn: at sea.")]
+    [InlineData("Sostituisci la narrazione della scena 3 dello storyboard con la voce im_nicola: All’alba.", 3, "im_nicola", "All’alba.")]
+    [InlineData("/character story narration-replace 1 One line.", 1, null, "One line.")]
+    [InlineData("/character story narration-replace-voice 1 af_heart One line.", 1, "af_heart", "One line.")]
+    public void Explicit_narration_replacement_preserves_operation_scene_voice_and_line(
+        string prompt, int scene, string? voice, string line)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(prompt, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal("narration-replace", command.Operation);
+        Assert.Equal(scene, command.Number);
+        Assert.Equal(voice, command.Voice);
+        Assert.Equal(line, command.Text);
+    }
+
+    [Theory]
+    [InlineData("Replace narration for storyboard scene 0: One line.")]
+    [InlineData("Replace narration for storyboard scene 2 with voice ../if_sara: One line.")]
+    [InlineData("Replace narration for storyboard scene 2:")]
+    [InlineData("Replace narration for storyboard scene 2: First\nSecond")]
+    [InlineData("/character story narration-replace-voice 1 invalid.voice One line.")]
+    public void Malformed_narration_replacement_refuses_without_falling_through_to_another_route(string prompt)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(prompt, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+    }
+
+    [Fact]
+    public void Narration_replacement_cannot_follow_a_stale_receipt_or_a_changed_scene()
+    {
+        Conversation chat = new();
+        chat.Messages.Add(Action(chat, "pin", CreateImage(), new string('A', 64)));
+        AddStoryRecord(chat, "story-start", "At sea");
+        string scene = AddStoryRecord(chat, "story-scene", "Boat | On the boat | Row").MessageId!;
+        var target = ChatCharacterReferencePolicy.MakeNarrationTarget(chat, 1)!;
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationReplacement(chat, target));
+
+        ChatMessage attached = Attach();
+        var replacement = Assert.IsType<ChatCharacterReferencePolicy.NarrationReplacement>(
+            ChatCharacterReferencePolicy.CaptureNarrationReplacement(chat, target));
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, target, false));
+        Assert.True(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, target, false, replacement));
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, target, true, replacement));
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(
+            ConversationBranching.Duplicate(chat), target, false, replacement));
+        Assert.Same(attached, ChatCharacterReferencePolicy.ActiveNarration(chat, target));
+
+        attached.CharacterStoryNarration = replacement.Receipt with { };
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, target, false, replacement));
+        attached.CharacterStoryNarration = replacement.Receipt;
+        ChatMessage competing = Attach();
+        Assert.Same(competing, ChatCharacterReferencePolicy.ActiveNarration(chat, target));
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, target, false, replacement));
+
+        var next = ChatCharacterReferencePolicy.CaptureNarrationReplacement(chat, target)!;
+        AddStoryRecord(chat, "story-edit", "Boat | On the boat at night | Row").CharacterStorySceneId = scene;
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, target, false, next));
+
+        ChatMessage Attach()
+        {
+            ChatMessage marker = AddStoryRecord(chat, "story-narration", "attached", role: "assistant");
+            marker.CharacterStoryScopeId = target.ScopeId;
+            marker.CharacterStorySceneId = target.RevisionId;
+            marker.CharacterStoryNarration = new(Guid.NewGuid().ToString("N"), new string('A', 64), 46, 1, 16_000, 1);
+            return marker;
+        }
+    }
+
     [Fact]
     public void Narration_limits_do_not_truncate_text_or_reinterpret_ordinary_discussion()
     {
