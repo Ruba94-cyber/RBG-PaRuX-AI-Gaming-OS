@@ -172,54 +172,13 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
             await input.WriteLineAsync(command.AsMemory(), cancellationToken).ConfigureAwait(false);
             await input.FlushAsync(cancellationToken).ConfigureAwait(false);
 
-            while (true)
-            {
-                WindowsMlGenAiWorkerEvent evt;
-                try
+            await foreach (LocalInferenceChunk chunk in ReadFlushedGenerationAsync(
+                requestId, input, events.Reader, request.MaxOutputTokens, warmCancellation =>
                 {
-                    evt = await events.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    protocolSynchronized = await TryCancelAndDrainAsync(
-                        requestId, input, events.Reader).ConfigureAwait(false);
-                    if (protocolSynchronized) Interlocked.Increment(ref _warmCancellations);
-                    else
-                        _lastError = "Windows ML cancellation did not reach a request terminal within "
-                            + CancellationDrainTimeout.TotalSeconds.ToString("0") + " seconds; worker will be restarted.";
-                    throw;
-                }
-
-                switch (evt.Type)
-                {
-                    case "delta":
-                        if (!string.IsNullOrEmpty(evt.Content))
-                            yield return new LocalInferenceChunk(evt.Content, null, Completed: false);
-                        break;
-                    case "done":
-                        protocolSynchronized = true;
-                        cancellationToken.ThrowIfCancellationRequested();
-                        yield return new LocalInferenceChunk(null, null, Completed: true)
-                        {
-                            OwnedUsage = evt.GetCompletionUsage(requestId, request.MaxOutputTokens)
-                        };
-                        yield break;
-                    case "error":
-                        protocolSynchronized = true;
-                        _lastError = string.IsNullOrWhiteSpace(evt.Error)
-                            ? "Windows ML GenAI worker generation failed."
-                            : evt.Error;
-                        yield return new LocalInferenceChunk(null, null, Completed: true, Error: _lastError);
-                        yield break;
-                    case "cancelled":
-                        protocolSynchronized = true;
-                        _lastError = "Windows ML worker cancelled the request before completion.";
-                        yield return new LocalInferenceChunk(null, null, Completed: true, Error: _lastError);
-                        yield break;
-                    default:
-                        throw new InvalidDataException("Windows ML GenAI worker returned an unsupported event type: " + evt.Type + ".");
-                }
-            }
+                    protocolSynchronized = true;
+                    if (warmCancellation) Interlocked.Increment(ref _warmCancellations);
+                }, error => _lastError = error, cancellationToken).ConfigureAwait(false))
+                yield return chunk;
         }
         finally
         {
@@ -233,6 +192,84 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
                 }
             }
             finally { _generationGate.Release(); }
+        }
+    }
+
+    // Only call after a generate command has been completely flushed. The caller
+    // retains its request channel and generation lease until this iterator settles.
+    internal static async IAsyncEnumerable<LocalInferenceChunk> ReadFlushedGenerationAsync(
+        string requestId, StreamWriter input, ChannelReader<WindowsMlGenAiWorkerEvent> events,
+        int maxOutputTokens, Action<bool> onSynchronized, Action<string> onError,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        bool needsDrain = false;
+        try
+        {
+            while (true)
+            {
+                WindowsMlGenAiWorkerEvent evt;
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    evt = await events.ReadAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    needsDrain = true;
+                    throw;
+                }
+
+                if (!string.Equals(evt.Id, requestId, StringComparison.Ordinal))
+                    throw new InvalidDataException("Windows ML GenAI worker returned an event for a different request.");
+
+                switch (evt.Type)
+                {
+                    case "delta":
+                        needsDrain = true;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (!string.IsNullOrEmpty(evt.Content))
+                            yield return new LocalInferenceChunk(evt.Content, null, Completed: false);
+                        // If the consumer disposes after a delta, this line does not
+                        // execute and the scoped cleanup below owns cancellation.
+                        needsDrain = false;
+                        break;
+                    case "done":
+                    case "error":
+                    case "cancelled":
+                        onSynchronized(cancellationToken.IsCancellationRequested);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (evt.Type == "done")
+                        {
+                            yield return new LocalInferenceChunk(null, null, Completed: true)
+                            {
+                                OwnedUsage = evt.GetCompletionUsage(requestId, maxOutputTokens)
+                            };
+                        }
+                        else
+                        {
+                            string error = evt.Type == "cancelled"
+                                ? "Windows ML worker cancelled the request before completion."
+                                : string.IsNullOrWhiteSpace(evt.Error)
+                                    ? "Windows ML GenAI worker generation failed." : evt.Error;
+                            onError(error);
+                            yield return new LocalInferenceChunk(null, null, Completed: true, Error: error);
+                        }
+                        yield break;
+                    default:
+                        throw new InvalidDataException("Windows ML GenAI worker returned an unsupported event type: " + evt.Type + ".");
+                }
+            }
+        }
+        finally
+        {
+            if (needsDrain)
+            {
+                if (await TryCancelAndDrainAsync(requestId, input, events).ConfigureAwait(false))
+                    onSynchronized(true);
+                else
+                    onError("Windows ML cancellation did not reach a request terminal within "
+                        + CancellationDrainTimeout.TotalSeconds.ToString("0") + " seconds; worker will be restarted.");
+            }
         }
     }
 
@@ -417,6 +454,7 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
             {
                 while (events.TryRead(out WindowsMlGenAiWorkerEvent? evt))
                 {
+                    drainToken.ThrowIfCancellationRequested();
                     if (!string.Equals(evt.Id, requestId, StringComparison.Ordinal)) return false;
                     if (evt.Type is "done" or "cancelled" or "error") return true;
                     if (evt.Type != "delta") return false;

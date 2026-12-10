@@ -1,3 +1,13 @@
+## 2026-12-10 -- Reuse a Windows ML worker only after exact abandoned-generation cleanup
+
+- This commit (base `c7d7e29`) scopes cancellation of a flushed
+  request when its stream is abandoned. The request channel and
+  generation lease are retained until cleanup. A wrong or absent
+  terminal or failed write still forces worker cleanup.
+- Twenty named fake-channel/writer tests and seven plan contracts
+  passed. Direct Core compile: 0 errors, 11 reference warnings.
+  Native Windows ML worker, model and provider execution: NOT RUN.
+
 ## 2026-12-10 -- Require reported model identity for comparable reference results
 
 - This commit (base `32b0d62`) checks exact model ID in dispatched
