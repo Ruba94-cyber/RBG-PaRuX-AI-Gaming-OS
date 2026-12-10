@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -11,13 +13,12 @@ internal sealed class ConsoleSupportAppLifecycle(Action<string> log)
 {
     private readonly object _gate = new();
     private Session? _active;
-    private bool _stopUnconfirmed;
 
     public Session? TryBegin(Func<CancellationToken, Task<bool>> preflight, Func<Task> start, Func<Task<bool>> stop)
     {
         lock (_gate)
         {
-            if (_active is not null || _stopUnconfirmed) return null;
+            if (_active is not null) return null;
             return _active = new Session(this, preflight, start, stop, log);
         }
     }
@@ -27,13 +28,25 @@ internal sealed class ConsoleSupportAppLifecycle(Action<string> log)
     internal static bool IsStopConfirmed(SupportAppStatus status) =>
         !status.Damaged && status.LastRun?.All(result => result.Outcome == SupportAppOutcome.Stopped) == true;
 
-    private void Release(Session session, bool stopConfirmed)
+    internal static async Task<SupportAppStatus> RetryStopIfTransportUncertainAsync(
+        Func<Task<SupportAppStatus>> request)
+    {
+        try { return await request().ConfigureAwait(false); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or TimeoutException)
+        {
+            // Callers capture one exact session ID. Core remembers stopped sessions
+            // and cannot apply a repeated request to a different Console session.
+            return await request().ConfigureAwait(false);
+        }
+    }
+
+    private void Release(Session session)
     {
         lock (_gate)
         {
             if (!ReferenceEquals(_active, session)) return;
-            // Do not let a late, unconfirmed stop request race the next automatic start.
-            _stopUnconfirmed = !stopConfirmed;
+            // Keep local ordering, but do not permanently disable support apps when
+            // Core quarantines an unresolved exit. Exact ownership remains in Core.
             _active = null;
         }
     }
@@ -122,7 +135,7 @@ internal sealed class ConsoleSupportAppLifecycle(Action<string> log)
             finally
             {
                 _beforeDispatch.Dispose();
-                _owner.Release(this, stopConfirmed);
+                _owner.Release(this);
             }
         }
     }

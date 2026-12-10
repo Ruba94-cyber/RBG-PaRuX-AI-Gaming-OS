@@ -81,7 +81,7 @@ public sealed class ConsoleSupportAppLifecycleTests
     }
 
     [Fact]
-    public async Task Ambiguous_start_failure_still_requests_stop_and_unconfirmed_stop_blocks_automatic_restart()
+    public async Task Ambiguous_start_still_requests_stop_without_permanently_latching_the_shell()
     {
         var sequence = new ConcurrentQueue<string>();
         var lifecycle = new ConsoleSupportAppLifecycle(sequence.Enqueue);
@@ -96,7 +96,36 @@ public sealed class ConsoleSupportAppLifecycleTests
             "Console support apps start failed: InvalidOperationException",
             "Console support apps stop not confirmed: TimeoutException"
         }, sequence.ToArray());
-        Assert.Null(lifecycle.TryBegin(_ => Task.FromResult(true), NoOp, Confirmed));
+        var next = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(false), NoOp, Confirmed));
+        await next.EndAsync().WaitAsync(Timeout);
+    }
+
+    [Fact]
+    public async Task Transport_uncertainty_retries_scoped_stop_once_and_reports_a_real_result()
+    {
+        int calls = 0;
+        var clean = new SupportAppStatus(true, [], [], false, SupportAppLimits.MaxApps, string.Empty);
+        var settled = await ConsoleSupportAppLifecycle.RetryStopIfTransportUncertainAsync(() =>
+            ++calls == 1 ? Task.FromException<SupportAppStatus>(new TimeoutException("no reply")) : Task.FromResult(clean));
+        Assert.Same(clean, settled);
+        Assert.Equal(2, calls);
+
+        calls = 0;
+        await Assert.ThrowsAsync<TimeoutException>(() => ConsoleSupportAppLifecycle.RetryStopIfTransportUncertainAsync(() =>
+        {
+            calls++;
+            return Task.FromException<SupportAppStatus>(new TimeoutException("no reply"));
+        }));
+        Assert.Equal(2, calls);
+
+        calls = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ConsoleSupportAppLifecycle.RetryStopIfTransportUncertainAsync(() =>
+        {
+            calls++;
+            return Task.FromException<SupportAppStatus>(new InvalidOperationException("not a transport failure"));
+        }));
+        Assert.Equal(1, calls);
     }
 
     [Fact]
@@ -121,7 +150,7 @@ public sealed class ConsoleSupportAppLifecycleTests
     [InlineData(false, SupportAppOutcome.Started, false)]
     [InlineData(true, null, false)]
     [InlineData(true, SupportAppOutcome.Stopped, false)]
-    public async Task Stop_requires_confirmed_results_before_admitting_a_successor(
+    public async Task Stop_reports_its_result_honestly_without_permanently_latching_the_shell(
         bool damaged, SupportAppOutcome? outcome, bool expected)
     {
         var status = new SupportAppStatus(true,
@@ -130,14 +159,16 @@ public sealed class ConsoleSupportAppLifecycleTests
                 ? new[] { new SupportAppResult("helper", "Helper", outcome.Value, "Core result", 0) }
                 : Array.Empty<SupportAppResult>(),
             damaged, SupportAppLimits.MaxApps, string.Empty);
-        var lifecycle = new ConsoleSupportAppLifecycle(_ => { });
+        var log = new List<string>();
+        var lifecycle = new ConsoleSupportAppLifecycle(log.Add);
         var session = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
             _ => Task.FromResult(true), NoOp, () => Task.FromResult(ConsoleSupportAppLifecycle.IsStopConfirmed(status))));
 
         await session.EndAsync().WaitAsync(Timeout);
-        var next = lifecycle.TryBegin(_ => Task.FromResult(false), NoOp, Confirmed);
-        Assert.Equal(expected, next is not null);
-        if (next is not null) await next.EndAsync().WaitAsync(Timeout);
+        Assert.Equal(expected, log.Count == 0);
+        var next = Assert.IsType<ConsoleSupportAppLifecycle.Session>(lifecycle.TryBegin(
+            _ => Task.FromResult(false), NoOp, Confirmed));
+        await next.EndAsync().WaitAsync(Timeout);
     }
 
     [Fact]
@@ -203,6 +234,32 @@ public sealed class ConsoleSupportAppLifecycleTests
         Assert.DoesNotContain("BuildStatus(store.Load(), runner))", body);
         Assert.Contains("operationResults ?? runner.LastRun", endpoints);
         Assert.Contains("Results.Ok(BuildStatus(store.Load(), runner))).RequireDesktopOwner();", endpoints);
+    }
+
+    [Fact]
+    public void Fullscreen_handoff_routes_start_and_stop_to_the_same_scoped_owner_operation()
+    {
+        string handoff = ReadSource("src", "PaRuX.App", "MainWindow.PlayniteStartup.cs");
+        string startup = ReadSource("src", "PaRuX.App", "MainWindow.LogonStartup.cs");
+        string client = ReadSource("src", "PaRuX.App", "Services", "SupportAppClient.cs");
+        string routes = ReadSource("src", "PaRuX.Server", "Orchestration", "Gaming", "SupportAppEndpoints.cs");
+        Assert.Contains("Guid supportSession = Guid.NewGuid();", handoff);
+        Assert.Contains("() => StartConsoleSupportAppsAsync(supportSession)", handoff);
+        Assert.Contains("() => StopConsoleSupportAppsAsync(supportSession)", handoff);
+        Assert.Contains("Current.StartConsoleAsync(session, CancellationToken.None)", startup);
+        Assert.Contains("Current.StopConsoleAsync(session, timeout.Token)", startup);
+        foreach (string verb in new[] { "start", "stop" })
+        {
+            Assert.Contains($"""Base + "/console/{verb}", new ConsoleSupportAppRequest(session)""", client);
+            string marker = "app.MapPost(" + (char)34 + $"/api/v1/gaming/support-apps/console/{verb}" + (char)34;
+            int start = routes.IndexOf(marker, StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            int end = routes.IndexOf("}).RequireDesktopOwner()", start, StringComparison.Ordinal);
+            Assert.True(end > start);
+            string body = routes[start..end];
+            Assert.Contains("request.SessionId == Guid.Empty", body);
+            Assert.Contains("BuildStatus(store.Load(), runner, results)", body);
+        }
     }
 
     private static string ReadSource(params string[] relative)

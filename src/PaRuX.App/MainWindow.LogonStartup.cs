@@ -176,17 +176,21 @@ public sealed partial class MainWindow
             && status.Apps.Any(app => app.Entry.Enabled && app.Entry.StartWithConsole);
     }
 
-    private static async Task StartConsoleSupportAppsAsync()
+    private static async Task StartConsoleSupportAppsAsync(Guid session)
     {
         StartupTimingRecorder timing = NewTimingRecorder();
         timing.Mark("support apps: start requested");
-        SupportAppStatus after = await SupportAppClient.Current.StartAsync(CancellationToken.None).ConfigureAwait(false);
+        SupportAppStatus after = await SupportAppClient.Current.StartConsoleAsync(session, CancellationToken.None).ConfigureAwait(false);
         timing.Mark("support apps: " + string.Join(", ", after.LastRun.Select(r => r.Id + "=" + r.Outcome + "/" + r.ElapsedMs + "ms")));
     }
 
-    private static async Task<bool> StopConsoleSupportAppsAsync()
+    private static async Task<bool> StopConsoleSupportAppsAsync(Guid session)
     {
-        SupportAppStatus status = await SupportAppClient.Current.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        SupportAppStatus status = await ConsoleSupportAppLifecycle.RetryStopIfTransportUncertainAsync(async () =>
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            return await SupportAppClient.Current.StopConsoleAsync(session, timeout.Token).ConfigureAwait(false);
+        }).ConfigureAwait(false);
         return ConsoleSupportAppLifecycle.IsStopConfirmed(status);
     }
 }

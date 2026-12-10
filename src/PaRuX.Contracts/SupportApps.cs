@@ -31,6 +31,9 @@ public static class SupportAppLimits
     public const int MaxFileBytes = 128 * 1024;
 }
 
+/// <summary>Correlates one Desktop Console handoff; not a process selector or an authorization credential.</summary>
+public sealed record ConsoleSupportAppRequest(Guid SessionId);
+
 public sealed record SupportAppSaveRequest(bool Enabled, IReadOnlyList<SupportAppEntry>? Apps);
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

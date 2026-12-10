@@ -103,7 +103,22 @@ public sealed class SupportAppRunner
     private readonly Func<long> _clockMs;
     private readonly Action<string> _log;
     private readonly object _gate = new();
+    private sealed record ConsoleOwned(SupportAppEntry Entry, SupportAppProcess Process);
+    private sealed class ConsoleLease(Guid session)
+    {
+        internal Guid Session { get; } = session;
+        internal Dictionary<string, ConsoleOwned> Apps { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
     private readonly Dictionary<string, SupportAppProcess> _started = new(StringComparer.OrdinalIgnoreCase);
+    private ConsoleLease? _console;
+    // With at most 16 apps per lease and the existing per-process stop wait, four
+    // quarantines plus the active/manual maps fit a bounded explicit Settings cleanup.
+    internal const int ConsoleQuarantineLimit = 4;
+    private readonly Dictionary<Guid, ConsoleLease> _quarantinedConsoles = new();
+    private const int RecentConsoleLimit = 64;
+    private readonly Queue<Guid> _closedConsoles = new();
+    private readonly HashSet<Guid> _closedConsoleIds = new();
     private IReadOnlyList<SupportAppResult> _last = [];
     private readonly SemaphoreSlim _one = new(1, 1);
 
@@ -136,14 +151,41 @@ public sealed class SupportAppRunner
             foreach (SupportAppEntry e in state.Apps.Where(a => a.StartWithConsole))
             {
                 ct.ThrowIfCancellationRequested();
-                results.Add(await StartOneAsync(e, ct).ConfigureAwait(false));
+                results.Add(await StartOneAsync(e, null, ct).ConfigureAwait(false));
             }
             return Publish(results);
         }
         finally { _one.Release(); }
     }
 
-    private async Task<SupportAppResult> StartOneAsync(SupportAppEntry e, CancellationToken ct)
+    /// <summary>Starts support apps for exactly one Console handoff. A duplicate or conflicting request never launches anything.</summary>
+    internal async Task<IReadOnlyList<SupportAppResult>?> StartConsoleAsync(Guid id, CancellationToken ct)
+    {
+        if (id == Guid.Empty) return null;
+        await _one.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_closedConsoleIds.Contains(id) || _quarantinedConsoles.ContainsKey(id)
+                || _console?.Session == id || _console is { Apps.Count: > 0 }
+                || _quarantinedConsoles.Count >= ConsoleQuarantineLimit) return null;
+            SupportAppListState? state = _store.WithPrimary(current => current);
+            if (state is null) return null;
+            if (_console is { } empty) RememberClosed(empty.Session);
+            var lease = new ConsoleLease(id);
+            _console = lease;
+            var results = new List<SupportAppResult>();
+            if (!state.Enabled) return Publish(results);
+            foreach (SupportAppEntry e in state.Apps.Where(a => a.StartWithConsole))
+            {
+                ct.ThrowIfCancellationRequested();
+                results.Add(await StartOneAsync(e, lease, ct).ConfigureAwait(false));
+            }
+            return Publish(results);
+        }
+        finally { _one.Release(); }
+    }
+
+    private async Task<SupportAppResult> StartOneAsync(SupportAppEntry e, ConsoleLease? lease, CancellationToken ct)
     {
         long t0 = _clockMs();
         SupportAppResult Done(SupportAppOutcome o, string why)
@@ -153,35 +195,58 @@ public sealed class SupportAppRunner
             return r;
         }
 
-        string? problem = SupportAppPolicy.Validate(e);
         string? probe = SupportAppPolicy.ProbeName(e);
-        IReadOnlyList<SupportAppProcess> running = probe is null ? [] : _host.Find(probe);
-        SupportAppStartDecision decision = SupportAppPolicy.DecideStart(
-            e, _gamingActive(), problem, SupportAppPolicy.IsAvailabilityProblem(e), running,
-            problem is null ? _host.ExeWriteUtc(e.Path) : null);
-
-        switch (decision)
-        {
-            case SupportAppStartDecision.SkippedGamingActive: return Done(SupportAppOutcome.SkippedGamingActive, "Gaming is on");
-            case SupportAppStartDecision.SkippedDisabled: return Done(SupportAppOutcome.SkippedDisabled, "turned off");
-            case SupportAppStartDecision.SkippedMissing: return Done(SupportAppOutcome.SkippedMissing, "program not found");
-            case SupportAppStartDecision.SkippedInvalid: return Done(SupportAppOutcome.SkippedInvalid, "entry not valid");
-            case SupportAppStartDecision.AlreadyRunning: return Done(SupportAppOutcome.AlreadyRunning, "already running");
-        }
-
         bool replaced = false;
-        if (decision == SupportAppStartDecision.ReplaceStale)
+        SupportAppResult? AdmitAndStart()
         {
-            foreach (SupportAppProcess p in running)
-                if (!_host.Stop(p))
-                    return Done(SupportAppOutcome.Failed, "could not safely stop the older copy");
-            replaced = true;
+            ct.ThrowIfCancellationRequested();
+            string? problem = SupportAppPolicy.Validate(e);
+            IReadOnlyList<SupportAppProcess> running = probe is null ? [] : _host.Find(probe);
+            SupportAppStartDecision decision = SupportAppPolicy.DecideStart(
+                e, _gamingActive(), problem, SupportAppPolicy.IsAvailabilityProblem(e), running,
+                problem is null ? _host.ExeWriteUtc(e.Path) : null);
+
+            switch (decision)
+            {
+                case SupportAppStartDecision.SkippedGamingActive: return Done(SupportAppOutcome.SkippedGamingActive, "Gaming is on");
+                case SupportAppStartDecision.SkippedDisabled: return Done(SupportAppOutcome.SkippedDisabled, "turned off");
+                case SupportAppStartDecision.SkippedMissing: return Done(SupportAppOutcome.SkippedMissing, "program not found");
+                case SupportAppStartDecision.SkippedInvalid: return Done(SupportAppOutcome.SkippedInvalid, "entry not valid");
+                case SupportAppStartDecision.AlreadyRunning: return Done(SupportAppOutcome.AlreadyRunning, "already running");
+            }
+
+            if (decision == SupportAppStartDecision.ReplaceStale)
+            {
+                foreach (SupportAppProcess p in running)
+                    if (!_host.Stop(p))
+                        return Done(SupportAppOutcome.Failed, "could not safely stop the older copy");
+                replaced = true;
+            }
+
+            if (_gamingActive()) return Done(SupportAppOutcome.SkippedGamingActive, "Gaming is on");
+            SupportAppProcess? started = _host.Start(e.Path, e.Args, e.Minimized);
+            if (started is null) return Done(SupportAppOutcome.Failed, "could not start");
+            if (lease is null)
+                _started[e.Id] = started;
+            else
+                lease.Apps[e.Id] = new(e, started);
+
+            return null;
         }
 
-        if (_gamingActive()) return Done(SupportAppOutcome.SkippedGamingActive, "Gaming is on");
-        SupportAppProcess? started = _host.Start(e.Path, e.Args, e.Minimized);
-        if (started is null) return Done(SupportAppOutcome.Failed, "could not start");
-        lock (_gate) _started[e.Id] = started;
+        SupportAppResult? early = lease is null
+            ? AdmitAndStart()
+            : _store.WithPrimary(state =>
+            {
+                SupportAppEntry[] matches = state?.Apps.Where(entry =>
+                    string.Equals(entry.Id, e.Id, StringComparison.OrdinalIgnoreCase)).ToArray() ?? [];
+                // Confirm the exact original selection again before every launch or opted-in
+                // stale replacement, including after any wait for an earlier helper.
+                return state?.Enabled == true && matches.Length == 1 && matches[0] == e && e.StartWithConsole
+                    ? AdmitAndStart()
+                    : Done(SupportAppOutcome.SkippedDisabled, "the current Console support app selection changed or could not be verified");
+            });
+        if (early is not null) return early;
 
         // Bounded wait for the program to show up as a process (some helpers hand over to another process).
         int seconds = Math.Clamp(e.TimeoutSeconds, SupportAppLimits.MinTimeoutSeconds, SupportAppLimits.MaxTimeoutSeconds);
@@ -206,18 +271,96 @@ public sealed class SupportAppRunner
             var results = new List<SupportAppResult>();
             foreach (SupportAppEntry e in state.Apps.Where(a => a.StopWithConsole))
             {
-                SupportAppProcess? p;
-                lock (_gate) { _started.TryGetValue(e.Id, out p); _started.Remove(e.Id); }
-                if (p is null) continue;   // PaRuX did not start it: never stopped
+                if (!_started.TryGetValue(e.Id, out SupportAppProcess? p)
+                    || !SupportAppPolicy.PathsMatch(e.Path, p.Path))
+                    continue;
+                _started.Remove(e.Id); // Preserve the existing one-attempt behavior for a manual launch.
                 long t0 = _clockMs();
                 bool ok = _host.Stop(p);
                 var r = new SupportAppResult(e.Id, e.Name, ok ? SupportAppOutcome.Stopped : SupportAppOutcome.NotStopped, ok ? "stopped" : "not the same process any more", _clockMs() - t0);
                 _log($"support app {e.Id}: {r.Outcome} in {r.ElapsedMs} ms");
                 results.Add(r);
             }
+            // The explicit Settings action also retains its authority over eligible Console-owned apps.
+            // Reconcile the Console lease so its eventual automatic exit cannot stop the same process twice.
+            if (_console is { } lease) StopConsoleOwned(lease, results, retireUnselected: false);
+            foreach ((Guid id, ConsoleLease quarantined) in _quarantinedConsoles.ToArray())
+            {
+                StopConsoleOwned(quarantined, results, retireUnselected: true);
+                if (quarantined.Apps.Count != 0) continue;
+                _quarantinedConsoles.Remove(id);
+                RememberClosed(id);
+            }
             return Publish(results);
         }
         finally { _one.Release(); }
+    }
+
+    internal async Task<IReadOnlyList<SupportAppResult>> StopConsoleAsync(Guid id, CancellationToken ct)
+    {
+        if (id == Guid.Empty) return [];
+        await _one.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            bool wasActive = _console?.Session == id;
+            ConsoleLease? lease = wasActive ? _console : _quarantinedConsoles.GetValueOrDefault(id);
+            if (lease is null)
+            {
+                RememberClosed(id);
+                return []; // No matching lease: never touches a different session or the manual map.
+            }
+            var results = new List<SupportAppResult>();
+            StopConsoleOwned(lease, results, retireUnselected: true);
+            if (wasActive)
+            {
+                // Starting the active lease reserved this slot. Preserve every unresolved receipt
+                // without letting that ended Console consume the single active slot.
+                if (lease.Apps.Count != 0) _quarantinedConsoles.Add(id, lease);
+                _console = null;
+            }
+            if (lease.Apps.Count == 0)
+            {
+                _quarantinedConsoles.Remove(id);
+                RememberClosed(id);
+            }
+            return Publish(results);
+        }
+        finally { _one.Release(); }
+    }
+
+    private void StopConsoleOwned(ConsoleLease lease, List<SupportAppResult> results, bool retireUnselected)
+    {
+        foreach ((string id, ConsoleOwned owned) in lease.Apps.ToArray())
+        {
+            SupportAppResult? result = _store.WithPrimary<SupportAppResult?>(state =>
+            {
+                if (state is null)
+                    return new(id, owned.Entry.Name, SupportAppOutcome.NotStopped,
+                        "the current support app configuration could not be verified", 0);
+                SupportAppEntry[] matches = state.Apps.Where(e =>
+                    string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (matches.Length != 1 || !matches[0].StopWithConsole
+                    || !SupportAppPolicy.PathsMatch(matches[0].Path, owned.Entry.Path)
+                    || !SupportAppPolicy.PathsMatch(matches[0].Path, owned.Process.Path))
+                    return null;
+                SupportAppEntry current = matches[0];
+                long t0 = _clockMs();
+                bool ok = _host.Stop(owned.Process);
+                return new(id, current.Name, ok ? SupportAppOutcome.Stopped : SupportAppOutcome.NotStopped,
+                    ok ? "stopped" : "not the same process any more", _clockMs() - t0);
+            });
+            if (result?.Outcome == SupportAppOutcome.Stopped || (result is null && retireUnselected)) lease.Apps.Remove(id);
+            if (result is null) continue;
+            _log($"support app {id}: {result.Outcome} in {result.ElapsedMs} ms");
+            results.Add(result);
+        }
+    }
+
+    private void RememberClosed(Guid id)
+    {
+        if (!_closedConsoleIds.Add(id)) return;
+        _closedConsoles.Enqueue(id);
+        if (_closedConsoles.Count > RecentConsoleLimit) _closedConsoleIds.Remove(_closedConsoles.Dequeue());
     }
 
     private IReadOnlyList<SupportAppResult> Publish(List<SupportAppResult> results)

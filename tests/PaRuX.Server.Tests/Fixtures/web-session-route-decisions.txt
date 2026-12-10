@@ -592,6 +592,8 @@ DENY POST /api/v1/gaming/streaming/start
 DENY POST /api/v1/gaming/streaming/stop
 DENY POST /api/v1/gaming/support-apps/install
 DENY POST /api/v1/gaming/support-apps/remove
+DENY POST /api/v1/gaming/support-apps/console/start
+DENY POST /api/v1/gaming/support-apps/console/stop
 DENY POST /api/v1/gaming/support-apps/start
 DENY POST /api/v1/gaming/support-apps/stop
 DENY POST /api/v1/gaming/suspend

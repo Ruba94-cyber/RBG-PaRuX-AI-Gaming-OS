@@ -103,8 +103,10 @@ public sealed partial class MainWindow
             if (automaticTv == null) RaisePlayniteFullscreen();
             _ = ApplyConsolePowerProfileAsync();
             _ = ApplyConsoleGameBarBlockAsync();
+            Guid supportSession = Guid.NewGuid();
             ConsoleSupportAppLifecycle.Session? support = _consoleSupportApps.TryBegin(
-                CanStartConsoleSupportAppsAsync, StartConsoleSupportAppsAsync, StopConsoleSupportAppsAsync);
+                CanStartConsoleSupportAppsAsync, () => StartConsoleSupportAppsAsync(supportSession),
+                () => StopConsoleSupportAppsAsync(supportSession));
             bool watchExternalClose = result.Value!.Outcome != "started" && !status.Session.PaRuXLaunchedPlaynite;
             // An existing user-owned Fullscreen cannot increment our owned-close counter. Observe
             // its exit for cleanup, never to steal focus. Console owns a dedicated watch even if

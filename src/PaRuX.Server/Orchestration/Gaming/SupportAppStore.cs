@@ -31,6 +31,13 @@ public sealed class SupportAppStore
 
     public SupportAppListState Load() { lock (_gate) return ReadLocked(); }
 
+    // A fallback backup is useful for display but cannot authorize a process stop.
+    // Read the current primary and act against it before an in-process edit can commit.
+    internal TResult WithPrimary<TResult>(Func<SupportAppListState?, TResult> action)
+    {
+        lock (_gate) return action(TryRead(_path));
+    }
+
     /// <summary>Replaces the list. A new or changed entry must pass full admission; an unchanged entry whose exe vanished is kept so it can be fixed or removed.</summary>
     public (SupportAppListState? State, string? Error) Save(SupportAppSaveRequest request)
     {

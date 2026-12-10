@@ -1,3 +1,23 @@
+## 2026-12-10 -- Stop only the exact Playnite Console session's support apps
+
+- This commit (base `c2af80fd`) gives each Desktop Console
+  handoff a private session identity and an exact Core receipt
+  for helpers it started. Automatic start checks the current
+  primary configuration, not its backup. Automatic exit still
+  requires the current opt-in and matching entry/path and never
+  takes ownership of a manual or existing process.
+- Explicit Settings Stop can settle eligible PaRuX-started
+  helpers. Unconfirmed exact stops retain bounded receipts
+  without blocking ordinary subsequent sessions. Desktop
+  retries an ambiguous transport failure once with the same
+  session identity. If neither stop reached Core, a nonempty
+  active lease remains protected until explicit cleanup.
+- 130 focused Release managed tests passed, zero failed or
+  skipped, including owner-route inventory, seven exact plan
+  contracts, and inert process-host fixtures. Desktop syntax
+  checked; native Playnite, helper, controller and TV behavior
+  are NOT RUN. No game or real helper was started.
+
 ## 2026-12-10 -- Verify offline speech assets before starting the recognizer
 
 - This commit (base `21d04bf9`) verifies the six existing

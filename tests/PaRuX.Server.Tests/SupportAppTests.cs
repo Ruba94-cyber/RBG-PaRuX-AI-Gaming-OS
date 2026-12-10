@@ -316,6 +316,216 @@ public sealed class SupportAppTests : IDisposable
     }
 
     [Fact]
+    public async Task Automatic_Console_stop_does_not_stop_a_manual_or_preexisting_launch()
+    {
+        var host = new FakeHost();
+        SupportAppStore store = NewStore();
+        string manual = Exe("manual.exe"), existing = Exe("existing.exe");
+        store.Save(new SupportAppSaveRequest(true, [
+            Entry("manual", manual, e => e with { StopWithConsole = true }),
+            Entry("existing", existing, e => e with { StopWithConsole = true })
+        ]));
+        host.Running["existing"] = [new(900, existing, DateTime.UtcNow)];
+        var runner = Runner(store, host);
+        await runner.StartAsync(default);
+        int manualPid = Assert.Single(host.Running["manual"]).Pid;
+        var console = Guid.NewGuid();
+        var result = Assert.IsAssignableFrom<IReadOnlyList<SupportAppResult>>(await runner.StartConsoleAsync(console, default));
+        Assert.Equal(2, result.Count);
+        Assert.All(result, item => Assert.Equal(SupportAppOutcome.AlreadyRunning, item.Outcome));
+        Assert.Empty(await runner.StopConsoleAsync(console, default));
+        Assert.Empty(host.Stopped);
+
+        Assert.Equal("manual", Assert.Single(await runner.StopAsync(default)).Id);
+        Assert.Equal(manualPid, Assert.Single(host.Stopped));
+        Assert.Equal(900, Assert.Single(host.Find("existing")).Pid);
+    }
+
+    [Fact]
+    public async Task Wrong_and_retired_sessions_never_stop_or_relaunch_a_console_owned_process()
+    {
+        var host = new FakeHost();
+        SupportAppStore store = NewStore();
+        string exe = Exe();
+        store.Save(new SupportAppSaveRequest(true, [Entry("helper", exe, e => e with { StopWithConsole = true })]));
+        var runner = Runner(store, host);
+        var first = Guid.NewGuid();
+        var next = Guid.NewGuid();
+        var notStarted = Guid.NewGuid();
+        Assert.Null(await runner.StartConsoleAsync(Guid.Empty, default));
+        Assert.NotNull(await runner.StartConsoleAsync(first, default));
+        Assert.Null(await runner.StartConsoleAsync(first, default)); // A replay cannot start an additional process.
+        Assert.Null(await runner.StartConsoleAsync(next, default)); // A live lease cannot be replaced.
+        Assert.Empty(await runner.StopConsoleAsync(notStarted, default));
+        Assert.Empty(host.Stopped);
+        Assert.Single(await runner.StopConsoleAsync(first, default));
+        Assert.Null(await runner.StartConsoleAsync(notStarted, default)); // Stop can arrive before an ambiguous start.
+        Assert.Null(await runner.StartConsoleAsync(first, default));
+
+        Assert.NotNull(await runner.StartConsoleAsync(next, default));
+        Assert.Empty(await runner.StopConsoleAsync(first, default));
+        Assert.Single(host.Stopped);
+        Assert.Single(await runner.StopConsoleAsync(next, default));
+        Assert.Equal(2, host.Stopped.Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData("option")]
+    [InlineData("path")]
+    [InlineData("id")]
+    public async Task Console_exit_does_not_stop_an_app_when_its_current_entry_no_longer_authorizes_it(string change)
+    {
+        var host = new FakeHost();
+        SupportAppStore store = NewStore();
+        var first = Entry("helper", Exe(), e => e with { StopWithConsole = true });
+        store.Save(new SupportAppSaveRequest(true, [first]));
+        var runner = Runner(store, host);
+        var console = Guid.NewGuid();
+        Assert.NotNull(await runner.StartConsoleAsync(console, default));
+        var replacement = change switch
+        {
+            "option" => first with { StopWithConsole = false },
+            "path" => first with { Path = Exe("replacement.exe") },
+            _ => first with { Id = "different" },
+        };
+        Assert.Null(store.Save(new SupportAppSaveRequest(true, [replacement])).Error);
+        Assert.Empty(await runner.StopConsoleAsync(console, default));
+        Assert.Empty(host.Stopped);
+        Assert.Single(host.Find("helper"));
+    }
+
+    [Fact]
+    public async Task Settings_stop_can_clean_an_opted_in_console_launch_without_duplicating_console_cleanup()
+    {
+        var host = new FakeHost();
+        SupportAppStore store = NewStore();
+        store.Save(new SupportAppSaveRequest(true, [Entry("helper", Exe(), e => e with { StopWithConsole = true })]));
+        var runner = Runner(store, host);
+        var console = Guid.NewGuid();
+        Assert.NotNull(await runner.StartConsoleAsync(console, default));
+        Assert.Single(await runner.StopAsync(default));
+        Assert.Empty(await runner.StopConsoleAsync(console, default));
+        Assert.Single(host.Stopped);
+    }
+
+    [Fact]
+    public async Task A_damaged_primary_cannot_authorize_console_launch_or_stop_from_the_backup()
+    {
+        var host = new FakeHost();
+        SupportAppStore store = NewStore();
+        var enabled = Entry("helper", Exe(), e => e with { StopWithConsole = true });
+        store.Save(new SupportAppSaveRequest(true, [enabled]));
+        var runner = Runner(store, host);
+        var console = Guid.NewGuid();
+        Assert.NotNull(await runner.StartConsoleAsync(console, default));
+        store.Save(new SupportAppSaveRequest(true, [enabled with { StopWithConsole = false, StartWithConsole = false }]));
+        string primary = store.BackupPath[..^4];
+        File.WriteAllText(primary, "{broken");
+        Assert.True(Assert.Single(store.Load().Apps).StopWithConsole);
+        Assert.Equal(SupportAppOutcome.NotStopped, Assert.Single(await runner.StopConsoleAsync(console, default)).Outcome);
+        Assert.Empty(host.Stopped);
+        Assert.Null(await runner.StartConsoleAsync(Guid.NewGuid(), default));
+        Assert.Single(host.Started);
+        store.Save(new SupportAppSaveRequest(true, [enabled]));
+        Assert.Single(await runner.StopConsoleAsync(console, default));
+        Assert.Single(host.Stopped);
+    }
+
+    [Fact]
+    public async Task Every_console_launch_rechecks_current_opt_in_after_an_earlier_helper_wait()
+    {
+        var host = new FakeHost { AppearsAfterStart = false };
+        SupportAppStore store = NewStore();
+        var first = Entry("first", Exe("first.exe"), e => e with { TimeoutSeconds = 1 });
+        var second = Entry("second", Exe("second.exe"));
+        store.Save(new SupportAppSaveRequest(true, [first, second]));
+        var runner = new SupportAppRunner(store, host, () => false, (_, ct) =>
+        {
+            store.Save(new SupportAppSaveRequest(true, [first, second with { StartWithConsole = false }]));
+            return Task.CompletedTask;
+        });
+        var result = Assert.IsAssignableFrom<IReadOnlyList<SupportAppResult>>(await runner.StartConsoleAsync(Guid.NewGuid(), default));
+        Assert.Equal(new[] { SupportAppOutcome.TimedOut, SupportAppOutcome.SkippedDisabled }, result.Select(item => item.Outcome));
+        Assert.Equal(first.Path, Assert.Single(host.Started));
+    }
+
+    [Fact]
+    public async Task Cancelling_after_spawn_preserves_cleanup_ownership_for_the_exact_console()
+    {
+        var host = new FakeHost { AppearsAfterStart = false };
+        SupportAppStore store = NewStore();
+        store.Save(new SupportAppSaveRequest(true, [Entry("helper", Exe(), e => e with { StopWithConsole = true })]));
+        using var cancel = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = new SupportAppRunner(store, host, () => false, (_, ct) =>
+        {
+            entered.TrySetResult(); // The runner already spawned and recorded the process.
+            return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        });
+        Guid console = Guid.NewGuid();
+        Task<IReadOnlyList<SupportAppResult>?> start = runner.StartConsoleAsync(console, cancel.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
+        Assert.Single(host.Started);
+        Assert.Empty(await runner.StopConsoleAsync(Guid.NewGuid(), default));
+        Assert.Empty(host.Stopped);
+        Assert.Equal(SupportAppOutcome.Stopped, Assert.Single(await runner.StopConsoleAsync(console, default)).Outcome);
+        Assert.Single(host.Stopped);
+    }
+
+    [Fact]
+    public async Task Failure_quarantines_only_the_old_receipt_and_an_exact_retry_cannot_stop_a_new_launch()
+    {
+        var host = new FakeHost { StopSucceeds = false };
+        SupportAppStore store = NewStore();
+        var first = Entry("first", Exe("first.exe"), e => e with { StopWithConsole = true });
+        var second = Entry("second", Exe("second.exe"), e => e with { StopWithConsole = true });
+        store.Save(new SupportAppSaveRequest(true, [first]));
+        var runner = Runner(store, host);
+        var old = Guid.NewGuid();
+        Assert.NotNull(await runner.StartConsoleAsync(old, default));
+        int oldPid = Assert.Single(host.Find("first")).Pid;
+        Assert.Equal(SupportAppOutcome.NotStopped, Assert.Single(await runner.StopConsoleAsync(old, default)).Outcome);
+        Assert.Empty(host.Stopped);
+
+        store.Save(new SupportAppSaveRequest(true, [first, second]));
+        var next = Guid.NewGuid();
+        Assert.NotNull(await runner.StartConsoleAsync(next, default));
+        int nextPid = Assert.Single(host.Find("second")).Pid;
+        Assert.Null(await runner.StartConsoleAsync(old, default)); // A quarantined start cannot be replayed.
+        host.StopSucceeds = true;
+        Assert.Equal(SupportAppOutcome.Stopped, Assert.Single(await runner.StopConsoleAsync(old, default)).Outcome);
+        Assert.Equal(oldPid, Assert.Single(host.Stopped));
+        Assert.Equal(nextPid, Assert.Single(host.Find("second")).Pid);
+        Assert.Empty(await runner.StopConsoleAsync(old, default));
+        Assert.Single(await runner.StopConsoleAsync(next, default));
+        Assert.Equal(new[] { oldPid, nextPid }, host.Stopped);
+    }
+
+    [Fact]
+    public async Task Quarantine_capacity_never_evicts_unresolved_receipts_and_explicit_settings_can_settle_them()
+    {
+        var host = new FakeHost { StopSucceeds = false, AppearsAfterStart = false };
+        SupportAppStore store = NewStore();
+        store.Save(new SupportAppSaveRequest(true, [Entry("helper", Exe(), e => e with { StopWithConsole = true })]));
+        var runner = Runner(store, host);
+        for (int i = 0; i < SupportAppRunner.ConsoleQuarantineLimit; i++)
+        {
+            Guid session = Guid.NewGuid();
+            Assert.NotNull(await runner.StartConsoleAsync(session, default));
+            Assert.Equal(SupportAppOutcome.NotStopped, Assert.Single(await runner.StopConsoleAsync(session, default)).Outcome);
+        }
+        Assert.Null(await runner.StartConsoleAsync(Guid.NewGuid(), default));
+        Assert.Equal(SupportAppRunner.ConsoleQuarantineLimit, host.Started.Count);
+        Assert.Empty(host.Stopped);
+        host.StopSucceeds = true;
+        Assert.Equal(SupportAppRunner.ConsoleQuarantineLimit, (await runner.StopAsync(default)).Count);
+        Assert.Equal(SupportAppRunner.ConsoleQuarantineLimit, host.Stopped.Distinct().Count());
+        Assert.NotNull(await runner.StartConsoleAsync(Guid.NewGuid(), default));
+    }
+
+    [Fact]
     public void Settings_explains_Stop_with_Console_in_both_languages_next_to_the_checkbox()
     {
         string src = File.ReadAllText(Path.Combine(RepoRootForSource(), "src", "PaRuX.App", "Views", "SettingsView.LogonStartup.cs"));

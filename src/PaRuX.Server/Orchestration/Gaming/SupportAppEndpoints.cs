@@ -43,6 +43,26 @@ public static class SupportAppEndpoints
             return Results.Ok(BuildStatus(store.Load(), runner, results));
         }).RequireDesktopOwner();
 
+        app.MapPost("/api/v1/gaming/support-apps/console/start", async (ConsoleSupportAppRequest request,
+            SupportAppStore store, SupportAppRunner runner, LocalRuntimeService runtime, CancellationToken ct) =>
+        {
+            if (request is null || request.SessionId == Guid.Empty)
+                return Results.BadRequest(new { error = "A Console session is required." });
+            if (runtime.GamingMode) return Results.Conflict(new { error = "Leave Gaming before starting the support apps." });
+            var results = await runner.StartConsoleAsync(request.SessionId, ct);
+            if (results is null) return Results.Conflict(new { error = "This Console support app session cannot be started." });
+            return Results.Ok(BuildStatus(store.Load(), runner, results));
+        }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(256));
+
+        app.MapPost("/api/v1/gaming/support-apps/console/stop", async (ConsoleSupportAppRequest request,
+            SupportAppStore store, SupportAppRunner runner, CancellationToken ct) =>
+        {
+            if (request is null || request.SessionId == Guid.Empty)
+                return Results.BadRequest(new { error = "A Console session is required." });
+            var results = await runner.StopConsoleAsync(request.SessionId, ct);
+            return Results.Ok(BuildStatus(store.Load(), runner, results));
+        }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(256));
+
         app.MapPost("/api/v1/gaming/support-apps/install", async (SupportAppInstallRequest request, SupportAppInstaller installer, SupportAppStore store, SupportAppRunner runner, CancellationToken ct) =>
         {
             if (request is null) return Results.BadRequest(new { error = "A request is required." });
