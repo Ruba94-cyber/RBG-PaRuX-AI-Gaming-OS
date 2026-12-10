@@ -1,3 +1,16 @@
+## 2026-12-10 -- Bind full-file Undo to its original Chat card
+
+- This commit (base `c43c48d1`) binds the existing single-repository
+  Undo button to its exact original conversation, card, task and
+  journal Undo ID. Leaving that scope prevents a new dispatch and
+  suppresses late feedback in another chat. The journal and one-shot
+  undo service are unchanged. A stale detached card is not restored
+  by late feedback.
+- 48 Release managed regression tests passed, zero failed, one
+  Windows Git process-tree test NOT RUN; seven plan contracts included.
+  Five portable Python source contracts and exact changed C# syntax
+  passed. Native WinUI, card reattachment and real Undo are NOT RUN.
+
 ## 2026-12-10 -- Preserve the original Chat for full-file apply confirmation
 
 - This commit (base `6d1c1cd0`) extends the existing

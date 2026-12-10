@@ -62,6 +62,24 @@ class NativeCodingHandoffLocalizationTests(unittest.TestCase):
         )
         self.assertRegex(apply, r"if \(tookApplyLatch\)\s+\{\s+applyButton.IsEnabled = !applied;")
 
+    def test_existing_full_file_undo_is_bound_to_exact_typed_offer_and_chat(self):
+        undo = self.source.split("private async Task UndoAppliedChangesAsync", 1)[1]
+        undo = undo.split("private async Task ResolveUnresolvedShadowRecoveryAsync", 1)[0]
+        self.assertIn("new CodingUndoOffer(message, taskId, result.UndoId)", self.source)
+        self.assertIn("UndoAppliedChangesAsync(message, applyButton, undoButton)", self.source)
+        self.assertIn("ReferenceEquals(offer.Message, message)", undo)
+        self.assertIn("ReferenceEquals(undoButton.Tag, offer)", undo)
+        self.assertIn("session.ConversationChanged += ownership.Invalidate;", undo)
+        self.assertIn("session.ConversationChanged -= ownership.Invalidate;", undo)
+        self.assertRegex(
+            undo,
+            r"if \(!IsCurrent\(\)\) return;\s+// [^\n]+\n\s+CodeApplyResult result = await "
+            r"CodeWorktreeApplyService\.UndoAsync\(offer\.UndoId, CancellationToken.None\);",
+        )
+        self.assertIn("undone = result.Success;\n                if (!IsCurrent()) return;", undo)
+        self.assertRegex(undo, r"session\.AppendAssistantNotice\([^\n]+\);\s+if \(!IsCurrent\(\)\) return;")
+        self.assertIn("if (tookUndoLatch && IsCurrent())", undo)
+
     def test_accessible_help_matches_visible_tooltip_on_all_three_actions(self):
         self.assertIn("ToolTipService.SetToolTip(element, help);", self.source)
         self.assertIn("AutomationProperties.SetHelpText(element, help);", self.source)

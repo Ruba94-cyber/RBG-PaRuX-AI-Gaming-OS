@@ -824,7 +824,7 @@ namespace PaRuX.Views
                     "Undo the changes PaRuX applied if the affected files have not since changed.",
                     "Annulla le modifiche applicate da PaRuX se nel frattempo i file interessati non sono cambiati."));
                 applyButton.Click += async (_, _) => await ApplyReviewedChangesAsync(message, applyButton, undoButton);
-                undoButton.Click += async (_, _) => await UndoAppliedChangesAsync(applyButton, undoButton);
+                undoButton.Click += async (_, _) => await UndoAppliedChangesAsync(message, applyButton, undoButton);
                 AutomationProperties.SetAutomationId(applyButton, "parux-coding-apply");
                 buttonRow.Children.Add(applyButton);
                 buttonRow.Children.Add(undoButton);
@@ -1552,7 +1552,7 @@ namespace PaRuX.Views
                     if (result.Success && result.UndoId != null && undoButton != null)
                     {
                         // The exact applied patch was kept: offer to reverse it (only works while those files are unchanged).
-                        undoButton.Tag = result.UndoId;
+                        undoButton.Tag = new CodingUndoOffer(message, taskId, result.UndoId);
                         undoButton.IsEnabled = true;
                         undoButton.Visibility = Visibility.Visible;
                     }
@@ -1588,42 +1588,77 @@ namespace PaRuX.Views
             }
         }
 
+        private sealed record CodingUndoOffer(ChatMessage Message, string TaskId, string UndoId);
+
         /// <summary>Reverses the patch kept by the last successful apply. Refuses, changing nothing, when those files were edited since.</summary>
-        private async Task UndoAppliedChangesAsync(Button applyButton, Button undoButton)
+        private async Task UndoAppliedChangesAsync(ChatMessage message, Button applyButton, Button undoButton)
         {
-            if (undoButton.Tag is not string undoId) return;
-            undoButton.IsEnabled = false;
-            applyButton.IsEnabled = false;   // no apply while the reverse runs
+            ChatSession session = ChatSession.Current;
+            if (!undoButton.IsEnabled || undoButton.Tag is not CodingUndoOffer offer
+                || !ReferenceEquals(offer.Message, message) || undoButton.Parent is not StackPanel card
+                || CurrentAnchor(card) is not XamlRoot anchor)
+                return;
+            var ownership = new CodingSelectiveHunkReviewOwnership(session.Conversation, message, offer.TaskId, anchor);
+            XamlRoot? CurrentAnchor(StackPanel originalCard) =>
+                IsLoaded && applyButton.IsLoaded && undoButton.IsLoaded
+                && ReferenceEquals(originalCard, applyButton.Parent) && ReferenceEquals(originalCard, undoButton.Parent)
+                && ReferenceEquals(XamlRoot, applyButton.XamlRoot) && ReferenceEquals(XamlRoot, undoButton.XamlRoot)
+                    ? XamlRoot : null;
+            bool IsCurrent() => ReferenceEquals(undoButton.Tag, offer)
+                && ownership.Matches(session.Conversation, CurrentAnchor(card));
+            void OnAnchorUnloaded(object sender, RoutedEventArgs args) => ownership.Invalidate();
+
+            session.ConversationChanged += ownership.Invalidate;
+            applyButton.Unloaded += OnAnchorUnloaded;
+            undoButton.Unloaded += OnAnchorUnloaded;
+            Unloaded += OnAnchorUnloaded;
+            bool tookUndoLatch = false;
             bool undone = false;
             try
             {
-                CodeApplyResult result = await CodeWorktreeApplyService.UndoAsync(undoId, CancellationToken.None);
+                if (!IsCurrent()) return;
+                tookUndoLatch = true;
+                undoButton.IsEnabled = false;
+                applyButton.IsEnabled = false;   // no apply while the reverse runs
+                if (!IsCurrent()) return;
+                // The existing one-shot undo journal remains the only write authority.
+                CodeApplyResult result = await CodeWorktreeApplyService.UndoAsync(offer.UndoId, CancellationToken.None);
+                undone = result.Success;
+                if (!IsCurrent()) return;
                 Log.Write("Undo of applied coding-task changes: success=" + result.Success + "; " + result.Message);
-                ChatSession.Current.AppendAssistantNotice("**PaRuX undo** — " + result.Message);
-                if (result.Success)
-                {
-                    ShowTransientStatus(T("Applied changes were undone. Your other edits were not touched.", "Le modifiche applicate sono state annullate. Le tue altre modifiche non sono state toccate."));
-                    undoButton.Visibility = Visibility.Collapsed;
-                    undoButton.Tag = null;
-                    applyButton.Content = T("Apply changes to project", "Applica modifiche al progetto");
-                    undone = true;
-                }
-                else
-                {
-                    ShowTransientStatus(T("Could not undo safely. Nothing was changed; the reason is in the chat note.", "Impossibile annullare in sicurezza. Non è stato cambiato nulla; il motivo è nella nota in chat."));
-                    undoButton.IsEnabled = true;
-                }
+                session.AppendAssistantNotice("**PaRuX undo** — " + result.Message);
+                if (!IsCurrent()) return;
+                ShowTransientStatus(result.Success
+                    ? T("Applied changes were undone. Your other edits were not touched.", "Le modifiche applicate sono state annullate. Le tue altre modifiche non sono state toccate.")
+                    : T("Could not undo safely. Nothing was changed; the reason is in the chat note.", "Impossibile annullare in sicurezza. Non è stato cambiato nulla; il motivo è nella nota in chat."));
             }
             catch (Exception ex)
             {
                 Log.Write("Undo applied changes failed: " + ex);
-                ShowTransientStatus(UserFailureRecoveryMapper.MapCodingTaskApply(ex).FormatStatusLine());
-                undoButton.IsEnabled = true;
+                if (IsCurrent())
+                    ShowTransientStatus(UserFailureRecoveryMapper.MapCodingTaskApply(ex).FormatStatusLine());
             }
             finally
             {
-                // After a real undo the changes can be applied again; otherwise the card stays in its "applied" state.
-                applyButton.IsEnabled = undone;
+                if (tookUndoLatch && IsCurrent())
+                {
+                    if (undone)
+                    {
+                        undoButton.Tag = null;
+                        undoButton.Visibility = Visibility.Collapsed;
+                        applyButton.Content = T("Apply changes to project", "Applica modifiche al progetto");
+                    }
+                    else
+                    {
+                        undoButton.IsEnabled = true;
+                    }
+                    // After a real undo the changes can be applied again; otherwise the card stays in its "applied" state.
+                    applyButton.IsEnabled = undone;
+                }
+                session.ConversationChanged -= ownership.Invalidate;
+                applyButton.Unloaded -= OnAnchorUnloaded;
+                undoButton.Unloaded -= OnAnchorUnloaded;
+                Unloaded -= OnAnchorUnloaded;
             }
         }
 
