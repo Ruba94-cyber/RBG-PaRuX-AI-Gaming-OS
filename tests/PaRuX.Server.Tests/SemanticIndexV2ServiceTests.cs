@@ -151,6 +151,108 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         Assert.Equal(1, service.ListRepositories().Single().IndexedFiles);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Incremental_scan_refuses_case_only_rename_without_publishing(
+        bool verifyAllHashes, bool changeBytesAfterRename)
+    {
+        const string original = "src/Widget.cs";
+        const string renamed = "src/widget.cs";
+        Write(_repoOne, original, "public sealed class PreviouslyIndexedWidget {}");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "one", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "one" } };
+        service.Sync(request);
+        ContextEntityDto originalFile = Assert.Single(graph.ListEntities("file"));
+        string originalSymbolId = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "PreviouslyIndexedWidget").Id;
+        DateTime? lastSynced = service.ListRepositories().Single().LastSyncedUtc;
+
+        RenameViaIntermediate(original, renamed);
+        if (changeBytesAfterRename)
+            Write(_repoOne, renamed, "public sealed class ChangedWidget {}");
+        Write(_repoOne, "src/Unrelated.cs", "public sealed class UnrelatedNewSymbol {}");
+        var effects = new List<string>();
+        index.AfterFileProjectedForTest = effects.Add;
+        request.VerifyAllHashes = verifyAllHashes;
+
+        Assert.Equal("Repository file path casing changed; restore the previous spelling or request an explicit full rebuild.",
+            Assert.Throws<InvalidDataException>(() => service.Sync(request)).Message);
+        Assert.Empty(effects);
+        Assert.Equal(originalFile.Id, Assert.Single(graph.ListEntities("file"), file => file.Name == original).Id);
+        Assert.Equal(originalSymbolId, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "PreviouslyIndexedWidget").Id);
+        Assert.DoesNotContain(graph.ListEntities("symbol"), symbol => symbol.Name is "ChangedWidget" or "UnrelatedNewSymbol");
+        Assert.Equal(original, ExecuteSemanticSql("SELECT relative_path FROM semantic_files;"));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_pending;"));
+        Assert.Equal(lastSynced, service.ListRepositories().Single().LastSyncedUtc);
+
+        request.ForceFull = true;
+        Assert.True(Assert.Single(service.Sync(request).Repositories).FullRebuild);
+        Assert.DoesNotContain(graph.ListEntities("file"), file => file.Name == original);
+        Assert.Single(graph.ListEntities("file"), file => file.Name == renamed);
+    }
+
+    [Fact]
+    public void Incremental_scan_refuses_case_only_rename_of_a_pending_only_path()
+    {
+        const string pending = "src/Pending.cs";
+        const string renamed = "src/pending.cs";
+        Write(_repoOne, "src/Saved.cs", "public sealed class StableSymbol {}");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "one", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "one" }, VerifyAllHashes = true };
+        service.Sync(request);
+        DateTime? lastSynced = service.ListRepositories().Single().LastSyncedUtc;
+
+        // Mimic interruption after projecting a newly journaled file but before the manifest commit.
+        Write(_repoOne, pending, "public sealed class PendingOnlyWidget {}");
+        ExecuteSemanticSql("INSERT INTO semantic_pending(alias,relative_path) VALUES('one','src/Pending.cs');");
+        index.ReindexFile(_repoOne, pending);
+        string previousId = Assert.Single(graph.ListEntities("file"), file => file.Name == pending).Id;
+        RenameViaIntermediate(pending, renamed);
+
+        Assert.Contains("path casing changed", Assert.Throws<InvalidDataException>(() => service.Sync(request)).Message);
+        Assert.Equal(previousId, Assert.Single(graph.ListEntities("file"), file => file.Name == pending).Id);
+        Assert.DoesNotContain(graph.ListEntities("file"), file => file.Name == renamed);
+        Assert.Equal("src/Saved.cs", ExecuteSemanticSql("SELECT relative_path FROM semantic_files;"));
+        Assert.Equal(pending, ExecuteSemanticSql("SELECT relative_path FROM semantic_pending;"));
+        Assert.Equal(lastSynced, service.ListRepositories().Single().LastSyncedUtc);
+    }
+
+    [Fact]
+    public void Incremental_scan_never_collapses_two_exact_spellings_in_the_pending_journal()
+    {
+        Write(_repoOne, "src/Widget.cs", "public sealed class StableWidget {}");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "one", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "one" } };
+        service.Sync(request);
+        string originalId = Assert.Single(graph.ListEntities("file")).Id;
+        ExecuteSemanticSql("INSERT INTO semantic_pending(alias,relative_path) VALUES('one','src/Widget.cs'),('one','src/widget.cs');");
+
+        Assert.Contains("pending journal contains ambiguous paths", Assert.Throws<InvalidDataException>(() => service.Sync(request)).Message);
+        Assert.Equal(originalId, Assert.Single(graph.ListEntities("file")).Id);
+        Assert.Equal(2L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_pending;"));
+
+        request.ForceFull = true;
+        Assert.True(Assert.Single(service.Sync(request).Repositories).FullRebuild);
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_pending;"));
+    }
+
+    private void RenameViaIntermediate(string original, string renamed)
+    {
+        string intermediate = Path.Combine(_repoOne, "rename-fixture.tmp");
+        File.Move(Path.Combine(_repoOne, original), intermediate);
+        File.Move(intermediate, Path.Combine(_repoOne, renamed));
+    }
+
     [Fact]
     public void An_explicit_full_rebuild_replaces_ambiguous_historical_manifest_rows_only_from_a_unique_scan()
     {

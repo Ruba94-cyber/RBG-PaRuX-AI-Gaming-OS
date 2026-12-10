@@ -386,7 +386,7 @@ ON CONFLICT(alias) DO UPDATE SET
             using SqliteConnection connection = Open();
             RefuseLegacySyncForFreshIntent(connection, repository.Alias, root, cancellationToken);
             previous = ReadManifest(connection, repository.Alias, forceFull);
-            pending = ReadPending(connection, repository.Alias);
+            pending = ReadPending(connection, repository.Alias, forceFull);
             // A snapshot may be captured during an earlier publication. Read its final marker
             // under the scope along with the manifest, not from the earlier DTO.
             using SqliteCommand marker = connection.CreateCommand();
@@ -416,8 +416,9 @@ ON CONFLICT(alias) DO UPDATE SET
             || (mayHavePython && !pythonProjectionCurrent && IsPython(path));
 
         var current = new Dictionary<string, FileFingerprint>(StringComparer.OrdinalIgnoreCase);
-        // The semantic graph and journal use Windows-style case-insensitive identities.
-        // Observe names before the size gate so a skipped alias cannot shadow a small file.
+        // Planning matches paths case-insensitively, but the graph source and stored
+        // paths preserve exact spelling. Observe names before the size gate so a skipped
+        // alias cannot shadow a small file or hide a casing-only rename.
         var observedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int added = 0, changed = 0, unchanged = 0;
         foreach (string file in EnumerateIndexableFiles(root))
@@ -447,6 +448,23 @@ ON CONFLICT(alias) DO UPDATE SET
             current[relative] = fresh;
             if (string.Equals(old.Sha256, fresh.Sha256, StringComparison.OrdinalIgnoreCase)) unchanged++;
             else changed++;
+        }
+
+        if (!forceFull)
+        {
+            // Complete the unique scan before checking old spellings. Neither an equal
+            // digest nor normal pending replay can prove a case-only rename is safe:
+            // the old and new exact graph sources occupy different identities.
+            foreach (string historicalPath in previous.Keys.Concat(pending))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (observedPaths.TryGetValue(historicalPath, out string? observedPath)
+                    && !string.Equals(historicalPath, observedPath, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException(
+                        "Repository file path casing changed; restore the previous spelling or request an explicit full rebuild.");
+                }
+            }
         }
 
         List<string> removed = previous.Keys.Where(path => !current.ContainsKey(path)).ToList();
@@ -591,14 +609,18 @@ ON CONFLICT(alias) DO UPDATE SET
             && string.Equals(reader.GetString(1), lastSync, StringComparison.Ordinal);
     }
 
-    private static HashSet<string> ReadPending(SqliteConnection connection, string alias)
+    private static HashSet<string> ReadPending(SqliteConnection connection, string alias, bool forceFull)
     {
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT relative_path FROM semantic_pending WHERE alias=$alias;";
         command.Parameters.AddWithValue("$alias", alias);
         using SqliteDataReader reader = command.ExecuteReader();
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (reader.Read()) result.Add(reader.GetString(0));
+        while (reader.Read())
+        {
+            if (!result.Add(reader.GetString(0)) && !forceFull)
+                throw new InvalidDataException("Semantic pending journal contains ambiguous paths; an explicit full rebuild is required.");
+        }
         return result;
     }
 

@@ -1,3 +1,17 @@
+## 2026-12-10 -- Preserve the semantic index on a case-only path rename
+
+- This commit (base `c81907ab`) explicitly refuses a v2
+  incremental publication if an observed path matches the
+  previous manifest or journal only by case. An ambiguous
+  historical pending journal also refuses. The previous graph,
+  file manifest and journal are retained; restoring the spelling
+  or requesting an explicit full rebuild remains available.
+- 73 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Fixtures exercise equal and
+  changed content, a pending-only path, ambiguous pending rows,
+  and explicit full rebuild. An incremental rename transaction
+  was not added; the native NTFS and Desktop path remain NOT RUN.
+
 ## 2026-12-10 -- Bind new automatic model setup to the reviewed publisher files
 
 - This commit (base `2d159707`) distinguishes current
