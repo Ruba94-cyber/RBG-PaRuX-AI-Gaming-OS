@@ -1,3 +1,13 @@
+## 2026-12-10 -- Preserve damaged or changed per-game controller profiles
+
+- This commit (base `1a26bcd`) rejects save or reset on a
+  snapshot that was unreadable, incomplete, or changed while open.
+  Existing readable overrides stay active; no automatic repair or
+  controller-routing change.
+- Nineteen named direct temporary-store cases and seven plan
+  contracts passed. Windows NTFS/ACL, native Playnite and
+  physical controller: NOT RUN.
+
 ## 2026-12-10 -- Review more of an existing document excerpt without reopening the source
 
 - This commit (base `9b8fc26`) adds a bounded expand/collapse control

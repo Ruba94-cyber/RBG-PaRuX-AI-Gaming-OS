@@ -112,4 +112,99 @@ public sealed class GameControllerProfileStoreTests : IDisposable
         Assert.Equal(0, store.Count);
         Assert.Equal("{ not json", File.ReadAllText(FilePath));
     }
+
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("null")]
+    [InlineData("""{"gog:7":{},"gog:7":{"InvertLeftY":true}}""")]
+    [InlineData("""{"gog:7":{"InvertLeftY":false,"invertLeftY":true}}""")]
+    [InlineData("""{"gog:7":{"ButtonRemap":{"4096":4096,"04096":8192}}}""")]
+    [InlineData("""{"gog:7":{"FutureSetting":42}}""")]
+    [InlineData("""{"gog:7":{},"gog:8":{"LeftDeadzone":99999}}""")]
+    public void An_unverified_snapshot_can_never_be_replaced_by_save_or_reset(string contents)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath, contents);
+        var store = new GameControllerProfileStore(FilePath);
+        Assert.NotNull(store.Save("gog:9", Inverted()));
+        Assert.Equal(GameControllerProfileRemoval.StorageRefused, store.Remove("gog:7"));
+        Assert.Equal(contents, File.ReadAllText(FilePath));
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+    }
+
+    [Fact]
+    public void A_mixed_snapshot_keeps_readable_overrides_active_without_dropping_the_invalid_entry()
+    {
+        const string contents = """{"gog:7":{"InvertLeftY":true},"gog:8":{"LeftDeadzone":99999}}""";
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath, contents);
+        var store = new GameControllerProfileStore(FilePath);
+        Assert.True(store.Get("gog:7")!.InvertLeftY);
+        Assert.Null(store.Get("gog:8"));
+        Assert.NotNull(store.Save("gog:7", GamingControllerProfile.Default));
+        Assert.Equal(contents, File.ReadAllText(FilePath));
+    }
+
+    [Fact]
+    public void An_oversize_snapshot_is_not_read_as_empty_or_replaced()
+    {
+        Directory.CreateDirectory(_dir);
+        using (var file = File.Create(FilePath)) file.SetLength(1024 * 1024 + 1);
+        var store = new GameControllerProfileStore(FilePath);
+        Assert.NotNull(store.Save("gog:7", Inverted()));
+        Assert.Equal(GameControllerProfileRemoval.StorageRefused, store.Remove("gog:7"));
+        Assert.Equal(1024L * 1024 + 1, new FileInfo(FilePath).Length);
+    }
+
+    [Fact]
+    public void A_file_appearing_after_startup_is_preserved_instead_of_overwritten()
+    {
+        var stale = new GameControllerProfileStore(FilePath);
+        var fresh = new GameControllerProfileStore(FilePath);
+        Assert.Null(fresh.Save("gog:7", Inverted()));
+        Assert.NotNull(stale.Save("gog:8", Inverted()));
+        Assert.Equal(GameControllerProfileRemoval.StorageRefused, stale.Remove("gog:7"));
+        Assert.True(new GameControllerProfileStore(FilePath).Get("gog:7")!.InvertLeftY);
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+    }
+
+    [Fact]
+    public void A_stale_instance_cannot_replace_a_changed_snapshot_but_a_reopen_can()
+    {
+        var store = new GameControllerProfileStore(FilePath);
+        Assert.Null(store.Save("gog:7", Inverted()));
+        var stale = new GameControllerProfileStore(FilePath);
+        Assert.Null(store.Save("gog:8", Inverted()));
+        byte[] exact = File.ReadAllBytes(FilePath);
+
+        Assert.NotNull(stale.Save("gog:7", GamingControllerProfile.Default));
+        Assert.Equal(GameControllerProfileRemoval.StorageRefused, stale.Remove("gog:7"));
+        Assert.Equal(exact, File.ReadAllBytes(FilePath));
+        Assert.True(stale.Get("gog:7")!.InvertLeftY);
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+
+        var reopened = new GameControllerProfileStore(FilePath);
+        Assert.Equal(GameControllerProfileRemoval.Removed, reopened.Remove("gog:7"));
+        Assert.True(reopened.Get("gog:8")!.InvertLeftY);
+    }
+
+    [Fact]
+    public void A_same_size_edit_with_restored_timestamp_is_not_a_matching_snapshot()
+    {
+        var store = new GameControllerProfileStore(FilePath);
+        Assert.Null(store.Save("gog:7", Inverted()));
+        string original = File.ReadAllText(FilePath);
+        var timestamp = File.GetLastWriteTimeUtc(FilePath);
+        string replacement = original.Replace("gog:7", "gog:8", StringComparison.Ordinal);
+        Assert.NotEqual(original, replacement);
+        File.WriteAllText(FilePath, replacement);
+        File.SetLastWriteTimeUtc(FilePath, timestamp);
+
+        Assert.Equal(original.Length, replacement.Length);
+        Assert.Equal(timestamp, File.GetLastWriteTimeUtc(FilePath));
+        Assert.NotNull(store.Save("gog:7", GamingControllerProfile.Default));
+        Assert.Equal(GameControllerProfileRemoval.StorageRefused, store.Remove("gog:7"));
+        Assert.Equal(replacement, File.ReadAllText(FilePath));
+    }
+
 }
