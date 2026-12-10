@@ -679,8 +679,8 @@ private fun TaskCard(
 @Composable
 private fun WorkflowSection(state: PcStudioUiState, onRun: (WorkflowDto) -> Unit) {
     val confirmed = state.confirmedWorkflow
-    val observed = remember(confirmed, state.tasks, state.confirmedWorkflowObserved) {
-        confirmed?.observations(if (state.confirmedWorkflowObserved) state.tasks else emptyList()).orEmpty()
+    val observed = remember(confirmed, state.tasks, state.confirmedWorkflowObservation) {
+        PcStudioWorkflowReadback(confirmed, state.confirmedWorkflowObservation).steps(state.tasks)
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         item {
@@ -699,6 +699,8 @@ private fun WorkflowSection(state: PcStudioUiState, onRun: (WorkflowDto) -> Unit
                         Text(stringResource(R.string.studio_confirmed_workflow, run.name, run.versionNumber),
                             style = MaterialTheme.typography.titleSmall)
                         Text(stringResource(R.string.studio_confirmed_workflow_note), style = MaterialTheme.typography.bodySmall)
+                        if (state.confirmedWorkflowObservation == PcStudioWorkflowObservation.Unavailable)
+                            Text(stringResource(R.string.studio_workflow_status_unavailable), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

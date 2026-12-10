@@ -73,7 +73,7 @@ data class PcStudioUiState(
     val workflowEpoch: Any = Any(),
     val workflowSubmitting: Boolean = false,
     val confirmedWorkflow: PcStudioConfirmedWorkflow? = null,
-    val confirmedWorkflowObserved: Boolean = false,
+    val confirmedWorkflowObservation: PcStudioWorkflowObservation = PcStudioWorkflowObservation.Awaiting,
     val artifacts: List<MobileArtifactDto> = emptyList(),
     val knowledge: ProjectKnowledgePackDto? = null,
     val knowledgeLoading: Boolean = false,
@@ -164,7 +164,7 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
         // ActiveProjectStore is a separate owner preference and is not reset here.
         _state.value = if (client != null && oldClient?.deviceToken == client.deviceToken) {
             _state.value.copy(loading = false, knowledgeLoading = false, workflowEpoch = Any(),
-                workflowSubmitting = false, confirmedWorkflow = null, confirmedWorkflowObserved = false)
+                workflowSubmitting = false, confirmedWorkflow = null, confirmedWorkflowObservation = PcStudioWorkflowObservation.Awaiting)
         } else {
             PcStudioUiState()
         }
@@ -211,10 +211,19 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
                     catch (_: Exception) { null }
                 } else emptyList()
 
-                if (!canPublish() || (queuedAtStart != null && !container.ownsCurrentClient(client))) return@launch
+                if (!canPublish()) return@launch
                 studioReads.publish(read, container.client.value, currentSelection()) {
                     // Copy the latest UI state rather than undoing changes made during these reads.
                     val current = _state.value
+                    val workflow = PcStudioWorkflowReadback(current.confirmedWorkflow, current.confirmedWorkflowObservation)
+                    if (queuedAtStart != null && !container.ownsCurrentClient(client)) {
+                        val retired = workflow.afterRefresh(queuedAtStart, PcStudioWorkflowRefresh.AccessDenied)
+                        if (retired != workflow) _state.value = current.copy(confirmedWorkflow = retired.receipt,
+                            confirmedWorkflowObservation = retired.observation,
+                            error = container.appContext.getString(R.string.studio_workflow_status_denied))
+                        return@publish
+                    }
+                    val observedWorkflow = workflow.afterRefresh(queuedAtStart, PcStudioWorkflowRefresh.Observed)
                     val openResultId = current.taskResult?.taskId
                     val refreshedResult = openResultId?.let { id -> tasks.firstOrNull { it.id == id }?.let(::toResultView) }
                     val openApprovalId = current.approvalTask?.id
@@ -233,8 +242,7 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
                         userQuestionTask = refreshedQuestionTask,
                         userQuestion = current.userQuestion.takeIf { refreshedQuestionTask != null },
                         workflows = workflows,
-                        confirmedWorkflowObserved = current.confirmedWorkflowObserved ||
-                            (queuedAtStart != null && current.confirmedWorkflow === queuedAtStart),
+                        confirmedWorkflowObservation = observedWorkflow.observation,
                         artifacts = artifacts,
                         knowledge = current.knowledge?.takeIf { it.projectId == selectedProject },
                         timeline = timeline,
@@ -252,9 +260,19 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 studioReads.publish(read, container.client.value, currentSelection()) {
-                    _state.value = _state.value.copy(error = container.appContext.getString(R.string.studio_err_refresh))
+                    val current = _state.value
+                    val accessDenied = !container.ownsCurrentClient(client) || (e as? HttpException)?.code() in listOf(401, 403)
+                    val workflow = PcStudioWorkflowReadback(current.confirmedWorkflow, current.confirmedWorkflowObservation)
+                    val updated = workflow.afterRefresh(queuedAtStart,
+                        if (accessDenied) PcStudioWorkflowRefresh.AccessDenied else PcStudioWorkflowRefresh.Unavailable)
+                    val error = if (accessDenied && workflow.receipt != null && updated.receipt == null)
+                        R.string.studio_workflow_status_denied else R.string.studio_err_refresh
+                    _state.value = current.copy(
+                        confirmedWorkflow = updated.receipt, confirmedWorkflowObservation = updated.observation,
+                        error = container.appContext.getString(error)
+                    )
                 }
             } finally {
                 if (studioReads.owns(read, container.client.value)) _state.value = _state.value.copy(loading = false)
@@ -652,7 +670,7 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 // Use only the existing admitted PC task snapshot for statuses. No receipt
                 // may register background work or cause a fresh per-task request.
-                _state.value = _state.value.copy(confirmedWorkflow = confirmed, confirmedWorkflowObserved = false,
+                _state.value = _state.value.copy(confirmedWorkflow = confirmed, confirmedWorkflowObservation = PcStudioWorkflowObservation.Awaiting,
                     message = container.appContext.getString(R.string.studio_workflow_queued, confirmed.orderedIds.size))
                 refresh(silent = true)
             } catch (e: CancellationException) {
@@ -662,7 +680,8 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
                     val denied = (e as? HttpException)?.code() in listOf(401, 403)
                     _state.value = _state.value.copy(
                         confirmedWorkflow = if (denied) null else _state.value.confirmedWorkflow,
-                        confirmedWorkflowObserved = !denied && _state.value.confirmedWorkflowObserved,
+                        confirmedWorkflowObservation = if (denied) PcStudioWorkflowObservation.Awaiting
+                            else _state.value.confirmedWorkflowObservation,
                         message = null,
                         error = container.appContext.getString(if (denied) R.string.studio_workflow_denied else R.string.studio_workflow_unconfirmed))
                 }
@@ -670,7 +689,7 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
                 if (review.belongsTo(container.client.value, _state.value.workflowEpoch)) {
                     _state.value = if (belongs()) _state.value.copy(workflowSubmitting = false)
                     else _state.value.copy(workflowSubmitting = false, confirmedWorkflow = null,
-                        confirmedWorkflowObserved = false, message = null)
+                        confirmedWorkflowObservation = PcStudioWorkflowObservation.Awaiting, message = null)
                 }
             }
         }

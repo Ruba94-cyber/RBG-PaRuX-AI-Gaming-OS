@@ -85,4 +85,34 @@ class PcStudioWorkflowReceiptTest {
         )))
         assertEquals(listOf(null, "blocked"), confirmed.observations(listOf(AgentTaskDto(id = second, status = "blocked"))))
     }
+
+    @Test
+    fun exactRefreshFailureHidesStaleStepsWithoutErasingConfirmedQueue() {
+        val ids = listOf("a".repeat(32))
+        val receipt = PcStudioConfirmedWorkflow("Review", 1, ids)
+        val rows = listOf(AgentTaskDto(id = ids.single(), status = "running"))
+        val awaiting = PcStudioWorkflowReadback(receipt, PcStudioWorkflowObservation.Awaiting)
+        val first = awaiting.afterRefresh(receipt, PcStudioWorkflowRefresh.Observed)
+        assertEquals(listOf("running"), first.steps(rows))
+
+        val stale = first.afterRefresh(receipt, PcStudioWorkflowRefresh.Unavailable)
+        assertTrue(stale.receipt === receipt)
+        assertEquals(PcStudioWorkflowObservation.Unavailable, stale.observation)
+        assertEquals(listOf<String?>(null), stale.steps(rows))
+        assertEquals(listOf("completed"), stale.afterRefresh(receipt, PcStudioWorkflowRefresh.Observed)
+            .steps(listOf(rows.single().copy(status = "completed"))))
+        assertEquals(null, stale.afterRefresh(receipt, PcStudioWorkflowRefresh.AccessDenied).receipt)
+    }
+
+    @Test
+    fun lateSuccessOrFailureCannotChangeAReplacementReceiptEvenWithIdenticalFields() {
+        val ids = listOf("a".repeat(32))
+        val retired = PcStudioConfirmedWorkflow("Review", 1, ids)
+        val replacement = PcStudioConfirmedWorkflow("Review", 1, ids)
+        val current = PcStudioWorkflowReadback(replacement, PcStudioWorkflowObservation.Awaiting)
+        for (result in PcStudioWorkflowRefresh.entries) {
+            assertTrue(current === current.afterRefresh(retired, result))
+            assertTrue(current === current.afterRefresh(null, result))
+        }
+    }
 }

@@ -61,3 +61,24 @@ class PcStudioConfirmedWorkflow internal constructor(
         val acceptedStatuses = setOf("queued", "waiting", "running", "verifying", "blocked", "failed", "completed", "cancelled")
     }
 }
+
+enum class PcStudioWorkflowObservation { Awaiting, Observed, Unavailable }
+
+internal enum class PcStudioWorkflowRefresh { Observed, Unavailable, AccessDenied }
+
+internal data class PcStudioWorkflowReadback(
+    val receipt: PcStudioConfirmedWorkflow?,
+    val observation: PcStudioWorkflowObservation,
+) {
+    fun afterRefresh(captured: PcStudioConfirmedWorkflow?, result: PcStudioWorkflowRefresh): PcStudioWorkflowReadback {
+        if (captured == null || receipt !== captured) return this
+        return when (result) {
+            PcStudioWorkflowRefresh.Observed -> copy(observation = PcStudioWorkflowObservation.Observed)
+            PcStudioWorkflowRefresh.Unavailable -> copy(observation = PcStudioWorkflowObservation.Unavailable)
+            PcStudioWorkflowRefresh.AccessDenied -> PcStudioWorkflowReadback(null, PcStudioWorkflowObservation.Awaiting)
+        }
+    }
+
+    fun steps(tasks: List<AgentTaskDto>): List<String?> =
+        receipt?.observations(if (observation == PcStudioWorkflowObservation.Observed) tasks else emptyList()).orEmpty()
+}

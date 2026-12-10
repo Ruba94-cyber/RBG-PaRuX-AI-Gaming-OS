@@ -515,6 +515,8 @@
     <string name="studio_starting_workflow">Avvio del workflow…</string>
     <string name="studio_confirmed_workflow">Ultimo workflow confermato: %1$s · v%2$d</string>
     <string name="studio_confirmed_workflow_note">Il Core ha confermato l’accodamento, non l’esecuzione. Gli stati provengono dall’ultimo elenco di attività osservato su questo PC associato dopo la conferma.</string>
+    <string name="studio_workflow_status_unavailable">Gli stati aggiornati dei passaggi non sono disponibili. La conferma di accodamento precedente resta valida.</string>
+    <string name="studio_workflow_status_denied">Questa associazione non ha potuto leggere lo stato del workflow confermato. Controlla l’accesso sul PC.</string>
     <string name="studio_workflow_step_status">Passaggio %1$d: %2$s</string>
     <string name="studio_workflow_step_unobserved">Non osservato</string>
     <string name="studio_workflow_changed">Il workflow salvato o l’associazione è cambiato. Riaprilo prima di eseguirlo: non è stato richiesto nulla.</string>

@@ -520,6 +520,8 @@
     <string name="studio_starting_workflow">Starting Workflow…</string>
     <string name="studio_confirmed_workflow">Last confirmed workflow: %1$s · v%2$d</string>
     <string name="studio_confirmed_workflow_note">Core confirmed queueing, not execution. Statuses come from the last task list observed on this paired PC after that confirmation.</string>
+    <string name="studio_workflow_status_unavailable">The latest step statuses are unavailable. The earlier queue confirmation is unchanged.</string>
+    <string name="studio_workflow_status_denied">This pairing could not read the confirmed workflow status. Check its access on the PC.</string>
     <string name="studio_workflow_step_status">Step %1$d: %2$s</string>
     <string name="studio_workflow_step_unobserved">Not observed</string>
     <string name="studio_workflow_changed">This saved workflow or pairing changed. Reopen it before running; nothing was requested.</string>
