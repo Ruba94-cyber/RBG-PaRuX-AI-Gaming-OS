@@ -33,6 +33,8 @@ public sealed class PlayniteThemeComponentDto
     public string? PreviousTheme { get; set; }
     /// <summary>True when PaRuX holds a backup of a theme folder it replaced, or can remove a theme it installed.</summary>
     public bool CanRollback { get; set; }
+    /// <summary>A PaRuX-managed replacement has a recorded original that could not be verified in this profile. No paths are included.</summary>
+    public bool RollbackBackupUnavailable { get; set; }
     public bool Skipped { get; set; }
     public string? Message { get; set; }
     public string[] Actions { get; set; } = System.Array.Empty<string>();

@@ -286,7 +286,10 @@ internal sealed class PlayniteThemeService
         c.CanRestoreSelection = SameDataFolder(data, st.SelectionDataFolder) &&
             st.SelectedByPaRuX is not null && st.PreviousTheme is not null &&
             string.Equals(selected, st.SelectedByPaRuX, StringComparison.OrdinalIgnoreCase);
-        c.CanRollback = c.Ownership == ComponentOwnership.PARUX_MANAGED && c.Detected
+        bool managedTheme = c.Ownership == ComponentOwnership.PARUX_MANAGED && c.ThemeFolderName is { };
+        c.RollbackBackupUnavailable = managedTheme && st.BackupFolder is not null
+            && ResolveRollbackBackup(st.BackupFolder, themes, c.ThemeFolderName!) is null;
+        c.CanRollback = managedTheme && !c.PlayniteRunning && !c.RollbackBackupUnavailable
             && readable && !string.IsNullOrWhiteSpace(selected) && !c.Selected;
 
         var actions = new List<string>();
@@ -572,6 +575,28 @@ internal sealed class PlayniteThemeService
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
     }
 
+    // Accept only the recorded in-profile backup and its exact original folder.
+    // A textual in-profile path alone is not enough when a directory link was substituted.
+    private static string? ResolveRollbackBackup(string backupRoot, string themes, string folderName)
+    {
+        if (!IsPaRuXBackup(backupRoot, themes)) return null;
+        string fullBackup = Path.GetFullPath(backupRoot);
+        string original = Path.Combine(fullBackup, folderName);
+        try
+        {
+            const FileAttributes expected = FileAttributes.Directory;
+            const FileAttributes mask = FileAttributes.Directory | FileAttributes.ReparsePoint;
+            if ((File.GetAttributes(Path.GetDirectoryName(themes)!) & mask) != expected ||
+                (File.GetAttributes(themes) & mask) != expected ||
+                (File.GetAttributes(fullBackup) & mask) != expected ||
+                (File.GetAttributes(original) & mask) != expected)
+                return null;
+            return original;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        { return null; }
+    }
+
     private static void SweepStaleStaging(string themes)
     {
         try
@@ -668,6 +693,9 @@ internal sealed class PlayniteThemeService
             if (c.Selected) return Refused("The theme is selected in Playnite. Restore the previous theme first.");
 
             PlayniteThemeStore.State st = _store.Get();
+            if (!SameDataFolder(c.PlayniteDataFolder, st.ManagedDataFolder) ||
+                !string.Equals(c.ThemeFolderName, st.ManagedFolderName, StringComparison.OrdinalIgnoreCase))
+                return Refused("PaRuX could not confirm the same theme ownership record; nothing was removed.");
             string themes = ThemesFolder(c.PlayniteDataFolder!);
             string target = c.ThemeFolder;
             string removed = Path.Combine(themes, BackupPrefix + "removed-" + Guid.NewGuid().ToString("N")[..8]);
@@ -680,9 +708,9 @@ internal sealed class PlayniteThemeService
                 // deleting the managed theme and losing the owner's restore route.
                 if (!IsPaRuXBackup(st.BackupFolder, themes))
                     return Refused("The recorded backup is outside this Playnite profile; nothing was removed.");
-                backed = Path.Combine(st.BackupFolder, c.ThemeFolderName);
-                if (!Directory.Exists(backed))
-                    return Refused("The original theme backup is missing. Nothing was removed; recover the backup before retrying.");
+                backed = ResolveRollbackBackup(st.BackupFolder, themes, c.ThemeFolderName);
+                if (backed is null)
+                    return Refused("The original theme backup is missing or could not be verified. Nothing was removed; recover the backup before retrying.");
             }
             if (PlayniteRunning())
                 return Refused("Playnite was started during rollback preparation; close it and retry.");
@@ -698,8 +726,12 @@ internal sealed class PlayniteThemeService
                 Directory.CreateDirectory(removed);
                 Directory.Move(target, retired);
                 movedManaged = true;
-                if (backed is not null && Directory.Exists(backed))
+                if (backed is not null)
                 {
+                    // A replacement can only succeed by restoring its original.
+                    // A changed/missing backup enters the existing compensation path.
+                    if (ResolveRollbackBackup(st.BackupFolder!, themes, c.ThemeFolderName) != backed)
+                        throw new IOException("The original theme backup changed during rollback");
                     Directory.Move(backed, target);
                     restoredOriginal = true;
                 }

@@ -1,3 +1,14 @@
+## 2026-12-10 -- Require the recorded original before Aniki replacement rollback
+
+- This commit (base `41c3d8c`) refuses a managed replacement
+  rollback without the exact ordinary in-profile original backup.
+  If it becomes unavailable after preparation, the failed rollback
+  uses the existing compensation path rather than reporting removal.
+  Fresh-install removal has unchanged behavior.
+- Eleven named temporary-file cases including five new recovery
+  and ownership cases passed, plus seven plan contracts. Native
+  Playnite, WinUI and NTFS/reparse behavior: NOT RUN.
+
 ## 2026-12-10 -- Retire a measured Model Hub shortlist when its exact cohort changes
 
 - This commit (base `25eec50`) binds the measured review to all

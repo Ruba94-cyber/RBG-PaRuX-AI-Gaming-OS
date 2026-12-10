@@ -202,6 +202,11 @@ namespace PaRuX.Views
                         "richiesto: installa/aggiorna da Playnite Desktop > Add-ons (F9) > Browse > Generic");
             Row("AnikiHelper", T("Aniki Helper: ", "Aniki Helper: ") + helper);
             if (t?.Message is { Length: > 0 } m && !t.Detected) Row("ThemeNote", m);
+            if (t?.RollbackBackupUnavailable == true)
+                Row("ThemeRollbackBackup", T(
+                    "Theme rollback is unavailable. The recorded original backup could not be verified in this Playnite profile. Recover the original backup, then refresh.",
+                    "Il ripristino del tema non è disponibile. Non è stato possibile verificare il backup originale registrato in questo profilo Playnite. Recupera il backup originale, poi aggiorna lo stato."));
+
 
             string[] actions = t?.Actions ?? Array.Empty<string>();
             bool Has(string a) => actions.Contains(a);

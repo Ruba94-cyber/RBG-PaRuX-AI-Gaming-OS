@@ -83,6 +83,97 @@ public sealed class PlayniteThemeRollbackSelectionTests : IDisposable
         Assert.Equal(config, File.ReadAllText(Config));
     }
 
+    private string Backup => Path.Combine(Path.GetDirectoryName(Theme)!, ".parux-backup-fixture");
+
+    private void RecordBackup(string backup)
+    {
+        Assert.True(_store.Update(state => state.BackupFolder = backup));
+        File.WriteAllText(Config, "{\"Theme\":\"OtherTheme\"}");
+    }
+
+    [Theory]
+    [InlineData("missing-original")]
+    [InlineData("outside-profile")]
+    public void Replacement_without_its_exact_in_profile_original_never_offers_rollback(string scenario)
+    {
+        string root = scenario == "outside-profile" ? Path.Combine(_root, ".parux-backup-other") : Backup;
+        Directory.CreateDirectory(scenario == "outside-profile" ? Path.Combine(root, Folder) : root);
+        RecordBackup(root);
+        var state = _service.Detect();
+        Assert.True(state.RollbackBackupUnavailable);
+        Assert.False(state.CanRollback);
+        Assert.DoesNotContain("rollback", state.Actions);
+        Assert.False(_service.Rollback(true).Ok);
+        Assert.True(File.Exists(Path.Combine(Theme, "theme.yaml")));
+        Assert.Equal(root, _store.Get().BackupFolder);
+    }
+
+    [Fact]
+    public void The_verified_original_can_be_reinstated()
+    {
+        string original = Path.Combine(Backup, Folder);
+        Directory.CreateDirectory(original);
+        File.WriteAllText(Path.Combine(original, "owner.txt"), "original");
+        RecordBackup(Backup);
+        var state = _service.Detect();
+        Assert.False(state.RollbackBackupUnavailable);
+        Assert.True(state.CanRollback);
+        Assert.Contains("rollback", state.Actions);
+
+        Assert.Equal("rolled-back", _service.Rollback(true).Outcome);
+        Assert.Equal("original", File.ReadAllText(Path.Combine(Theme, "owner.txt")));
+        Assert.Null(_store.Get().BackupFolder);
+    }
+
+    [Fact]
+    public void A_backup_that_disappears_after_preflight_cannot_turn_rollback_into_removal()
+    {
+        string original = Path.Combine(Backup, Folder);
+        Directory.CreateDirectory(original);
+        File.WriteAllText(Path.Combine(original, "owner.txt"), "original");
+        string movedByOwner = Path.Combine(_root, "owner-held-original");
+        RecordBackup(Backup);
+        byte[] before = File.ReadAllBytes(Path.Combine(Theme, "theme.yaml"));
+        _environment.BeforeProcessResult = call =>
+        {
+            if (call == 3) Directory.Move(original, movedByOwner);
+        };
+
+        var outcome = _service.Rollback(true);
+        Assert.Equal(3, _environment.ProcessCalls);
+        Assert.False(outcome.Ok);
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(Theme, "theme.yaml")));
+        Assert.Equal(Backup, _store.Get().BackupFolder);
+        Assert.Equal(Folder, _store.Get().ManagedFolderName);
+        Assert.Equal("original", File.ReadAllText(Path.Combine(movedByOwner, "owner.txt")));
+        Assert.Empty(Directory.GetDirectories(Path.GetDirectoryName(Theme)!, ".parux-backup-removed-*"));
+    }
+
+    [LinuxSymlinkFixture]
+    public void A_link_to_an_outside_original_cannot_supply_rollback_eligibility()
+    {
+        Directory.CreateDirectory(Backup);
+        string unrelated = Path.Combine(_root, "owner-directory");
+        Directory.CreateDirectory(unrelated);
+        File.WriteAllText(Path.Combine(unrelated, "owner.txt"), "original");
+        Directory.CreateSymbolicLink(Path.Combine(Backup, Folder), unrelated);
+        RecordBackup(Backup);
+        var state = _service.Detect();
+        Assert.True(state.RollbackBackupUnavailable);
+        Assert.False(state.CanRollback);
+        Assert.False(_service.Rollback(true).Ok);
+        Assert.Equal("original", File.ReadAllText(Path.Combine(unrelated, "owner.txt")));
+        Assert.True(File.Exists(Path.Combine(Theme, "theme.yaml")));
+    }
+
+    private sealed class LinuxSymlinkFixtureAttribute : FactAttribute
+    {
+        public LinuxSymlinkFixtureAttribute()
+        {
+            if (!OperatingSystem.IsLinux()) Skip = "This fixture observes a Linux directory link; Windows reparse-point acceptance is separate.";
+        }
+    }
+
     public void Dispose()
     {
         _http.Dispose();
