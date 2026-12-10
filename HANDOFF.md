@@ -1,3 +1,16 @@
+## 2026-12-10 -- Use exact serialized height for STL edits
+
+- This commit (base `b656dd8`) computes and validates
+  exact-height revisions from binary geometry instead
+  of the rounded display label. Non-finite or non-positive
+  extents fail closed. Relative edit handling is unchanged.
+- Both allowlisted benign mesh cases and seven plan
+  contracts passed. The cable clip and phone stand
+  reached their two-decimal targets within 0.001 mm in
+  the test, with unchanged XY/base and untouched originals.
+  Both requests failed on baseline. Native Chat and
+  physical printing were NOT RUN.
+
 ## 2026-12-10 -- Retire speech package evidence after observed absence
 
 - This commit (base `63ec2fa`) invalidates prior

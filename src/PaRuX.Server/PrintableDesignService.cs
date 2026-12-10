@@ -159,12 +159,18 @@ public sealed class PrintableDesignService
             else if (exact)
             {
                 var (unscaled, _) = PrintableStlBuilder.Build(recipe.Parts, ct);
-                if (unscaled is null || unscaled.HeightMm <= 0)
+                if (unscaled is null)
                     return Fail("not_printable", "The earlier geometry did not pass revalidation.");
-                double currentHeight = unscaled.HeightMm * recipe.HeightScale;
+                // Display height is rounded to tenths of a millimetre. Use the
+                // actual shifted output extent, with the builder's float Z scale
+                // for the previously saved recipe, before deciding or measuring.
+                double baseExtent = SerializedHeight(unscaled, ct);
+                if (!double.IsFinite(baseExtent) || baseExtent <= 0)
+                    return Fail("not_printable", "The earlier geometry did not pass revalidation.");
+                double currentHeight = (float)baseExtent * (float)recipe.HeightScale;
                 if (Math.Abs(currentHeight - requestedHeight) <= tolerance)
                     return Fail("height_unchanged", "The selected STL is already at that height. No copy was created.");
-                scale = requestedHeight / unscaled.HeightMm;
+                scale = requestedHeight / baseExtent;
                 if (scale < 1)
                     return Fail("not_printable", "The requested height would compress the original geometry. The STL was not changed.");
             }
@@ -173,8 +179,12 @@ public sealed class PrintableDesignService
             var (mesh, problem) = PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale);
             if (mesh is null)
                 return Fail("not_printable", "The earlier STL was not changed. The revision was refused: " + problem + ".");
-            if (exact && Math.Abs(mesh.HeightMm - requestedHeight) > tolerance)
-                return Fail("not_printable", "The requested STL height could not be verified. The original was not changed.");
+            if (exact)
+            {
+                double actual = SerializedHeight(mesh, ct);
+                if (!double.IsFinite(actual) || actual <= 0 || Math.Abs(actual - requestedHeight) > tolerance)
+                    return Fail("not_printable", "The requested STL height could not be verified. The original was not changed.");
+            }
             if (relative)
             {
                 double actual = SerializedHeight(mesh, ct);
