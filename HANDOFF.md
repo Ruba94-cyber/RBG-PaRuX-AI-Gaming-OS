@@ -1,3 +1,8 @@
+## 2026-12-10 -- Index unambiguous C# local function declarations without losing ownership links
+
+- This commit (base `b2c3e90`) adds bounded method-qualified local function locations below existing declaration priority. Ambiguous or overflowing local declarations are withheld. The existing guarded index upgrade refreshes unchanged input without replacing existing IDs or explicit user links.
+- Four named Roslyn parser cases and one exact append-only SQLite migration fixture passed, plus seven plan contracts. Native Windows, LSP and the Windows 50,000-file acceptance corpus: NOT RUN.
+
 ## 2026-12-10 -- Measure front and side STL projections without altering the file
 
 - This commit (base `8c2c6e6`) extends the local read-only STL ruler to front and side orthographic views with the same pan/zoom projection. Plane changes clear points and hole picking remains top-only. No geometry edits or exports.

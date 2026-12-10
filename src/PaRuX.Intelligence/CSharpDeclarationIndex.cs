@@ -34,6 +34,7 @@ public static class CSharpDeclarationIndex
         List<EnumMemberDeclarationSyntax>? enumMembers = null;
         List<ConversionOperatorDeclarationSyntax>? conversions = null;
         List<(SyntaxToken Record, SyntaxToken Parameter)>? recordParameters = null;
+        List<MethodDeclarationSyntax>? localFunctionOwners = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -84,6 +85,9 @@ public static class CSharpDeclarationIndex
                         (recordParameters ??= new()).Add((record.Identifier, parameter.Identifier));
                 }
             }
+
+            if (declaration is MethodDeclarationSyntax { Body: not null, Parent: TypeDeclarationSyntax } owner)
+                (localFunctionOwners ??= new()).Add(owner);
 
             (SyntaxToken identifier, int end) = declaration switch
             {
@@ -165,6 +169,44 @@ public static class CSharpDeclarationIndex
                     record.ValueText + "." + parameter.ValueText);
             }
         }
+        if (result.Count < MaxDeclarations && localFunctionOwners is not null)
+        {
+            // Collect the complete bounded candidate set before emission. Otherwise
+            // an overload or a disjoint block encountered after the cap could make
+            // an already emitted display identity ambiguous.
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            bool overflow = false;
+            foreach (MethodDeclarationSyntax method in localFunctionOwners)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string? prefix = DeclaredOwnerPrefix(method, useTokenText: false);
+                string? labelPrefix = DeclaredOwnerPrefix(method, useTokenText: true);
+                if (prefix is null || labelPrefix is null) continue;
+                foreach (SyntaxNode node in method.Body!.DescendantNodes(
+                    descendIntoChildren: child => child is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (node is not LocalFunctionStatementSyntax { Identifier.IsMissing: false } local) continue;
+                    if (locations.Count == MaxDeclarations) { overflow = true; break; }
+                    string name = prefix + "." + local.Identifier.ValueText;
+                    string label = labelPrefix + "." + local.Identifier.Text;
+                    locations.Add((local.Identifier, name, label));
+                    counts[name] = counts.GetValueOrDefault(name) + 1;
+                }
+                if (overflow) break;
+            }
+            if (!overflow)
+            {
+                foreach (var (identifier, name, label) in locations)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (result.Count == MaxDeclarations) break;
+                    if (counts[name] == 1 && name.Length <= MaxSignatureCharacters && label.Length <= MaxSignatureCharacters)
+                        Add(identifier, label, name);
+                }
+            }
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
@@ -176,6 +218,26 @@ public static class CSharpDeclarationIndex
             int line = tree.GetLineSpan(identifier.Span, cancellationToken).StartLinePosition.Line + 1;
             result.Add((name ?? identifier.ValueText, signature, line));
         }
+    }
+
+    private static string? DeclaredOwnerPrefix(MethodDeclarationSyntax method, bool useTokenText)
+    {
+        if (method.Identifier.IsMissing) return null;
+        // File-local syntax qualification only. Do not infer a resolved overload.
+        var parts = new Stack<string>();
+        parts.Push(Text(method.Identifier));
+        foreach (SyntaxNode outer in method.Ancestors())
+        {
+            if (outer is TypeDeclarationSyntax type && !type.Identifier.IsMissing)
+                parts.Push(Text(type.Identifier));
+            else if (outer is BaseNamespaceDeclarationSyntax scope)
+                parts.Push(string.Concat(scope.Name.DescendantTokens().Select(Text)));
+            if (parts.Count > 24) return null;
+        }
+        string qualified = string.Join('.', parts);
+        return qualified.Length is > 0 and < MaxSignatureCharacters ? qualified : null;
+
+        string Text(SyntaxToken token) => useTokenText ? token.Text : token.ValueText;
     }
 
     private static string Signature(SyntaxNode declaration, int end, bool redactMemberDetails) =>
