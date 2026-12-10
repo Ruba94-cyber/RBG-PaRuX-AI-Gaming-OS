@@ -1718,12 +1718,64 @@ namespace PaRuX.Views
             var recoverable = new CheckBox { Content = T("Enable receipt check (requires a compatible local Core)",
                 "Abilita la verifica della ricevuta (richiede un Core locale compatibile)") };
             content.Children.Add(input);
+            var previewControls = new StackPanel { Spacing = 6 };
+            if (workflow.Steps is { Count: > 0 and <= WorkflowStepEditor.MaximumSteps } reviewedSteps)
+            {
+                var choose = new ComboBox { Header = T("Step to preview", "Passaggio da visualizzare") };
+                AutomationProperties.SetAutomationId(choose, "Workflows_RunPreviewStep_ComboBox");
+                for (int i = 0; i < reviewedSteps.Count; i++)
+                    choose.Items.Add(T("Step ", "Passaggio ") + (i + 1));
+                choose.SelectedIndex = 0;
+                var preview = new Button { Content = T("Preview expanded goal", "Anteprima obiettivo con input") };
+                AutomationProperties.SetAutomationId(preview, "Workflows_RunPreview_Button");
+                var review = new TextBox
+                {
+                    Visibility = Visibility.Collapsed, IsReadOnly = true, AcceptsReturn = true, MaxHeight = 210,
+                    TextWrapping = TextWrapping.Wrap, Header = T("Local preview only; nothing was queued", "Solo anteprima locale; nulla è stato accodato"),
+                };
+                AutomationProperties.SetAutomationId(review, "Workflows_RunPreview_Text");
+                ScrollViewer.SetVerticalScrollBarVisibility(review, ScrollBarVisibility.Auto);
+                void RetirePreview()
+                {
+                    review.Text = string.Empty;
+                    review.Visibility = Visibility.Collapsed;
+                }
+                choose.SelectionChanged += (_, _) => RetirePreview();
+                input.TextChanged += (_, _) => RetirePreview();
+                preview.Click += (_, _) =>
+                {
+                    if (WorkflowStepEditor.PreviewRunStep(workflow, choose.SelectedIndex, input.Text) is not { } selected)
+                    {
+                        review.Text = T("This step cannot be previewed with the current input. Check the saved template and length limits.",
+                            "Impossibile visualizzare questo passaggio con l’input corrente. Controlla il modello salvato e i limiti di lunghezza.");
+                    }
+                    else
+                    {
+                        string dependencies = selected.Dependencies.Count == 0 ? T("None", "Nessuna")
+                            : string.Join(", ", selected.Dependencies.Select(index => index + 1));
+                        review.Text = selected.Name + "\n"
+                            + T("Requested role: ", "Ruolo richiesto: ")
+                            + (string.IsNullOrWhiteSpace(selected.RequestedRole)
+                                ? T("Default, decided by Core", "Predefinito, deciso da Core") : selected.RequestedRole)
+                            + "\n" + T("Previous steps: ", "Passaggi precedenti: ") + dependencies
+                            + "\n\n" + selected.Goal;
+                    }
+                    review.Visibility = Visibility.Visible;
+                };
+                previewControls.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { choose, preview } });
+                previewControls.Children.Add(review);
+                content.Children.Add(previewControls);
+            }
             content.Children.Add(recoverable);
             content.Children.Add(message);
+            var scroll = new ScrollViewer
+            {
+                Content = content, MaxHeight = 410, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
             var dialog = new ContentDialog
             {
                 Title = T("Run ", "Esegui ") + workflow.Name + " · v" + workflow.VersionNumber,
-                Content = content,
+                Content = scroll,
                 PrimaryButtonText = T("Create tasks", "Crea le attività"),
                 SecondaryButtonText = T("Check receipt", "Verifica la ricevuta"),
                 IsSecondaryButtonEnabled = false,
@@ -1747,6 +1799,7 @@ namespace PaRuX.Views
                 dialog.IsPrimaryButtonEnabled = false;
                 dialog.IsSecondaryButtonEnabled = false;
                 input.IsReadOnly = true;
+                previewControls.Visibility = Visibility.Collapsed;
                 message.Text = T("Waiting for Core. Closing cancels the local wait, not any tasks Core already accepted.",
                     "In attesa di Core. Chiudere interrompe l’attesa locale, non annulla le attività già accettate da Core.");
                 if (!check) _status.Text = T("Queueing not yet confirmed. Closing the review won't undo an accepted run.",

@@ -10,7 +10,7 @@ internal static class WorkflowStepEditor
 {
     // The Core remains authoritative. Match its existing limits for inline feedback.
     internal const int MaximumSteps = 64;
-    internal const int MaximumGoalCharacters = 16_000;
+    internal const int MaximumGoalCharacters = WorkflowRunExpansion.MaximumGoalCharacters;
 
     internal static List<WorkflowStepTemplate> Copy(IEnumerable<WorkflowStepTemplate> source) =>
         source.Select(step => new WorkflowStepTemplate
@@ -77,6 +77,25 @@ internal static class WorkflowStepEditor
     internal static bool ConfirmsIndependentCopy(CreateWorkflowRequest submitted, string sourceVersionId, WorkflowDto? receipt) =>
         receipt is not null && !string.Equals(receipt.Id, sourceVersionId, StringComparison.OrdinalIgnoreCase)
         && ConfirmsSavedVersion(submitted, previous: null, receipt);
+
+    internal sealed record ExpandedStepReview(string Name, string Goal, string? RequestedRole, IReadOnlyList<int> Dependencies);
+
+    // Literal local preview only. Core still validates executable roles and applies its
+    // normal task admission and scheduling policy after an explicit run.
+    internal static ExpandedStepReview? PreviewRunStep(WorkflowDto workflow, int index, string? runInput)
+    {
+        if (workflow.Steps is not { } steps || index < 0 || index >= steps.Count || !HasBoundedSavedSteps(steps))
+            return null;
+        try
+        {
+            var step = steps[index];
+            string input = WorkflowRunExpansion.NormalizeInput(runInput);
+            string expanded = WorkflowRunExpansion.ExpandGoal(step.Goal, input).Trim();
+            return expanded.Length == 0 ? null
+                : new(step.Name, expanded, step.Role, Array.AsReadOnly(step.DependsOnStepIndexes.ToArray()));
+        }
+        catch (System.IO.InvalidDataException) { return null; }
+    }
 
     // A parseable success response is not enough to confirm the submitted revision.
     internal static bool ConfirmsSavedVersion(CreateWorkflowRequest submitted, WorkflowDto? previous, WorkflowDto? receipt)

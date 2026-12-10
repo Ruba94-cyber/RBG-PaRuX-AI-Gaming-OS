@@ -1,3 +1,14 @@
+## 2026-12-10 -- Preview the exact expanded goal before running a saved workflow
+
+- This commit (base `a87e33b`) shares the bounded literal expansion
+  used by Core and exposes a local read-only review of a selected
+  step, requested role and predecessors. The preview retires when
+  input or step changes and is hidden when queueing starts. It
+  does not store input, dispatch work or grant approval.
+- Four explicitly named local/SQLite comparison cases and seven plan
+  contracts passed. Native WinUI, small-screen focus, actual Core
+  endpoint and scheduler execution: NOT RUN.
+
 ## 2026-12-10 -- Use one admitted controller feel sample through a game handoff
 
 - This commit (base `a5e56ee`) keeps an armed automatic controller

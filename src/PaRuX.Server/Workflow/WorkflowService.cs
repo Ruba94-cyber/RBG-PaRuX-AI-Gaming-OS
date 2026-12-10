@@ -14,8 +14,8 @@ namespace PaRuX.Server.Workflow;
 public sealed class WorkflowService
 {
     public const int MaximumSteps = 64;
-    public const int MaximumGoalCharacters = 16_000;
-    public const int MaximumInputCharacters = 64_000;
+    public const int MaximumGoalCharacters = WorkflowRunExpansion.MaximumGoalCharacters;
+    public const int MaximumInputCharacters = WorkflowRunExpansion.MaximumInputCharacters;
 
     private readonly WorkflowStore _store;
     private readonly TaskStore _tasks;
@@ -72,7 +72,7 @@ public sealed class WorkflowService
     public WorkflowRunResult Run(string workflowId, RunWorkflowRequest request)
     {
         WorkflowDto workflow = _store.Get(workflowId) ?? throw new InvalidDataException("Workflow not found.");
-        var prepared = PrepareRun(workflow, ValidateRunInput(request.Input));
+        var prepared = PrepareRun(workflow, WorkflowRunExpansion.NormalizeInput(request.Input));
         return new WorkflowRunResult { WorkflowId = workflowId, CreatedTaskIds = _tasks.CreateWorkflowTasks(prepared).ToList() };
     }
 
@@ -81,7 +81,7 @@ public sealed class WorkflowService
 
     public QueueReceipt RunRecoverable(string workflowId, RecoverableRunRequest request)
     {
-        string input = ValidateRunInput(request.Input);
+        string input = WorkflowRunExpansion.NormalizeInput(request.Input);
         var identity = CreateIdentity(workflowId, request.Nonce, input);
         // Preserve the receipt even if the user later removes this leaf template.
         var existing = _tasks.GetWorkflowQueueReceipt(identity);
@@ -94,7 +94,7 @@ public sealed class WorkflowService
     /// <summary>Confirm a queue commit only. A missing receipt never authorizes replay.</summary>
     public QueueReceipt? CheckQueueReceipt(string workflowId, RecoverableRunRequest request)
     {
-        var identity = CreateIdentity(workflowId, request.Nonce, ValidateRunInput(request.Input));
+        var identity = CreateIdentity(workflowId, request.Nonce, WorkflowRunExpansion.NormalizeInput(request.Input));
         var ids = _tasks.GetWorkflowQueueReceipt(identity);
         return ids is null ? null : new QueueReceipt(identity.Nonce, workflowId, ids);
     }
@@ -112,14 +112,6 @@ public sealed class WorkflowService
         try { bytes = new UTF8Encoding(false, true).GetBytes(input); }
         catch (EncoderFallbackException ex) { throw new InvalidDataException("Workflow input is not valid Unicode.", ex); }
         return new TaskStore.WorkflowQueueIdentity(nonce, workflowId, Convert.ToHexString(SHA256.HashData(bytes)));
-    }
-
-    private static string ValidateRunInput(string? input)
-    {
-        input ??= string.Empty;
-        if (input.Length > MaximumInputCharacters)
-            throw new InvalidDataException($"Workflow input exceeds the {MaximumInputCharacters}-character limit.");
-        return input;
     }
 
     private static TaskStore.WorkflowQueueStep[] PrepareRun(WorkflowDto workflow, string input)
@@ -140,29 +132,11 @@ public sealed class WorkflowService
             if (dependencies.Any(index => index < 0 || index >= i))
                 throw new InvalidDataException($"Saved workflow step {i} has an invalid dependency.");
 
-            string goal = ExpandGoal(step.Goal, input);
+            string goal = WorkflowRunExpansion.ExpandGoal(step.Goal, input);
             if (string.IsNullOrWhiteSpace(goal))
                 throw new InvalidDataException($"Expanded workflow step {i} needs a non-empty goal.");
             prepared[i] = new TaskStore.WorkflowQueueStep(goal, step.Role, dependencies);
         }
         return prepared;
-    }
-
-    private static string ExpandGoal(string goal, string input)
-    {
-        const string placeholder = "{{input}}";
-        if (input.Length == 0) return goal;
-        const int maxExpanded = MaximumGoalCharacters + MaximumInputCharacters;
-        long expandedLength = goal.Length;
-        for (int offset = 0; ;)
-        {
-            int next = goal.IndexOf(placeholder, offset, StringComparison.Ordinal);
-            if (next < 0) break;
-            expandedLength += input.Length - placeholder.Length;
-            if (expandedLength > maxExpanded)
-                throw new InvalidDataException("Expanded workflow step goal is too large to execute safely.");
-            offset = next + placeholder.Length;
-        }
-        return goal.Replace(placeholder, input, StringComparison.Ordinal);
     }
 }
