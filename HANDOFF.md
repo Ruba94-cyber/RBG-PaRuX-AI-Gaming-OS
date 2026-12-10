@@ -1,3 +1,17 @@
+## 2026-12-10 -- Bind comparative benchmark rows to reported model labels
+
+- This commit (base `0101ffd7`) requires the child
+  report to match the exact requested provider label
+  and model before accepting per-provider comparative
+  diagnostics. A mismatched row fails only its lane
+  and cannot qualify the campaign. Provider execution
+  and explicit or default model selection are unchanged.
+- Six socket-free PowerShell cases and seven linked plan
+  contracts passed. The five negative rows incorrectly
+  qualified on baseline. This used an inert child report
+  and did not verify report freshness, launch providers,
+  run a live benchmark, or exercise native Windows.
+
 ## 2026-12-10 -- Reveal the keyboard selection in the Command Palette
 
 - This commit (base `d9198dcc`) scrolls a new keyboard

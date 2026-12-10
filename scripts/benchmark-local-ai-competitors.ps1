@@ -306,11 +306,19 @@ function Measure-ChatLatencyBatch {
         $batch.parityEvidence = $reference.parityEvidence
         foreach ($target in $eligible) {
             $property = $reference.providers.PSObject.Properties[$target.Name]
-            if ($null -eq $property) {
-                $results[$target.Name] = New-CapabilityCell 'FAILED' 'reference report omitted the requested provider'
+            if ($null -eq $property -or
+                -not [string]::Equals($property.Name, $target.Name, [StringComparison]::Ordinal)) {
+                $results[$target.Name] = New-CapabilityCell 'FAILED' 'reference report omitted the exact requested provider'
                 continue
             }
             $entry = $property.Value
+            $modelProperty = if ($null -ne $entry) { $entry.PSObject.Properties['model'] } else { $null }
+            if ($null -eq $modelProperty -or $modelProperty.Name -cne 'model' -or
+                $modelProperty.Value -isnot [string] -or
+                -not [string]::Equals($modelProperty.Value, $target.Model, [StringComparison]::Ordinal)) {
+                $results[$target.Name] = New-CapabilityCell 'FAILED' 'reference report did not match the exact requested model'
+                continue
+            }
             if (-not $entry.reachable) {
                 $state = if ($entry.completedRuns -gt 0) { 'INCONCLUSIVE' } else { 'FAILED' }
                 $results[$target.Name] = New-CapabilityCell $state 'reference streaming campaign did not complete'
@@ -325,7 +333,7 @@ function Measure-ChatLatencyBatch {
             $result.supported = $true
             $result['exactTokenRateAvailableForAllRuns'] = [bool]$entry.exactTokenRateAvailableForAllRuns
             $result['exactDecodeRuns'] = $entry.comparableRuns
-            $result['model'] = $target.Model
+            $result['model'] = $modelProperty.Value
             $result['firstRequestMs'] = $entry.firstRequestMs
             $result['requestedRuns'] = $entry.requestedRuns
             $result['completedRuns'] = $entry.completedRuns
