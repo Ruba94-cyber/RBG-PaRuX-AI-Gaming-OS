@@ -22,12 +22,14 @@ public sealed class PowerProfileServiceTests : IDisposable
         public bool RejectSet, SetThrows, SilentlyIgnoreSet;
         public Func<string?>? ReadActive;
         public Action? WhileListing;
+        public Func<string, bool>? WhileSetting;
         public readonly List<string> Sets = new();
         public string? GetActive() => ReadActive is null ? Active : ReadActive();
         public IReadOnlyList<PowerPlanInfo> List() { WhileListing?.Invoke(); return Plans; }
         public bool SetActive(string id)
         {
             Sets.Add(id);
+            if (WhileSetting is not null) return WhileSetting(id);
             if (SetThrows) throw new InvalidOperationException("boom");
             if (RejectSet) return false;
             if (!SilentlyIgnoreSet) Active = id;
@@ -102,6 +104,62 @@ public sealed class PowerProfileServiceTests : IDisposable
         Assert.Equal(sets, api.Sets.Count);
         Assert.Equal(PowerProfileOutcome.Refused, svc.Apply(Custom, true).Outcome);
         Assert.Equal(High, api.Active);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Reapply_never_reports_a_recorded_plan_as_current_without_live_evidence(bool unreadable)
+    {
+        var (svc, api) = Make();
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Apply(High, true).Outcome);
+        byte[] journal = File.ReadAllBytes(JournalPath);
+        api.Active = Custom;
+        if (unreadable) api.ReadActive = () => null;
+        api.Sets.Clear();
+
+        Assert.Equal(unreadable ? PowerProfileOutcome.Failed : PowerProfileOutcome.Refused, svc.Apply(High, true).Outcome);
+        Assert.Empty(api.Sets);
+        Assert.Equal(Custom, api.Active);
+        Assert.Equal(journal, File.ReadAllBytes(JournalPath));
+    }
+
+    [Fact]
+    public void A_different_plan_observed_after_an_unconfirmed_apply_is_never_overwritten()
+    {
+        var (svc, api) = Make();
+        api.WhileSetting = id =>
+        {
+            if (id == High) { api.Active = Custom; return false; }
+            api.Active = id;
+            return true;
+        };
+
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Apply(High, true).Outcome);
+        Assert.Equal(High, Assert.Single(api.Sets));
+        Assert.Equal(Custom, api.Active);
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_unconfirmed_apply_with_possible_live_effect_keeps_recovery_without_a_second_write(bool unreadable)
+    {
+        var (svc, api) = Make();
+        api.WhileSetting = id => { api.Active = id; return false; };
+        if (unreadable) api.ReadActive = () => api.Sets.Count == 0 ? api.Active : null;
+
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Apply(High, true).Outcome);
+        Assert.Equal(High, Assert.Single(api.Sets));
+        Assert.Equal(High, api.Active);
+        Assert.True(File.Exists(JournalPath));
+
+        api.WhileSetting = null;
+        api.ReadActive = null;
+        Assert.Equal(PowerProfileOutcome.Ok, svc.Restore().Outcome);
+        Assert.Equal(Balanced, api.Active);
+        Assert.False(File.Exists(JournalPath));
     }
 
     [Fact]

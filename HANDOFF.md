@@ -1,3 +1,16 @@
+## 2026-12-10 -- Preserve an observed owner power plan after an unconfirmed apply
+
+- This commit (base `f8ef36f`) requires live readback
+  before reporting an already recorded Console plan active.
+  An unconfirmed apply never emits a compensating write;
+  unknown readback keeps recovery. Existing consent and
+  restore rules are unchanged; Windows has no atomic CAS.
+- Eighteen explicitly named fake power API cases and seven
+  plan contracts passed. Baseline reproduced an extra write
+  over a different observed plan. Two sources parsed. Native
+  power API, concurrent Windows switching and Console UI
+  were NOT RUN.
+
 ## 2026-12-10 -- Stop ranking starter choices on path-only speed history
 
 - This commit (base `f57bbd1`) removes historical path-only

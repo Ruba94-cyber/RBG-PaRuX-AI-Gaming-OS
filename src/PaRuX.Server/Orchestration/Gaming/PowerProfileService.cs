@@ -76,25 +76,37 @@ internal sealed class PowerProfileService
         {
             PowerProfileJournalEntry? existing = Load(out _);
             if (existing is not null)
-                return existing.AppliedPlanId == wanted
+            {
+                if (existing.AppliedPlanId != wanted)
+                    return new(PowerProfileOutcome.Refused, "Restore the previous power plan first.");
+                if (!TryNormalizeId(Safe(_api.GetActive), out string current))
+                    return new(PowerProfileOutcome.Failed, "The recorded Console power plan could not be verified; the restore point is kept.");
+                return current == wanted
                     ? new(PowerProfileOutcome.Ok, "That power plan is already active for Console.")
-                    : new(PowerProfileOutcome.Refused, "Restore the previous power plan first.");
+                    : new(PowerProfileOutcome.Refused, "The recorded Console power plan is no longer active. Resolve its restore point first.");
+            }
             if (!SafeList().Any(p => p.Id == wanted))
                 return new(PowerProfileOutcome.Refused, "That power plan does not exist on this PC; PaRuX never creates plans.");
-            string? previous = Safe(_api.GetActive);
-            if (previous is null) return new(PowerProfileOutcome.Failed, "The current power plan could not be read; nothing was changed.");
+            if (!TryNormalizeId(Safe(_api.GetActive), out string previous))
+                return new(PowerProfileOutcome.Failed, "The current power plan could not be read; nothing was changed.");
             if (previous == wanted) return new(PowerProfileOutcome.Ok, "That power plan is already the active one; nothing was changed.");
             try { Save(new PowerProfileJournalEntry(previous, wanted, DateTime.UtcNow)); }
             catch (InvalidOperationException ex) { return new(PowerProfileOutcome.Failed, ex.Message); }
 
             bool set = SafeBool(() => _api.SetActive(wanted));
-            if (!set || Safe(_api.GetActive) != wanted)
-            {
-                // Put back what was there and drop the restore point only if that worked.
-                if (Safe(_api.GetActive) == previous || SafeBool(() => _api.SetActive(previous))) Delete();
-                return new(PowerProfileOutcome.Failed, "Windows did not accept the power plan change; the previous plan is active.");
-            }
-            return new(PowerProfileOutcome.Ok, "Console power plan active.");
+            if (!TryNormalizeId(Safe(_api.GetActive), out string observed))
+                return new(PowerProfileOutcome.Failed, "The active power plan could not be verified after the request; the restore point is kept.");
+            if (observed == wanted)
+                return set
+                    ? new(PowerProfileOutcome.Ok, "Console power plan active.")
+                    : new(PowerProfileOutcome.Failed, "The Console power plan is active, but Windows did not confirm the change; the restore point is kept.");
+
+            // We cannot identify who chose a different active plan. Never issue
+            // a compensating write over that observation.
+            Delete();
+            return observed == previous
+                ? new(PowerProfileOutcome.Failed, "The Console power plan did not take effect; the previous plan is still active.")
+                : new(PowerProfileOutcome.Failed, "A different power plan is active; PaRuX left it alone.");
         }
     }
 
