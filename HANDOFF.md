@@ -1,3 +1,14 @@
+## 2026-12-10 -- Rebind the exact Playnite pad session after owner's explicit restart
+
+- This commit (base `a245dd3`) lets a newly armed controller
+  reconnect its original game profile and exact exit watch after
+  a confirmed owner Stop, only with fresh Core Active evidence for
+  the same receipt and title. Failed Stop, ordinary duplicates,
+  stale versions and owner/arm authority remain unchanged.
+- Twelve explicitly named inert controller-session and Core-ledger
+  cases and seven plan contracts passed. Native Playnite, controller
+  devices, game launch and live HTTP: NOT RUN.
+
 ## 2026-12-10 -- Block an execution whose recorded predecessor is missing
 
 - This commit (base `115fae4`) applies the same completed-predecessor

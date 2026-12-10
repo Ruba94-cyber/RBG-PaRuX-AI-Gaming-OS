@@ -165,6 +165,66 @@ public sealed class ManualGamePadSessionBridgeTests
         Assert.Equal(confirmed ? 0 : 1, restores);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Owner_rearms_during_same_game_only_after_exact_fresh_core_proof(bool unknownFirst)
+    {
+        using var tick = new SemaphoreSlim(0);
+        bool armed = true;
+        string state = ManualGamePadSessionStates.Active;
+        var receipt = Receipt(5, FirstGame);
+        int reads = 0, applied = 0, restores = 0;
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var tracker = new ManualGamePadSessionTracker((identity, _) =>
+        {
+            reads++;
+            return Task.FromResult<ManualGamePadSessionStatus?>(new(identity, state));
+        }, () => armed, item =>
+        {
+            Assert.Equal(receipt, item);
+            applied++;
+            return Task.CompletedTask;
+        }, () =>
+        {
+            restores++;
+            ended.TrySetResult();
+            return Task.CompletedTask;
+        }, ct => applied == 1 ? PassiveWait(ct) : tick.WaitAsync(ct));
+
+        Assert.True(await tracker.BeginAsync(receipt));
+        Assert.True(await tracker.BeginAsync(receipt)); // ordinary live duplicate
+        Assert.Equal(1, reads);
+        Assert.Equal(1, applied);
+
+        Assert.True(await tracker.RunOwnerActionAsync(() => { armed = false; return Task.FromResult(true); },
+            discardWatchAfter: confirmed => confirmed));
+        Assert.False(await tracker.BeginAsync(receipt)); // no implicit forwarding
+        Assert.Equal(1, reads);
+        armed = true; // explicit owner Start in the existing UI
+        Assert.False(await tracker.BeginAsync(receipt with { TitleKey = "other profile" }));
+        Assert.Equal(1, reads);
+        if (unknownFirst)
+        {
+            state = ManualGamePadSessionStates.Unknown;
+            Assert.False(await tracker.BeginAsync(receipt));
+            Assert.Equal(1, applied);
+            state = ManualGamePadSessionStates.Active;
+        }
+        Assert.True(await tracker.BeginAsync(receipt));
+        Assert.Equal(unknownFirst ? 3 : 2, reads);
+        Assert.Equal(2, applied);
+
+        state = ManualGamePadSessionStates.Ended;
+        tick.Release();
+        await ended.Task.WaitAsync(Timeout);
+        Assert.Equal(1, restores);
+
+        state = ManualGamePadSessionStates.Active;
+        Assert.False(await tracker.BeginAsync(receipt)); // finished version cannot replay
+        Assert.Equal(2, applied);
+    }
+
     [Fact]
     public async Task Active_status_received_after_deadline_does_not_change_the_profile()
     {

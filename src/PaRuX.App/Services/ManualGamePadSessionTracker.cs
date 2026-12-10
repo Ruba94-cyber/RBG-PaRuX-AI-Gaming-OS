@@ -17,6 +17,8 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
     private readonly TimeSpan _observationTimeout;
     private readonly SemaphoreSlim _serial = new(1, 1);
     private ManualGamePadSessionFence? _fence;
+    private ManualGamePadSessionReceipt? _activeReceipt;
+    private bool _requiresOwnerRebind;
     private Guid _coreEpoch;
     private CancellationTokenSource? _watch;
     private Task? _watchTask;
@@ -42,7 +44,9 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
         try
         {
             if (_disposed || !_armed()) return false;
-            if (_fence?.Active == identity) return true;
+            bool sameSession = _fence?.Active == identity;
+            if (sameSession && _activeReceipt != receipt) return false;
+            if (sameSession && !_requiresOwnerRebind) return true;
             if (!_mayBegin()) return false;
             // Verify the receipt against the currently authenticated, running
             // Core before even replacing a tracker from another lifetime.
@@ -55,7 +59,9 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
                 _coreEpoch = epoch;
                 _fence = new ManualGamePadSessionFence(epoch);
             }
-            if (!_fence.TryStart(identity)) return false;
+            if (!sameSession && !_fence.TryStart(identity)) return false;
+            _activeReceipt = receipt;
+            _requiresOwnerRebind = false;
             CancelLocked();
             try { await _apply(receipt).ConfigureAwait(false); }
             catch (Exception) { /* A callback can fail after a mapping applied; keep the exact exit watch. */ }
@@ -110,6 +116,7 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
         deadline.CancelAfter(_observationTimeout);
         try
         {
+            deadline.Token.ThrowIfCancellationRequested();
             var status = await _observe(identity, deadline.Token).ConfigureAwait(false);
             // Cancellation is cooperative. A late successful reply is not fresh
             // evidence for either applying or restoring a controller mapping.
@@ -128,12 +135,20 @@ internal sealed class ManualGamePadSessionTracker : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (discardWatch?.Invoke() == true) CancelLocked();
+            if (discardWatch?.Invoke() == true) DisarmLocked();
             T result = await action().ConfigureAwait(false);
-            if (discardWatchAfter?.Invoke(result) == true) CancelLocked();
+            if (discardWatchAfter?.Invoke(result) == true) DisarmLocked();
             return result;
         }
         finally { _serial.Release(); }
+    }
+
+    private void DisarmLocked()
+    {
+        // Keep the high-water fence. If the owner later arms another pad
+        // session while this exact game still runs, require fresh Core proof.
+        _requiresOwnerRebind = _fence?.Active is not null;
+        CancelLocked();
     }
 
     private void CancelLocked()
