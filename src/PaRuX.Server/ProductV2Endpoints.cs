@@ -168,6 +168,16 @@ public static class ProductV2Endpoints
         app.MapGet("/api/v2/roles/policy", (PrincipalRoleStore roles, RemoteAccessService remote, HttpContext context) =>
             ReadPrincipalRolePolicy(roles, remote, context)).RequireDesktopOwner();
 
+        app.MapPost("/api/v2/roles/review-device", (
+            CorporateDeviceAccessReview review, PrincipalRoleStore roles, RemoteAccessService remote, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!CorporateMode.IsActive) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (!review.IsValid()) return Results.BadRequest();
+            var explanation = roles.ReviewCorporateDeviceAccess(remote, review);
+            return explanation is null ? Results.Conflict() : Results.Ok(explanation);
+        }).RequireDesktopOwner();
+
         app.MapPut("/api/v2/roles", (SetPrincipalRoleRequest request, PrincipalRoleStore roles, HttpContext context) =>
             SetPrincipalRole(request, roles, context)).RequireDesktopOwner();
 

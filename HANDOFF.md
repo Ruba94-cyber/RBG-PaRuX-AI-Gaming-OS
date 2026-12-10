@@ -1,3 +1,8 @@
+## 2026-12-10 -- Explain Corporate access for an exact recorded pairing
+
+- This commit (base `4060484`) adds an explicit desktop-owner-only read of recorded Corporate policy for a selected pairing, bound to its exact creation time and bracketed by registry revision and expiry. The result is not live connectivity, changes no role or permission and returns no credential or network address.
+- Nine named explanation checks, six expired-pairing regressions and seven plan contracts passed. App/client/endpoint syntax parsed. Actual Core HTTP, WinUI and a physical paired phone: NOT RUN.
+
 ## 2026-12-10 -- Cover selected image pixels in a verified separate Chat copy
 
 - This commit (base `28e6665`) adds a separate local PNG copy with a selected opaque rectangle. It explicitly overwrites the pixels rather than saving a removable overlay, keeps the original unmodified, and checks the decoded cover before publishing it to the originating chat.

@@ -197,6 +197,31 @@ public sealed class PrincipalRoleStore
         }
     }
 
+    internal CorporateDeviceAccessExplanation? ReviewCorporateDeviceAccess(
+        RemoteAccessService remote, CorporateDeviceAccessReview review)
+    {
+        if (!_corporate || remote.ObserveReviewedDevice(review) is not { } before) return null;
+        string principal = "device:" + review.PairingId;
+        CorporateDevicePolicyDecision decision;
+        lock (_gate)
+        {
+            if (!_healthy) decision = CorporateDevicePolicyDecision.UnreadablePolicy;
+            else decision = _items.FirstOrDefault(row => row.PrincipalId == principal)?.Role switch
+            {
+                null => CorporateDevicePolicyDecision.DefaultBlock,
+                PrincipalRoles.Blocked => CorporateDevicePolicyDecision.ExplicitBlock,
+                PrincipalRoles.Viewer => CorporateDevicePolicyDecision.ExplicitViewer,
+                PrincipalRoles.Operator => CorporateDevicePolicyDecision.ExplicitOperator,
+                _ => CorporateDevicePolicyDecision.Unknown
+            };
+        }
+        // Do not nest store locks. The same recorded expiry and registry
+        // revision must bracket the policy read; neither is a live connection.
+        if (decision == CorporateDevicePolicyDecision.Unknown || remote.ObserveReviewedDevice(review) != before)
+            return null;
+        return new(review.ReviewId, before.Expired, decision);
+    }
+
     private string RoleOfLocked(string principalId)
     {
         if (!_healthy || !ValidPrincipal(principalId)) return PrincipalRoles.Blocked;

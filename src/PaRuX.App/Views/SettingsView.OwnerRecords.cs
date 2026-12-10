@@ -95,6 +95,9 @@ namespace PaRuX.Views
         private StackPanel? _rolesList;
         private TextBlock? _rolesStatus;
         private long _rolesViewRevision;
+        private StackPanel? _rolesSection;
+        private long _rolesExplanationGeneration;
+        private readonly List<Action> _retireDeviceExplanations = new();
 
         /// <summary>Read-only access for a paired device: the owner picks, per device, between full access and looking only.</summary>
         private StackPanel BuildRolesSection()
@@ -104,6 +107,12 @@ namespace PaRuX.Views
                   "Scegli Operator, Viewer o Bloccato per ogni dispositivo abbinato. Le restrizioni API restano valide; in Corporate Viewer può leggere solo lo stato di base. Il ruolo del proprietario desktop non può essere modificato."),
                 out _rolesList, out _rolesStatus, "Settings_Roles",
                 (T("Refresh", "Aggiorna"), () => _ = RefreshRolesAsync()));
+            _rolesSection = section;
+            section.Unloaded += (_, _) => RetireDeviceExplanations();
+            section.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+            {
+                if (section.Visibility != Visibility.Visible) RetireDeviceExplanations();
+            });
             AutomationProperties.SetAutomationId(section, "Settings_Roles_Section");
             if (CorporateMode.IsActive)
                 section.Children.Add(BuildExpiredPairingReviewButton(section));
@@ -122,6 +131,8 @@ namespace PaRuX.Views
             long revision = Interlocked.Increment(ref _rolesViewRevision);
             bool IsCurrent() => revision == Interlocked.Read(ref _rolesViewRevision);
             // Old controls no longer represent the permission view being refreshed.
+            RetireDeviceExplanations();
+            _retireDeviceExplanations.Clear();
             _rolesList.Children.Clear();
             _rolesStatus.Text = T("Reading device access…", "Lettura dell’accesso dei dispositivi…");
             try
@@ -177,6 +188,8 @@ namespace PaRuX.Views
                     choice.SelectedIndex = current switch { PrincipalRoles.Operator => 0, PrincipalRoles.Viewer => 1, _ => 2 };
                     var controls = new StackPanel { Spacing = 4 };
                     controls.Children.Add(choice);
+                    Action<bool>? fenceExplanation = policy.Corporate
+                        ? AddDeviceAccessExplanation(controls, device, IsCurrent) : null;
                     Button? pinBlock = null;
                     if (LocalDeviceBlockPolicy.CanPin(policy, savedRole, device.Expired))
                     {
@@ -190,6 +203,7 @@ namespace PaRuX.Views
                         {
                             if (!IsCurrent() || !choice.IsEnabled || current != PrincipalRoles.Blocked) return;
                             choice.IsEnabled = blockButton.IsEnabled = false;
+                            fenceExplanation?.Invoke(true);
                             bool confirmed;
                             try
                             {
@@ -209,6 +223,7 @@ namespace PaRuX.Views
                     {
                         if (!IsCurrent() || !choice.IsEnabled || choice.SelectedItem is not ComboBoxItem { Tag: string role }) return;
                         choice.IsEnabled = false;
+                        fenceExplanation?.Invoke(true);
                         if (pinBlock != null) pinBlock.IsEnabled = false;
                         try
                         {
@@ -258,7 +273,14 @@ namespace PaRuX.Views
                             await RefreshRolesAsync(T("Could not confirm the role change.",
                                 "Impossibile confermare la modifica del ruolo."));
                         }
-                        finally { if (IsCurrent()) choice.IsEnabled = policy.StoreHealthy; }
+                        finally
+                        {
+                            if (IsCurrent())
+                            {
+                                choice.IsEnabled = policy.StoreHealthy;
+                                fenceExplanation?.Invoke(false);
+                            }
+                        }
                     };
                     Grid.SetColumn(controls, 1);
                     row.Children.Add(controls);
@@ -272,6 +294,108 @@ namespace PaRuX.Views
                 string failure = T("Could not read device access.", "Impossibile leggere l’accesso dei dispositivi.");
                 _rolesStatus.Text = currentNotice == null ? failure : currentNotice + " " + failure;
             }
+        }
+
+        private void RetireDeviceExplanations()
+        {
+            _rolesExplanationGeneration++;
+            foreach (Action retire in _retireDeviceExplanations) retire();
+        }
+
+        private Action<bool>? AddDeviceAccessExplanation(StackPanel controls, PairedDeviceInfo device, Func<bool> isCurrentRow)
+        {
+            string id = device.Id;
+            DateTime created = device.CreatedUtc;
+            if (_rolesSection is not { } section || !CorporateExpiredPairingInventory.IsCanonicalIdentifier(id)
+                || created == default || created.Kind != DateTimeKind.Utc) return null;
+            var review = new Button { Content = T("Explain access", "Spiega l’accesso") };
+            AutomationProperties.SetAutomationId(review, "Settings_Roles_ExplainDeviceAccess");
+            controls.Children.Add(review);
+            TextBlock? details = null;
+            long rowRevision = 0;
+            bool editing = false;
+            void Clear()
+            {
+                rowRevision++;
+                if (details is { } line)
+                {
+                    line.Text = string.Empty;
+                    line.Visibility = Visibility.Collapsed;
+                }
+            }
+            void Retire()
+            {
+                Clear();
+                review.IsEnabled = !editing;
+            }
+            _retireDeviceExplanations.Add(Retire);
+            review.Unloaded += (_, _) => Retire();
+            review.Click += async (_, _) =>
+            {
+                if (!review.IsEnabled || !review.IsLoaded || !isCurrentRow()
+                    || section.Visibility != Visibility.Visible) return;
+                Clear();
+                long expected = rowRevision, view = _rolesExplanationGeneration;
+                bool IsCurrent() => expected == rowRevision && view == _rolesExplanationGeneration
+                    && isCurrentRow() && review.IsLoaded && section.Visibility == Visibility.Visible;
+                review.IsEnabled = false;
+                var request = new CorporateDeviceAccessReview(Guid.NewGuid().ToString("N"), id, created);
+                string text;
+                try
+                {
+                    var result = await OwnerRecordsClient.Current.ReviewCorporateDeviceAsync(request, CancellationToken.None);
+                    text = result.Matches(request) ? DescribeDeviceAccessReview(result) : DeviceAccessReviewUnavailable();
+                }
+                catch (Exception) { text = DeviceAccessReviewUnavailable(); }
+                if (!IsCurrent())
+                {
+                    if (expected == rowRevision && isCurrentRow()) review.IsEnabled = true;
+                    return;
+                }
+                if (details is null)
+                {
+                    details = Line(text, 0.8);
+                    details.MaxWidth = 360;
+                    controls.Children.Add(details);
+                }
+                details.Text = text;
+                details.Visibility = Visibility.Visible;
+                review.IsEnabled = true;
+            };
+            return editPending =>
+            {
+                editing = editPending;
+                Retire();
+            };
+        }
+
+        private static string DeviceAccessReviewUnavailable() => T(
+            "This pairing or its policy could not be confirmed. Refresh Device Access to try again.",
+            "Impossibile confermare l’abbinamento o la sua policy. Aggiorna Accesso dei dispositivi per riprovare.");
+
+        private static string DescribeDeviceAccessReview(CorporateDeviceAccessExplanation result)
+        {
+            string policy = result.Decision switch
+            {
+                CorporateDevicePolicyDecision.UnreadablePolicy =>
+                    T("The role policy is unreadable. Remote access is denied.", "La policy dei ruoli non è leggibile. L’accesso remoto è negato."),
+                CorporateDevicePolicyDecision.DefaultBlock =>
+                    T("No explicit rule. Corporate denies access by default.", "Nessuna regola esplicita. Corporate nega l’accesso per impostazione predefinita."),
+                CorporateDevicePolicyDecision.ExplicitBlock =>
+                    T("A saved rule explicitly blocks this pairing.", "Una regola salvata blocca esplicitamente questo abbinamento."),
+                CorporateDevicePolicyDecision.ExplicitViewer =>
+                    T("Saved Viewer rule: basic status only, and existing restrictions still apply.", "Regola Viewer salvata: solo lo stato di base, con le restrizioni esistenti."),
+                CorporateDevicePolicyDecision.ExplicitOperator =>
+                    T("Saved Operator rule: only already permitted device actions; no desktop-owner access.",
+                        "Regola Operator salvata: solo le azioni già consentite al dispositivo, senza accesso da proprietario desktop."),
+                _ => DeviceAccessReviewUnavailable()
+            };
+            string limit = result.Expired
+                ? T("The recorded pairing has expired. A saved rule does not restore access. ",
+                    "L’abbinamento registrato è scaduto. Una regola salvata non ripristina l’accesso. ")
+                : string.Empty;
+            return limit + policy + " " + T("Recorded local policy, not a connection check.",
+                "Verifica della policy locale registrata, non della connessione.");
         }
 
         private sealed class AccessibleStackPanel : StackPanel

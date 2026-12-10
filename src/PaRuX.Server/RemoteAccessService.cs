@@ -484,7 +484,7 @@ public sealed class RemoteAccessService
     {
         lock (_gate)
         {
-            if (!CanReviewExpiredPairings()) return null;
+            if (!CanReviewPairingRegistry()) return null;
             var now = _utcNow();
             CorporateExpiredPairing[] rows = _document.Devices.Where(device => IsExpired(device, now))
                 .Select(device => new CorporateExpiredPairing(device.Id, device.Name, device.CreatedUtc))
@@ -505,7 +505,7 @@ public sealed class RemoteAccessService
         {
             if (!string.Equals(review.Revision, _pairingReviewRevision, StringComparison.Ordinal) ||
                 !CorporateExpiredPairingInventory.IsCanonicalIdentifier(review.Id) ||
-                !CanReviewExpiredPairings())
+                !CanReviewPairingRegistry())
                 return null;
 
             PairedDevice? selected = _document.Devices.SingleOrDefault(device => device.Id == review.Id);
@@ -522,7 +522,22 @@ public sealed class RemoteAccessService
         }
     }
 
-    private bool CanReviewExpiredPairings()
+    internal sealed record ReviewedDeviceObservation(string RegistryRevision, bool Expired);
+
+    internal ReviewedDeviceObservation? ObserveReviewedDevice(CorporateDeviceAccessReview review)
+    {
+        if (!review.IsValid()) return null;
+        lock (_gate)
+        {
+            if (!CanReviewPairingRegistry()) return null;
+            PairedDevice? selected = _document.Devices.SingleOrDefault(row => row.Id == review.PairingId);
+            if (selected == null || selected.CreatedUtc.Kind != DateTimeKind.Utc ||
+                selected.CreatedUtc != review.CreatedUtc) return null;
+            return new(_pairingReviewRevision, IsExpired(selected, _utcNow()));
+        }
+    }
+
+    private bool CanReviewPairingRegistry()
     {
         if (_unreadableReason is not null || _document.Devices.Count > CorporateExpiredPairingInventory.MaxPairings)
             return false;

@@ -52,6 +52,21 @@ namespace PaRuX.Services
             {
                 PrincipalId = principalId, Role = role, ExpectedCurrentRole = expectedCurrentRole
             }, ct);
+        private static readonly System.Text.Json.JsonSerializerOptions DeviceReviewJson =
+            new(System.Text.Json.JsonSerializerDefaults.Web) { AllowDuplicateProperties = false, MaxDepth = 4 };
+
+        public async Task<CorporateDeviceAccessExplanation> ReviewCorporateDeviceAsync(
+            CorporateDeviceAccessReview review, CancellationToken ct)
+        {
+            using HttpRequestMessage request = await Build(HttpMethod.Post, "/api/v2/roles/review-device", review, ct).ConfigureAwait(false);
+            using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (response.StatusCode != System.Net.HttpStatusCode.OK)
+                throw new LocalAiException("Device access explanation unavailable.");
+            await response.Content.LoadIntoBufferAsync(1024, ct).ConfigureAwait(false);
+            return await response.Content.ReadFromJsonAsync<CorporateDeviceAccessExplanation>(DeviceReviewJson, ct).ConfigureAwait(false)
+                ?? throw new LocalAiException("Device access explanation unavailable.");
+        }
+
         public Task<RemoteAccessStatus> RemoteStatusAsync(CancellationToken ct) => Get<RemoteAccessStatus>("/api/v1/remote/status", ct);
 
         public Task<XInputShimStatus> XInputShimStatusAsync(CancellationToken ct) => Get<XInputShimStatus>("/api/v1/gaming/xinput-shim", ct);
