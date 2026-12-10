@@ -3,6 +3,7 @@ using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -23,17 +24,21 @@ public sealed partial class ChatView
     private static bool IsChatCropSource(ChatAttachment source) =>
         source.MediaType is "image/png" or "image/jpeg";
 
-    private async Task ShowChatImageCropAsync(Conversation owner, ChatAttachment source)
+    private async Task ShowChatImageCropAsync(Conversation owner, ChatAttachment source, bool opaqueCover = false)
     {
         ChatSession session = ChatSession.Current;
         if (session.IsBusy || !session.CanEditChatMedia(owner, source) || !IsChatCropSource(source) || XamlRoot is not { } root) return;
         string selectedPath = source.LocalPath;
+        using var coverScope = opaqueCover ? new ImageTransformScope(this, root, session, owner, source, selectedPath) : null;
         try
         {
+            if (coverScope is not null && !coverScope.IsCurrent()) return;
             if (!Path.IsPathFullyQualified(selectedPath)) throw new InvalidDataException("A local image path is required.");
             string path = Path.GetFullPath(selectedPath);
             if (path.StartsWith(@"\\", StringComparison.Ordinal) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException("Redirected or network images are not cropped here.");
+                throw new InvalidDataException("Redirected or network images are not edited here.");
+            if (opaqueCover && new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+                throw new InvalidDataException("Opaque cover requires an ordinary local image volume.");
             for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
                 if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
                     throw new InvalidDataException("The selected source directory is redirected.");
@@ -50,6 +55,13 @@ public sealed partial class ChatView
                 || !ChatImageCropGeometry.IsSupportedSize((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight))
                 throw new InvalidDataException("Image dimensions exceed the crop limit.");
             int width = (int)decoder.OrientedPixelWidth, height = (int)decoder.OrientedPixelHeight;
+            if (coverScope is not null && !ChatImageOpaqueCover.SupportsSize(width, height))
+            {
+                if (coverScope.IsCurrent())
+                    ShowTransientStatus(T("Opaque cover supports images up to 8.5 million pixels.",
+                        "L’oscuramento supporta immagini fino a 8,5 milioni di pixel."));
+                return;
+            }
             var provider = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                 new BitmapTransform(), ExifOrientationMode.RespectExifOrientation, ColorManagementMode.DoNotColorManage);
             byte[] original = provider.DetachPixelData();
@@ -72,6 +84,7 @@ public sealed partial class ChatView
             var border = new Rectangle
             {
                 Stroke = new SolidColorBrush(Microsoft.UI.Colors.Orange), StrokeThickness = 2,
+                Fill = opaqueCover ? new SolidColorBrush(Microsoft.UI.Colors.Black) : null,
                 IsHitTestVisible = false, Visibility = Visibility.Collapsed
             };
             var ovalBorder = new Ellipse
@@ -100,8 +113,11 @@ public sealed partial class ChatView
                     "Fuori dalla modalità Gaming, attiva questa opzione per trascinare il ritaglio senza ridimensionarlo, oppure usa qui le frecce per spostarlo di un pixel originale."));
             var info = new TextBlock
             {
-                Text = T("Drag to choose a region. A new copy stays in this chat; the original is untouched.",
-                    "Trascina per selezionare un’area. La copia resta in questa chat; l’originale non cambia."),
+                Text = opaqueCover
+                    ? T("Drag a rectangle or enter exact pixels. The selected pixels become solid black in a separate PNG, not a removable overlay. The original is untouched.",
+                        "Trascina un rettangolo o inserisci i pixel esatti. I pixel selezionati diventano neri in un PNG separato, non in una sovrapposizione rimovibile. L’originale non cambia.")
+                    : T("Drag to choose a region. A new copy stays in this chat; the original is untouched.",
+                        "Trascina per selezionare un’area. La copia resta in questa chat; l’originale non cambia."),
                 TextWrapping = TextWrapping.Wrap
             };
             var fields = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
@@ -118,14 +134,24 @@ public sealed partial class ChatView
             var content = new StackPanel { Spacing = 8 };
             content.Children.Add(new Viewbox { MaxWidth = previewWidth, MaxHeight = previewHeight, Child = canvas });
             content.Children.Add(info);
+            if (opaqueCover)
+                content.Children.Add(new TextBlock
+                {
+                    Text = T("Only the black rectangle is covered. Review the rest of the copy before sharing.",
+                        "Viene oscurato solo il rettangolo nero. Controlla il resto della copia prima di condividerla."),
+                    TextWrapping = TextWrapping.Wrap
+                });
             var presetHeading = new TextBlock { Text = T("Centered crop presets", "Ritagli centrati"), TextWrapping = TextWrapping.Wrap };
             var presets = new[] {
                 (Button: Preset("1:1", "Square", "Quadrato"), Area: ChatImageCropGeometry.CenteredAspect(width, height, 1, 1)),
                 (Button: Preset("16:9", "Landscape", "Orizzontale"), Area: ChatImageCropGeometry.CenteredAspect(width, height, 16, 9)),
                 (Button: Preset("9:16", "Portrait", "Verticale"), Area: ChatImageCropGeometry.CenteredAspect(width, height, 9, 16))
             };
-            content.Children.Add(presetHeading);
-            content.Children.Add(ArrangeImageViewerCommands(3, presets[0].Button, presets[1].Button, presets[2].Button));
+            if (!opaqueCover)
+            {
+                content.Children.Add(presetHeading);
+                content.Children.Add(ArrangeImageViewerCommands(3, presets[0].Button, presets[1].Button, presets[2].Button));
+            }
             var customAspect = new TextBox
             {
                 Header = T("Custom aspect ratio", "Proporzioni personalizzate"),
@@ -141,9 +167,12 @@ public sealed partial class ChatView
                 IsEnabled = false
             };
             AutomationProperties.SetAutomationId(applyAspect, "Chat_ImageCrop_ApplyAspect");
-            content.Children.Add(customAspect);
-            content.Children.Add(applyAspect);
-            if (ChatImageRegionPixels.Supports(width, height, new ChatImageCropBounds(0, 0, 1, 1)))
+            if (!opaqueCover)
+            {
+                content.Children.Add(customAspect);
+                content.Children.Add(applyAspect);
+            }
+            if (!opaqueCover && ChatImageRegionPixels.Supports(width, height, new ChatImageCropBounds(0, 0, 1, 1)))
             {
                 content.Children.Add(oval);
                 content.Children.Add(lasso);
@@ -152,10 +181,13 @@ public sealed partial class ChatView
             content.Children.Add(exact);
             var dialog = new ContentDialog
             {
-                XamlRoot = root, Title = T("Select image area", "Seleziona un’area dell’immagine"),
+                XamlRoot = root, Title = opaqueCover ? T("Cover part of an image copy", "Oscura una parte della copia")
+                    : T("Select image area", "Seleziona un’area dell’immagine"),
                 Content = new ScrollViewer { Content = content, MaxHeight = 490 },
-                PrimaryButtonText = T("Save cropped copy", "Salva copia ritagliata"),
-                SecondaryButtonText = T("Local AI edit", "Modifica con IA locale"), IsSecondaryButtonEnabled = false,
+                PrimaryButtonText = opaqueCover ? T("Save covered copy", "Salva copia oscurata")
+                    : T("Save cropped copy", "Salva copia ritagliata"),
+                SecondaryButtonText = opaqueCover ? string.Empty : T("Local AI edit", "Modifica con IA locale"),
+                IsSecondaryButtonEnabled = false,
                 CloseButtonText = T("Cancel", "Annulla"), IsPrimaryButtonEnabled = false,
                 DefaultButton = ContentDialogButton.Close
             };
@@ -279,11 +311,17 @@ public sealed partial class ChatView
                 RestoreUncommittedSelection();
             };
 
-            ContentDialogResult choice = await dialog.ShowAsync();
+            ContentDialogResult choice = coverScope is null ? await dialog.ShowAsync() : await coverScope.ShowAsync(dialog);
             ChatImageCropBounds? reviewed = lasso.IsChecked == true && reviewedLasso is not null
                 ? ChatImageRegionPixels.LassoBounds(width, height, reviewedLasso) : ReadFields();
             if (pointerId.HasValue || reviewed is not { } area
                 || (lasso.IsChecked == true && reviewedLasso is null) || !CanEditSelection()) return;
+            if (coverScope is not null)
+            {
+                if (choice == ContentDialogResult.Primary && coverScope.IsCurrent())
+                    await SaveCoveredCopyAsync(coverScope, session, owner, source, selectedPath, original, width, height, area);
+                return;
+            }
             if (choice == ContentDialogResult.Secondary)
             {
                 await EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area, oval.IsChecked == true, reviewedLasso);
@@ -309,7 +347,8 @@ public sealed partial class ChatView
                 && ReferenceEquals(session.Conversation, owner) && ReferenceEquals(XamlRoot, root)
                 && string.Equals(source.LocalPath, selectedPath, StringComparison.Ordinal);
 
-            bool CanEditSelection() => ObservesOriginalSelection() && session.CanEditChatMedia(owner, source, selectedPath);
+            bool CanEditSelection() => ObservesOriginalSelection() && session.CanEditChatMedia(owner, source, selectedPath)
+                && (coverScope is null || coverScope.IsCurrent());
 
             bool CanMoveSelection() => oval.IsChecked != true && lasso.IsChecked != true
                 && !GamingManager.Current.IsActive && CanEditSelection();
@@ -434,7 +473,7 @@ public sealed partial class ChatView
                 ovalBorder.Visibility = area.HasValue && useOval ? Visibility.Visible : Visibility.Collapsed;
                 lassoBorder.Visibility = area.HasValue && useLasso ? Visibility.Visible : Visibility.Collapsed;
                 dialog.IsPrimaryButtonEnabled = area.HasValue && !pointerId.HasValue && !useOval && !useLasso;
-                dialog.IsSecondaryButtonEnabled = area is { } region && !pointerId.HasValue
+                dialog.IsSecondaryButtonEnabled = !opaqueCover && area is { } region && !pointerId.HasValue
                     && ChatImageRegionPixels.Supports(width, height, region) && !GamingManager.Current.IsActive;
                 if (area is not { } rectangle)
                 {
@@ -457,11 +496,49 @@ public sealed partial class ChatView
                 info.Text = FormattableString.Invariant($"{rectangle.Width} × {rectangle.Height} px");
             }
         }
+        catch (OperationCanceledException) when (coverScope?.Token.IsCancellationRequested == true) { }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            Log.Write("Local image crop failed: " + ex.GetType().Name);
-            ShowTransientStatus(T("This image could not be cropped locally.", "Non è stato possibile ritagliare questa immagine in locale."));
+            if (coverScope is not null && !coverScope.IsCurrent()) return;
+            Log.Write((opaqueCover ? "Local image cover failed: " : "Local image crop failed: ") + ex.GetType().Name);
+            ShowTransientStatus(opaqueCover
+                ? T("The covered copy could not be verified or saved.", "Non è stato possibile verificare o salvare la copia oscurata.")
+                : T("This image could not be cropped locally.", "Non è stato possibile ritagliare questa immagine in locale."));
         }
+    }
+
+    private async Task SaveCoveredCopyAsync(ImageTransformScope scope, ChatSession session, Conversation owner, ChatAttachment source,
+        string selectedPath, byte[] original, int width, int height, ChatImageCropBounds area)
+    {
+        CancellationToken ct = scope.Token;
+        if (!scope.IsCurrent()) return;
+        byte[] covered = await Task.Run(() => ChatImageOpaqueCover.CopyCoveredBgra(original, width, height, area, ct), ct);
+        if (!scope.IsCurrent()) return;
+        using var output = new MemoryStream();
+        using (var outputStream = output.AsRandomAccessStream())
+        {
+            // Encode just the reconstructed pixels; do not copy source metadata or layers.
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outputStream);
+            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                (uint)width, (uint)height, 96, 96, covered);
+            await encoder.FlushAsync();
+            if (!scope.IsCurrent()) return;
+            outputStream.Seek(0);
+            BitmapDecoder check = await BitmapDecoder.CreateAsync(outputStream);
+            if (check.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
+                || check.PixelWidth != (uint)width || check.PixelHeight != (uint)height)
+                throw new InvalidDataException("The covered copy did not match the selected image.");
+            var pixels = await check.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            if (!scope.IsCurrent()) return;
+            byte[] decoded = pixels.DetachPixelData();
+            if (!await Task.Run(() => ChatImageOpaqueCover.HasExactOpaqueCover(decoded, width, height, area, ct), ct))
+                throw new InvalidDataException("The covered area is not opaque black in the saved pixels.");
+        }
+        if (!scope.IsCurrent()) return;
+        if (!await session.SaveOpaqueCoveredImageCopyAsync(owner, source, selectedPath, output.ToArray(), ct)
+            && scope.IsCurrent())
+            ShowTransientStatus(T("The covered copy was not added to this chat.", "La copia oscurata non è stata aggiunta alla chat."));
     }
 }

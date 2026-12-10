@@ -24,6 +24,13 @@ public sealed partial class ChatSession
                     $"Copia ritagliata: {area.Width} × {area.Height} px. L’originale è invariato."),
             regionEdit, CancellationToken.None);
 
+    internal Task<bool> SaveOpaqueCoveredImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
+        byte[] png, CancellationToken ct) =>
+        SaveChatImageCopyAsync(owner, source, selectedPath, png, "covered-",
+            T("Saved an opaque cover in a separate image copy. The original is unchanged; review the rest of the copy before sharing.",
+                "Area oscurata in una copia separata. L’originale è invariato: controlla il resto della copia prima di condividerla."),
+            requireGamingIdle: true, ct: ct);
+
     internal Task<bool> SaveTransformedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, int width, int height, bool rotated, bool mirrored, bool grayscale, CancellationToken ct)
     {

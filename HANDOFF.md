@@ -1,3 +1,8 @@
+## 2026-12-10 -- Cover selected image pixels in a verified separate Chat copy
+
+- This commit (base `28e6665`) adds a separate local PNG copy with a selected opaque rectangle. It explicitly overwrites the pixels rather than saving a removable overlay, keeps the original unmodified, and checks the decoded cover before publishing it to the originating chat.
+- Ten named BGRA/source-scope checks and seven plan contracts passed. Three changed app sources parsed; native WinUI, WIC, filesystem publication and real image review: NOT RUN.
+
 ## 2026-12-10 -- Reserve the research passage quota for eligible evidence
 
 - This commit (base `918fe8e`) applies the existing older-whole-sentence exclusion before the bounded per-page quota. A genuine recent update behind 24 archive quotations now keeps its exact source, and a still-fresh legacy receipt is not silently rebound.

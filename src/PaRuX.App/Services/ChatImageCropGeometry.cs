@@ -151,3 +151,48 @@ internal static class ChatImageCropGeometry
         return cropped;
     }
 }
+
+/// <summary>Physically overwrites the selected BGRA pixels in a bounded, separate image buffer.</summary>
+internal static class ChatImageOpaqueCover
+{
+    internal const int MaximumPixels = 8_500_000;
+
+    internal static bool SupportsSize(int width, int height) =>
+        ChatImageCropGeometry.IsSupportedSize(width, height) && (long)width * height <= MaximumPixels;
+
+    private static bool Valid(ReadOnlySpan<byte> pixels, int width, int height, ChatImageCropBounds area) =>
+        SupportsSize(width, height) && ChatImageCropGeometry.IsInside(width, height, area) && pixels.Length == width * height * 4;
+
+    internal static byte[] CopyCoveredBgra(ReadOnlySpan<byte> source, int width, int height, ChatImageCropBounds area,
+        System.Threading.CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!Valid(source, width, height, area)) throw new ArgumentException("The opaque cover selection is invalid.");
+        byte[] copy = source.ToArray();
+        for (int y = area.Y; y < area.Y + area.Height; y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            Span<byte> row = copy.AsSpan((y * width + area.X) * 4, area.Width * 4);
+            row.Clear();
+            for (int i = 3; i < row.Length; i += 4) row[i] = 255;
+        }
+        ct.ThrowIfCancellationRequested();
+        return copy;
+    }
+
+    internal static bool HasExactOpaqueCover(ReadOnlySpan<byte> output, int width, int height, ChatImageCropBounds area,
+        System.Threading.CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!Valid(output, width, height, area)) return false;
+        for (int y = area.Y; y < area.Y + area.Height; y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            ReadOnlySpan<byte> row = output.Slice((y * width + area.X) * 4, area.Width * 4);
+            for (int i = 0; i < row.Length; i += 4)
+                if ((row[i] | row[i + 1] | row[i + 2]) != 0 || row[i + 3] != 255) return false;
+        }
+        ct.ThrowIfCancellationRequested();
+        return true;
+    }
+}
