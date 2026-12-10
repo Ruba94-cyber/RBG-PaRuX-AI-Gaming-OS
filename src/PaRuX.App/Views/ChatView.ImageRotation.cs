@@ -47,21 +47,21 @@ public sealed partial class ChatView
             if (path.StartsWith(@"\\", StringComparison.Ordinal)
                 || new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)
                 || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException("Redirected or network images are not rotated here.");
+                throw new InvalidDataException("Redirected or network images cannot be rotated or mirrored here.");
             for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
                 if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
                     throw new InvalidDataException("The selected image directory is redirected.");
 
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (file.Length is <= 0 or > 32L * 1024 * 1024) throw new InvalidDataException("Image exceeds the rotation limit.");
+            if (file.Length is <= 0 or > 32L * 1024 * 1024) throw new InvalidDataException("Image exceeds the transform limit.");
             using var stream = file.AsRandomAccessStream();
             BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
             if (decoder.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
                 && decoder.DecoderInformation.CodecId != BitmapDecoder.JpegDecoderId)
-                throw new InvalidDataException("Rotation supports PNG and JPEG files.");
+                throw new InvalidDataException("Image transforms support PNG and JPEG files.");
             if (decoder.OrientedPixelWidth > int.MaxValue || decoder.OrientedPixelHeight > int.MaxValue
                 || !ChatImageCropGeometry.IsSupportedSize((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight))
-                throw new InvalidDataException("Image dimensions exceed the rotation limit.");
+                throw new InvalidDataException("Image dimensions exceed the transform limit.");
 
             int width = (int)decoder.OrientedPixelWidth, height = (int)decoder.OrientedPixelHeight;
             if (!StillAllowed()) return;
@@ -92,30 +92,37 @@ public sealed partial class ChatView
             var right = new Button { Content = T("Rotate right", "Ruota a destra") };
             AutomationProperties.SetAutomationId(left, "Chat_ImageRotation_Left");
             AutomationProperties.SetAutomationId(right, "Chat_ImageRotation_Right");
+            var mirror = new CheckBox { Content = T("Mirror left to right", "Specchia da sinistra a destra") };
+            AutomationProperties.SetAutomationId(mirror, "Chat_ImageRotation_MirrorHorizontal");
             var content = new StackPanel { Spacing = 8, MaxWidth = 440 };
             content.Children.Add(image);
             content.Children.Add(ArrangeImageViewerCommands(2, left, right));
+            content.Children.Add(mirror);
             content.Children.Add(details);
             var dialog = new ContentDialog
             {
-                Title = T("Rotate an image copy", "Ruota una copia dell’immagine"),
+                Title = T("Rotate or mirror an image copy", "Ruota o specchia una copia dell’immagine"),
                 XamlRoot = root,
                 Content = new ScrollViewer { Content = content, MaxHeight = 450 },
-                PrimaryButtonText = T("Save rotated copy", "Salva copia ruotata"),
+                PrimaryButtonText = T("Save image copy", "Salva copia dell’immagine"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close
             };
             AutomationProperties.SetAutomationId(dialog, "Chat_ImageRotation_Dialog");
             left.Click += (_, _) => Step(3);
             right.Click += (_, _) => Step(1);
+            mirror.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
+            mirror.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
             Refresh();
             if (!StillAllowed()) return;
             showing = dialog;
             ContentDialogResult choice = await dialog.ShowAsync();
             showing = null;
-            if (choice != ContentDialogResult.Primary || turns == 0 || !StillAllowed()) return;
+            int acceptedTurns = turns;
+            bool acceptedMirror = mirror.IsChecked == true;
+            if (choice != ContentDialogResult.Primary || (acceptedTurns == 0 && !acceptedMirror) || !StillAllowed()) return;
 
-            var result = await Task.Run(() => ChatImageQuarterTurn.CopyBgra(original, width, height, turns, ct), ct);
+            var result = await Task.Run(() => ChatImageQuarterTurn.CopyBgra(original, width, height, acceptedTurns, ct, acceptedMirror), ct);
             if (!StillAllowed()) return;
             using var output = new MemoryStream();
             using (var outputStream = output.AsRandomAccessStream())
@@ -124,10 +131,17 @@ public sealed partial class ChatView
                 encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                     (uint)result.Width, (uint)result.Height, 96, 96, result.Pixels);
                 await encoder.FlushAsync();
+                if (!StillAllowed()) return;
+                outputStream.Seek(0);
+                BitmapDecoder savedCopy = await BitmapDecoder.CreateAsync(outputStream);
+                if (savedCopy.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
+                    || savedCopy.OrientedPixelWidth != (uint)result.Width || savedCopy.OrientedPixelHeight != (uint)result.Height)
+                    throw new InvalidDataException("The generated image copy did not match its reviewed dimensions.");
             }
             if (!StillAllowed()) return;
-            if (!await session.SaveRotatedImageCopyAsync(owner, source, selectedPath, output.ToArray(), result.Width, result.Height, ct))
-                ShowTransientStatus(T("The rotated copy was not added to this chat.", "La copia ruotata non è stata aggiunta alla chat."));
+            if (!await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),
+                result.Width, result.Height, acceptedTurns != 0, acceptedMirror, ct))
+                ShowTransientStatus(T("The image copy was not added to this chat.", "La copia dell’immagine non è stata aggiunta alla chat."));
 
             void Step(int delta)
             {
@@ -138,9 +152,10 @@ public sealed partial class ChatView
 
             void Refresh()
             {
-                var preview = turns == 0
+                bool mirrored = mirror.IsChecked == true;
+                var preview = turns == 0 && !mirrored
                     ? (Pixels: thumbnail, Width: previewWidth, Height: previewHeight)
-                    : ChatImageQuarterTurn.CopyBgra(thumbnail, previewWidth, previewHeight, turns);
+                    : ChatImageQuarterTurn.CopyBgra(thumbnail, previewWidth, previewHeight, turns, mirrorHorizontally: mirrored);
                 var bitmap = new WriteableBitmap(preview.Width, preview.Height);
                 using (Stream pixels = bitmap.PixelBuffer.AsStream())
                     pixels.Write(preview.Pixels, 0, preview.Pixels.Length);
@@ -150,14 +165,14 @@ public sealed partial class ChatView
                 int outputHeight = (turns & 1) == 0 ? height : width;
                 details.Text = T($"{turns * 90}° clockwise · {outputWidth} × {outputHeight} px. The original is unchanged.",
                     $"{turns * 90}° in senso orario · {outputWidth} × {outputHeight} px. L’originale non cambia.");
-                dialog.IsPrimaryButtonEnabled = turns != 0;
+                dialog.IsPrimaryButtonEnabled = turns != 0 || mirrored;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
             or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            ShowTransientStatus(T("This image could not be rotated locally.", "Non è stato possibile ruotare l’immagine in locale."));
+            ShowTransientStatus(T("This image could not be rotated or mirrored locally.", "Non è stato possibile ruotare o specchiare l’immagine in locale."));
         }
         finally
         {

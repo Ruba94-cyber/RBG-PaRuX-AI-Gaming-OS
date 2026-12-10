@@ -24,12 +24,21 @@ public sealed partial class ChatSession
                     $"Copia ritagliata: {area.Width} × {area.Height} px. L’originale è invariato."),
             regionEdit, CancellationToken.None);
 
-    internal Task<bool> SaveRotatedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
-        byte[] png, int width, int height, CancellationToken ct) => SaveChatImageCopyAsync(
-            owner, source, selectedPath, png, "rotate-",
-            T($"Rotated copy: {width} × {height} px. The original is unchanged.",
-                $"Copia ruotata: {width} × {height} px. L’originale è invariato."),
+    internal Task<bool> SaveTransformedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
+        byte[] png, int width, int height, bool rotated, bool mirrored, CancellationToken ct)
+    {
+        if (!rotated && !mirrored) return Task.FromResult(false);
+        string kind = (rotated, mirrored) switch
+        {
+            (true, true) => T("Rotated and mirrored copy", "Copia ruotata e specchiata"),
+            (false, true) => T("Mirrored copy", "Copia specchiata"),
+            _ => T("Rotated copy", "Copia ruotata")
+        };
+        return SaveChatImageCopyAsync(owner, source, selectedPath, png, mirrored ? "mirror-" : "rotate-",
+            T($"{kind}: {width} × {height} px. The original is unchanged.",
+                $"{kind}: {width} × {height} px. L’originale è invariato."),
             requireGamingIdle: true, ct: ct);
+    }
 
     private async Task<bool> SaveChatImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, string prefix, string notice, bool requireGamingIdle, CancellationToken ct)

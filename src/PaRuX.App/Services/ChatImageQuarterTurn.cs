@@ -7,7 +7,7 @@ namespace PaRuX.Services;
 internal static class ChatImageQuarterTurn
 {
     internal static (byte[] Pixels, int Width, int Height) CopyBgra(
-        byte[] source, int width, int height, int clockwiseTurns, CancellationToken ct = default)
+        byte[] source, int width, int height, int clockwiseTurns, CancellationToken ct = default, bool mirrorHorizontally = false)
     {
         ct.ThrowIfCancellationRequested();
         if (!ChatImageCropGeometry.IsSupportedSize(width, height)
@@ -24,12 +24,14 @@ internal static class ChatImageQuarterTurn
             int offset = y * destinationWidth;
             for (int x = 0; x < destinationWidth; x++)
             {
+                // Mirror in the displayed frame, after applying the selected rotation.
+                int rotatedX = mirrorHorizontally ? destinationWidth - 1 - x : x;
                 int from = clockwiseTurns switch
                 {
-                    1 => (height - 1 - x) * width + y,
-                    2 => (height - 1 - y) * width + width - 1 - x,
-                    3 => x * width + width - 1 - y,
-                    _ => offset + x
+                    1 => (height - 1 - rotatedX) * width + y,
+                    2 => (height - 1 - y) * width + width - 1 - rotatedX,
+                    3 => rotatedX * width + width - 1 - y,
+                    _ => offset + rotatedX
                 };
                 output[offset + x] = input[from];
             }

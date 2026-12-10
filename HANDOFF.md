@@ -1,3 +1,15 @@
+## 2026-12-10 -- Mirror an image preview before saving a separate copy
+
+- This commit (base `9f40281e`) adds a horizontal mirror
+  after the selected quarter-turn, with no interpolation,
+  no file change to the original and no model call. The same
+  owned source, chat and Gaming/cancellation checks remain.
+  The new PNG is reopened to verify format and dimensions.
+- 38 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Nine isolated exact pixel
+  and cancellation cases also passed. Native WinUI, EXIF,
+  bitmap encode/decode and save/reopen are NOT RUN.
+
 ## 2026-12-10 -- Stop Model Hub metadata when Internet consent changes
 
 - This commit (base `2497e633`) scopes the existing model
