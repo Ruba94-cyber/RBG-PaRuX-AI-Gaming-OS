@@ -1,3 +1,16 @@
+## 2026-12-10 -- Preserve a restrictive tag beyond the stored discovery prefix
+
+- This commit (base `3018a51`) validates the entire
+  bounded publisher tag list before classification. It
+  retains an actual trailing restrictive marker within
+  existing storage limits. Malformed explicit lookup
+  still gives its established error; broad discovery can
+  keep unrelated offers. Licence and AUTO are unchanged.
+- Nineteen explicitly named canned-transport checks and
+  seven plan contracts passed. Six cases failed on baseline.
+  Two sources parsed. No live publisher, Core or Windows
+  model verification was run.
+
 ## 2026-12-10 -- Record exact inputs to the isolated sound-to-video preflight
 
 - This commit (base `58e0d2e`) prints a path-free receipt

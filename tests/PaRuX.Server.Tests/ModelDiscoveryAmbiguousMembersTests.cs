@@ -143,6 +143,67 @@ public sealed class ModelDiscoveryAmbiguousMembersTests
         Assert.Equal(Hash, row.DeclaredSha256);
     }
 
+    [Theory]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(64)]
+    public async Task Discovery_keeps_a_declared_lane_marker_outside_the_stored_tag_prefix(int position)
+    {
+        string[] tags = Enumerable.Repeat("plain", 64).ToArray();
+        // Keep the published license unchanged while preserving the original declared tag.
+        tags[position - 1] = "uncensored";
+        using var http = new HttpClient(new InertHandler(_ => WithTags(tags)));
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        var row = Assert.Single(await provider.DiscoverExplicitAsync(["org/safe"], CancellationToken.None));
+
+        Assert.Equal(32, row.DeclaredTags.Count);
+        Assert.Contains("uncensored", row.DeclaredTags);
+        Assert.Equal(ModelLaneClassifier.Uncensored,
+            ModelLaneClassifier.Assign(row.RepoId, row.RepoFilePath, row.DeclaredTags).Lane);
+        Assert.Equal("apache-2.0", row.DeclaredLicense);
+    }
+
+    [Theory]
+    [InlineData("oversized")]
+    [InlineData("bad-shape")]
+    [InlineData("bad-item")]
+    [InlineData("bad-unicode")]
+    public async Task Invalid_discovery_tags_refuse_that_repo_without_hiding_an_independent_offer(string variant)
+    {
+        string[] oversized = Enumerable.Repeat("plain", 65).ToArray();
+        oversized[^1] = "uncensored";
+        string tags = variant switch
+        {
+            "oversized" => System.Text.Json.JsonSerializer.Serialize(oversized),
+            "bad-shape" => """{"unexpected":"plain"}""",
+            "bad-item" => """["plain",42]""",
+            "bad-unicode" => """["plain","\uD800"]""",
+            _ => throw new ArgumentOutOfRangeException(nameof(variant))
+        };
+        using var http = new HttpClient(new InertHandler(uri => uri.AbsolutePath switch
+        {
+            "/api/models" => """[{"id":"org/invalid"},{"id":"org/safe"}]""",
+            "/api/models/org/invalid" => WithRawTags(tags).Replace("org/safe", "org/invalid", StringComparison.Ordinal),
+            "/api/models/org/safe" => WithTags(Enumerable.Repeat("plain", 64).ToArray()),
+            _ => throw new InvalidOperationException("Unexpected canned route.")
+        }));
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        var refusal = await Assert.ThrowsAsync<ModelDiscoveryFetchException>(() =>
+            provider.DiscoverExplicitAsync(["org/invalid"], CancellationToken.None));
+        Assert.Equal("invalid_repository_details", refusal.Code);
+        var row = Assert.Single(await provider.DiscoverAsync(CancellationToken.None));
+        Assert.Equal("org/safe", row.RepoId);
+        Assert.Equal(ModelLaneClassifier.Standard,
+            ModelLaneClassifier.Assign(row.RepoId, row.RepoFilePath, row.DeclaredTags).Lane);
+    }
+
+    private static string WithTags(string[] tags) => WithRawTags(System.Text.Json.JsonSerializer.Serialize(tags));
+
+    private static string WithRawTags(string json) => ValidDetails.Replace("\"siblings\":",
+        "\"tags\":" + json + ",\"siblings\":", StringComparison.Ordinal);
+
     private static string Fill(string input) => input.Replace("ALT_HASH", SecondHash, StringComparison.Ordinal)
         .Replace("HASH", Hash, StringComparison.Ordinal).Replace("REV", Revision, StringComparison.Ordinal)
         .Replace("ALT", SecondRevision, StringComparison.Ordinal);

@@ -177,13 +177,23 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             return;
         }
 
-        List<string> tags = root.TryGetProperty("tags", out JsonElement tagArray)
-            && tagArray.ValueKind == JsonValueKind.Array
-            ? tagArray.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String)
-                .Select(t => t.GetString()).Where(t => t is { Length: > 0 and <= 128 })
-                .Take(32).Select(t => t!).ToList()
-            : new List<string>();
-        string? license = ExtractLicense(root, tags);
+        var tags = new List<string>();
+        if (root.TryGetProperty("tags", out JsonElement tagArray)
+            && !TryReadCompleteTags(tagArray, tags))
+        {
+            // Lane classification must not use a prefix of an unproved tag list.
+            throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
+        }
+        List<string> storedTags = tags.Take(32).ToList();
+        string? license = ExtractLicense(root, storedTags);
+        // Keep the existing on-disk tag bound and original declared evidence. A valid
+        // lane marker beyond the storage prefix must never become a Standard offer.
+        if (tags.Count > storedTags.Count && ModelLaneClassifier.Assign(null, null, storedTags).Lane == ModelLaneClassifier.Standard)
+        {
+            string? laneTag = tags.Skip(storedTags.Count).FirstOrDefault(tag =>
+                ModelLaneClassifier.Assign(null, null, [tag]).Lane != ModelLaneClassifier.Standard);
+            if (laneTag is not null) storedTags[^1] = laneTag;
+        }
         string? pipeline = ReadString(root, "pipeline_tag", 128);
         string? publishedDate = ReadString(root, "lastModified", 64);
         DateTime? publisherUpdated = publishedDate is not null
@@ -199,11 +209,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (architecture is not null && !System.Text.RegularExpressions.Regex.IsMatch(architecture, "^[a-z0-9][a-z0-9._-]{1,63}$")) architecture = null;
         if (required && (root.TryGetProperty("cardData", out JsonElement card) &&
                 (card.ValueKind != JsonValueKind.Object || !IsOptionalLicense(card))
-            || !IsOptionalString(root, "pipeline_tag", 128)
-            || root.TryGetProperty("tags", out JsonElement strictTags) &&
-                (strictTags.ValueKind != JsonValueKind.Array ||
-                 strictTags.EnumerateArray().Take(MaxTagsPerRepository).Any(tag => tag.ValueKind != JsonValueKind.String ||
-                     tag.GetString() is not { Length: > 0 and <= 128 }))))
+            || !IsOptionalString(root, "pipeline_tag", 128)))
             throw new ModelDiscoveryFetchException("invalid_repository_details");
         int before = candidates.Count;
         var seenGgufPaths = new HashSet<string>(StringComparer.Ordinal);
@@ -249,7 +255,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 Key = ModelDiscoveryIdentity.Key(repoId, revision, path),
                 RepoId = repoId, Revision = revision, RepoFilePath = path,
                 PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repoId, revision, path),
-                DeclaredLicense = license, DeclaredPipelineTag = pipeline, DeclaredArchitecture = architecture, DeclaredTags = tags.ToList(),
+                DeclaredLicense = license, DeclaredPipelineTag = pipeline, DeclaredArchitecture = architecture, DeclaredTags = storedTags.ToList(),
                 DeclaredSizeBytes = size, DeclaredSha256 = sha256 ?? oid,
                 PublisherUpdatedUtc = publisherUpdated, PublisherDownloads = publisherDownloads,
                 PublicUngatedVerified = publicUngatedVerified
@@ -257,6 +263,22 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         }
         if (required && candidates.Count == before)
             throw new ModelDiscoveryFetchException("no_safe_gguf_candidate");
+    }
+
+    private static bool TryReadCompleteTags(JsonElement tags, List<string> result)
+    {
+        if (tags.ValueKind != JsonValueKind.Array || tags.GetArrayLength() > MaxTagsPerRepository)
+            return false;
+        foreach (JsonElement tag in tags.EnumerateArray())
+        {
+            if (tag.ValueKind != JsonValueKind.String) return false;
+            string? text;
+            try { text = tag.GetString(); }
+            catch (InvalidOperationException) { return false; } // Invalid escaped Unicode.
+            if (text is not { Length: > 0 and <= 128 }) return false;
+            result.Add(text);
+        }
+        return true;
     }
 
     private async Task<JsonDocument> FetchAsync(Uri uri, int maxBytes, CancellationToken cancellationToken)
