@@ -197,7 +197,7 @@ internal static class TrainingRuntimeCatalog
     internal static void InvalidateCache(string runtimeRoot, string venvRoot) =>
         StatusCache.TryRemove(CacheKey(runtimeRoot, venvRoot), out _);
 
-    private static string ComputeFilesystemFingerprint(string runtimeRoot, string venvRoot, string python)
+    internal static string ComputeFilesystemFingerprint(string runtimeRoot, string venvRoot, string python)
     {
         string manifestPath = ManifestPath(runtimeRoot);
         string pyvenvCfg = Path.Combine(venvRoot, "pyvenv.cfg");
@@ -241,8 +241,22 @@ internal static class TrainingRuntimeCatalog
             return TrainingRuntimeStatus.NotInstalled("PaRuX-managed Training Lab environment is not installed.");
         }
 
-        string key = CacheKey(runtimeRoot, venvRoot);
-        string fp = ComputeFilesystemFingerprint(runtimeRoot, venvRoot, python);
+        return await GetStatusForFingerprintAsync(
+            CacheKey(runtimeRoot, venvRoot),
+            () => ComputeFilesystemFingerprint(runtimeRoot, venvRoot, python),
+            ct => ComputeStatusUncachedAsync(runtimeRoot, venvRoot, python, ct),
+            cancellationToken,
+            forceProbe).ConfigureAwait(false);
+    }
+
+    internal static async Task<TrainingRuntimeStatus> GetStatusForFingerprintAsync(
+        string key,
+        Func<string> fingerprint,
+        Func<CancellationToken, Task<TrainingRuntimeStatus>> computeStatus,
+        CancellationToken cancellationToken,
+        bool forceProbe)
+    {
+        string fp = fingerprint();
         if (!forceProbe
             && StatusCache.TryGetValue(key, out CachedRuntimeStatus? cached)
             && string.Equals(cached.Fingerprint, fp, StringComparison.Ordinal)
@@ -255,7 +269,7 @@ internal static class TrainingRuntimeCatalog
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            fp = ComputeFilesystemFingerprint(runtimeRoot, venvRoot, python);
+            fp = fingerprint();
             if (!forceProbe
                 && StatusCache.TryGetValue(key, out cached)
                 && string.Equals(cached.Fingerprint, fp, StringComparison.Ordinal)
@@ -264,12 +278,23 @@ internal static class TrainingRuntimeCatalog
                 return cached.Status;
             }
 
-            TrainingRuntimeStatus computed = await ComputeStatusUncachedAsync(runtimeRoot, venvRoot, python, cancellationToken).ConfigureAwait(false);
-            if (computed.Installed)
+            TrainingRuntimeStatus computed = await computeStatus(cancellationToken).ConfigureAwait(false);
+            // Never stamp evidence from the previous environment onto its replacement. Discard
+            // the observed drift and let a later request verify again; do not restart a probe here.
+            if (!string.Equals(fp, fingerprint(), StringComparison.Ordinal))
             {
-                string afterFp = ComputeFilesystemFingerprint(runtimeRoot, venvRoot, python);
-                StatusCache[key] = new CachedRuntimeStatus(computed, afterFp, DateTime.UtcNow);
+                StatusCache.TryRemove(key, out _);
+                return new TrainingRuntimeStatus(
+                    Installed: computed.Installed,
+                    Ready: false,
+                    Probe: null,
+                    Manifest: null,
+                    AvailableMethods: Array.Empty<string>(),
+                    Detail: "Training runtime files changed during verification. Check the runtime again before starting a job.");
             }
+
+            if (computed.Installed)
+                StatusCache[key] = new CachedRuntimeStatus(computed, fp, DateTime.UtcNow);
             return computed;
         }
         finally

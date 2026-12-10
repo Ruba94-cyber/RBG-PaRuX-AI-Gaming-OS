@@ -1,3 +1,8 @@
+## 2026-12-10 -- Discard Training Lab readiness when its local environment changes
+
+- This commit (base `65eae0e`) refuses mixed readiness evidence when the venv fingerprint changes across verification. It clears stale evidence instead of attaching old results to the replacement, and preserves stable cache behavior. Direct GGUF base training is still missing.
+- Four named source-linked status cases and seven plan contracts passed. Core syntax parsed; actual interpreter, job launch, training and native Windows remain NOT RUN.
+
 ## 2026-12-10 -- Find published coding review findings by file
 
 - This commit (base `d25c9fd`) gives the current coding review card an explicit file filter and reset, preserving exact task scope and stable open-first findings. Review refresh clamps the retained page and attempts to restore focus only to the same active filter. File access, Apply and Undo are unchanged.
