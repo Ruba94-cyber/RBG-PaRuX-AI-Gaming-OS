@@ -1116,7 +1116,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             audio_field = request.AudioField,
             multi_gpu_strategy = gpuPlan.Strategy,
             gpu_device_ids = gpuPlan.ExplicitDeviceIds,
-            gpu_max_memory_gib = gpuPlan.MaxMemoryGib,
+            gpu_expected_count = gpuPlan.DeviceCount,
             checkpoint_steps = Math.Clamp(Math.Min(request.MaxSteps, 50), 1, 50),
             resume_checkpoint = resumeCheckpoint
         };
@@ -1493,10 +1493,14 @@ adapter_dir = os.path.join(out_dir, "full-model" if cfg.get("precision") == "ful
 resume_checkpoint = cfg.get("resume_checkpoint") or None
 checkpoint_steps = max(1, min(int(cfg.get("checkpoint_steps", 50)), int(cfg["max_steps"])))
 multi_gpu_strategy = cfg.get("multi_gpu_strategy", "single")
-gpu_max_memory_gib = cfg.get("gpu_max_memory_gib") or []
-global_rank = int(os.environ.get("RANK", "0"))
-local_rank = int(os.environ.get("LOCAL_RANK", "0"))
-world_size = int(os.environ.get("WORLD_SIZE", "1"))
+gpu_expected_count = cfg.get("gpu_expected_count")
+try:
+    rank_defaults = {} if multi_gpu_strategy == "data-parallel" else {"RANK": "0", "LOCAL_RANK": "0", "WORLD_SIZE": "1"}
+    global_rank, local_rank, world_size = (
+        int(os.environ.get(name, rank_defaults.get(name))) for name in ("RANK", "LOCAL_RANK", "WORLD_SIZE")
+    )
+except (TypeError, ValueError) as exc:
+    raise RuntimeError("[PaRuX Multi-GPU] Invalid or missing torchrun RANK, LOCAL_RANK, or WORLD_SIZE.") from exc
 is_main_process = (global_rank == 0)
 os.makedirs(out_dir, exist_ok=True)
 
@@ -1509,40 +1513,58 @@ def resolve_multi_gpu(torch_mod):
             f"world_size={world_size} local_rank={local_rank}",
             flush=True,
         )
-    if multi_gpu_strategy in ("device-map-auto", "data-parallel") and visible_gpus < 2:
-        if is_main_process:
-            print(
-                f"[PaRuX Multi-GPU] Requested '{multi_gpu_strategy}' but torch.cuda.device_count()={visible_gpus} (< 2). "
-                "Falling back to single-GPU execution.",
-                flush=True,
+    if multi_gpu_strategy in ("device-map-auto", "data-parallel"):
+        if type(gpu_expected_count) is not int or gpu_expected_count < 2:
+            raise RuntimeError(f"[PaRuX Multi-GPU] {multi_gpu_strategy}: invalid admitted CUDA device count; restart the training job.")
+        if visible_gpus != gpu_expected_count:
+            raise RuntimeError(
+                f"[PaRuX Multi-GPU] {multi_gpu_strategy}: admitted {gpu_expected_count} CUDA devices, "
+                f"but torch.cuda.device_count()={visible_gpus}. Check GPU visibility and restart the training job."
             )
-        return "single", None, None, {}
     if multi_gpu_strategy == "device-map-auto":
-        if gpu_max_memory_gib:
-            max_mem = {i: f"{int(max(1, gib))}GiB" for i, gib in enumerate(gpu_max_memory_gib[:visible_gpus])}
-        else:
-            max_mem = {
-                i: f"{max(1, int(torch_mod.cuda.get_device_properties(i).total_memory * 0.90 // (1024 ** 3)))}GiB"
-                for i in range(visible_gpus)
-            }
+        # CUDA's visible ordinals are not the DXGI inventory order. Use this process's devices.
+        max_mem = {}
+        for i in range(visible_gpus):
+            total_bytes = torch_mod.cuda.get_device_properties(i).total_memory
+            if type(total_bytes) is not int or total_bytes < 1024 ** 2:
+                raise RuntimeError(f"[PaRuX Multi-GPU] Invalid memory budget for visible CUDA device {i}.")
+            budget_mib = (total_bytes * 9) // (10 * 1024 ** 2)
+            if budget_mib < 1:
+                raise RuntimeError(f"[PaRuX Multi-GPU] Insufficient memory budget for visible CUDA device {i}.")
+            max_mem[i] = f"{budget_mib}MiB"
         return "device-map-auto", "auto", max_mem, {}
     if multi_gpu_strategy == "data-parallel":
-        if torch_mod.cuda.is_available():
-            torch_mod.cuda.set_device(local_rank)
-        ddp_args = {"ddp_find_unused_parameters": False} if world_size > 1 else {}
-        return "data-parallel", {"": local_rank}, None, ddp_args
+        # The launcher admits a single-node torchrun group, not a multi-node job.
+        if world_size != gpu_expected_count or not (0 <= local_rank < world_size) or global_rank != local_rank:
+            raise RuntimeError(
+                f"[PaRuX Multi-GPU] data-parallel: expected a single-node world of {gpu_expected_count}; "
+                f"got WORLD_SIZE={world_size}, RANK={global_rank}, LOCAL_RANK={local_rank}."
+            )
+        torch_mod.cuda.set_device(local_rank)
+        return "data-parallel", {"": local_rank}, None, {"ddp_find_unused_parameters": False}
     return "single", None, None, {}
 
 def apply_device_map_kwargs(fn, kwargs, device_map, max_memory):
     if device_map is None:
         return kwargs
     import inspect
-    params = inspect.signature(fn).parameters
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("[PaRuX Multi-GPU] Cannot verify the model loader's placement arguments.") from exc
     accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if "device_map" in params or accepts_var_kw:
-        kwargs["device_map"] = device_map
-    if max_memory is not None and ("max_memory" in params or accepts_var_kw):
-        kwargs["max_memory"] = max_memory
+    placement = {"device_map": device_map}
+    if max_memory is not None:
+        placement["max_memory"] = max_memory
+    for name in placement:
+        param = params.get(name)
+        accepts_keyword = (accepts_var_kw if param is None else param.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY,
+            inspect.Parameter.VAR_KEYWORD,
+        ))
+        if not accepts_keyword:
+            raise RuntimeError(f"[PaRuX Multi-GPU] The model loader cannot accept the required '{name}' argument.")
+    kwargs.update(placement)
     return kwargs
 
 def rows():
@@ -1559,7 +1581,10 @@ def resolve_media(value):
     return str(p.resolve())
 
 if method == "tts-sft":
-    import torch, librosa
+    import torch
+    _, _, _, ddp_trainer_args = resolve_multi_gpu(torch)
+
+    import librosa
     from datasets import Dataset
     from transformers import SpeechT5Processor, SpeechT5ForTextToSpeech, Seq2SeqTrainer, Seq2SeqTrainingArguments
     from peft import LoraConfig, get_peft_model
@@ -1612,7 +1637,6 @@ if method == "tts-sft":
             batch["speaker_embeddings"] = torch.tensor([f["speaker_embeddings"] for f in features], dtype=torch.float32)
             return batch
 
-    _, _, _, ddp_trainer_args = resolve_multi_gpu(torch)
     trainer = Seq2SeqTrainer(
         model=model, train_dataset=dataset, data_collator=TtsCollator(processor, model),
         args=Seq2SeqTrainingArguments(
@@ -1718,6 +1742,8 @@ elif method == "embedding-ft":
     tokenizer.save_pretrained(adapter_dir)
 else:
     import torch
+    effective_strategy, resolved_device_map, resolved_max_memory, ddp_trainer_args = resolve_multi_gpu(torch)
+
     from datasets import Dataset
 
     def sft_config(**kwargs):
@@ -1729,8 +1755,6 @@ else:
         if "max_seq_length" in kwargs and "max_seq_length" not in accepted and "max_length" in accepted:
             kwargs["max_length"] = kwargs.pop("max_seq_length")
         return SFTConfig(**kwargs)
-
-    effective_strategy, resolved_device_map, resolved_max_memory, ddp_trainer_args = resolve_multi_gpu(torch)
 
     if method == "vision-sft":
         from unsloth import FastVisionModel

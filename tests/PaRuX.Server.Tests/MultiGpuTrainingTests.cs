@@ -296,7 +296,7 @@ public sealed class MultiGpuTrainingTests
     }
 
     [Fact]
-    public void Embedded_runner_script_wires_device_map_auto_max_memory_ddp_and_single_gpu_fallback()
+    public void Embedded_runner_script_wires_device_map_auto_runtime_caps_and_strict_ddp()
     {
         FieldInfo? field = typeof(TrainingLabService).GetField("TrainScriptSource",
             BindingFlags.NonPublic | BindingFlags.Static);
@@ -304,12 +304,15 @@ public sealed class MultiGpuTrainingTests
         string script = Assert.IsType<string>(field!.GetRawConstantValue());
 
         Assert.Contains("multi_gpu_strategy", script);
-        Assert.Contains("gpu_max_memory_gib", script);
+        Assert.Contains("gpu_expected_count", script);
+        Assert.DoesNotContain("gpu_max_memory_gib", script);
+        Assert.Contains("get_device_properties(i).total_memory", script);
         Assert.Contains("device_map", script);
         Assert.Contains("max_memory", script);
         Assert.Contains("ddp_find_unused_parameters", script);
         Assert.Contains("torch.cuda.device_count()", script);
-        Assert.Contains("Falling back to single-GPU execution.", script);
+        Assert.DoesNotContain("Falling back to single-GPU execution.", script);
+        Assert.Contains("world_size != gpu_expected_count", script);
         Assert.Contains("if is_main_process:", script);
     }
 

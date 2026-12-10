@@ -1,3 +1,18 @@
+## 2026-12-10 -- Stop an unconfirmed multi-GPU training launch
+
+- This commit (base `63b53ea7`) requires the trainer's
+  visible CUDA count and DDP ranks to match the admitted
+  multi-GPU plan before loading models or datasets. It does
+  not fall back silently. Auto splitting budgets observed
+  runtime ordinals and refuses a loader that cannot receive
+  the required placement parameters. Single mode and saved
+  numeric selectors are unchanged.
+- 61 Release managed tests and 12 extracted production
+  worker Python tests passed, zero failed or skipped,
+  including seven plan contracts. No Torch model, training
+  GPU or native Windows run was started. Physical device
+  identity and actual cap enforcement are NOT RUN.
+
 ## 2026-12-10 -- Preserve explicit chat model identity in the benchmark matrix
 
 - This commit (base `82c435db`) admits explicit chat model
