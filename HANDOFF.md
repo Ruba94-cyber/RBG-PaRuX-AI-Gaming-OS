@@ -1,3 +1,18 @@
+## 2026-12-10 -- Resume exact completed text and social goal drafts
+
+- This commit (base `ca87dc8`) stages complete local
+  draft-only text privately, with the exact source and
+  extraction binding. Passive interruption can resume
+  without re-collecting or invoking a model if evidence
+  is still recent. Stop or stale recovery retires the
+  draft and preserves any earlier result. No publishing
+  authority is added. Existing printable format is kept;
+  old Core cannot resume a new pending text checkpoint.
+- Five explicitly named text/social cases, two printable
+  regressions and seven plan contracts passed. Four
+  sources parsed. Native scheduler, Gaming and real models
+  were NOT RUN.
+
 ## 2026-12-10 -- Bound Corporate audit row reads before materializing strings
 
 - This commit (base `567e374`) reads audit lines with

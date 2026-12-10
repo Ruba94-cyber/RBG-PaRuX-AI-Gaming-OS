@@ -93,7 +93,8 @@ internal static class GoalResearchScheduleView
     private static string? LastCheckpoint(GoalResearchScheduleState? state)
     {
         if (state?.ActiveRun is not { } active) return null;
-        if (state.StagedDraft?.Run == active) return GoalResearchCheckpointNames.PrintableDraftSaved;
+        if (state.StagedDraft is { Draft.PrintableDesignRequested: true } draft && draft.Run == active)
+            return GoalResearchCheckpointNames.PrintableDraftSaved;
         if (state.StagedExtraction?.Run == active) return GoalResearchCheckpointNames.EvidenceSelected;
         if (state.StagedCollection?.Run == active) return GoalResearchCheckpointNames.SourcesSaved;
         return null;

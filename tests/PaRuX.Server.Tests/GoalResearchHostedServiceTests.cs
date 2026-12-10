@@ -402,6 +402,109 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Equal(previouslySaved.SavedUtc, settled.LastCollection.SavedUtc);
     }
 
+    [Theory]
+    [InlineData(false, false, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, false, false, true)]
+    public async Task Completed_local_text_survives_gaming_interruption_without_resynthesis_or_replay(bool social, bool stop, bool damaged, bool stale)
+    {
+        var request = new GoalResearchDraftRecipe(1, DraftGoal, 1, social ? ApproveGoalResearchDraftRequest.SocialPostFormat : null);
+        string revision = Approvals.ApproveDraft(new(new("public design research", ["one.example.com"], 4), 60, true),
+            request, true).Revision;
+        Schedules.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var gaming = new CancellationTokenSource();
+        int models = 0, searches = 0, reads = 0;
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) =>
+        {
+            models++;
+            string data = stage == GoalResearchStage.ExtractEvidence ? Evidence : social
+                ? """[{"hook":"What changed?","body":"Try a lightweight mount.","callToAction":"Check the source.","uncertainty":"Weight has not been measured here.","evidence":[1]}]"""
+                : Idea;
+            return Task.FromResult<GoalResearchStageOutput?>(new(data, "fixture.gguf", "standard", false));
+        });
+        bool shouldPark = !stale;
+        using (var host = new GoalResearchHostedService(Schedules, () =>
+        {
+            if (shouldPark && Schedules.Read(revision)?.StagedDraft is not null) gaming.Cancel();
+            return !gaming.IsCancellationRequested;
+        }, () => (gaming.Token, CancellationToken.None, CancellationToken.None),
+            (_, _, _) => { searches++; return Task.FromResult(Leads()); },
+            (source, _) =>
+            {
+                reads++;
+                return Task.FromResult(new GoalResearchPage(source.Url, "Fixture", Passage, false, _clock.Now,
+                    new("2026-12-05", "date")));
+            },
+            _clock, TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance, pipeline))
+        {
+            if (stale)
+            {
+                await host.TickAsync(default); // Keep one verified result before the next pending run.
+                Assert.NotNull(Schedules.Read(revision)!.LastCollection);
+                shouldPark = true;
+                _clock.Now = _clock.Now.AddHours(1);
+            }
+            await host.TickAsync(default);
+        }
+
+        var parked = Schedules.Read(revision)!;
+        Assert.True(parked.ParkedForAvailability);
+        Assert.NotNull(parked.StagedExtraction);
+        Assert.NotNull(parked.StagedDraft);
+        var previous = parked.LastCollection;
+        if (stale)
+        {
+            Assert.NotNull(previous);
+            Assert.NotEqual(parked.ActiveRun, previous.Run);
+        }
+        else Assert.Null(previous); // It is not a displayed result before the commit.
+        Assert.Equal(stale ? 4 : 2, models);
+        Assert.Equal(stale ? 2 : 1, searches);
+        Assert.Equal(stale ? 2 : 1, reads);
+        string text = parked.StagedDraft.Draft.Ideas.Single().Idea;
+
+        if (stop) Assert.True(Schedules.RequestRunStop(revision, parked.ActiveRun!.RunId, null, default));
+        if (damaged)
+        {
+            string path = Path.Combine(_root, "schedules", revision + ".json");
+            string original = File.ReadAllText(path);
+            string changed = original.Replace("Weight has not been measured here.", "A different observation.", StringComparison.Ordinal);
+            Assert.NotEqual(original, changed);
+            File.WriteAllText(path, changed);
+            Assert.Throws<InvalidOperationException>(() => Schedules.Read(revision));
+            Assert.Equal(changed, File.ReadAllText(path));
+        }
+        _clock.Now = stale ? _clock.Now.AddDays(40) : _clock.Now.AddMinutes(2);
+        const string noReplay = "No model, search or read should run after this exact local checkpoint.";
+        using var resumed = Host((_, _, _) => throw new Exception(noReplay), (_, _) => throw new Exception(noReplay),
+            drafts: new GoalResearchDraftPipeline((_, _, _, _, _) => throw new Exception(noReplay)));
+        await resumed.TickAsync(default);
+        if (damaged)
+        {
+            Assert.Throws<InvalidOperationException>(() => Schedules.Read(revision));
+            return;
+        }
+        var settled = Schedules.Read(revision)!;
+        Assert.Equal(parked.ActiveRun, settled.LastSettledRun);
+        Assert.Null(settled.ActiveRun);
+        Assert.Null(settled.StagedDraft);
+        if (stop || stale)
+        {
+            Assert.Equal(previous?.Run, settled.LastCollection?.Run);
+            Assert.Equal(previous?.DraftResult?.Draft?.Ideas.Single().Idea,
+                settled.LastCollection?.DraftResult?.Draft?.Ideas.Single().Idea);
+            Assert.Equal(GoalResearchRunOutcome.Interrupted, settled.LastOutcome);
+        }
+        else
+        {
+            Assert.Equal(GoalResearchRunOutcome.Completed, settled.LastOutcome);
+            Assert.Equal(text, settled.LastCollection!.DraftResult!.Draft!.Ideas.Single().Idea);
+        }
+    }
+
     private const string DraftGoal = "Private brief for an exhibition.";
     private const string Passage = "The museum tested lightweight replica mounts.";
     private const string Evidence = "[1]";

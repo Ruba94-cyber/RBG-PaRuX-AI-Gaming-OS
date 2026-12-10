@@ -227,6 +227,15 @@ internal sealed class GoalResearchHostedService : BackgroundService
                     GoalResearchObjects.PruneSuperseded(folder, replaced, prepared.Draft);
                 return;
             }
+            if (!printing && run.RecoveredDraft is null && draft.Draft is { } completed)
+            {
+                if (!run.TryStageTextDraft(completed, draftStarted, ct))
+                {
+                    WarnState();
+                    return;
+                }
+                CheckAvailable(run, cancellation, suspension);
+            }
             if (!run.TrySaveDraft(result, draft, ct, out _)) WarnState();
         }
         catch (Exception ex) when (ex is OperationCanceledException or InternetAccessDisabledException)

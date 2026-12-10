@@ -12,7 +12,8 @@ internal sealed record GoalResearchCollectionReceipt(GoalResearchRunClaim Run, D
     GoalResearchBatchResult Result, GoalResearchDraftResult? DraftResult = null);
 internal sealed record GoalResearchDraftCheckpoint(GoalResearchRunClaim Run, string SourceSha256,
     DateTimeOffset StartedUtc, DateTimeOffset SavedUtc, GoalResearchDraft Draft,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchPrintableProgress? PrintableProgress = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GoalResearchPrintableProgress? PrintableProgress = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TextSha256 = null);
 internal sealed record GoalResearchPrintableProgress(string DraftSha256, IReadOnlyList<GoalResearchPrintablePair> Pairs);
 internal sealed record GoalResearchExtractionCheckpoint(GoalResearchRunClaim Run, string SourceSha256,
     DateTimeOffset SavedUtc, GoalResearchDraftExtraction Extraction);
@@ -214,7 +215,12 @@ internal sealed class GoalResearchScheduleStore
                 {
                     if (state.Enabled && state.StopRequestedRunId is null && state.StagedCollection is { } stage
                         && stage.SavedUtc <= now && (state.StagedDraft?.SavedUtc ?? stage.SavedUtc) <= now
-                        && (state.StagedExtraction?.SavedUtc ?? stage.SavedUtc) <= now)
+                        && (state.StagedExtraction?.SavedUtc ?? stage.SavedUtc) <= now
+                        // A pending text/social draft is not yet a published trend result.
+                        // Preserve the original printable recovery policy, but retire stale
+                        // text quietly instead of re-running its extraction, search or draft.
+                        && (state.StagedDraft is not { Draft.PrintableDesignRequested: false } pendingText
+                            || GoalResearchDraftPipeline.DraftEvidenceWasRecent(pendingText.Draft, stage.Result, now)))
                     {
                         // A complete, exact collection was already saved. No recovery path may
                         // repeat its public requests or execute a staged draft while unavailable.
@@ -314,10 +320,11 @@ internal sealed class GoalResearchScheduleStore
             throw InvalidState();
     }
 
-    private bool TryStagePrintableDraft(GoalResearchRunClaim claim, GoalResearchDraft draft, DateTimeOffset started,
-        CancellationToken ct) => WithSchedule(claim.Revision, create: false, (_, state) =>
+    private bool TryStageCompletedDraft(GoalResearchRunClaim claim, GoalResearchDraft draft, DateTimeOffset started,
+        bool printable, CancellationToken ct) => WithSchedule(claim.Revision, create: false, (_, state) =>
     {
-        if (state?.ActiveRun != claim || state.StagedCollection is not { } sources || state.StagedDraft is not null)
+        if (state?.ActiveRun != claim || state.StagedCollection is not { } sources || state.StagedDraft is not null
+            || draft.PrintableDesignRequested != printable || !printable && state.StagedExtraction is null)
             return false;
         if (state.StopRequestedRunId == claim.RunId)
             throw new OperationCanceledException("Stop was requested for this research run.");
@@ -325,6 +332,7 @@ internal sealed class GoalResearchScheduleStore
         if (started < sources.SavedUtc || saved < started)
             throw new OperationCanceledException("The draft checkpoint has inconsistent timestamps.");
         var checkpoint = new GoalResearchDraftCheckpoint(claim, CollectionSha256(sources), started, saved, draft);
+        if (!printable) checkpoint = checkpoint with { TextSha256 = DraftSha256(checkpoint) };
         VerifyStagedDraft(checkpoint, sources, _approvals.ReadDraftRecipe(claim.Revision));
         if (state.StagedExtraction is { } extraction) VerifyDraftExtraction(checkpoint, extraction);
         Write(state with { StagedDraft = checkpoint }, ct);
@@ -334,7 +342,7 @@ internal sealed class GoalResearchScheduleStore
     private bool TryStagePrintablePair(GoalResearchRunClaim claim, GoalResearchPrintablePair pair, CancellationToken ct) =>
         WithSchedule(claim.Revision, create: false, (_, state) =>
         {
-            if (state?.ActiveRun != claim || state.StagedDraft is not { } draft || state.StagedCollection is not { } sources)
+            if (state?.ActiveRun != claim || state.StagedDraft is not { Draft.PrintableDesignRequested: true } draft || state.StagedCollection is not { } sources)
                 return false;
             if (state.StopRequestedRunId == claim.RunId || _clock.GetUtcNow() < draft.SavedUtc)
                 throw new OperationCanceledException("The printable checkpoint can no longer be saved.");
@@ -353,7 +361,7 @@ internal sealed class GoalResearchScheduleStore
         });
 
     private static string DraftSha256(GoalResearchDraftCheckpoint draft) =>
-        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(draft with { PrintableProgress = null })));
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(draft with { PrintableProgress = null, TextSha256 = null })));
 
     private static bool PublishedName(GoalResearchDraft? published, GoalResearchPrintablePair pair) =>
         published?.Ideas.Any(idea => string.Equals(idea.StlFile, pair.StlFile, StringComparison.OrdinalIgnoreCase)) == true;
@@ -376,12 +384,23 @@ internal sealed class GoalResearchScheduleStore
     {
         if (checkpoint.Run != sources.Run || !GoalResearchApprovalStore.IsRevision(checkpoint.SourceSha256)
             || checkpoint.StartedUtc < sources.SavedUtc || checkpoint.SavedUtc < checkpoint.StartedUtc
-            || recipe is null || recipe.IsSocial || !GoalResearchObjects.Wanted(recipe.PrivateGoal)
-            || checkpoint.Draft is not { PrintableDesignRequested: true } draft
+            || recipe is null || checkpoint.Draft is not { } draft
+            || draft.PrintableDesignRequested != (!recipe.IsSocial && GoalResearchObjects.Wanted(recipe.PrivateGoal))
+            || !draft.PrintableDesignRequested && checkpoint.PrintableProgress is not null
             || !GoalResearchDraftPipeline.IsValidDraftReceipt(draft, recipe, sources.Result)
             || draft.Ideas.Any(idea => idea.StlFile is not null || idea.Design is not null)
             || !GoalResearchDraftPipeline.DraftEvidenceWasRecent(draft, sources.Result, checkpoint.StartedUtc))
             throw InvalidState();
+        if (draft.PrintableDesignRequested)
+        {
+            if (checkpoint.TextSha256 is not null) throw InvalidState(); // Preserve the existing printable receipt format.
+        }
+        else
+        {
+            VerifySourceBinding(checkpoint, sources);
+            if (!string.Equals(checkpoint.TextSha256, DraftSha256(checkpoint), StringComparison.Ordinal))
+                throw InvalidState();
+        }
     }
 
     private static void VerifyPrintableProgress(GoalResearchDraftCheckpoint checkpoint, GoalResearchDraft? published)
@@ -394,7 +413,7 @@ internal sealed class GoalResearchScheduleStore
             throw InvalidState();
     }
 
-    private static void VerifyPrintableCompletion(GoalResearchDraftCheckpoint checkpoint,
+    private static void VerifyDraftCompletion(GoalResearchDraftCheckpoint checkpoint,
         GoalResearchCollectionReceipt sources, GoalResearchDraftResult? result)
     {
         VerifySourceBinding(checkpoint, sources);
@@ -406,6 +425,7 @@ internal sealed class GoalResearchScheduleStore
         {
             var idea = draft.Ideas[index];
             if (idea.StlFile is null) continue;
+            if (!checkpoint.Draft.PrintableDesignRequested) throw InvalidState();
             var pair = checkpoint.PrintableProgress?.Pairs.FirstOrDefault(pair => pair.IdeaIndex == index);
             // The host hashes both members immediately before settling. The schedule
             // lock binds publication to that exact claim, immutable text and pair receipt.
@@ -450,7 +470,7 @@ internal sealed class GoalResearchScheduleStore
                         || !sources.Pages.SequenceEqual(checkpoint.Result.Pages))) throw InvalidState();
                 VerifyDraftResult(draft, _approvals.ReadDraftRecipe(claim.Revision), sources);
                 if (state.StagedDraft is { } draftCheckpoint)
-                    VerifyPrintableCompletion(draftCheckpoint, state.StagedCollection ?? throw InvalidState(), draft);
+                    VerifyDraftCompletion(draftCheckpoint, state.StagedCollection ?? throw InvalidState(), draft);
                 if (state.StagedExtraction is { } extraction && draft?.Draft is { } completed
                     && !GoalResearchDraftPipeline.MatchesExtraction(completed, extraction.Extraction)) throw InvalidState();
                 DateTimeOffset savedUtc = _clock.GetUtcNow();
@@ -527,11 +547,18 @@ internal sealed class GoalResearchScheduleStore
                 return _execution is not null && owner.TryStageExtraction(Claim, extraction, ct);
         }
 
+        internal bool TryStageTextDraft(GoalResearchDraft draft, DateTimeOffset started, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(draft);
+            lock (_gate)
+                return _execution is not null && owner.TryStageCompletedDraft(Claim, draft, started, printable: false, ct);
+        }
+
         internal bool TryStagePrintableDraft(GoalResearchDraft draft, DateTimeOffset started, CancellationToken ct = default)
         {
             ArgumentNullException.ThrowIfNull(draft);
             lock (_gate)
-                return _execution is not null && owner.TryStagePrintableDraft(Claim, draft, started, ct);
+                return _execution is not null && owner.TryStageCompletedDraft(Claim, draft, started, printable: true, ct);
         }
 
         internal bool TryStagePrintablePair(GoalResearchPrintablePair pair, CancellationToken ct)
@@ -633,6 +660,7 @@ internal sealed class GoalResearchScheduleStore
         {
             VerifyStagedDraft(draft, state.StagedCollection ?? throw InvalidState(), _approvals.ReadDraftRecipe(revision));
             if (state.StagedExtraction is { } extraction) VerifyDraftExtraction(draft, extraction);
+            else if (!draft.Draft.PrintableDesignRequested) throw InvalidState();
             VerifyPrintableProgress(draft, state.LastCollection?.DraftResult?.Draft);
         }
         if (state.LastCollection is { } receipt)
