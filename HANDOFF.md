@@ -1,3 +1,15 @@
+## 2026-12-10 -- Queue saved workflow steps atomically
+
+- This commit (base `56853bd`) commits all workflow task
+  rows and exact predecessor edges on one transaction.
+  A later write failure leaves no queued prefix. Existing
+  task defaults and authority are unchanged. A lost
+  committed response is not deduplicated on retry.
+- Three explicitly allowlisted inert local SQLite checks
+  and seven plan contracts passed. Both row/edge failure
+  cases failed on baseline. Three sources parsed cleanly.
+  Native scheduler and actual task execution were NOT RUN.
+
 ## 2026-12-10 -- Refresh Simple model advice at the point of selection
 
 - This commit (base `8f3211d`) reads current Core

@@ -77,33 +77,15 @@ public sealed class WorkflowService
         // A later expansion or invalid dependency must never leave earlier
         // steps runnable. Validate every stored step before calling TaskStore.
         var prepared = PrepareRun(workflow, input);
-        var createdIds = new string[prepared.Length];
-        for (int i = 0; i < prepared.Length; i++)
-        {
-            var step = prepared[i];
-            List<string>? dependsOn = step.Dependencies.Count > 0
-                ? step.Dependencies.Select(index => createdIds[index]).ToList()
-                : null;
-
-            AgentTaskDto task = _tasks.Create(new CreateAgentTaskRequest
-            {
-                Goal = step.Goal,
-                Role = step.Role,
-                DependsOnTaskIds = dependsOn,
-            });
-            createdIds[i] = task.Id;
-        }
-
+        var createdIds = _tasks.CreateWorkflowTasks(prepared);
         return new WorkflowRunResult { WorkflowId = workflowId, CreatedTaskIds = createdIds.ToList() };
     }
 
-    private sealed record PreparedStep(string Goal, string? Role, IReadOnlyList<int> Dependencies);
-
-    private static PreparedStep[] PrepareRun(WorkflowDto workflow, string input)
+    private static TaskStore.WorkflowQueueStep[] PrepareRun(WorkflowDto workflow, string input)
     {
         if (workflow.Steps is not { Count: > 0 and <= MaximumSteps } steps)
             throw new InvalidDataException("The saved workflow does not have a supported step count.");
-        var prepared = new PreparedStep[steps.Count];
+        var prepared = new TaskStore.WorkflowQueueStep[steps.Count];
         for (int i = 0; i < steps.Count; i++)
         {
             WorkflowStepTemplate step = steps[i];
@@ -120,7 +102,7 @@ public sealed class WorkflowService
             string goal = ExpandGoal(step.Goal, input);
             if (string.IsNullOrWhiteSpace(goal))
                 throw new InvalidDataException($"Expanded workflow step {i} needs a non-empty goal.");
-            prepared[i] = new PreparedStep(goal, step.Role, dependencies);
+            prepared[i] = new TaskStore.WorkflowQueueStep(goal, step.Role, dependencies);
         }
         return prepared;
     }

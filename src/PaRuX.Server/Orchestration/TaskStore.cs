@@ -178,6 +178,40 @@ CREATE INDEX IF NOT EXISTS ix_agent_task_logs_task ON agent_task_logs(task_id, t
     private AgentTaskDto Create(CreateAgentTaskRequest request, string initialStatus, string? initialStage,
         bool parentHasRepositoryAuthority = false)
     {
+        AgentTaskDto dto = PrepareTaskCreation(request, initialStatus, initialStage);
+        lock (Gate)
+        {
+            using SqliteConnection connection = Open();
+
+            if (request.ParentId != null)
+            {
+                AgentTaskDto parent = GetInternal(connection, request.ParentId)
+                    ?? throw new InvalidDataException("parentId does not reference an existing task.");
+                EnsureCapabilitiesDoNotWiden(DelegationAuthority(parent, parentHasRepositoryAuthority), dto.GrantedCapabilities);
+                string inheritedPermissionMode = CodingRunPermissionModes.NormalizeStored(parent.CodingRunPermissionMode);
+                if (!string.IsNullOrWhiteSpace(request.CodingRunPermissionMode)
+                    && !string.Equals(
+                        CodingRunPermissionModes.NormalizeRequested(request.CodingRunPermissionMode),
+                        inheritedPermissionMode,
+                        StringComparison.Ordinal))
+                    throw new InvalidDataException("A delegated task must inherit its parent's coding permission mode.");
+                dto.CodingRunPermissionMode = inheritedPermissionMode;
+            }
+            foreach (string depId in dto.DependsOnTaskIds)
+            {
+                if (!ExistsInternal(connection, depId))
+                    throw new InvalidDataException("dependsOnTaskIds contains an unknown task id: " + depId);
+            }
+
+            using SqliteTransaction transaction = connection.BeginTransaction();
+            InsertCreatedTask(connection, transaction, dto);
+            transaction.Commit();
+        }
+        return dto;
+    }
+
+    private static AgentTaskDto PrepareTaskCreation(CreateAgentTaskRequest request, string initialStatus, string? initialStage)
+    {
         if (string.IsNullOrWhiteSpace(request.Goal))
             throw new InvalidDataException("A task goal is required.");
 
@@ -190,7 +224,7 @@ CREATE INDEX IF NOT EXISTS ix_agent_task_logs_task ON agent_task_logs(task_id, t
         List<string> declaredFiles = NormalizeDeclaredFiles(request.DeclaredFiles);
 
         DateTime now = DateTime.UtcNow;
-        var dto = new AgentTaskDto
+        return new AgentTaskDto
         {
             Id = Guid.NewGuid().ToString("N"),
             ParentId = request.ParentId,
@@ -212,71 +246,83 @@ CREATE INDEX IF NOT EXISTS ix_agent_task_logs_task ON agent_task_logs(task_id, t
             DeclaredFiles = declaredFiles,
             CodingRunPermissionMode = CodingRunPermissionModes.NormalizeRequested(request.CodingRunPermissionMode)
         };
+    }
+
+    private static void InsertCreatedTask(SqliteConnection connection, SqliteTransaction transaction, AgentTaskDto dto,
+        bool requireCompleteWrites = false)
+    {
+        using (SqliteCommand insert = connection.CreateCommand())
+        {
+            insert.Transaction = transaction;
+            insert.CommandText = @"INSERT INTO agent_tasks
+(id, parent_id, goal, role, status, stage, progress_percent, worktree_path, result_json, error, verification_status, created_utc, updated_utc, max_repair_attempts, repair_attempts_used, repair_context, created_by_automation_id, delegated_context, delegated_context_refs_json, granted_capabilities_json, finish_condition_json, finish_condition_satisfied, coding_run_permission_mode, declared_files_json, computer_use_run_id)
+VALUES ($id, $parent, $goal, $role, $status, $stage, 0, NULL, NULL, NULL, NULL, $created, $updated, $maxRepair, 0, NULL, $createdByAutomation, $context, $contextRefs, $capabilities, $finishCondition, NULL, $codingRunPermissionMode, $declaredFiles, $computerUseRun);";
+            insert.Parameters.AddWithValue("$id", dto.Id);
+            insert.Parameters.AddWithValue("$parent", (object?)dto.ParentId ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$goal", dto.Goal);
+            insert.Parameters.AddWithValue("$role", (object?)dto.Role ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$status", dto.Status);
+            insert.Parameters.AddWithValue("$stage", (object?)dto.Stage ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$created", dto.CreatedUtc.ToString("O"));
+            insert.Parameters.AddWithValue("$updated", dto.UpdatedUtc.ToString("O"));
+            insert.Parameters.AddWithValue("$maxRepair", dto.MaxRepairAttempts);
+            insert.Parameters.AddWithValue("$createdByAutomation", (object?)dto.CreatedByAutomationId ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$context", (object?)dto.DelegatedContext ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$contextRefs", JsonSerializer.Serialize(dto.DelegatedContextRefs, JsonOptions));
+            insert.Parameters.AddWithValue("$capabilities", JsonSerializer.Serialize(dto.GrantedCapabilities, JsonOptions));
+            insert.Parameters.AddWithValue("$finishCondition", dto.FinishCondition == null ? DBNull.Value : JsonSerializer.Serialize(dto.FinishCondition, JsonOptions));
+            insert.Parameters.AddWithValue("$codingRunPermissionMode", dto.CodingRunPermissionMode);
+            insert.Parameters.AddWithValue("$declaredFiles", dto.DeclaredFiles.Count == 0
+                ? DBNull.Value : JsonSerializer.Serialize(dto.DeclaredFiles, JsonOptions));
+            insert.Parameters.AddWithValue("$computerUseRun", (object?)dto.ComputerUseRunId?.ToString("N") ?? DBNull.Value);
+            if (insert.ExecuteNonQuery() != 1 && requireCompleteWrites)
+                throw new InvalidDataException("A workflow task could not be inserted.");
+        }
+
+        foreach (string depId in dto.DependsOnTaskIds)
+        {
+            using SqliteCommand edge = connection.CreateCommand();
+            edge.Transaction = transaction;
+            edge.CommandText = "INSERT INTO agent_task_edges (task_id, depends_on_task_id) VALUES ($task, $dep);";
+            edge.Parameters.AddWithValue("$task", dto.Id);
+            edge.Parameters.AddWithValue("$dep", depId);
+            if (edge.ExecuteNonQuery() != 1 && requireCompleteWrites)
+                throw new InvalidDataException("A workflow dependency could not be inserted.");
+        }
+    }
+
+    internal sealed record WorkflowQueueStep(string Goal, string? Role, IReadOnlyList<int> Dependencies);
+
+    /// <summary>Commit all root workflow tasks and their local edges before any can be scheduled.</summary>
+    internal IReadOnlyList<string> CreateWorkflowTasks(IReadOnlyList<WorkflowQueueStep> steps)
+    {
+        if (steps.Count is < 1 or > PaRuX.Server.Workflow.WorkflowService.MaximumSteps)
+            throw new InvalidDataException("A workflow must contain a supported number of steps.");
 
         lock (Gate)
         {
             using SqliteConnection connection = Open();
-
-            if (request.ParentId != null)
+            using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+            var ids = new string[steps.Count];
+            for (int i = 0; i < steps.Count; i++)
             {
-                AgentTaskDto parent = GetInternal(connection, request.ParentId)
-                    ?? throw new InvalidDataException("parentId does not reference an existing task.");
-                EnsureCapabilitiesDoNotWiden(DelegationAuthority(parent, parentHasRepositoryAuthority), capabilities);
-                string inheritedPermissionMode = CodingRunPermissionModes.NormalizeStored(parent.CodingRunPermissionMode);
-                if (!string.IsNullOrWhiteSpace(request.CodingRunPermissionMode)
-                    && !string.Equals(
-                        CodingRunPermissionModes.NormalizeRequested(request.CodingRunPermissionMode),
-                        inheritedPermissionMode,
-                        StringComparison.Ordinal))
-                    throw new InvalidDataException("A delegated task must inherit its parent's coding permission mode.");
-                dto.CodingRunPermissionMode = inheritedPermissionMode;
-            }
-            foreach (string depId in dependsOn)
-            {
-                if (!ExistsInternal(connection, depId))
-                    throw new InvalidDataException("dependsOnTaskIds contains an unknown task id: " + depId);
-            }
-
-            using SqliteTransaction transaction = connection.BeginTransaction();
-            using (SqliteCommand insert = connection.CreateCommand())
-            {
-                insert.Transaction = transaction;
-                insert.CommandText = @"INSERT INTO agent_tasks
-(id, parent_id, goal, role, status, stage, progress_percent, worktree_path, result_json, error, verification_status, created_utc, updated_utc, max_repair_attempts, repair_attempts_used, repair_context, created_by_automation_id, delegated_context, delegated_context_refs_json, granted_capabilities_json, finish_condition_json, finish_condition_satisfied, coding_run_permission_mode, declared_files_json, computer_use_run_id)
-VALUES ($id, $parent, $goal, $role, $status, $stage, 0, NULL, NULL, NULL, NULL, $created, $updated, $maxRepair, 0, NULL, $createdByAutomation, $context, $contextRefs, $capabilities, $finishCondition, NULL, $codingRunPermissionMode, $declaredFiles, $computerUseRun);";
-                insert.Parameters.AddWithValue("$id", dto.Id);
-                insert.Parameters.AddWithValue("$parent", (object?)dto.ParentId ?? DBNull.Value);
-                insert.Parameters.AddWithValue("$goal", dto.Goal);
-                insert.Parameters.AddWithValue("$role", (object?)dto.Role ?? DBNull.Value);
-                insert.Parameters.AddWithValue("$status", dto.Status);
-                insert.Parameters.AddWithValue("$stage", (object?)dto.Stage ?? DBNull.Value);
-                insert.Parameters.AddWithValue("$created", dto.CreatedUtc.ToString("O"));
-                insert.Parameters.AddWithValue("$updated", dto.UpdatedUtc.ToString("O"));
-                insert.Parameters.AddWithValue("$maxRepair", dto.MaxRepairAttempts);
-                insert.Parameters.AddWithValue("$createdByAutomation", (object?)dto.CreatedByAutomationId ?? DBNull.Value);
-                insert.Parameters.AddWithValue("$context", (object?)dto.DelegatedContext ?? DBNull.Value);
-                insert.Parameters.AddWithValue("$contextRefs", JsonSerializer.Serialize(dto.DelegatedContextRefs, JsonOptions));
-                insert.Parameters.AddWithValue("$capabilities", JsonSerializer.Serialize(dto.GrantedCapabilities, JsonOptions));
-                insert.Parameters.AddWithValue("$finishCondition", dto.FinishCondition == null ? DBNull.Value : JsonSerializer.Serialize(dto.FinishCondition, JsonOptions));
-                insert.Parameters.AddWithValue("$codingRunPermissionMode", dto.CodingRunPermissionMode);
-                insert.Parameters.AddWithValue("$declaredFiles", dto.DeclaredFiles.Count == 0
-                    ? DBNull.Value : JsonSerializer.Serialize(dto.DeclaredFiles, JsonOptions));
-                insert.Parameters.AddWithValue("$computerUseRun", (object?)dto.ComputerUseRunId?.ToString("N") ?? DBNull.Value);
-                insert.ExecuteNonQuery();
-            }
-
-            foreach (string depId in dependsOn)
-            {
-                using SqliteCommand edge = connection.CreateCommand();
-                edge.Transaction = transaction;
-                edge.CommandText = "INSERT INTO agent_task_edges (task_id, depends_on_task_id) VALUES ($task, $dep);";
-                edge.Parameters.AddWithValue("$task", dto.Id);
-                edge.Parameters.AddWithValue("$dep", depId);
-                edge.ExecuteNonQuery();
+                WorkflowQueueStep step = steps[i];
+                if (step.Dependencies.Any(index => index < 0 || index >= i))
+                    throw new InvalidDataException("A workflow dependency must point at an earlier task.");
+                var request = new CreateAgentTaskRequest
+                {
+                    Goal = step.Goal,
+                    Role = step.Role,
+                    DependsOnTaskIds = step.Dependencies.Count > 0
+                        ? step.Dependencies.Select(index => ids[index]).ToList() : null
+                };
+                AgentTaskDto dto = PrepareTaskCreation(request, AgentTaskStatus.Queued, null);
+                InsertCreatedTask(connection, transaction, dto, requireCompleteWrites: true);
+                ids[i] = dto.Id;
             }
             transaction.Commit();
+            return Array.AsReadOnly(ids);
         }
-        return dto;
     }
 
     public DelegateAgentTaskResponse DelegateSubtask(DelegateAgentTaskRequest request) =>
