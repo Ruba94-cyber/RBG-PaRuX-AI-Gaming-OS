@@ -682,6 +682,9 @@
     <string name="research_schedule_result_failed">Ultima esecuzione: nessun risultato utilizzabile.</string>
     <string name="research_schedule_result_interrupted">Ultima esecuzione: interrotta.</string>
     <string name="research_schedule_sources_latest">Fonti ed eventuale bozza condivisa dell’ultima esecuzione conclusa · Salvate: %1$s</string>
+    <string name="research_schedule_saved_coverage">Raccolta salvata: %1$d pagine conservate su %2$d tentate</string>
+    <string name="research_schedule_saved_exclusions">Estratti duplicati: %1$d · Pagine illeggibili: %2$d</string>
+    <string name="research_schedule_unavailable_hosts">Ricerca non disponibile per gli host approvati: %1$d</string>
     <string name="research_schedule_sources_previous">Fonti ed eventuale bozza condivisa di un’esecuzione precedente · Salvate: %1$s</string>
     <string name="research_schedule_sources_unverified">Fonti salvate ed eventuale bozza condivisa (esecuzione non verificata) · Salvate: %1$s</string>
     <string name="research_schedule_saved_time_unknown">ora non disponibile</string>

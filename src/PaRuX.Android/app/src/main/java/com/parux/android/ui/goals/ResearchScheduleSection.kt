@@ -140,6 +140,16 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                                     .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
                             } ?: stringResource(R.string.research_schedule_saved_time_unknown)
                             Text(stringResource(sourceLabel, savedTime), style = MaterialTheme.typography.titleSmall)
+                            details.savedCollectionCoverage(collection)?.let { coverage ->
+                                Text(stringResource(R.string.research_schedule_saved_coverage,
+                                    coverage.retainedPages, coverage.attemptedPages), style = MaterialTheme.typography.bodySmall)
+                                if (coverage.duplicateExcerpts > 0 || coverage.unreadablePages > 0)
+                                    Text(stringResource(R.string.research_schedule_saved_exclusions,
+                                        coverage.duplicateExcerpts, coverage.unreadablePages), style = MaterialTheme.typography.bodySmall)
+                                if (coverage.unavailableHosts > 0)
+                                    Text(stringResource(R.string.research_schedule_unavailable_hosts,
+                                        coverage.unavailableHosts), style = MaterialTheme.typography.bodySmall)
+                            }
                             details.sharedDraft()?.let { draft ->
                                 key(state.pcNonce, state.reviewNonce, draft.runId) {
                                     SharedDraft(details, draft, details.sharedSocialFields())

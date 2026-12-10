@@ -687,6 +687,9 @@
     <string name="research_schedule_result_failed">Last run: no usable result.</string>
     <string name="research_schedule_result_interrupted">Last run: interrupted.</string>
     <string name="research_schedule_sources_latest">Sources and any shared draft from the latest settled run · Saved: %1$s</string>
+    <string name="research_schedule_saved_coverage">Saved collection: %1$d of %2$d attempted pages retained</string>
+    <string name="research_schedule_saved_exclusions">Duplicate excerpts: %1$d · Unreadable pages: %2$d</string>
+    <string name="research_schedule_unavailable_hosts">Approved hosts with unavailable search: %1$d</string>
     <string name="research_schedule_sources_previous">Sources and any shared draft from a previous run · Saved: %1$s</string>
     <string name="research_schedule_sources_unverified">Saved sources and any shared draft (run not verified) · Saved: %1$s</string>
     <string name="research_schedule_saved_time_unknown">unknown</string>

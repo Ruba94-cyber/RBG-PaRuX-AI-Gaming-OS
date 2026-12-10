@@ -12,6 +12,7 @@ import com.parux.android.core.network.ResearchSourceScopeDto
 import com.parux.android.core.network.SetMobileResearchScheduleDto
 import com.parux.android.core.network.ResearchSavedDraftDto
 import com.parux.android.core.network.ResearchScheduleBatchDto
+import com.parux.android.core.network.ResearchSchedulePageDto
 import com.parux.android.core.network.ResearchScheduleCollectionDto
 import java.time.OffsetDateTime
 import kotlinx.serialization.json.Json
@@ -63,6 +64,49 @@ class ResearchSchedulePolicyTest {
         assertEquals(SavedCollectionOrigin.PREVIOUS, shared.savedCollectionOrigin())
         assertEquals(previous, shared.sharedDraft()?.runId)
         assertNull(shared.copy(lastDraft = ResearchSavedDraftDto(latest, "model_unavailable")).sharedDraft())
+    }
+
+    @Test fun savedCoverageDescribesOnlyTheExactDisplayedLatestOrRetainedCollection() {
+        val latest = "d56fdfff-f037-42d3-afa7-67790333280f"
+        val previous = "f269dc4a-c6bb-4224-9005-a6ddecef8fd6"
+        val initial = details(canChange = false)
+        val overview = initial.overview.copy(schedule = initial.overview.schedule.copy(lastSettledRunId = latest))
+        val one = ResearchSchedulePageDto(
+            "https://one.example.com/article", "Article", "Excerpt", false, "2026-12-05T13:02:00Z")
+        val saved = ResearchScheduleCollectionDto(latest, "2026-12-05T13:02:00Z",
+            ResearchScheduleBatchDto(listOf(one), 4, 1, 1, 2))
+        val current = initial.copy(overview = overview, lastCollection = saved)
+
+        assertEquals(SavedCollectionCoverage(1, 4, 1, 2, 1), current.savedCollectionCoverage(saved))
+        assertNull(current.savedCollectionCoverage(saved.copy()))
+        val retained = saved.copy(runId = previous)
+        assertEquals(SavedCollectionCoverage(1, 4, 1, 2, 1),
+            current.copy(lastCollection = retained).savedCollectionCoverage(retained))
+        assertNull(current.copy(overview = overview.copy(schedule =
+            overview.schedule.copy(running = true, activeRunId = latest))).savedCollectionCoverage(saved))
+        assertNull(initial.copy(lastCollection = saved).savedCollectionCoverage(saved))
+        val malformed = saved.copy(runId = "unknown")
+        assertNull(current.copy(lastCollection = malformed).savedCollectionCoverage(malformed))
+    }
+
+    @Test fun savedCoverageNeverTreatsContradictoryOrUnboundedCountsAsAnObservation() {
+        val id = "d56fdfff-f037-42d3-afa7-67790333280f"
+        val initial = details()
+        val overview = initial.overview.copy(schedule = initial.overview.schedule.copy(lastSettledRunId = id))
+        val zero = ResearchScheduleBatchDto(emptyList(), 0, 0, 1, 0)
+        fun coverage(batch: ResearchScheduleBatchDto): SavedCollectionCoverage? {
+            val saved = ResearchScheduleCollectionDto(id, "2026-12-05T13:02:00Z", batch)
+            return initial.copy(overview = overview, lastCollection = saved).savedCollectionCoverage(saved)
+        }
+
+        assertEquals(SavedCollectionCoverage(0, 0, 0, 0, 1), coverage(zero))
+        assertNull(coverage(zero.copy(attemptedPages = -1)))
+        assertNull(coverage(zero.copy(attemptedPages = 5, duplicateExcerpts = 5)))
+        assertNull(coverage(zero.copy(attemptedPages = 4, duplicateExcerpts = 2, unreadablePages = 1)))
+        assertNull(coverage(zero.copy(attemptedPages = 4, duplicateExcerpts = 2, unreadablePages = 3)))
+        assertNull(coverage(zero.copy(duplicateExcerpts = -1)))
+        assertNull(coverage(zero.copy(unreadablePages = Int.MAX_VALUE)))
+        assertNull(coverage(zero.copy(unavailableHosts = 2)))
     }
 
     @Test fun manualDetailsRefreshIsReadOnlyAndNeedsExactIdleSelection() {

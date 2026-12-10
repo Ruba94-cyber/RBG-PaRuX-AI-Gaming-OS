@@ -1,3 +1,12 @@
+## 2026-12-10 -- Explain saved research coverage in the Android companion
+
+- This commit (base `edb64a3`) shows exact saved collection coverage
+  without treating an empty observed result as missing data.
+  It changes no API, permissions, refresh or publishing authority.
+- Six named JVM cases and seven plan contracts passed. Direct Kotlin
+  Compose compile and English/Italian resource contracts passed.
+  Physical Android, pairing, live Core and APK build: NOT RUN.
+
 ## 2026-12-10 -- Reuse a Windows ML worker only after exact abandoned-generation cleanup
 
 - This commit (base `c7d7e29`) scopes cancellation of a flushed

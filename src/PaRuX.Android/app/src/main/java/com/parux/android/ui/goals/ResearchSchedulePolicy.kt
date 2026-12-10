@@ -1,6 +1,7 @@
 package com.parux.android.ui.goals
 
 import com.parux.android.R
+import com.parux.android.core.network.ResearchScheduleCollectionDto
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchSourceScopeDto
 import com.parux.android.core.network.SubmitResearchProposalDto
@@ -68,6 +69,33 @@ internal fun MobileResearchDetailsDto.savedCollectionOrigin(): SavedCollectionOr
         settled == collection.runId -> SavedCollectionOrigin.LATEST_SETTLED
         else -> SavedCollectionOrigin.PREVIOUS
     }
+}
+
+internal data class SavedCollectionCoverage(
+    val retainedPages: Int,
+    val attemptedPages: Int,
+    val duplicateExcerpts: Int,
+    val unreadablePages: Int,
+    val unavailableHosts: Int
+)
+
+/** Counts describe the displayed saved collection, not the current run or the quality of its evidence. */
+internal fun MobileResearchDetailsDto.savedCollectionCoverage(displayed: ResearchScheduleCollectionDto): SavedCollectionCoverage? {
+    if (displayed !== lastCollection || displayed.runId == overview.schedule.activeRunId ||
+        savedCollectionOrigin() !in setOf(SavedCollectionOrigin.LATEST_SETTLED, SavedCollectionOrigin.PREVIOUS))
+        return null
+
+    val scope = overview.schedule.approval.scope
+    val batch = displayed.result
+    val retained = batch.pages.size
+    val attempted = batch.attemptedPages
+    // Same partition as the Core store. Hosts without usable discovery are a separate count.
+    if (attempted !in 0..scope.maxPages || retained > attempted ||
+        batch.duplicateExcerpts !in 0..attempted || batch.unreadablePages !in 0..attempted ||
+        batch.unavailableHosts !in 0..scope.approvedHosts.size ||
+        attempted.toLong() != retained.toLong() + batch.duplicateExcerpts + batch.unreadablePages)
+        return null
+    return SavedCollectionCoverage(retained, attempted, batch.duplicateExcerpts, batch.unreadablePages, batch.unavailableHosts)
 }
 
 /**
