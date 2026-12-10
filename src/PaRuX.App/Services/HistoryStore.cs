@@ -750,6 +750,24 @@ ON CONFLICT(id) DO UPDATE SET
             }
         }
 
+        internal static string? ReadStoryRenderDiscardAttempt(Conversation conversation)
+        {
+            if (conversation.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(conversation.Id)) return null;
+            try
+            {
+                lock (Gate)
+                {
+                    using SqliteConnection connection = Open();
+                    return LocalStoryboardRenderArchive.ReadDiscardAttempt(connection, conversation.Id);
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+            {
+                Log.Write("The identity of the local storyboard resume selection could not be read.");
+                return null;
+            }
+        }
+
         internal static bool ClearStoryRenderResume(Conversation conversation, string attemptId)
         {
             if (conversation.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(conversation.Id)

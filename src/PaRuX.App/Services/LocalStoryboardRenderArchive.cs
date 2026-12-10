@@ -100,6 +100,20 @@ internal static class LocalStoryboardRenderArchive
         catch (JsonException) { return null; }
     }
 
+    // Discard needs only the canonical identity, not a decodable or executable selection.
+    internal static string? ReadDiscardAttempt(SqliteConnection connection, string conversationId)
+    {
+        if (!IsCanonicalId(conversationId)) return null;
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT attempt_id FROM local_story_render_resume
+            WHERE conversation_id=$chat AND typeof(attempt_id)='text'
+                AND length(attempt_id)=32 AND instr(attempt_id,char(0))=0;
+            """;
+        command.Parameters.AddWithValue("$chat", conversationId);
+        return command.ExecuteScalar() is string attemptId && IsCanonicalId(attemptId) ? attemptId : null;
+    }
+
     internal static bool RemoveExact(SqliteConnection connection, string conversationId, string attemptId)
     {
         if (!IsCanonicalId(conversationId) || !IsCanonicalId(attemptId)) return false;

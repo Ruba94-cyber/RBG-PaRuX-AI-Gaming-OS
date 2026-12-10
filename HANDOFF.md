@@ -1,3 +1,17 @@
+## 2026-12-10 -- Discard a malformed storyboard selection only by its exact identity
+
+- This commit (base `126875a9`) allows the explicit
+  same-chat discard command to remove unreadable selection
+  content only if the canonical attempt ID is still readable
+  and has not been replaced. It reads no selection payload and
+  does not alter media, references or scene order. Missing or
+  unusable IDs and concurrent replacements are left intact.
+- 265 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Fixtures cover malformed
+  content, exact removal, it being replaced, unusable IDs and
+  a hidden NUL suffix. The four exact changed sources parsed.
+  Native WinUI and a reopened real storyboard remain NOT RUN.
+
 ## 2026-12-10 -- Preserve Internet consent for model licence and plan previews
 
 - This commit (base `ab185535`) brings the existing

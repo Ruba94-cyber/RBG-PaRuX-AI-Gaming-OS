@@ -54,6 +54,57 @@ public sealed class LocalStoryboardRenderArchiveTests
         Assert.Null(LocalStoryboardRenderArchive.Read(db, chat));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_canonical_attempt_allows_explicit_discard_of_malformed_content_unless_replaced(bool replaced)
+    {
+        using var db = Create();
+        string chat = Guid.NewGuid().ToString("N");
+        string other = Guid.NewGuid().ToString("N");
+        AddChat(db, chat);
+        AddChat(db, other);
+        var original = Ticket();
+        Assert.True(LocalStoryboardRenderArchive.Save(db, chat, original));
+        using var update = db.CreateCommand();
+        update.CommandText = "UPDATE local_story_render_resume SET selected_revisions_json = '[broken';";
+        update.ExecuteNonQuery();
+
+        Assert.Null(LocalStoryboardRenderArchive.Read(db, chat));
+        Assert.Null(LocalStoryboardRenderArchive.ReadDiscardAttempt(db, other));
+        string? observed = LocalStoryboardRenderArchive.ReadDiscardAttempt(db, chat);
+        Assert.Equal(original.AttemptId, observed);
+        var newer = Ticket();
+        if (replaced)
+            Assert.True(LocalStoryboardRenderArchive.Save(db, chat, newer, original.AttemptId));
+
+        Assert.Equal(!replaced, LocalStoryboardRenderArchive.RemoveExact(db, chat, observed!));
+        Assert.Equal(replaced ? newer.AttemptId : null, LocalStoryboardRenderArchive.ReadDiscardAttempt(db, chat));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_unusable_attempt_cannot_be_read_for_discard_and_is_kept(bool hiddenSuffix)
+    {
+        using var db = Create();
+        string chat = Guid.NewGuid().ToString("N");
+        AddChat(db, chat);
+        Assert.True(LocalStoryboardRenderArchive.Save(db, chat, Ticket()));
+        string unusable = hiddenSuffix ? Ticket().AttemptId + "\0suffix" : new('X', 32);
+        using var update = db.CreateCommand();
+        update.CommandText = "UPDATE local_story_render_resume SET attempt_id=$unusable;";
+        update.Parameters.AddWithValue("$unusable", unusable);
+        update.ExecuteNonQuery();
+
+        Assert.Null(LocalStoryboardRenderArchive.Read(db, chat));
+        Assert.Null(LocalStoryboardRenderArchive.ReadDiscardAttempt(db, chat));
+        Assert.False(LocalStoryboardRenderArchive.RemoveExact(db, chat, unusable));
+        using var count = db.CreateCommand();
+        count.CommandText = "SELECT COUNT(*) FROM local_story_render_resume;";
+        Assert.Equal(1L, count.ExecuteScalar());
+    }
+
     private static StoryRenderResumeTicket Ticket() =>
         new(Guid.NewGuid().ToString("N"), new string('a', 64), [Guid.NewGuid().ToString("N")], true);
 

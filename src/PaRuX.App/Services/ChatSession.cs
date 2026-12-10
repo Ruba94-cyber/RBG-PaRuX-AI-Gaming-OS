@@ -632,12 +632,18 @@ namespace PaRuX.Services
                     return;
                 }
                 Conversation owner = Conversation;
-                var observed = HistoryStore.ReadStoryRenderResume(owner);
+                string? observedAttempt = HistoryStore.ReadStoryRenderDiscardAttempt(owner);
                 if (!ReferenceEquals(owner, Conversation)) return;
-                if (observed is null || !HistoryStore.ClearStoryRenderResume(owner, observed.AttemptId))
+                if (observedAttempt is null)
                 {
-                    RecordStoryNotice(T("No saved render was discarded. The selection is missing or changed; check the storyboard and retry.",
-                        "Nessuna generazione salvata è stata scartata. La selezione manca o è cambiata; controlla lo storyboard e riprova."), error: true);
+                    RecordStoryNotice(T("No saved render was discarded. The selection is missing or its identity could not be verified.",
+                        "Nessuna generazione salvata è stata scartata. La selezione manca o non è stato possibile verificarne l’identità."), error: true);
+                    return;
+                }
+                if (!HistoryStore.ClearStoryRenderResume(owner, observedAttempt))
+                {
+                    RecordStoryNotice(T("No saved render was discarded. The selection changed or could not be cleared; check the storyboard and retry.",
+                        "Nessuna generazione salvata è stata scartata. La selezione è cambiata o non è stato possibile rimuoverla; controlla lo storyboard e riprova."), error: true);
                     return;
                 }
                 RecordStoryNotice(T("Saved render selection discarded. Your storyboard, reference and generated media were kept.",
