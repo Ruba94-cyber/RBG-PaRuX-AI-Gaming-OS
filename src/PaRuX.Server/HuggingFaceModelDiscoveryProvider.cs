@@ -154,6 +154,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             if (required) throw new ModelDiscoveryFetchException("repository_gated");
             return;
         }
+        // Missing or malformed flags may remain browseable but are not affirmative access evidence.
+        bool publicUngatedVerified = HasExplicitFalse(root, "private") && HasExplicitFalse(root, "gated")
+            && HasExplicitFalse(root, "disabled", allowMissing: true);
         string? revision = ModelRevisionIdentity.Normalize(ReadString(root, "sha", 64));
         if (revision is null || !root.TryGetProperty("siblings", out JsonElement siblings)
             || siblings.ValueKind != JsonValueKind.Array
@@ -225,7 +228,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repoId, revision, path),
                 DeclaredLicense = license, DeclaredPipelineTag = pipeline, DeclaredArchitecture = architecture, DeclaredTags = tags.ToList(),
                 DeclaredSizeBytes = size, DeclaredSha256 = sha256 ?? oid,
-                PublisherUpdatedUtc = publisherUpdated, PublisherDownloads = publisherDownloads
+                PublisherUpdatedUtc = publisherUpdated, PublisherDownloads = publisherDownloads,
+                PublicUngatedVerified = publicUngatedVerified
             });
         }
         if (required && candidates.Count == before)
@@ -321,6 +325,18 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         source.ValueKind == JsonValueKind.Object
         && source.TryGetProperty(property, out JsonElement value)
         && value.ValueKind == JsonValueKind.True;
+
+    private static bool HasExplicitFalse(JsonElement source, string property, bool allowMissing = false)
+    {
+        bool observed = false;
+        foreach (JsonProperty field in source.EnumerateObject())
+        {
+            if (!field.NameEquals(property)) continue;
+            if (observed || field.Value.ValueKind != JsonValueKind.False) return false;
+            observed = true;
+        }
+        return observed || allowMissing;
+    }
 
     private static bool IsGatedRepo(JsonElement source)
     {

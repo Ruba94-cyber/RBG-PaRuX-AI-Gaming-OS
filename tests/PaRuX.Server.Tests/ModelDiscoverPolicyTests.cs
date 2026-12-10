@@ -538,30 +538,182 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Empty(ModelDiscoverPolicy.Search(items, "zzz"));
     }
 
-    [Fact]
-    public void Recommendation_is_the_biggest_fast_curated_standard_chat_model_not_installed()
+    private static readonly DateTime HeroNow = new(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+
+    private static (FirstModelAdvice Advice, DiscoverEntry Entry) HeroFixture()
     {
-        DiscoverEntry? pick = ModelDiscoverPolicy.RecommendForThisPc(new[]
+        DiscoverEntry listed = E("rec:disc:one", curated: false, online: true) with { SourceKind = "discovered" };
+        FirstModelAdvice advice = new()
         {
-            E("small", fit: DiscoverFit.RunsFast, size: 2 * GiB),
-            E("big", fit: DiscoverFit.RunsFast, size: 9 * GiB),
-            E("installed", fit: DiscoverFit.RunsFast, size: 12 * GiB, installed: true),
-            E("unfiltered", DiscoverTask.Uncensored, DiscoverFit.RunsFast, size: 13 * GiB),
-            E("online", fit: DiscoverFit.RunsFast, size: 14 * GiB, curated: false),
-            E("toobig", fit: DiscoverFit.TooBig, size: 90 * GiB),
-        });
-        Assert.Equal("big", pick!.Id);
+            RecommendedId = "disc:one", CatalogFreshness = "live", DiscoveryLastSuccessUtc = HeroNow.AddHours(-2),
+            Candidates = new()
+            {
+                new()
+                {
+                    Rank = 100, Suitability = "FitsOnGpu", LicenseStatus = "permissive", DiskStatus = "ok",
+                    Model = new()
+                    {
+                        Id = "disc:one", HuggingFaceRepoId = listed.RepoId, EstimatedSizeBytes = listed.SizeBytes,
+                        SourceKind = "discovered", RequiredBackend = "text", SizeBasis = "exact_hf_listing",
+                        PublicUngatedVerified = true, ProviderObservedUtc = HeroNow.AddHours(-2),
+                        CapabilityIds = new() { ModelCapabilityIds.GeneralChat }, ChosenQuant = "Q4_K_M",
+                        QuantVariants = new() { new() { Label = "Q4_K_M", TotalBytes = listed.SizeBytes } }
+                    }
+                }
+            }
+        };
+        return (advice, listed);
+    }
+
+    [Theory]
+    [InlineData("ready")]
+    [InlineData("installable")]
+    public void Hero_follows_the_exact_fresh_core_choice_not_a_curated_or_larger_alternative(string backend)
+    {
+        var (advice, listed) = HeroFixture();
+        advice.Candidates[0].BackendAvailability = backend;
+        Assert.Same(listed, ModelDiscoverPolicy.RecommendForThisPc(advice,
+            new[] { E("seed", size: 12 * GiB), E("other-online", curated: false, online: true, size: 8 * GiB), listed },
+            true, HeroNow));
+    }
+
+    [Theory]
+    [InlineData("offline")]
+    [InlineData("internet-unconfirmed")]
+    [InlineData("cached")]
+    [InlineData("stale")]
+    [InlineData("old-date")]
+    [InlineData("future-date")]
+    [InlineData("missing-date")]
+    [InlineData("no-timezone")]
+    [InlineData("old-provider-date")]
+    [InlineData("future-provider-date")]
+    [InlineData("missing-provider-date")]
+    [InlineData("provider-date-no-timezone")]
+    [InlineData("no-choice")]
+    [InlineData("wrong-case-id")]
+    [InlineData("duplicate-id")]
+    [InlineData("duplicate-entry")]
+    [InlineData("wrong-entry-size")]
+    [InlineData("wrong-entry-repo")]
+    [InlineData("wrong-content-lane")]
+    [InlineData("wrong-capability")]
+    [InlineData("too-large")]
+    [InlineData("unavailable")]
+    [InlineData("runtime-update")]
+    [InlineData("quota-exceeded")]
+    [InlineData("gated")]
+    [InlineData("no-positive-provider-proof")]
+    [InlineData("non-permissive")]
+    [InlineData("curated")]
+    [InlineData("unlisted-size")]
+    [InlineData("wrong-quant")]
+    [InlineData("duplicate-quant-size")]
+    public void Hero_refuses_ineligible_choice_without_substituting_a_seed(string issue)
+    {
+        var (advice, listed) = HeroFixture();
+        FirstModelCandidate candidate = advice.Candidates[0];
+        switch (issue)
+        {
+            case "offline": advice.OfflineMode = true; break;
+            case "cached": advice.CatalogFreshness = "cached"; break;
+            case "stale": advice.CatalogFreshness = "stale"; break;
+            case "old-date": advice.DiscoveryLastSuccessUtc = HeroNow.AddHours(-24).AddTicks(-1); break;
+            case "future-date": advice.DiscoveryLastSuccessUtc = HeroNow.AddTicks(1); break;
+            case "missing-date": advice.DiscoveryLastSuccessUtc = null; break;
+            case "no-timezone": advice.DiscoveryLastSuccessUtc = DateTime.SpecifyKind(HeroNow, DateTimeKind.Unspecified); break;
+            case "old-provider-date": candidate.Model.ProviderObservedUtc = HeroNow.AddHours(-24).AddTicks(-1); break;
+            case "future-provider-date": candidate.Model.ProviderObservedUtc = HeroNow.AddTicks(1); break;
+            case "missing-provider-date": candidate.Model.ProviderObservedUtc = null; break;
+            case "provider-date-no-timezone": candidate.Model.ProviderObservedUtc = DateTime.SpecifyKind(HeroNow, DateTimeKind.Unspecified); break;
+            case "no-choice": advice.RecommendedId = null; break;
+            case "wrong-case-id": advice.RecommendedId = "DISC:one"; break;
+            case "duplicate-id": advice.Candidates.Add(candidate); break;
+            case "wrong-entry-size": listed = listed with { SizeBytes = listed.SizeBytes + 1 }; break;
+            case "wrong-entry-repo": listed = listed with { RepoId = "org/changed" }; break;
+            case "wrong-content-lane": candidate.Model.ContentProfileId = ModelContentProfileIds.Uncensored; break;
+            case "wrong-capability": candidate.Model.CapabilityIds = new() { ModelCapabilityIds.Reasoning }; break;
+            case "too-large": candidate.Suitability = "TooLarge"; break;
+            case "unavailable": candidate.BackendAvailability = "unavailable"; break;
+            case "runtime-update": candidate.RuntimeRequirementState = "NeedsRuntimeUpdate"; break;
+            case "quota-exceeded": candidate.DiskStatus = "quota_exceeded"; break;
+            case "gated": candidate.Model.IsGated = true; break;
+            case "no-positive-provider-proof": candidate.Model.PublicUngatedVerified = false; break;
+            case "non-permissive": candidate.LicenseStatus = "review_required"; break;
+            case "curated": candidate.Model.SourceKind = "curated"; break;
+            case "unlisted-size": candidate.Model.SizeBasis = "parameter_estimate"; break;
+            case "wrong-quant": candidate.Model.ChosenQuant = "Q8_0"; break;
+            case "duplicate-quant-size": candidate.Model.QuantVariants.Add(candidate.Model.QuantVariants[0]); break;
+        }
+        var entries = new List<DiscoverEntry> { E("seed", size: 10 * GiB), listed };
+        if (issue == "duplicate-entry") entries.Add(listed);
+        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(advice, entries, issue != "internet-unconfirmed", HeroNow));
     }
 
     [Fact]
-    public void Recommendation_falls_back_to_the_smallest_runnable_and_is_null_when_nothing_runs()
+    public void Offline_installed_choice_requires_current_bound_inventory_and_no_download()
     {
-        Assert.Equal("tiny", ModelDiscoverPolicy.RecommendForThisPc(new[]
+        var (advice, _) = HeroFixture();
+        FirstModelCandidate candidate = advice.Candidates[0];
+        var installed = E("local:one", installed: true) with
         {
-            E("tiny", fit: DiscoverFit.CpuOnly, size: 1 * GiB), E("mid", fit: DiscoverFit.CpuOnly, size: 3 * GiB)
-        })!.Id);
-        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(new[] { E("x", fit: DiscoverFit.TooBig) }));
-        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(null));
+            SourceKind = "installed",
+            LocalFile = new("chat.gguf", "model/chat.gguf", 4 * GiB, HeroNow)
+        };
+        advice.RecommendedId = candidate.Model.Id = installed.Id;
+        advice.OfflineMode = candidate.IsInstalled = true;
+        candidate.Model.SourceKind = "installed";
+        candidate.Model.HuggingFaceRepoId = installed.RepoId;
+
+        Assert.Same(installed, ModelDiscoverPolicy.RecommendForThisPc(advice, new[] { installed }, false, HeroNow));
+        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(advice, new[] { installed with { LocalFile = null } }, false, HeroNow));
+        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(null, new[] { installed, E("seed") }, false, HeroNow));
+    }
+
+    [Theory]
+    [InlineData(false, "startup is not verified", "speed is not verified", "headroom is not measured", "not a quality assessment", "Hardware estimate")]
+    [InlineData(true, "avvio non è verificato", "velocità non verificata", "margine di memoria non è misurato", "non è una valutazione di qualità", "Stima hardware")]
+    public void Tier_browse_distinguishes_size_estimates_from_measurement_and_readiness(bool italian,
+        string installedText, string speedText, string memoryText, string qualityText, string estimateText)
+    {
+        DiscoverEntry small = E("small", fit: DiscoverFit.RunsFast, size: 2 * GiB, curated: false);
+        DiscoverEntry large = E("large", fit: DiscoverFit.RunsFast, size: 8 * GiB, curated: false)
+            with { SpeedMeasured = true, SpeedTokensPerSecond = 9999 };
+        IReadOnlyList<DiscoverTierPick> picks = ModelDiscoverPolicy.RecommendTiers(new[]
+        {
+            E("local", installed: true, fit: DiscoverFit.NeedsOffload),
+            small,
+            E("medium", fit: DiscoverFit.RunsFast, size: 4 * GiB, curated: false),
+            large,
+            E("ignored-other-task", task: DiscoverTask.Vision, size: GiB)
+        }, DiscoverTask.Chat, italian);
+
+        Assert.Collection(picks,
+            pick => { Assert.Equal("installed", pick.Tier); Assert.Contains(installedText, pick.Reason); },
+            pick => { Assert.Same(small, pick.Entry); Assert.Contains(speedText, pick.Reason); },
+            pick => { Assert.Equal("balanced", pick.Tier); Assert.Contains(memoryText, pick.Reason); },
+            pick => { Assert.Same(large, pick.Entry); Assert.Contains(qualityText, pick.Reason); });
+        Assert.All(picks, pick => Assert.Contains(estimateText, pick.Tradeoff));
+        Assert.DoesNotContain(picks, pick => pick.Reason.Contains("9999", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("ready", "Runtime compatibility is not verified", "Compatibilità del runtime non verificata")]
+    [InlineData("missing-metadata", "Runtime compatibility is not verified", "Compatibilità del runtime non verificata")]
+    [InlineData("installable", "Runtime setup may be needed", "Runtime da configurare")]
+    [InlineData("unavailable", "Runtime reported unavailable", "Runtime segnalato non disponibile")]
+    [InlineData("needs_runtime_update", "runtime update", "aggiornamento del runtime")]
+    [InlineData("needs_user_action", "Runtime setup needs attention", "richiede un intervento")]
+    [InlineData("store_requires_locate", "Locate the runtime", "Individua il runtime")]
+    public void Tier_readiness_preserves_runtime_caveats_without_changing_browse_actions(string backend,
+        string english, string italian)
+    {
+        DiscoverEntry entry = E("manual", online: true) with { BackendStatus = backend };
+        Assert.Contains(english, ModelDiscoverPolicy.TierReadinessNote(entry, false));
+        Assert.Contains(italian, ModelDiscoverPolicy.TierReadinessNote(entry, true));
+        Assert.Equal(backend == "store_requires_locate"
+                ? ModelDiscoverPolicy.CardAction.None : ModelDiscoverPolicy.CardAction.Download,
+            ModelDiscoverPolicy.DescribeCard(entry, null, true, null, false).Primary);
     }
 
     [Fact]

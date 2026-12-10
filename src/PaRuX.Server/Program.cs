@@ -3686,17 +3686,37 @@ app.MapGet("/api/v1/models/download-plan", async (string repoId, string? quantiz
 
 // The explicit verified alias lets newer Desktop clients refuse older Core versions
 // instead of accidentally falling back to their checksum-optional plan start.
-foreach (string route in new[] { "/api/v1/models/download-plan/start", "/api/v1/models/download-plan/start-verified" })
+foreach ((string route, bool requirePublisherPins) in new[]
 {
-    app.MapPost(route, async (ModelDownloadPlanRequest request, ModelDownloadService models, CancellationToken ct) =>
+    ("/api/v1/models/download-plan/start", false),
+    ("/api/v1/models/download-plan/start-verified", false),
+    // A separate owner route lets clients fail closed against a Core that would ignore
+    // the additive inventory property on the old start endpoints.
+    ("/api/v1/models/download-plan/start-publisher-pinned", true)
+})
+{
+    RouteHandlerBuilder startPlan = app.MapPost(route, async (ModelDownloadPlanRequest request,
+        ModelDownloadService models, InternetSettingsService internet, CancellationToken ct) =>
     {
+        CancellationToken epoch = requirePublisherPins ? internet.SwitchOffToken : default;
+        if (requirePublisherPins && request.ExpectedPublisherFiles == null)
+            return Results.BadRequest(new { error = "An exact reviewed publisher file set is required." });
+        if (requirePublisherPins && (epoch.IsCancellationRequested || ModelNetworkPolicy.IsOffline()))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+        using CancellationTokenSource? admission = requirePublisherPins
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct, epoch) : null;
         try { return Results.Ok(await models.StartModelDownloadPlanAsync(
-            request.RepoId, request.Quantization, request.LicenseEvidence, ct,
-            request.SetName, request.Revision, request.Directory, request.PartCount)); }
+            request.RepoId, request.Quantization, request.LicenseEvidence, admission?.Token ?? ct,
+            request.SetName, request.Revision, request.Directory, request.PartCount, request.ExpectedPublisherFiles)); }
+        catch (OperationCanceledException) when (epoch.IsCancellationRequested && !ct.IsCancellationRequested)
+        { return Results.StatusCode(StatusCodes.Status403Forbidden); }
         catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
         catch (Exception exception) when (exception is InvalidOperationException or IOException)
         { return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status409Conflict); }
     });
+    if (requirePublisherPins)
+        startPlan.RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(400 * 1024));
 }
 
 // Incomplete split sets are listed here, not in /api/v1/models/library, so the library keeps offering

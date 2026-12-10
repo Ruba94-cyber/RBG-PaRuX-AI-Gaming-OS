@@ -175,6 +175,7 @@ public sealed class FirstModelAdvisorTests
     public void Discovery_first_setup_shows_seeds_only_as_first_offline_examples(bool offline, int exampleCount)
     {
         FirstModelAdvice advice = DiscoveryFirstAdvice(offline, null);
+        Assert.True(advice.DiscoveryFirst);
         Assert.Equal(exampleCount, advice.Candidates.Count);
         Assert.Null(advice.RecommendedId);
     }
@@ -188,6 +189,11 @@ public sealed class FirstModelAdvisorTests
         Assert.Equal("discovered", candidate.Model.SourceKind);
         Assert.Equal("Q4_K_M", candidate.Model.ChosenQuant);
         Assert.Equal(candidate.Model.Id, advice.RecommendedId);
+        Assert.Equal(file.Revision, candidate.Model.ProviderRevision);
+        RecommendedModelPublisherFile pin = Assert.Single(candidate.Model.ProviderFiles);
+        Assert.Equal(file.RepoFilePath, pin.Path);
+        Assert.Equal(file.DeclaredSizeBytes, pin.SizeBytes);
+        Assert.Equal(file.DeclaredSha256, pin.Sha256);
     }
 
     [Fact]
@@ -249,13 +255,138 @@ public sealed class FirstModelAdvisorTests
         Assert.Equal("cached", advice.CatalogFreshness);
     }
 
+    [Theory]
+    [InlineData(true, 0, true)]
+    [InlineData(true, 1440, true)]
+    [InlineData(true, 1441, false)]
+    [InlineData(true, -1, false)]
+    [InlineData(false, 0, false)]
+    public void Discovery_first_online_requires_recent_row_level_public_ungated_proof(
+        bool publicProof, int ageMinutes, bool recommended)
+    {
+        ModelDiscoveryCandidate file = PublishedRow("fixture/llama-8b", 'a');
+        file.PublicUngatedVerified = publicProof;
+        file.LastSeenUtc = PublishedDate.AddMinutes(-ageMinutes);
+        ModelDiscoveryCatalog catalog = PublishedCatalog(file);
+        // A refresh of a different repository can move the catalogue clock without refreshing this row.
+        catalog.LastSuccessUtc = PublishedDate.AddMinutes(1);
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, catalog);
+
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal(publicProof, candidate.Model.PublicUngatedVerified);
+        Assert.Equal(publicProof ? file.LastSeenUtc : (DateTime?)null, candidate.Model.ProviderObservedUtc);
+        Assert.Equal(recommended ? candidate.Model.Id : null, advice.RecommendedId);
+    }
+
+    [Fact]
+    public void Discovery_first_binds_every_part_in_the_exact_selected_quantisation_only()
+    {
+        ModelDiscoveryCandidate part1 = PublishedRow("fixture/llama-8b", 'a');
+        part1.RepoFilePath = "Q4_K_M/llama-8b-00001-of-00002.gguf";
+        part1.DeclaredSizeBytes = Gb;
+        ModelDiscoveryCandidate part2 = PublishedRow(part1.RepoId, 'a');
+        part2.Key = new string('b', 64);
+        part2.RepoFilePath = "Q4_K_M/llama-8b-00002-of-00002.gguf";
+        part2.DeclaredSha256 = new string('b', 64);
+        // This valid variant remains listed, but is too big to become the chosen one on this PC.
+        ModelDiscoveryCandidate other = PublishedRow(part1.RepoId, 'a');
+        other.Key = new string('c', 64);
+        other.RepoFilePath = "llama-8b.Q8_0.gguf";
+        other.DeclaredSizeBytes = 100 * Gb;
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(part2, other, part1));
+
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal(candidate.Model.Id, advice.RecommendedId);
+        Assert.Equal("Q4_K_M", candidate.Model.ChosenQuant);
+        Assert.Equal(part1.Revision, candidate.Model.ProviderRevision);
+        Assert.Equal(new[] { part1.RepoFilePath, part2.RepoFilePath }, candidate.Model.ProviderFiles.Select(pin => pin.Path));
+        Assert.Equal(new[] { Gb, 2 * Gb }, candidate.Model.ProviderFiles.Select(pin => pin.SizeBytes));
+        Assert.Equal(new[] { part1.DeclaredSha256, part2.DeclaredSha256 }, candidate.Model.ProviderFiles.Select(pin => pin.Sha256));
+    }
+
+    [Fact]
+    public void An_ambiguous_quantisation_set_name_across_directories_is_browseable_but_has_no_exact_pick()
+    {
+        ModelDiscoveryCandidate first = PublishedRow("fixture/llama-8b", 'a');
+        first.RepoFilePath = "one/llama-8b.Q4_K_M.gguf";
+        ModelDiscoveryCandidate second = PublishedRow(first.RepoId, 'a');
+        second.Key = new string('b', 64);
+        second.RepoFilePath = "two/llama-8b.Q4_K_M.gguf";
+        second.DeclaredSha256 = new string('b', 64);
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(first, second));
+
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal(2, candidate.Model.QuantVariants.Count);
+        Assert.True(candidate.Model.PublicUngatedVerified);
+        Assert.Null(candidate.Model.ProviderRevision);
+        Assert.Empty(candidate.Model.ProviderFiles);
+        Assert.Null(advice.RecommendedId);
+    }
+
+    [Fact]
+    public void Missing_or_unpinned_split_parts_cannot_produce_a_recommendation()
+    {
+        ModelDiscoveryCandidate first = PublishedRow("fixture/llama-8b", 'a');
+        first.RepoFilePath = "Q4_K_M/llama-8b-00001-of-00002.gguf";
+        ModelDiscoveryCandidate second = PublishedRow(first.RepoId, 'a');
+        second.Key = new string('b', 64);
+        second.RepoFilePath = "Q4_K_M/llama-8b-00002-of-00002.gguf";
+        second.DeclaredSha256 = null;
+
+        Assert.Null(DiscoveryFirstAdvice(false, PublishedCatalog(first)).RecommendedId);
+        Assert.Null(DiscoveryFirstAdvice(false, PublishedCatalog(first, second)).RecommendedId);
+    }
+
+    [Fact]
+    public void One_unverified_row_does_not_inherit_public_proof_from_a_verified_variant()
+    {
+        ModelDiscoveryCandidate verified = PublishedRow("fixture/llama-8b", 'a');
+        ModelDiscoveryCandidate unknown = PublishedRow(verified.RepoId, 'a');
+        unknown.Key = new string('b', 64);
+        unknown.RepoFilePath = "llama-8b.Q5_K_M.gguf";
+        unknown.PublicUngatedVerified = false;
+        ModelDiscoveryCatalog catalog = PublishedCatalog(verified, unknown);
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, catalog);
+
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal(2, candidate.Model.QuantVariants.Count);
+        Assert.False(candidate.Model.PublicUngatedVerified);
+        Assert.Null(candidate.Model.ProviderObservedUtc);
+        Assert.Null(advice.RecommendedId);
+        Assert.NotNull(DiscoveryFirstAdvice(true, catalog).RecommendedId);
+    }
+
+    [Fact]
+    public void A_legacy_catalog_row_without_the_additive_flag_does_not_claim_public_access()
+    {
+        ModelDiscoveryCandidate original = PublishedRow("fixture/llama-8b", 'a');
+        var json = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(original))!.AsObject();
+        Assert.True(json.Remove(nameof(ModelDiscoveryCandidate.PublicUngatedVerified)));
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<ModelDiscoveryCandidate>(json.ToJsonString())!;
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(legacy));
+
+        Assert.False(Assert.Single(advice.Candidates).Model.PublicUngatedVerified);
+        Assert.Null(advice.RecommendedId);
+    }
+
+    private sealed class FixedAdviceClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => PublishedDate;
+    }
+
     private static readonly DateTime PublishedDate = new(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
 
     private static ModelDiscoveryCandidate PublishedRow(string repo, char revision) => new()
     {
         Key = new string(revision, 64), RepoId = repo, Revision = new string(revision, 40),
         RepoFilePath = "llama-8b.Q4_K_M.gguf", DeclaredSizeBytes = 2 * Gb, DeclaredSha256 = new string('a', 64),
-        DeclaredLicense = "apache-2.0", FirstSeenUtc = PublishedDate, LastSeenUtc = PublishedDate
+        DeclaredLicense = "apache-2.0", FirstSeenUtc = PublishedDate, LastSeenUtc = PublishedDate,
+        PublicUngatedVerified = true
     };
 
     private static ModelDiscoveryCatalog PublishedCatalog(params ModelDiscoveryCandidate[] rows) =>
@@ -264,7 +395,7 @@ public sealed class FirstModelAdvisorTests
     private static FirstModelAdvice DiscoveryFirstAdvice(bool offline, ModelDiscoveryCatalog? catalog) =>
         FirstModelAdvisor.Advise(new FirstModelAdvisorContext
         {
-            DiscoveryFirst = true, OfflineMode = offline, DiscoveryCatalog = catalog,
+            DiscoveryFirst = true, OfflineMode = offline, DiscoveryCatalog = catalog, Clock = new FixedAdviceClock(),
             Status = new RuntimeManagerStatus { RamTotalBytes = 16 * Gb },
             Inventory = new GpuInventoryStatus { Available = true, Source = "test-no-gpu" },
             Catalog = [new RecommendedModel

@@ -513,27 +513,63 @@ public static class ModelDiscoverPolicy
         return groups;
     }
 
-    public static DiscoverEntry? RecommendForThisPc(IEnumerable<DiscoverEntry>? entries)
+    /// <summary>
+    /// Presents Core's exact general-chat advice or nothing; discovery cards remain available
+    /// for manual comparison. This result is an estimate, not measured speed or promotion.
+    /// </summary>
+    public static DiscoverEntry? RecommendForThisPc(FirstModelAdvice? advice,
+        IEnumerable<DiscoverEntry> entries, bool internetConfirmedOn, DateTime utcNow)
     {
-        List<DiscoverEntry> chat = (entries ?? Enumerable.Empty<DiscoverEntry>())
-            .Where(e => e != null && e.Curated && !e.Installed && e.Task == DiscoverTask.Chat && IsRunnable(e.Fit))
-            .ToList();
-        DiscoverEntry? onGpu = chat.Where(e => e.Fit is DiscoverFit.RunsFast or DiscoverFit.FitsGpu)
-            .OrderBy(e => (int)e.Fit).ThenByDescending(e => e.SizeBytes)
-            .ThenBy(e => e.Title, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
-        if (onGpu != null)
+        if (advice is null || string.IsNullOrWhiteSpace(advice.RecommendedId)) return null;
+        FirstModelCandidate? candidate = null;
+        foreach (FirstModelCandidate item in advice.Candidates)
         {
-            DiscoverEntry? fastest = chat.Where(e => e.Fit == DiscoverFit.RunsFast)
-                .OrderByDescending(e => e.SizeBytes).FirstOrDefault();
-            return fastest ?? onGpu;
+            if (!string.Equals(item.Model.Id, advice.RecommendedId, StringComparison.Ordinal)) continue;
+            if (candidate is not null) return null;
+            candidate = item;
         }
-        return chat.OrderBy(e => (int)e.Fit).ThenBy(e => e.SizeBytes <= 0 ? long.MaxValue : e.SizeBytes)
-            .ThenBy(e => e.Title, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        if (candidate is null || !FirstModelStarterEligibility.CanRecommend(candidate)
+            || candidate.RuntimeRequirementState is not (null or "Satisfied")) return null;
+
+        RecommendedModel model = candidate.Model;
+        bool installed = candidate.IsInstalled;
+        if (installed)
+        {
+            if (model.SourceKind != "installed" || candidate.BackendAvailability != "ready") return null;
+        }
+        else
+        {
+            if (!internetConfirmedOn || advice.OfflineMode || advice.CatalogFreshness != "live"
+                || !IsFreshUtc(advice.DiscoveryLastSuccessUtc, utcNow)
+                || !IsFreshUtc(model.ProviderObservedUtc, utcNow)
+                || model.SourceKind != "discovered" || model.RequiredBackend != "text"
+                || model.SizeBasis != "exact_hf_listing" || string.IsNullOrWhiteSpace(model.HuggingFaceRepoId)
+                || !model.PublicUngatedVerified || model.IsGated || candidate.LicenseStatus != "permissive"
+                || string.IsNullOrWhiteSpace(model.ChosenQuant) || model.EstimatedSizeBytes <= 0
+                || model.QuantVariants.Count(variant => variant.TotalBytes == model.EstimatedSizeBytes
+                    && string.Equals(variant.Label, model.ChosenQuant, StringComparison.OrdinalIgnoreCase)) != 1
+                || candidate.BackendAvailability is not ("ready" or "installable")
+                || candidate.DiskStatus is not ("ok" or "tight" or "unknown")) return null;
+        }
+
+        string entryId = installed ? model.Id : "rec:" + model.Id;
+        DiscoverEntry[] matches = entries.Where(entry => string.Equals(entry.Id, entryId, StringComparison.Ordinal))
+            .Take(2).ToArray();
+        if (matches.Length != 1) return null;
+        DiscoverEntry match = matches[0];
+        return match.Installed == installed && (match.LocalFile is not null) == installed
+            && match.SourceKind == model.SourceKind && match.SizeBytes == model.EstimatedSizeBytes
+            && string.Equals(match.RepoId, model.HuggingFaceRepoId, StringComparison.Ordinal)
+            ? match : null;
     }
 
+    private static bool IsFreshUtc(DateTime? observed, DateTime utcNow) =>
+        observed is { Kind: DateTimeKind.Utc } timestamp && utcNow.Kind == DateTimeKind.Utc
+        && timestamp <= utcNow && utcNow - timestamp <= TimeSpan.FromHours(24);
+
     /// <summary>
-    /// Builds motivated Fast / Balanced / Quality / Installed alternatives for a given task without
-    /// replacing user choices or claiming unmeasured performance.
+    /// Builds browse suggestions from local size and hardware estimates. The tier names are
+    /// stable identifiers, not performance or quality findings.
     /// </summary>
     public static IReadOnlyList<DiscoverTierPick> RecommendTiers(
         IEnumerable<DiscoverEntry>? entries, DiscoverTask task, bool italian)
@@ -546,33 +582,21 @@ public static class ModelDiscoverPolicy
 
         DiscoverEntry? installed = pool.FirstOrDefault(e => e.Installed);
         if (installed != null)
-        {
-            result.Add(new DiscoverTierPick(
-                "installed",
-                installed,
-                italian ? "Già installato su questo PC; pronto all'uso senza download." : "Already installed on this PC; ready to use with zero download.",
-                FitLabel(installed.Fit, italian),
-                installed.EstimateConfidence));
-        }
+            Add("installed", installed,
+                italian ? "Presente nell'inventario locale; l'avvio non è verificato qui."
+                        : "Listed in local inventory; startup is not verified here.");
 
         List<DiscoverEntry> fastPool = pool.Where(e => e.Id != installed?.Id).ToList();
-        DiscoverEntry? fast = fastPool
-            .Where(e => e.SpeedMeasured && e.Fit == DiscoverFit.RunsFast)
-            .OrderByDescending(e => e.SpeedTokensPerSecond)
+        // These browse rows do not carry the full candidate/runtime/workload binding
+        // needed to compare decode measurements, even if they contain a speed value.
+        DiscoverEntry? fast = fastPool.Where(e => e.Fit == DiscoverFit.RunsFast)
+            .OrderBy(e => e.SizeBytes <= 0 ? long.MaxValue : e.SizeBytes)
             .FirstOrDefault()
-            ?? fastPool.Where(e => e.Fit == DiscoverFit.RunsFast)
-                .OrderBy(e => e.SizeBytes <= 0 ? long.MaxValue : e.SizeBytes)
-                .FirstOrDefault()
             ?? fastPool.OrderBy(e => e.SizeBytes <= 0 ? long.MaxValue : e.SizeBytes).FirstOrDefault();
-
-        if (fast != null && result.All(r => r.Entry.Id != fast.Id))
-        {
-            string reason = fast.SpeedMeasured && fast.SpeedTokensPerSecond is double tps
-                ? (italian ? $"Più veloce misurato su questo PC ({tps:0.1} token/s)." : $"Fastest measured on this PC ({tps:0.1} tokens/s).")
-                : (italian ? $"Impronta leggera ({FormatSize(fast.SizeBytes)}) per ridurre il carico su VRAM/RAM; velocità non misurata."
-                           : $"Lighter footprint ({FormatSize(fast.SizeBytes)}) for lower memory pressure; speed not yet benchmarked.");
-            result.Add(new DiscoverTierPick("fast", fast, reason, FitLabel(fast.Fit, italian), fast.EstimateConfidence));
-        }
+        if (fast != null)
+            Add("fast", fast,
+                italian ? "Proposta per dimensione del file; velocità non verificata qui."
+                        : "Suggested by file size; speed is not verified here.");
 
         List<DiscoverEntry> gpuFits = pool.Where(e => e.Fit == DiscoverFit.RunsFast)
             .OrderByDescending(e => e.Curated ? 1 : 0)
@@ -581,33 +605,44 @@ public static class ModelDiscoverPolicy
         DiscoverEntry? balanced = gpuFits.Count >= 3
             ? gpuFits[gpuFits.Count / 2]
             : gpuFits.FirstOrDefault(e => e.Id != fast?.Id) ?? gpuFits.FirstOrDefault() ?? pool.FirstOrDefault();
-        if (balanced != null && result.All(r => r.Entry.Id != balanced.Id))
-        {
-            result.Add(new DiscoverTierPick(
-                "balanced",
-                balanced,
-                italian ? $"Scelta bilanciata ({FormatSize(balanced.SizeBytes)}) con margine GPU." : $"Balanced option ({FormatSize(balanced.SizeBytes)}) with GPU headroom.",
-                FitLabel(balanced.Fit, italian),
-                balanced.EstimateConfidence));
-        }
+        if (balanced != null)
+            Add("balanced", balanced,
+                italian ? "Alternativa da confrontare; il margine di memoria non è misurato."
+                        : "Another option to compare; memory headroom is not measured.");
 
-        DiscoverEntry? quality = pool
-            .OrderBy(e => (int)e.Fit)
-            .ThenByDescending(e => e.SizeBytes)
-            .FirstOrDefault();
-        if (quality != null && result.All(r => r.Entry.Id != quality.Id))
-        {
-            result.Add(new DiscoverTierPick(
-                "quality",
-                quality,
-                italian ? $"Capacità maggiore compatibile ({FormatSize(quality.SizeBytes)}); qualità da verificare sui tuoi task."
-                        : $"Largest compatible capacity ({FormatSize(quality.SizeBytes)}); verify quality on your tasks.",
-                FitLabel(quality.Fit, italian),
-                quality.EstimateConfidence));
-        }
+        DiscoverEntry? quality = pool.OrderBy(e => (int)e.Fit).ThenByDescending(e => e.SizeBytes).FirstOrDefault();
+        if (quality != null)
+            Add("quality", quality,
+                italian ? "Proposta per dimensione del file; non è una valutazione di qualità."
+                        : "Suggested by file size; this is not a quality assessment.");
 
         return result;
+
+        void Add(string tier, DiscoverEntry entry, string reason)
+        {
+            if (result.Any(r => r.Entry.Id == entry.Id)) return;
+            string size = FormatSize(entry.SizeBytes);
+            if (size.Length == 0) size = italian ? "Dimensione non disponibile" : "File size unavailable";
+            string evidence = italian ? "Stima hardware" : "Hardware estimate";
+            string tradeoff = size + " · " + evidence + ": " + FitLabel(entry.Fit, italian);
+            result.Add(new DiscoverTierPick(tier, entry, reason, tradeoff, entry.EstimateConfidence));
+        }
     }
+
+    /// <summary>Advisory only: these browse rows cannot prove exact runtime or file readiness.</summary>
+    public static string TierReadinessNote(DiscoverEntry entry, bool italian) => entry.BackendStatus switch
+    {
+        "store_requires_locate" => italian ? "Individua il runtime prima dell'uso." : "Locate the runtime before use.",
+        "needs_runtime_update" => italian ? "La configurazione indica un aggiornamento del runtime."
+            : "Current advice calls for a runtime update.",
+        "needs_user_action" => italian ? "La configurazione del runtime richiede un intervento."
+            : "Runtime setup needs attention.",
+        "unavailable" => italian ? "Runtime segnalato non disponibile." : "Runtime reported unavailable.",
+        "installable" => italian ? "Runtime da configurare; avvio non verificato."
+            : "Runtime setup may be needed; startup is not verified.",
+        _ => italian ? "Compatibilità del runtime non verificata per questo file."
+            : "Runtime compatibility is not verified for this file."
+    };
 
     public static DiscoverDiskCheck CheckDisk(long totalBytes, long alreadyDownloadedBytes, long? destinationFreeBytes, long? quotaHeadroomBytes)
     {

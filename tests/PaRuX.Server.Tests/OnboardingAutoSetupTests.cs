@@ -12,23 +12,25 @@ namespace PaRuX.Server.Tests
     public sealed class OnboardingAutoSetupTests
     {
         private const string Rev = "0123456789abcdef0123456789abcdef01234567";
+        private const string Hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        private const string ModelPath = "quant/model-Q4_K_M.gguf";
         private const long Gb = 1024L * 1024 * 1024;
 
         private sealed class FakeHost : IAutoSetupHost
         {
-            public FirstModelAdvice Advice = MakeAdvice("FitsOnGpu");
+            public FirstModelAdvice Advice = FreshDiscoveryAdvice();
             public AutoSetupRuntimeInfo Runtime = new() { Detected = true, ComponentId = "llama-server-vulkan", Ownership = "PARUX_MANAGED", Version = "b10549" };
             public bool ConfirmRuntime = true;
             public int RuntimeConfirmCalls, RuntimeInstallCalls, LicenceCalls, AssignCalls, VerifyCalls, PlanCalls, CancelCalls;
             public List<ModelQuantChoice> Choices = new()
             {
-                Choice("Q8_0", 8 * Gb), Choice("Q4_K_M", 4 * Gb), Choice("Q2_K", 2 * Gb)
+                Choice("Q8_0", 8 * Gb), Choice("Q4_K_M", 4 * Gb, ModelPath), Choice("Q2_K", 2 * Gb)
             };
             public Func<long, AutoSetupFit> Fit = bytes => bytes <= 6 * Gb ? AutoSetupFit.Fits : AutoSetupFit.TooBig;
             public bool VerifiedAlreadyInstalled;
             public bool BundledStarter;
             public bool FailQuantLookup;
-            public int QuantLookupCalls;
+            public int QuantLookupCalls, AdmissionCalls;
             public bool LicenceAccepted = true;
             public Queue<List<ModelDownloadStatus>> Polls = new();
             public List<ModelDownloadStatus> LastPoll = new();
@@ -37,6 +39,8 @@ namespace PaRuX.Server.Tests
             public RoleAutoAssignResponse Roles = new() { Success = true, Summary = "ok" };
             public string? VerifyFailure;
             public ModelQuantChoice? ChosenForPlan;
+            public Action<ModelDownloadPlan>? AlterPlan;
+            public IReadOnlyList<RecommendedModelPublisherFile>? AdmittedPublisherFiles;
 
             public Task<FirstModelAdvice> GetAdviceAsync(CancellationToken ct) => Task.FromResult(Advice);
             public Task<AutoSetupRuntimeInfo> GetTextRuntimeAsync(CancellationToken ct) => Task.FromResult(Runtime);
@@ -57,17 +61,29 @@ namespace PaRuX.Server.Tests
             {
                 PlanCalls++;
                 ChosenForPlan = choice;
-                return Task.FromResult(new ModelDownloadPlan
+                var plan = new ModelDownloadPlan
                 {
-                    RepoId = repoId, Revision = Rev, SetName = choice.SetName, Quantization = choice.Quantization, PartCount = 1,
-                    Parts = new List<ModelDownloadPlanFile> { new() { Index = 1, FileName = choice.SetName + ".gguf", SizeBytes = choice.SizeBytes } }
-                });
+                    RepoId = repoId, Revision = Rev, SetName = choice.SetName, Quantization = choice.Quantization,
+                    Directory = choice.Directory, PartCount = 1, SupportsExpectedPublisherFiles = true,
+                    Parts = new List<ModelDownloadPlanFile>
+                    {
+                        new() { Index = 1, FileName = choice.SetName + ".gguf", SizeBytes = choice.SizeBytes,
+                            RepoFilePath = choice.FilePaths.SingleOrDefault() ?? string.Empty, Sha256 = Hash }
+                    }
+                };
+                AlterPlan?.Invoke(plan);
+                return Task.FromResult(plan);
             }
-            public async Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice, CancellationToken ct)
+            public async Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice,
+                IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, Action ensureAdmission, CancellationToken ct)
             {
                 LicenceCalls++;
                 if (OnStart is not null) await OnStart(ct);
-                return !LicenceAccepted ? null : VerifiedAlreadyInstalled ? Array.Empty<string>() : new[] { "dl-1" };
+                if (!LicenceAccepted) return null;
+                ensureAdmission();
+                AdmissionCalls++;
+                AdmittedPublisherFiles = expectedPublisherFiles;
+                return VerifiedAlreadyInstalled ? Array.Empty<string>() : new[] { "dl-1" };
             }
             public async Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct)
             {
@@ -85,9 +101,10 @@ namespace PaRuX.Server.Tests
             }
         }
 
-        private static ModelQuantChoice Choice(string quant, long size) => new()
+        private static ModelQuantChoice Choice(string quant, long size, string? path = null) => new()
         {
-            Quantization = quant, SetName = "m-" + quant, Complete = true, PartCount = 1, SizeBytes = size
+            Quantization = quant, SetName = "m-" + quant, Complete = true, PartCount = 1, SizeBytes = size,
+            FilePaths = path == null ? new() : new() { path }
         };
 
         private static FirstModelAdvice MakeAdvice(string suitability) => new()
@@ -108,6 +125,188 @@ namespace PaRuX.Server.Tests
             }
         };
 
+        private static readonly DateTimeOffset DiscoveryNow = new(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+
+        private static FirstModelAdvice FreshDiscoveryAdvice()
+        {
+            FirstModelAdvice advice = MakeAdvice("FitsOnGpu");
+            advice.DiscoveryFirst = true;
+            advice.CatalogFreshness = "live";
+            advice.DiscoveryLastSuccessUtc = DiscoveryNow.UtcDateTime;
+            SetDiscoveryPin(advice.Candidates[0], ModelPath, 4 * Gb);
+            return advice;
+        }
+
+        private static void SetDiscoveryPin(FirstModelCandidate candidate, string path, long size)
+        {
+            candidate.Model.SourceKind = "discovered";
+            candidate.Model.ChosenQuant = "Q4_K_M";
+            candidate.Model.EstimatedSizeBytes = size;
+            candidate.Model.PublicUngatedVerified = true;
+            candidate.Model.ProviderObservedUtc = DiscoveryNow.UtcDateTime;
+            candidate.Model.ProviderRevision = Rev;
+            candidate.Model.ProviderFiles = new() { new() { Path = path, SizeBytes = size, Sha256 = Hash } };
+            candidate.LicenseStatus = "permissive";
+        }
+
+        [Theory]
+        [InlineData("candidate-stale")]
+        [InlineData("candidate-unverified")]
+        [InlineData("candidate-future")]
+        [InlineData("candidate-missing")]
+        [InlineData("candidate-unspecified-kind")]
+        [InlineData("missing-revision")]
+        [InlineData("missing-inventory")]
+        [InlineData("unknown-hash")]
+        [InlineData("catalog-stale")]
+        [InlineData("catalog-failed")]
+        [InlineData("curated")]
+        [InlineData("other-capability")]
+        [InlineData("gated")]
+        [InlineData("not-permissive")]
+        public async Task DiscoveryFirst_refuses_ineligible_automatic_candidates_without_quant_lookup(string scenario)
+        {
+            FirstModelAdvice advice = FreshDiscoveryAdvice();
+            FirstModelCandidate candidate = advice.Candidates[0];
+            switch (scenario)
+            {
+                case "candidate-stale": candidate.Model.ProviderObservedUtc = DiscoveryNow.UtcDateTime.AddHours(-25); break;
+                case "candidate-unverified": candidate.Model.PublicUngatedVerified = false; break;
+                case "candidate-future": candidate.Model.ProviderObservedUtc = DiscoveryNow.UtcDateTime.AddSeconds(1); break;
+                case "candidate-missing": candidate.Model.ProviderObservedUtc = null; break;
+                case "candidate-unspecified-kind": candidate.Model.ProviderObservedUtc = DateTime.SpecifyKind(DiscoveryNow.UtcDateTime, DateTimeKind.Unspecified); break;
+                case "missing-revision": candidate.Model.ProviderRevision = null; break;
+                case "missing-inventory": candidate.Model.ProviderFiles.Clear(); break;
+                case "unknown-hash": candidate.Model.ProviderFiles[0].Sha256 = "LFS oid not reported"; break;
+                case "catalog-stale": advice.DiscoveryLastSuccessUtc = DiscoveryNow.UtcDateTime.AddHours(-25); break;
+                case "catalog-failed": advice.CatalogFreshness = "stale"; break;
+                case "curated": candidate.Model.SourceKind = "curated"; break;
+                case "other-capability": candidate.Model.CapabilityIds.Clear(); break;
+                case "gated": candidate.Model.IsGated = true; break;
+                case "not-permissive": candidate.LicenseStatus = "review"; break;
+            }
+            Assert.Empty(AutoSetupModelPicker.RankedCandidates(advice, DiscoveryNow));
+            var host = new FakeHost { Advice = advice, FailQuantLookup = true };
+            var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(), now: () => DiscoveryNow);
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Contains("no download was attempted", outcome.Message);
+            Assert.Equal(0, host.QuantLookupCalls);
+            Assert.Equal(0, host.PlanCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+        }
+
+        [Fact]
+        public async Task DiscoveryFirst_permits_fresh_exact_candidate_but_keeps_licence_decline()
+        {
+            FirstModelAdvice advice = FreshDiscoveryAdvice();
+            advice.Candidates.Insert(0, MakeAdvice("FitsOnGpu").Candidates[0]);
+            var host = new FakeHost { Advice = advice, LicenceAccepted = false };
+            var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(), now: () => DiscoveryNow.AddHours(24));
+            Assert.Equal("discovered", Assert.Single(AutoSetupModelPicker.RankedCandidates(advice, DiscoveryNow)).Model.SourceKind);
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.Cancelled, outcome.Phase);
+            Assert.Equal(1, host.QuantLookupCalls);
+            Assert.Equal(1, host.LicenceCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+        }
+
+        [Fact]
+        public async Task DiscoveryFirst_expiry_while_reviewing_stops_admission_without_uncertain_queue()
+        {
+            DateTimeOffset now = DiscoveryNow.AddHours(24);
+            var host = new FakeHost { Advice = FreshDiscoveryAdvice() };
+            host.OnStart = _ => { now = now.AddTicks(1); return Task.CompletedTask; };
+            var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(), now: () => now);
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Contains("no download was attempted", outcome.Message);
+            Assert.Equal(1, host.LicenceCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.False(outcome.DownloadAdmissionUnconfirmed);
+            Assert.Empty(outcome.DownloadIds);
+        }
+
+        [Theory]
+        [InlineData("revision")]
+        [InlineData("repository")]
+        [InlineData("path")]
+        [InlineData("length")]
+        [InlineData("hash")]
+        [InlineData("unobserved-projector")]
+        public async Task DiscoveryFirst_refuses_any_plan_change_even_after_an_exact_quant_choice(string scenario)
+        {
+            var host = new FakeHost { Advice = FreshDiscoveryAdvice() };
+            host.AlterPlan = plan =>
+            {
+                switch (scenario)
+                {
+                    case "revision": plan.Revision = new string('a', 40); break;
+                    case "repository": plan.RepoId += "-other"; break;
+                    case "path": plan.Parts[0].RepoFilePath = "other/" + ModelPath; break;
+                    case "length": plan.Parts[0].SizeBytes++; break;
+                    case "hash": plan.Parts[0].Sha256 = new string('a', 64); break;
+                    case "unobserved-projector":
+                        plan.Projector = new() { RepoFilePath = "projector.gguf", SizeBytes = Gb, Sha256 = Hash };
+                        break;
+                }
+            };
+            var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(), now: () => DiscoveryNow);
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Contains("does not match the discovered publisher revision and files", outcome.Message);
+            Assert.Equal(1, host.PlanCalls);
+            Assert.Equal(0, host.LicenceCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+        }
+
+        [Fact]
+        public async Task DiscoveryFirst_selects_exact_paths_among_same_size_choices_and_admits_verified_plan()
+        {
+            var host = new FakeHost { Advice = FreshDiscoveryAdvice(), VerifiedAlreadyInstalled = true };
+            var unobserved = Choice("Q4_K_M", 4 * Gb);
+            unobserved.FilePaths.Add("other/" + ModelPath);
+            host.Choices.Insert(0, unobserved);
+            var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(), now: () => DiscoveryNow);
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.Ready, outcome.Phase);
+            Assert.Equal(ModelPath, Assert.Single(host.ChosenForPlan!.FilePaths));
+            Assert.Equal(1, host.LicenceCalls);
+            Assert.Equal(1, host.AdmissionCalls);
+            RecommendedModelPublisherFile pin = Assert.Single(host.AdmittedPublisherFiles!);
+            Assert.Equal(ModelPath, pin.Path);
+            Assert.Equal(4 * Gb, pin.SizeBytes);
+            Assert.Equal(Hash, pin.Sha256);
+        }
+
+        [Fact]
+        public async Task DiscoveryFirst_requires_Core_support_for_expected_pins()
+        {
+            var host = new FakeHost { AlterPlan = plan => plan.SupportsExpectedPublisherFiles = false };
+            var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(), now: () => DiscoveryNow);
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Equal(OnboardingAutoSetupService.DiscoveryPinUnsupportedMessage, outcome.Message);
+            Assert.Equal(1, host.PlanCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Null(host.AdmittedPublisherFiles);
+        }
+
+        [Fact]
+        public async Task Production_setup_with_old_advice_never_looks_up_quants_or_queues_unpinned_downloads()
+        {
+            var host = new FakeHost { Advice = MakeAdvice("FitsOnGpu"),
+                AlterPlan = plan => plan.SupportsExpectedPublisherFiles = false };
+            var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(), now: () => DiscoveryNow);
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Equal(OnboardingAutoSetupService.DiscoveryPinUnsupportedMessage, outcome.Message);
+            Assert.Equal(0, host.QuantLookupCalls);
+            Assert.Equal(0, host.PlanCalls);
+            Assert.Equal(0, host.LicenceCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+        }
+
         private static ModelDownloadStatus Dl(string status, long done, long total, string? error = null) => new()
         {
             Id = "dl-1", Status = status, FileName = "m.gguf", BytesDownloaded = done, TotalBytes = total, Error = error,
@@ -115,7 +314,7 @@ namespace PaRuX.Server.Tests
         };
 
         private static OnboardingAutoSetupService Make(FakeHost host, IAutoSetupStateStore? store = null) =>
-            new(host, store ?? new InMemoryAutoSetupStateStore(), delay: (_, _) => Task.CompletedTask);
+            new(host, store ?? new InMemoryAutoSetupStateStore(), delay: (_, _) => Task.CompletedTask, now: () => DiscoveryNow);
 
         [Fact]
         public void Runtime_selection_recognizes_real_portable_cpu_component()
@@ -296,7 +495,7 @@ namespace PaRuX.Server.Tests
             host.Polls.Enqueue(new() { Dl("downloading", Gb, 4 * Gb) });
             host.OnPoll = _ => { cts.Cancel(); return Task.CompletedTask; };
             var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(),
-                delay: (_, ct) => { ct.ThrowIfCancellationRequested(); return Task.CompletedTask; });
+                delay: (_, ct) => { ct.ThrowIfCancellationRequested(); return Task.CompletedTask; }, now: () => DiscoveryNow);
 
             AutoSetupState result = await service.RunAsync(cts.Token);
 
@@ -344,7 +543,9 @@ namespace PaRuX.Server.Tests
         [Fact]
         public async Task NoModelFits_TooLargeCandidates_DownloadNothingAndLeaveManualPath()
         {
-            var host = new FakeHost { Advice = MakeAdvice("TooLarge") };
+            FirstModelAdvice advice = FreshDiscoveryAdvice();
+            advice.Candidates[0].Suitability = "TooLarge";
+            var host = new FakeHost { Advice = advice };
             AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
 
             Assert.Equal(AutoSetupPhase.NoModelFits, result.Phase);
@@ -460,7 +661,8 @@ namespace PaRuX.Server.Tests
         {
             // Real clean install on a 16 GB GPU: the recommended 27B had no quantisation that fit and the
             // automatic setup stopped with "No recommended model fits this PC" instead of trying a smaller model.
-            FirstModelAdvice advice = MakeAdvice("FitsOnGpu");
+            FirstModelAdvice advice = FreshDiscoveryAdvice();
+            SetDiscoveryPin(advice.Candidates[0], ModelPath, 9 * Gb);
             advice.Candidates.Add(new FirstModelCandidate
             {
                 Suitability = "FitsOnGpu", Rank = 2, Reason = "r2",
@@ -470,10 +672,12 @@ namespace PaRuX.Server.Tests
                     EstimatedSizeBytes = 2 * Gb, CapabilityIds = new List<string> { ModelCapabilityIds.GeneralChat }
                 }
             });
+            const string SmallerPath = "quant/small-Q4_K_M.gguf";
+            SetDiscoveryPin(advice.Candidates[1], SmallerPath, 2 * Gb);
             var host = new FakeHost { Advice = advice };
             host.Fit = bytes => bytes <= 3 * Gb ? AutoSetupFit.Fits : AutoSetupFit.TooBig;
-            host.ChoicesByRepo["fixture/general"] = new List<ModelQuantChoice> { Choice("Q4_K_M", 9 * Gb), Choice("Q2_K", 5 * Gb) };
-            host.ChoicesByRepo["fixture/small"] = new List<ModelQuantChoice> { Choice("Q4_K_M", 2 * Gb) };
+            host.ChoicesByRepo["fixture/general"] = new List<ModelQuantChoice> { Choice("Q4_K_M", 9 * Gb, ModelPath), Choice("Q2_K", 5 * Gb) };
+            host.ChoicesByRepo["fixture/small"] = new List<ModelQuantChoice> { Choice("Q4_K_M", 2 * Gb, SmallerPath) };
             host.Polls.Enqueue(new() { Dl("completed", 2 * Gb, 2 * Gb) });
 
             AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
@@ -562,7 +766,7 @@ namespace PaRuX.Server.Tests
             var recorder = new SnapshotStore();
             var host = new FakeHost();
             host.Polls.Enqueue(new() { Dl("completed", 4 * Gb, 4 * Gb) });
-            await new OnboardingAutoSetupService(host, recorder, delay: (_, _) => Task.CompletedTask).RunAsync(CancellationToken.None);
+            await Make(host, recorder).RunAsync(CancellationToken.None);
             Assert.NotNull(recorder.AtDownloading);
             Assert.Equal(new[] { "dl-1" }, recorder.AtDownloading!.DownloadIds);
             Assert.Equal(1, host.LicenceCalls);
@@ -573,7 +777,7 @@ namespace PaRuX.Server.Tests
             var host2 = new FakeHost();
             host2.Polls.Enqueue(new() { Dl("downloading", 2 * Gb, 4 * Gb) });
             host2.Polls.Enqueue(new() { Dl("completed", 4 * Gb, 4 * Gb) });
-            var resumed = Make(host2, store);
+            var resumed = new OnboardingAutoSetupService(host2, store, delay: (_, _) => Task.CompletedTask);
 
             Assert.True(resumed.IsResumable);
             Assert.Equal(AutoSetupPhase.Downloading, resumed.State.Phase);
@@ -633,7 +837,7 @@ namespace PaRuX.Server.Tests
         {
             var host = new FakeHost();
             host.LastPoll = new() { Dl("downloading", Gb, 4 * Gb) };
-            DateTimeOffset now = DateTimeOffset.UtcNow;
+            DateTimeOffset now = DiscoveryNow;
             var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(),
                 delay: (_, _) => { now = now.AddMinutes(10); return Task.CompletedTask; },
                 now: () => now, stallTimeout: TimeSpan.FromMinutes(15));
@@ -714,7 +918,8 @@ namespace PaRuX.Server.Tests
         [Fact]
         public async Task Falls_back_to_a_smaller_model_instead_of_a_one_bit_quantisation_of_the_big_one()
         {
-            FirstModelAdvice advice = MakeAdvice("FitsOnGpu");
+            FirstModelAdvice advice = FreshDiscoveryAdvice();
+            SetDiscoveryPin(advice.Candidates[0], ModelPath, 9 * Gb);
             advice.Candidates.Add(new FirstModelCandidate
             {
                 Suitability = "FitsOnGpu", Rank = 2, Reason = "r2",
@@ -724,10 +929,12 @@ namespace PaRuX.Server.Tests
                     EstimatedSizeBytes = 2 * Gb, CapabilityIds = new List<string> { ModelCapabilityIds.GeneralChat }
                 }
             });
+            const string SmallerPath = "quant/small-Q4_K_M.gguf";
+            SetDiscoveryPin(advice.Candidates[1], SmallerPath, 2 * Gb);
             var host = new FakeHost { Advice = advice };
             host.Fit = bytes => bytes <= 3 * Gb ? AutoSetupFit.Fits : AutoSetupFit.TooBig;
-            host.ChoicesByRepo["fixture/general"] = new List<ModelQuantChoice> { Choice("IQ1_S", 2 * Gb), Choice("Q4_K_M", 9 * Gb) };
-            host.ChoicesByRepo["fixture/small"] = new List<ModelQuantChoice> { Choice("Q4_K_M", 2 * Gb) };
+            host.ChoicesByRepo["fixture/general"] = new List<ModelQuantChoice> { Choice("IQ1_S", 2 * Gb), Choice("Q4_K_M", 9 * Gb, ModelPath) };
+            host.ChoicesByRepo["fixture/small"] = new List<ModelQuantChoice> { Choice("Q4_K_M", 2 * Gb, SmallerPath) };
             host.Polls.Enqueue(new() { Dl("completed", 2 * Gb, 2 * Gb) });
 
             AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);

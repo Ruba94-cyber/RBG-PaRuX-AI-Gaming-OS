@@ -320,6 +320,105 @@ public sealed class ModelDownloadPlanDedupeTests
         Assert.Equal(0, handler.TransferCount(secondName));
     }
 
+    [Theory]
+    [InlineData("changed_hash")]
+    [InlineData("changed_size")]
+    [InlineData("changed_path_case")]
+    [InlineData("extra_part")]
+    [InlineData("unexpected_projector")]
+    public async Task Publisher_pinned_start_refuses_a_same_revision_inventory_change_before_preflight(string change)
+    {
+        using var library = new IsolatedLibrary();
+        const string firstName = "Qwen3-VL-8B-Q4_K_M-00001-of-00002.gguf";
+        const string secondName = "Qwen3-VL-8B-Q4_K_M-00002-of-00002.gguf";
+        const string projector = "mmproj-Qwen3-VL-8B-F16.gguf";
+        var firstPath = "Q4_K_M/" + firstName;
+        var secondPath = "Q4_K_M/" + secondName;
+        byte[] first = [1, 2, 3];
+        byte[] second = [4, 5, 6];
+        var listed = new List<(string Path, byte[] Body)> { (firstPath, first), (secondPath, second) };
+        var expected = new List<RecommendedModelPublisherFile> { PublisherPin(firstPath, first), PublisherPin(secondPath, second) };
+        switch (change)
+        {
+            case "changed_hash": expected[1].Sha256 = new string('a', 64); break;
+            case "changed_size": expected[1].SizeBytes++; break;
+            case "changed_path_case": expected[1].Path = secondPath.ToLowerInvariant(); break;
+            case "extra_part": expected.RemoveAt(1); break;
+            case "unexpected_projector": listed.Add((projector, [7, 8, 9])); break;
+        }
+        var handler = new PlanTransferHandler(Listing(listed),
+            listed.ToDictionary(item => Path.GetFileName(item.Path), item => item.Body, StringComparer.Ordinal),
+            Task.CompletedTask, expectedListings: 1);
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+
+        InvalidDataException failure = await Assert.ThrowsAsync<InvalidDataException>(() => service.StartModelDownloadPlanAsync(
+            "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision, expectedPublisherFiles: expected));
+
+        Assert.Contains("publisher file set changed", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, handler.ListingCount);
+        Assert.Equal(0, handler.HeadCount);
+        Assert.Equal(0, service.PlanStartSlotCountForTests);
+        Assert.Empty(service.List());
+        Assert.Empty(Directory.GetFiles(library.Root));
+    }
+
+    [Fact]
+    public async Task Publisher_pinned_start_queues_the_validated_provider_plan_without_replanning()
+    {
+        using var library = new IsolatedLibrary();
+        const string firstName = "split-Q4_K_M-00001-of-00002.gguf";
+        const string secondName = "split-Q4_K_M-00002-of-00002.gguf";
+        var firstPath = "Q4_K_M/" + firstName;
+        var secondPath = "Q4_K_M/" + secondName;
+        byte[] first = [1, 2, 3];
+        byte[] second = [4, 5, 6];
+        var handler = new PlanTransferHandler(Listing(new[] { (firstPath, first), (secondPath, second) }),
+            new Dictionary<string, byte[]> { [firstName] = first, [secondName] = second },
+            Task.CompletedTask, expectedListings: 1);
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+
+        IReadOnlyList<ModelDownloadStatus> jobs = await service.StartModelDownloadPlanAsync(
+            "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision,
+            expectedPublisherFiles: [PublisherPin(secondPath, second), PublisherPin(firstPath, first)]);
+
+        Assert.Equal(2, jobs.Count);
+        foreach (ModelDownloadStatus job in jobs)
+            Assert.Equal("completed", (await WaitForTerminalAsync(service, job.Id)).Status);
+        Assert.Equal(1, handler.ListingCount);
+        Assert.Equal(first, File.ReadAllBytes(Path.Combine(library.Root, firstName)));
+        Assert.Equal(second, File.ReadAllBytes(Path.Combine(library.Root, secondName)));
+    }
+
+    [Fact]
+    public async Task An_empty_or_duplicate_publisher_inventory_is_refused_before_network()
+    {
+        using var library = new IsolatedLibrary();
+        var handler = new PlanTransferHandler(Listing(Array.Empty<(string Path, byte[] Body)>()),
+            new Dictionary<string, byte[]>(), Task.CompletedTask, expectedListings: 1);
+        using var client = new HttpClient(handler);
+        var service = new ModelDownloadService(client, client);
+        var first = PublisherPin("Q4_K_M/model.gguf", [1, 2, 3]);
+        var duplicate = PublisherPin("q4_k_m/MODEL.gguf", [1, 2, 3]);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.StartModelDownloadPlanAsync(
+            "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision, expectedPublisherFiles: []));
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.StartModelDownloadPlanAsync(
+            "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision, expectedPublisherFiles: [first, duplicate]));
+
+        Assert.Equal(0, handler.ListingCount);
+        Assert.Equal(0, service.PlanStartSlotCountForTests);
+        Assert.Empty(service.List());
+    }
+
+    private static RecommendedModelPublisherFile PublisherPin(string path, byte[] bytes) => new()
+    {
+        Path = path,
+        SizeBytes = bytes.Length,
+        Sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
+    };
+
     private static async Task<ModelDownloadStatus> WaitForTerminalAsync(ModelDownloadService service, string id)
     {
         DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
@@ -356,6 +455,10 @@ public sealed class ModelDownloadPlanDedupeTests
         private readonly ConcurrentDictionary<string, int> _transferCounts = new(StringComparer.Ordinal);
         private readonly int _expectedListings = expectedListings;
         private int _listingCount;
+        private int _headCount;
+
+        public int ListingCount => Volatile.Read(ref _listingCount);
+        public int HeadCount => Volatile.Read(ref _headCount);
 
         public Task FirstTransferPerPartStarted => _firstTransferPerPart.Task;
         public string? HeadMismatchFile { get; set; }
@@ -384,6 +487,7 @@ public sealed class ModelDownloadPlanDedupeTests
 
             if (request.Method == HttpMethod.Head)
             {
+                Interlocked.Increment(ref _headCount);
                 if (fileName == HeadBlockedFile)
                 {
                     BlockedHeadStarted.TrySetResult();

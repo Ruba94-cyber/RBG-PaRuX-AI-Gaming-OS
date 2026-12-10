@@ -362,6 +362,14 @@ public sealed class RecommendedModel
     public bool PublisherTrending { get; set; }
     public string? DeclaredLicense { get; set; }
     public bool IsGated { get; set; }
+    /// <summary>Selected publisher rows explicitly attest to public and ungated access; not download authority.</summary>
+    public bool PublicUngatedVerified { get; set; }
+    /// <summary>Oldest UTC observation among the exact publisher rows backing this proof; null when unknown.</summary>
+    public DateTime? ProviderObservedUtc { get; set; }
+    /// <summary>Immutable publisher revision for the selected quantisation, when exactly identified.</summary>
+    public string? ProviderRevision { get; set; }
+    /// <summary>Exact model files for the selected quantisation, in part order. Empty when not identified.</summary>
+    public List<RecommendedModelPublisherFile> ProviderFiles { get; set; } = new();
     public bool HasVisionProjector { get; set; }
     public long RecommendedContextLength { get; set; }
     /// <summary>"exact_local_file" | "exact_hf_listing" | "curated_quant_estimate" | "parameter_estimate".</summary>
@@ -374,6 +382,14 @@ public sealed class RecommendedModel
     public string? Architecture { get; set; }
     /// <summary>A shallow copy; the advisor sizes the copy for one PC without touching the shared catalog entry.</summary>
     public RecommendedModel Clone() => (RecommendedModel)MemberwiseClone();
+}
+
+/// <summary>Publisher identity of one model file; never a download grant or local path.</summary>
+public sealed class RecommendedModelPublisherFile
+{
+    public string Path { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
 }
 
 /// <summary>One downloadable quantisation of a catalog model: facts about the files, never a judgement about a PC.</summary>
@@ -409,6 +425,8 @@ public sealed class FirstModelAdvice
     public string? BundledPortableStarterModel { get; set; }
 
     public bool IsStoreEdition { get; set; }
+    /// <summary>This response uses discovery-first setup rules. Missing on older Core responses.</summary>
+    public bool DiscoveryFirst { get; set; }
     public bool OfflineMode { get; set; }
     /// <summary>"live" | "cached" | "stale" | "curated_only".</summary>
     public string CatalogFreshness { get; set; } = "curated_only";

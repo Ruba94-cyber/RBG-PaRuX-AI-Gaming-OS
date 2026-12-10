@@ -1,3 +1,26 @@
+## 2026-12-10 -- Bind new automatic model setup to the reviewed publisher files
+
+- This commit (base `2d159707`) distinguishes current
+  affirmative public/ungated publisher metadata from unknown
+  or retained rows. Core and automatic setup bind the chosen
+  revision, exact file paths, sizes and SHA-256. A changed
+  provider plan is refused before transfer admission. The
+  separate owner-only route cannot downgrade to an older
+  unpinned endpoint. Manual browsing, the bundled offline
+  starter and already confirmed resumable downloads are unchanged.
+- The Model Hub's primary action offers review rather than
+  installation, using fresh current advice. Tier headings
+  distinguish fit estimates from measurements. No promotion or
+  AUTO authority changed.
+- Full first build: 375 passed, one failed because a fallback
+  message lost the skipped model's name. Restored that name
+  without changing the existing assertion. Same Release subset
+  rerun: 376 passed, zero failed or skipped; seven plan contracts
+  included. The exact provider/API fixtures verify stale and
+  changed pins, no downgrade, role/Internet denial and an
+  isolated planned transfer. Native WinUI, live publisher/model
+  files and physical runtime performance remain NOT RUN.
+
 ## 2026-12-10 -- Mirror an image preview before saving a separate copy
 
 - This commit (base `9f40281e`) adds a horizontal mirror

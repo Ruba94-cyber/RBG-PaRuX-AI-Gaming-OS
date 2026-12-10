@@ -357,6 +357,7 @@ internal sealed class ModelDiscoveryService
         DeclaredTags = source.DeclaredTags.ToList(), DeclaredSizeBytes = source.DeclaredSizeBytes,
         DeclaredSha256 = source.DeclaredSha256,
         PublisherUpdatedUtc = source.PublisherUpdatedUtc, PublisherDownloads = source.PublisherDownloads,
+        PublicUngatedVerified = source.PublicUngatedVerified,
         DiscoveryCohorts = (source.DiscoveryCohorts ?? new List<string>()).ToList(), IntegrityStatus = source.IntegrityStatus,
         FirstSeenUtc = source.FirstSeenUtc, LastSeenUtc = source.LastSeenUtc,
         IgnoredUtc = source.IgnoredUtc, NoticePending = source.NoticePending,

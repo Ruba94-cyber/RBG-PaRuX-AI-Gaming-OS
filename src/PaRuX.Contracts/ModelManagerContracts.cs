@@ -245,6 +245,8 @@ public sealed class ModelDownloadPlan
     /// <summary>The vision projector the repository lists for this model, paired by family. Null when
     /// the repository lists none. It downloads as a second file beside the model.</summary>
     public ModelDownloadPlanFile? Projector { get; set; }
+    /// <summary>Core exposes the owner-only publisher-pinned admission route for this plan.</summary>
+    public bool SupportsExpectedPublisherFiles { get; set; }
     /// <summary>Shown to the user when the model's vision family needs a projector and the repository has
     /// none, so the model will run text-only. Null otherwise.</summary>
     public string? TextOnlyNote { get; set; }
@@ -267,6 +269,9 @@ public sealed class ModelDownloadPlanRequest
     public int? PartCount { get; set; }
     /// <summary>Immutable revision the user reviewed. Start refuses if the repository changed after review.</summary>
     public string? Revision { get; set; }
+    /// <summary>Exact reviewed parts and projector, if any. Null retains ordinary manual admission.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<RecommendedModelPublisherFile>? ExpectedPublisherFiles { get; set; }
     public ModelDownloadLicenseEvidence? LicenseEvidence { get; set; }
 }
 

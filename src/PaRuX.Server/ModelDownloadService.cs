@@ -949,8 +949,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         IEnumerable<GgufSplitSetGrouper.Entry> entries = (detail?.Siblings ?? new List<HfSibling>())
             .Where(s => s.RFilename.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
             .Select(ReadPublisherPlanEntry);
-        return ModelDownloadPlanner.Plan(safeRepoId, revision, entries, quantization,
+        ModelDownloadPlan plan = ModelDownloadPlanner.Plan(safeRepoId, revision, entries, quantization,
             setName: setName, directory: directory, partCount: partCount);
+        plan.SupportsExpectedPublisherFiles = true;
+        return plan;
     }
 
     private static GgufSplitSetGrouper.Entry ReadPublisherPlanEntry(HfSibling file)
@@ -977,10 +979,12 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// </summary>
     public async Task<IReadOnlyList<ModelDownloadStatus>> StartModelDownloadPlanAsync(
         string repoId, string? quantization, ModelDownloadLicenseEvidence? licenseEvidence, CancellationToken ct,
-        string? setName = null, string? expectedRevision = null, string? directory = null, int? partCount = null)
+        string? setName = null, string? expectedRevision = null, string? directory = null, int? partCount = null,
+        IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles = null)
     {
         if (!ModelRevisionIdentity.IsValid(expectedRevision))
             throw new InvalidDataException("A valid reviewed repository revision is required before downloading this set.");
+        var expectedPins = expectedPublisherFiles == null ? null : SnapshotExpectedPublisherPins(expectedPublisherFiles);
         ModelDownloadPlan plan = await PlanModelDownloadAsync(repoId, quantization, ct, setName, directory, partCount);
         if (!string.Equals(ModelRevisionIdentity.Normalize(expectedRevision), plan.Revision, StringComparison.Ordinal))
             throw new InvalidDataException("The repository revision changed after review. Refresh the plan and review the current terms before downloading.");
@@ -1006,6 +1010,15 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             || files.Select(file => file.FileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count)
             throw new InvalidDataException("Every planned model file requires a distinct safe name, a supported exact size and publisher SHA-256. Nothing was downloaded.");
 
+        // An optional client inventory is an equality constraint only. No path, URL, size or
+        // hash from the client becomes queue input; the verified provider plan below is reused.
+        if (expectedPins != null && (files.Count != expectedPins.Count
+            || files.Any(file => !expectedPins.TryGetValue(file.RepoFilePath, out var pin)
+                || !string.Equals(file.RepoFilePath, pin.Path, StringComparison.Ordinal)
+                || file.SizeBytes != pin.SizeBytes
+                || !string.Equals(ModelDiscoveryIdentity.NormalizeSha256(file.Sha256), pin.Sha256, StringComparison.Ordinal))))
+            throw new InvalidDataException("The publisher file set changed after review. Refresh the plan and review it again. Nothing was downloaded.");
+
         string planKey = CreatePlanDownloadKey(plan, files) + ":verified";
         PlanStartSlot startSlot = AcquirePlanStartSlot(planKey);
         try
@@ -1020,6 +1033,25 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             finally { startSlot.Gate.Release(); }
         }
         finally { ReleasePlanStartSlot(planKey, startSlot); }
+    }
+
+    private static Dictionary<string, (string Path, long SizeBytes, string Sha256)> SnapshotExpectedPublisherPins(
+        IReadOnlyList<RecommendedModelPublisherFile> expected)
+    {
+        // Discovery admits at most 120 model rows from a repository; one projector may accompany the set.
+        if (expected.Count is < 1 or > 121)
+            throw new InvalidDataException("A bounded, non-empty reviewed publisher file set is required.");
+
+        var snapshot = new Dictionary<string, (string Path, long SizeBytes, string Sha256)>(StringComparer.OrdinalIgnoreCase);
+        foreach (RecommendedModelPublisherFile entry in expected)
+        {
+            string? digest = ModelDiscoveryIdentity.NormalizeSha256(entry?.Sha256);
+            if (entry == null || !ModelDiscoveryIdentity.IsSafeRepoFilePath(entry.Path)
+                || entry.SizeBytes <= 0 || digest == null
+                || !snapshot.TryAdd(entry.Path, (entry.Path, entry.SizeBytes, digest)))
+                throw new InvalidDataException("The reviewed publisher file set contains an invalid or duplicate pin.");
+        }
+        return snapshot;
     }
 
     /// <summary>A start gate shared by the starts of one plan. Users counts the starts that hold or wait for it.</summary>

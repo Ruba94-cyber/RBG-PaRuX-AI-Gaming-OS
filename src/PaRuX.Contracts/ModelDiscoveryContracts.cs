@@ -31,6 +31,8 @@ public sealed class ModelDiscoveryCandidate
     /// <summary>Optional public repository signals, never measured model quality or throughput.</summary>
     public DateTime? PublisherUpdatedUtc { get; set; }
     public long? PublisherDownloads { get; set; }
+    /// <summary>Provider explicitly reported public and ungated. Applies only to this row's LastSeenUtc observation.</summary>
+    public bool PublicUngatedVerified { get; set; }
     /// <summary>Provenance labels of the public feeds that listed this repository revision
     /// (popular, new, recently_updated, trending). Discovery provenance only: never quality evidence.</summary>
     public List<string> DiscoveryCohorts { get; set; } = new();

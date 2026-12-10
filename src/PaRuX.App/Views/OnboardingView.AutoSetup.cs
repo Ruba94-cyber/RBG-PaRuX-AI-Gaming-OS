@@ -58,10 +58,21 @@ namespace PaRuX.Views
         private void ApplyAutoSetup(AutoSetupSnapshot snapshot)
         {
             if (AutoSetupHeadlineText == null) return;
-            AutoSetupViewModel vm = OnboardingAutoSetupPresenter.Present(snapshot.State,
-                System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it");
+            bool italian = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it";
+            AutoSetupViewModel vm = OnboardingAutoSetupPresenter.Present(snapshot.State, italian);
             AutoSetupHeadlineText.Text = vm.Headline;
-            AutoSetupDetailText.Text = vm.Detail;
+            AutoSetupDetailText.Text = italian && snapshot.State.Phase == AutoSetupPhase.NoModelFits
+                ? snapshot.State.Message switch
+                {
+                    OnboardingAutoSetupService.DiscoveryEvidenceUnavailableMessage =>
+                        "Nessun modello pubblico è idoneo con i metadati attuali. Nessun download tentato. Aggiorna i metadati o scegli un modello nel Model Hub.",
+                    OnboardingAutoSetupService.DiscoveryPinUnsupportedMessage =>
+                        "Il Core locale non può imporre la corrispondenza dei file dell’editore. Nessun download tentato. Aggiorna il Core o scegli un modello nel Model Hub.",
+                    OnboardingAutoSetupService.DiscoveryPlanChangedMessage =>
+                        "La revisione o i file non corrispondono ai metadati dell’editore. Nessun download tentato. Aggiorna i metadati o scegli un modello nel Model Hub.",
+                    _ => vm.Detail
+                }
+                : vm.Detail;
             // Raw error text stays out of the main message; it is one click away for support or curious users.
             AutoSetupTechnicalDetailsText.Text = vm.TechnicalDetails ?? string.Empty;
             AutoSetupDetailsExpander.Visibility = string.IsNullOrWhiteSpace(vm.TechnicalDetails) ? Visibility.Collapsed : Visibility.Visible;
@@ -320,7 +331,8 @@ namespace PaRuX.Views
                     choice.SetName, choice.Directory, choice.PartCount, ct);
 
             public Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(
-                ModelDownloadPlan plan, ModelQuantChoice choice, CancellationToken ct) =>
+                ModelDownloadPlan plan, ModelQuantChoice choice, IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles,
+                Action ensureAdmission, CancellationToken ct) =>
                 _view.OnUiAsync<IReadOnlyList<string>?>(async () =>
                 {
                     if (_view.XamlRoot == null) throw new InvalidOperationException("The setup window is not visible.");
@@ -348,6 +360,7 @@ namespace PaRuX.Views
                         async (_, evidence) =>
                         {
                             ct.ThrowIfCancellationRequested();
+                            ensureAdmission();
                             List<ModelDownloadStatus> started = await ModelDownloadClient.Current.StartDownloadPlanAsync(
                                 new ModelDownloadPlanRequest
                                 {
@@ -357,6 +370,7 @@ namespace PaRuX.Views
                                     Directory = choice.Directory,
                                     PartCount = choice.PartCount,
                                     Revision = plan.Revision,
+                                    ExpectedPublisherFiles = expectedPublisherFiles?.ToList(),
                                     LicenseEvidence = evidence
                                 }, ct);
                             ids.AddRange(started.Select(s => s.Id));

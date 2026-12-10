@@ -38,6 +38,7 @@ namespace PaRuX.Views
         private List<RecommendedCheckpoint> _discoverMediaOffers = new List<RecommendedCheckpoint>();
         private List<ModelSearchResult> _discoverOnlineResults = new List<ModelSearchResult>();
         private List<DiscoverEntry> _discoverEntries = new List<DiscoverEntry>();
+        private int _discoverHeroRevision;
         private readonly Dictionary<string, RecommendedModel> _discoverTextSource = new Dictionary<string, RecommendedModel>(StringComparer.Ordinal);
         private readonly Dictionary<string, RecommendedCheckpoint> _discoverMediaSource = new Dictionary<string, RecommendedCheckpoint>(StringComparer.Ordinal);
         private DiscoverTask? _discoverFilter;
@@ -361,7 +362,7 @@ namespace PaRuX.Views
         {
             if (!_discoverInternetKnown)
             {
-                _discoverOnlineNote.Text = T("Curated models work offline. Checking the Internet switch…", "I modelli selezionati funzionano offline. Controllo l'interruttore Internet…");
+                _discoverOnlineNote.Text = T("Checking the Internet switch…", "Controllo l'interruttore Internet…");
                 _discoverSearchButton.IsEnabled = false;
             }
             else if (_discoverInternetOn)
@@ -372,29 +373,36 @@ namespace PaRuX.Views
             }
             else
             {
-                _discoverOnlineNote.Text = T("The Internet switch is off, so only the curated list is shown. Turn it on in Settings to search Hugging Face.",
-                    "L'interruttore Internet è spento, quindi vedi solo l'elenco selezionato. Accendilo nelle Impostazioni per cercare su Hugging Face.");
+                _discoverOnlineNote.Text = T("Online search is unavailable. You can browse installed models and saved catalogue entries. Check the Internet switch in Settings to search Hugging Face.",
+                    "La ricerca online non è disponibile. Puoi consultare i modelli installati e il catalogo salvato. Controlla l'interruttore Internet nelle Impostazioni per cercare su Hugging Face.");
                 _discoverSearchButton.IsEnabled = false;
             }
         }
 
+        private DiscoverEntry? DiscoverHeroPick() =>
+            ModelDiscoverPolicy.RecommendForThisPc(_firstAdvice, _discoverEntries,
+                _discoverInternetKnown && _discoverInternetOn, DateTime.UtcNow);
+
         private void RenderDiscoverHero()
         {
+            int heroRevision = ++_discoverHeroRevision;
             _discoverHero.Children.Clear();
-            DiscoverEntry? pick = ModelDiscoverPolicy.RecommendForThisPc(_discoverEntries);
-            if (pick == null)
+            DiscoverEntry? pick = DiscoverHeroPick();
+            if (pick is null || pick.Installed)
             {
-                bool installedChat = _discoverEntries.Any(e => e.Task == DiscoverTask.Chat && e.Installed);
-                if (installedChat)
-                    _discoverHero.Children.Add(new TextBlock
-                    {
-                        Text = T("You already have a chat model that suits this PC. Browse below to add more.",
-                            "Hai già un modello di chat adatto a questo PC. Sfoglia qui sotto per aggiungerne altri."),
-                        TextWrapping = TextWrapping.Wrap
-                    });
+                string message = pick is not null
+                    ? T("Already installed: ", "Già installato: ") + pick.Title
+                    : T("No current chat recommendation. You can compare models below.",
+                        "Nessun consiglio aggiornato per la chat. Puoi confrontare i modelli qui sotto.");
+                if (pick is null && _firstAdvice?.DiscoveryLastSuccessUtc is { Kind: DateTimeKind.Utc } updated
+                    && updated <= DateTime.UtcNow)
+                {
+                    message += " " + T("Last catalogue update: ", "Ultimo aggiornamento del catalogo: ")
+                        + updated.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture) + ".";
+                }
+                _discoverHero.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
                 return;
             }
-            string fitWords = ModelDiscoverPolicy.FitLabel(pick.Fit, StartItalian);
             var heading = new TextBlock
             {
                 Text = T("Recommended for your PC", "Consigliato per il tuo PC"),
@@ -403,13 +411,52 @@ namespace PaRuX.Views
             AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level3);
             var line = new TextBlock
             {
-                Text = pick.Title + " · " + ModelDiscoverPolicy.Facts(pick, StartItalian) + " · " + ModelDiscoverPolicy.FitGlyph(pick.Fit) + " " + fitWords,
+                Text = pick.Title + " · " + ModelDiscoverPolicy.Facts(pick, StartItalian) + " · "
+                    + T("Hardware-fit estimate", "Stima di compatibilità con l’hardware"),
                 TextWrapping = TextWrapping.Wrap
             };
-            var go = new Button { Content = T("Download this model", "Scarica questo modello"), MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left };
+            var go = new Button { Content = T("Review download", "Controlla il download"), MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left };
             AutomationProperties.SetAutomationId(go, "ModelHub_Discover_Recommended_Download");
-            AutomationProperties.SetName(go, T("Download the recommended model ", "Scarica il modello consigliato ") + pick.Title);
-            go.Click += async (_, _) => await DiscoverDownloadAsync(pick, go);
+            AutomationProperties.SetName(go, T("Review download for ", "Controlla il download di ") + pick.Title);
+            go.Click += async (_, _) =>
+            {
+                if (!go.IsEnabled || !IsLoaded || Visibility != Visibility.Visible || _activeTab != ModelHubTab.Discover
+                    || heroRevision != _discoverHeroRevision) return;
+                int refreshGeneration = _refreshGeneration;
+                go.IsEnabled = false;
+                try
+                {
+                    bool confirmedOn;
+                    try
+                    {
+                        // This admission read is local and never starts a stopped Core.
+                        InternetStatus status = await InternetClient.Current.GetStatusIfRunningAsync(CancellationToken.None);
+                        confirmedOn = status.Enabled;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        confirmedOn = false;
+                    }
+                    if (!IsLoaded || Visibility != Visibility.Visible || _activeTab != ModelHubTab.Discover || heroRevision != _discoverHeroRevision
+                        || refreshGeneration != _refreshGeneration) return;
+
+                    _discoverInternetKnown = true;
+                    _discoverInternetOn = confirmedOn;
+                    RenderDiscoverOnlineNote();
+                    if (!confirmedOn || !ReferenceEquals(pick, DiscoverHeroPick()))
+                    {
+                        RenderDiscoverHero();
+                        return;
+                    }
+
+                    await DiscoverDownloadAsync(pick, go);
+                }
+                catch (OperationCanceledException) { }
+                finally
+                {
+                    if (heroRevision == _discoverHeroRevision) go.IsEnabled = true;
+                }
+            };
             _discoverHero.Children.Add(new Border
             {
                 Padding = new Thickness(16), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
@@ -427,7 +474,7 @@ namespace PaRuX.Views
 
             var header = new TextBlock
             {
-                Text = T("Motivated alternatives for ", "Alternative motivate per ") + ModelDiscoverPolicy.TaskTitle(activeTask, StartItalian),
+                Text = T("Browse suggestions for ", "Proposte da esplorare per ") + ModelDiscoverPolicy.TaskTitle(activeTask, StartItalian),
                 FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             };
             _discoverTiers.Children.Add(header);
@@ -438,9 +485,9 @@ namespace PaRuX.Views
                 string tierTitle = pick.Tier switch
                 {
                     "installed" => T("Installed", "Installato"),
-                    "fast" => T("Fast", "Veloce"),
-                    "balanced" => T("Balanced", "Bilanciato"),
-                    "quality" => T("Quality", "Qualità"),
+                    "fast" => T("Footprint option", "Opzione per dimensione"),
+                    "balanced" => T("Compare", "Da confrontare"),
+                    "quality" => T("Another size option", "Alternativa per dimensione"),
                     _ => pick.Tier
                 };
                 ModelDownloadStatus? job = pick.Entry.LocalFile is null
@@ -487,6 +534,7 @@ namespace PaRuX.Views
                         new TextBlock { Text = tierTitle + " · " + pick.Entry.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap },
                         new TextBlock { Text = pick.Reason, FontSize = 11, TextWrapping = TextWrapping.Wrap, Opacity = 0.85 },
                         new TextBlock { Text = pick.Tradeoff + " · " + ModelDiscoverPolicy.ConfidenceLabel(pick.Confidence, StartItalian), FontSize = 11, TextWrapping = TextWrapping.Wrap, Opacity = 0.72 },
+                        new TextBlock { Text = ModelDiscoverPolicy.TierReadinessNote(pick.Entry, StartItalian), FontSize = 11, TextWrapping = TextWrapping.Wrap, Opacity = 0.78 },
                         btn
                     }
                 };
@@ -888,6 +936,7 @@ namespace PaRuX.Views
             if (_discoverSearching || query.Length == 0) return;
             InvalidateDiscoverSpeed();
             await RefreshDiscoverInternetAsync();
+            RenderDiscoverHero();
             if (!_discoverInternetOn) { RenderDiscoverOnlineNote(); return; }
             _discoverSearching = true;
             _discoverSearchButton.IsEnabled = false;
@@ -930,7 +979,11 @@ namespace PaRuX.Views
 
         private void StartDiscoverPolling()
         {
-            _ = RefreshDiscoverInternetAsync().ContinueWith(_ => DispatcherQueue.TryEnqueue(RenderDiscoverOnlineNote), TaskScheduler.Default);
+            _ = RefreshDiscoverInternetAsync().ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
+            {
+                RenderDiscoverOnlineNote();
+                RenderDiscoverHero();
+            }), TaskScheduler.Default);
             if (_discoverPoll == null)
             {
                 _discoverPoll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };

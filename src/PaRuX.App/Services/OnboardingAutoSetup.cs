@@ -124,8 +124,10 @@ namespace PaRuX.Services
         Task<ModelDownloadPlan> GetPlanAsync(string repoId, ModelQuantChoice choice, CancellationToken ct);
         /// <summary>True when every file of the plan is already in managed storage.</summary>
         /// <summary>Runs the existing licence review (ModelLicenseConsentPrompt) and, only if the user
-        /// agrees, starts the pinned plan. Returns the download ids, or null when the user declined.</summary>
-        Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice, CancellationToken ct);
+        /// agrees, starts the pinned plan. Call ensureAdmission after consent and before queuing.
+        /// Returns the download ids, or null when the user declined.</summary>
+        Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice,
+            IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, Action ensureAdmission, CancellationToken ct);
         Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct);
         Task CancelDownloadsAsync(IReadOnlyList<string> ids);
         Task<RoleAutoAssignResponse> AutoAssignRolesAsync(CancellationToken ct);
@@ -202,9 +204,10 @@ namespace PaRuX.Services
         /// recommendation first, then the rest by fit tier and rank. The setup walks this list so a
         /// recommended model with no file that fits in memory falls back to a smaller one instead of ending.
         /// </summary>
-        public static IReadOnlyList<FirstModelCandidate> RankedCandidates(FirstModelAdvice? advice)
+        public static IReadOnlyList<FirstModelCandidate> RankedCandidates(FirstModelAdvice? advice, DateTimeOffset? now = null)
         {
             if (advice == null || advice.OfflineMode) return Array.Empty<FirstModelCandidate>();
+            DateTimeOffset observedNow = now ?? DateTimeOffset.UtcNow;
             var ordered = advice.Candidates.Where(candidate =>
                     FirstModelStarterEligibility.CanRecommend(candidate)
                     && !candidate.IsInstalled && !candidate.Model.IsGated
@@ -212,7 +215,8 @@ namespace PaRuX.Services
                     && candidate.BackendAvailability is "ready" or "installable"
                     && candidate.RuntimeRequirementState is null or "Satisfied"
                     && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded")
-                    && (candidate.Model.SourceKind != "discovered" || candidate.LicenseStatus == "permissive"))
+                    && (candidate.Model.SourceKind != "discovered" || candidate.LicenseStatus == "permissive")
+                    && CanUseDiscoveryEvidence(advice, candidate, observedNow))
                 .OrderBy(candidate => TierOf(candidate.Suitability)).ThenByDescending(candidate => candidate.Rank)
                 .ToList();
             FirstModelCandidate? recommended = ordered.FirstOrDefault(c => c.Model.Id == advice.RecommendedId);
@@ -224,6 +228,80 @@ namespace PaRuX.Services
             return ordered;
         }
 
+        internal static bool CanUseDiscoveryEvidence(
+            FirstModelAdvice advice, FirstModelCandidate candidate, DateTimeOffset now) =>
+            !advice.DiscoveryFirst
+            || (!advice.OfflineMode
+                && advice.CatalogFreshness == "live"
+                && IsFreshUtc(advice.DiscoveryLastSuccessUtc, now)
+                && candidate.Model is { SourceKind: "discovered", PublicUngatedVerified: true, IsGated: false }
+                && candidate.LicenseStatus == "permissive"
+                && IsFreshUtc(candidate.Model.ProviderObservedUtc, now)
+                && CompletePublisherInventory(candidate.Model));
+
+        private static bool IsFreshUtc(DateTime? timestamp, DateTimeOffset now) =>
+            timestamp is { Kind: DateTimeKind.Utc } utc
+            && now.UtcDateTime - utc >= TimeSpan.Zero
+            && now.UtcDateTime - utc <= TimeSpan.FromHours(24);
+
+        private static bool CompletePublisherInventory(RecommendedModel model)
+        {
+            if (!ModelRevisionIdentity.IsValid(model.ProviderRevision)
+                || model.ProviderFiles is not { Count: > 0 } files)
+                return false;
+            long bytesLeft = model.EstimatedSizeBytes;
+            var paths = new HashSet<string>(StringComparer.Ordinal);
+            foreach (RecommendedModelPublisherFile pin in files)
+            {
+                if (pin == null || string.IsNullOrWhiteSpace(pin.Path) || !paths.Add(pin.Path)
+                    || pin.SizeBytes <= 0 || pin.SizeBytes > bytesLeft
+                    || !IsSha256(pin.Sha256))
+                    return false;
+                bytesLeft -= pin.SizeBytes;
+            }
+            return bytesLeft == 0;
+        }
+
+        private static bool IsSha256(string? digest) =>
+            digest is { Length: 64 } && digest.All(Uri.IsHexDigit);
+
+        private static bool MatchesPublisherInventory(
+            RecommendedModel model, IEnumerable<(string Path, long SizeBytes, string? Sha256)> inventory)
+        {
+            if (!CompletePublisherInventory(model)) return false;
+            var byPath = model.ProviderFiles.ToDictionary(pin => pin.Path, StringComparer.Ordinal);
+            foreach (var part in inventory)
+            {
+                if (string.IsNullOrEmpty(part.Path) || !byPath.Remove(part.Path, out RecommendedModelPublisherFile? expected)
+                    || expected.SizeBytes != part.SizeBytes
+                    || !string.Equals(expected.Sha256, part.Sha256, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return byPath.Count == 0;
+        }
+
+        private static bool QuantMatchesPublisherPaths(RecommendedModel model, ModelQuantChoice choice) =>
+            choice.PartCount > 0 && choice.FilePaths.Count == choice.PartCount
+            && choice.PartCount == model.ProviderFiles.Count
+            && new HashSet<string>(model.ProviderFiles.Select(pin => pin.Path), StringComparer.Ordinal).SetEquals(choice.FilePaths);
+
+        internal static bool PlanMatchesPublisherInventory(
+            RecommendedModel model, ModelQuantChoice choice, ModelDownloadPlan plan) =>
+            string.Equals(model.HuggingFaceRepoId, plan.RepoId, StringComparison.Ordinal)
+            && ModelRevisionIdentity.Normalize(plan.Revision) is { } revision
+            && string.Equals(ModelRevisionIdentity.Normalize(model.ProviderRevision), revision, StringComparison.Ordinal)
+            && string.Equals(choice.Quantization, plan.Quantization, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(choice.SetName, plan.SetName, StringComparison.Ordinal)
+            && string.Equals(choice.Directory, plan.Directory, StringComparison.Ordinal)
+            && plan.Complete && plan.PartCount == choice.PartCount && plan.Parts.Count == choice.PartCount
+            && choice.FilePaths.Count == plan.PartCount
+            && plan.Parts.All(part => part != null && part.Index >= 1 && part.Index <= plan.PartCount
+                && string.Equals(part.RepoFilePath, choice.FilePaths[part.Index - 1], StringComparison.Ordinal))
+            && plan.Parts.Select(part => part.Index).Distinct().Count() == plan.PartCount
+            // A projector is also transferred by Core; a general-chat model pin cannot authorize an extra file.
+            && plan.Projector == null
+            && MatchesPublisherInventory(model, plan.Parts.Select(part => (part.RepoFilePath, part.SizeBytes, part.Sha256)));
+
         private static int TierOf(string suitability) => suitability switch
         {
             "FitsOnGpu" => 0, "SplitWithRam" => 1, "CpuOnly" => 2, _ => 3
@@ -234,14 +312,15 @@ namespace PaRuX.Services
         /// the candidate itself is already a RAM/CPU model and the file is not much bigger than estimated.</summary>
         public static async Task<ModelQuantChoice?> PickQuantAsync(
             IEnumerable<ModelQuantChoice> choices, FirstModelCandidate candidate,
-            Func<long, Task<AutoSetupFit>> estimateFit)
+            Func<long, Task<AutoSetupFit>> estimateFit, bool requirePublisherInventory = false)
         {
             if (candidate.Model.SourceKind == "discovered")
             {
                 ModelQuantChoice[] exact = choices.Where(choice => choice.Complete && choice.SizeBytes > 0
                     && !string.IsNullOrWhiteSpace(candidate.Model.ChosenQuant)
                     && string.Equals(choice.Quantization, candidate.Model.ChosenQuant, StringComparison.OrdinalIgnoreCase)
-                    && choice.SizeBytes == candidate.Model.EstimatedSizeBytes).Take(2).ToArray();
+                    && choice.SizeBytes == candidate.Model.EstimatedSizeBytes
+                    && (!requirePublisherInventory || QuantMatchesPublisherPaths(candidate.Model, choice))).Take(2).ToArray();
                 if (exact.Length != 1) return null;
                 AutoSetupFit estimate = await estimateFit(exact[0].SizeBytes).ConfigureAwait(false);
                 // The Core's current exact CPU/offload fit can be tighter than the
@@ -452,6 +531,23 @@ namespace PaRuX.Services
 
         // ---- phases ---------------------------------------------------------------------------
 
+        internal const string DiscoveryEvidenceUnavailableMessage =
+            "No fresh public model recommendation qualifies for this PC; no download was attempted. "
+            + "Refresh public model metadata or choose a model manually in Model Hub.";
+
+        internal const string DiscoveryPinUnsupportedMessage =
+            "The local Core cannot enforce the discovered publisher file pins; no download was attempted. "
+            + "Update PaRuX Core or choose a model manually in Model Hub.";
+
+        internal const string DiscoveryPlanChangedMessage =
+            "The current download plan does not match the discovered publisher revision and files; no download was attempted. "
+            + "Refresh public model metadata or choose a model manually in Model Hub.";
+
+        private sealed class DiscoveryAdmissionException : Exception
+        {
+            public DiscoveryAdmissionException(string message) : base(message) { }
+        }
+
         private FirstModelAdvice? _advice;
 
         private async Task CheckHardwareAsync(CancellationToken ct)
@@ -521,12 +617,19 @@ namespace PaRuX.Services
                 return;
             }
             _advice ??= await _host.GetAdviceAsync(ct).ConfigureAwait(false);
-            IReadOnlyList<FirstModelCandidate> ranked = AutoSetupModelPicker.RankedCandidates(_advice);
+            FirstModelAdvice advice = _advice;
+            if (!advice.DiscoveryFirst && !advice.OfflineMode)
+            {
+                Move(AutoSetupPhase.NoModelFits, DiscoveryPinUnsupportedMessage);
+                return;
+            }
+            IReadOnlyList<FirstModelCandidate> ranked = AutoSetupModelPicker.RankedCandidates(advice, _now());
             if (ranked.Count == 0)
             {
                 _state.Phase = AutoSetupPhase.NoModelFits;
                 _state.Message = _advice.OfflineMode
                     ? "Model discovery is offline; no download was attempted. Choose an installed model in Model Hub."
+                    : advice.DiscoveryFirst ? DiscoveryEvidenceUnavailableMessage
                     : _advice.DiscoveryLastSuccessUtc == null && _advice.Candidates.Count == 0
                         ? "No model discovery has completed. Refresh public model metadata or choose an installed model in Model Hub."
                         : "No available recommendation qualifies for this PC. Choose another model in Model Hub.";
@@ -542,10 +645,14 @@ namespace PaRuX.Services
             foreach (FirstModelCandidate attempt in ranked.Take(MaxCandidatesTried))
             {
                 ct.ThrowIfCancellationRequested();
+                if (!AutoSetupModelPicker.CanUseDiscoveryEvidence(advice, attempt, _now())) continue;
                 IReadOnlyList<ModelQuantChoice> attemptChoices = await _host
                     .GetQuantChoicesAsync(attempt.Model.HuggingFaceRepoId, ct).ConfigureAwait(false);
+                if (!AutoSetupModelPicker.CanUseDiscoveryEvidence(advice, attempt, _now())) continue;
                 ModelQuantChoice? picked = await AutoSetupModelPicker.PickQuantAsync(
-                    attemptChoices, attempt, bytes => _host.EstimateFitAsync(bytes, ct)).ConfigureAwait(false);
+                    attemptChoices, attempt, bytes => _host.EstimateFitAsync(bytes, ct),
+                    requirePublisherInventory: advice.DiscoveryFirst).ConfigureAwait(false);
+                if (!AutoSetupModelPicker.CanUseDiscoveryEvidence(advice, attempt, _now())) continue;
                 if (picked != null)
                 {
                     candidate = attempt;
@@ -557,20 +664,46 @@ namespace PaRuX.Services
             if (candidate == null || choice == null)
             {
                 _state.Phase = AutoSetupPhase.NoModelFits;
-                _state.Message = "No complete file of " + string.Join(", ", skipped) + " fits this PC's memory, so nothing was downloaded. "
+                _state.Message = advice.DiscoveryFirst && !ranked.Any(c => AutoSetupModelPicker.CanUseDiscoveryEvidence(advice, c, _now()))
+                    ? DiscoveryEvidenceUnavailableMessage
+                    : advice.DiscoveryFirst
+                        ? "No complete file set matched the publisher discovery and fit this PC; no download was attempted. Choose another model in Model Hub."
+                        : "No complete file of " + string.Join(", ", skipped) + " fits this PC's memory, so nothing was downloaded. "
                     + "Choose another model in Model Hub.";
                 Persist();
                 return;
             }
             _state.ModelNote = skipped.Count == 0 ? null
-                : string.Join(", ", skipped) + " did not fit this PC's memory, so PaRuX chose " + candidate.Model.Title + " instead.";
+                : advice.DiscoveryFirst
+                    ? "No matching file set for " + string.Join(", ", skipped) + " fit this PC, so PaRuX chose " + candidate.Model.Title + " instead."
+                    : string.Join(", ", skipped) + " did not fit this PC's memory, so PaRuX chose " + candidate.Model.Title + " instead.";
             string repoId = candidate.Model.HuggingFaceRepoId;
 
             ModelDownloadPlan plan = await _host.GetPlanAsync(repoId, choice, ct).ConfigureAwait(false);
+            if (!AutoSetupModelPicker.CanUseDiscoveryEvidence(advice, candidate, _now()))
+            {
+                Move(AutoSetupPhase.NoModelFits, DiscoveryEvidenceUnavailableMessage);
+                return;
+            }
+            if (advice.DiscoveryFirst && !plan.SupportsExpectedPublisherFiles)
+            {
+                Move(AutoSetupPhase.NoModelFits, DiscoveryPinUnsupportedMessage);
+                return;
+            }
+            if (advice.DiscoveryFirst && !AutoSetupModelPicker.PlanMatchesPublisherInventory(candidate.Model, choice, plan))
+            {
+                Move(AutoSetupPhase.NoModelFits, DiscoveryPlanChangedMessage);
+                return;
+            }
             if (!plan.Complete)
                 throw new InvalidOperationException("The chosen file set is incomplete at the source and cannot be downloaded.");
             if (!ModelRevisionIdentity.IsValid(plan.Revision))
                 throw new InvalidOperationException("The repository did not report a pinned revision for this download.");
+
+            List<RecommendedModelPublisherFile>? expectedPublisherFiles = advice.DiscoveryFirst
+                ? plan.Parts.OrderBy(part => part.Index).Select(part => new RecommendedModelPublisherFile
+                    { Path = part.RepoFilePath, SizeBytes = part.SizeBytes, Sha256 = part.Sha256! }).ToList()
+                : null;
 
             _state.RepoId = repoId;
             _state.ModelTitle = candidate.Model.Title;
@@ -583,7 +716,26 @@ namespace PaRuX.Services
 
             _state.DownloadAdmissionUnconfirmed = true;
             Move(AutoSetupPhase.SelectingModel, "Review the licence for " + candidate.Model.Title + " to start the download...");
-            IReadOnlyList<string>? ids = await _host.ReviewLicenceAndStartAsync(plan, choice, ct).ConfigureAwait(false);
+            IReadOnlyList<string>? ids;
+            try
+            {
+                ids = await _host.ReviewLicenceAndStartAsync(plan, choice, expectedPublisherFiles, () =>
+                {
+                    if (!AutoSetupModelPicker.CanUseDiscoveryEvidence(advice, candidate, _now()))
+                        throw new DiscoveryAdmissionException(DiscoveryEvidenceUnavailableMessage);
+                    if (advice.DiscoveryFirst && !plan.SupportsExpectedPublisherFiles)
+                        throw new DiscoveryAdmissionException(DiscoveryPinUnsupportedMessage);
+                    if (advice.DiscoveryFirst && !AutoSetupModelPicker.PlanMatchesPublisherInventory(candidate.Model, choice, plan))
+                        throw new DiscoveryAdmissionException(DiscoveryPlanChangedMessage);
+                }, ct).ConfigureAwait(false);
+            }
+            catch (DiscoveryAdmissionException ex)
+            {
+                // The guard ran before the host issued any admission request.
+                _state.DownloadAdmissionUnconfirmed = false;
+                Move(AutoSetupPhase.NoModelFits, ex.Message);
+                return;
+            }
             _state.DownloadAdmissionUnconfirmed = false;
             if (ids == null)
             {

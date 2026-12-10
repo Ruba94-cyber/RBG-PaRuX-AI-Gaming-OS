@@ -770,6 +770,61 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         Assert.Empty(oversized.GetCatalog().Candidates);
     }
 
+    [Theory]
+    [InlineData("\"private\":false,\"gated\":false", true)]
+    [InlineData("\"private\":false,\"gated\":false,\"disabled\":false", true)]
+    [InlineData("", false)]
+    [InlineData("\"private\":false", false)]
+    [InlineData("\"gated\":false", false)]
+    [InlineData("\"private\":\"false\",\"gated\":false", false)]
+    [InlineData("\"private\":false,\"gated\":\"false\"", false)]
+    [InlineData("\"private\":null,\"gated\":false", false)]
+    [InlineData("\"private\":false,\"gated\":0", false)]
+    [InlineData("\"private\":true,\"private\":false,\"gated\":false", false)]
+    [InlineData("\"private\":false,\"gated\":false,\"gated\":false", false)]
+    [InlineData("\"private\":false,\"gated\":false,\"disabled\":true,\"disabled\":false", false)]
+    public async Task Provider_access_proof_requires_unambiguous_native_json_false_values(string fields, bool proven)
+    {
+        string revision = new('a', 40);
+        using var http = new HttpClient(new FakeHandler(_ =>
+            JsonResponse(TargetDetails(revision, "", fields.Length > 0 ? fields : null))));
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        ModelDiscoveryCandidate candidate = Assert.Single(await provider.DiscoverExplicitAsync(["org/target"], CancellationToken.None));
+
+        Assert.Equal(proven, candidate.PublicUngatedVerified);
+    }
+
+    [Fact]
+    public async Task A_new_observation_cannot_inherit_prior_proof_and_unrelated_rows_keep_their_own_age()
+    {
+        DateTime now = _start;
+        ModelDiscoveryCandidate old = Candidate(7);
+        ModelDiscoveryCandidate unrelated = Candidate(8);
+        foreach (ModelDiscoveryCandidate candidate in new[] { old, unrelated })
+        {
+            candidate.FirstSeenUtc = now.AddDays(-2);
+            candidate.LastSeenUtc = now.AddDays(-1);
+            candidate.PublicUngatedVerified = true;
+        }
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        store.Save(new ModelDiscoveryCatalog { Candidates = [old, unrelated], LastSuccessUtc = unrelated.LastSeenUtc });
+        var service = new ModelDiscoveryService(new ExplicitProvider(Candidate(7)), store, () => now);
+
+        ModelDiscoveryRefreshResult result = await service.RefreshExplicitAsync(
+            new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = [old.RepoId] }, CancellationToken.None);
+
+        Assert.Equal("refreshed", result.Outcome);
+        ModelDiscoveryCatalog saved = store.Load();
+        ModelDiscoveryCandidate replaced = Assert.Single(saved.Candidates, item => item.RepoId == old.RepoId);
+        Assert.False(replaced.PublicUngatedVerified);
+        Assert.Equal(now, replaced.LastSeenUtc);
+        ModelDiscoveryCandidate retained = Assert.Single(saved.Candidates, item => item.RepoId == unrelated.RepoId);
+        Assert.True(retained.PublicUngatedVerified);
+        Assert.Equal(unrelated.LastSeenUtc, retained.LastSeenUtc);
+        Assert.Equal("active", retained.Disposition);
+    }
+
     [Fact]
     public async Task Explicit_refresh_works_without_the_popularity_feed()
     {

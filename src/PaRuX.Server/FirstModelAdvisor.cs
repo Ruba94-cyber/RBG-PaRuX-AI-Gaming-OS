@@ -15,6 +15,7 @@ internal sealed class FirstModelAdvisorContext
     /// <summary>Desktop setup only recommends publisher-pinned current or cached text files.
     /// The historic catalogue may serve as a first-offline example, never an online choice.</summary>
     public bool DiscoveryFirst { get; init; }
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
     public MediaCatalogue? MediaCatalogue { get; init; }
     public AiStorageBudgetStatus? StorageBudget { get; init; }
     public IReadOnlyDictionary<string, double>? MeasuredTokensPerSecondByPath { get; init; }
@@ -34,6 +35,7 @@ internal sealed class FirstModelAdvisorContext
 /// </summary>
 public static class FirstModelAdvisor
 {
+    private static readonly TimeSpan ProviderObservationTtl = TimeSpan.FromHours(24);
     private const double RuntimeOverheadFactor = 1.25;
     private const long Gib = 1024L * 1024 * 1024;
     private const long Mib = 1024L * 1024;
@@ -183,6 +185,7 @@ public static class FirstModelAdvisor
 
         bool isStore = context?.IsStoreEdition ?? false;
         bool offline = context?.OfflineMode ?? false;
+        DateTime utcNow = (context?.Clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         AiStorageBudgetStatus? storage = context?.StorageBudget;
         long? freeDisk = storage?.DestinationFreeBytes;
         long? quotaHeadroom = storage?.QuotaHeadroomBytes;
@@ -296,6 +299,14 @@ public static class FirstModelAdvisor
                 string lane = ModelLaneClassifier.Assign(repoId, disc.RepoFilePath, disc.DeclaredTags).Lane;
                 string shortName = repoId.Split('/').Last().Replace("-GGUF", string.Empty, StringComparison.OrdinalIgnoreCase);
 
+                // Treat the repository recommendation as one claim covering all selected publisher rows.
+                // Neither a fresh unrelated repository nor an older proof can substitute for a row.
+                bool publicUngatedVerified = files.All(file => file is
+                {
+                    Provider: "huggingface", PublicUngatedVerified: true, LastSeenUtc.Kind: DateTimeKind.Utc
+                } && file.LastSeenUtc != default);
+                DateTime? providerObservedUtc = publicUngatedVerified ? files.Min(file => file.LastSeenUtc) : null;
+
                 RecommendedModel rec = new()
                 {
                     Id = "disc:" + disc.Key[..Math.Min(12, disc.Key.Length)],
@@ -311,6 +322,8 @@ public static class FirstModelAdvisor
                     SourceKind = "discovered",
                     PublisherUpdatedUtc = disc.PublisherUpdatedUtc,
                     PublisherDownloads = disc.PublisherDownloads,
+                    PublicUngatedVerified = publicUngatedVerified,
+                    ProviderObservedUtc = providerObservedUtc,
                     PublisherTrending = files.Any(file => file.DiscoveryCohorts.Contains("trending", StringComparer.Ordinal)),
                     DeclaredLicense = disc.DeclaredLicense,
                     HasVisionProjector = false,
@@ -324,11 +337,19 @@ public static class FirstModelAdvisor
                 candidates.Add(BuildCandidate(
                     rec, vram, ram, gpuName, sharedMemoryPrimary, usableSystemRamOverride,
                     context.Runtime, storage, isStore, isInstalled: false, isAssigned: false, assignedRole: null,
-                    measuredTps: null, isLocalFile: false, context));
+                    measuredTps: null, isLocalFile: false, context, discoveryFirst && !offline ? files : null));
             }
         }
 
-        ApplyInstalledPreference(candidates);
+        bool CanRecommendDownload(FirstModelCandidate candidate) =>
+            candidate.Model.SourceKind == "discovered" && candidate.LicenseStatus == "permissive"
+            && candidate.BackendAvailability is "ready" or "installable"
+            && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded")
+            && (offline || candidate.Model is { PublicUngatedVerified: true, ProviderObservedUtc: { } observed,
+                ProviderRevision: not null, ProviderFiles.Count: > 0 }
+                && observed <= utcNow && utcNow - observed <= ProviderObservationTtl);
+
+        ApplyInstalledPreference(candidates, discoveryFirst && !offline ? CanRecommendDownload : null);
 
         List<FirstModelCandidate> ordered = candidates
             .OrderByDescending(c => c.Rank)
@@ -344,16 +365,13 @@ public static class FirstModelAdvisor
         // but must never become the default standard general-chat starter.
         FirstModelCandidate? best = ordered.FirstOrDefault(candidate =>
             FirstModelStarterEligibility.CanRecommend(candidate)
-            && (!discoveryFirst || candidate.IsInstalled
-                || candidate.Model.SourceKind == "discovered" && candidate.LicenseStatus == "permissive"
-                && candidate.BackendAvailability is "ready" or "installable"
-                && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded")));
+            && (!discoveryFirst || candidate.IsInstalled || CanRecommendDownload(candidate)));
         List<FirstModelCapabilityGroup> groups = BuildCapabilityGroups(ordered, context);
         List<FirstModelTierAlternative> generalAlternatives = groups
             .FirstOrDefault(g => g.CapabilityId == ModelCapabilityIds.GeneralChat && g.ContentProfileId == ModelContentProfileIds.Standard)
             ?.Alternatives ?? new List<FirstModelTierAlternative>();
 
-        (string freshness, string? catalogWarning) = ResolveCatalogFreshness(context);
+        (string freshness, string? catalogWarning) = ResolveCatalogFreshness(context, utcNow);
 
         return new FirstModelAdvice
         {
@@ -373,6 +391,7 @@ public static class FirstModelAdvisor
                     : "General-chat starter candidate: " + best.Model.Title + ". " + best.Reason
                       + " This is a hardware-fit estimate, not a task-quality winner; other tasks may need different models.",
             IsStoreEdition = isStore,
+            DiscoveryFirst = discoveryFirst,
             OfflineMode = offline,
             CatalogFreshness = freshness,
             DiscoveryLastSuccessUtc = context?.DiscoveryCatalog?.LastSuccessUtc,
@@ -395,12 +414,14 @@ public static class FirstModelAdvisor
     /// same or a better fit. A small helper model installed for another job (for example Create's 4B prompt assistant on a
     /// 16 GB card) no longer outranks a far better chat model; it stays listed as installed and usable.
     /// </summary>
-    internal static void ApplyInstalledPreference(List<FirstModelCandidate> candidates)
+    internal static void ApplyInstalledPreference(List<FirstModelCandidate> candidates,
+        Func<FirstModelCandidate, bool>? eligibleDownload = null)
     {
         foreach (FirstModelCandidate local in candidates.Where(c => c.IsInstalled && c.Model.SourceKind == "installed" && c.Rank > 0).ToList())
         {
             FirstModelCandidate? bestDownload = candidates
-                .Where(c => !c.IsInstalled && c.Rank >= local.Rank && FirstModelStarterEligibility.CanRecommend(c))
+                .Where(c => !c.IsInstalled && c.Rank >= local.Rank && FirstModelStarterEligibility.CanRecommend(c)
+                    && (eligibleDownload is null || eligibleDownload(c)))
                 .OrderByDescending(c => c.Rank).ThenByDescending(c => c.Model.EstimatedSizeBytes)
                 .FirstOrDefault();
             if (bestDownload is null || bestDownload.Model.EstimatedSizeBytes <= 0
@@ -426,9 +447,13 @@ public static class FirstModelAdvisor
         string? assignedRole,
         double? measuredTps,
         bool isLocalFile,
-        FirstModelAdvisorContext? context)
+        FirstModelAdvisorContext? context,
+        IReadOnlyList<ModelDiscoveryCandidate>? discoveryFiles = null)
     {
-        model = ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride, out bool floorAdmitted);
+        model = ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride,
+            out bool floorAdmitted, out RecommendedModelQuantVariant? chosen);
+        if (floorAdmitted && chosen != null && discoveryFiles != null && model.PublicUngatedVerified)
+            BindPublisherArtifact(model, chosen, discoveryFiles);
         double runtimeMemoryFactor = RuntimeMemoryFactorFor(model);
         ModelSuitability suitability = Classify(
             ResidentBytes(model, ram), vram, ram, runtimeMemoryFactor, sharedMemoryPrimary, usableSystemRamOverride);
@@ -632,7 +657,7 @@ public static class FirstModelAdvisor
         return candidate;
     }
 
-    private static (string Freshness, string? Warning) ResolveCatalogFreshness(FirstModelAdvisorContext? context)
+    private static (string Freshness, string? Warning) ResolveCatalogFreshness(FirstModelAdvisorContext? context, DateTime utcNow)
     {
         if (context?.DiscoveryCatalog == null) return ("curated_only", null);
         if (context.OfflineMode)
@@ -640,7 +665,7 @@ public static class FirstModelAdvisor
         ModelDiscoveryCatalog cat = context.DiscoveryCatalog;
         if (!string.IsNullOrWhiteSpace(cat.LastErrorCode))
             return ("stale", $"Discovery refresh reported '{cat.LastErrorCode}'; showing curated and last cached candidates.");
-        if (cat.LastSuccessUtc is { } last && DateTime.UtcNow - last > TimeSpan.FromHours(24))
+        if (cat.LastSuccessUtc is { } last && utcNow - last > ProviderObservationTtl)
             return ("stale", "Discovery cache is older than 24 hours; refresh Model Hub when online.");
         return cat.LastSuccessUtc.HasValue ? ("live", null) : ("curated_only", null);
     }
@@ -1115,7 +1140,44 @@ public static class FirstModelAdvisor
     }
 
     private static List<RecommendedModelQuantVariant> ListingVariants(IEnumerable<ModelDiscoveryCandidate> files) =>
-        QuantVariantBuilder.FromListing(files.Select(f => new GgufSplitSetGrouper.Entry(f.RepoFilePath, f.DeclaredSizeBytes ?? 0, f.DeclaredSha256)));
+        QuantVariantBuilder.FromListing(ToListing(files));
+
+    private static IEnumerable<GgufSplitSetGrouper.Entry> ToListing(IEnumerable<ModelDiscoveryCandidate> files) =>
+        files.Select(f => new GgufSplitSetGrouper.Entry(f.RepoFilePath, f.DeclaredSizeBytes ?? 0, f.DeclaredSha256));
+
+    private static void BindPublisherArtifact(RecommendedModel model, RecommendedModelQuantVariant chosen,
+        IReadOnlyList<ModelDiscoveryCandidate> files)
+    {
+        // The fit variant records the set name, but does not identify a directory. Never infer one
+        // from ordering or size if several publisher choices share that quantisation and set name.
+        ModelQuantChoice[] matches = ModelDownloadPlanner.BuildQuantChoices(ToListing(files))
+            .Where(item => string.Equals(item.Quantization, chosen.Label, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(item.SetName, chosen.SetName, StringComparison.OrdinalIgnoreCase))
+            .Take(2).ToArray();
+        if (matches.Length != 1) return;
+        ModelQuantChoice match = matches[0];
+        if (!match.Complete || match.PartCount <= 0 || match.PartCount != match.FilePaths.Count
+            || match.PartCount != match.PartSizeBytes.Count || match.PartCount != match.PartSha256.Count
+            || match.SizeBytes != chosen.TotalBytes) return;
+
+        string? revision = ModelRevisionIdentity.Normalize(files[0].Revision);
+        if (revision == null || files.Any(file => !string.Equals(file.Revision, revision, StringComparison.Ordinal))) return;
+
+        var distinctPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var parts = new List<RecommendedModelPublisherFile>(match.PartCount);
+        for (int i = 0; i < match.PartCount; i++)
+        {
+            string path = match.FilePaths[i];
+            string? digest = ModelDiscoveryIdentity.NormalizeSha256(match.PartSha256[i]);
+            long bytes = match.PartSizeBytes[i];
+            if (!ModelDiscoveryIdentity.IsSafeRepoFilePath(path) || !distinctPaths.Add(path) || bytes <= 0 || digest == null)
+                return;
+            parts.Add(new RecommendedModelPublisherFile { Path = path, SizeBytes = bytes, Sha256 = digest });
+        }
+
+        model.ProviderRevision = revision;
+        model.ProviderFiles = parts;
+    }
 
     private const long QuantReserveBytes = 1536L * 1024 * 1024;
     private const long OnDemandRamMarginBytes = 4L * 1024 * 1024 * 1024;
@@ -1127,12 +1189,13 @@ public static class FirstModelAdvisor
     /// </summary>
     internal static RecommendedModel ChooseQuantForThisPc(
         RecommendedModel model, long vram, long ram, bool sharedMemoryPrimary, long? usableSystemRamOverride) =>
-        ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride, out _);
+        ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride, out _, out _);
 
     private static RecommendedModel ChooseQuantForThisPc(
-        RecommendedModel model, long vram, long ram, bool sharedMemoryPrimary, long? usableSystemRamOverride, out bool floorAdmitted)
+        RecommendedModel model, long vram, long ram, bool sharedMemoryPrimary, long? usableSystemRamOverride, out bool floorAdmitted, out RecommendedModelQuantVariant? chosen)
     {
         floorAdmitted = false;
+        chosen = null;
         if (model.QuantVariants is not { Count: > 0 } variants) return model;
 
         long usableRam = usableSystemRamOverride ?? RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ram);
@@ -1152,7 +1215,7 @@ public static class FirstModelAdvisor
         int index = -1;
         floorAdmitted = decision.Selected is not null && int.TryParse(decision.Selected.Id, out index)
             && index >= 0 && index < variants.Count;
-        RecommendedModelQuantVariant chosen = floorAdmitted ? variants[index] : variants.OrderBy(v => v.TotalBytes).First();
+        chosen = floorAdmitted ? variants[index] : variants.OrderBy(v => v.TotalBytes).First();
         string basis = floorAdmitted
             ? "chosen for this PC from the repository's files"
             : "no file fits this PC at the quality floor; the smallest is shown";
