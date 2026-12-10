@@ -220,6 +220,27 @@ usage: main.py [--cuda-malloc | --disable-cuda-malloc] [--use-pytorch-cross-atte
         Assert.Equal("measured_locally", adopted.Provenance);
     }
 
+    [Fact]
+    public async Task Gaming_interruption_at_the_final_candidate_cannot_promote_an_earlier_winner()
+    {
+        FakeHarness h = Scripted();
+        string final = Key(h.Snapshot, "planned-fast");
+        h.OnRun = arguments => string.Join(' ', arguments) == final
+            // The marker can already be clear again by the time the interrupted
+            // calibration reports its owned child stop.
+            ? Task.FromException(new UnavailableDuringGamingException("Gaming Mode interrupted the candidate."))
+            : Task.CompletedTask;
+        var (optimizer, store, history) = Make(h);
+
+        ComfyOptimizationRecord result = await optimizer.RunAsync(false, default);
+
+        Assert.Contains(Key(h.Snapshot, "planned-fp8"), h.Runs);
+        Assert.Equal(final, h.Runs[^1]);
+        Assert.Equal("deferred", result.Outcome);
+        Assert.Null(store.Find(h.Snapshot.Fingerprint));
+        Assert.Empty(history.List());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -46,6 +46,27 @@ internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
     public bool IsGamingActive() => _o.IsGamingActive();
     public bool IsBusy() => _o.IsBusy();
 
+    private void EnsureNotGaming(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (IsGamingActive()) throw new UnavailableDuringGamingException("Gaming Mode is active; media calibration is unavailable.");
+    }
+
+    private Task<T> InGamingScopeAsync<T>(Func<CancellationToken, Task<T>> run, CancellationToken ct)
+    {
+        EnsureNotGaming(ct);
+        return GamingChildGate.Ambient is { } gaming
+            ? gaming.RunAsync(ct, (token, _) => RunCheckedAsync(token))
+            : RunCheckedAsync(ct);
+
+        async Task<T> RunCheckedAsync(CancellationToken token)
+        {
+            T result = await run(token).ConfigureAwait(false);
+            EnsureNotGaming(token);
+            return result;
+        }
+    }
+
     internal sealed record CalibrationWorkflowTarget(
         string FamilyId,
         string TemplateFile,
@@ -62,7 +83,10 @@ internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
 
     // ---- inspection -----------------------------------------------------------------------------------------------
 
-    public async Task<ComfyEngineSnapshot> InspectAsync(CancellationToken ct)
+    public Task<ComfyEngineSnapshot> InspectAsync(CancellationToken ct) =>
+        InGamingScopeAsync(InspectCoreAsync, ct);
+
+    private async Task<ComfyEngineSnapshot> InspectCoreAsync(CancellationToken ct)
     {
         string? selection = SelectedOverride();
         if (_snapshot is { } cached && DateTime.UtcNow - _snapshotUtc < TimeSpan.FromMinutes(10)
@@ -88,6 +112,7 @@ internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
         string label = target is null ? "unknown" : Path.GetFileNameWithoutExtension(target.MainFileName);
         string? witness = target is null ? null : TargetWitness(target);
         bool hasComplete = witness is not null && diffusion > 0;
+        EnsureNotGaming(ct);
         var gpuStatus = new GpuInventoryService().GetStatus();
         string hw = LocalBenchmarkIdentity.HardwareDigest(gpuStatus, 0, LocalBenchmarkIdentity.CpuLabel());
         _snapshot = new ComfyEngineSnapshot(hw, comfyVersion, torch, modelId, label,
@@ -101,6 +126,7 @@ internal sealed class ComfyCalibrationHarness : IComfyCalibrationHarness
 
     private async Task<(string Name, long Total, long Free, double? Cc, string? Driver)> ReadGpuAsync(CancellationToken ct)
     {
+        EnsureNotGaming(ct);
         string? text = await RunAsync(_o.NvidiaSmi, new[] { "--query-gpu=name,memory.total,memory.free,compute_cap,driver_version", "--format=csv,noheader,nounits" },
             TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
         string[] p = (text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Split(',', StringSplitOptions.TrimEntries) ?? Array.Empty<string>();
@@ -539,8 +565,12 @@ print(json.dumps(out))";
 
     // ---- one candidate --------------------------------------------------------------------------------------------
 
-    public async Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct,
-        ComfyEngineSnapshot? expected = null)
+    public Task<ComfyCandidateRun> RunAsync(IReadOnlyList<string> tuningArguments, int warmRuns, CancellationToken ct,
+        ComfyEngineSnapshot? expected = null) =>
+        InGamingScopeAsync(token => RunCandidateAsync(tuningArguments, warmRuns, token, expected), ct);
+
+    private async Task<ComfyCandidateRun> RunCandidateAsync(IReadOnlyList<string> tuningArguments, int warmRuns,
+        CancellationToken ct, ComfyEngineSnapshot? expected)
     {
         // SEC-F01: the calibration ComfyUI is bound to loopback like the managed one; no candidate may re-bind or expose it.
         if (ComfyLaunchArguments.ContainsNetworkFlag(tuningArguments) || ComfyLaunchArguments.ContainsNetworkFlag(_o.ExtraLaunchArguments))
@@ -584,8 +614,10 @@ print(json.dumps(out))";
         info.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
         info.Environment["PYTHONUTF8"] = "1";
 
-        using var sampler = new VramSampler(_o.NvidiaSmi);
+        EnsureNotGaming(ct);
+        using var sampler = new VramSampler(_o.NvidiaSmi, EnsureNotGaming);
         Process? process = null;
+        GamingChildLease? gaming = null;
         var log = new StringBuilder();
         try
         {
@@ -593,7 +625,9 @@ print(json.dumps(out))";
             await Task.Delay(700, ct).ConfigureAwait(false); // let the sampler read the idle baseline
             sampler.MarkWorkloadStart();
             var startClock = Stopwatch.StartNew();
-            process = Process.Start(info) ?? throw new InvalidOperationException("ComfyUI did not start.");
+            EnsureNotGaming(ct);
+            process = new Process { StartInfo = info };
+            gaming = GamingChildGate.StartOwned(process, ct);
             ChildProcessJob.Assign(process);
             process.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (log) { if (log.Length < 6000) log.AppendLine(e.Data); } };
             process.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (log) { if (log.Length < 6000) log.AppendLine(e.Data); } };
@@ -612,8 +646,7 @@ print(json.dumps(out))";
             var samples = new List<ComfyRunSample>();
             for (int i = 0; i <= warmRuns; i++)
             {
-                ct.ThrowIfCancellationRequested();
-                if (_o.IsGamingActive()) throw new InvalidOperationException("Gaming Mode started during the calibration.");
+                EnsureNotGaming(ct);
                 if (process.HasExited) throw new InvalidOperationException("ComfyUI exited during the run: " + Tail(log));
                 long seed = ComfyMediaOptimizer.SeedFor(i);
                 ComfyRunSample sample = await RunJobAsync(http, process, target, seed, output, log, ct).ConfigureAwait(false);
@@ -628,8 +661,10 @@ print(json.dumps(out))";
         }
         finally
         {
-            Kill(process);
+            bool stopped = StopOwned(process, gaming);
             sampler.Stop();
+            if (!stopped && !ct.IsCancellationRequested)
+                throw new InvalidOperationException("The private calibration process did not confirm exit.");
             try { if (_o.AfterRun is { } after) await after().ConfigureAwait(false); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
         }
     }
@@ -916,7 +951,10 @@ c1 = (0.01 * 255) ** 2; c2 = (0.03 * 255) ** 2
 ssim = ((2 * mu_a * mu_b + c1) * (2 * sab + c2)) / ((mu_a ** 2 + mu_b ** 2 + c1) * (saa + sbb + c2))
 print(json.dumps({'identical': False, 'ssim': float(ssim.mean())}))";
 
-    public async Task<ComfyImageComparison> CompareAsync(string referenceImage, string candidateImage, CancellationToken ct)
+    public Task<ComfyImageComparison> CompareAsync(string referenceImage, string candidateImage, CancellationToken ct) =>
+        InGamingScopeAsync(token => CompareCoreAsync(referenceImage, candidateImage, token), ct);
+
+    private async Task<ComfyImageComparison> CompareCoreAsync(string referenceImage, string candidateImage, CancellationToken ct)
     {
         string? text = await RunPythonAsync(new[] { "-B", "-s", "-c", CompareScript, referenceImage, candidateImage }, TimeSpan.FromSeconds(60), ct).ConfigureAwait(false);
         JsonNode? n = JsonNode.Parse((text ?? "").Split('\n').LastOrDefault(l => l.TrimStart().StartsWith('{')) ?? "{}");
@@ -926,36 +964,85 @@ print(json.dumps({'identical': False, 'ssim': float(ssim.mean())}))";
 
     // ---- helpers --------------------------------------------------------------------------------------------------
 
-    private Task<string?> RunPythonAsync(IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct) =>
-        RunAsync(_o.PythonExe, args, timeout, ct, _o.WorkingDirectory);
-
-    private static async Task<string?> RunAsync(string exe, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct, string? cwd = null)
+    private Task<string?> RunPythonAsync(IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct)
     {
+        EnsureNotGaming(ct);
+        return RunAsync(_o.PythonExe, args, timeout, ct, _o.WorkingDirectory);
+    }
+
+    private static async Task<string?> RunAsync(string exe, IReadOnlyList<string> args, TimeSpan timeout,
+        CancellationToken ct, string? cwd = null, bool requireSuccessfulStdout = false)
+    {
+        ct.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo { FileName = exe, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         if (cwd is not null) info.WorkingDirectory = cwd;
         foreach (string a in args) info.ArgumentList.Add(a);
         info.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
         info.Environment["PYTHONUTF8"] = "1";
+        var process = new Process { StartInfo = info };
+        GamingChildLease? gaming = null;
         try
         {
-            using Process p = Process.Start(info) ?? throw new InvalidOperationException("process did not start");
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            gaming = GamingChildGate.StartOwned(process, ct);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(gaming.Token);
             cts.CancelAfter(timeout);
-            Task<string> stdout = p.StandardOutput.ReadToEndAsync(cts.Token);
-            Task<string> stderr = p.StandardError.ReadToEndAsync(cts.Token);
-            try { await p.WaitForExitAsync(cts.Token).ConfigureAwait(false); }
-            catch (OperationCanceledException) { Kill(p); if (ct.IsCancellationRequested) throw; return null; }
-            string o = await stdout.ConfigureAwait(false);
-            string e = await stderr.ConfigureAwait(false);
-            return o.Length > 0 ? o : e;
+            Task<string> stdout = requireSuccessfulStdout
+                ? NvidiaSmiProbe.ReadBoundedOutputAsync(process.StandardOutput, cts)
+                : process.StandardOutput.ReadToEndAsync(cts.Token);
+            Task<string> stderr = requireSuccessfulStdout
+                ? NvidiaSmiProbe.ReadBoundedOutputAsync(process.StandardError, cts)
+                : process.StandardError.ReadToEndAsync(cts.Token);
+            Task complete = Task.WhenAll(stdout, stderr, process.WaitForExitAsync(cts.Token));
+            try { await complete.WaitAsync(cts.Token).ConfigureAwait(false); }
+            finally
+            {
+                _ = complete.ContinueWith(static failed => _ = failed.Exception,
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+            gaming.ThrowIfGamingInterrupted();
+            ct.ThrowIfCancellationRequested();
+            string output = await stdout.ConfigureAwait(false);
+            if (requireSuccessfulStdout) return process.ExitCode == 0 ? output : null;
+            return output.Length > 0 ? output : await stderr.ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { return null; }
+        catch (OperationCanceledException)
+        {
+            gaming?.ThrowIfGamingInterrupted();
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+        catch (Exception ex) when (ex is not UnavailableDuringGamingException
+            && ex is (System.ComponentModel.Win32Exception or InvalidOperationException or IOException or InvalidDataException))
+        {
+            gaming?.ThrowIfGamingInterrupted();
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+        finally
+        {
+            _ = StopOwned(process, gaming);
+        }
     }
 
-    private static void Kill(Process? p)
+    private static bool StopOwned(Process? process, GamingChildLease? gaming)
     {
-        try { if (p is { HasExited: false }) p.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        try { p?.WaitForExit(5000); } catch (Exception ex) when (ex is InvalidOperationException) { }
+        if (process is null) return true;
+        bool exited = false;
+        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+        try { exited = process.WaitForExit(5000); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+
+        // Do not close the exact handle while the Gaming registry still needs to
+        // retry/confirm this child's exit. Never ask the lease to infer an exit
+        // from a disposed process object.
+        if (exited || gaming is null)
+        {
+            gaming?.Dispose();
+            process.Dispose();
+        }
+        return exited || gaming is null;
     }
 
     private static int FreePort()
@@ -1018,12 +1105,13 @@ print(json.dumps({'identical': False, 'ssim': float(ssim.mean())}))";
 
     /// <summary>Optional whole-adapter diagnostic, not per-process VRAM. A complete
     /// inventory is read once on each side of the continuous UUID-bearing stream.</summary>
-    private sealed class VramSampler(string exe) : IDisposable
+    private sealed class VramSampler(string exe, Action<CancellationToken> ensureNotGaming) : IDisposable
     {
         private const long MaximumSampleGapMs = 2000;
         private readonly ComfyCalibrationVramObservation _observation = new();
         private readonly object _gate = new();
         private Process? _p;
+        private GamingChildLease? _gaming;
         private bool _workloadStarted;
         private bool _finished;
         private bool _streamBroken;
@@ -1031,6 +1119,7 @@ print(json.dumps({'identical': False, 'ssim': float(ssim.mean())}))";
 
         internal async Task StartAsync(CancellationToken ct)
         {
+            ensureNotGaming(ct);
             string? snapshot = await ReadInventoryAsync(ct).ConfigureAwait(false);
             if (!_observation.ObserveInventory(snapshot, final: false)) return;
             var info = new ProcessStartInfo
@@ -1041,8 +1130,9 @@ print(json.dumps({'identical': False, 'ssim': float(ssim.mean())}))";
                 info.ArgumentList.Add(arg);
             try
             {
-                _p = Process.Start(info);
-                if (_p is null) return;
+                ensureNotGaming(ct);
+                _p = new Process { StartInfo = info };
+                _gaming = GamingChildGate.StartOwned(_p, ct);
                 _p.OutputDataReceived += (_, e) =>
                 {
                     lock (_gate)
@@ -1057,7 +1147,8 @@ print(json.dumps({'identical': False, 'ssim': float(ssim.mean())}))";
                 };
                 _p.BeginOutputReadLine();
             }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+            catch (Exception ex) when (ex is not UnavailableDuringGamingException
+                && ex is (System.ComponentModel.Win32Exception or InvalidOperationException or IOException or InvalidDataException))
             {
                 lock (_gate) _streamBroken = true;
             }
@@ -1076,20 +1167,28 @@ print(json.dumps({'identical': False, 'ssim': float(ssim.mean())}))";
                 if (_streamBroken || _lastSampleAt == 0 || Environment.TickCount64 - _lastSampleAt > MaximumSampleGapMs)
                     return null;
             }
-            Stop();
+            if (!Stop()) return null;
             string? snapshot = await ReadInventoryAsync(ct).ConfigureAwait(false);
             _observation.ObserveInventory(snapshot, final: true);
             return _observation.PeakDeltaBytes;
         }
 
-        private async Task<string?> ReadInventoryAsync(CancellationToken ct)
+        private Task<string?> ReadInventoryAsync(CancellationToken ct)
         {
-            var query = await NvidiaSmiProbe.QueryAsync(NvidiaSmiProbe.RunProcessAsync, new[] { exe },
-                ComfyCalibrationVramObservation.QueryArguments, NvidiaSmiProbe.Timeout, ct).ConfigureAwait(false);
-            return query.Stdout;
+            ensureNotGaming(ct);
+            return RunAsync(exe, ComfyCalibrationVramObservation.QueryArguments.Split(' ', StringSplitOptions.RemoveEmptyEntries),
+                NvidiaSmiProbe.Timeout, ct, requireSuccessfulStdout: true);
         }
 
-        internal void Stop() => Kill(_p);
-        public void Dispose() { Stop(); _p?.Dispose(); }
+        internal bool Stop()
+        {
+            Process? process = _p;
+            GamingChildLease? gaming = _gaming;
+            _p = null;
+            _gaming = null;
+            return StopOwned(process, gaming);
+        }
+
+        public void Dispose() => _ = Stop();
     }
 }

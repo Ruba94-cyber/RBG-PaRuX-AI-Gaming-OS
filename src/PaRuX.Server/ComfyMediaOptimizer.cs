@@ -674,6 +674,7 @@ internal sealed class ComfyMediaOptimizer
                     else result.Status = "ok";
                 }
                 catch (ComfyCalibrationTargetChangedException) { throw; }
+                catch (UnavailableDuringGamingException) { throw; }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -732,6 +733,14 @@ internal sealed class ComfyMediaOptimizer
         catch (ComfyCalibrationTargetChangedException ex)
         {
             return Finish(new ComfyOptimizationRecord { Outcome = "deferred", Summary = ex.Message }, persist: false);
+        }
+        catch (UnavailableDuringGamingException)
+        {
+            return Finish(new ComfyOptimizationRecord
+            {
+                Outcome = "deferred",
+                Summary = "Gaming Mode interrupted the calibration; no partial measurements were saved or adopted."
+            }, persist: false);
         }
         catch (OperationCanceledException)
         {

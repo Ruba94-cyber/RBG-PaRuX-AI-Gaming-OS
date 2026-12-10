@@ -1,3 +1,21 @@
+## 2026-12-10 -- Stop managed calibration and syntax children for Gaming
+
+- This commit (base `ce83e8b8`) fixes the pre-existing
+  launch-inventory failure for the pinned Python and
+  TypeScript parsers and the renamed Comfy calibration
+  sampler. All reviewed launches now register the exact
+  child through the existing Gaming gate, instead of just
+  relying on surrounding status checks. Unconfirmed owned
+  process handles stay available to the guard.
+- Gameplay interruption invalidates the processed parser
+  epoch and defers the calibration without saving or
+  adopting partial timings. No calibration threshold,
+  routing approval or download permission changed.
+- 145 Release managed tests passed, zero failed; three
+  opt-in real compiler tests were NOT RUN. All seven exact
+  plan contracts passed. Native Windows parser packaging,
+  real Playnite handoff and CUDA calibration remain NOT RUN.
+
 ## 2026-12-10 -- Index the local binding of a JavaScript class expression
 
 - This commit (base `8d2711d5`) indexes the outer name of a

@@ -18,15 +18,20 @@ internal sealed class TypeScriptSyntaxProcess : ITypeScriptDeclarationSource
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private readonly TypeScriptSyntaxPack _pack;
     private readonly Process _process;
+    private readonly GamingChildLease _gaming;
+    private readonly CancellationToken _indexCancellation;
     private readonly TypeScriptSyntaxSession _session;
     private readonly Task _errorDrain;
     private bool _failed;
     private bool _disposed;
 
-    private TypeScriptSyntaxProcess(TypeScriptSyntaxPack pack, Process process)
+    private TypeScriptSyntaxProcess(TypeScriptSyntaxPack pack, Process process, GamingChildLease gaming,
+        CancellationToken indexCancellation)
     {
         _pack = pack;
         _process = process;
+        _gaming = gaming;
+        _indexCancellation = indexCancellation;
         _session = new TypeScriptSyntaxSession(process.StandardInput.BaseStream, process.StandardOutput.BaseStream);
         // Diagnostics may include host paths. Do not retain or transmit them.
         _errorDrain = process.StandardError.BaseStream.CopyToAsync(Stream.Null, 8192);
@@ -34,36 +39,52 @@ internal sealed class TypeScriptSyntaxProcess : ITypeScriptDeclarationSource
 
     internal static TypeScriptSyntaxProcess? TryStart(CancellationToken cancellationToken)
     {
-        TypeScriptSyntaxPack? pack = TypeScriptSyntaxPack.TryOpenAppPack(cancellationToken);
-        if (pack is null) return null;
+        cancellationToken.ThrowIfCancellationRequested();
+        // Refuse Gaming before touching even the optional parser pack. The actual start
+        // still checks admission atomically with ownership registration.
+        GamingChildScope? scope = GamingChildGate.Ambient;
+        long ticket = scope?.Capture() ?? 0;
+        using var preparation = scope is null ? null
+            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, scope.Token);
+        TypeScriptSyntaxPack? pack = null;
         Process? process = null;
+        GamingChildLease? gaming = null;
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            pack = TypeScriptSyntaxPack.TryOpenAppPack(preparation?.Token ?? cancellationToken);
+            SyntaxParserGaming.CheckPreparation(scope, ticket, cancellationToken);
+            if (pack is null) return null;
             string systemDirectory = Environment.SystemDirectory;
             if (!Path.IsPathFullyQualified(systemDirectory)) return null;
             var start = CreateStartInfo(pack.NodePath, pack.WorkerPath, systemDirectory);
             start.Environment["SystemRoot"] = Path.GetDirectoryName(systemDirectory);
-            process = Process.Start(start);
-            if (process is null) return null;
-            cancellationToken.ThrowIfCancellationRequested();
-            var owned = new TypeScriptSyntaxProcess(pack, process);
+            process = new Process { StartInfo = start };
+            gaming = GamingChildGate.StartOwned(process, cancellationToken, scope);
+            SyntaxParserGaming.CheckPreparation(scope, ticket, cancellationToken);
+            SyntaxParserGaming.Check(gaming, cancellationToken, cancellationToken);
+            var owned = new TypeScriptSyntaxProcess(pack, process, gaming, cancellationToken);
+            gaming = null;
             process = null;
             pack = null;
             return owned;
         }
-        catch (Exception ex) when (ex is IOException or Win32Exception or InvalidOperationException or UnauthorizedAccessException)
+        catch (OperationCanceledException ex) when (scope?.IsGamingInterruption(ex, cancellationToken, ticket) == true)
         {
+            throw scope.Refusal(ex);
+        }
+        catch (Exception ex) when (ex is not UnavailableDuringGamingException
+            && ex is (IOException or Win32Exception or InvalidOperationException or UnauthorizedAccessException))
+        {
+            SyntaxParserGaming.CheckPreparation(scope, ticket, cancellationToken);
+            gaming?.ThrowIfGamingInterrupted();
             return null;
         }
         finally
         {
             if (process is not null)
-            {
-                StopOwnedProcess(process);
-                process.Dispose();
-            }
-            pack?.Dispose();
+                SyntaxParserGaming.Release(process, gaming, pack);
+            else
+                pack?.Dispose();
         }
     }
 
@@ -98,6 +119,8 @@ internal sealed class TypeScriptSyntaxProcess : ITypeScriptDeclarationSource
     public IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>? TryRead(string extension, byte[] bytes, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (_disposed) return null;
+        SyntaxParserGaming.Check(_gaming, _indexCancellation, ct);
         if (!IsAvailable || !TypeScriptSyntaxProtocol.SupportsExtension(extension) ||
             bytes.Length > TypeScriptSyntaxProtocol.MaximumSourceCharacters * 4 + 3) return null;
         string source;
@@ -112,7 +135,7 @@ internal sealed class TypeScriptSyntaxProcess : ITypeScriptDeclarationSource
         // PaRuX's line-oriented navigation doesn't split on these separators.
         if (source.Length > TypeScriptSyntaxProtocol.MaximumSourceCharacters ||
             source.AsSpan().IndexOfAny('\u2028', '\u2029') >= 0) return null;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, _gaming.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(4)); // Includes first-request compiler initialization.
         Task<TypeScriptSyntaxProtocol.Reply> exchange = _session.ReadDeclarationsAsync(extension, source, deadline.Token);
         try
@@ -120,15 +143,15 @@ internal sealed class TypeScriptSyntaxProcess : ITypeScriptDeclarationSource
             // Some anonymous pipes do not cancel an in-flight native read. Bound the
             // waiter separately and terminate our process before releasing its lease.
             var reply = exchange.WaitAsync(deadline.Token).GetAwaiter().GetResult();
-            ct.ThrowIfCancellationRequested();
+            SyntaxParserGaming.Check(_gaming, _indexCancellation, ct);
             return reply.Status == "ok" ? reply.Declarations : null;
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidOperationException or InvalidDataException)
         {
             _failed = true;
-            StopOwnedProcess(_process);
+            SyntaxParserGaming.Stop(_process);
             ObserveFault(exchange);
-            ct.ThrowIfCancellationRequested();
+            SyntaxParserGaming.Check(_gaming, _indexCancellation, ct);
             return null;
         }
     }
@@ -139,13 +162,14 @@ internal sealed class TypeScriptSyntaxProcess : ITypeScriptDeclarationSource
         _disposed = true;
         try
         {
-            try { _process.StandardInput.Close(); } catch (IOException) { }
-            if (!_process.WaitForExit(250)) StopOwnedProcess(_process);
+            try { _process.StandardInput.Close(); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
+            try { _process.WaitForExit(250); }
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { }
         }
         finally
         {
-            _process.Dispose();
-            _pack.Dispose();
+            SyntaxParserGaming.Release(_process, _gaming, _pack);
             // The no-output drain never retains data. Observe a possible broken-pipe fault.
             ObserveFault(_errorDrain);
         }
@@ -155,17 +179,4 @@ internal sealed class TypeScriptSyntaxProcess : ITypeScriptDeclarationSource
         _ = task.ContinueWith(static failed => _ = failed.Exception,
             CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
-
-    private static void StopOwnedProcess(Process child)
-    {
-        try
-        {
-            if (!child.HasExited)
-            {
-                child.Kill(entireProcessTree: false); // Permission mode does not admit worker-created child processes.
-                child.WaitForExit(1000);
-            }
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException) { }
-    }
 }

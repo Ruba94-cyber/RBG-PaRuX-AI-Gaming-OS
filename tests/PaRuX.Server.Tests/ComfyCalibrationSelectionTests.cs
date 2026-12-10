@@ -71,13 +71,14 @@ public sealed class ComfyCalibrationSelectionTests : IDisposable
         File.WriteAllText(Path.Combine(PaRuXDataRoot.Path, "media-checkpoint-overrides.json"),
             System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { ["image"] = fileName }));
 
-    private ComfyCalibrationHarness Harness(Func<CancellationToken, Task<IAsyncDisposable?>>? acquire = null) => new(new ComfyHarnessOptions
+    private ComfyCalibrationHarness Harness(Func<CancellationToken, Task<IAsyncDisposable?>>? acquire = null,
+        Func<bool>? gamingActive = null) => new(new ComfyHarnessOptions
     {
         PythonExe = Path.Combine(_dir, "python.exe"),
         MainPy = Path.Combine(_dir, "main.py"),
         WorkingDirectory = _dir,
         DataRoot = Path.Combine(_dir, "cal-data"),
-        ModelRoots = new[] { _modelsRoot }, AcquireGpu = acquire
+        ModelRoots = new[] { _modelsRoot }, AcquireGpu = acquire, IsGamingActive = gamingActive ?? (() => false)
     });
 
     [Fact]
@@ -233,6 +234,57 @@ public sealed class ComfyCalibrationSelectionTests : IDisposable
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => harness.RunAsync([], 0, default));
 
         Assert.Contains("could not acquire its GPU lease", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Gaming_refuses_calibration_inspection_comparison_and_candidates_before_work()
+    {
+        int acquisitions = 0;
+        var harness = Harness(_ => { acquisitions++; return Task.FromResult<IAsyncDisposable?>(null); }, () => true);
+
+        await Assert.ThrowsAsync<UnavailableDuringGamingException>(() => harness.InspectAsync(default));
+        await Assert.ThrowsAsync<UnavailableDuringGamingException>(() => harness.CompareAsync("first", "second", default));
+        await Assert.ThrowsAsync<UnavailableDuringGamingException>(() => harness.RunAsync([], 0, default));
+
+        Assert.Equal(0, acquisitions);
+        Assert.False(Directory.Exists(Path.Combine(_dir, "cal-data")));
+    }
+
+    [Fact]
+    public async Task Gaming_started_by_gpu_acquisition_disposes_the_lease_before_the_sampler()
+    {
+        InstallCompleteZImage();
+        bool gamingActive = false;
+        var lease = new TestGpuLease();
+        var harness = Harness(_ =>
+        {
+            gamingActive = true;
+            return Task.FromResult<IAsyncDisposable?>(lease);
+        }, () => gamingActive);
+
+        await Assert.ThrowsAsync<UnavailableDuringGamingException>(() => harness.RunAsync([], 0, default));
+
+        Assert.Equal(1, lease.Disposals);
+    }
+
+    [Fact]
+    public async Task Gaming_scope_cancellation_during_gpu_acquisition_returns_a_typed_refusal()
+    {
+        InstallCompleteZImage();
+        using var gaming = new GamingChildScope("calibration fixture", () => false, registry: null);
+        using var scope = GamingChildGate.UseForCurrentFlow(gaming);
+        var lease = new TestGpuLease();
+        var harness = Harness(token =>
+        {
+            Assert.True(gaming.StopForGaming());
+            Assert.True(token.IsCancellationRequested);
+            return Task.FromResult<IAsyncDisposable?>(lease);
+        });
+
+        await Assert.ThrowsAsync<UnavailableDuringGamingException>(() => harness.RunAsync([], 0, default));
+
+        Assert.Equal(1, lease.Disposals);
+        Assert.Equal(0, gaming.TrackedCount);
     }
 
     private sealed class TestGpuLease : IAsyncDisposable
