@@ -1,3 +1,16 @@
+## 2026-12-10 -- Preserve an exact parked goal run's retired Stop epoch
+
+- This commit (base `d09ac1f`) remembers the existing Stop
+  generation for an exact run this Core instance parked. A quick
+  Stop and Resume cannot revive that run between ticks; a held
+  lease keeps the retired marker until the exact claim is observed
+  settled or replaced. No cross-process-lifetime guarantee, clock
+  inference, replay or new scheduling authority is added.
+- Five explicitly named in-memory or private local state cases
+  and seven plan contracts passed, including a held-then-released
+  lease across two ticks. Native, live schedules, providers and
+  actual model execution: NOT RUN.
+
 ## 2026-12-10 -- Bind grouped dataset previews to the exact source selection
 
 - This commit (base `17edd1c`) updates only the existing read-only

@@ -23,6 +23,11 @@ internal sealed class GoalResearchHostedService : BackgroundService
     // permits one bounded local repair; subsequent closed ticks do no disk work.
     private bool _initialRecoveryPending = true;
 
+    // One exact parked claim per saved revision (approval inventory is bounded).
+    // Only the serialized host tick uses these in-process Stop generation tokens.
+    private readonly Dictionary<string, (GoalResearchRunClaim Claim, CancellationToken Stop)> _parkedStopEpochs =
+        new(StringComparer.Ordinal);
+
     public GoalResearchHostedService(GoalResearchScheduleStore schedules, LocalRuntimeService runtime, InternetSettingsService internet,
         AutomationEngine automations, WebSearchService web, SmartRouterService router, PrintableDesignService designer,
         ILogger<GoalResearchHostedService> log)
@@ -70,6 +75,7 @@ internal sealed class GoalResearchHostedService : BackgroundService
             bool initial = _initialRecoveryPending;
             _initialRecoveryPending = false;
             var gates = _capture();
+            ReconcileRetiredStopEpochs(stoppingToken);
             // Separate deadline evidence from suspension so a coincidence cannot turn a timeout into replay.
             using var deadline = new CancellationTokenSource();
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, gates.Gaming, gates.Internet,
@@ -99,11 +105,16 @@ internal sealed class GoalResearchHostedService : BackgroundService
             foreach (var candidate in candidates.OrderBy(c => c.Due).ThenBy(c => c.Revision, StringComparer.Ordinal))
             {
                 if (linked.IsCancellationRequested || !IsAvailable()) return;
+                // A failed exact reconciliation (e.g. another host holds the lease) must
+                // not turn a retired run back into a resumable one on this tick.
+                if (_parkedStopEpochs.TryGetValue(candidate.Revision, out var parked) && parked.Stop.IsCancellationRequested)
+                    continue;
                 bool admitted = false;
                 try
                 {
                     using var run = _schedules.TryClaim(candidate.Revision, allowLocalDraft: _drafts is not null);
                     if (run is null) continue;
+                    _parkedStopEpochs.Remove(candidate.Revision);
                     admitted = true;
                     deadline.CancelAfter(_timeout);
                     await RunAsync(run, linked, deadline, stoppingToken, gates).ConfigureAwait(false);
@@ -114,6 +125,21 @@ internal sealed class GoalResearchHostedService : BackgroundService
         }
         catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
         finally { _tick.Release(); }
+    }
+
+    private void ReconcileRetiredStopEpochs(CancellationToken stoppingToken)
+    {
+        foreach (var (revision, parked) in _parkedStopEpochs.ToArray())
+        {
+            if (stoppingToken.IsCancellationRequested) return;
+            if (!parked.Stop.IsCancellationRequested) continue;
+            try
+            {
+                if (_schedules.ReconcileRetiredGlobalStopClaim(parked.Claim))
+                    _parkedStopEpochs.Remove(revision);
+            }
+            catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
+        }
     }
 
     // After startup only an exact Stop or a sampled Universal STOP advances durable state
@@ -251,7 +277,16 @@ internal sealed class GoalResearchHostedService : BackgroundService
                 && !VetoPark();
             // TryPark verifies the exact durable claim and Stop under the store lock. An
             // independent gate can still close during that write; settle before releasing the lease.
-            if (park && run.TryParkForAvailability() && !VetoPark()) return;
+            // If an unexpected inventory change exhausts bookkeeping, settle rather
+            // than parking a new claim whose later Stop epoch could not be retained.
+            bool canRemember = !gates.Stop.CanBeCanceled || _parkedStopEpochs.ContainsKey(run.Claim.Revision)
+                || _parkedStopEpochs.Count < GoalResearchApprovalStore.MaximumApprovals;
+            if (park && canRemember && run.TryParkForAvailability() && !VetoPark())
+            {
+                if (gates.Stop.CanBeCanceled)
+                    _parkedStopEpochs[run.Claim.Revision] = (run.Claim, gates.Stop);
+                return;
+            }
             if (!run.TryComplete(GoalResearchRunOutcome.Interrupted)) WarnState();
         }
         catch (Exception ex) when (IsStateFailure(ex) || ex is HttpRequestException)

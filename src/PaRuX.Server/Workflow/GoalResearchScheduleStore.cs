@@ -171,14 +171,23 @@ internal sealed class GoalResearchScheduleStore
                 : stoppedOnly ? ReconciliationMode.StoppedOrphans : ReconciliationMode.AllOrphans,
             globalStopObservedUtc);
 
+    internal bool ReconcileRetiredGlobalStopClaim(GoalResearchRunClaim exactClaim)
+    {
+        TryClaim(exactClaim.Revision, allowLocalDraft: false, ReconciliationMode.GlobalStopOrphans,
+            exactGlobalStopClaim: exactClaim);
+        // TryClaim is not a settlement receipt. Only observing that the exact claim
+        // is gone or replaced retires this caller's in-process Stop token.
+        return WithSchedule(exactClaim.Revision, create: false, (_, current) => current?.ActiveRun != exactClaim);
+    }
+
     private ClaimedGoalResearchRun? TryClaim(string revision, bool allowLocalDraft, ReconciliationMode reconciliation,
-        DateTimeOffset? globalStopObservedUtc = null)
+        DateTimeOffset? globalStopObservedUtc = null, GoalResearchRunClaim? exactGlobalStopClaim = null)
     {
         FileStream? cleanupLease = null;
         IReadOnlyList<GoalResearchPrintablePair>? cleanup = null;
         try
         {
-            var run = TryClaimWithSchedule(revision, allowLocalDraft, reconciliation, globalStopObservedUtc, (lease, pairs) =>
+            var run = TryClaimWithSchedule(revision, allowLocalDraft, reconciliation, globalStopObservedUtc, exactGlobalStopClaim, (lease, pairs) =>
             {
                 cleanupLease = lease;
                 cleanup = pairs;
@@ -191,7 +200,7 @@ internal sealed class GoalResearchScheduleStore
     }
 
     private ClaimedGoalResearchRun? TryClaimWithSchedule(string revision, bool allowLocalDraft, ReconciliationMode reconciliation,
-        DateTimeOffset? globalStopObservedUtc, Action<FileStream, IReadOnlyList<GoalResearchPrintablePair>> deferCleanup) =>
+        DateTimeOffset? globalStopObservedUtc, GoalResearchRunClaim? exactGlobalStopClaim, Action<FileStream, IReadOnlyList<GoalResearchPrintablePair>> deferCleanup) =>
         WithSchedule<ClaimedGoalResearchRun?>(revision, create: false, (approval, state) =>
         {
             if (state is null || (reconciliation != ReconciliationMode.None && state.ActiveRun is null)) return null;
@@ -199,7 +208,9 @@ internal sealed class GoalResearchScheduleStore
                 && (state.StopRequestedRunId is null || state.StopRequestedRunId != state.ActiveRun?.RunId))
                 return null;
             if (reconciliation == ReconciliationMode.GlobalStopOrphans
-                && (state.ActiveRun is not { } target || target.ClaimedUtc > globalStopObservedUtc))
+                && (state.ActiveRun is not { } target || (exactGlobalStopClaim is not null
+                    ? target != exactGlobalStopClaim
+                    : globalStopObservedUtc is not { } cutoff || target.ClaimedUtc > cutoff)))
                 return null;
             var now = _clock.GetUtcNow();
             bool due = state.Enabled && state.NextDueUtc <= now;

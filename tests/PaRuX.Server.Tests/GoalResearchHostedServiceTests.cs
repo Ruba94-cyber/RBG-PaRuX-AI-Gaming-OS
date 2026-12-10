@@ -179,6 +179,84 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_fast_global_stop_and_resume_cannot_revive_this_hosts_parked_draft(bool holdLease)
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        using var gaming = new CancellationTokenSource();
+        CancellationToken gamingToken = gaming.Token;
+        bool shouldPark = true;
+        int reads = 0;
+        using var host = new GoalResearchHostedService(Schedules, () =>
+        {
+            if (shouldPark && Schedules.Read(revision)?.StagedCollection is not null) gaming.Cancel();
+            return !gamingToken.IsCancellationRequested && !_pause.IsPaused;
+        }, () => (gamingToken, CancellationToken.None, _pause.Token),
+            (_, _, _) => shouldPark ? Task.FromResult(Leads()) : throw new Exception("No search replay."),
+            (source, _) =>
+            {
+                reads++;
+                return Page(source, default);
+            }, _clock, TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance,
+            new GoalResearchDraftPipeline((_, _, _, _, _) => throw new Exception("No local model may start.")));
+
+        await host.TickAsync(default);
+        var parked = Schedules.Read(revision)!;
+        Assert.True(parked.ParkedForAvailability);
+        Assert.NotNull(parked.StagedCollection);
+        Assert.Equal(1, reads);
+
+        using var holder = holdLease ? Schedules.TryClaim(revision, allowLocalDraft: true) : null;
+        if (holdLease) Assert.Equal(parked.ActiveRun, holder!.Claim);
+        _pause.IsPaused = true;
+        _pause.IsPaused = false;  // There is no host tick while Stop is visibly closed.
+        shouldPark = false;
+        gamingToken = CancellationToken.None;
+        await host.TickAsync(default);
+        if (holder is not null)
+        {
+            var stillHeld = Schedules.Read(revision)!;
+            Assert.Equal(parked.ActiveRun, stillHeld.ActiveRun);
+            Assert.Null(stillHeld.LastSettledRun);
+            holder.Dispose();
+            await host.TickAsync(default);
+        }
+
+        var retired = Schedules.Read(revision)!;
+        Assert.Equal(parked.ActiveRun, retired.LastSettledRun);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, retired.LastOutcome);
+        Assert.Null(retired.LastCollection);
+        Assert.Null(retired.ActiveRun);
+        Assert.Null(retired.StagedCollection);
+        Assert.Equal(1, reads);
+    }
+
+    [Fact]
+    public void A_retired_stop_epoch_does_not_replace_an_actively_held_or_newer_claim()
+    {
+        string revision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        var store = Schedules;
+        using var original = store.TryClaim(revision, allowLocalDraft: true)!;
+        var page = new GoalResearchPage("https://one.example.com/article", "Source", "Synthetic local observation", false, _clock.Now);
+        Assert.True(original.TryStageCollection(new([page], 1, 0, 0, 0)));
+        Assert.True(original.TryParkForAvailability());
+        Assert.Throws<IOException>(() => store.ReconcileRetiredGlobalStopClaim(original.Claim));
+        Assert.Equal(original.Claim, store.Read(revision)!.ActiveRun);
+        original.Dispose();
+        Assert.True(store.ReconcileRetiredGlobalStopClaim(original.Claim));
+        Assert.Equal(original.Claim, store.Read(revision)!.LastSettledRun);
+
+        _clock.Now = _clock.Now.AddHours(1);
+        using var replacement = store.TryClaim(revision, allowLocalDraft: true)!;
+        Assert.True(store.ReconcileRetiredGlobalStopClaim(original.Claim));
+        Assert.NotEqual(original.Claim, replacement.Claim);
+        Assert.Equal(replacement.Claim, store.Read(revision)!.ActiveRun);
+    }
+
+    [Theory]
     [InlineData("gaming")]
     [InlineData("internet")]
     [InlineData("unavailable")]
