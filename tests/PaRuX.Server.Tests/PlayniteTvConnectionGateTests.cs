@@ -130,6 +130,55 @@ public sealed class PlayniteTvConnectionGateTests
         Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("tv\n")]
+    public void A_known_tv_with_an_unreadable_endpoint_does_not_rearm_even_with_an_active_companion(string? malformed)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        var ambiguous = Snapshot(Display(malformed!, Tv.ToLowerInvariant()));
+        var repaired = Snapshot(Display("renamed-tv", Tv));
+        Assert.Null(gate.Observe(true, selected, connected, false));
+
+        Assert.Null(gate.Observe(true, selected, ambiguous, false));
+        Assert.Null(gate.Observe(true, selected, ambiguous, true));
+        Assert.Null(gate.Observe(true, selected, repaired, true));
+        Assert.Null(gate.Observe(true, selected, repaired, true));
+
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, repaired, true));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("renamed-tv", Tv),
+            gate.Observe(true, selected, repaired, true));
+    }
+
+    [Fact]
+    public void An_unreadable_endpoint_for_the_selected_tv_interrupts_a_pending_connection_witness()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display(" ", Tv)), true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+    }
+
+    [Fact]
+    public void Malformed_endpoint_for_a_different_display_does_not_block_a_selected_tv()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv), Display("", Other));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
+    }
+
     [Fact]
     public void Startup_toggle_or_selection_changes_while_already_connected_only_baseline()
     {

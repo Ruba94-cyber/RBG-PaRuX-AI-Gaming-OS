@@ -1,3 +1,14 @@
+## 2026-12-10 -- Do not rearm Playnite from a malformed TV endpoint
+
+- This commit (base `e1c97824`) treats an exact selected stable
+  TV ID with an unusable endpoint as ambiguous topology, not
+  physical absence. Pending witnesses reset, consumed history
+  remains, and true confirmed absence/reconnect still qualifies.
+- 79 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 23 linked topology
+  fixtures and two C# syntax parses passed. Real TV hot-plug,
+  Playnite launch, controller and driver remain NOT RUN.
+
 ## 2026-12-10 -- Keep exact Windows acceptance criteria for held changes
 
 - This plan-only commit (base `c2092a88`) records why

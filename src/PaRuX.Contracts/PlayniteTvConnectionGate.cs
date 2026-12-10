@@ -88,8 +88,17 @@ public sealed class PlayniteTvConnectionGate
             return null;
         }
 
-        GamingDisplayModeDto[] active = supported.Displays.Where(m => m.Width > 0 && m.Height > 0
-            && ConsoleDisplaySelectionPolicy.ValidDisplayId(m.DisplayId)).ToArray();
+        var positiveSize = supported.Displays.Where(m => m.Width > 0 && m.Height > 0);
+        // A known selected TV with an unreadable endpoint is still evidence
+        // against physical removal, but cannot confirm a connection witness.
+        if (positiveSize.Any(m => m.StableId != null && selection.Contains(m.StableId)
+            && !ConsoleDisplaySelectionPolicy.ValidDisplayId(m.DisplayId)))
+        {
+            ClearPending();
+            return null;
+        }
+        GamingDisplayModeDto[] active = positiveSize.Where(m =>
+            ConsoleDisplaySelectionPolicy.ValidDisplayId(m.DisplayId)).ToArray();
         if (active.Length == 0 || active.GroupBy(m => m.DisplayId, _ids).Any(g => g.Count() != 1))
         {
             ClearPending();
