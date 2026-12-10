@@ -382,6 +382,72 @@ public sealed class CorporateAuditMiddlewareTests
         }
     }
 
+    [Theory]
+    [InlineData(204, "success http=204")]
+    [InlineData(403, "denied http=403")]
+    [InlineData(404, "rejected http=404")]
+    public async Task Publisher_revocation_audits_only_the_request_outcome(int status, string outcome)
+    {
+        const string route = "/api/v2/plugins/trusted-publishers/{fingerprint}";
+        const string fingerprint = "synthetic-fingerprint";
+        var ctx = Context("DELETE", route, "device:private-id");
+        ctx.Request.RouteValues["fingerprint"] = fingerprint;
+        var entries = new List<(string Action, string Actor, string Detail)>();
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return Task.CompletedTask;
+        }, (a, s, d) => entries.Add((a, s, d)));
+
+        Assert.Equal(("http.plugin.publisher_trust.revoke.request",
+            CorporateAuditMiddleware.Actor("device:private-id"), outcome), Assert.Single(entries));
+        Assert.DoesNotContain(fingerprint, entries[0].ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Publisher_trust_listing_is_not_audited_and_absent_revocation_is_corporate_only(bool corporate)
+    {
+        string? originalMode = Environment.GetEnvironmentVariable(CorporateMode.EnvironmentVariable);
+        const string route = "/api/v2/plugins/trusted-publishers";
+        try
+        {
+            Environment.SetEnvironmentVariable(CorporateMode.EnvironmentVariable, corporate ? "1" : null);
+            using var factory = new ApiSecurityTests.PaRuXFactory();
+            using HttpClient client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add(PaRuXHeaders.Token, factory.Services.GetRequiredService<ServerState>().Token);
+            var audit = new AuditLogService();
+            int previousCount = audit.ReviewRecent().Verification.Entries;
+            string absent = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+
+            using var listed = await client.GetAsync(route);
+            Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+            using var revoked = await client.DeleteAsync(route + "/" + absent);
+            Assert.Equal(HttpStatusCode.NotFound, revoked.StatusCode);
+            using var anonymous = factory.CreateClient();
+            using var refused = await anonymous.DeleteAsync(route + "/" + absent);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+            var snapshot = audit.ReviewRecent();
+            Assert.True(snapshot.Verification.Intact);
+            var entries = snapshot.Recent.Where(entry => entry.Sequence > previousCount &&
+                entry.Action.StartsWith("http.plugin.", StringComparison.Ordinal)).ToArray();
+            if (corporate)
+            {
+                var entry = Assert.Single(entries);
+                Assert.Equal(("http.plugin.publisher_trust.revoke.request", "desktop", "rejected http=404"),
+                    (entry.Action, entry.Subject, entry.Detail));
+            }
+            else
+                Assert.Empty(entries);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(CorporateMode.EnvironmentVariable, originalMode);
+        }
+    }
+
     [Fact]
     public async Task Exception_and_cancellation_are_recorded_without_exception_message()
     {

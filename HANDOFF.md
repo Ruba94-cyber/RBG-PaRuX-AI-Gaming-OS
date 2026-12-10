@@ -1,3 +1,15 @@
+## 2026-12-10 -- Audit Corporate publisher trust revocation
+
+- This commit (base `01fe3b51`) records the existing owner-only
+  publisher trust revocation request in Corporate Audit. The entry
+  holds a fixed action, pseudonymous actor and HTTP outcome. It
+  excludes fingerprints and trust reads, and does not attest an
+  uninstall or change any plugin permission.
+- 66 Release managed tests passed, zero failed or skipped, including
+  seven plan contracts, simulated audit outcomes and signed synthetic
+  plugin revocation through the test host. Native Corporate Settings
+  and independent durable audit anchoring are NOT RUN/not established.
+
 ## 2026-12-10 -- Bind full-file Undo to its original Chat card
 
 - This commit (base `c43c48d1`) binds the existing single-repository
