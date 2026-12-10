@@ -357,6 +357,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\SetupProfileTransition.cs" Link="Setup\SetupProfileTransition.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RoleProfilePolicy.cs" Link="Setup\RoleProfilePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RoleProfilePresenter.cs" Link="Setup\RoleProfilePresenter.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\RuntimeHardwareAdvisorPresenter.cs" Link="Runtime\RuntimeHardwareAdvisorPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BundledRuntimeOverviewPresenter.cs" Link="Onboarding\BundledRuntimeOverviewPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComponentLifecyclePresenter.cs" Link="Lifecycle\ComponentLifecyclePresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\UserFailureRecoveryMapper.cs" Link="Diagnostics\UserFailureRecoveryMapper.cs" />

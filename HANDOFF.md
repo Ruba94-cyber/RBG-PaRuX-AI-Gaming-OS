@@ -1,3 +1,17 @@
+## 2026-12-10 -- Distinguish GPU evidence from runtime claims in the advisor
+
+- This commit (base `cdd641ed`) separates unavailable,
+  software-only, contradictory and physical GPU evidence.
+  It does not infer a live CUDA device from a possibly cached
+  NVIDIA value, or a running CPU/backend from an inventory.
+  Saved results are historical matches by file path. Gaming
+  and pending shutdown suppress tuning advice.
+- 22 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Desktop syntax checked.
+  No routing or driver behavior is changed. Native WinUI,
+  eGPU and active GPU measurement are NOT RUN. The training
+  CUDA-to-physical selector mapping remains unverified.
+
 ## 2026-12-10 -- Browse all matching Model Hub candidates
 
 - This commit (base `96fa4a70`) renders a bounded page of

@@ -295,8 +295,9 @@ namespace PaRuX.Views
                 .OrderByDescending(profile => profile.TunedUtc)
                 .FirstOrDefault();
             string measured = latest == null
-                ? "No measured winner for this model yet."
-                : "Winner " + latest.Profile.DisplayName
+                ? T("No saved benchmark matches the selected model path.", "Nessun benchmark salvato corrisponde al percorso del modello selezionato.")
+                : T("Historical benchmark matched by model path (not live): ", "Benchmark storico associato al percorso del modello (non in tempo reale): ")
+                    + latest.Profile.DisplayName
                     + " · " + latest.DecodeTokensPerSecond.ToString("0.0") + " decode tok/s"
                     + " · " + latest.PromptTokensPerSecond.ToString("0") + " prompt tok/s"
                     + (latest.TimeToFirstTokenMilliseconds.HasValue ? " · TTFT " + latest.TimeToFirstTokenMilliseconds.Value.ToString("0") + " ms" : string.Empty)
@@ -328,53 +329,7 @@ namespace PaRuX.Views
             }
             _performanceSummary.Text = T("Mode ", "Modalità ") + performance.Mode + T(" · runtime ", " · runtime ") + (performance.ActiveRuntimeTag ?? T("unknown", "sconosciuto"))
                 + corporateRam + "\n" + gpu + "\n" + measured + "\n" + regression;
-            _advisorSummary.Text = BuildAdvisorSummary(runtime, latest);
-        }
-
-        private string BuildAdvisorSummary(RuntimeManagerHardwareStatus runtime, RuntimePerformanceProfileSelection? latest)
-        {
-            // GpuDetected/VramTotalMib both come from RuntimeManagerService's NVIDIA-only
-            // nvidia-smi probe (LocalAiProcessManager.ProbeVramMibAsync) - they mean "an NVIDIA GPU
-            // big enough for the CUDA flagship profile", not "a GPU is active", and are always 0 on
-            // any non-NVIDIA machine by design. Reusing GpuDetected here as a blanket "no supported
-            // GPU is active" claim was confirmed live to be actively wrong and confusing on this
-            // AMD iGPU-only machine: a real Optimize for this PC run had just measured real
-            // Vulkan-backend throughput (24.4 decode tok/s) on that same GPU, yet the advisor told
-            // the operator to "configure a detected accelerator" - advice that made no sense since
-            // the accelerator was already configured, detected, and actively serving inference.
-            // GpuAdapters/GpuLargestDedicatedVideoMemoryBytes come from the separate DXGI-based
-            // inventory (RuntimeHardwareEndpointExtensions.cs) that Model Hub's own hardware-fit
-            // estimator already uses to show "AMD Radeon 780M Graphics 5.9 GB" correctly - that is
-            // the real "is some GPU present" signal, vendor-agnostic. GpuDetected only decides
-            // whether to additionally explain the NVIDIA-flagship-profile ceiling once a real
-            // measurement already exists.
-            bool anyGpuPresent = runtime.GpuAdapters.Count > 0 || runtime.GpuLargestDedicatedVideoMemoryBytes > 0;
-            var recommendations = new List<string>();
-            if (!anyGpuPresent)
-                recommendations.Add("Speed: no GPU was detected at all; PaRuX is running on CPU. Expect it to be much slower - configure a detected accelerator or use a smaller quantized GGUF.");
-            else if (latest == null)
-                recommendations.Add("Speed: run Optimize for this PC. PaRuX has no same-model measurement yet, so changing batch, KV cache or GPU layout would be guesswork.");
-            else
-            {
-                recommendations.Add("Speed: keep the measured winner for " + SelectedTag(_workload, "chat")
-                    + " (" + latest.DecodeTokensPerSecond.ToString("0.0") + " decode tok/s). PaRuX keeps the selected text model resident until media, gaming or OFF needs the GPU.");
-                if (!runtime.GpuDetected)
-                {
-                    string vramNote = runtime.GpuLargestDedicatedVideoMemoryBytes > 0
-                        ? " (largest adapter: " + (runtime.GpuLargestDedicatedVideoMemoryBytes / 1024.0 / 1024.0 / 1024.0).ToString("0.0") + " GB)"
-                        : string.Empty;
-                    recommendations.Add("Speed ceiling: no NVIDIA GPU with at least 12GB VRAM was found" + vramNote
-                        + ", so PaRuX's CUDA flagship profile isn't offered here - the measured winner above already reflects the best fit for this hardware.");
-                }
-                if (latest.Profile.SpeculativeType == "none")
-                    recommendations.Add("Speculative decoding: no compatible measured winner is active. Add a compatible draft model only if a benchmark beats this baseline.");
-                if (latest.TimeToFirstTokenMilliseconds is double ttft && ttft > 1500)
-                    recommendations.Add("Latency: TTFT is " + ttft.ToString("0") + " ms. Re-run optimization after a runtime/driver/model change and compare prompt-cache cold versus warm results.");
-            }
-
-            recommendations.Add("Quality: do not train by default. First build a task-specific Eval Lab dataset from repeated failures; curate a dataset or adapter only when the same measured gap remains across prompts.");
-            recommendations.Add("Model choice: Auto should remain the default; use Manual only when exact reproducibility or a fixed compliance profile matters.");
-            return string.Join("\n", recommendations.Select((item, index) => (index + 1) + ". " + item));
+            _advisorSummary.Text = RuntimeHardwareAdvisorPresenter.Build(runtime, latest, UiText.IsItalian);
         }
 
         private async Task ApplyPerformanceModeAsync()
