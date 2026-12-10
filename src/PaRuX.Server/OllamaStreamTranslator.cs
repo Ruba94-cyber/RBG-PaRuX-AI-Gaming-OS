@@ -6,7 +6,7 @@ namespace PaRuX.Server;
 
 /// <summary>
 /// Turns PaRuX's OpenAI-style SSE stream into Ollama NDJSON without buffering the completion.
-/// Visible content is forwarded immediately. Reasoning is forwarded only when the Ollama caller
+/// Visible content is forwarded as soon as its SSE message is dispatched. Reasoning is forwarded only when the Ollama caller
 /// explicitly requested think=true; otherwise it remains hidden. Terminal finish reason and real
 /// OpenAI usage counts are retained when the provider supplied them. Durations are deliberately not
 /// fabricated because the OpenAI compatibility response does not guarantee equivalent telemetry.
@@ -27,11 +27,9 @@ internal sealed class OllamaStreamTranslator : Stream
     private int _logprobTokens;
     private readonly StringBuilder _pending = new();
     private string? _doneReason;
-    private string? _eventDoneReason;
     private bool _doneReasonConflict;
-    private bool _eventDoneReasonInvalid;
     private OllamaReportedTokenUsage _usage;
-    private OllamaReportedTokenUsage _eventUsage;
+    private string? _eventDataLine;
     private int _eventDataLines;
     private bool _eventIsMessage = true;
     private bool _usagePredatesContent;
@@ -90,9 +88,12 @@ internal sealed class OllamaStreamTranslator : Stream
             _pending.Clear();
             _pending.Append(text[(newline + 1)..]);
 
-            StreamEvent? parsed = ExtractEvent(line, _includeLogprobs, _requestedTopLogprobs);
-            ObserveMessageFrame(line, parsed);
+            string? message = TakeDispatchedMessage(line);
+            if (message == null) continue;
+
+            StreamEvent? parsed = ExtractEvent(message, _includeLogprobs, _requestedTopLogprobs);
             if (parsed == null) continue;
+            ObserveDispatchedMessage(parsed);
 
             if (_includeLogprobs && parsed.Content is { Length: > 0 } && parsed.Logprobs is not { Count: > 0 })
                 throw new IOException(OllamaLogprobs.Unavailable);
@@ -116,46 +117,30 @@ internal sealed class OllamaStreamTranslator : Stream
         }
     }
 
-    // The local API pump sends physically delimited lines. As with its
-    // terminal gate, only one data field in a dispatched message certifies
-    // usage or a finish reason. A custom event or an unfinished EOF fragment cannot do so.
-    private void ObserveMessageFrame(string line, StreamEvent? parsed)
+    // Keep at most one candidate data line. A complete blank separator
+    // and the final event field determine whether it belongs to the reply.
+    private string? TakeDispatchedMessage(string line)
     {
         if (line.Length == 0)
         {
-            if (_eventDataLines == 1 && _eventIsMessage)
-            {
-                _usage = _usage.Merge(_eventUsage);
-                _doneReasonConflict |= _eventDoneReasonInvalid;
-                if (!string.IsNullOrWhiteSpace(_eventDoneReason))
-                {
-                    if (_doneReason is null) _doneReason = _eventDoneReason;
-                    else if (!string.Equals(_doneReason, _eventDoneReason, StringComparison.Ordinal))
-                        _doneReasonConflict = true;
-                }
-            }
+            string? message = _eventDataLines == 1 && _eventIsMessage ? _eventDataLine : null;
             _eventDataLines = 0;
             _eventIsMessage = true;
-            _eventUsage = default;
-            _eventDoneReason = null;
-            _eventDoneReasonInvalid = false;
+            _eventDataLine = null;
+            return message;
         }
-        else if (line == "data" || line.StartsWith("data:", StringComparison.Ordinal))
+        if (line == "data" || line.StartsWith("data:", StringComparison.Ordinal))
         {
             if (_eventDataLines == 0)
             {
                 _eventDataLines = 1;
-                _eventUsage = parsed?.Usage ?? default;
-                _eventDoneReason = parsed?.DoneReason;
-                _eventDoneReasonInvalid = parsed?.DoneReasonInvalid == true;
+                _eventDataLine = line;
             }
-            else _eventDataLines = 2;
-
-            // Both visible and suppressed reasoning text are provider output.
-            // A previously dispatched count cannot serve as this reply's total.
-            if (_usage.HasEvidence && parsed is { } piece
-                && (piece.Content is { Length: > 0 } || piece.Thinking is { Length: > 0 }))
-                _usagePredatesContent = true;
+            else
+            {
+                _eventDataLines = 2;
+                _eventDataLine = null;
+            }
         }
         else if (line == "event") _eventIsMessage = true;
         else if (line.StartsWith("event:", StringComparison.Ordinal))
@@ -163,6 +148,23 @@ internal sealed class OllamaStreamTranslator : Stream
             ReadOnlySpan<char> name = line.AsSpan(6);
             if (!name.IsEmpty && name[0] == ' ') name = name[1..];
             _eventIsMessage = name.IsEmpty || name.SequenceEqual("message");
+        }
+        return null;
+    }
+
+    private void ObserveDispatchedMessage(StreamEvent piece)
+    {
+        // Both visible and suppressed reasoning text are provider output.
+        // A previously dispatched count cannot serve as this reply's total.
+        if (_usage.HasEvidence && (piece.Content is { Length: > 0 } || piece.Thinking is { Length: > 0 }))
+            _usagePredatesContent = true;
+        _usage = _usage.Merge(piece.Usage);
+        _doneReasonConflict |= piece.DoneReasonInvalid;
+        if (piece.DoneReason is { Length: > 0 } reported)
+        {
+            if (_doneReason is null) _doneReason = reported;
+            else if (!string.Equals(_doneReason, reported, StringComparison.Ordinal))
+                _doneReasonConflict = true;
         }
     }
 

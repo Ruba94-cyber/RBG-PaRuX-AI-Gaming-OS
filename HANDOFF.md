@@ -1,3 +1,15 @@
+## 2026-12-10 -- Emit native Ollama text only from dispatched messages
+
+- This commit (base `4257277`) holds native text, thinking and
+  logprobs until the matching supported single-data SSE message
+  dispatches. Foreign, ambiguous multi-data and dangling events
+  cannot appear as Ollama output or stale independent usage.
+  The raw stream and shared terminal gate are unchanged; valid
+  multiline framing remains a shared pump enhancement.
+- Thirteen explicitly named in-memory transport, translator and
+  raw stream cases and seven plan contracts passed. Actual Ollama
+  clients, Windows and live provider acceptance: NOT RUN.
+
 ## 2026-12-10 -- Move a Chat video selection without changing its duration
 
 - This commit (base `d1b16b9`) adds a normal Chat video editor
