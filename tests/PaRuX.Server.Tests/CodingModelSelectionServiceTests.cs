@@ -54,6 +54,103 @@ public sealed class CodingModelSelectionServiceTests : IDisposable
             });
     }
 
+    private CodingModelSelectionService CreateRevisionService(
+        Func<long> revision, Func<Task<bool>> observedFit)
+    {
+        const string assigned = "/fixture/small.gguf";
+        const string challenger = "/fixture/large.gguf";
+        var service = new CodingModelSelectionService(_store, async _ =>
+        {
+            bool fit = await observedFit();
+            return
+            [
+                new() { FileName = "small.gguf", FilePath = assigned, IsCurrentAssignment = true, HardwareCompatible = true },
+                new() { FileName = "large.gguf", FilePath = challenger, IsCurrentAssignment = false, HardwareCompatible = fit }
+            ];
+        }, () => _hardware, _root, revision);
+        service.SetMode(CodingModelSelectionMode.Auto);
+        for (int i = 0; i < CodingModelSelector.MinimumAttempts; i++)
+        {
+            AgentTaskDto baseline = RunningCodingTask();
+            service.RecordCodingResolution(assigned, null);
+            Finish(baseline, verified: false);
+            AgentTaskDto contender = RunningCodingTask();
+            service.RecordCodingResolution(challenger, null);
+            Finish(contender, verified: true);
+        }
+        return service;
+    }
+
+    [Fact]
+    public async Task Warm_measured_coding_choice_is_reused_only_for_the_same_routing_revision()
+    {
+        long revision = 0;
+        int reads = 0;
+        CodingModelSelectionService service = CreateRevisionService(() => revision, () =>
+        {
+            reads++;
+            return Task.FromResult(revision == 0);
+        });
+
+        CodingModelSelectionDto first = await service.GetDecisionAsync(CancellationToken.None);
+        Assert.Equal(CodingModelSelectionMode.Auto, first.EffectiveSource);
+        Assert.Same(first, await service.GetDecisionAsync(CancellationToken.None));
+        Assert.Equal(1, reads);
+
+        revision++;
+        CodingModelSelectionDto next = await service.GetDecisionAsync(CancellationToken.None);
+        Assert.Equal(CodingModelSelectionMode.Assigned, next.EffectiveSource);
+        Assert.Equal("small.gguf", next.SelectedFileName);
+        Assert.Same(next, await service.GetDecisionAsync(CancellationToken.None));
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public async Task Inflight_positive_coding_fit_is_discarded_after_a_revision_change()
+    {
+        long revision = 0;
+        int reads = 0;
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CodingModelSelectionService service = CreateRevisionService(() => revision,
+            () => ++reads == 1 ? pending.Task : Task.FromResult(false));
+
+        Task<CodingModelSelectionDto> awaitingFit = service.GetDecisionAsync(CancellationToken.None);
+        Assert.False(awaitingFit.IsCompleted);
+        Interlocked.Increment(ref revision);
+        pending.SetResult(true);
+
+        CodingModelSelectionDto decision = await awaitingFit;
+        Assert.Equal(CodingModelSelectionMode.Assigned, decision.EffectiveSource);
+        Assert.Equal("small.gguf", decision.SelectedFileName);
+        Assert.Same(decision, await service.GetDecisionAsync(CancellationToken.None));
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public async Task Two_stale_coding_cohorts_leave_no_warm_automatic_choice_and_allow_a_stable_retry()
+    {
+        long revision = 0;
+        int reads = 0;
+        CodingModelSelectionService service = CreateRevisionService(() => revision, () =>
+        {
+            if (++reads <= 2) revision++;
+            return Task.FromResult(true);
+        });
+
+        CodingModelSelectionDto fallback = await service.GetDecisionAsync(CancellationToken.None);
+        Assert.Equal(CodingModelSelectionMode.Auto, fallback.Mode);
+        Assert.Equal(CodingModelSelectionMode.Assigned, fallback.EffectiveSource);
+        Assert.Null(fallback.SelectedFileName);
+        Assert.Empty(fallback.Candidates);
+        Assert.Contains("execution profile changed", fallback.Reason, StringComparison.Ordinal);
+        Assert.Equal(2, reads);
+
+        CodingModelSelectionDto stable = await service.GetDecisionAsync(CancellationToken.None);
+        Assert.Equal("large.gguf", stable.SelectedFileName);
+        Assert.Equal(CodingModelSelectionMode.Auto, stable.EffectiveSource);
+        Assert.Equal(3, reads);
+    }
+
     [Fact]
     public void Outcomes_come_from_core_task_state_attributed_to_the_model_that_served_the_task()
     {

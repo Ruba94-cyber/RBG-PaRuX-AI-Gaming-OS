@@ -1,3 +1,13 @@
+## 2026-12-10 -- Invalidate measured Coding fit on profile change
+
+- This commit (base `eeb0d2b`) binds the warm Coding decision to
+  the effective execution-profile RAM revision. It discards a
+  stale asynchronous cohort, retries once, and otherwise leaves
+  the ordinary assigned route without retaining a winner.
+- Nine explicitly named direct Roslyn cases and seven plan
+  contracts passed. Native Windows and real runtime loading:
+  NOT RUN. The check is not atomic with a native load.
+
 ## 2026-12-10 -- Preserve completed Computer Use evidence
 
 - This commit (base `4a20ed4`) protects the reviewed result and

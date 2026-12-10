@@ -49,11 +49,13 @@ public sealed class CodingModelSelectionService
     private readonly Func<CancellationToken, Task<List<CandidateEvidenceDto>>> _candidates;
     private readonly Func<string> _hardwareFingerprint;
     private readonly string _stateDirectory;
+    private readonly Func<long> _readRoutingRevision;
     private readonly object _gate = new();
     private readonly Dictionary<string, DateTime> _failedExactLoadUntil = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, Attribution>? _attributions;
     private CodingModelSelectionDto? _cached;
     private DateTime _cachedUtc;
+    private long _cachedRoutingRevision;
     private string? _fingerprint;
     private DateTime _fingerprintUtc;
 
@@ -62,11 +64,23 @@ public sealed class CodingModelSelectionService
         Func<CancellationToken, Task<List<CandidateEvidenceDto>>> candidates,
         Func<string> hardwareFingerprint,
         string stateDirectory)
+        : this(tasks, candidates, hardwareFingerprint, stateDirectory,
+            static () => ExecutionProfileStore.Current.RoutingRevision)
+    {
+    }
+
+    internal CodingModelSelectionService(
+        TaskStore tasks,
+        Func<CancellationToken, Task<List<CandidateEvidenceDto>>> candidates,
+        Func<string> hardwareFingerprint,
+        string stateDirectory,
+        Func<long> readRoutingRevision)
     {
         _tasks = tasks;
         _candidates = candidates;
         _hardwareFingerprint = hardwareFingerprint;
         _stateDirectory = stateDirectory;
+        _readRoutingRevision = readRoutingRevision;
     }
 
     private string AttributionPath => Path.Combine(_stateDirectory, "coding-model-attribution.json");
@@ -108,13 +122,47 @@ public sealed class CodingModelSelectionService
 
     public async Task<CodingModelSelectionDto> GetDecisionAsync(CancellationToken ct, bool refresh = false)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (!refresh && _cached != null && DateTime.UtcNow - _cachedUtc < DecisionCacheLifetime) return _cached;
+            if (!refresh && _cached != null && DateTime.UtcNow - _cachedUtc < DecisionCacheLifetime
+                && _cachedRoutingRevision == _readRoutingRevision())
+                return _cached;
         }
 
         string hardware = CurrentFingerprint();
-        List<CandidateEvidenceDto> evidence = await _candidates(ct).ConfigureAwait(false);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            long revision = _readRoutingRevision();
+            List<CandidateEvidenceDto> evidence = await _candidates(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (revision != _readRoutingRevision()) continue;
+            var (candidates, outcomes) = CollectDecisionInputs(evidence, hardware);
+            lock (_gate)
+            {
+                ct.ThrowIfCancellationRequested();
+                CodingModelSelectionDto decision =
+                    CodingModelSelector.Select(GetMode(), candidates, outcomes, hardware, DateTime.UtcNow);
+                if (revision != _readRoutingRevision()) continue;
+                _cached = decision;
+                _cachedUtc = DateTime.UtcNow;
+                _cachedRoutingRevision = revision;
+                return decision;
+            }
+        }
+
+        // Neither observation belongs to a stable profile. Leave no warm
+        // advisory and let the normal coding route resolve its own assignment.
+        CodingModelSelectionDto fallback = CodingModelSelector.Select(
+            GetMode(), [], [], hardware, DateTime.UtcNow);
+        if (fallback.Mode == CodingModelSelectionMode.Auto)
+            fallback.Reason = "The execution profile changed while checking coding model fit. The assigned coding model is used.";
+        return fallback;
+    }
+
+    private (List<CodingModelSelector.Candidate> Candidates, List<CodingModelSelector.Outcome> Outcomes)
+        CollectDecisionInputs(List<CandidateEvidenceDto> evidence, string hardware)
+    {
         var candidates = evidence.Select(c => new CodingModelSelector.Candidate(
             c.FileName, c.FilePath, c.HardwareCompatible, c.IsCurrentAssignment)).ToList();
         // The selector groups by filename, but evidence may vote only for the
@@ -128,13 +176,7 @@ public sealed class CodingModelSelectionService
             .Where(o => currentPaths.TryGetValue(o.Outcome.FileName, out string? currentPath)
                 && RecordedPathComparer.Equals(o.ModelPath, currentPath))
             .Select(o => o.Outcome).ToList();
-        CodingModelSelectionDto decision = CodingModelSelector.Select(GetMode(), candidates, outcomes, hardware, DateTime.UtcNow);
-        lock (_gate)
-        {
-            _cached = decision;
-            _cachedUtc = DateTime.UtcNow;
-        }
-        return decision;
+        return (candidates, outcomes);
     }
 
     /// <summary>True while a recent exact load of this file failed; avoids re-draining the runtime on every step.</summary>
