@@ -1,3 +1,14 @@
+## 2026-12-10 -- Refuse redirected Corporate starter model paths
+
+- This commit (base `a79a4d9`) makes the offline preflight and
+  Core starter resolver use the same ordinary-path check.
+  An unresolved directory is marked unconfirmed; a refused
+  pinned model never chooses an alternate. There is no Windows
+  handle lease or authenticity claim.
+- Six named Linux file fixtures, nine existing presentation
+  cases and seven plan contracts passed. Windows reparse
+  semantics, WinUI and inference: NOT RUN.
+
 ## 2026-12-10 -- Preserve damaged or changed per-game controller profiles
 
 - This commit (base `1a26bcd`) rejects save or reset on a

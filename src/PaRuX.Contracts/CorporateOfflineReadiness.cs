@@ -14,6 +14,7 @@ public sealed record CorporateOfflineReadiness(
     bool MultilingualRerankerPresent = false)
 {
     public bool PinnedChatModelUnavailable { get; init; }
+    public bool StarterModelLocationUnconfirmed { get; init; }
 
     public bool HasChatAssets => CpuRuntimePresent && ChatModelPresent;
     public bool HasDocumentAssets => HasChatAssets && (EmbeddingPresent || MultilingualEmbeddingPresent);
@@ -57,6 +58,13 @@ public sealed record CorporateOfflineReadiness(
                 (false, true) => " Ripristina il motore CPU dal pacchetto autorizzato. Il modello Chat del pacchetto è mancante, incompleto o illeggibile: ripristinalo oppure scegli esplicitamente un GGUF locale nel catalogo modelli.",
                 _ => " Restore the CPU engine from the approved package. The packaged Chat model is missing, incomplete, or unreadable: restore it or explicitly choose a local GGUF in Model Hub."
             };
+        if (StarterModelLocationUnconfirmed)
+            chatGuidance = italian
+                ? " Non è stato possibile verificare la cartella dei modelli del pacchetto. Ripristina il pacchetto autorizzato in una cartella accessibile non reindirizzata."
+                : " The packaged model folder could not be verified. Restore the approved package in an accessible, non-redirected folder.";
+        string chatModelState = StarterModelLocationUnconfirmed
+            ? (italian ? "NON CONFERMATO" : "UNCONFIRMED")
+            : Mark(ChatModelPresent, italian);
         string searchGuidance = italian
             ? " In Ricerca documenti, usa Esatta o Parole nelle cartelle già indicizzate: non serve un modello Chat."
             : " In Document Search, use Exact or Words in already indexed folders: no Chat model is needed.";
@@ -67,11 +75,11 @@ public sealed record CorporateOfflineReadiness(
 
         if (italian)
             return "Verifica locale (solo file, non prova di funzionamento): motore CPU "
-                + Mark(CpuRuntimePresent, true) + " · modello Chat " + Mark(ChatModelPresent, true)
+                + Mark(CpuRuntimePresent, true) + " · modello Chat " + chatModelState
                 + " · ricerca semantica documenti " + embeddingState
                 + " · reranker " + rerankerState + "." + chatGuidance + searchGuidance;
         return "Offline file check (not a functional test): CPU engine "
-            + Mark(CpuRuntimePresent, false) + " · Chat model " + Mark(ChatModelPresent, false)
+            + Mark(CpuRuntimePresent, false) + " · Chat model " + chatModelState
             + " · document semantic search " + embeddingState
             + " · reranker " + rerankerState + "." + chatGuidance + searchGuidance;
     }
@@ -82,14 +90,31 @@ public sealed record CorporateOfflineReadiness(
             return new(false, false, false, false, null);
         try
         {
+            dataRoot = Path.GetFullPath(dataRoot);
+            var rootStatus = InspectDirectoryChain(dataRoot);
+            if (rootStatus != DirectoryObservation.Ordinary)
+                return new(false, false, false, false, null)
+                {
+                    StarterModelLocationUnconfirmed = rootStatus == DirectoryObservation.Unconfirmed
+                };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException)
+        {
+            return new(false, false, false, false, null) { StarterModelLocationUnconfirmed = true };
+        }
+
+        var (candidate, pinnedUnavailable, modelLocationUnconfirmed) =
+            ObserveChatModelCandidate(Path.Combine(dataRoot, "models"));
+        string? selected = Path.GetFileName(candidate);
+
+        try
+        {
             string runtimeRoot = Path.Combine(dataRoot, "LocalAI", "runtime");
             const string cpuExecutable = "llama-server.exe";
             string? selectedCpuRuntime = BundledCpuRuntimeSelection.FindDirectory(runtimeRoot, cpuExecutable);
             // Judge the selected bundle, never an older build that Core would not pick.
             bool cpu = selectedCpuRuntime != null && Nonempty(Path.Combine(selectedCpuRuntime, cpuExecutable), 4096);
-
-            var (candidate, pinnedUnavailable) = FindChatModelCandidate(Path.Combine(dataRoot, "models"));
-            string? selected = Path.GetFileName(candidate);
 
             string embed = Path.Combine(dataRoot, "ai-runtimes", "embeddings");
             bool embeddings = Nonempty(Path.Combine(embed, "model.onnx"), 100_000)
@@ -107,14 +132,20 @@ public sealed record CorporateOfflineReadiness(
                 && Nonempty(Path.Combine(mmarco, "tokenizer.json"), 1_000);
             return new(cpu, selected != null, embeddings, reranker, selected, e5Present, mmarcoPresent)
             {
-                PinnedChatModelUnavailable = pinnedUnavailable
+                PinnedChatModelUnavailable = pinnedUnavailable,
+                StarterModelLocationUnconfirmed = modelLocationUnconfirmed
             };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException)
         {
-            // An unreadable package is not ready. No exception should crash the first screen.
-            return new(false, false, false, false, null);
+            // Unreadable runtime metadata cannot attest runtime readiness, and
+            // does not replace the independent observation of the Chat model.
+            return new(false, selected != null, false, false, selected)
+            {
+                PinnedChatModelUnavailable = pinnedUnavailable,
+                StarterModelLocationUnconfirmed = modelLocationUnconfirmed
+            };
         }
     }
 
@@ -129,28 +160,68 @@ public sealed record CorporateOfflineReadiness(
     /// Only the established unpinned legacy search skips incomplete candidates.</summary>
     public static (string? Candidate, bool PinnedUnavailable) FindChatModelCandidate(string modelsDirectory)
     {
-        if (!Directory.Exists(modelsDirectory)) return (null, false);
+        var (candidate, pinnedUnavailable, _) = ObserveChatModelCandidate(modelsDirectory);
+        return (candidate, pinnedUnavailable);
+    }
+
+    private static (string? Candidate, bool PinnedUnavailable, bool LocationUnconfirmed)
+        ObserveChatModelCandidate(string modelsDirectory)
+    {
         try
         {
+            modelsDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modelsDirectory));
+            var location = InspectDirectoryChain(modelsDirectory);
+            if (location != DirectoryObservation.Ordinary)
+                return (null, false, location == DirectoryObservation.Unconfirmed);
+
             string marker = Path.Combine(modelsDirectory, ".corporate-default-model");
             var (present, name) = ReadStarterMarker(marker);
             if (present)
             {
-                if (!SafeGgufName(name)) return (null, true);
+                if (!SafeGgufName(name)) return (null, true, false);
                 string pinned = Path.Combine(modelsDirectory, name!);
-                return PlausibleGguf(pinned) ? (pinned, false) : (null, true);
+                return PlausibleGguf(pinned) ? (pinned, false, false) : (null, true, false);
             }
 
             return (Directory.EnumerateFiles(modelsDirectory, "*.gguf", SearchOption.TopDirectoryOnly)
                 .Where(path => SafeGgufName(Path.GetFileName(path)))
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(path => path, StringComparer.Ordinal)
-                .FirstOrDefault(PlausibleGguf), false);
+                .FirstOrDefault(PlausibleGguf), false, false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return (null, false);
+            return (null, false, true);
         }
+    }
+
+    private enum DirectoryObservation { Missing, Ordinary, Unconfirmed }
+
+    private const FileAttributes RedirectedOrDevice = FileAttributes.ReparsePoint | FileAttributes.Device;
+
+    private static DirectoryObservation InspectDirectoryChain(string fullPath)
+    {
+        var chain = new Stack<string>();
+        for (string? directory = Path.TrimEndingDirectorySeparator(fullPath);
+            directory != null;
+            directory = Path.GetDirectoryName(directory))
+            chain.Push(directory);
+
+        // Inspect ancestors before descendants so an observed redirect is never
+        // traversed to check a marker or read model bytes. This is not a handle
+        // lease and does not prove identity across names changing concurrently.
+        while (chain.TryPop(out string? directory))
+        {
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(directory); }
+            catch (FileNotFoundException) { return DirectoryObservation.Missing; }
+            catch (DirectoryNotFoundException) { return DirectoryObservation.Missing; }
+            if ((attributes & RedirectedOrDevice) != 0 ||
+                (attributes & FileAttributes.Directory) == 0)
+                return DirectoryObservation.Unconfirmed;
+        }
+
+        return DirectoryObservation.Ordinary;
     }
 
     private static (bool Present, string? Name) ReadStarterMarker(string marker)
@@ -163,7 +234,7 @@ public sealed record CorporateOfflineReadiness(
             FileAttributes attributes;
             try { attributes = File.GetAttributes(marker); }
             catch (FileNotFoundException) { return (false, null); }
-            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+            if ((attributes & (FileAttributes.Directory | RedirectedOrDevice)) != 0)
                 return (true, null);
 
             using var stream = File.OpenRead(marker);
@@ -204,6 +275,17 @@ public sealed record CorporateOfflineReadiness(
         && name.Equals(name.Trim(), StringComparison.Ordinal)
         && !name.Any(c => c is '/' or '\\' or ':' || char.IsControl(c));
 
-    private static bool PlausibleGguf(string path) =>
-        Nonempty(path, 65536) && CorporateModelImportPolicy.HasGgufHeader(path);
+    private static bool PlausibleGguf(string path)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | RedirectedOrDevice)) != 0)
+                return false;
+            return Nonempty(path, 65536) && CorporateModelImportPolicy.HasGgufHeader(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }
