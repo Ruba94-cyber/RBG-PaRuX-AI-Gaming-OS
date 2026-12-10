@@ -8,28 +8,58 @@ internal static class GoalResearchSavedCollectionPresenter
 {
     internal readonly record struct Lines(string Heading, string? SavedTime);
 
-    internal static string PresentStopObservation(string revision, Guid runId, GoalResearchScheduleOverview? observed, bool italian)
+    private enum RunObservation { Unknown, Active, Parked, StopPending, Ended }
+
+    private static RunObservation ObserveRun(string revision, Guid runId, GoalResearchScheduleOverview? observed)
+    {
+        if (string.IsNullOrEmpty(revision) || runId == Guid.Empty || observed is null
+            || observed.Approval?.Revision != revision) return RunObservation.Unknown;
+        if (observed.Running && observed.ActiveRunId == runId && observed.LastSettledRunId != runId)
+            return observed.StopRequested ? RunObservation.StopPending
+                : observed.WaitingToResume ? RunObservation.Parked : RunObservation.Active;
+        return !observed.Running && !observed.WaitingToResume && !observed.StopRequested
+            && observed.ActiveRunId is null && observed.LastSettledRunId == runId
+            ? RunObservation.Ended : RunObservation.Unknown;
+    }
+
+    internal static bool MayRequestStop(string revision, Guid runId, GoalResearchScheduleOverview? observed) =>
+        ObserveRun(revision, runId, observed) is RunObservation.Active or RunObservation.Parked;
+
+    internal static string PresentStopObservation(string revision, Guid runId, GoalResearchScheduleOverview? observed, bool italian) =>
+        PresentRunObservation(revision, runId, observed, italian, afterStop: true);
+
+    internal static string PresentRunObservation(string revision, Guid runId, GoalResearchScheduleOverview? observed,
+        bool italian, bool afterStop = false)
     {
         string Text(string en, string it) => italian ? it : en;
-        if (!string.IsNullOrEmpty(revision) && runId != Guid.Empty
-            && observed is not null && observed.Approval?.Revision == revision)
+        var state = ObserveRun(revision, runId, observed);
+        string label = state switch
         {
-            if (observed.Running && observed.ActiveRunId == runId && observed.LastSettledRunId != runId)
-            {
-                if (observed.StopRequested)
-                    return Text("Stop is pending for this run.", "Lo stop di questa esecuzione è in attesa.");
-                if (observed.WaitingToResume)
-                    return Text("This run is waiting to resume; Stop is not confirmed.",
-                        "Questa esecuzione è in attesa di riprendere; stop non confermato.");
-                return Text("This run is still active; Stop is not confirmed.", "Questa esecuzione è ancora attiva; stop non confermato.");
-            }
-            if (!observed.Running && !observed.WaitingToResume && !observed.StopRequested
-                && observed.ActiveRunId is null && observed.LastSettledRunId == runId)
-                return Text("This run has ended. The recorded state does not establish that Stop caused it.",
-                    "Questa esecuzione è terminata. Lo stato registrato non dimostra che lo stop ne sia stato la causa.");
-        }
-        return Text("The outcome of this exact run could not be confirmed.",
-            "Non è stato possibile confermare l’esito di questa esecuzione.");
+            RunObservation.StopPending => Text("Stop is pending for this run.", "Lo stop di questa esecuzione è in attesa."),
+            RunObservation.Parked => afterStop
+                ? Text("This run is waiting to resume; Stop is not confirmed.", "Questa esecuzione è in attesa di riprendere; stop non confermato.")
+                : Text("This run is waiting to resume.", "Questa esecuzione è in attesa di riprendere."),
+            RunObservation.Active => afterStop
+                ? Text("This run is still active; Stop is not confirmed.", "Questa esecuzione è ancora attiva; stop non confermato.")
+                : Text("This run is active.", "Questa esecuzione è attiva."),
+            RunObservation.Ended => afterStop
+                ? Text("This run has ended. The recorded state does not establish that Stop caused it.",
+                    "Questa esecuzione è terminata. Lo stato registrato non dimostra che lo stop ne sia stato la causa.")
+                : Text("This run has ended. Reopen this schedule to see its recorded result.",
+                    "Questa esecuzione è terminata. Riapri la pianificazione per vedere l’esito registrato."),
+            _ => Text("The outcome of this exact run could not be confirmed.",
+                "Non è stato possibile confermare l’esito di questa esecuzione.")
+        };
+        if (afterStop || state is not (RunObservation.Active or RunObservation.Parked)) return label;
+        string? checkpoint = observed?.LastCompletedCheckpoint switch
+        {
+            GoalResearchCheckpointNames.SourcesSaved => Text("Sources saved for this run.", "Fonti salvate per questa esecuzione."),
+            GoalResearchCheckpointNames.EvidenceSelected => Text("Evidence selected and saved.", "Evidenze selezionate e salvate."),
+            GoalResearchCheckpointNames.PrintableDraftSaved => Text("Design text saved; printable files not yet available.",
+                "Testo del progetto salvato; file stampabili non ancora disponibili."),
+            _ => null
+        };
+        return checkpoint is null ? label : label + " " + checkpoint;
     }
 
     internal static string PresentSavedCitation(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection,

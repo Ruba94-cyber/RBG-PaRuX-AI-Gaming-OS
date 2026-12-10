@@ -1,3 +1,12 @@
+## 2026-12-10 -- Check the exact scheduled run before Stop in Desktop
+
+- This commit (base `ec38d1b`) makes an existing read-only exact
+  run status check available before Stop. It separates active
+  or parked progress from Stop outcome and drops retired reviews.
+- Six named policy/source checks and seven plan contracts passed.
+  WinUI source parsed; native screen, live scheduled run,
+  Gaming transition and actual Stop: NOT RUN.
+
 ## 2026-12-10 -- Keep guided media setup on the exact current discovery offer
 
 - This commit (base `3f2412a`) leaves retained listings historical

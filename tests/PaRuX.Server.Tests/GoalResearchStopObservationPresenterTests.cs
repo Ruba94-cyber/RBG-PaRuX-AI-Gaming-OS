@@ -53,6 +53,39 @@ public sealed class GoalResearchStopObservationPresenterTests
     }
 
     [Fact]
+    public void Active_and_parked_runs_can_be_checked_before_stop_with_their_exact_saved_checkpoint()
+    {
+        var active = Read(true, active: Run) with { LastCompletedCheckpoint = GoalResearchCheckpointNames.SourcesSaved };
+        var parked = active with { WaitingToResume = true, LastCompletedCheckpoint = GoalResearchCheckpointNames.EvidenceSelected };
+        Assert.Equal("This run is active. Sources saved for this run.", PresentRun(active));
+        Assert.Equal("This run is waiting to resume. Evidence selected and saved.", PresentRun(parked));
+        Assert.Contains("Evidenze selezionate", PresentRun(parked, italian: true));
+        Assert.Equal("This run is active.", PresentRun(active with { LastCompletedCheckpoint = "arbitrary text" }));
+        Assert.True(MayStop(active));
+        Assert.True(MayStop(parked));
+        Assert.False(MayStop(parked with { StopRequested = true }));
+    }
+
+    [Fact]
+    public void Settled_or_unconfirmed_observations_cannot_leave_stop_enabled_for_the_old_run()
+    {
+        var exactEnded = Read(false, settled: Run) with { LastCompletedCheckpoint = GoalResearchCheckpointNames.SourcesSaved };
+        Assert.Equal("This run has ended. Reopen this schedule to see its recorded result.", PresentRun(exactEnded));
+        Assert.False(MayStop(exactEnded));
+        Assert.False(MayStop(null));
+        Assert.False(MayStop(Read(true, active: OtherRun, settled: Run)));
+        Assert.False(MayStop(Read(true, active: Run, revision: "another-revision")));
+        Assert.Equal(Unknown, PresentRun(exactEnded with { Running = true, ActiveRunId = OtherRun }));
+        Assert.Equal(Unknown, PresentRun(exactEnded with { Running = true, ActiveRunId = Run }));
+    }
+
+    private static string PresentRun(GoalResearchScheduleOverview? observed, bool italian = false) =>
+        GoalResearchSavedCollectionPresenter.PresentRunObservation(Revision, Run, observed, italian);
+
+    private static bool MayStop(GoalResearchScheduleOverview? observed) =>
+        GoalResearchSavedCollectionPresenter.MayRequestStop(Revision, Run, observed);
+
+    [Fact]
     public void Desktop_check_uses_only_the_existing_review_scoped_read_and_does_not_replay_stop()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
@@ -66,13 +99,19 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.True(end > begin);
         string check = view[begin..end];
         Assert.Contains("GetGoalResearchScheduleAsync(revision, deadline.Token)", check);
-        Assert.Contains("revision, runId, observed.Overview", check);
-        Assert.Contains("if (reviewOpen)", check);
+        Assert.Contains("latest = observed.Overview;", check);
+        Assert.Contains("revision, runId, latest, italian, afterStop: stopAttempted", check);
+        Assert.Contains("if (!OwnsReview()) return;", check);
+        Assert.Contains("stopControl.IsEnabled = !stopAttempted", check);
+        Assert.DoesNotContain("Visibility = overview.StopRequested", view[..begin]);
+        Assert.Contains("Unloaded += onReviewUnloaded;", view);
         Assert.DoesNotContain("StopGoalResearchRunAsync", check);
         Assert.DoesNotContain("SetGoalResearchScheduleAsync", check);
-        int afterStop = view.IndexOf("var action = await review.ShowAsync();", end, StringComparison.Ordinal);
+        int afterStop = view.IndexOf("action = await review.ShowAsync();", end, StringComparison.Ordinal);
         Assert.True(afterStop > end);
         Assert.DoesNotContain("review.Hide()", view[end..afterStop]);
+        Assert.Contains("stopAttempted = true;", view[end..afterStop]);
+        Assert.Contains("checkRun.IsEnabled = false;", view[end..afterStop]);
         Assert.Contains("reviewLifetime.Cancel();", view[..begin]);
     }
 }

@@ -541,13 +541,14 @@ namespace PaRuX.Views
                             + (page.Truncated ? T(" (shortened)", " (estratto abbreviato)") : string.Empty)
                             + "\n" + PublicationCaption(page) + "\n" + page.Excerpt);
                 }
+                if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } reviewRoot) return;
                 var review = new ContentDialog
                 {
                     Title = T("Review recurring research", "Rivedi la ricerca ricorrente"),
                     Content = new ScrollViewer { Content = panel, MaxHeight = 400 },
                     PrimaryButtonText = overview.Enabled ? T("Pause future runs", "Metti in pausa") : T("Enable schedule", "Attiva pianificazione"),
                     SecondaryButtonText = T("Paired phone…", "Telefono associato…"),
-                    CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
+                    CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close, XamlRoot = reviewRoot
                 };
                 AutomationProperties.SetAutomationId(review, "Workflows_ResearchSchedules_Review");
                 bool reviseDraft = false;
@@ -567,7 +568,11 @@ namespace PaRuX.Views
                     reviewOpen = false;
                     reviewLifetime.Cancel();
                 }
+                bool reviewRetired = false;
+                RoutedEventHandler onReviewUnloaded = (_, _) => { reviewRetired = true; EndReview(); };
                 review.Closed += (_, _) => EndReview();
+                bool OwnsReview() => reviewOpen && IsLoaded && Visibility == Visibility.Visible
+                    && ReferenceEquals(XamlRoot, reviewRoot);
                 if (overview.ActiveRunId is { } runId && runId != Guid.Empty && overview.Running)
                 {
                     bool italian = T("en", "it") == "it";
@@ -580,34 +585,37 @@ namespace PaRuX.Views
                         runObservation.Visibility = Visibility.Visible;
                     }
 
+                    bool stopAttempted = overview.StopRequested;
+                    Button? stopControl = null;
                     var checkRun = new Button
                     {
-                        Content = T("Check this run status", "Controlla lo stato di questa esecuzione"),
-                        Visibility = overview.StopRequested ? Visibility.Visible : Visibility.Collapsed
+                        Content = T("Check this run status", "Controlla lo stato di questa esecuzione")
                     };
                     AutomationProperties.SetAutomationId(checkRun, "Workflows_ResearchSchedules_CheckRun");
                     checkRun.Click += async (_, _) =>
                     {
-                        if (!reviewOpen || !checkRun.IsEnabled) return;
+                        if (!OwnsReview() || !checkRun.IsEnabled) return;
                         checkRun.IsEnabled = false;
+                        if (stopControl != null) stopControl.IsEnabled = false;
+                        GoalResearchScheduleOverview? latest = null;
                         try
                         {
                             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(reviewLifetime.Token);
                             deadline.CancelAfter(TimeSpan.FromSeconds(15));
                             var observed = await WorkflowClient.Current.GetGoalResearchScheduleAsync(revision, deadline.Token);
-                            if (reviewOpen)
-                                ShowObservation(GoalResearchSavedCollectionPresenter.PresentStopObservation(
-                                    revision, runId, observed.Overview, italian));
+                            latest = observed.Overview;
                         }
                         catch (Exception)
                         {
-                            if (reviewOpen)
-                                ShowObservation(GoalResearchSavedCollectionPresenter.PresentStopObservation(revision, runId, null, italian));
+                            // A read failure never confirms the state of this run.
                         }
-                        finally
-                        {
-                            if (reviewOpen) checkRun.IsEnabled = true;
-                        }
+                        if (!OwnsReview()) return;
+                        ShowObservation(GoalResearchSavedCollectionPresenter.PresentRunObservation(
+                            revision, runId, latest, italian, afterStop: stopAttempted));
+                        checkRun.IsEnabled = true;
+                        if (stopControl != null)
+                            stopControl.IsEnabled = !stopAttempted
+                                && GoalResearchSavedCollectionPresenter.MayRequestStop(revision, runId, latest);
                     };
                     panel.Children.Insert(4, runObservation);
                     panel.Children.Insert(5, checkRun);
@@ -616,13 +624,17 @@ namespace PaRuX.Views
                         ShowObservation(GoalResearchSavedCollectionPresenter.PresentStopObservation(revision, runId, overview, italian));
                     else
                     {
-                        var stop = new Button { Content = T("Stop current research", "Ferma la ricerca in corso") };
+                        var stop = new Button { Content = T("Stop current research", "Ferma la ricerca in corso"),
+                            IsEnabled = GoalResearchSavedCollectionPresenter.MayRequestStop(revision, runId, overview) };
+                        stopControl = stop;
                         AutomationProperties.SetAutomationId(stop, "Workflows_ResearchSchedules_Stop");
                         panel.Children.Insert(4, stop);
                         stop.Click += async (_, _) =>
                         {
-                            if (!reviewOpen || !stop.IsEnabled) return;
+                            if (!OwnsReview() || !stop.IsEnabled || !checkRun.IsEnabled || stopAttempted) return;
+                            stopAttempted = true;
                             stop.IsEnabled = false;
+                            checkRun.IsEnabled = false;
                             review.IsPrimaryButtonEnabled = false;
                             review.IsSecondaryButtonEnabled = false;
                             if (revise != null) revise.IsEnabled = false;
@@ -643,11 +655,11 @@ namespace PaRuX.Views
                                     "Stop richiesto per questa esecuzione. La pianificazione futura non cambia.")
                                 : T("Stop not confirmed. Check this run status before trying again.",
                                     "Stop non confermato. Controlla lo stato di questa esecuzione prima di riprovare.");
-                            if (reviewOpen)
+                            if (OwnsReview())
                             {
                                 _status.Text = message;
                                 ShowObservation(message);
-                                checkRun.Visibility = Visibility.Visible;
+                                checkRun.IsEnabled = true;
                             }
                         };
                     }
@@ -656,8 +668,15 @@ namespace PaRuX.Views
                 {
                     Add(T("Stop status is unavailable for an unknown run.", "Lo stato dello stop non è disponibile per un’esecuzione non identificata."));
                 }
-                var action = await review.ShowAsync();
-                EndReview();
+                ContentDialogResult action;
+                Unloaded += onReviewUnloaded;
+                try { action = await review.ShowAsync(); }
+                finally
+                {
+                    EndReview();
+                    Unloaded -= onReviewUnloaded;
+                }
+                if (reviewRetired || !IsLoaded || Visibility != Visibility.Visible || !ReferenceEquals(XamlRoot, reviewRoot)) return;
                 if (reviseDraft)
                 {
                     await ReviseGoalResearchDraftAsync(details);
