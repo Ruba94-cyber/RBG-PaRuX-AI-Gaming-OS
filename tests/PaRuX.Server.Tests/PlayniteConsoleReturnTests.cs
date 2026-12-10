@@ -285,6 +285,52 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Empty(log);
     }
 
+    [Theory]
+    [InlineData(false, true, PlayniteReturnWatchOutcome.Returned)]
+    [InlineData(false, false, PlayniteReturnWatchOutcome.SettledNoReturn)]
+    [InlineData(true, true, PlayniteReturnWatchOutcome.SettledNoReturn)]
+    public async Task A_snapshot_outage_cannot_settle_any_kind_of_close(
+        bool external, bool returnPreference, PlayniteReturnWatchOutcome expected)
+    {
+        var unavailable = Status(6, returnPref: returnPreference);
+        unavailable.Session.ProcessSnapshotUnavailable = true;
+        var s = new Script(unavailable, Status(6, returnPref: returnPreference));
+
+        Assert.Equal(PlayniteReturnDecision.KeepWatching,
+            PlayniteConsoleReturnPolicy.Decide(5, unavailable, forceReturn: false,
+                externalOwned: external, observedExternalRunning: external));
+        Assert.Equal(expected, await Run(s, 5, force: false, external: external, externalRunning: external));
+        Assert.Equal(2, s.Polls);
+    }
+
+    [Fact]
+    public async Task An_unavailable_sample_cannot_complete_or_continue_Desktop_confirmation()
+    {
+        var available = Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop);
+        var unavailable = Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop);
+        unavailable.Session.ProcessSnapshotUnavailable = true;
+        var s = new Script(available, unavailable, available, available, Status(7));
+        var releasePolls = new List<int>();
+
+        Assert.Equal(PlayniteReturnWatchOutcome.Returned, await Run(s, 5, release: () =>
+        {
+            releasePolls.Add(s.Polls);
+            return Task.FromResult(true);
+        }));
+
+        Assert.Equal(new[] { 4 }, releasePolls);
+    }
+
+    [Fact]
+    public async Task An_unavailable_sample_cannot_seed_the_close_baseline()
+    {
+        var unavailable = Status(5);
+        unavailable.Session.ProcessSnapshotUnavailable = true;
+        var s = new Script(unavailable, Status(6));
+        Assert.Equal(PlayniteReturnWatchOutcome.TimedOut, await Run(s, baseline: null, maxIdle: 3));
+        Assert.Empty(s.Log);
+    }
+
     [Fact]
     public async Task A_failing_status_source_counts_as_idle_instead_of_returning()
     {

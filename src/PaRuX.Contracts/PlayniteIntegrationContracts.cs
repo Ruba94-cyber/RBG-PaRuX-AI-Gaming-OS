@@ -62,6 +62,9 @@ public sealed class PlayniteSessionDto
     public string? GameProcessName { get; set; }
     public DateTime? SessionStartedUtc { get; set; }
     public DateTime? LastEndedUtc { get; set; }
+    /// <summary>Process fields describe the last observation, or no observation at all,
+    /// when true. They cannot establish a close or support-app handoff.</summary>
+    public bool ProcessSnapshotUnavailable { get; set; }
     public string? LastError { get; set; }
     public int YieldAttempts { get; set; }
     /// <summary>Increments each time a Playnite process PaRuX started has closed; the app returns to PaRuX on a change.</summary>

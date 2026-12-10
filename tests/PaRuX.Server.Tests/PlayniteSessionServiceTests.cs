@@ -443,6 +443,7 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         Assert.Equal(0, _target.ExitCalls);
         Assert.True(_service.GameRunning);
         Assert.Contains("snapshot", _service.GetSession().LastError!);
+        Assert.True(_service.GetSession().ProcessSnapshotUnavailable);
 
         _world.SnapshotUnavailable = false;
         await Run(51, 58);
@@ -451,6 +452,7 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         Assert.Equal(1, _target.ExitCalls);
         Assert.False(_service.GameRunning);
         Assert.Null(_service.GetSession().LastError);
+        Assert.False(_service.GetSession().ProcessSnapshotUnavailable);
     }
 
     [Fact]

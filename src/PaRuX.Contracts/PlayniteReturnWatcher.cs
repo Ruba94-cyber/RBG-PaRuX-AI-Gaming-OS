@@ -25,7 +25,7 @@ public static class PlayniteConsoleReturnPolicy
     public static PlayniteReturnDecision Decide(long? baseline, PlayniteStatusDto? status, bool forceReturn,
         bool externalOwned = false, bool observedExternalRunning = false)
     {
-        if (status is null) return PlayniteReturnDecision.KeepWatching;
+        if (status is null || status.Session.ProcessSnapshotUnavailable) return PlayniteReturnDecision.KeepWatching;
         if (externalOwned)
             return PlayniteReturnWatchPolicy.ExternalCloseSettled(status, observedExternalRunning)
                 ? PlayniteReturnDecision.SettledNoReturn
@@ -92,7 +92,9 @@ public static class PlayniteReturnWatcher
             // A late sample must not authorize Console cleanup or a return.
             if (ct.IsCancellationRequested) return PlayniteReturnWatchOutcome.Cancelled;
             if (shuttingDown()) return PlayniteReturnWatchOutcome.TimedOut;
-            if (status is not null)
+            // Do not seed/advance a close counter or continue confirmation across an
+            // unavailable sample. Treat it as a missing reply, within the same idle bound.
+            if (status is not null && !status.Session.ProcessSnapshotUnavailable)
             {
                 if (!desktopReleaseHandled && releaseOnOwnedDesktopReplacement is not null &&
                     fullscreenBaseline is { } knownCounter)

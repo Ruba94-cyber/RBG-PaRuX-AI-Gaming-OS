@@ -1,3 +1,18 @@
+## 2026-12-10 -- Treat unavailable Playnite process snapshots as unknown
+
+- This commit (base `337c20d`) reports unavailable
+  process observation and prevents that sample from
+  settling a close, seeding its counter or confirming
+  a Desktop replacement. Startup, TV and controller
+  settings and existing consent gates are unchanged.
+- 30 targeted source-linked watcher checks and seven
+  plan contracts passed. A separate exact Core outage/
+  recovery fixture with a fake process source passed;
+  the new watcher refusal failed on baseline. Five
+  C# sources parsed cleanly. Native Playnite focus,
+  support-app cleanup and controller integration
+  remain NOT RUN.
+
 ## 2026-12-10 -- Bind manual runtime catalogues to the original Internet period
 
 - This commit (base `ae9129c8`) binds the explicit

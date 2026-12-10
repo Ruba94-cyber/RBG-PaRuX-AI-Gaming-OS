@@ -133,6 +133,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 GameProcessName = _last?.Primary?.Name,
                 SessionStartedUtc = _sessionStartedUtc,
                 LastEndedUtc = _lastEndedUtc,
+                ProcessSnapshotUnavailable = _last is null || _snapshotUnavailable || _lastTickFailed,
                 LastError = _snapshotUnavailable ? "The Playnite process snapshot is temporarily unavailable." : _lastError,
                 YieldAttempts = _attempts,
                 PaRuXLaunchedClosedCounter = _launcher.ClosedCounter
