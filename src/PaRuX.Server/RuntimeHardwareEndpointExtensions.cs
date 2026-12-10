@@ -59,7 +59,8 @@ public static class RuntimeHardwareEndpointExtensions
         var engineRace = new ManagedRuntimeEngineRaceService(
             process, serverProbe, modelDownloads, engineRegistry, exLlamaPacks);
         var exLlamaJobs = new ExLlamaV3InstallJobService(exLlamaPacks, updateStore);
-        var modelUpdateJobs = new ManagedModelUpdateInstallJobService(updateStore);
+        var modelUpdateJobs = new ManagedModelUpdateInstallJobService(updateStore,
+            internet: app.Services.GetRequiredService<InternetSettingsService>());
         var retrievalPromotion = new RetrievalProviderPromotionStore();
         var retrievalResolver = new ManagedRetrievalProviderResolver(
             embeddings, reranker, modelDownloads, process, retrievalPromotion);

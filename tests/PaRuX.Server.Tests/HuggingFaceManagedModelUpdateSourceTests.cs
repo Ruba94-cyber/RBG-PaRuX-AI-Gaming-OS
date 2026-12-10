@@ -195,6 +195,57 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task Original_update_permission_is_retired_when_internet_is_disabled_and_reenabled()
+    {
+        using var root = ModelDownloadService.UseModelsDirectoryForTests(_root);
+        using var policy = ModelNetworkPolicy.OverrideForTests(false);
+        var internet = new InternetSettingsService(_root);
+        var store = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));
+        var asset = new ManagedAiAssetIdentity(ManagedAiAssetKind.Model, "owner/repo", "Model", VariantId: "model.gguf");
+        store.UpsertAvailable(asset, "rev-a", "rev-b", "rev-b",
+            HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", "rev-b", "model.gguf"), new string('c', 64));
+        var transport = new PendingUpdateHandler();
+        using var http = new HttpClient(transport);
+        var jobs = new ManagedModelUpdateInstallJobService(store, httpClient: http, internet: internet);
+
+        internet.SetEnabled(false);
+        Assert.Throws<InvalidOperationException>(() => jobs.Start(asset));
+        Assert.False(transport.Entered.Task.IsCompleted);
+
+        internet.SetEnabled(true);
+        var job = jobs.Start(asset);
+        await transport.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        internet.SetEnabled(false);
+        internet.SetEnabled(true);
+        await transport.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (jobs.Get(job.Id)?.State != "cancelled")
+            await Task.Delay(10, timeout.Token);
+        Assert.Empty(Directory.EnumerateFiles(_root, "*.gguf"));
+        Assert.Empty(Directory.EnumerateFiles(_root, "*.partial"));
+    }
+
+    private sealed class PendingUpdateHandler : HttpMessageHandler
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Entered.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                throw new InvalidOperationException("The inert handler must stay pending.");
+            }
+            finally
+            {
+                if (cancellationToken.IsCancellationRequested) Cancelled.TrySetResult();
+            }
+        }
+    }
+
+    [Fact]
     public void Unsafe_repo_id_is_rejected_before_network_use()
     {
         ManagedModelInfo model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("x"));

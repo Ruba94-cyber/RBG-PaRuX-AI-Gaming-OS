@@ -1,3 +1,17 @@
+## 2026-12-10 -- Preserve the original Internet permission for model update staging
+
+- This commit (base `bb505c58`) captures the original
+  Internet period for a managed model update. The job
+  links cancellation to that period and checks it at the
+  existing HTTP request and verified create-only placement.
+  Each job owns a separate temporary file. The Windows ML
+  system-provider lifecycle is unchanged.
+- 30 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. A pending
+  synthetic transport cancels on OFF and is not revived on ON.
+  No real HTTP provider, model download or native egress
+  validation was run.
+
 ## 2026-12-10 -- Recheck stored model update sources before staging
 
 - This commit (base `56017f15`) rechecks a stored update

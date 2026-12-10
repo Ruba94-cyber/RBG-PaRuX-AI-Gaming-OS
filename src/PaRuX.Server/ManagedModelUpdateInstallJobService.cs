@@ -38,7 +38,9 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         public readonly object Gate = new();
         public readonly ManagedModelUpdateInstallJobStatus Status;
         public readonly CancellationTokenSource Cancellation = new();
-        public Entry(ManagedModelUpdateInstallJobStatus status) => Status = status;
+        public readonly RuntimeDependencyInternetAdmission? Internet;
+        public Entry(ManagedModelUpdateInstallJobStatus status, RuntimeDependencyInternetAdmission? internet)
+            => (Status, Internet) = (status, internet);
     }
 
     private static readonly HttpClient SharedHttp = CreateHttp();
@@ -46,6 +48,7 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
     private readonly ManagedModelRevisionStore _revisions;
     private readonly HttpClient _http;
     private readonly WindowsMlPerformancePackService _windowsMl;
+    private readonly InternetSettingsService _internet;
     private readonly ConcurrentDictionary<string, Entry> _jobs = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -53,12 +56,14 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         ManagedAiUpdateStore? updates = null,
         ManagedModelRevisionStore? revisions = null,
         HttpClient? httpClient = null,
-        WindowsMlPerformancePackService? windowsMl = null)
+        WindowsMlPerformancePackService? windowsMl = null,
+        InternetSettingsService? internet = null)
     {
         _updates = updates ?? new ManagedAiUpdateStore();
         _revisions = revisions ?? new ManagedModelRevisionStore();
         _http = httpClient ?? SharedHttp;
         _windowsMl = windowsMl ?? new WindowsMlPerformancePackService();
+        _internet = internet ?? new InternetSettingsService();
     }
 
     public ManagedModelUpdateInstallJobStatus Start(ManagedAiAssetIdentity asset)
@@ -70,11 +75,14 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             or ManagedAiUpdateState.Cancelled or ManagedAiUpdateState.Dismissed))
             throw new InvalidOperationException("This managed update is already being processed, staged, or installed.");
 
+        RuntimeDependencyInternetAdmission? internet = null;
         if (asset.Kind == ManagedAiAssetKind.Model)
         {
             if (string.IsNullOrWhiteSpace(record.SourceUri) || string.IsNullOrWhiteSpace(record.ExpectedSha256))
                 throw new InvalidOperationException("Model update lacks an authenticated source URI/SHA-256 and cannot be installed automatically.");
             _ = ValidateSource(record);
+            internet = RuntimeDependencyInternetAdmission.Capture(_internet)
+                ?? throw new InvalidOperationException("Model update download requires the current Internet permission.");
         }
 
         var status = new ManagedModelUpdateInstallJobStatus
@@ -85,7 +93,7 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             CreatedUtc = DateTime.UtcNow,
             UpdatedUtc = DateTime.UtcNow
         };
-        var entry = new Entry(status);
+        var entry = new Entry(status, internet);
         _jobs[status.Id] = entry;
         _ = Task.Run(() => RunAsync(entry));
         return Clone(status);
@@ -110,12 +118,16 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         bool acquired = false;
         try
         {
-            await _gate.WaitAsync(entry.Cancellation.Token).ConfigureAwait(false);
+            using CancellationTokenSource? linked = entry.Internet is { } admission
+                ? CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, admission.Epoch)
+                : null;
+            CancellationToken work = linked?.Token ?? entry.Cancellation.Token;
+            await _gate.WaitAsync(work).ConfigureAwait(false);
             acquired = true;
             if (IsWindowsMlTensorRt(entry.Status.Asset))
-                await RunWindowsMlAsync(entry, entry.Cancellation.Token).ConfigureAwait(false);
+                await RunWindowsMlAsync(entry, work).ConfigureAwait(false);
             else
-                await RunModelAsync(entry, entry.Cancellation.Token).ConfigureAwait(false);
+                await RunModelAsync(entry, work).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -203,24 +215,34 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         CancellationToken ct)
     {
         Uri source = ValidateSource(update);
+        RuntimeDependencyInternetAdmission admission = entry.Internet
+            ?? throw new InvalidOperationException("Model update has no original Internet admission.");
+        ct.ThrowIfCancellationRequested();
+        if (!admission.IsCurrent)
+            throw new InvalidOperationException("Model update Internet permission changed before staging.");
         string originalName = update.Asset.VariantId!;
         string expected = update.ExpectedSha256!.ToLowerInvariant();
         string revisionToken = SafeRevisionToken(update.SourceRevision ?? update.AvailableVersion);
         string stagedName = BuildStagedFileName(originalName, revisionToken, expected);
         Directory.CreateDirectory(ModelDownloadService.ModelsDirectory);
         string destination = Path.Combine(ModelDownloadService.ModelsDirectory, stagedName);
-        string partial = destination + ".partial";
+        string partial = destination + "." + entry.Status.Id + ".partial";
 
         if (File.Exists(destination))
         {
             await using FileStream existing = File.OpenRead(destination);
             string existingHash = Convert.ToHexString(await SHA256.HashDataAsync(existing, ct).ConfigureAwait(false)).ToLowerInvariant();
-            if (string.Equals(existingHash, expected, StringComparison.Ordinal)) return destination;
+            if (string.Equals(existingHash, expected, StringComparison.Ordinal))
+            {
+                ct.ThrowIfCancellationRequested();
+                return admission.Start(() => destination);
+            }
             throw new InvalidDataException("A staged model file with the target name already exists but has a different SHA-256.");
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, source);
-        using HttpResponseMessage response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        using HttpResponseMessage response = await admission.Start(() =>
+            _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         ValidateFinalDownloadHost(response.RequestMessage?.RequestUri);
         long total = response.Content.Headers.ContentLength ?? 0;
@@ -232,42 +254,51 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         }
         lock (entry.Gate) { entry.Status.TotalBytes = total; entry.Status.UpdatedUtc = DateTime.UtcNow; }
 
+        bool ownsPartial = false;
         try
         {
             await using Stream sourceStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            await using var target = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None);
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            byte[] buffer = new byte[1024 * 1024];
-            long downloaded = 0;
-            while (true)
+            await using (var target = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                int read = await sourceStream.ReadAsync(buffer, ct).ConfigureAwait(false);
-                if (read <= 0) break;
-                await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                sha.AppendData(buffer, 0, read);
-                downloaded = checked(downloaded + read);
-                if (total > 0 && downloaded > total)
-                    throw new InvalidDataException("Model update exceeded its declared Content-Length.");
-                lock (entry.Gate)
+                ownsPartial = true;
+                using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                byte[] buffer = new byte[1024 * 1024];
+                long downloaded = 0;
+                while (true)
                 {
-                    entry.Status.BytesDownloaded = downloaded;
-                    entry.Status.UpdatedUtc = DateTime.UtcNow;
+                    int read = await sourceStream.ReadAsync(buffer, ct).ConfigureAwait(false);
+                    if (read <= 0) break;
+                    await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    sha.AppendData(buffer, 0, read);
+                    downloaded = checked(downloaded + read);
+                    if (total > 0 && downloaded > total)
+                        throw new InvalidDataException("Model update exceeded its declared Content-Length.");
+                    lock (entry.Gate)
+                    {
+                        entry.Status.BytesDownloaded = downloaded;
+                        entry.Status.UpdatedUtc = DateTime.UtcNow;
+                    }
                 }
+                await target.FlushAsync(ct).ConfigureAwait(false);
+                if (total > 0 && downloaded != total)
+                    throw new InvalidDataException("Model update byte count did not match Content-Length.");
+                string actual = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+                if (!string.Equals(actual, expected, StringComparison.Ordinal))
+                    throw new InvalidDataException("Model update failed SHA-256 verification; staged bytes were discarded.");
             }
-            await target.FlushAsync(ct).ConfigureAwait(false);
-            if (total > 0 && downloaded != total)
-                throw new InvalidDataException("Model update byte count did not match Content-Length.");
-            string actual = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
-            if (!string.Equals(actual, expected, StringComparison.Ordinal))
-                throw new InvalidDataException("Model update failed SHA-256 verification; staged bytes were discarded.");
+            ct.ThrowIfCancellationRequested();
+            _ = admission.Start(() =>
+            {
+                File.Move(partial, destination, overwrite: false);
+                return true;
+            });
+            ownsPartial = false;
         }
         catch
         {
-            try { File.Delete(partial); } catch { }
+            if (ownsPartial) { try { File.Delete(partial); } catch { } }
             throw;
         }
-
-        File.Move(partial, destination, overwrite: false);
         FileInfo info = new(destination);
         _revisions.Save(new ManagedModelRevisionRecord
         {
