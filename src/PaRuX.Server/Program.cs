@@ -4723,11 +4723,24 @@ app.MapPost("/api/v1/media/checkpoints/activate", async (ActivateCheckpointReque
     finally { duplicateLease?.Dispose(); }
 }).RequireDesktopOwner();
 
-// Media checkpoints an older build left in the text-model folder. GET lists them; POST installs them in ComfyUI. A file PaRuX
-// downloaded is moved; anything else is copied only with includeUserManaged=true and the original always stays. Nothing is deleted.
+// Listing is read-only. Only a Desktop owner can copy a legacy checkpoint; the original is always retained.
 app.MapGet("/api/v1/media/checkpoints/misplaced", () => Results.Ok(MediaCheckpointMigration.Find()));
-app.MapPost("/api/v1/media/checkpoints/misplaced/migrate", (MigrateMisplacedCheckpointsRequest? request) =>
-    Results.Ok(MediaCheckpointMigration.Migrate(request?.IncludeUserManaged ?? false))).RequireDesktopOwner();
+app.MapPost("/api/v1/media/checkpoints/misplaced/migrate", async (MigrateMisplacedCheckpointsRequest? request,
+    LocalRuntimeService runtime, CancellationToken ct) =>
+{
+    CancellationToken gaming = runtime.GamingCancellationToken;
+    if (runtime.GamingMode || gaming.IsCancellationRequested)
+        return Results.Conflict(new { error = "checkpoint_migration_paused_for_gaming" });
+    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, gaming);
+    try
+    {
+        return Results.Ok(await MediaCheckpointMigration.MigrateAsync(request?.IncludeUserManaged ?? false, ct: linked.Token));
+    }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested && gaming.IsCancellationRequested)
+    {
+        return Results.Conflict(new { error = "checkpoint_migration_paused_for_gaming" });
+    }
+}).RequireDesktopOwner();
 
 app.MapGet("/api/v1/media/workflows", ([FromServices] CustomWorkflowService workflows) => Results.Ok(workflows.List()));
 
@@ -5081,15 +5094,6 @@ if (!app.Environment.IsEnvironment("Testing"))
     });
     app.Lifetime.ApplicationStarted.Register(() => StartupTrace.Mark("application-started"));
     app.Lifetime.ApplicationStopped.Register(state.RemoveIfOwned);
-}
-// PaRuX-downloaded media checkpoints that an older build left in the text-model folder are moved into ComfyUI (user files are only offered).
-if (!app.Environment.IsEnvironment("Testing"))
-{
-    _ = Task.Run(() =>
-    {
-        try { MediaCheckpointMigration.Migrate(includeUserManaged: false); }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Trace.TraceWarning("Media checkpoint migration failed: " + ex.Message); }
-    });
 }
 // Hydrate durable media intent before the server accepts writes; asynchronous probes
 // and reattachments then remain background work owned by the media service.

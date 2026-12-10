@@ -1,3 +1,17 @@
+## 2026-12-10 -- Preserve original files during legacy checkpoint placement
+
+- This commit (base `d89858b`) removes automatic startup
+  migration. The existing owner operation copies rather
+  than moves, with bounded local source verification
+  and no destination replacement. A stale basename record
+  does not grant consent. Inventory avoids opening nonlocal
+  leaves; same-length differing bytes are not already installed.
+- Ten explicitly allowlisted inert tests and seven
+  plan contracts passed. Baseline tests reproduced
+  destructive relocation and false identity. Three
+  sources parsed cleanly. Native Windows reparse/placeholder,
+  Gaming transitions and actual model use were NOT RUN.
+
 ## 2026-12-10 -- Preserve exact narration during story export
 
 - This commit (base `3f21276`) freezes the committed

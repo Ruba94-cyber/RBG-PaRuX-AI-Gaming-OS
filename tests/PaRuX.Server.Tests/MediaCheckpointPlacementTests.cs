@@ -323,7 +323,7 @@ public sealed class MediaCheckpointPlacementTests : IDisposable
     // ---- migration of what an older build left behind ----
 
     [Fact]
-    public void A_paRuX_downloaded_checkpoint_in_the_text_folder_is_moved_and_the_status_says_so()
+    public async Task An_exact_legacy_download_is_copied_on_request_and_the_original_is_retained()
     {
         InstallComfy();
         string staged = WriteStaged("sd_xl_turbo_1.0_fp16.safetensors", SafetensorsHeader(SdxlTensors));
@@ -333,40 +333,40 @@ public sealed class MediaCheckpointPlacementTests : IDisposable
         Assert.Equal("found", Assert.Single(found).Status);
         Assert.True(File.Exists(staged));
 
-        var done = MediaCheckpointMigration.Migrate(includeUserManaged: false);
+        var done = await MediaCheckpointMigration.MigrateAsync(includeUserManaged: false);
 
         MisplacedMediaCheckpoint row = Assert.Single(done);
-        Assert.Equal("moved", row.Status);
+        Assert.Equal("copied", row.Status);
         Assert.True(row.PaRuXManaged);
-        Assert.False(File.Exists(staged));
+        Assert.True(File.Exists(staged));
         Assert.True(File.Exists(Path.Combine(LocalAiPaths.CheckpointsPath, "sd_xl_turbo_1.0_fp16.safetensors")));
     }
 
     [Fact]
-    public void A_user_managed_checkpoint_is_only_offered_then_copied_with_the_original_kept()
+    public async Task A_user_managed_checkpoint_is_only_offered_then_copied_with_the_original_kept()
     {
         InstallComfy();
         string staged = WriteStaged("mine.safetensors", SafetensorsHeader(SdxlTensors));
 
-        MisplacedMediaCheckpoint offered = Assert.Single(MediaCheckpointMigration.Migrate(includeUserManaged: false));
+        MisplacedMediaCheckpoint offered = Assert.Single(await MediaCheckpointMigration.MigrateAsync(includeUserManaged: false));
         Assert.Equal("offered", offered.Status);
         Assert.False(offered.PaRuXManaged);
         Assert.False(File.Exists(Path.Combine(LocalAiPaths.CheckpointsPath, "mine.safetensors")));
 
-        MisplacedMediaCheckpoint copied = Assert.Single(MediaCheckpointMigration.Migrate(includeUserManaged: true));
+        MisplacedMediaCheckpoint copied = Assert.Single(await MediaCheckpointMigration.MigrateAsync(includeUserManaged: true));
         Assert.Equal("copied", copied.Status);
         Assert.True(File.Exists(staged));
         Assert.True(File.Exists(Path.Combine(LocalAiPaths.CheckpointsPath, "mine.safetensors")));
     }
 
     [Fact]
-    public void Migration_never_touches_gguf_unrecognised_safetensors_or_deletes_anything()
+    public async Task Migration_never_touches_gguf_unrecognised_safetensors_or_deletes_anything()
     {
         InstallComfy();
         string gguf = WriteStaged("chat.gguf", new byte[] { 1, 2, 3, 4 });
         string unknown = WriteStaged("random.safetensors", SafetensorsHeader("random.layer.weight"));
 
-        var done = MediaCheckpointMigration.Migrate(includeUserManaged: true);
+        var done = await MediaCheckpointMigration.MigrateAsync(includeUserManaged: true);
 
         Assert.Empty(done);
         Assert.True(File.Exists(gguf));
@@ -374,15 +374,125 @@ public sealed class MediaCheckpointPlacementTests : IDisposable
     }
 
     [Fact]
-    public void Migration_waits_for_comfyui_instead_of_failing_or_moving_anything()
+    public async Task Migration_waits_for_comfyui_instead_of_failing_or_moving_anything()
     {
         string staged = WriteStaged("a.safetensors", SafetensorsHeader(SdxlTensors));
         MarkDownloadedByParux("a.safetensors", staged);
 
-        MisplacedMediaCheckpoint row = Assert.Single(MediaCheckpointMigration.Migrate(includeUserManaged: false));
+        MisplacedMediaCheckpoint row = Assert.Single(await MediaCheckpointMigration.MigrateAsync(includeUserManaged: false));
 
         Assert.Equal("waiting_for_comfyui", row.Status);
         Assert.True(File.Exists(staged));
+    }
+
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Replaced_checkpoint_does_not_inherit_the_old_downloads_move_permission(bool preserveTimestamp)
+    {
+        InstallComfy();
+        const string name = "replaced.safetensors";
+        string staged = WriteStaged(name, SafetensorsHeader(SdxlTensors));
+        MarkDownloadedByParux(name, staged);
+        DateTime recorded = File.GetLastWriteTimeUtc(staged);
+        byte[] replacement = File.ReadAllBytes(staged);
+        replacement[^1] ^= 0x7f; // same valid header and length, different underlying bytes.
+        File.WriteAllBytes(staged, replacement);
+        File.SetLastWriteTimeUtc(staged, preserveTimestamp ? recorded : recorded.AddMinutes(1));
+
+        MisplacedMediaCheckpoint declined = Assert.Single(await MediaCheckpointMigration.MigrateAsync(includeUserManaged: false));
+        Assert.False(declined.PaRuXManaged);
+        Assert.Equal("offered", declined.Status);
+        Assert.Equal(replacement, File.ReadAllBytes(staged));
+        string destination = Path.Combine(LocalAiPaths.CheckpointsPath, name);
+        Assert.False(File.Exists(destination));
+
+        MisplacedMediaCheckpoint copied = Assert.Single(await MediaCheckpointMigration.MigrateAsync(includeUserManaged: true));
+        Assert.Equal("copied", copied.Status);
+        Assert.Equal(replacement, File.ReadAllBytes(staged));
+        Assert.Equal(replacement, File.ReadAllBytes(destination));
+    }
+
+
+    [Fact]
+    public async Task Migration_does_not_accept_a_same_length_different_installed_checkpoint()
+    {
+        InstallComfy();
+        const string name = "duplicate.safetensors";
+        byte[] source = SafetensorsHeader(SdxlTensors);
+        string staged = WriteStaged(name, source);
+        MarkDownloadedByParux(name, staged);
+        byte[] existing = source.ToArray();
+        existing[^1] ^= 0x7f;
+        Directory.CreateDirectory(LocalAiPaths.CheckpointsPath);
+        string destination = Path.Combine(LocalAiPaths.CheckpointsPath, name);
+        File.WriteAllBytes(destination, existing);
+
+        MisplacedMediaCheckpoint refused = Assert.Single(await MediaCheckpointMigration.MigrateAsync(includeUserManaged: false));
+        Assert.Equal("failed", refused.Status);
+        Assert.Equal(source, File.ReadAllBytes(staged));
+        Assert.Equal(existing, File.ReadAllBytes(destination));
+
+        File.WriteAllBytes(destination, source);
+        MisplacedMediaCheckpoint same = Assert.Single(await MediaCheckpointMigration.MigrateAsync(includeUserManaged: false));
+        Assert.Equal("already_installed", same.Status);
+        Assert.Equal(source, File.ReadAllBytes(staged));
+        Assert.Equal(source, File.ReadAllBytes(destination));
+    }
+
+    [Fact]
+    public async Task Cancelled_migration_leaves_the_exact_already_recorded_source_in_place()
+    {
+        InstallComfy();
+        const string name = "cancelled.safetensors";
+        byte[] source = SafetensorsHeader(SdxlTensors);
+        string staged = WriteStaged(name, source);
+        MarkDownloadedByParux(name, staged);
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            MediaCheckpointMigration.MigrateAsync(includeUserManaged: false, ct: cancel.Token));
+        Assert.Equal(source, File.ReadAllBytes(staged));
+        Assert.False(File.Exists(Path.Combine(LocalAiPaths.CheckpointsPath, name)));
+    }
+
+    [Fact]
+    public async Task Legacy_inventory_and_copy_do_not_follow_a_symbolic_checkpoint_leaf()
+    {
+        if (OperatingSystem.IsWindows()) return; // Windows reparse/privilege acceptance is separate.
+        InstallComfy();
+        string target = Path.Combine(_dir, "outside-library.safetensors");
+        byte[] source = SafetensorsHeader(SdxlTensors);
+        File.WriteAllBytes(target, source);
+        const string name = "linked.safetensors";
+        string linked = Path.Combine(Text, name);
+        File.CreateSymbolicLink(linked, target);
+
+        Assert.Empty(MediaCheckpointMigration.Find());
+        Assert.Empty(await MediaCheckpointMigration.MigrateAsync(includeUserManaged: true));
+        Assert.False(File.Exists(Path.Combine(LocalAiPaths.CheckpointsPath, name)));
+        Assert.NotNull(new FileInfo(linked).LinkTarget);
+        Assert.Equal(source, File.ReadAllBytes(target));
+    }
+
+    [Fact]
+    public void Legacy_checkpoint_copy_is_only_wired_to_the_desktop_owner_action()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string program = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.Server", "Program.cs"));
+        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(program, @"MediaCheckpointMigration\.Migrate(?:Async)?\(").Count);
+        const string endpoint = "app.MapPost(\"/api/v1/media/checkpoints/misplaced/migrate\"";
+        int start = program.IndexOf(endpoint, StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        int end = program.IndexOf("}).RequireDesktopOwner();", start, StringComparison.Ordinal);
+        Assert.True(end >= start);
+        string action = program.Substring(start, end - start + "}).RequireDesktopOwner();".Length);
+        Assert.Contains("RequireDesktopOwner()", action, StringComparison.Ordinal);
+        Assert.Contains("CreateLinkedTokenSource(ct, gaming)", action, StringComparison.Ordinal);
+        Assert.Contains("ct: linked.Token", action, StringComparison.Ordinal);
     }
 
     // ---- helpers ----
@@ -397,10 +507,10 @@ public sealed class MediaCheckpointPlacementTests : IDisposable
             RepoFilePath = name,
             PinnedSourceUrl = ModelDiscoveryIdentity.PinnedUrl("o/r", new string('a', 40), name),
             LicenseMetadataStatus = ModelLicenseMetadataStatus.NotProvided,
-            ComputedSha256 = new string('b', 64),
+            ComputedSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant(),
             IntegrityStatus = "unavailable",
             SizeBytes = new FileInfo(path).Length,
-            FileLastWriteUtc = DateTime.UtcNow,
+            FileLastWriteUtc = File.GetLastWriteTimeUtc(path),
             CompletedUtc = DateTime.UtcNow
         });
     }
