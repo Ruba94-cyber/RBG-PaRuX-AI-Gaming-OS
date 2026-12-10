@@ -14,12 +14,13 @@ public sealed class GoalResearchSavedCitationPresenterTests
         new(run ?? Run, "ready", Evidence: [new(sourceIndex, Quote)]);
 
     private static GoalResearchSavedCollection Collection(GoalResearchDeclaredPublication? publication = null,
-        string excerpt = Quote, DateTimeOffset? retrieved = null) =>
-        new(Run, Retrieved, new([new("https://fixture.invalid/path", "Fixture", excerpt, false,
+        string excerpt = Quote, DateTimeOffset? retrieved = null, string url = "https://fixture.invalid/path") =>
+        new(Run, Retrieved, new([new(url, "Fixture", excerpt, false,
             retrieved ?? Retrieved, publication)], 1, 0, 0, 0));
 
     private static string Present(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection, int evidenceId = 1,
-        bool italian = false) => GoalResearchSavedCollectionPresenter.PresentSavedCitation(draft, collection, evidenceId, italian);
+        bool italian = false, IReadOnlyList<string>? hosts = null) =>
+        GoalResearchSavedCollectionPresenter.PresentSavedCitation(draft, collection, evidenceId, hosts ?? ["fixture.invalid"], italian);
 
     [Fact]
     public void Day_precision_is_not_invented_as_a_time_and_retrieval_is_separate()
@@ -72,6 +73,49 @@ public sealed class GoalResearchSavedCitationPresenterTests
     }
 
     [Fact]
+    public void The_literal_url_and_quote_are_reviewed_together_as_the_same_saved_source()
+    {
+        const string exact = "https://fixture.invalid/a%20b?item=7";
+        var result = Present(Draft(), Collection(url: exact), italian: true);
+        Assert.Contains(Quote, result);
+        Assert.Contains("\nIndirizzo della fonte salvato: " + exact, result);
+        Assert.DoesNotContain(exact, Present(Draft(run: Guid.NewGuid()), Collection(url: exact)));
+        Assert.DoesNotContain(exact, Present(Draft(), Collection(excerpt: Quote.ToUpperInvariant(), url: exact)));
+    }
+
+    [Theory]
+    [InlineData("http://fixture.invalid/unsafe")]
+    [InlineData("https://sub.fixture.invalid/nested")]
+    [InlineData("https://fixture.invalid.evil.invalid/suffix")]
+    [InlineData("https://fixture.invalid@evil.invalid/userinfo")]
+    [InlineData("https://@fixture.invalid/empty")]
+    [InlineData("https://fixture.invalid:444/odd")]
+    [InlineData("https://fixture.invalid/path#fragment")]
+    [InlineData("https://fixture.invalid/path\nheader")]
+    [InlineData("https://fixture.invalid/path\u202e")]
+    [InlineData("https://fixture.invalid\\path")]
+    [InlineData("https://fixture.invalid/../mutated")]
+    public void Unsafe_urls_are_not_rendered_but_do_not_erase_a_valid_quote(string unsafeUrl)
+    {
+        string line = Present(Draft(), Collection(url: unsafeUrl));
+        Assert.Contains(Quote, line);
+        Assert.Contains("Saved HTTPS address could not be confirmed.", line);
+        Assert.DoesNotContain(unsafeUrl, line);
+    }
+
+    [Fact]
+    public void Approved_scope_is_exact_and_not_inferred_from_the_excerpt()
+    {
+        var collection = Collection();
+        Assert.DoesNotContain("https://", Present(Draft(), collection, hosts: []));
+        Assert.DoesNotContain("https://", Present(Draft(), collection, hosts: ["elsewhere.invalid"]));
+        Assert.DoesNotContain("https://", Present(Draft(), collection, hosts: ["fixture.invalid", "fixture.invalid"]));
+        Assert.DoesNotContain("https://", Present(Draft(), Collection(url: "https://127.0.0.1/path"), hosts: ["127.0.0.1"]));
+        Assert.DoesNotContain("https://", Present(Draft(), Collection(url: "https://fixture.local/path"), hosts: ["fixture.local"]));
+        Assert.Contains("https://fixture.invalid/path", Present(Draft(), collection, hosts: ["other.invalid", "fixture.invalid"]));
+    }
+
+    [Fact]
     public void Desktop_binds_inline_citations_to_the_same_saved_collection_without_fetching()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
@@ -79,8 +123,9 @@ public sealed class GoalResearchSavedCitationPresenterTests
             directory = directory.Parent;
         Assert.NotNull(directory);
         string view = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
-        Assert.Contains("AddDraftResult(savedDraft, collection, Add)", view);
-        Assert.Contains("PresentSavedCitation(draft, collection, id, italian)", view);
+        Assert.Contains("AddDraftResult(savedDraft, collection, approval.Scope.ApprovedHosts, Add)", view);
+        Assert.Contains("PresentSavedCitation(draft, collection, id, approvedHosts, italian)", view);
+        Assert.Contains("PresentSavedSourceAddress(page.Url, approval.Scope.ApprovedHosts", view);
         Assert.Contains("Saved citation references are unavailable.", view);
     }
 }

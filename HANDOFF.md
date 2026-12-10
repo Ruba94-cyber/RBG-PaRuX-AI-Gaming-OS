@@ -1,3 +1,13 @@
+## 2026-12-10 -- Show a reviewed saved citation address with its source excerpt
+
+- This commit (base `a19d9e9`) adds local selectable HTTPS source
+  addresses to citation review. The address must be bound to the
+  same saved run and approved scope, with exact excerpt evidence.
+  Ambiguous addresses are omitted without hiding valid excerpts.
+- Twenty-three named presenter and source cases and seven plan
+  contracts passed; C# UI syntax parsed. No fetch, sharing or
+  publishing took place. Native WinUI and live research: NOT RUN.
+
 ## 2026-12-10 -- Browse saved repository symbols without starting a model or indexing
 
 - This commit (base `7977377`) adds explicit Desktop Owner

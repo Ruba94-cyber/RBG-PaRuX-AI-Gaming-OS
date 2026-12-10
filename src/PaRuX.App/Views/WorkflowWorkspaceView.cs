@@ -533,10 +533,12 @@ namespace PaRuX.Views
                         if (savedSources.SavedTime is { } savedTime) Add(savedTime);
                     }
                     if (details.OwnerDraft?.LastDraft is { } savedDraft && savedDraft.RunId == collection.RunId)
-                        AddDraftResult(savedDraft, collection, Add);
+                        AddDraftResult(savedDraft, collection, approval.Scope.ApprovedHosts, Add);
                     int sourceNumber = 0;
                     foreach (var page in collection.Result.Pages)
-                        Add($"{++sourceNumber}. " + page.Title + "\n" + page.Url + "\n" + T("Retrieved ", "Consultata il ")
+                        Add($"{++sourceNumber}. " + page.Title + "\n"
+                            + GoalResearchSavedCollectionPresenter.PresentSavedSourceAddress(page.Url, approval.Scope.ApprovedHosts, PaRuX.Services.UiText.IsItalian)
+                            + "\n" + T("Retrieved ", "Consultata il ")
                             + page.RetrievedUtc.ToLocalTime().ToString("g")
                             + (page.Truncated ? T(" (shortened)", " (estratto abbreviato)") : string.Empty)
                             + "\n" + PublicationCaption(page) + "\n" + page.Excerpt);
@@ -868,7 +870,8 @@ namespace PaRuX.Views
             && string.Equals(observed.Scope.SearchPhrase, reviewed.Scope.SearchPhrase, StringComparison.Ordinal)
             && observed.Scope.ApprovedHosts.SequenceEqual(reviewed.Scope.ApprovedHosts, StringComparer.Ordinal);
 
-        private void AddDraftResult(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection, Action<string> add)
+        private void AddDraftResult(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection,
+            IReadOnlyList<string> approvedHosts, Action<string> add)
         {
             add(draft.Outcome switch
             {
@@ -926,7 +929,7 @@ namespace PaRuX.Views
                     add(T("Saved citation references are unavailable.", "Riferimenti alle citazioni salvate non disponibili."));
                 else
                     foreach (int id in evidenceIds)
-                        add(GoalResearchSavedCollectionPresenter.PresentSavedCitation(draft, collection, id, italian));
+                        add(GoalResearchSavedCollectionPresenter.PresentSavedCitation(draft, collection, id, approvedHosts, italian));
             }
         }
 

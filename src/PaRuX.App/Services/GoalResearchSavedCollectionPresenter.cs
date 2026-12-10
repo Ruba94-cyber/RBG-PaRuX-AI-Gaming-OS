@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
@@ -63,16 +65,18 @@ internal static class GoalResearchSavedCollectionPresenter
     }
 
     internal static string PresentSavedCitation(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection,
-        int evidenceId, bool italian)
+        int evidenceId, IReadOnlyList<string>? approvedHosts, bool italian)
     {
         string Text(string en, string it) => italian ? it : en;
         string unmatched = Text("Saved citation could not be matched to this run’s source excerpt.",
             "Impossibile collegare la citazione salvata all’estratto di questa esecuzione.");
-        if (draft.RunId == Guid.Empty || draft.RunId != collection.RunId || draft.Evidence is not { } evidence
+        if (draft.Outcome != "ready" || draft.RunId == Guid.Empty || draft.RunId != collection.RunId
+            || draft.Evidence is not { Count: > 0 and <= 12 } evidence
             || evidenceId < 1 || evidenceId > evidence.Count || evidence[evidenceId - 1] is not { } citation
             || citation.Quote is not { Length: >= 20 and <= 240 } quote || string.IsNullOrWhiteSpace(quote)
-            || collection.Result?.Pages is not { } pages || citation.SourceIndex < 1 || citation.SourceIndex > pages.Count
-            || pages[citation.SourceIndex - 1] is not { Excerpt: { } excerpt } source
+            || collection.Result?.Pages is not { Count: > 0 and <= 6 } pages
+            || citation.SourceIndex < 1 || citation.SourceIndex > pages.Count
+            || pages[citation.SourceIndex - 1] is not { Excerpt: { Length: > 0 and <= 2500 } excerpt } source
             || !excerpt.Contains(quote, StringComparison.Ordinal))
             return unmatched;
 
@@ -86,7 +90,41 @@ internal static class GoalResearchSavedCollectionPresenter
             ? Text("Retrieval time unavailable.", "Data di consultazione non disponibile.")
             : Text("Retrieved (not the publication date): ", "Consultata (non è la data di pubblicazione): ")
                 + source.RetrievedUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
-        return Text("Source ", "Fonte ") + citation.SourceIndex + ": " + quote + "\n" + published + "\n" + retrieved;
+        return Text("Source ", "Fonte ") + citation.SourceIndex + ": " + quote + "\n" + published + "\n" + retrieved
+            + "\n" + PresentSavedSourceAddress(source.Url, approvedHosts, italian);
+    }
+
+    // An address is selectable evidence, not a link or a new approval to contact that host.
+    internal static string PresentSavedSourceAddress(string? rawUrl, IReadOnlyList<string>? approvedHosts, bool italian)
+    {
+        string unavailable = italian ? "Indirizzo HTTPS salvato non confermato." : "Saved HTTPS address could not be confirmed.";
+        if (rawUrl is not { Length: > 0 and <= 2048 } || approvedHosts is not { Count: > 0 and <= 3 } ||
+            rawUrl.Any(c => c is < '!' or > '~' || c is '\\' or '#')
+            || !rawUrl.StartsWith("https://", StringComparison.Ordinal)
+            || !Uri.TryCreate(rawUrl, UriKind.Absolute, out Uri? uri) || !uri.IsDefaultPort
+            || uri.HostNameType != UriHostNameType.Dns || uri.UserInfo.Length != 0
+            || !string.Equals(uri.AbsoluteUri, rawUrl, StringComparison.Ordinal))
+            return unavailable;
+
+        string host = uri.IdnHost;
+        int endOfAuthority = rawUrl.IndexOf('/', "https://".Length);
+        // Canonical default-port HTTPS has only the exact host in its authority.
+        if (endOfAuthority < 0 || !rawUrl.AsSpan("https://".Length, endOfAuthority - "https://".Length)
+                .SequenceEqual(host.AsSpan()) || !IsApprovedHost(host)
+            || approvedHosts.Count(value => string.Equals(value, host, StringComparison.Ordinal)) != 1)
+            return unavailable;
+
+        return (italian ? "Indirizzo della fonte salvato: " : "Saved source address: ") + rawUrl;
+    }
+
+    private static bool IsApprovedHost(string host)
+    {
+        if (host.Length > 253 || host == "home.arpa" || host.EndsWith(".home.arpa", StringComparison.Ordinal)) return false;
+        string[] labels = host.Split('.');
+        return labels.Length >= 2 && labels[^1] is not ("localhost" or "local" or "internal")
+            && labels[^1].All(char.IsAsciiLetter)
+            && labels.All(label => label.Length is >= 1 and <= 63 && label[0] != '-' && label[^1] != '-'
+                && label.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'));
     }
 
     private static string? SavedCitationPublication(GoalResearchPage source)
