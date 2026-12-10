@@ -520,22 +520,26 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         Assert.Equal(unrelatedId, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "untouched").Id);
         Assert.Contains("callable field restore", Assert.Single(graph.ListEntities("symbol"),
             item => item.Name == "restore").MetadataJson);
-        Assert.Equal(3L, ExecuteSemanticSql("SELECT epoch FROM semantic_javascript_projection WHERE alias='one';"));
+        Assert.Equal(4L, ExecuteSemanticSql("SELECT epoch FROM semantic_javascript_projection WHERE alias='one';"));
         projected.Clear();
         service.Sync(request);
         Assert.Empty(projected);
         Assert.Single(graph.ListEntities("symbol"), item => item.Name == "restore");
     }
 
-    [Fact]
-    public void Epoch_two_refresh_makes_local_class_searchable_without_replacing_prior_symbols()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Older_JavaScript_epochs_refresh_class_bindings_and_methods_without_replacing_prior_symbols(int priorEpoch)
     {
         const string relative = "src/panel.mjs";
         Write(_repoOne, relative, """
             export class OriginalPanel { keep() {} restore = () => true; }
             export const
                 LocalThermostat =
-                    class PrivateImplementation {};
+                    class PrivateImplementation {
+                        calibrateLocal() {}
+                    };
             """);
         Write(_repoOne, "src/unrelated.py", "def untouched(): pass");
         ContextGraphStore graph = new(_stateDir);
@@ -546,13 +550,14 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         service.Sync(request);
 
         string fileId = Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id;
-        var local = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "LocalThermostat");
-        Assert.True(graph.DeleteEntity(local.Id));
+        if (priorEpoch == 2)
+            Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "LocalThermostat").Id));
+        Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), item => item.Name == "calibrateLocal").Id));
         var retainedIds = graph.ListEntities("symbol").Select(row => row.Id).Order(StringComparer.Ordinal).ToArray();
-        Assert.Equal(4, retainedIds.Length);
-        Assert.DoesNotContain(index.SearchContext(_repoOne, "LocalThermostat").RelevantSymbols,
-            row => row.Contains("class LocalThermostat", StringComparison.Ordinal));
-        ExecuteSemanticSql("UPDATE semantic_javascript_projection SET epoch=2 WHERE alias='one';");
+        Assert.Equal(priorEpoch == 2 ? 4 : 5, retainedIds.Length);
+        Assert.DoesNotContain(index.SearchContext(_repoOne, "calibrateLocal").RelevantSymbols,
+            row => row.Contains("method calibrateLocal", StringComparison.Ordinal));
+        ExecuteSemanticSql($"UPDATE semantic_javascript_projection SET epoch={priorEpoch} WHERE alias='one';");
 
         var projected = new List<string>();
         index.AfterFileProjectedForTest = projected.Add;
@@ -561,18 +566,24 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         Assert.Equal(0, refreshed.ChangedFiles);
         Assert.Equal(new[] { relative }, projected);
         Assert.Equal(fileId, Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id);
-        var restored = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "LocalThermostat");
-        Assert.Contains("\"line\":3", restored.MetadataJson);
-        Assert.Equal(retainedIds, graph.ListEntities("symbol").Where(row => row.Id != restored.Id)
+        var restoredBinding = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "LocalThermostat");
+        var restoredMethod = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "calibrateLocal");
+        Assert.Contains("\"line\":3", restoredBinding.MetadataJson);
+        Assert.Contains("\"line\":5", restoredMethod.MetadataJson);
+        Assert.Equal(retainedIds, graph.ListEntities("symbol")
+            .Where(row => row.Id != restoredMethod.Id && (priorEpoch == 3 || row.Id != restoredBinding.Id))
             .Select(row => row.Id).Order(StringComparer.Ordinal));
         Assert.Contains(index.SearchContext(_repoOne, "LocalThermostat").RelevantSymbols,
             row => row.Contains("class LocalThermostat", StringComparison.Ordinal));
-        Assert.Equal(3L, ExecuteSemanticSql("SELECT epoch FROM semantic_javascript_projection WHERE alias='one';"));
+        Assert.Contains(index.SearchContext(_repoOne, "calibrateLocal").RelevantSymbols,
+            row => row.Contains("method calibrateLocal", StringComparison.Ordinal));
+        Assert.Equal(4L, ExecuteSemanticSql("SELECT epoch FROM semantic_javascript_projection WHERE alias='one';"));
 
         projected.Clear();
         service.Sync(request);
         Assert.Empty(projected);
-        Assert.Equal(restored.Id, Assert.Single(graph.ListEntities("symbol"), row => row.Name == "LocalThermostat").Id);
+        Assert.Equal(restoredBinding.Id, Assert.Single(graph.ListEntities("symbol"), row => row.Name == "LocalThermostat").Id);
+        Assert.Equal(restoredMethod.Id, Assert.Single(graph.ListEntities("symbol"), row => row.Name == "calibrateLocal").Id);
     }
 
     [Fact]

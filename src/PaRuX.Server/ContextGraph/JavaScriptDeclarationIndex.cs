@@ -55,7 +55,7 @@ internal static class JavaScriptDeclarationIndex
         var rows = new List<(string Name, string Signature, int LineNumber)>();
         var seen = new HashSet<(string Name, string Signature, int LineNumber)>();
         var callableFields = new List<Identifier>();
-        List<Identifier>? classBindings = null;
+        List<(Identifier Binding, ClassExpression Type)>? classBindings = null;
         foreach (Statement statement in syntax.Body)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -93,9 +93,9 @@ internal static class JavaScriptDeclarationIndex
                         if (variable is { Id: Identifier binding, Init: ArrowFunctionExpression or FunctionExpression })
                             Add(binding, "function");
                         else if ((classBindings?.Count ?? 0) < MaxDeclarations
-                            && variable is { Id: Identifier localClass, Init: ClassExpression }
+                            && variable is { Id: Identifier localClass, Init: ClassExpression classExpression }
                             && localClass.Name.Length <= MaxNameCharacters)
-                            (classBindings ??= []).Add(localClass);
+                            (classBindings ??= []).Add((localClass, classExpression));
                         if (rows.Count == MaxDeclarations) break;
                     }
                     break;
@@ -112,21 +112,41 @@ internal static class JavaScriptDeclarationIndex
         }
         // A class expression's optional identifier is private to the class
         // body. Index the outer binding after all previous projections.
+        List<ClassExpression>? indexedClassExpressions = null;
         if (classBindings is not null)
-            foreach (Identifier binding in classBindings)
+            foreach (var (binding, type) in classBindings)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (rows.Count == MaxDeclarations) break;
-                Add(binding, "class");
+                if (Add(binding, "class"))
+                    (indexedClassExpressions ??= []).Add(type);
+            }
+        // Public identifier methods of direct class bindings append after the
+        // entire older projection, including the class bindings themselves.
+        if (indexedClassExpressions is not null)
+            foreach (ClassExpression type in indexedClassExpressions)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) break;
+                foreach (var member in type.Body.Body)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (member is MethodDefinition { Computed: false, Key: Identifier method }
+                        && method.Name != "constructor")
+                        Add(method, "method");
+                    if (rows.Count == MaxDeclarations) break;
+                }
             }
         cancellationToken.ThrowIfCancellationRequested();
         return rows;
 
-        void Add(Identifier name, string kind)
+        bool Add(Identifier name, string kind)
         {
-            if (rows.Count >= MaxDeclarations || name.Name.Length > MaxNameCharacters) return;
+            if (rows.Count >= MaxDeclarations || name.Name.Length > MaxNameCharacters) return false;
             var declaration = (name.Name, kind + " " + name.Name, name.Location.Start.Line);
-            if (seen.Add(declaration)) rows.Add(declaration);
+            if (!seen.Add(declaration)) return false;
+            rows.Add(declaration);
+            return true;
         }
     }
 

@@ -1,3 +1,18 @@
+## 2026-12-10 -- Index public methods in directly bound JavaScript classes
+
+- This commit (base `2eb79540`) appends public identifier
+  methods of admitted direct class-expression bindings after
+  existing rows. It retains prior ranking and caps, excludes
+  unrelated nested/private/computed members, and refreshes the
+  live and staged JavaScript projection at epoch 4.
+- 57 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. A source-linked Acornima
+  comparison of 3,000 identical generated sources preserved
+  all 15,600 earlier tuples and added the 1,200 expected rows.
+  Four parser-only timing pairs varied substantially; this is
+  not an index-speed or native Windows performance claim.
+  Windows editor and real-workspace scale are NOT RUN.
+
 ## 2026-12-10 -- Use exact provider-declared prompt cache counts in ordinary Chat
 
 - This commit (base `85eeafd7`) requires an exact bounded

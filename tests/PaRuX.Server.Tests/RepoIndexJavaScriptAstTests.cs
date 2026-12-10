@@ -104,19 +104,43 @@ public sealed class RepoIndexJavaScriptAstTests
         [
             "const notAClass = 0,",
             "    Local =",
-            "      class Internal { nestedMethod() {} },",
-            "    Anonymous = class {};",
-            "const Factory = build(class Input {});",
-            "consume(class Argument {});",
+            "      class Internal {",
+            "        constructor() {}",
+            "        nestedMethod() { return class Expression { notDirect() {} }; }",
+            "        static restore() {}",
+            "        get state() { return 1; }",
+            "        #hidden() {}",
+            "        ['computed']() {}",
+            "        'literal'() {}",
+            "        run = () => true;",
+            "      },",
+            "    Anonymous = class { visible() {} };",
+            "const Factory = build(class Input { wrapped() {} });",
+            "consume(class Argument { argumentMethod() {} });",
             "class Old { callable = () => true; }"
         ]);
         Assert.Equal(new[]
         {
-            ("Old", "class Old", 7),
-            ("callable", "callable field callable", 7),
+            ("Old", "class Old", 16),
+            ("callable", "callable field callable", 16),
             ("Local", "class Local", 2),
-            ("Anonymous", "class Anonymous", 4)
+            ("Anonymous", "class Anonymous", 13),
+            ("nestedMethod", "method nestedMethod", 5),
+            ("restore", "method restore", 6),
+            ("state", "method state", 7),
+            ("visible", "method visible", 13)
         }, rows);
+    }
+
+    [Fact]
+    public void Class_expression_methods_do_not_displace_existing_class_bindings_at_the_budget()
+    {
+        string[] lines = ["const Local = class { unprojected() {} }, Later = class { alsoUnprojected() {} };",
+            .. Enumerable.Range(1, 1022).Select(n => $"function existing{n}() {{}}")];
+        var rows = RepoIndexService.ExtractSymbols("src/widget.mjs", lines);
+        Assert.Equal(1024, rows.Count);
+        Assert.Equal(new[] { "Local", "Later" }, rows.TakeLast(2).Select(row => row.Name));
+        Assert.DoesNotContain(rows, row => row.Name is "unprojected" or "alsoUnprojected");
     }
 
     [Fact]
