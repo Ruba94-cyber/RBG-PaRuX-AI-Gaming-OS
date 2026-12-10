@@ -376,7 +376,7 @@ internal sealed class StreamingMcpToolLoop
     {
         var turn = new TurnResult();
         var calls = new SortedDictionary<int, PendingToolCall>();
-        bool sawDone = false, sawFinish = false;
+        bool sawDone = false, sawFinish = false, sawAccountingFinish = false;
         string? finalFinishReason = null;
 
         // A model that writes its call as text (<tool_call>... or <function=...>) must not have that raw markup
@@ -438,12 +438,13 @@ internal sealed class StreamingMcpToolLoop
                     return turn;
                 }
 
+                bool dedicatedUsageBeforeFrame = turn.HasDedicatedUsage;
                 // The client treats each reply's usage as a snapshot, not an increment.
                 // Keep provider metrics per round, never forward intermediate counts.
                 // Preserve mixed content/finish frames after removing only the metrics.
                 if (chunk.ContainsKey("usage") || chunk.ContainsKey("timings"))
                 {
-                    turn.CaptureUsage(chunk);
+                    turn.CaptureUsage(chunk, sawAccountingFinish);
                     chunk.Remove("usage");
                     chunk.Remove("timings");
                     if (chunk["choices"] is not JsonArray { Count: > 0 }) continue;
@@ -511,11 +512,20 @@ internal sealed class StreamingMcpToolLoop
 
                 string? content = StringOf(delta?["content"]);
                 string? reasoning = StringOf(delta?["reasoning_content"]);
+                // A dedicated snapshot cannot certify a later output fragment,
+                // including a tool argument that is not forwarded as text.
+                if (!string.IsNullOrEmpty(content) || !string.IsNullOrEmpty(reasoning)
+                    || delta?["tool_calls"] is JsonArray { Count: > 0 })
+                {
+                    sawAccountingFinish = false;
+                    if (dedicatedUsageBeforeFrame) turn.RetireDedicatedUsage();
+                }
                 if (!string.IsNullOrEmpty(content)) turn.Content.Append(content);
                 if (!string.IsNullOrEmpty(reasoning)) turn.Reasoning.Append(reasoning);
                 if (hasFinish)
                 {
                     sawFinish = true;
+                    sawAccountingFinish = finishReason is "stop" or "length" or "tool_calls" or "content_filter" or "function_call";
                     finalFinishReason = finishReason;
                 }
 
@@ -686,7 +696,8 @@ internal sealed class StreamingMcpToolLoop
 
     private sealed class TurnResult
     {
-        private readonly ExplicitUsageSnapshot _terminalUsage = new();
+        private ExplicitUsageSnapshot _terminalUsage = new();
+        private bool _retiredDedicatedUsage;
         private readonly ExplicitUsageSnapshot _mixedUsage = new();
         private ChatTokenUsage? _reportedTimings;
         private int? _timingCache;
@@ -696,17 +707,28 @@ internal sealed class StreamingMcpToolLoop
         private bool _timingPromptWithoutCache;
         private bool _invalidAccounting;
 
+        public bool HasDedicatedUsage => _terminalUsage.Observed;
         public void InvalidateAccounting() => _invalidAccounting = true;
 
-        public void CaptureUsage(JsonObject frame)
+        public void RetireDedicatedUsage()
+        {
+            _retiredDedicatedUsage = true;
+            _terminalUsage = new();
+        }
+
+        public void CaptureUsage(JsonObject frame, bool sawAccountingFinish)
         {
             // OpenAI-style dedicated usage frames take precedence over a
             // snapshot carried with a content/finish delta. Do not combine
             // counts across those two phases or hide conflicting final frames.
             if (frame["usage"] is JsonNode usage)
             {
-                var phase = frame["choices"] is JsonArray { Count: > 0 } ? _mixedUsage : _terminalUsage;
-                phase.Capture(usage);
+                if (frame["choices"] is JsonArray { Count: > 0 })
+                    _mixedUsage.Capture(usage);
+                // After a stale dedicated snapshot, require a new terminal
+                // report after the last output and its own observed finish.
+                else if (!_retiredDedicatedUsage || sawAccountingFinish)
+                    _terminalUsage.Capture(usage);
             }
             if (frame["timings"] is JsonObject timings)
             {
@@ -757,19 +779,24 @@ internal sealed class StreamingMcpToolLoop
 
         public ChatTokenUsage? GetUsage()
         {
-            var snapshot = _terminalUsage.Observed ? _terminalUsage : _mixedUsage;
+            var snapshot = _terminalUsage.Observed || _retiredDedicatedUsage ? _terminalUsage : _mixedUsage;
             ChatTokenUsage? timings = _reportedTimings;
             if (timings is not null)
                 timings = timings with
                 {
-                    PromptTokens = _timingPromptInvalid || _cacheTimingConflict
+                    PromptTokens = _retiredDedicatedUsage || _timingPromptInvalid || _cacheTimingConflict
                         || (_timingPromptWithoutCache && _timingCache > 0) ? null : timings.PromptTokens,
-                    CompletionTokens = _timingCompletionInvalid ? null : timings.CompletionTokens
+                    CompletionTokens = _retiredDedicatedUsage || _timingCompletionInvalid ? null : timings.CompletionTokens,
+                    CachedPromptTokens = _retiredDedicatedUsage ? null : timings.CachedPromptTokens
                 };
             ChatTokenUsage? usage = snapshot.ApplyTo(timings);
             if (usage == null) return null;
             if (_invalidAccounting)
                 return usage with { PromptTokens = null, CompletionTokens = null, CachedPromptTokens = null };
+            if (_retiredDedicatedUsage)
+                // No counters or cache from the older mixed/timing evidence
+                // may fill missing fields in a replacement dedicated snapshot.
+                return usage with { CachedPromptTokens = snapshot.CacheInvalid || usage.PromptTokens is null ? null : snapshot.Cache };
 
             // Validate each round before summing: another round's larger
             // prompt cannot make an out-of-range count look plausible.

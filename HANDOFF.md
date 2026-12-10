@@ -1,3 +1,15 @@
+## 2026-12-10 -- Retire stale MCP streamed token counts
+
+- This commit (base `56030bf`) retires dedicated
+  count evidence after further output in the round.
+  A new dedicated tail needs a fresh finish; older
+  mixed or timing counters cannot fill gaps. Provider
+  rates and existing tool dispatch are unchanged.
+- Eight compiled explicitly allowlisted inert tests
+  and seven plan contracts passed. Six cases failed
+  on baseline. Two sources parsed cleanly. The hosted
+  server, live providers and native Windows were NOT RUN.
+
 ## 2026-12-10 -- Observe an exact Desktop Stop request
 
 - This commit (base `6d95df6`) keeps the Stop review open
