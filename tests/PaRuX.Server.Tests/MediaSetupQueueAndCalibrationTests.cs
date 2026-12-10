@@ -98,7 +98,9 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string digest = new('a', 64);
         int videoSteps = 0;
-        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        InternetSettingsService internet = new(_dir);
+        internet.SetEnabled(true);
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(), internet: internet)
         {
             PlanOverride = (type, _) => new MediaSetupPlan(new[]
             {
@@ -130,6 +132,132 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
         Assert.Equal("failed", status.State);
         Assert.Contains("offer changed", status.Message);
         Assert.NotEqual(offer, status.CheckpointOffer);
+    }
+
+    [Fact]
+    public async Task Guided_queue_does_not_readmit_an_unchanged_offer_after_Internet_is_reenabled()
+    {
+        InternetSettingsService internet = new(_dir);
+        internet.SetEnabled(true);
+        var holdImage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int videoSteps = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(), internet: internet)
+        {
+            PlanOverride = (type, _) => GuidedCheckpointFixture(type),
+            StepOverride = async (_, type, ct) =>
+            {
+                if (type == "image") await holdImage.Task.WaitAsync(ct);
+                else Interlocked.Increment(ref videoSteps);
+            }
+        };
+
+        string? offer = service.GetStatus("video", discover: true).CheckpointOffer;
+        Assert.NotNull(offer);
+        service.Start("image"); // Explicit legacy path occupies the queue; no public transfer.
+        try
+        {
+            Assert.Equal("queued", service.Start("video", discover: true, checkpointOffer: offer).State);
+            internet.SetEnabled(false);
+            internet.SetEnabled(true);
+        }
+        finally { holdImage.TrySetResult(); }
+        await WaitForSetupDrainAsync(service);
+
+        Assert.Equal(0, Volatile.Read(ref videoSteps));
+        MediaSetupStatus status = service.GetStatus("video", discover: true);
+        Assert.Equal("failed", status.State);
+        Assert.Contains("Internet permission changed", status.Message);
+        Assert.Equal(offer, status.CheckpointOffer);
+    }
+
+    [Theory]
+    [InlineData("image", false)]
+    [InlineData("edit", false)]
+    [InlineData("video", false)]
+    [InlineData("music", false)]
+    [InlineData("cutout", false)]
+    [InlineData("video", true)]
+    public async Task Guided_acquisition_stops_on_Internet_revocation_before_the_next_step(string type, bool ignoreCancellation)
+    {
+        InternetSettingsService internet = new(_dir);
+        internet.SetEnabled(true);
+        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(), internet: internet)
+        {
+            PlanOverride = (planType, _) => GuidedCheckpointFixture(planType, includeNextStep: true),
+            StepOverride = async (_, _, ct) =>
+            {
+                if (Interlocked.Increment(ref calls) != 1) return;
+                entered.TrySetResult(ct);
+                await release.Task.WaitAsync(ignoreCancellation ? CancellationToken.None : ct);
+            }
+        };
+
+        string? offer = service.GetStatus(type, discover: true).CheckpointOffer;
+        Assert.NotNull(offer);
+        service.Start(type, discover: true, checkpointOffer: offer);
+        try
+        {
+            CancellationToken stepToken = await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            internet.SetEnabled(false);
+            internet.SetEnabled(true);
+            Assert.True(stepToken.IsCancellationRequested);
+        }
+        finally { release.TrySetResult(); }
+        await WaitForSetupDrainAsync(service);
+
+        Assert.Equal(1, Volatile.Read(ref calls));
+        MediaSetupStatus status = service.GetStatus(type, discover: true);
+        Assert.Equal("failed", status.State);
+        Assert.Contains("Internet permission changed", status.Message);
+    }
+
+    [Fact]
+    public async Task Explicit_local_companion_verification_does_not_require_Internet()
+    {
+        InternetSettingsService internet = new(_dir);
+        internet.SetEnabled(false);
+        int checks = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(), internet: internet)
+        {
+            PlanOverride = (type, _) => new MediaSetupPlan(new[]
+            {
+                new MediaSetupStep(MediaSetupPlanner.CompanionsStepIdFor(type), "Companions", MediaSetupStepState.Done, 0, "Files present")
+            }),
+            StepOverride = (step, _, ct) =>
+            {
+                Assert.Equal(MediaSetupStepState.Done, step.State);
+                Assert.False(ct.IsCancellationRequested);
+                Interlocked.Increment(ref checks);
+                return Task.CompletedTask;
+            }
+        };
+
+        service.Start("image", discover: true, verifyOnly: true);
+        await WaitForSetupDrainAsync(service);
+        Assert.Equal(1, Volatile.Read(ref checks));
+        Assert.True(service.GetStatus("image", discover: true).Ready);
+    }
+
+    private static MediaSetupPlan GuidedCheckpointFixture(string type, bool includeNextStep = false)
+    {
+        var steps = new List<MediaSetupStep>
+        {
+            new(MediaSetupPlanner.GuidedCheckpointStepId(type), "Model", MediaSetupStepState.Pending,
+                100, "Download", FileName: "test.safetensors", Sha256: new string('a', 64), IsDiscovered: true)
+        };
+        if (includeNextStep)
+            steps.Add(new MediaSetupStep(MediaSetupPlanner.CompanionsStepIdFor(type), "Companions",
+                MediaSetupStepState.Pending, 100, "Download companions"));
+        return new MediaSetupPlan(steps);
+    }
+
+    private static async Task WaitForSetupDrainAsync(MediaSetupService service)
+    {
+        for (int attempt = 0; attempt < 250 && service.IsBusy; attempt++) await Task.Delay(20);
+        Assert.False(service.IsBusy);
     }
 
     [Theory]

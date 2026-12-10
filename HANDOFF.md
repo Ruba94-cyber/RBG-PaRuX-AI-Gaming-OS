@@ -1,3 +1,18 @@
+## 2026-12-10 -- Preserve the original Internet permission for guided media setup
+
+- This commit (base `03e165f1`) binds reviewed image, edit,
+  video, music and cutout acquisition to the Internet period
+  captured at start. Queuing or re-enabling Internet cannot
+  resume the old request. Known revoked companion placement
+  keeps staging intact. Setup stops waiting for shared assistant
+  jobs without cancelling them; directly owned jobs receive
+  cancellation. Existing local verification can still run offline.
+- 94 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Queue, in-step cancellation,
+  offline verification and refused companion placement were
+  exercised. Native Windows setup, public publisher downloads
+  and independent network/event timing are NOT RUN.
+
 ## 2026-12-10 -- Preserve the semantic index on a case-only path rename
 
 - This commit (base `c81907ab`) explicitly refuses a v2

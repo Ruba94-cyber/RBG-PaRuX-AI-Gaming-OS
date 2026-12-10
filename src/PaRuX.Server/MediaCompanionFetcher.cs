@@ -184,7 +184,7 @@ internal sealed class MediaCompanionFetcher
             }
             if (terminal == "completed")
             {
-                return MoveIntoPlace(item, Path.Combine(ModelDownloadService.ModelsDirectory, item.FileName), target);
+                return MoveIntoPlace(item, Path.Combine(ModelDownloadService.ModelsDirectory, item.FileName), target, ct);
             }
             lastError = error ?? "the transfer ended as " + terminal;
         }
@@ -240,12 +240,15 @@ internal sealed class MediaCompanionFetcher
         }
     }
 
-    internal static string? MoveIntoPlace(MediaCompanionItem item, string downloaded, string target)
+    internal static string? MoveIntoPlace(MediaCompanionItem item, string downloaded, string target,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (!File.Exists(downloaded)) return "The download of " + item.FileName + " finished, but its file was not found.";
         long size = new FileInfo(downloaded).Length;
         if (item.PinnedSizeBytes is long pinned && size != pinned)
         {
+            ct.ThrowIfCancellationRequested();
             File.Delete(downloaded);
             return "The downloaded " + item.FileName + " is " + size + " bytes, not the pinned " + pinned + ". It was discarded.";
         }
@@ -253,15 +256,21 @@ internal sealed class MediaCompanionFetcher
         // A companion without a pinned digest is never installed (SEC-F13): fail closed rather than trust the bytes.
         if (!VerifiedDownload.IsValidSha256(item.Sha256))
         {
+            ct.ThrowIfCancellationRequested();
             File.Delete(downloaded);
             return "The companion " + item.FileName + " has no pinned SHA-256, so it was discarded and not installed.";
         }
-        if (!string.Equals(Sha256Of(downloaded), item.Sha256!.ToLowerInvariant(), StringComparison.Ordinal))
+        string actualSha = Sha256Of(downloaded);
+        ct.ThrowIfCancellationRequested();
+        if (!string.Equals(actualSha, item.Sha256!.ToLowerInvariant(), StringComparison.Ordinal))
         {
+            ct.ThrowIfCancellationRequested();
             File.Delete(downloaded);
             return "The downloaded " + item.FileName + " does not match its pinned SHA-256. It was discarded.";
         }
+        ct.ThrowIfCancellationRequested();
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        ct.ThrowIfCancellationRequested();
         File.Move(downloaded, target, overwrite: false);
         return null;
     }

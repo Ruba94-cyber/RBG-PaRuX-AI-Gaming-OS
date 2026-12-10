@@ -232,6 +232,28 @@ public sealed class VerifiedDownloadSecurityTests : IDisposable
         Assert.True(File.Exists(target));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Revoked_companion_placement_preserves_staging_and_does_not_create_the_destination(bool exactDigest)
+    {
+        byte[] bytes = new byte[4];
+        string downloaded = Path.Combine(_dir, "te.safetensors");
+        string targetParent = Path.Combine(_dir, "comfy");
+        string target = Path.Combine(targetParent, "te.safetensors");
+        File.WriteAllBytes(downloaded, bytes);
+        using var revoked = new CancellationTokenSource();
+        revoked.Cancel();
+
+        OperationCanceledException stopped = Assert.Throws<OperationCanceledException>(() =>
+            MediaCompanionFetcher.MoveIntoPlace(Item(exactDigest ? Sha(bytes) : new string('1', 64)),
+                downloaded, target, revoked.Token));
+
+        Assert.Equal(revoked.Token, stopped.CancellationToken);
+        Assert.Equal(bytes, File.ReadAllBytes(downloaded));
+        Assert.False(Directory.Exists(targetParent));
+    }
+
     private static string RegistryWith(string fileName, string source) => $$"""
         {
           "schemaVersion": 1,

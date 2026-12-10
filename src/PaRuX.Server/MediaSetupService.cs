@@ -20,7 +20,7 @@ public sealed class MediaSetupService
     private readonly MediaSetupInventoryCache<SpeechEngineStatus> _speechStatus = new();
     private readonly MediaSetupInventoryCache<ThreedEngineStatus> _threedStatus = new();
     private readonly object _gate = new();
-    private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly);
+    private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly, CancellationToken InternetEpoch);
     private readonly Queue<SetupRequest> _queuedTypes = new();
     private CancellationTokenSource? _cts;
     // True from the moment a run is started until the drain under _gate finds nothing queued. Decisions read this flag
@@ -293,9 +293,15 @@ public sealed class MediaSetupService
     public MediaSetupStatus Start(string? type = null, bool discover = false, string? checkpointOffer = null, bool verifyOnly = false)
     {
         type = NormalizeType(type);
-        var request = new SetupRequest(type, discover, checkpointOffer, verifyOnly);
+        // Retain the permission from admission, even when this request waits behind another setup.
+        CancellationToken epoch = discover && !verifyOnly && (SharesComfyUi(type) || type == "cutout")
+            ? _internet.SwitchOffToken : CancellationToken.None;
+        var request = new SetupRequest(type, discover, checkpointOffer, verifyOnly, epoch);
         MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discover) : null;
         if (verifyOnly && !CanVerifyOnly(current!, type)) return InventoryChanged();
+        if (current?.Steps.FirstOrDefault(step => RequiresInternetEpoch(request, step)) is not null
+            && !IsCurrentInternetEpoch(request))
+            return new MediaSetupStatus { State = "failed", Message = InternetRevokedMessage };
         if (discover && !OfferMatches(current!, request))
             return StaleOffer();
         lock (_gate)
@@ -373,6 +379,21 @@ public sealed class MediaSetupService
         State = "failed", Message = "The installed files changed. Review setup again; no download was started."
     };
 
+    private const string InternetRevokedMessage =
+        "Internet permission changed. Review the current media setup before retrying; the previous setup will not resume automatically.";
+
+    private static bool RequiresInternetEpoch(SetupRequest request, MediaSetupStep step) =>
+        request.InternetEpoch.CanBeCanceled && step.State == MediaSetupStepState.Pending;
+
+    private bool IsCurrentInternetEpoch(SetupRequest request) =>
+        !request.InternetEpoch.IsCancellationRequested && _internet.SwitchOffToken == request.InternetEpoch;
+
+    private void RequireCurrentInternetEpoch(SetupRequest request, string stepId)
+    {
+        if (!IsCurrentInternetEpoch(request))
+            throw new MediaSetupException(stepId, InternetRevokedMessage);
+    }
+
     private async Task RunAsync(SetupRequest request, CancellationToken ct)
     {
         string type = request.Type;
@@ -384,6 +405,9 @@ public sealed class MediaSetupService
                 Finish("failed", InventoryChanged().Message, null, VerificationStepId(type));
                 return;
             }
+            ct.ThrowIfCancellationRequested();
+            MediaSetupStep? acquisition = plan.Steps.FirstOrDefault(step => RequiresInternetEpoch(request, step));
+            if (acquisition is not null) RequireCurrentInternetEpoch(request, acquisition.Id);
             if (request.Discover && !OfferMatches(plan, request))
             {
                 Finish("failed", StaleOffer().Message, null, MediaSetupPlanner.GuidedCheckpointStepId(type));
@@ -404,13 +428,15 @@ public sealed class MediaSetupService
             foreach (MediaSetupStep step in plan.Steps.Where(s => s.State == MediaSetupStepState.Pending || s.Id == companionsStepId))
             {
                 bool verifyOnly = step.Id == companionsStepId && step.State == MediaSetupStepState.Done;
-                CancellationToken internetSwitchOff = request.Discover && (type is "music" or "cutout")
-                    ? _internet.SwitchOffToken : CancellationToken.None;
-                using var stepTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct, internetSwitchOff);
+                bool requiresInternet = RequiresInternetEpoch(request, step);
+                using var stepTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct,
+                    requiresInternet ? request.InternetEpoch : CancellationToken.None);
                 stepTimeout.CancelAfter(StepTimeout);
                 Update(step.Id, (verifyOnly ? "Verifying: " : "Setting up: ") + step.Title, 0, step.SizeBytes);
                 try
                 {
+                    ct.ThrowIfCancellationRequested();
+                    if (requiresInternet) RequireCurrentInternetEpoch(request, step.Id);
                     stepTimeout.Token.ThrowIfCancellationRequested();
                     if (StepOverride is { } stepOverride) await stepOverride(step, type, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CutoutRuntimeStepId) await InstallCutoutRuntimeAsync(step, stepTimeout.Token);
@@ -428,10 +454,12 @@ public sealed class MediaSetupService
                     }
                     else if (step.Id == companionsStepId)
                         (verifiedCheckpoint, verifiedStamp) = await FetchCompanionsAsync(step, type, verifyOnly, CheckpointName(plan, type), stepTimeout.Token);
+                    ct.ThrowIfCancellationRequested();
+                    if (requiresInternet) RequireCurrentInternetEpoch(request, step.Id);
                 }
-                catch (OperationCanceledException) when (internetSwitchOff.IsCancellationRequested && !ct.IsCancellationRequested)
+                catch (OperationCanceledException) when (requiresInternet && !ct.IsCancellationRequested && !IsCurrentInternetEpoch(request))
                 {
-                    throw new MediaSetupException(step.Id, "The reviewed setup stopped because Internet access is disabled.");
+                    throw new MediaSetupException(step.Id, InternetRevokedMessage);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
@@ -444,6 +472,7 @@ public sealed class MediaSetupService
 
             MediaSetupPlan after = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct);
             ct.ThrowIfCancellationRequested();
+            if (acquisition is not null) RequireCurrentInternetEpoch(request, acquisition.Id);
             if (type == "3d" && !request.VerifyOnly)
             {
                 MediaSetupStep? missingDepth = after.Steps.FirstOrDefault(step => step.Id == companionsStepId
@@ -594,6 +623,7 @@ public sealed class MediaSetupService
         List<RuntimeBuildOption> available = await _runtime.ListAvailableAsync("media-comfyui", ct);
         RuntimeBuildOption? pick = available.FirstOrDefault(o => o.Recommended) ?? available.FirstOrDefault();
         if (pick is null) throw new MediaSetupException(step.Id, "No ComfyUI release could be listed. Check the internet connection and try again.");
+        ct.ThrowIfCancellationRequested();
         RuntimeInstallStatus job = _runtime.CreateInstall(new RuntimeInstallRequest { Backend = "media-comfyui", Tag = pick.Tag, Variant = pick.Variant });
         while (true)
         {
@@ -604,7 +634,12 @@ public sealed class MediaSetupService
             if (now.Stage == "completed") return;
             if (now.Stage == "failed" || now.Stage == "cancelled")
                 throw new MediaSetupException(step.Id, "ComfyUI could not be installed: " + (now.Error ?? now.Stage));
-            await Task.Delay(1500, ct);
+            try { await Task.Delay(1500, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                _runtime.CancelJob(job.Id);
+                throw;
+            }
         }
     }
 
@@ -615,7 +650,9 @@ public sealed class MediaSetupService
         ModelDownloadPlan plan = await _downloads.PlanModelDownloadAsync(step.RepoId!, "Q4_K_M", ct);
         IReadOnlyList<ModelDownloadStatus> jobs = await _downloads.StartModelDownloadPlanAsync(
             step.RepoId!, "Q4_K_M", null, ct, expectedRevision: plan.Revision);
-        await WaitForDownloadsAsync(step, jobs.Select(j => j.Id).ToList(), ct);
+        // The plan start may reuse jobs admitted by another caller. This setup may stop
+        // observing those jobs, but does not own their transfer lifecycle.
+        await WaitForDownloadsAsync(step, jobs.Select(j => j.Id).ToList(), ct, ownsJobs: false);
     }
 
     private async Task DownloadCheckpointAsync(MediaSetupStep step, string type, CancellationToken ct)
@@ -723,13 +760,15 @@ public sealed class MediaSetupService
         return (stamp, null);
     }
 
-    private async Task WaitForDownloadsAsync(MediaSetupStep step, IReadOnlyList<string> ids, CancellationToken ct)
+    private async Task WaitForDownloadsAsync(MediaSetupStep step, IReadOnlyList<string> ids, CancellationToken ct,
+        bool ownsJobs = true)
     {
         while (true)
         {
             if (ct.IsCancellationRequested)
             {
-                foreach (string id in ids) _downloads.Cancel(id);
+                if (ownsJobs)
+                    foreach (string id in ids) _downloads.Cancel(id);
                 ct.ThrowIfCancellationRequested();
             }
             long done = 0, total = 0;
@@ -747,7 +786,13 @@ public sealed class MediaSetupService
             }
             Update(step.Id, "Downloading " + step.Title + ".", done, total);
             if (allDone) return;
-            await Task.Delay(1500, ct);
+            try { await Task.Delay(1500, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                if (ownsJobs)
+                    foreach (string id in ids) _downloads.Cancel(id);
+                throw;
+            }
         }
     }
 
