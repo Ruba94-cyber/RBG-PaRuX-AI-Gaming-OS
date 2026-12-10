@@ -1,3 +1,13 @@
+## 2026-12-10 -- Confirm Corporate Chat assignment after exact local import
+
+- This commit (base `14c629e`) ties an explicitly authorized
+  Corporate Chat assignment to the same committed library file and
+  reads back the exact Standard role. An uncertain reply no longer
+  claims assignment or triggers a retry.
+- Twenty-six named local source-linked checks and seven plan
+  contracts passed. The desktop source parsed; physical import,
+  Windows UI, runtime and model loading: NOT RUN.
+
 ## 2026-12-10 -- Defer Gaming GPU observations until owned inference has exited
 
 - This commit (base `b224a0c`) skips redundant ownership and

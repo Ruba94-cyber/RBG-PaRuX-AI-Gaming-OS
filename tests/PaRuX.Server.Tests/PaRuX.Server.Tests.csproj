@@ -326,6 +326,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\BoundedStatusPoller.cs" Link="Polling\BoundedStatusPoller.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelDownloadStatusPolicy.cs" Link="Polling\ModelDownloadStatusPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelDownloadPresentationPolicy.cs" Link="ModelHub\ModelDownloadPresentationPolicy.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\CorporateLocalImportEvidence.cs" Link="ModelHub\CorporateLocalImportEvidence.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelDownloadSettingsPolicy.cs" Link="ModelHub\ModelDownloadSettingsPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DiscoveryPolicyPresenter.cs" Link="ModelHub\DiscoveryPolicyPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CoreDiscoveryPolicyClient.cs" Link="ModelHub\CoreDiscoveryPolicyClient.cs" />

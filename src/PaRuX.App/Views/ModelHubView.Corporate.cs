@@ -140,18 +140,21 @@ namespace PaRuX.Views
 
                 var file = new FileInfo(chosen.Path);
                 if (!file.Exists) throw new FileNotFoundException("The selected file is not accessible.", chosen.Path);
-                if (!CorporateModelImportPolicy.IsAcceptableModel(file.Name, file.Length)
+                string selectedName = file.Name;
+                long selectedBytes = file.Length;
+                string managedDirectory = Path.Combine(PaRuXDataRoot.Path, "models");
+                if (!CorporateModelImportPolicy.IsAcceptableModel(selectedName, selectedBytes)
                     || !CorporateModelImportPolicy.HasGgufHeader(file.FullName))
                     throw new InvalidDataException("Choose a genuine text GGUF model, not a projector, empty file or renamed file.");
 
                 var confirm = new ContentDialog
                 {
                     XamlRoot = XamlRoot,
-                    Title = it ? "Importare " + file.Name + "?" : "Import " + file.Name + "?",
+                    Title = it ? "Importare " + selectedName + "?" : "Import " + selectedName + "?",
                     Content = (it
                         ? "PaRuX copierà il modello nella propria libreria portatile. Occorrono "
                         : "PaRuX will copy this model into its portable library. It needs ")
-                        + Math.Ceiling(file.Length / (1024d * 1024)) + " MiB"
+                        + Math.Ceiling(selectedBytes / (1024d * 1024)) + " MiB"
                         + (it ? " aggiuntivi. Il file originale non viene modificato."
                               : " of additional space. The original file is not changed."),
                     PrimaryButtonText = it ? "Importa e usa per Chat" : "Import and use for Chat",
@@ -165,25 +168,28 @@ namespace PaRuX.Views
                 status.Text = it ? "Importazione in corso…" : "Importing model…";
                 ManagedModelInfo imported = await ModelDownloadClient.Current.ImportManagedModelAsync(
                     new ImportManagedModelRequest { SourcePath = file.FullName }, CancellationToken.None);
+                if (CorporateLocalImportEvidence.MatchImport(selectedName, selectedBytes, managedDirectory, imported)
+                    is not { } exact)
+                {
+                    status.Text = it
+                        ? "Non è stato possibile confermare l'importazione. Nessuna assegnazione alla Chat è stata richiesta. Controlla la libreria prima di riprovare."
+                        : "The import could not be confirmed. No Chat assignment was requested. Check the library before retrying.";
+                    return;
+                }
+
                 if (action == ContentDialogResult.Primary)
                 {
+                    var assignment = CorporateLocalImportEvidence.ChatAssignment.Unconfirmed;
                     try
                     {
-                        await ModelRolesClient.Current.SetRoleAsync("standard", imported.FilePath, CancellationToken.None);
-                        status.Text = (it ? "Importato e assegnato alla Chat: " : "Imported and assigned to Chat: ")
-                            + imported.FileName + (it ? ". Il modello sarà caricato quando necessario."
-                                                      : ". It loads when needed.");
+                        ModelRoleStatus confirmed = await ModelRolesClient.Current.SetRoleAsync("standard", exact.ManagedPath, CancellationToken.None);
+                        assignment = CorporateLocalImportEvidence.CheckChatAssignment(exact, confirmed);
                     }
-                    catch (Exception ex)
-                    {
-                        Log.Write("Corporate model role assignment: " + ex.GetType().Name);
-                        status.Text = (it ? "Modello importato, ma non assegnato alla Chat: "
-                                          : "Model imported, but not assigned to Chat: ")
-                            + UserFailureRecoveryMapper.Map(ex, "Role assignment failed").FormatStatusLine();
-                    }
+                    catch (Exception ex) { Log.Write("Corporate model role assignment: " + ex.GetType().Name); }
+                    status.Text = CorporateLocalImportEvidence.DescribeAssignment(exact, assignment, it);
                 }
                 else
-                    status.Text = (it ? "Modello importato: " : "Model imported: ") + imported.FileName;
+                    status.Text = (it ? "Modello importato: " : "Model imported: ") + exact.FileName;
                 await RefreshAllAsync();
             }
             catch (Exception ex)
