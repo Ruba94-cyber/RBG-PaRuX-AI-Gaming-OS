@@ -1,3 +1,15 @@
+## 2026-12-10 -- Bind large PDF checkpoint recovery to its extraction recipe
+
+- This commit (base `85a2669`) keeps an exact chunking, OCR
+  and pinned embedding recipe with the private checkpoint. A changed
+  or older unpublished recipe restarts from page one, preserving
+  the prior searchable version. Batches and final replacement
+  check the exact private state; vectors are attributed to the
+  pinned identity rather than a later active wrapper.
+- Five explicitly named source-linked SQLite and embedding
+  admission cases and seven plan contracts passed. Full PDF
+  decoder, native OCR, live model and Windows UI: NOT RUN.
+
 ## 2026-12-10 -- Support bounded multiline SSE in the native Ollama path
 
 - This commit (base `1b018a6`) sends native physically framed

@@ -32,6 +32,13 @@ public sealed class SwitchableEmbedder : IRetrievalEmbeddingProvider
     }
 
     public IRetrievalEmbeddingProvider Inner => _resolve();
+
+    internal IRetrievalEmbeddingProvider? AvailablePinnedProvider()
+    {
+        if (_keywordOnly()) return null;
+        var provider = _resolve();
+        return provider.IsAvailable && !_keywordOnly() ? provider : null;
+    }
     public RetrievalEmbeddingIdentity Identity => _resolve().Identity;
     public bool IsAvailable => !_keywordOnly() && _resolve().IsAvailable;
     public float RelevanceThreshold => _resolve().RelevanceThreshold;

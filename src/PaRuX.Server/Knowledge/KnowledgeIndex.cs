@@ -260,6 +260,7 @@ CREATE INDEX IF NOT EXISTS ix_kn_pdf_stage_source ON kn_pdf_staging(source_id,pa
             catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
             try { Exec(c, "ALTER TABLE kn_pdf_progress ADD COLUMN ocr_mode INTEGER NOT NULL DEFAULT 0;"); }
             catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
+            EnsurePdfCheckpointRecipeColumn(c);
             try
             {
                 Exec(c, @"
@@ -902,33 +903,38 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
         }
     }
 
-    private IEnumerable<(string text, long offset)> Split(string text)
+    private IEnumerable<(string text, long offset)> Split(string text) =>
+        Split(text, _options.ChunkChars, _options.ChunkOverlap);
+
+    private static IEnumerable<(string text, long offset)> Split(string text, int chunkChars, int chunkOverlap)
     {
         if (string.IsNullOrWhiteSpace(text)) yield break;
-        int step = Math.Max(1, _options.ChunkChars - _options.ChunkOverlap);
+        int step = Math.Max(1, chunkChars - chunkOverlap);
         for (int pos = 0; pos < text.Length; pos += step)
         {
-            int len = Math.Min(_options.ChunkChars, text.Length - pos);
+            int len = Math.Min(chunkChars, text.Length - pos);
             yield return (text.Substring(pos, len), pos);
             if (pos + len >= text.Length) yield break;
         }
     }
 
-    private IReadOnlyList<float[]?> Embed(List<string> texts)
+    private IReadOnlyList<float[]?> Embed(List<string> texts) => Embed(texts, _embedder);
+
+    private IReadOnlyList<float[]?> Embed(List<string> texts, IRetrievalEmbeddingProvider? provider)
     {
         var result = new List<float[]?>(texts.Count);
-        if (!_options.EmbedChunks || _embedder is not { IsAvailable: true } || texts.Count == 0)
+        if (!_options.EmbedChunks || provider is not { IsAvailable: true } || texts.Count == 0)
             return Enumerable.Repeat<float[]?>(null, texts.Count).ToList();
         for (int i = 0; i < texts.Count; i += _options.EmbedBatchSize)
         {
             var batch = texts.Skip(i).Take(_options.EmbedBatchSize).ToList();
             try
             {
-                IReadOnlyList<float[]?> v = _embedder.TryEmbedBatch(batch);
+                IReadOnlyList<float[]?> v = provider.TryEmbedBatch(batch);
                 if (v.Count != batch.Count) v = batch.Select(_ => (float[]?)null).ToList();
                 foreach (float[]? x in v)
                 {
-                    result.Add(x != null && x.Length == _embedder.Identity.Dimensions && x.All(float.IsFinite) ? x : null);
+                    result.Add(x != null && x.Length == provider.Identity.Dimensions && x.All(float.IsFinite) ? x : null);
                 }
             }
             catch (Exception) { result.AddRange(batch.Select(_ => (float[]?)null)); }

@@ -24,7 +24,6 @@ public sealed partial class KnowledgeIndex
     private const int PdfChunksPerPromotion = 256;
     private const int PdfMaximumCharactersPerPage = 250_000;
 
-    private sealed record PdfCheckpoint(int NextPage, int NextOrdinal, int EmptyPages);
     private sealed record PdfStagedChunk(int Ordinal, int Page, long Offset, string Text, float[]? Vector);
     private sealed record LargePdfIndexResult(int TotalPages, int EmptyPages);
 
@@ -40,85 +39,22 @@ public sealed partial class KnowledgeIndex
         catch { return false; } // Let the usual extractor report an unreadable PDF.
     }
 
-    private PdfCheckpoint GetOrCreatePdfCheckpoint(string sourceId, string path, string hash, int pages, bool ocrMode)
-    {
-        lock (_gate)
-        {
-            using SqliteConnection db = Open();
-            using SqliteTransaction tx = db.BeginTransaction();
-            using SqliteCommand read = db.CreateCommand();
-            read.Transaction = tx;
-            read.CommandText = @"SELECT hash,total_pages,next_page,next_ord,empty_pages,ocr_mode
-FROM kn_pdf_progress WHERE source_id=$s AND path=$p;";
-            read.Parameters.AddWithValue("$s", sourceId);
-            read.Parameters.AddWithValue("$p", path);
-            string? previousHash = null;
-            int previousTotal = 0;
-            PdfCheckpoint? checkpoint = null;
-            using (SqliteDataReader cursor = read.ExecuteReader())
-            {
-                if (cursor.Read())
-                {
-                    previousHash = cursor.GetString(0);
-                    previousTotal = cursor.GetInt32(1);
-                    checkpoint = new PdfCheckpoint(cursor.GetInt32(2), cursor.GetInt32(3), cursor.GetInt32(4));
-                }
-            }
-            bool previousOcr = false;
-            // An old checkpoint cannot be reused with different OCR settings:
-            // otherwise skipped pages would silently persist after enabling OCR.
-            if (checkpoint != null)
-                previousOcr = CheckStageOcrMode(db, tx, sourceId, path);
-            if (checkpoint != null && previousHash == hash && previousTotal == pages
-                && previousOcr == ocrMode)
-            {
-                tx.Commit();
-                return checkpoint;
-            }
-            // A changed PDF invalidates staged bytes, never the previously
-            // published version in kn_files.
-            ExecPdf(db, tx, "DELETE FROM kn_pdf_staging WHERE source_id=$s AND path=$p;", sourceId, path);
-            ExecPdf(db, tx, "DELETE FROM kn_pdf_progress WHERE source_id=$s AND path=$p;", sourceId, path);
-            ExecPdf(db, tx, @"INSERT INTO kn_pdf_progress
-(source_id,path,hash,total_pages,next_page,next_ord,empty_pages,ocr_mode)
-VALUES($s,$p,$h,$n,1,0,0," + (ocrMode ? "1" : "0") + ");", sourceId, path, hash, pages);
-            tx.Commit();
-            return new PdfCheckpoint(1, 0, 0);
-        }
-    }
-
-    private static bool CheckStageOcrMode(SqliteConnection db, SqliteTransaction tx,
-        string sourceId, string path)
-    {
-        using SqliteCommand command = db.CreateCommand();
-        command.Transaction = tx;
-        command.CommandText = "SELECT ocr_mode FROM kn_pdf_progress WHERE source_id=$s AND path=$p;";
-        command.Parameters.AddWithValue("$s", sourceId);
-        command.Parameters.AddWithValue("$p", path);
-        return Convert.ToInt32(command.ExecuteScalar()) != 0;
-    }
-
-    private static void ExecPdf(SqliteConnection db, SqliteTransaction tx, string sql,
-        string sourceId, string path, string? hash = null, int pages = 0)
-    {
-        using SqliteCommand command = db.CreateCommand();
-        command.Transaction = tx;
-        command.CommandText = sql;
-        command.Parameters.AddWithValue("$s", sourceId);
-        command.Parameters.AddWithValue("$p", path);
-        if (hash != null) command.Parameters.AddWithValue("$h", hash);
-        if (sql.Contains("$n", StringComparison.Ordinal)) command.Parameters.AddWithValue("$n", pages);
-        command.ExecuteNonQuery();
-    }
-
     private PdfCheckpoint StagePdfPages(string sourceId, string path,
-        PdfCheckpoint previous, int nextPage, int emptyInBatch, List<(int page, long offset, string text)> passages)
+        PdfCheckpoint previous, int nextPage, int emptyInBatch, List<(int page, long offset, string text)> passages,
+        IRetrievalEmbeddingProvider? provider, RetrievalEmbeddingIdentity? identity, string hash,
+        int totalPages, string recipe, CancellationToken ct)
     {
-        IReadOnlyList<float[]?> vectors = Embed(passages.Select(p => p.text).ToList());
+        ct.ThrowIfCancellationRequested();
+        if (provider?.Identity != identity) throw PdfRecipeChanged();
+        IReadOnlyList<float[]?> vectors = Embed(passages.Select(p => p.text).ToList(), provider);
+        if (provider?.Identity != identity) throw PdfRecipeChanged();
         lock (_gate)
         {
+            ct.ThrowIfCancellationRequested();
             using SqliteConnection db = Open();
             using SqliteTransaction tx = db.BeginTransaction();
+            if (!PdfCheckpointIsCurrent(db, tx, sourceId, path, hash, totalPages, recipe, previous))
+                throw PdfRecipeChanged();
             using SqliteCommand insert = db.CreateCommand();
             insert.Transaction = tx;
             insert.CommandText = @"INSERT INTO kn_pdf_staging
@@ -152,6 +88,7 @@ WHERE source_id=$s AND path=$p;";
             advance.Parameters.AddWithValue("$p", path);
             if (advance.ExecuteNonQuery() != 1)
                 throw new InvalidDataException("Large PDF staging identity disappeared while indexing.");
+            ct.ThrowIfCancellationRequested();
             tx.Commit();
             return new PdfCheckpoint(nextPage, previous.NextOrdinal + passages.Count,
                 previous.EmptyPages + emptyInBatch);
@@ -169,10 +106,8 @@ WHERE source_id=$s AND path=$p;";
         int totalPages = pdf.NumberOfPages;
         if (totalPages == 0)
             throw new InvalidDataException("Large PDF contains no pages.");
-        PdfCheckpoint state = GetOrCreatePdfCheckpoint(sourceId, path, hash, totalPages, ocrMode);
         var pending = new List<(int page, long offset, string text)>();
         var blankPages = new List<int>();
-        int processed = 0, currentPage = state.NextPage - 1;
 
         // OCR stays strictly opt-in. Only pages whose embedded text layer is
         // empty are rendered and recognised; each Windows OCR call is bounded
@@ -191,6 +126,25 @@ WHERE source_id=$s AND path=$p;";
             throw new OperationCanceledException(ex.Message, ex, ct);
         }
         catch (Exception) { ocr = null; } // Bad OCR availability cannot block readable PDF text.
+        IRetrievalEmbeddingProvider? ObserveProvider() => !_options.EmbedChunks ? null
+            : _embedder is SwitchableEmbedder switchable ? switchable.AvailablePinnedProvider()
+            : _embedder is { IsAvailable: true } available ? available : null;
+
+        var extractionOptions = _options;
+        int chunkChars = extractionOptions.ChunkChars, chunkOverlap = extractionOptions.ChunkOverlap;
+        var pinnedProvider = ObserveProvider();
+        RetrievalEmbeddingIdentity? pinnedIdentity = pinnedProvider?.Identity;
+        string recipe = PdfCheckpointRecipe(chunkChars, chunkOverlap, ocr?.Name,
+            limits.OcrLanguage, pinnedIdentity);
+        PdfCheckpoint state = GetOrCreatePdfCheckpoint(sourceId, path, hash, totalPages, ocrMode, recipe, ct);
+        int processed = 0, currentPage = state.NextPage - 1;
+
+        void CheckProvider()
+        {
+            if (ObserveProvider()?.Identity != pinnedIdentity)
+                throw PdfRecipeChanged();
+        }
+
         KnowledgeResourcePlan? resourcePlan = _options.Plan;
         var memoryBudget = resourcePlan == null ? null
             : new MemoryBudgetGuard(resourcePlan.ManagedMemoryBudgetBytes);
@@ -216,7 +170,7 @@ WHERE source_id=$s AND path=$p;";
                         if (text.Length > PdfMaximumCharactersPerPage)
                             throw new InvalidDataException("OCR text of PDF page " + number
                                 + " is larger than the per-page memory limit.");
-                        foreach ((string chunk, long offset) in Split(text))
+                        foreach ((string chunk, long offset) in Split(text, chunkChars, chunkOverlap))
                             pending.Add((number, offset, chunk));
                         stillBlank--;
                     }
@@ -233,7 +187,9 @@ WHERE source_id=$s AND path=$p;";
             }
             pending.Sort((a, b) => a.page != b.page
                 ? a.page.CompareTo(b.page) : a.offset.CompareTo(b.offset));
-            state = StagePdfPages(sourceId, path, state, currentPage + 1, stillBlank, pending);
+            CheckProvider();
+            state = StagePdfPages(sourceId, path, state, currentPage + 1, stillBlank, pending, pinnedProvider, pinnedIdentity,
+                hash, totalPages, recipe, ct);
             pending.Clear();
             blankPages.Clear();
             processed = 0;
@@ -276,7 +232,7 @@ WHERE source_id=$s AND path=$p;";
                     + " has more than 250,000 extracted characters. Content was not silently truncated.");
             if (extracted.Length == 0) blankPages.Add(currentPage);
             else
-                foreach ((string text, long offset) in Split(extracted))
+                foreach ((string text, long offset) in Split(extracted, chunkChars, chunkOverlap))
                     pending.Add((currentPage, offset, text));
             processed++;
             if (processed == PdfPagesPerCheckpoint) FlushCheckpoint();
@@ -312,9 +268,14 @@ WHERE source_id=$s AND path=$p;";
         progress?.Report(snap("running", Path.GetFileName(path)
             + " · publishing verified search index (previous complete version remains searchable)"));
         WaitForPdfWork(control, ct);
-        PromotePdf(sourceId, path, info, ticks, hash, duplicateOf, existingId, state, totalPages, ocrMode, ct);
+        CheckProvider();
+        PromotePdf(sourceId, path, info, ticks, hash, duplicateOf, existingId, state, totalPages, ocrMode,
+            recipe, pinnedIdentity?.StableKey, ct);
         return new LargePdfIndexResult(totalPages, state.EmptyPages);
     }
+
+    private static InvalidDataException PdfRecipeChanged() =>
+        new("The PDF checkpoint or its embedding settings changed. Restart indexing to use the current settings.");
 
     private static void WaitForPdfWork(IndexControl? control, CancellationToken ct)
     {
@@ -325,13 +286,15 @@ WHERE source_id=$s AND path=$p;";
 
     private void PromotePdf(string sourceId, string path, FileInfo info, long ticks,
         string hash, long? duplicateOf, long? existingId, PdfCheckpoint state,
-        int totalPages, bool ocrMode, CancellationToken ct)
+        int totalPages, bool ocrMode, string recipe, string? embeddingKey, CancellationToken ct)
     {
         lock (_gate)
         {
             ct.ThrowIfCancellationRequested();
             using SqliteConnection db = Open();
             using SqliteTransaction tx = db.BeginTransaction();
+            if (!PdfCheckpointIsCurrent(db, tx, sourceId, path, hash, totalPages, recipe, state))
+                throw PdfRecipeChanged();
             // This single commit keeps old content searchable until the complete
             // replacement (chunks AND FTS) is durable.
             if (existingId.HasValue)
@@ -368,7 +331,7 @@ SELECT last_insert_rowid();";
             long fileId = (long)insertFile.ExecuteScalar()!;
             int ord = 0;
             InsertPdfIndexedChunk(db, tx, fileId, ord++, "File: " + Path.GetFileName(path),
-                new DocumentPosition(Heading: "file name"), null);
+                new DocumentPosition(Heading: "file name"), null, null);
             int last = -1;
             while (true)
             {
@@ -395,7 +358,7 @@ WHERE source_id=$s AND path=$p AND ord>$last ORDER BY ord LIMIT $n;";
                     ct.ThrowIfCancellationRequested();
                     InsertPdfIndexedChunk(db, tx, fileId, ord++, chunk.Text,
                         new DocumentPosition(Page: chunk.Page, CharOffset: chunk.Offset),
-                        chunk.Vector);
+                        chunk.Vector, embeddingKey);
                     last = chunk.Ordinal;
                 }
             }
@@ -407,7 +370,7 @@ WHERE source_id=$s AND path=$p AND ord>$last ORDER BY ord LIMIT $n;";
     }
 
     private void InsertPdfIndexedChunk(SqliteConnection db, SqliteTransaction tx,
-        long fileId, int ordinal, string text, DocumentPosition pos, float[]? vector)
+        long fileId, int ordinal, string text, DocumentPosition pos, float[]? vector, string? embeddingKey)
     {
         using SqliteCommand command = db.CreateCommand();
         command.Transaction = tx;
@@ -422,7 +385,7 @@ SELECT last_insert_rowid();";
         command.Parameters.AddWithValue("$pg", (object?)pos.Page ?? DBNull.Value);
         command.Parameters.AddWithValue("$offset", pos.CharOffset);
         command.Parameters.AddWithValue("$v", vector == null ? DBNull.Value : ToBlob(vector));
-        command.Parameters.AddWithValue("$ek", vector == null || _embedder == null ? DBNull.Value : _embedder.Identity.StableKey);
+        command.Parameters.AddWithValue("$ek", vector == null || embeddingKey is null ? DBNull.Value : embeddingKey);
         long id = (long)command.ExecuteScalar()!;
         if (!_hasFts5) return;
         using SqliteCommand lex = db.CreateCommand();
