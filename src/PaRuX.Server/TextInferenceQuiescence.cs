@@ -25,7 +25,14 @@ public static class TextInferenceQuiescence
     // runtimes without a key keep using the plain client above, which never carries the key.
     private static readonly HttpClient KeyedHttp = new(ManagedRuntimePeers.CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
 
-    public static async Task WaitForIdleAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    public static Task WaitForIdleAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
+        WaitForObservedIdleAsync(timeout, ProbeAsync, HasPositiveBusyEvidenceAsync,
+            static () => MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0, cancellationToken);
+
+    internal static async Task WaitForObservedIdleAsync(TimeSpan timeout,
+        Func<CancellationToken, Task<SlotProbe>> readSlots,
+        Func<CancellationToken, Task<bool>> hasPositiveBusyEvidence,
+        Func<bool> hasActiveCoreReaders, CancellationToken cancellationToken)
     {
         if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
         DateTime deadline = DateTime.UtcNow + timeout;
@@ -34,23 +41,28 @@ public static class TextInferenceQuiescence
         while (DateTime.UtcNow < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            SlotProbe probe = await ProbeAsync(cancellationToken).ConfigureAwait(false);
+            SlotProbe probe = await readSlots(cancellationToken).ConfigureAwait(false);
             switch (probe.State)
             {
                 case SlotState.TextServerAbsent:
                     return;
+                case SlotState.Malformed:
+                    // An explicit but contradictory slot table is not an
+                    // unsupported endpoint, and a quiet CPU cannot corroborate it.
+                    throw new TextRuntimeStateUnavailableException(
+                        "The managed text runtime returned malformed slot processing state; no idle observation was established.");
                 case SlotState.Unsupported when probe.ServerResponded:
                     // The server answered but exposes no trustworthy slot table (endpoint disabled,
                     // older/optimised launch profile, router without /slots). PaRuX's own request
                     // leases are the authoritative record of PaRuX-originated work, so absence of
                     // slot data alone is not a reason to refuse. Wait for those leases to drain and
                     // refuse only on positive evidence that something else is generating.
-                    if (MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0)
+                    if (hasActiveCoreReaders())
                     {
                         observedBusy = true;
                         break;
                     }
-                    if (await HasPositiveBusyEvidenceAsync(cancellationToken).ConfigureAwait(false))
+                    if (await hasPositiveBusyEvidence(cancellationToken).ConfigureAwait(false))
                     {
                         observedBusy = true;
                         break;
@@ -173,6 +185,8 @@ public static class TextInferenceQuiescence
             {
                 SlotProbe child = await ProbeSlotsEndpointAsync(
                     "http://127.0.0.1:" + port + "/slots", port, cancellationToken).ConfigureAwait(false);
+                if (child.State == SlotState.Malformed)
+                    return new SlotProbe(SlotState.Malformed, 0, 0);
                 if (child.State is SlotState.Unsupported or SlotState.TextServerAbsent)
                     return new SlotProbe(SlotState.Unsupported, totalSlots, totalProcessing);
                 totalSlots += child.Slots;
@@ -230,7 +244,7 @@ public static class TextInferenceQuiescence
         }
         catch (JsonException)
         {
-            return new SlotProbe(SlotState.Unsupported, 0, 0, ServerResponded: true);
+            return new SlotProbe(SlotState.Malformed, 0, 0, ServerResponded: true);
         }
     }
 
@@ -268,24 +282,49 @@ public static class TextInferenceQuiescence
         return await Http.GetAsync(endpoint, token).ConfigureAwait(false);
     }
 
+    private const int MaximumObservedSlots = 128;
+
     internal static SlotProbe ParseSlots(JsonElement root)
     {
-        if (root.ValueKind != JsonValueKind.Array)
+        if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() == 0)
             return new SlotProbe(SlotState.Unsupported, 0, 0);
+        if (root.GetArrayLength() > MaximumObservedSlots)
+            return Malformed();
 
+        Span<int> seen = stackalloc int[MaximumObservedSlots];
         int slots = 0;
         int processing = 0;
         foreach (JsonElement item in root.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.Object) continue;
-            slots++;
-            if (!item.TryGetProperty("is_processing", out JsonElement processingElement)
-                || processingElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                return new SlotProbe(SlotState.Unsupported, slots, processing);
-            if (processingElement.GetBoolean()) processing++;
+            if (item.ValueKind != JsonValueKind.Object) return Malformed();
+            int? id = null;
+            bool? isProcessing = null;
+            foreach (JsonProperty property in item.EnumerateObject())
+            {
+                if (property.NameEquals("id"))
+                {
+                    if (id.HasValue || property.Value.ValueKind != JsonValueKind.Number
+                        || !property.Value.TryGetInt32(out int reported) || reported < 0)
+                        return Malformed();
+                    id = reported;
+                }
+                else if (property.NameEquals("is_processing"))
+                {
+                    if (isProcessing.HasValue || property.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        return Malformed();
+                    isProcessing = property.Value.GetBoolean();
+                }
+            }
+
+            // A valid quiet row cannot mask an invalid or repeated slot.
+            if (id is not int unique || !isProcessing.HasValue || seen[..slots].Contains(unique))
+                return Malformed();
+            seen[slots++] = unique;
+            if (isProcessing.Value) processing++;
         }
-        if (slots == 0) return new SlotProbe(SlotState.Unsupported, 0, 0);
         return new SlotProbe(processing == 0 ? SlotState.Idle : SlotState.Busy, slots, processing);
+
+        static SlotProbe Malformed() => new(SlotState.Malformed, 0, 0, ServerResponded: true);
     }
 
     private static Func<int, IReadOnlyList<int>>? _listenerOwnerReader;
@@ -362,7 +401,8 @@ public static class TextInferenceQuiescence
         TextServerAbsent,
         Idle,
         Busy,
-        Unsupported
+        Unsupported,
+        Malformed
     }
 
     internal sealed record SlotProbe(SlotState State, int Slots, int Processing, bool ServerResponded = false);

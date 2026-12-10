@@ -1,3 +1,12 @@
+## 2026-12-10 -- Refuse malformed text-runtime slot evidence
+
+- This commit (base `eeb4485`) requires unique, bounded slot IDs
+  and one Boolean processing field per row. A contradictory table
+  is distinct from an unsupported endpoint and cannot certify idle.
+- Sixteen named direct Roslyn checks and seven plan contracts
+  passed. No process or model was started; native ownership,
+  unload, transport and physical VRAM measurement: NOT RUN.
+
 ## 2026-12-10 -- Check the exact scheduled run before Stop in Desktop
 
 - This commit (base `ec38d1b`) makes an existing read-only exact

@@ -32,28 +32,63 @@ public sealed class TextInferenceQuiescenceTests
         Assert.Equal(1, probe.Processing);
     }
 
-    [Fact]
-    public void Missing_processing_state_fails_closed()
+    [Theory]
+    [InlineData("[{\"id\":0,\"is_processing\":false},{\"id\":1}]")]
+    [InlineData("[null]")]
+    [InlineData("[{\"id\":0,\"is_processing\":false},null]")]
+    [InlineData("[{\"id\":0,\"is_processing\":true,\"is_processing\":false}]")]
+    [InlineData("[{\"id\":0,\"is_processing\":true,\"is_\\u0070rocessing\":false}]")]
+    [InlineData("[{\"id\":0,\"is_processing\":false},{\"id\":0,\"is_processing\":false}]")]
+    [InlineData("[{\"id\":0,\"id\":1,\"is_processing\":false}]")]
+    [InlineData("[{\"id\":-1,\"is_processing\":false}]")]
+    [InlineData("[{\"id\":0,\"is_processing\":\"false\"}]")]
+    public void Malformed_reported_slots_cannot_be_a_positive_idle_observation(string json)
     {
-        using JsonDocument document = JsonDocument.Parse(
-            "[{\"id\":0,\"is_processing\":false},{\"id\":1}]");
-
+        using JsonDocument document = JsonDocument.Parse(json);
         TextInferenceQuiescence.SlotProbe probe = TextInferenceQuiescence.ParseSlots(document.RootElement);
 
-        Assert.Equal(TextInferenceQuiescence.SlotState.Unsupported, probe.State);
+        Assert.Equal(TextInferenceQuiescence.SlotState.Malformed, probe.State);
+        Assert.True(probe.ServerResponded);
+        Assert.Equal(0, probe.Slots);
     }
 
     [Theory]
     [InlineData("{}")]
     [InlineData("[]")]
-    [InlineData("[null]")]
-    public void Untrustworthy_slot_shapes_fail_closed(string json)
+    public void Unsupported_slot_shapes_do_not_supply_positive_idle_evidence(string json)
     {
         using JsonDocument document = JsonDocument.Parse(json);
 
         TextInferenceQuiescence.SlotProbe probe = TextInferenceQuiescence.ParseSlots(document.RootElement);
 
         Assert.Equal(TextInferenceQuiescence.SlotState.Unsupported, probe.State);
+    }
+
+    [Fact]
+    public void Oversized_slot_table_has_no_partial_idle_evidence()
+    {
+        string json = "[" + string.Join(",", Enumerable.Range(0, 129).Select(id =>
+            "{\"id\":" + id + ",\"is_processing\":false}")) + "]";
+        using JsonDocument document = JsonDocument.Parse(json);
+        Assert.Equal(TextInferenceQuiescence.SlotState.Malformed, TextInferenceQuiescence.ParseSlots(document.RootElement).State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Idle_admission_distinguishes_malformed_from_unsupported_without_transport(bool malformed)
+    {
+        int fallbackCalls = 0;
+        var state = malformed ? TextInferenceQuiescence.SlotState.Malformed : TextInferenceQuiescence.SlotState.Unsupported;
+        Task Wait() => TextInferenceQuiescence.WaitForObservedIdleAsync(TimeSpan.FromSeconds(1),
+            _ => Task.FromResult(new TextInferenceQuiescence.SlotProbe(state, 0, 0, ServerResponded: true)),
+            _ => { fallbackCalls++; return Task.FromResult(false); }, () => false, CancellationToken.None);
+
+        if (malformed)
+            await Assert.ThrowsAsync<TextRuntimeStateUnavailableException>(Wait);
+        else
+            await Wait();
+        Assert.Equal(malformed ? 0 : 1, fallbackCalls);
     }
 
     private static int FreePort()
