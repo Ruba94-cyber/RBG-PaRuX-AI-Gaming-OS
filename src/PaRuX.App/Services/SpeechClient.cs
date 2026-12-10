@@ -12,6 +12,11 @@ namespace PaRuX.Services
 {
     public sealed record SpeechSynthesisArtifactResult(string FileName, double DurationSeconds, bool ArtifactRegistered, long? TtfaMilliseconds = null);
 
+    internal sealed class LocalSttFilesUnavailableException()
+        : LocalAiException("The compatible local speech-to-text files are unavailable.")
+    {
+    }
+
     public sealed class SpeechClient
     {
         public static SpeechClient Current { get; } = new SpeechClient();
@@ -195,8 +200,10 @@ namespace PaRuX.Services
             return new SpeechSynthesisArtifactResult("speech.wav", audio.DurationSeconds, artifact != null, observedTtfa);
         }
 
+        private const string TranscribePath = "/api/v1/speech/transcribe";
+
         public Task<TranscribeResponse> TranscribeAsync(string audioBase64, string fileName, CancellationToken ct) =>
-            SendAsync<TranscribeResponse>(HttpMethod.Post, "/api/v1/speech/transcribe",
+            SendAsync<TranscribeResponse>(HttpMethod.Post, TranscribePath,
                 new TranscribeRequest { AudioBase64 = audioBase64, FileName = fileName }, ct);
 
         private static async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
@@ -209,6 +216,9 @@ namespace PaRuX.Services
             if (!response.IsSuccessStatusCode)
             {
                 string detail = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                if (method == HttpMethod.Post && path == TranscribePath
+                    && SpeechTranscriptionFailure.IsLocalAssetsUnavailableResponse(response.StatusCode, detail))
+                    throw new LocalSttFilesUnavailableException();
                 throw new LocalAiException("Speech request failed (" + (int)response.StatusCode + "): " + detail);
             }
             T? value = await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct).ConfigureAwait(false);

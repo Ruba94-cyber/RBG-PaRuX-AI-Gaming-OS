@@ -1,3 +1,13 @@
+## 2026-12-10 -- Show local recovery guidance for a verified Parakeet refusal
+
+- This commit (base `87f3e49`) maps only the exact typed local
+  asset refusal to a bounded transcribe error contract. Settings
+  points to the existing manual file check without any retry,
+  download, activation or fallback.
+- Fifteen direct envelope cases and seven plan contracts passed;
+  C# contract, endpoint and UI syntax parsed. Native HTTP, WinUI
+  and inference: NOT RUN.
+
 ## 2026-12-10 -- Reopen one exact existing Goal task on the paired Android client
 
 - This commit (base `a12a108`) adds explicit read-only review by

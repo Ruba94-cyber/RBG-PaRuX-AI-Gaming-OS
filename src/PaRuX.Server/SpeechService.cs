@@ -737,5 +737,5 @@ else:
 internal sealed class LocalSttAssetsUnavailableException() : InvalidOperationException(
     "The compatible local speech-to-text model is unavailable. PaRuX does not download speech-to-text model files during inference.")
 {
-    internal const string Code = "local_stt_assets_unavailable";
+    internal const string Code = SpeechTranscriptionFailure.LocalAssetsUnavailable;
 }

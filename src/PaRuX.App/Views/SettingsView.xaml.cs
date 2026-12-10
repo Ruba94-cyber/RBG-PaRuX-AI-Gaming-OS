@@ -4390,6 +4390,12 @@ namespace PaRuX.Views
                 TranscribeResponse result = await SpeechClient.Current.TranscribeAsync(Convert.ToBase64String(bytes), file.Name, CancellationToken.None);
                 SttResult.Text = result.Text + (string.IsNullOrEmpty(result.LanguageDetected) ? string.Empty : T("\n\n(detected: ", "\n\n(rilevato: ") + result.LanguageDetected + ")");
             }
+            catch (LocalSttFilesUnavailableException)
+            {
+                SttResult.Visibility = Visibility.Visible;
+                SttResult.Text = T("The local Parakeet files are missing or could not be verified. Use Verify existing Parakeet files above to check your copy. This check does not download, install or activate a model.",
+                    "I file locali di Parakeet mancano o non è stato possibile verificarli. Usa Verifica i file Parakeet esistenti qui sopra per controllare la tua copia. La verifica non scarica, installa né attiva un modello.");
+            }
             catch (Exception ex)
             {
                 Log.Write("SttPick failed: " + ex.Message);

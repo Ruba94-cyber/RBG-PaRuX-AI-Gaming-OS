@@ -79,6 +79,34 @@ public sealed class SpeechWarmWorkerFramingTests
     }
 
     [Theory]
+    [InlineData(503, """{"error":"Unavailable.","code":"local_stt_assets_unavailable"}""", true)]
+    [InlineData(503, """{"code":"local_stt_assets_unavailable","error":"Unavailable."}""", true)]
+    [InlineData(503, """{"error":"Legacy unavailable without a code."}""", false)]
+    [InlineData(503, """{"error":"Unavailable.","code":"other"}""", false)]
+    [InlineData(409, """{"error":"Unavailable.","code":"local_stt_assets_unavailable"}""", false)]
+    [InlineData(503, """{"code":"local_stt_assets_unavailable"}""", false)]
+    [InlineData(503, """{"error":"Unavailable.","code":"local_stt_assets_unavailable","details":"extra"}""", false)]
+    [InlineData(503, """{"error":"Unavailable.","code":"other","code":"local_stt_assets_unavailable"}""", false)]
+    [InlineData(503, """{"error":{},"code":"local_stt_assets_unavailable"}""", false)]
+    [InlineData(503, """{"error":"Unavailable.","code":"LOCAL_STT_ASSETS_UNAVAILABLE"}""", false)]
+    [InlineData(503, """{"error":" ","code":"local_stt_assets_unavailable"}""", false)]
+    [InlineData(503, """[{"error":"Unavailable.","code":"local_stt_assets_unavailable"}]""", false)]
+    [InlineData(503, """{"error":"Unavailable","code":""", false)]
+    public void Only_a_bounded_exact_transcription_503_is_local_asset_unavailable(int status, string body, bool expected)
+    {
+        Assert.Equal(expected, PaRuX.Contracts.SpeechTranscriptionFailure.IsLocalAssetsUnavailableResponse(
+            (System.Net.HttpStatusCode)status, body));
+    }
+
+    [Fact]
+    public void An_oversized_transcription_failure_does_not_become_a_local_asset_refusal()
+    {
+        string body = "{\"code\":\"local_stt_assets_unavailable\",\"error\":\"" + new string('x', 512) + "\"}";
+        Assert.False(PaRuX.Contracts.SpeechTranscriptionFailure.IsLocalAssetsUnavailableResponse(
+            System.Net.HttpStatusCode.ServiceUnavailable, body));
+    }
+
+    [Theory]
     [InlineData("\n")]
     [InlineData("\r\n")]
     public async Task Readiness_and_multiple_responses_share_the_same_bounded_reader(string delimiter)

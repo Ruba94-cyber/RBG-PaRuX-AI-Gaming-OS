@@ -1,4 +1,35 @@
+using System.Net;
+using System.Text.Json;
+
 namespace PaRuX.Contracts;
+
+public static class SpeechTranscriptionFailure
+{
+    /// <summary>The compatible local files are missing or could not be verified safely.</summary>
+    public const string LocalAssetsUnavailable = "local_stt_assets_unavailable";
+
+    /// <summary>Recognize only the bounded local-asset refusal envelope from the transcription endpoint.</summary>
+    public static bool IsLocalAssetsUnavailableResponse(HttpStatusCode status, string? json)
+    {
+        if (status != HttpStatusCode.ServiceUnavailable || json is not { Length: > 0 and <= 512 })
+            return false;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(json, new()
+            {
+                AllowDuplicateProperties = false,
+                MaxDepth = 2
+            });
+            JsonElement root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Count() == 2
+                && root.TryGetProperty("code", out JsonElement code) && code.ValueKind == JsonValueKind.String
+                && code.GetString() == LocalAssetsUnavailable
+                && root.TryGetProperty("error", out JsonElement error) && error.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(error.GetString());
+        }
+        catch (JsonException) { return false; }
+    }
+}
 
 // ---- Speech: local STT (Parakeet-TDT-0.6B-v3) and TTS (Kokoro-82M) via a managed
 // ---- Python venv outside the repo, same arm's-length pattern as Training Lab. ----
