@@ -140,52 +140,59 @@ public sealed partial class RagStore
         IProgress<string>? progress,
         CancellationToken cancellationToken)
     {
+        bool GamingActive() => _managedProviderResolver!.GamingActive;
+        RequireManagedIndexingIdle(cancellationToken, GamingActive);
         ResolvedRetrievalEmbeddingProvider provider = await _managedProviderResolver!
             .ResolveEmbeddingAsync(cancellationToken).ConfigureAwait(false);
+        RequireManagedIndexingIdle(cancellationToken, GamingActive);
         var options = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true };
         List<string> diskFiles;
         try
         {
             diskFiles = Directory.EnumerateFiles(folderPath, "*", options)
-                .Where(DocumentTextExtractor.CanExtract)
+                .Where(file =>
+                {
+                    RequireManagedIndexingIdle(cancellationToken, GamingActive);
+                    return DocumentTextExtractor.CanExtract(file);
+                })
                 .ToList();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException and not UnavailableDuringGamingException)
         {
             throw new InvalidOperationException("Could not read folder " + folderPath + ": " + ex.Message);
         }
 
         var diskFileSet = new HashSet<string>(diskFiles, StringComparer.OrdinalIgnoreCase);
+        RequireManagedIndexingIdle(cancellationToken, GamingActive);
         RemoveDeletedFiles(sourceId, diskFileSet);
 
         int processed = 0;
         foreach (string file in diskFiles)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            // Gaming hard-off: stop between files (each file is replaced in one transaction, so what is already indexed
-            // stays valid and the next reindex resumes at the first file that still lacks vectors).
-            if (_managedProviderResolver!.GamingActive)
-                throw new UnavailableDuringGamingException(
-                    "Gaming Mode is active; indexing was paused. Files indexed so far are kept; re-run indexing after Gaming to finish.");
+            RequireManagedIndexingIdle(cancellationToken, GamingActive);
             processed++;
             progress?.Report(processed + " / " + diskFiles.Count + " · " + Path.GetFileName(file));
 
+            RequireManagedIndexingIdle(cancellationToken, GamingActive);
             string checksum;
             try { checksum = ComputeChecksum(file); }
             catch { continue; }
             if (!HasChangedForProvider(sourceId, file, checksum, provider)) continue;
 
+            RequireManagedIndexingIdle(cancellationToken, GamingActive);
             string text;
             try { text = await DocumentTextExtractor.ExtractAsync(file, cancellationToken).ConfigureAwait(false); }
             catch (OperationCanceledException) { throw; }
             catch { continue; }
+            RequireManagedIndexingIdle(cancellationToken, GamingActive);
             List<string> chunks = Chunk(text);
 
             // All inference stays outside the SQLite lock. Query instructions are never applied to
             // documents. When a promoted provider is active, retain MiniLM alongside it so any
             // SHA/runtime/VRAM fallback remains semantic rather than dropping to lexical-only.
             IReadOnlyList<float[]?> activeEmbeddings = await EmbedResolvedBatchAsync(
-                provider, chunks, cancellationToken, message => progress?.Report(message)).ConfigureAwait(false);
+                provider, chunks, cancellationToken, message => progress?.Report(message), GamingActive).ConfigureAwait(false);
+            RequireManagedIndexingIdle(cancellationToken, GamingActive);
             IReadOnlyList<float[]?> baselineEmbeddings = string.Equals(
                     provider.Identity.StableKey,
                     _embeddingProvider.Identity.StableKey,
@@ -193,9 +200,9 @@ public sealed partial class RagStore
                 ? activeEmbeddings
                 : EmbedBatchSafe(chunks);
 
-            cancellationToken.ThrowIfCancellationRequested();
+            RequireManagedIndexingIdle(cancellationToken, GamingActive);
             if (!PresentationChecksumStillMatches(file, checksum)) continue;
-            cancellationToken.ThrowIfCancellationRequested();
+            RequireManagedIndexingIdle(cancellationToken, GamingActive);
             ReplaceDocumentForProvider(
                 sourceId,
                 file,
@@ -205,6 +212,7 @@ public sealed partial class RagStore
                 provider.Identity,
                 baselineEmbeddings);
         }
+        RequireManagedIndexingIdle(cancellationToken, GamingActive);
         return GetStats(sourceId);
     }
 
@@ -252,18 +260,28 @@ WHERE c.document_id = $d
         }
     }
 
+    private static void RequireManagedIndexingIdle(CancellationToken cancellationToken, Func<bool>? gamingActive)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (gamingActive?.Invoke() == true)
+            throw new UnavailableDuringGamingException(
+                "Gaming Mode is active; indexing was paused. Files indexed so far are kept; re-run indexing after Gaming to finish.");
+    }
+
     internal static async Task<IReadOnlyList<float[]?>> EmbedResolvedBatchAsync(
         ResolvedRetrievalEmbeddingProvider provider,
         IReadOnlyList<string> chunks,
         CancellationToken cancellationToken,
-        Action<string>? notice = null)
+        Action<string>? notice = null,
+        Func<bool>? gamingActive = null)
     {
+        RequireManagedIndexingIdle(cancellationToken, gamingActive);
         if (chunks.Count == 0) return Array.Empty<float[]?>();
         if (!provider.IsAvailable) return Enumerable.Repeat<float[]?>(null, chunks.Count).ToList();
         var result = new List<float[]?>(chunks.Count);
         foreach (string[] batch in chunks.Chunk(128))
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            RequireManagedIndexingIdle(cancellationToken, gamingActive);
             IReadOnlyList<float[]?> vectors;
             try
             {
@@ -276,11 +294,13 @@ WHERE c.document_id = $d
             catch (UnavailableDuringGamingException) { throw; }
             catch (Exception ex)
             {
+                RequireManagedIndexingIdle(cancellationToken, gamingActive);
                 // The engine stayed unreachable after the bounded wait-and-restart: say so in plain words. This file keeps
                 // its text and its fallback vectors and is completed by the next run; the job itself does not fail.
                 if (ex is RetrievalEngineUnavailableException) notice?.Invoke(RetrievalEngineUnavailableException.Friendly);
                 vectors = Enumerable.Repeat<float[]?>(null, batch.Length).ToList();
             }
+            RequireManagedIndexingIdle(cancellationToken, gamingActive);
             if (vectors.Count != batch.Length)
                 vectors = Enumerable.Repeat<float[]?>(null, batch.Length).ToList();
             foreach (float[]? vector in vectors)

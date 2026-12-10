@@ -1,3 +1,19 @@
+## 2026-12-10 -- Stop admitting managed indexing work after a Gaming transition
+
+- This commit (base `dd6dc79`) samples Gaming before
+  resolver and scan admission, before deleting stale
+  entries, between extraction and embedding stages,
+  between embedding batches and before replacing each
+  document. A sampled transition reports a pause. This
+  is not an atomic gate, an in-flight runtime abort, or
+  evidence of released VRAM.
+- 13 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Isolated real
+  SQLite and synthetic text fixtures preserved the previous
+  searchable document; a baseline empty-scan case falsely
+  reported success. Two C# files parsed cleanly. Native
+  Gaming timing, runtime drain and hardware remain NOT RUN.
+
 ## 2026-12-10 -- Distinguish a local source selection from a linked account
 
 - This commit (base `f44fc05`) updates bilingual local
