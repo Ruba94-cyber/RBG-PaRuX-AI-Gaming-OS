@@ -1,3 +1,12 @@
+## 2026-12-10 -- Confirm exact Playnite pause ownership after resource yield
+
+- This commit (base `77e684e`) separates passive resource yield
+  from permission to pause the current game. It rechecks the
+  exact owned Playnite root, live game process and path, active
+  Gaming version and latest setting before recording authority.
+- Twelve named fake-host checks and seven plan contracts passed.
+  Native Playnite, real game, process pause and resume: NOT RUN.
+
 ## 2026-12-10 -- Choose a custom aspect ratio for a local Chat image crop
 
 - This commit (base `843af8b`) adds an explicit custom rectangle

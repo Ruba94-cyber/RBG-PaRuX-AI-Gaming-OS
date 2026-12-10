@@ -398,19 +398,23 @@ internal sealed class PlayniteSessionService : BackgroundService
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { failure = "Entering Gaming failed: " + ex.GetType().Name; }
 
-        lock (_gate)
+        if (version is long entered)
         {
-            if (version.HasValue)
+            lock (_gate)
             {
-                _drivenVersion = version;
+                _drivenVersion = entered;
                 _pendingYield = false;
                 _state = "yielded";
                 _lastError = null;
-                // Pause/resume is offered only for a game inside a Playnite tree that PaRuX itself started.
-                if (_launcher.PaRuXLaunched && result.Primary is { Path: not null } primary)
-                    _target.RegisterOwnedGame(primary.Pid, primary.StartUtc, primary.Path, version.Value);
-                return;
             }
+            // Yield tracks more than we may pause (e.g. store-launched games).
+            // Preserve the restore obligation even when a pause receipt is refused.
+            TryRegisterPauseOwner(result.Primary, entered, ct);
+            return;
+        }
+
+        lock (_gate)
+        {
             failure ??= "Gaming resources could not be released; AI was left as it was.";
             _lastError = failure;
             if (_attempts >= MaxAttempts)
@@ -424,6 +428,23 @@ internal sealed class PlayniteSessionService : BackgroundService
                 _nextAttempt = elapsed + Backoff[Math.Min(_attempts, Backoff.Length - 1)];
             }
         }
+    }
+
+    private void TryRegisterPauseOwner(TrackedProcess? game, long version, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || game is not { OwnedRoot: { } root, Path: { Length: > 0 } path }
+            || _launcher.OwnedIdentity != root || _target.ActiveSessionVersion != version)
+            return;
+
+        // Entering Gaming can await VRAM release. Confirm the same game
+        // process generation and path again, not a PID reused in the meantime.
+        ProcDetail? fresh = _source.Identify(game.Pid);
+        if (fresh is null || fresh.StartUtc != game.StartUtc
+            || !string.Equals(path, fresh.Path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            || _settings.Get() is not { AiYieldEnabled: true, Skipped: false }
+            || ct.IsCancellationRequested || _launcher.OwnedIdentity != root || _target.ActiveSessionVersion != version)
+            return;
+        _target.RegisterOwnedGame(game.Pid, game.StartUtc, path, version);
     }
 
     private async Task TryExitAsync(long version, TimeSpan elapsed, CancellationToken ct)

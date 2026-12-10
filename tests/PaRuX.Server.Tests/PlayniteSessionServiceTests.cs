@@ -12,6 +12,7 @@ internal sealed class FakeYieldTarget : IPlayniteYieldTarget
     public int EnterFailures, ExitFailures;
     public long NextVersion = 7;
     public bool EnterThrows;
+    public Action? OnEntered;
     public List<(int Pid, long Version)> Registered = new();
     public List<long> Cleared = new();
 
@@ -22,6 +23,7 @@ internal sealed class FakeYieldTarget : IPlayniteYieldTarget
         if (EnterFailures > 0) { EnterFailures--; return Task.FromResult<long?>(null); }
         CurrentState = "GamingLocal";
         ActiveSessionVersion = NextVersion;
+        OnEntered?.Invoke();
         return Task.FromResult<long?>(NextVersion);
     }
 
@@ -767,6 +769,74 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         _world.Add(200, 100, "game.exe", 10);
         await Run(10, 30);
         Assert.Empty(_target.Registered);   // Playnite was not started by PaRuX in this test
+    }
+
+    [Theory]
+    [InlineData("owned")]
+    [InlineData("owned-window-opening")]
+    [InlineData("store-child")]
+    [InlineData("same-pid-replacement")]
+    [InlineData("path-changed")]
+    [InlineData("unreadable")]
+    [InlineData("root-ended")]
+    [InlineData("version-changed")]
+    [InlineData("yield-disabled")]
+    public async Task Pause_receipt_requires_the_exact_live_owned_game_after_yield(string transition)
+    {
+        string playnite = Path.Combine(_dir, "Playnite.FullscreenApp.exe");
+        string game = Path.Combine(_dir, "NativeGame.exe");
+        File.WriteAllText(playnite, "fixture only; FakeHost never executes it");
+        var env = new FakeEnv();
+        env.Files.Add(playnite);
+        Assert.True(_settings.SetLocatedFolder(_dir));
+        var host = new FakeHost { FixtureStartUtc = FakeProcessWorld.T0 };
+        var launcher = new PlayniteLauncher(host, env, _ => true);
+        var component = new PlayniteLocator(env).Detect(_dir);
+        Assert.True(launcher.Launch(component, _settings.Get(), "console", null, explicitRequest: true).Ok);
+        var root = Assert.IsType<FakeHost.Proc>(host.Last);
+        var source = new FakeProcessWorld().Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite);
+        const int gamePid = 44;
+        if (transition == "store-child")
+            source.Add(43, 1, "steam.exe", 1).Add(gamePid, 43, "NativeGame.exe", 10, path: game);
+        else
+            source.Add(gamePid, root.Id, "NativeGame.exe", 10, window: transition != "owned-window-opening", path: game);
+        _target.OnEntered = () =>
+        {
+            switch (transition)
+            {
+                case "same-pid-replacement": source.Add(gamePid, root.Id, "NativeGame.exe", 14, path: game); break;
+                case "path-changed": source.Add(gamePid, root.Id, "NativeGame.exe", 10, path: game + ".other"); break;
+                case "unreadable": source.UnreadablePid = gamePid; break;
+                case "root-ended": root.ExitNow(); break;
+                case "version-changed": _target.ActiveSessionVersion = _target.NextVersion + 1; break;
+                case "yield-disabled":
+                    var settings = _settings.Get();
+                    settings.AiYieldEnabled = false;
+                    Assert.Null(_settings.Save(settings).Error);
+                    break;
+            }
+        };
+        var service = new PlayniteSessionService(_settings, new PlayniteLocator(env), launcher, source, _target,
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4)), () => _now, elapsedClock: () => _now - FakeProcessWorld.T0);
+        _now = FakeProcessWorld.T0.AddSeconds(10);
+        await service.TickAsync(default);
+        _now = FakeProcessWorld.T0.AddSeconds(14);
+        await service.TickAsync(default);
+
+        Assert.Equal(1, _target.EnterCalls); // Observational Gaming yield does not confer process ownership.
+        Assert.Equal("yielded", service.GetSession().State);
+        if (transition is "owned" or "owned-window-opening")
+            Assert.Equal((gamePid, _target.NextVersion), Assert.Single(_target.Registered));
+        else
+            Assert.Empty(_target.Registered);
+
+        source.UnreadablePid = null;
+        source.Remove(gamePid);
+        _now = FakeProcessWorld.T0.AddSeconds(16);
+        await service.TickAsync(default);
+        _now = FakeProcessWorld.T0.AddSeconds(25);
+        await service.TickAsync(default);
+        Assert.Equal(transition == "version-changed" ? 0 : 1, _target.ExitCalls);
     }
 
     [Fact]
