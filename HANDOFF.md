@@ -1,3 +1,14 @@
+## 2026-12-10 -- Preserve RAG citations when an identical copy appears during an incomplete scan
+
+- This commit (base `0aba9da`) requires positive absence
+  of the original path before a matching digest counts as
+  a move. A denied or incomplete subtree retains its
+  original row and citation; the visible copy is separate.
+- Five explicitly named private SQLite/filesystem checks and
+  seven plan contracts passed. Baseline reported one move
+  for the denied original. Two sources parsed. Native
+  Windows ACLs, shares and production watcher were NOT RUN.
+
 ## 2026-12-10 -- Stage explicit 3D export before replacing earlier output
 
 - This commit (base `8377eca`) closes the complete

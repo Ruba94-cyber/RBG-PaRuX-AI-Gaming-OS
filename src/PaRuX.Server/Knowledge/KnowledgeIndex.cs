@@ -467,13 +467,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (existing == null) withheldTarget = twinRefreshTarget;
             bool additiveTwin = existing == null && twin is { failed: false } &&
                 ArchiveExtractor.NeedsAdditiveLegacyRefresh(twin?.extractor, file, info.Length, limits, ct);
-            // Only an absent, same-source digest twin is a move; keep any live original independent.
-            bool twinClassificationIncomplete = twin is { } unresolved && IsUnclassified(unresolved.path, unclassifiedEntries);
-            var movedAdditiveTwin = additiveTwin && !twinClassificationIncomplete && twin is { } move
-                && !onDisk.Contains(move.path) && !File.Exists(move.path) ? twin : null;
+            // A digest match is not a move without positive absence evidence for the
+            // original path. File.Exists alone also returns false on denied access.
+            bool confirmedTwinMove = existing == null && twin is { } candidate
+                && !onDisk.Contains(candidate.path)
+                && !IsIncompleteObservation(candidate.path, failedDirs, unclassifiedEntries)
+                && IsConfirmedAbsent(candidate.path);
+            var movedAdditiveTwin = additiveTwin && confirmedTwinMove ? twin : null;
             if (twin is { failed: false } t && twinRefreshTarget == null && !additiveTwin)
             {
-                if (!twinClassificationIncomplete && existing == null && !File.Exists(t.path))
+                if (confirmedTwinMove)
                 {
                     Rename(t.id, file, info.Length, ticks);
                     renamed++;
@@ -736,6 +739,19 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         return false;
     }
 
+    private static bool IsIncompleteObservation(string path, List<string> failedDirs,
+        Dictionary<string, bool> unclassifiedEntries) =>
+        IsUnclassified(path, unclassifiedEntries)
+        || failedDirs.Any(dir => path.StartsWith(Path.EndsInDirectorySeparator(dir)
+            ? dir : dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsConfirmedAbsent(string path)
+    {
+        try { File.GetAttributes(path); return false; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
+    }
+
     private int RemoveMissing(string sourceId, HashSet<string> onDisk, List<string> failedDirs,
         Dictionary<string, bool> unclassifiedEntries)
     {
@@ -752,8 +768,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 while (r.Read())
                 {
                     string path = r.GetString(1);
-                    if (onDisk.Contains(path) || IsUnclassified(path, unclassifiedEntries)) continue;
-                    if (failedDirs.Any(d => path.StartsWith(d + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (onDisk.Contains(path) || IsIncompleteObservation(path, failedDirs, unclassifiedEntries)) continue;
                     gone.Add(r.GetInt64(0));
                 }
             }

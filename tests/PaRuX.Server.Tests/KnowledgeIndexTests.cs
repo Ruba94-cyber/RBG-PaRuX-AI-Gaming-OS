@@ -318,6 +318,46 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Equal("io", Assert.Single(_index.Problems("s1")).Kind);
     }
 
+    private sealed class UnixPermissionFactAttribute : FactAttribute
+    {
+        public UnixPermissionFactAttribute()
+        {
+            if (!OperatingSystem.IsLinux()) Skip = "Requires Linux filesystem permission denial; Windows ACL acceptance is separate.";
+        }
+    }
+
+    [UnixPermissionFact]
+    public async Task Unreadable_subtree_does_not_move_its_searchable_digest_twin()
+    {
+        string original = W(Path.Combine("original", "old.txt"), "twinmarker contents");
+        string directory = Path.GetDirectoryName(original)!;
+        await Index();
+        long originalId = Assert.Single(_index.FindFiles("old.txt", new[] { "s1" })).Id;
+        string copy = W("new.txt", "twinmarker contents");
+        UnixFileMode mode = File.GetUnixFileMode(directory);
+        try
+        {
+            File.SetUnixFileMode(directory, UnixFileMode.None);
+            Assert.Throws<UnauthorizedAccessException>(() => Directory.GetFiles(directory));
+            Assert.False(File.Exists(original));
+            IndexProgress partial = await Index();
+            Assert.Equal(0, partial.Renamed);
+            Assert.Equal(0, partial.Removed);
+            Assert.Equal(originalId, Assert.Single(_index.FindFiles("old.txt", new[] { "s1" })).Id);
+            Assert.NotEqual(originalId, Assert.Single(_index.FindFiles("new.txt", new[] { "s1" })).Id);
+            Assert.Contains(_index.Search("twinmarker", KnowledgeSearchMode.Lexical), item => item.FilePath == original);
+            Assert.Contains(_index.Problems("s1"), item => item.Kind == "folder");
+        }
+        finally { File.SetUnixFileMode(directory, mode); }
+
+        File.Delete(copy);
+        IndexProgress complete = await Index();
+        Assert.Equal(1, complete.Removed);
+        Assert.Equal(originalId, Assert.Single(_index.FindFiles("old.txt", new[] { "s1" })).Id);
+        Assert.Empty(_index.FindFiles("new.txt", new[] { "s1" }));
+        Assert.Empty(_index.Problems("s1"));
+    }
+
     [Fact]
     public async Task Cancellation_during_entry_classification_propagates_without_cleanup()
     {
