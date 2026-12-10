@@ -18,16 +18,34 @@ namespace PaRuX.Services
                 + (firstAxis + 1).ToString(CultureInfo.InvariantCulture);
         }
 
-        public static string RawSwitchCaption(bool hasSwitch, int? position, bool italian)
+        public static string RawSwitchCaption(bool hasSwitch, int? position, bool italian, bool visual = false)
         {
             if (!hasSwitch) return italian ? "Nessun selettore grezzo rilevato." : "No raw switch reported.";
             string label = italian ? "Selettore grezzo 0: " : "Raw switch 0: ";
-            return label + (position switch
+            if (position == -1) return label + (italian ? "al centro" : "centered");
+            if (position is not (>= 0 and <= 7))
+                return label + (italian ? "posizione non disponibile" : "position unavailable");
+            return label + DirectionLabel(position.Value, italian, visual);
+        }
+
+        // Positions are defined by WindowsRawGamepadSource.Hat, not inferred
+        // from the device brand or from nearby button/axis positions.
+        private static string DirectionLabel(int position, bool italian, bool visual)
+        {
+            (string en, string it, string glyph) = position switch
             {
-                -1 => italian ? "al centro" : "centered",
-                >= 0 and <= 7 => (italian ? "posizione " : "position ") + position.Value.ToString(CultureInfo.InvariantCulture),
-                _ => italian ? "posizione non disponibile" : "position unavailable"
-            });
+                0 => ("up", "su", "↑"),
+                1 => ("up-right", "su a destra", "↗"),
+                2 => ("right", "destra", "→"),
+                3 => ("down-right", "giù a destra", "↘"),
+                4 => ("down", "giù", "↓"),
+                5 => ("down-left", "giù a sinistra", "↙"),
+                6 => ("left", "sinistra", "←"),
+                7 => ("up-left", "su a sinistra", "↖"),
+                _ => throw new ArgumentOutOfRangeException(nameof(position))
+            };
+            return (italian ? "posizione " : "position ") + position.ToString(CultureInfo.InvariantCulture)
+                + " (" + (visual ? glyph + " " : string.Empty) + (italian ? it : en) + ")";
         }
 
         /// <summary>Keep an exact measured layout when available. Otherwise use only recognized labels reported for the opened device.</summary>
@@ -146,11 +164,13 @@ namespace PaRuX.Services
 
         /// <summary>
         /// Names the control that changed between two readings ("button 3", "axis 2") so the owner can find the index to type into
-        /// the mapping boxes. Buttons win over axes; an axis must move by at least <paramref name="axisDelta"/> to count (noise is ignored).
+        /// the mapping boxes. A newly pressed button wins over a changed raw switch direction, which wins over axes.
+        /// An axis must move by at least <paramref name="axisDelta"/> to count (noise is ignored).
         /// Returns null when nothing changed.
         /// </summary>
         public static string? DescribeChange(bool[]? previousButtons, double[]? previousAxes, bool[]? buttons, double[]? axes, double axisDelta = 0.35,
-            IReadOnlyList<string?>? buttonLabels = null, bool italian = false)
+            IReadOnlyList<string?>? buttonLabels = null, bool italian = false,
+            int? previousSwitchPosition = null, int? switchPosition = null)
         {
             if (buttons is not null)
                 for (int i = 0; i < buttons.Length; i++)
@@ -158,6 +178,12 @@ namespace PaRuX.Services
                     bool before = previousButtons is not null && i < previousButtons.Length && previousButtons[i];
                     if (buttons[i] && !before) return (italian ? "pulsante " : "button ") + ButtonIndexLabel(i, buttonLabels);
                 }
+            // Unknown frames and the first sample after a reconnect are not
+            // evidence of movement. Returning to center does not erase the last direction.
+            if (previousSwitchPosition is >= -1 and <= 7 && switchPosition is >= 0 and <= 7
+                && switchPosition != previousSwitchPosition)
+                return (italian ? "selettore grezzo 0: " : "raw switch 0: ")
+                    + DirectionLabel(switchPosition.Value, italian, visual: false);
             if (axes is not null && previousAxes is not null)
                 for (int i = 0; i < axes.Length && i < previousAxes.Length; i++)
                     if (Math.Abs(axes[i] - previousAxes[i]) >= axisDelta) return (italian ? "asse " : "axis ") + i.ToString(CultureInfo.InvariantCulture);

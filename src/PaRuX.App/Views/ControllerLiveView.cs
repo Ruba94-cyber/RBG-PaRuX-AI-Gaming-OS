@@ -37,6 +37,7 @@ namespace PaRuX.Views
         private IReadOnlyList<string?>? _buttonLabels;
         private bool[]? _previousButtons;
         private double[]? _previousAxes;
+        private int? _previousSwitchPosition;
 
         public ControllerLiveView()
         {
@@ -113,6 +114,8 @@ namespace PaRuX.Views
             _bars.Clear();
             _axisBars.Children.Clear();
             _rawSwitch.Text = string.Empty;
+            AutomationProperties.SetName(_rawSwitch, string.Empty);
+            _previousSwitchPosition = null;
             _firstAxesPanel.Visibility = Visibility.Collapsed;
             _secondAxesPanel.Visibility = Visibility.Collapsed;
             Move(_firstAxesDot, (0, 0));
@@ -137,11 +140,21 @@ namespace PaRuX.Views
             if (_secondAxesPanel.Visibility == Visibility.Visible)
                 Move(_secondAxesDot, ControllerLiveModel.StickPoint(axes, 2));
             for (int i = 0; i < axes.Length && i < _bars.Count; i++) _bars[i].Value = (axes[i] + 1) * 50;
-            _rawSwitch.Text = ControllerLiveModel.RawSwitchCaption(source.HasRawSwitch, source.FirstRawSwitchPosition, IsItalian);
-            string? changed = ControllerLiveModel.DescribeChange(_previousButtons, _previousAxes, buttons, axes, buttonLabels: _buttonLabels, italian: IsItalian);
+            bool hasSwitch = source.HasRawSwitch;
+            int? switchPosition = hasSwitch ? source.FirstRawSwitchPosition : null;
+            // Do not repeatedly announce the same position while polling.
+            if (switchPosition != _previousSwitchPosition || _rawSwitch.Text.Length == 0)
+            {
+                _rawSwitch.Text = ControllerLiveModel.RawSwitchCaption(hasSwitch, switchPosition, IsItalian, visual: true);
+                AutomationProperties.SetName(_rawSwitch, ControllerLiveModel.RawSwitchCaption(hasSwitch, switchPosition, IsItalian));
+            }
+            string? changed = ControllerLiveModel.DescribeChange(_previousButtons, _previousAxes, buttons, axes,
+                buttonLabels: _buttonLabels, italian: IsItalian,
+                previousSwitchPosition: _previousSwitchPosition, switchPosition: switchPosition);
             if (changed is not null) _changed.Text = T("Last control touched: ", "Ultimo controllo toccato: ") + changed;
             _previousButtons = buttons;
             _previousAxes = axes;
+            _previousSwitchPosition = switchPosition;
         }
 
         private static void ShowAxisPair(StackPanel panel, TextBlock caption, int firstAxis, int axisCount)

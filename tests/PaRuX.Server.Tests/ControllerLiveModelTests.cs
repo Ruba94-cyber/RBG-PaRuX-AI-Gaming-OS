@@ -198,11 +198,76 @@ public sealed class ControllerLiveModelTests
     [InlineData(false, -1, false, "No raw switch reported.")]
     [InlineData(true, -1, false, "Raw switch 0: centered")]
     [InlineData(true, -1, true, "Selettore grezzo 0: al centro")]
-    [InlineData(true, 0, false, "Raw switch 0: position 0")]
-    [InlineData(true, 7, true, "Selettore grezzo 0: posizione 7")]
+    [InlineData(true, 0, false, "Raw switch 0: position 0 (up)")]
+    [InlineData(true, 7, true, "Selettore grezzo 0: posizione 7 (su a sinistra)")]
     [InlineData(true, null, false, "Raw switch 0: position unavailable")]
     [InlineData(true, 8, true, "Selettore grezzo 0: posizione non disponibile")]
     public void Live_switch_distinguishes_absence_center_and_unknown_position(bool present, int? position,
         bool italian, string expected) =>
         Assert.Equal(expected, ControllerLiveModel.RawSwitchCaption(present, position, italian));
+
+    [Theory]
+    [InlineData(0, "up", "su", "↑")]
+    [InlineData(1, "up-right", "su a destra", "↗")]
+    [InlineData(2, "right", "destra", "→")]
+    [InlineData(3, "down-right", "giù a destra", "↘")]
+    [InlineData(4, "down", "giù", "↓")]
+    [InlineData(5, "down-left", "giù a sinistra", "↙")]
+    [InlineData(6, "left", "sinistra", "←")]
+    [InlineData(7, "up-left", "su a sinistra", "↖")]
+    public void Live_switch_keeps_the_raw_number_and_only_names_reported_directions(
+        int position, string english, string italian, string glyph)
+    {
+        Assert.Equal($"Raw switch 0: position {position} ({glyph} {english})",
+            ControllerLiveModel.RawSwitchCaption(true, position, false, visual: true));
+        Assert.Equal($"Selettore grezzo 0: posizione {position} ({italian})",
+            ControllerLiveModel.RawSwitchCaption(true, position, true));
+        Assert.Equal("No raw switch reported.",
+            ControllerLiveModel.RawSwitchCaption(false, position, false, visual: true));
+    }
+
+    [Fact]
+    public void Only_an_observed_direction_change_updates_the_last_raw_control()
+    {
+        string? Describe(int? before, int? after) => ControllerLiveModel.DescribeChange(null, null, null, null,
+            previousSwitchPosition: before, switchPosition: after);
+        Assert.Null(Describe(null, 1));
+        Assert.Null(Describe(8, 1));
+        Assert.Null(Describe(1, null));
+        Assert.Null(Describe(1, -1));
+        Assert.Null(Describe(1, 1));
+        Assert.Equal("raw switch 0: position 1 (up-right)", Describe(-1, 1));
+        Assert.Equal("raw switch 0: position 7 (up-left)", Describe(1, 7));
+    }
+
+    [Fact]
+    public void Direction_changes_win_over_axes_but_not_a_simultaneous_new_button()
+    {
+        Assert.Equal("selettore grezzo 0: posizione 3 (giù a destra)",
+            ControllerLiveModel.DescribeChange(null, [0.0], null, [0.9],
+                italian: true, previousSwitchPosition: 2, switchPosition: 3));
+        Assert.Equal("button 0", ControllerLiveModel.DescribeChange([false], [0.0], [true], [0.9],
+            previousSwitchPosition: 2, switchPosition: 3));
+        Assert.Equal("axis 0", ControllerLiveModel.DescribeChange([false], [0.0], [false], [0.9],
+            previousSwitchPosition: 3, switchPosition: 3));
+    }
+
+    [Fact]
+    public void Live_hat_visual_and_accessible_caption_use_the_same_raw_observation()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ControllerLiveView.cs"));
+        Assert.Contains("int? switchPosition = hasSwitch ? source.FirstRawSwitchPosition : null;", view);
+        Assert.Contains("RawSwitchCaption(hasSwitch, switchPosition, IsItalian, visual: true)", view);
+        Assert.Contains("SetName(_rawSwitch, ControllerLiveModel.RawSwitchCaption(hasSwitch, switchPosition, IsItalian))", view);
+        Assert.Contains("previousSwitchPosition: _previousSwitchPosition, switchPosition: switchPosition", view);
+
+        string source = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "WindowsRawGamepadSource.cs"));
+        string[] directions = ["Up", "UpRight", "Right", "DownRight", "Down", "DownLeft", "Left", "UpLeft"];
+        for (int i = 0; i < directions.Length; i++)
+            Assert.Contains($"GameControllerSwitchPosition.{directions[i]} => {i},", source);
+    }
+
 }

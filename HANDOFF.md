@@ -1,3 +1,13 @@
+## 2026-12-10 -- Explain observed controller directions in the live diagnostic
+
+- This commit (base `5c782d3`) labels observed raw switch
+  directions, retains the original index, and distinguishes
+  neutral, unknown and actual movement. No native controller
+  mapping, forwarding or Playnite behavior changes.
+- Seventeen named presentation/source checks and seven plan
+  contracts passed. WinUI source parsed; physical controller
+  reads, screen reader and supported devices: NOT RUN.
+
 ## 2026-12-10 -- Keep image crop coordinates in the displayed orientation
 
 - This commit (base `7d96f51`) uses oriented source dimensions and
