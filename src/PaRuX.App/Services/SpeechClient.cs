@@ -161,10 +161,11 @@ namespace PaRuX.Services
                 }
             }
 
-            // The writer checks quota before publishing and cleans only its own staging file.
+            // Staging is already inside the managed audio folder and is counted by the
+            // quota scan. The no-replace move within that folder adds no bytes.
             SpeechPcmWavStreamResult audio = await SpeechPcmWavStreamWriter.WriteAsync(
                 TrackFrames(StreamSynthesizeAsync(text, voice, ct), ct), managedPath, ct,
-                ensureCapacity: StorageQuotaService.EnsureCapacity).ConfigureAwait(false);
+                ensureCapacity: _ => StorageQuotaService.EnsureCapacity(0)).ConfigureAwait(false);
 
             ArtifactDto? artifact = null;
             try

@@ -45,6 +45,7 @@ namespace PaRuX.Services
                 + DirectorySize(AppPaths.AttachmentsDir)
                 + DirectorySize(AppPaths.GeneratedImagesDir)
                 + DirectorySize(AppPaths.GeneratedVideosDir)
+                + DirectorySize(AppPaths.GeneratedAudioDir)
                 + DirectorySize(AppPaths.BackupsDir);
         }
 
@@ -94,6 +95,7 @@ namespace PaRuX.Services
             AddCategory("Attachments", AppPaths.AttachmentsDir);
             AddCategory("Generated images", AppPaths.GeneratedImagesDir);
             AddCategory("Generated videos", AppPaths.GeneratedVideosDir);
+            AddCategory("Generated audio", AppPaths.GeneratedAudioDir);
             AddCategory("Backups", AppPaths.BackupsDir);
 
             string? externalModelsDir = TryLocateExternalModelsDir();

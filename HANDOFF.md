@@ -1,3 +1,15 @@
+## 2026-12-10 -- Count generated audio in the managed storage quota
+
+- This commit (base `c66a9c2`) includes the generated
+  audio directory in totals and the storage breakdown.
+  Closed WAV staging is already counted, so its
+  same-directory publication requests zero extra bytes.
+  Existing explicit save, cancellation and ownership gates
+  are unchanged. Quota checks are sampled, not reservations.
+- Four explicitly named fixture checks and seven plan
+  contracts passed. All four failed on baseline. Two
+  sources parsed. Native Speech and Settings were NOT RUN.
+
 ## 2026-12-10 -- Use only dispatched unambiguous Ollama finish reasons
 
 - This commit (base `8674e32`) aligns the Ollama-only
