@@ -88,8 +88,8 @@ public sealed class CorporateOfflineReadinessPresentationTests
             File.WriteAllBytes(selectedFile, new byte[4095]);
             var incomplete = CorporateOfflineReadiness.Inspect(temp.FullName);
             Assert.False(incomplete.CpuRuntimePresent);
-            Assert.Contains("CPU engine MISSING", incomplete.ToStatusText(false));
-            Assert.Contains("motore CPU MANCANTE", incomplete.ToStatusText(true));
+            Assert.Contains("CPU engine INCOMPLETE", incomplete.ToStatusText(false));
+            Assert.Contains("motore CPU INCOMPLETO", incomplete.ToStatusText(true));
 
             File.WriteAllBytes(selectedFile, new byte[4096]);
             Assert.True(CorporateOfflineReadiness.Inspect(temp.FullName).CpuRuntimePresent);

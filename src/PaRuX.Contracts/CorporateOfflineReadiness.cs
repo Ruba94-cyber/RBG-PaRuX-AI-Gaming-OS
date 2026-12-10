@@ -15,6 +15,7 @@ public sealed record CorporateOfflineReadiness(
 {
     public bool PinnedChatModelUnavailable { get; init; }
     public bool StarterModelLocationUnconfirmed { get; init; }
+    public CorporateCpuBundleState? CpuBundleState { get; init; }
 
     public bool HasChatAssets => CpuRuntimePresent && ChatModelPresent;
     public bool HasDocumentAssets => HasChatAssets && (EmbeddingPresent || MultilingualEmbeddingPresent);
@@ -65,6 +66,17 @@ public sealed record CorporateOfflineReadiness(
         string chatModelState = StarterModelLocationUnconfirmed
             ? (italian ? "NON CONFERMATO" : "UNCONFIRMED")
             : Mark(ChatModelPresent, italian);
+        string cpuState = CpuBundleState switch
+        {
+            CorporateCpuBundleState.Incomplete => italian ? "INCOMPLETO" : "INCOMPLETE",
+            CorporateCpuBundleState.Unconfirmed => italian ? "NON CONFERMATO" : "UNCONFIRMED",
+            _ => Mark(CpuRuntimePresent, italian)
+        };
+        string cpuGuidance = CpuBundleState is CorporateCpuBundleState.Incomplete or CorporateCpuBundleState.Unconfirmed
+            ? (italian
+                ? " Ripristina il motore CPU dal pacchetto autorizzato in una cartella locale accessibile e non reindirizzata. Una versione precedente non viene scelta automaticamente."
+                : " Restore the CPU engine from the approved package in an accessible, non-redirected local folder. An older build is not selected automatically.")
+            : string.Empty;
         string searchGuidance = italian
             ? " In Ricerca documenti, usa Esatta o Parole nelle cartelle già indicizzate: non serve un modello Chat."
             : " In Document Search, use Exact or Words in already indexed folders: no Chat model is needed.";
@@ -75,13 +87,13 @@ public sealed record CorporateOfflineReadiness(
 
         if (italian)
             return "Verifica locale (solo file, non prova di funzionamento): motore CPU "
-                + Mark(CpuRuntimePresent, true) + " · modello Chat " + chatModelState
+                + cpuState + " · modello Chat " + chatModelState
                 + " · ricerca semantica documenti " + embeddingState
-                + " · reranker " + rerankerState + "." + chatGuidance + searchGuidance;
+                + " · reranker " + rerankerState + "." + chatGuidance + cpuGuidance + searchGuidance;
         return "Offline file check (not a functional test): CPU engine "
-            + Mark(CpuRuntimePresent, false) + " · Chat model " + chatModelState
+            + cpuState + " · Chat model " + chatModelState
             + " · document semantic search " + embeddingState
-            + " · reranker " + rerankerState + "." + chatGuidance + searchGuidance;
+            + " · reranker " + rerankerState + "." + chatGuidance + cpuGuidance + searchGuidance;
     }
 
     public static CorporateOfflineReadiness Inspect(string? dataRoot)
@@ -91,31 +103,33 @@ public sealed record CorporateOfflineReadiness(
         try
         {
             dataRoot = Path.GetFullPath(dataRoot);
-            var rootStatus = InspectDirectoryChain(dataRoot);
+            var rootStatus = CorporatePackagePathObservation.InspectDirectoryChain(dataRoot);
             if (rootStatus != DirectoryObservation.Ordinary)
                 return new(false, false, false, false, null)
                 {
-                    StarterModelLocationUnconfirmed = rootStatus == DirectoryObservation.Unconfirmed
+                    StarterModelLocationUnconfirmed = rootStatus == DirectoryObservation.Unconfirmed,
+                    CpuBundleState = rootStatus == DirectoryObservation.Unconfirmed
+                        ? CorporateCpuBundleState.Unconfirmed : CorporateCpuBundleState.Missing
                 };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException)
         {
-            return new(false, false, false, false, null) { StarterModelLocationUnconfirmed = true };
+            return new(false, false, false, false, null)
+            {
+                StarterModelLocationUnconfirmed = true,
+                CpuBundleState = CorporateCpuBundleState.Unconfirmed
+            };
         }
 
         var (candidate, pinnedUnavailable, modelLocationUnconfirmed) =
             ObserveChatModelCandidate(Path.Combine(dataRoot, "models"));
         string? selected = Path.GetFileName(candidate);
 
+        var cpu = BundledCpuRuntimeSelection.ObserveCorporate(
+            Path.Combine(dataRoot, "LocalAI", "runtime"), "llama-server.exe");
         try
         {
-            string runtimeRoot = Path.Combine(dataRoot, "LocalAI", "runtime");
-            const string cpuExecutable = "llama-server.exe";
-            string? selectedCpuRuntime = BundledCpuRuntimeSelection.FindDirectory(runtimeRoot, cpuExecutable);
-            // Judge the selected bundle, never an older build that Core would not pick.
-            bool cpu = selectedCpuRuntime != null && Nonempty(Path.Combine(selectedCpuRuntime, cpuExecutable), 4096);
-
             string embed = Path.Combine(dataRoot, "ai-runtimes", "embeddings");
             bool embeddings = Nonempty(Path.Combine(embed, "model.onnx"), 100_000)
                 && Nonempty(Path.Combine(embed, "vocab.txt"), 1_000)
@@ -130,21 +144,23 @@ public sealed record CorporateOfflineReadiness(
             string mmarco = Path.Combine(dataRoot, "ai-runtimes", "rerank-mmarco");
             bool mmarcoPresent = Nonempty(Path.Combine(mmarco, "model.onnx"), 100_000)
                 && Nonempty(Path.Combine(mmarco, "tokenizer.json"), 1_000);
-            return new(cpu, selected != null, embeddings, reranker, selected, e5Present, mmarcoPresent)
+            return new(cpu.Directory != null, selected != null, embeddings, reranker, selected, e5Present, mmarcoPresent)
             {
                 PinnedChatModelUnavailable = pinnedUnavailable,
-                StarterModelLocationUnconfirmed = modelLocationUnconfirmed
+                StarterModelLocationUnconfirmed = modelLocationUnconfirmed,
+                CpuBundleState = cpu.State
             };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException)
         {
-            // Unreadable runtime metadata cannot attest runtime readiness, and
-            // does not replace the independent observation of the Chat model.
-            return new(false, selected != null, false, false, selected)
+            // Unreadable retrieval metadata does not replace the independent
+            // observations of the package CPU executable and Chat model.
+            return new(cpu.Directory != null, selected != null, false, false, selected)
             {
                 PinnedChatModelUnavailable = pinnedUnavailable,
-                StarterModelLocationUnconfirmed = modelLocationUnconfirmed
+                StarterModelLocationUnconfirmed = modelLocationUnconfirmed,
+                CpuBundleState = cpu.State
             };
         }
     }
@@ -170,7 +186,7 @@ public sealed record CorporateOfflineReadiness(
         try
         {
             modelsDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modelsDirectory));
-            var location = InspectDirectoryChain(modelsDirectory);
+            var location = CorporatePackagePathObservation.InspectDirectoryChain(modelsDirectory);
             if (location != DirectoryObservation.Ordinary)
                 return (null, false, location == DirectoryObservation.Unconfirmed);
 
@@ -195,35 +211,6 @@ public sealed record CorporateOfflineReadiness(
         }
     }
 
-    private enum DirectoryObservation { Missing, Ordinary, Unconfirmed }
-
-    private const FileAttributes RedirectedOrDevice = FileAttributes.ReparsePoint | FileAttributes.Device;
-
-    private static DirectoryObservation InspectDirectoryChain(string fullPath)
-    {
-        var chain = new Stack<string>();
-        for (string? directory = Path.TrimEndingDirectorySeparator(fullPath);
-            directory != null;
-            directory = Path.GetDirectoryName(directory))
-            chain.Push(directory);
-
-        // Inspect ancestors before descendants so an observed redirect is never
-        // traversed to check a marker or read model bytes. This is not a handle
-        // lease and does not prove identity across names changing concurrently.
-        while (chain.TryPop(out string? directory))
-        {
-            FileAttributes attributes;
-            try { attributes = File.GetAttributes(directory); }
-            catch (FileNotFoundException) { return DirectoryObservation.Missing; }
-            catch (DirectoryNotFoundException) { return DirectoryObservation.Missing; }
-            if ((attributes & RedirectedOrDevice) != 0 ||
-                (attributes & FileAttributes.Directory) == 0)
-                return DirectoryObservation.Unconfirmed;
-        }
-
-        return DirectoryObservation.Ordinary;
-    }
-
     private static (bool Present, string? Name) ReadStarterMarker(string marker)
     {
         try
@@ -234,7 +221,7 @@ public sealed record CorporateOfflineReadiness(
             FileAttributes attributes;
             try { attributes = File.GetAttributes(marker); }
             catch (FileNotFoundException) { return (false, null); }
-            if ((attributes & (FileAttributes.Directory | RedirectedOrDevice)) != 0)
+            if ((attributes & (FileAttributes.Directory | CorporatePackagePathObservation.RedirectedOrDevice)) != 0)
                 return (true, null);
 
             using var stream = File.OpenRead(marker);
@@ -279,7 +266,7 @@ public sealed record CorporateOfflineReadiness(
     {
         try
         {
-            if ((File.GetAttributes(path) & (FileAttributes.Directory | RedirectedOrDevice)) != 0)
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | CorporatePackagePathObservation.RedirectedOrDevice)) != 0)
                 return false;
             return Nonempty(path, 65536) && CorporateModelImportPolicy.HasGgufHeader(path);
         }

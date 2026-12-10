@@ -1,4 +1,5 @@
 ﻿using System;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
@@ -25,7 +26,8 @@ namespace PaRuX.Services
             PortOccupied,
             CoreUnavailable,
             TimedOut,
-            WindowsCommitLimit
+            WindowsCommitLimit,
+            CorporatePackageRuntime
         }
 
         private static bool Has(string source, string value) =>
@@ -54,6 +56,12 @@ namespace PaRuX.Services
             if ((Has(raw, "File not found:") && Has(raw, ".gguf"))
                 || Has(raw, "model file not found") || Has(raw, "model does not exist"))
                 return Reason.MissingModel;
+
+            if (Has(raw, CorporateCpuBundleObservation.MissingRecovery)
+                || Has(raw, CorporateCpuBundleObservation.IncompleteRecovery)
+                || Has(raw, CorporateCpuBundleObservation.UnconfirmedRecovery)
+                || Has(raw, CorporateCpuBundleObservation.ChangedRecovery))
+                return Reason.CorporatePackageRuntime;
 
             if (Has(raw, "bundled CPU runtime") || Has(raw, "runtime not installed")
                 || Has(raw, "runtime is missing") || Has(raw, "runtime missing")
@@ -118,6 +126,9 @@ namespace PaRuX.Services
                 Reason.MissingModel => italian
                     ? "Il file del modello selezionato non è disponibile. Apri Model Hub, controlla il percorso e la presenza di tutte le parti GGUF, poi scegli un modello installato o rivedi il download."
                     : "The selected model file is unavailable. Open Model Hub, check its path and every GGUF part, then select an installed model or review its download.",
+                Reason.CorporatePackageRuntime => italian
+                    ? "Il motore CPU del pacchetto Corporate non è disponibile o non è verificabile. Estrai di nuovo il pacchetto autorizzato in una cartella locale accessibile, poi ricontrolla i componenti offline in Model Hub."
+                    : "The packaged Corporate CPU engine is unavailable or could not be verified. Re-extract the approved package to an accessible local folder, then recheck offline components in Model Hub.",
                 Reason.MissingRuntime => italian
                     ? "Il runtime locale richiesto non è presente. Apri Runtime Manager per individuare un'installazione esistente oppure verificare e installare il componente compatibile."
                     : "The required local runtime is missing. Open Runtime Manager to locate an existing installation or review and install a compatible component.",

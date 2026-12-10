@@ -2071,12 +2071,14 @@ public sealed class LocalAiProcessManager
     private async Task<RuntimeResult> StartCorporateCpuTextAsync(CancellationToken ct, string? modelPathOverride,
         bool allowSmallFallback = false)
     {
-        string? runtime = LocalAiPaths.FindBundledCpuRuntime();
-        if (runtime == null) return new RuntimeResult(false, "The bundled CPU runtime (llama.cpp-*-cpu) was not found in " + LocalAiPaths.RuntimeRoot + ".");
+        bool corporate = CorporateMode.IsActive;
+        CorporateCpuBundleObservation? bundle = corporate ? LocalAiPaths.ObserveBundledCorporateCpuRuntime() : null;
+        string? runtime = bundle is null ? LocalAiPaths.FindBundledCpuRuntime() : bundle.Directory;
+        if (runtime == null) return new RuntimeResult(false,
+            bundle?.RecoveryMessage ?? "The bundled CPU runtime (llama.cpp-*-cpu) was not found.");
         // A live explicit request never silently falls back. A previously saved
         // Chat role that was moved/deleted (or points to a projector) may use the
         // package-pinned starter, with a visible warning in the result message.
-        bool corporate = CorporateMode.IsActive;
         CorporateTextModelChoice choice = CorporateTextModelChoicePolicy.Resolve(
             modelPathOverride,
             corporate ? LocalAiPaths.GetRoleOverride("standard") : LocalAiPaths.GetPortableOwnedRoleModel("standard"),
@@ -2207,6 +2209,8 @@ public sealed class LocalAiProcessManager
             memoryCeiling = picked.Ceiling;
             profile = Path.GetFileNameWithoutExtension(model) + " CPU (Corporate Lite)";
         }
+        if (bundle is not null && !bundle.MatchesRunnableBundle(LocalAiPaths.ObserveBundledCorporateCpuRuntime()))
+            return new RuntimeResult(false, CorporateCpuBundleObservation.ChangedRecovery);
         string? portRefusal = ChooseTextPortForLaunch();
         if (portRefusal != null) return new RuntimeResult(false, portRefusal);
         // Corporate only: try the bundled, hash-pinned Vulkan engine first when an adapter is usable and IT has not disabled
@@ -2274,6 +2278,8 @@ public sealed class LocalAiProcessManager
         int idleUnloadSeconds = CorporateCpuMemoryPlanner.IdleUnloadSeconds(memory);
         List<string> args = BuildCorporateCpuArguments(model, TextPort, Environment.ProcessorCount,
             memory.ContextTokens, idleUnloadSeconds);
+        if (bundle is not null && !bundle.MatchesRunnableBundle(LocalAiPaths.ObserveBundledCorporateCpuRuntime()))
+            return new RuntimeResult(false, CorporateCpuBundleObservation.ChangedRecovery);
         string exe = Path.Combine(runtime, LocalAiPaths.LlamaServerExecutable);
         RuntimeResult result = await LaunchAndWaitAsync(exe, args, runtime, profile, LocalAiPaths.TextPidFile, null,
             () => IsTextHealthyAsync(ct), () => StopText(), TimeSpan.FromMinutes(5), ct).ConfigureAwait(false);

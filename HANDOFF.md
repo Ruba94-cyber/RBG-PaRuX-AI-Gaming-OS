@@ -1,3 +1,8 @@
+## 2026-12-10 -- Align Corporate CPU launcher admission with offline first-run checks
+
+- This commit (base `2bc2510`) shares exact Corporate CPU package selection and the existing minimum-byte check between Model Hub and Core. Observable replacement during admission refuses the launch. The diagnostics direct the owner to authorized offline repair without disclosing a raw path. Standard Portable selection is unchanged.
+- Nine new named managed admission cases and fifteen adjacent regressions passed, plus seven plan contracts. Core/App syntax parsed. Native Windows package, CPU launch/rollback and inference: NOT RUN.
+
 ## 2026-12-10 -- Discard Training Lab readiness when its local environment changes
 
 - This commit (base `65eae0e`) refuses mixed readiness evidence when the venv fingerprint changes across verification. It clears stale evidence instead of attaching old results to the replacement, and preserves stable cache behavior. Direct GGUF base training is still missing.

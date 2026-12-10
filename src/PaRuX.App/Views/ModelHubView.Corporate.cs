@@ -28,8 +28,8 @@ namespace PaRuX.Views
             panel.Children.Add(new TextBlock
             {
                 Text = it
-                    ? "Il motore llama.cpp CPU è già incluso: non devi scaricare o installare un runtime. Puoi aggiungere modelli GGUF dal PC e scegliere quale usare per Chat."
-                    : "The llama.cpp CPU engine is already included; no runtime download or installation is needed. Add GGUF models from this PC and choose which one Chat uses.",
+                    ? "Corporate usa il motore llama.cpp CPU del pacchetto; non propone installazioni online del runtime. Puoi aggiungere modelli GGUF dal PC e scegliere quale usare per Chat."
+                    : "Corporate uses the package's llama.cpp CPU engine; online runtime installation is not offered. Add GGUF models from this PC and choose which one Chat uses.",
                 TextWrapping = TextWrapping.Wrap
             });
             var status = new TextBlock

@@ -167,7 +167,13 @@ public static class LocalAiPaths
     /// null. Nothing else in the Core resolves CPU builds: the CUDA/Vulkan resolvers only know their own folder names.
     /// </summary>
     public static string? FindBundledCpuRuntime(string? runtimeRoot = null) =>
-        BundledCpuRuntimeSelection.FindDirectory(runtimeRoot ?? RuntimeRoot, LlamaServerExecutable);
+        runtimeRoot is null && CorporateMode.IsActive
+            ? ObserveBundledCorporateCpuRuntime().Directory
+            : BundledCpuRuntimeSelection.FindDirectory(runtimeRoot ?? RuntimeRoot, LlamaServerExecutable);
+
+    internal static CorporateCpuBundleObservation ObserveBundledCorporateCpuRuntime() =>
+        BundledCpuRuntimeSelection.ObserveCorporate(
+            Path.Combine(PaRuXDataRoot.Path, "LocalAI", "runtime"), LlamaServerExecutable);
 
     /// <summary>The Corporate fallback text model, pinned by the package manifest.
     /// Importing another GGUF must never silently change the active fallback just because
