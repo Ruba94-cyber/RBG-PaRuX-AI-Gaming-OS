@@ -1,3 +1,15 @@
+## 2026-12-10 -- Keep the exact storyboard still for motion-only scene edits
+
+- This commit (base `67aef5d`) saves explicit bounded still lineage on
+  a motion-only edit, anchored to the exact attachment, job, bytes and
+  path identity at edit time. It does not duplicate files or submit jobs.
+  The current scope and pin, newest attempt and actual bytes fence video
+  input; single animation, batch and export agree. Clip and narration
+  remain bound to the full scene revision. Legacy edits stay conservative.
+- Seventeen named source-linked checks and seven plan contracts passed;
+  five C# sources parsed. Native Chat/WinUI and renderer input/output,
+  and real video generation after reopen: NOT RUN.
+
 ## 2026-12-10 -- Preserve guided controller button availability after actions
 
 - This commit (base `b5781b5`) binds the guided Start, Stop and Re-arm

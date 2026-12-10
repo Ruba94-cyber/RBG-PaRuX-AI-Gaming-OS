@@ -85,7 +85,7 @@ public sealed class ChatStoryboardSceneInspectionTests
         Assert.True(end > begin);
         string inspect = view[begin..end];
         Assert.Contains("NumberedScene(board, command.Number)", inspect);
-        Assert.Contains("DescribeStoryboardScene(scene, command.Number)", inspect);
+        Assert.Contains("DescribeStoryboardScene(board, scene, command.Number)", inspect);
         Assert.Contains("RecordStoryNotice", inspect);
         Assert.Contains("return;", inspect);
         Assert.DoesNotContain("await ", inspect);

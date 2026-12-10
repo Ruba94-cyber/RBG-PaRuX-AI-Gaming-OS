@@ -4,6 +4,8 @@ using System.Text;
 
 namespace PaRuX.Models
 {
+    public sealed record StoryStillReuseReceipt(string AttachmentId, string MediaJobId, string Sha256, string PathSha256);
+
     public sealed record StoryNarrationReceipt(string AssetId, string Sha256, long SizeBytes, int Frames, int SampleRate, int Channels);
     public sealed record PrintableHoleRetryReceipt(string RequestId, string TargetId, string SourceSha256, string InputsSha256);
 
@@ -72,6 +74,14 @@ namespace PaRuX.Models
 
         /// <summary>Exact local move event targeted by an undo, not shown in the chat bubble.</summary>
         public string? CharacterStoryMoveId { get; set; }
+
+        /// <summary>Exact previous full revision explicitly retaining its still lineage after a motion-only edit.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? CharacterStoryStillParentRevisionId { get; set; }
+
+        /// <summary>Local receipt for the exact still selected when an explicit motion-only edit was saved.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public StoryStillReuseReceipt? CharacterStoryStillReuseReceipt { get; set; }
 
         /// <summary>Opaque local story WAV evidence. The filename, source path and samples are not part of history.</summary>
         public StoryNarrationReceipt? CharacterStoryNarration { get; set; }

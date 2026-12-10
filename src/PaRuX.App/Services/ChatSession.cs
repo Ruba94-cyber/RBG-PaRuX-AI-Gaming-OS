@@ -573,7 +573,9 @@ namespace PaRuX.Services
                         "Invia /character video seguito dal movimento, senza allegati."), error: true);
                     return;
                 }
-                var (still, stillDigest) = ChatCharacterReferencePolicy.ChooseVideoStill(owner, CharacterImageLimit, storySceneId);
+                var (still, stillDigest) = storySceneId is null
+                    ? ChatCharacterReferencePolicy.ChooseVideoStill(owner, CharacterImageLimit)
+                    : ChatCharacterReferencePolicy.ChooseActiveStoryboardStill(owner, CharacterImageLimit, storySceneId, storyScopeId);
                 if (still == null || !IsManagedCharacterImage(still))
                 {
                     if (storySceneId != null)
@@ -823,14 +825,14 @@ namespace PaRuX.Services
                         "Quel numero di scena non esiste in questo storyboard."), error: true);
                     return;
                 }
-                RecordStoryNotice(board.Title + "\n\n" + DescribeStoryboardScene(scene, command.Number));
+                RecordStoryNotice(board.Title + "\n\n" + DescribeStoryboardScene(board, scene, command.Number));
                 return;
             }
             if (command.Operation == "show")
             {
                 var lines = new List<string> { board.Title };
                 for (int i = 0; i < board.Scenes.Count; i++)
-                    lines.Add(DescribeStoryboardScene(board.Scenes[i], i + 1));
+                    lines.Add(DescribeStoryboardScene(board, board.Scenes[i], i + 1));
                 if (board.Scenes.Count == 0) lines.Add(StoryHelp());
                 else if (HistoryStore.ReadStoryRenderResume(Conversation) is { } paused)
                 {
@@ -937,10 +939,30 @@ namespace PaRuX.Services
                     RecordStoryNotice(T("This scene already uses that prompt.", "Questa scena usa già quella descrizione."));
                     return;
                 }
+                var existing = board.Scenes[command.Number - 1];
+                bool motionOnly = command.Operation == "edit-motion";
+                StoryStillReuseReceipt? anchor = null;
+                if (motionOnly)
+                {
+                    var (selectedStill, selectedDigest) = ChatCharacterReferencePolicy.ChooseActiveStoryboardStill(
+                        Conversation, CharacterImageLimit, existing.RevisionId, board.ScopeId);
+                    if (selectedStill is not null && IsManagedCharacterImage(selectedStill))
+                        anchor = ChatCharacterReferencePolicy.MakeStillReuseReceipt(selectedStill, selectedDigest);
+                }
                 AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryEdit, fields,
-                    storySceneId: board.Scenes[command.Number - 1].Id, storyScopeId: board.ScopeId);
-                RecordStoryNotice(T("Prompt updated. Earlier files remain in this chat; the new revision needs its own media.",
-                    "Descrizione aggiornata. I file precedenti restano nella chat; la nuova revisione richiede nuovi media."));
+                    digest: motionOnly ? digest : null, storySceneId: existing.Id, storyScopeId: board.ScopeId,
+                    storyStillParentRevisionId: motionOnly ? existing.RevisionId : null, storyStillReuse: anchor);
+                var revisedBoard = motionOnly ? ChatCharacterReferencePolicy.ReadStoryboard(Conversation) : null;
+                var revised = revisedBoard is not null && revisedBoard.ScopeId == board.ScopeId
+                    ? revisedBoard.Scenes.FirstOrDefault(scene => scene.Id == existing.Id) : null;
+                bool hasStill = revised is not null
+                    && ChatCharacterReferencePolicy.ChooseActiveStoryboardStill(Conversation, CharacterImageLimit,
+                        revised.RevisionId, board.ScopeId).Still is { } still && IsManagedCharacterImage(still);
+                RecordStoryNotice(hasStill
+                    ? T("Motion updated. You can animate the previously generated still after its file is checked. Earlier clips and narration remain in this chat, but are not part of this revision.",
+                        "Movimento aggiornato. Puoi animare l’immagine già generata dopo la verifica del file. Le clip e la narrazione precedenti restano nella chat, ma non fanno parte di questa revisione.")
+                    : T("Prompt updated. Earlier files remain in this chat; the new revision needs its own media.",
+                        "Descrizione aggiornata. I file precedenti restano nella chat; la nuova revisione richiede nuovi media."));
                 return;
             }
             if (command.Operation is "duplicate" or "rename-scene")
@@ -1471,12 +1493,13 @@ namespace PaRuX.Services
             }
         }
 
-        private string DescribeStoryboardScene(ChatCharacterReferencePolicy.Scene scene, int number)
+        private string DescribeStoryboardScene(ChatCharacterReferencePolicy.Storyboard board, ChatCharacterReferencePolicy.Scene scene, int number)
         {
-            var (still, digest) = ChatCharacterReferencePolicy.ChooseVideoStill(Conversation, CharacterImageLimit, scene.RevisionId);
+            var (still, digest) = ChatCharacterReferencePolicy.ChooseActiveStoryboardStill(Conversation, CharacterImageLimit,
+                scene.RevisionId, board.ScopeId);
             string imageStatus = still != null && IsManagedCharacterImage(still)
                 ? T("image generated", "immagine generata") : T("image needed", "immagine da creare");
-            string clipStatus = ChatCharacterReferencePolicy.SceneClipState(Conversation, scene.RevisionId, still, digest) switch
+            string clipStatus = ChatCharacterReferencePolicy.SceneClipState(Conversation, scene.RevisionId, still, digest, scene.StillLineage is null ? null : board.ScopeId) switch
             {
                 ChatMediaJobReconciler.Completed => T("clip generated", "clip generata"),
                 ChatMediaJobReconciler.Running => T("clip running", "clip in corso"),
@@ -1608,7 +1631,7 @@ namespace PaRuX.Services
             Persist();
         }
 
-        private void AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false, string? storySceneId = null, string? storyScopeId = null, string? storyRemovalId = null, string? storyMoveId = null)
+        private void AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false, string? storySceneId = null, string? storyScopeId = null, string? storyRemovalId = null, string? storyMoveId = null, string? storyStillParentRevisionId = null, StoryStillReuseReceipt? storyStillReuse = null)
         {
             var message = new ChatMessage
             {
@@ -1619,7 +1642,9 @@ namespace PaRuX.Services
                 CharacterStorySceneId = storySceneId,
                 CharacterStoryScopeId = storyScopeId,
                 CharacterStoryRemovalId = storyRemovalId,
-                CharacterStoryMoveId = storyMoveId
+                CharacterStoryMoveId = storyMoveId,
+                CharacterStoryStillParentRevisionId = storyStillParentRevisionId,
+                CharacterStoryStillReuseReceipt = storyStillReuse
             };
             if (action is ChatCharacterReferencePolicy.StoryStart or ChatCharacterReferencePolicy.StoryClose or ChatCharacterReferencePolicy.StoryRename or ChatCharacterReferencePolicy.StoryScene
                 or ChatCharacterReferencePolicy.StoryEdit or ChatCharacterReferencePolicy.StoryRemove
@@ -2396,6 +2421,12 @@ namespace PaRuX.Services
                             || scene == null || !IsManagedCharacterImage(scene))
                             throw new LocalAiException(T("The original scene image is unavailable. The video was not started.",
                                 "L’immagine originale della scena non è disponibile. Il video non è stato avviato."));
+                        bool IsCurrentStoryStill() => request.CharacterStorySceneId is not { } revision
+                            || ChatCharacterReferencePolicy.MatchesCurrentStoryboardStill(turnConversation, CharacterImageLimit,
+                                revision, request.CharacterStoryScopeId, scene, request.CharacterReferenceDigest);
+                        if (!IsCurrentStoryStill())
+                            throw new LocalAiException(T("The selected scene image is no longer current. The video was not started.",
+                                "L’immagine scelta non è più quella attuale della scena. Il video non è stato avviato."));
                         try
                         {
                             videoSourceBase64 = await ChatCharacterReferencePolicy.ReadSourceAsync(scene,
@@ -2408,6 +2439,9 @@ namespace PaRuX.Services
                         }
                         if (!ReferenceEquals(turnConversation, Conversation))
                             throw new OperationCanceledException(cts.Token);
+                        if (!IsCurrentStoryStill())
+                            throw new LocalAiException(T("The selected scene image changed while it was checked. The video was not started.",
+                                "L’immagine scelta per la scena è cambiata durante la verifica. Il video non è stato avviato."));
                     }
                     else
                     {
