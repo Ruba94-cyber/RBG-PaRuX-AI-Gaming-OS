@@ -214,6 +214,145 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         Assert.NotNull(service.GetControllerSession());
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task First_unreadable_owned_child_only_blocks_controller_selection(
+        bool competitorFirst, bool useOwnedWrapper)
+    {
+        string playnite = Path.Combine(_dir, "Playnite.FullscreenApp.exe");
+        string game = Path.Combine(_dir, "NativeGame.exe");
+        string other = Path.Combine(_dir, "OtherGame.exe");
+        File.WriteAllText(playnite, "fixture only; FakeHost never executes it");
+        var env = new FakeEnv();
+        env.Files.Add(playnite);
+        Assert.True(_settings.SetLocatedFolder(_dir));
+        var host = new FakeHost { FixtureStartUtc = FakeProcessWorld.T0 };
+        var launcher = new PlayniteLauncher(host, env, _ => true);
+        var locator = new PlayniteLocator(env);
+        Assert.True(launcher.Launch(locator.Detect(_dir), _settings.Get(), "console", null, explicitRequest: true).Ok);
+        var root = Assert.IsType<FakeHost.Proc>(host.Last);
+        var source = new FakeProcessWorld()
+            .Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite);
+        int competingParent = useOwnedWrapper ? 43 : root.Id;
+        if (competitorFirst) source.Add(45, competingParent, "OtherGame.exe", 11, path: other);
+        source.Add(44, root.Id, "NativeGame.exe", 10, path: game);
+        if (!competitorFirst) source.Add(45, competingParent, "OtherGame.exe", 11, path: other);
+        // In the wrapper case the competing row precedes its parent in the process table.
+        if (useOwnedWrapper) source.Add(43, root.Id, "LauncherWrapper.exe", 6, window: false);
+        source.UnreadablePid = 45;
+        var pad = new PadFixture();
+        var service = new PlayniteSessionService(_settings, locator, launcher, source, _target,
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4)), () => _now, padTarget: pad,
+            elapsedClock: () => _now - FakeProcessWorld.T0);
+
+        await Tick(11);
+        await Tick(15);
+        Assert.True(service.GameRunning);
+        Assert.Equal(1, _target.EnterCalls);
+        Assert.Null(service.GetControllerSession());
+        Assert.Empty(pad.Registered);
+        Assert.Equal(useOwnedWrapper ? 2 : 1, service.GetSession().TrackedProcessCount);
+
+        source.UnreadablePid = null;
+        await Tick(16); // two proven windows, still not unique
+        Assert.True(service.GameRunning);
+        Assert.Null(service.GetControllerSession());
+        Assert.Empty(pad.Registered);
+        Assert.Equal(useOwnedWrapper ? 3 : 2, service.GetSession().TrackedProcessCount);
+
+        source.Remove(45);
+        await Tick(17);
+        Assert.Equal(game, Assert.Single(pad.Registered));
+        var receipt = Assert.IsType<ManualGamePadSessionReceipt>(service.GetControllerSession());
+
+        source.Add(46, competingParent, "FreshCandidate.exe", 18);
+        source.UnreadablePid = 46;
+        await Tick(18);
+        Assert.True(service.GameRunning);
+        Assert.Null(service.GetControllerSession());
+        Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(receipt.Identity)?.State);
+        Assert.Single(pad.Registered);
+
+        source.Remove(46);
+        await Tick(19);
+        Assert.Equal(receipt, service.GetControllerSession());
+        Assert.Single(pad.Registered);
+        Assert.Equal(1, _target.EnterCalls);
+
+        // A name/PID without exact owning ancestry, helper, and store cannot create ambiguity.
+        foreach (var (pid, parent, image) in new[]
+        {
+            (47, 1, "OutsideWindow.exe"), (48, root.Id, "steamwebhelper.exe"), (49, root.Id, "GalaxyClient.exe")
+        })
+        {
+            source.Add(pid, parent, image, 20);
+            source.UnreadablePid = pid;
+            await Tick(pid);
+            Assert.Equal(receipt, service.GetControllerSession());
+            source.Remove(pid);
+        }
+
+        async Task Tick(int seconds)
+        {
+            _now = FakeProcessWorld.T0.AddSeconds(seconds);
+            await service.TickAsync(default);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Tracking_cap_does_not_confer_controller_uniqueness_when_later_rows_are_not_inspected(
+        bool competitorUnreadable)
+    {
+        string playnite = Path.Combine(_dir, "Playnite.FullscreenApp.exe");
+        string game = Path.Combine(_dir, "NativeGame.exe");
+        File.WriteAllText(playnite, "fixture only; FakeHost never executes it");
+        var env = new FakeEnv();
+        env.Files.Add(playnite);
+        Assert.True(_settings.SetLocatedFolder(_dir));
+        var host = new FakeHost { FixtureStartUtc = FakeProcessWorld.T0 };
+        var launcher = new PlayniteLauncher(host, env, _ => true);
+        var locator = new PlayniteLocator(env);
+        Assert.True(launcher.Launch(locator.Detect(_dir), _settings.Get(), "console", null, explicitRequest: true).Ok);
+        var root = Assert.IsType<FakeHost.Proc>(host.Last);
+        var source = new FakeProcessWorld()
+            .Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite)
+            .Add(44, root.Id, "NativeGame.exe", 10, path: game);
+        for (int i = 0; i < PlayniteGameSessionTracker.MaxTracked - 1; i++)
+            source.Add(100 + i, root.Id, "Worker.exe", 10, window: false);
+        source.Add(45, root.Id, "CompetingWindow.exe", 10);
+        if (competitorUnreadable) source.UnreadablePid = 45;
+        var pad = new PadFixture();
+        var service = new PlayniteSessionService(_settings, locator, launcher, source, _target,
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4)), () => _now, padTarget: pad,
+            elapsedClock: () => _now - FakeProcessWorld.T0);
+
+        await Tick(10); // scan reaches the cap before the final competing row
+        await Tick(14); // scan starts capped with the competitor still present
+        Assert.True(service.GameRunning);
+        Assert.Equal(PlayniteGameSessionTracker.MaxTracked, service.GetSession().TrackedProcessCount);
+        Assert.Null(service.GetControllerSession());
+        Assert.Empty(pad.Registered);
+
+        source.Remove(45, 100);
+        await Tick(15);
+        Assert.True(service.GameRunning);
+        Assert.Equal(PlayniteGameSessionTracker.MaxTracked - 1, service.GetSession().TrackedProcessCount);
+        Assert.Equal(game, Assert.Single(pad.Registered));
+        Assert.NotNull(service.GetControllerSession());
+        Assert.Equal(1, _target.EnterCalls);
+
+        async Task Tick(int seconds)
+        {
+            _now = FakeProcessWorld.T0.AddSeconds(seconds);
+            await service.TickAsync(default);
+        }
+    }
+
     private sealed class PadFixture : IPlaynitePadSessionTarget
     {
         internal readonly PaRuX.Server.Orchestration.Gaming.ManualGamePadSessionLedger Ledger = new();

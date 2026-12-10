@@ -141,6 +141,7 @@ internal sealed class PlayniteGameSessionTracker
         }
 
         // Expand to a fixed point: the table is unordered, so a grandchild can precede its parent.
+        bool unresolvedOwnedControllerWindow = false;
         bool grew = true;
         while (grew && _tracked.Count < MaxTracked)
         {
@@ -158,8 +159,23 @@ internal sealed class PlayniteGameSessionTracker
                 if (QuickResumePolicy.IsProtected(name) || name.StartsWith("PaRuX", StringComparison.OrdinalIgnoreCase)) { rejected.Add(e.Pid); continue; }
                 if (IsHelper(name)) { rejected.Add(e.Pid); continue; }
 
+                // Infer only the parent's ownership before reading child details. An exact owned
+                // parent makes a first unreadable child a possible competing window, not a game.
+                (int Pid, DateTime StartUtc)? ownedRoot = null;
+                if (parentTracked && !LauncherNames.Contains(parentProc!.Name))
+                    ownedRoot = parentProc.OwnedRoot;
+                else if (parentIsRoot && ownedPlaynite is { } own &&
+                    own == (e.ParentPid, roots[e.ParentPid]) && installFolder is not null &&
+                    Detail(e.ParentPid)?.Path is { } parentPath && PlayniteLocator.IsInFolder(parentPath, installFolder))
+                    ownedRoot = own;
+
                 ProcDetail? d = Detail(e.Pid);
-                if (d is null) continue;   // may be a transient failure; judged again on the next sample
+                if (d is null)
+                {
+                    if (ownedPlaynite is { } exactOwner && ownedRoot == exactOwner && !LauncherNames.Contains(name))
+                        unresolvedOwnedControllerWindow = true;
+                    continue; // never track an unreadable child; judge it again on the next sample
+                }
                 DateTime? parentStart = parentIsRoot ? roots[e.ParentPid]
                     : parentTracked ? parentProc!.StartUtc : Detail(e.ParentPid)?.StartUtc;
                 // A launcher may be briefly unreadable. Do not invent its start
@@ -191,16 +207,7 @@ internal sealed class PlayniteGameSessionTracker
                 }
                 // A store's child can hold the ordinary Gaming signal, but cannot select an
                 // owner-armed pad profile without proven ancestry under our actual Playnite instance.
-                (int Pid, DateTime StartUtc)? ownedRoot = null;
-                if (d.StartUtc >= knownParentStart)
-                {
-                    if (parentTracked && !LauncherNames.Contains(parentProc!.Name))
-                        ownedRoot = parentProc.OwnedRoot;
-                    else if (parentIsRoot && ownedPlaynite is { } own &&
-                        own == (e.ParentPid, knownParentStart) && installFolder is not null &&
-                        Detail(e.ParentPid)?.Path is { } parentPath && PlayniteLocator.IsInFolder(parentPath, installFolder))
-                        ownedRoot = own;
-                }
+                if (d.StartUtc < knownParentStart) ownedRoot = null;
                 _tracked[e.Pid] = new TrackedProcess(e.Pid, d.StartUtc, name, d.Path) { OwnedRoot = ownedRoot };
                 confirmed.Add(e.Pid);
                 grew = true;
@@ -237,7 +244,9 @@ internal sealed class PlayniteGameSessionTracker
         }
 
         TrackedProcess? controllerCandidate = null;
-        if (_active && ownedPlaynite is { } owner)
+        // The fixed-point scan stops at the tracking cap, so later rows cannot
+        // prove a unique controller candidate even if all tracked rows were readable.
+        if (_active && _tracked.Count < MaxTracked && !unresolvedOwnedControllerWindow && ownedPlaynite is { } owner)
         {
             // A second plausible window is ambiguity, not permission to guess a game.
             foreach (TrackedProcess process in game)

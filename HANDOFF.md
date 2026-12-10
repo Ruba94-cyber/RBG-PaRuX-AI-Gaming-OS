@@ -1,3 +1,16 @@
+## 2026-12-10 -- Refuse ambiguous Playnite controller selection
+
+- This commit (base `f8a97a40`) suppresses the controller
+  candidate when a newly unreadable process has positively
+  identified Playnite ancestry, or the per-sample tracking cap
+  prevents complete observation. It does not register a session
+  from that evidence or release an already owned profile.
+  Gaming tracking, TV startup and hot-plug are unchanged.
+- 110 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 79 linked fake-host
+  tracker/session tests and two C# syntax parses passed. Native
+  Playnite, real controllers, store launches and TV are NOT RUN.
+
 ## 2026-12-10 -- Restrict an already granted live browser role in Corporate
 
 - This commit (base `2cb66878`) adds effective browser roles
