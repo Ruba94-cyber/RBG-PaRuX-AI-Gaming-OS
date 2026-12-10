@@ -240,6 +240,28 @@ public sealed class ComputerUseRunAttestationTests
         Assert.Null(ComputerUseRunAttestation.VerifyActions(signer, TaskId, json, Stamp, RunId));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Misnamed_action_field_is_never_an_absent_signed_action_set(bool presentNull)
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt receipt = ThreeAttempts(cancelled: false);
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt));
+        var actions = Assert.IsType<ComputerUseActionAttestation[]>(
+            ComputerUseRunAttestation.SignActions(signer, TaskId, run, receipt));
+        var payload = JsonNode.Parse(ActionEnvelope(receipt, run, actions))!.AsObject();
+        var observed = payload["guiActionAttestations"]?.DeepClone();
+        payload.Remove("guiActionAttestations");
+        Assert.True(ComputerUseRunAttestation.VerifyAcceptedEnvelope(signer, TaskId, RunId, payload.ToJsonString(Wire), Stamp, null));
+
+        payload["GuiActionAttestations"] = presentNull ? null : observed;
+        string json = payload.ToJsonString(Wire);
+        Assert.False(ComputerUseRunAttestation.VerifyAcceptedEnvelope(signer, TaskId, RunId, json, Stamp, null));
+        Assert.False(ComputerUseRunAttestation.Verify(signer, TaskId, json, Stamp));
+    }
+
     [Fact]
     public void Valid_action_signatures_do_not_override_the_separate_core_completion_gate()
     {

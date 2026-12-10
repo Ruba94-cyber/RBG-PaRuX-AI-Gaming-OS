@@ -55,7 +55,7 @@ internal static class ComputerUseRunAttestation
             using JsonDocument document = JsonDocument.Parse(resultJson);
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
-                || !UniqueFields(root)
+                || !UniqueFields(root, isEnvelopeRoot: true)
                 || !root.TryGetProperty("guiRunReceipt", out JsonElement receipt)
                 || receipt.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("guiRunAttestation", out JsonElement envelope)
@@ -83,7 +83,7 @@ internal static class ComputerUseRunAttestation
                 || !string.Equals(receiptText, JsonSerializer.Serialize(typed, WireOptions), StringComparison.Ordinal))
                 return false;
 
-            bool actionsSupplied = root.TryGetProperty("guiActionAttestations", out JsonElement actions)
+            bool actionsSupplied = root.TryGetProperty(ComputerUseActionDeliveryPolicy.ActionAttestationsField, out JsonElement actions)
                 && actions.ValueKind != JsonValueKind.Null;
             bool boundedActionArray = actionsSupplied && actions.ValueKind == JsonValueKind.Array
                 && actions.GetArrayLength() is > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals;
@@ -157,7 +157,7 @@ internal static class ComputerUseRunAttestation
             JsonElement root = document.RootElement;
             JsonElement run = root.GetProperty("guiRunAttestation");
             JsonElement receipt = root.GetProperty("guiRunReceipt");
-            if (!root.TryGetProperty("guiActionAttestations", out JsonElement actions)
+            if (!root.TryGetProperty(ComputerUseActionDeliveryPolicy.ActionAttestationsField, out JsonElement actions)
                 || actions.ValueKind != JsonValueKind.Array
                 || !receipt.TryGetProperty("actionDeliveryOrdinalMask", out JsonElement rawMask)
                 || !rawMask.TryGetUInt32(out uint mask))
@@ -225,11 +225,12 @@ internal static class ComputerUseRunAttestation
         id is { Length: 32 } && Guid.TryParseExact(id, "N", out Guid guid) && guid != Guid.Empty
         && string.Equals(id, guid.ToString("N"), StringComparison.Ordinal);
 
-    private static bool UniqueFields(JsonElement obj)
+    private static bool UniqueFields(JsonElement obj, bool isEnvelopeRoot = false)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (JsonProperty field in obj.EnumerateObject())
-            if (!seen.Add(field.Name)) return false;
+            if (!seen.Add(field.Name) || (isEnvelopeRoot && !ComputerUseActionDeliveryPolicy.IsCanonicalEnvelopeField(field.Name)))
+                return false;
         return true;
     }
 

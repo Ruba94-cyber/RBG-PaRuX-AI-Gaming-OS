@@ -9,6 +9,14 @@ public static class ComputerUseActionDeliveryPolicy
 {
     public const int MaximumActionOrdinals = 15;
 
+    internal const string ActionAttestationsField = "guiActionAttestations";
+
+    // Optional evidence can be absent, but a case variant is not absence.
+    // Unknown unrelated envelope fields remain outside this check.
+    internal static bool IsCanonicalEnvelopeField(string fieldName) =>
+        !string.Equals(fieldName, ActionAttestationsField, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(fieldName, ActionAttestationsField, StringComparison.Ordinal);
+
     public static bool IsConsistent(uint mask, int attempted, int delivered)
         => attempted is > 0 and <= MaximumActionOrdinals
         && delivered >= 0 && delivered <= attempted

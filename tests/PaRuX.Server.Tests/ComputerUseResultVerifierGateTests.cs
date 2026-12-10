@@ -252,6 +252,21 @@ public sealed class ComputerUseResultVerifierGateTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Noncanonical_optional_action_field_is_not_historical_absence(bool presentNull)
+    {
+        Guid current = Guid.NewGuid();
+        var result = JsonNode.Parse(AttestedFixture(current))!.AsObject();
+        var actions = result["guiActionAttestations"]?.DeepClone();
+        result.Remove("guiActionAttestations");
+        Assert.True(ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, result.ToJsonString(), current).Allowed);
+
+        result["GuiActionAttestations"] = presentNull ? null : actions;
+        Assert.False(ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, result.ToJsonString(), current).Allowed);
+    }
+
+    [Theory]
     [InlineData("missing-run")]
     [InlineData("future-recording")]
     [InlineData("wrong-dispatch")]

@@ -1,3 +1,15 @@
+## 2026-12-10 -- Treat an ambiguous action evidence field as supplied but invalid
+
+- This commit (base `26877de`) rejects case variants of
+  the optional signed action-evidence member in Core and
+  managed signature verification. Genuinely absent or
+  canonical null historical evidence remains unchanged.
+  No authority or independent effect claim is added.
+- Eight explicitly named shape and ephemeral managed
+  cryptography checks and seven plan contracts passed.
+  Baseline misclassified a present alias as absent. Five
+  sources parsed. Native CNG and action effects were NOT RUN.
+
 ## 2026-12-10 -- Preview the saved device mapping when a game has no override
 
 - This commit (base `5c75ea9`) loads the representable

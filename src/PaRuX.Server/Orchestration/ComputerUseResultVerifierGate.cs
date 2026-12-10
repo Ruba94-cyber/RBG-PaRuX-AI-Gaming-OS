@@ -31,7 +31,7 @@ internal static class ComputerUseResultVerifierGate
                 || !root.TryGetProperty("guiRunReceipt", out JsonElement receipt)
                 || receipt.ValueKind != JsonValueKind.Object)
                 return Reject("Computer Use result lacks the typed completion and GUI receipt.");
-            if (!HasUniqueNames(root) || !HasUniqueNames(receipt))
+            if (!HasUniqueNames(root, isEnvelopeRoot: true) || !HasUniqueNames(receipt))
                 return Reject("Computer Use result or GUI receipt has ambiguous evidence fields.");
 
             if (!ReadBool(root, "goalReported", out bool goalReported) || !goalReported
@@ -132,7 +132,7 @@ internal static class ComputerUseResultVerifierGate
         actionCount = null;
         hasRun = root.TryGetProperty("guiRunAttestation", out JsonElement run)
             && run.ValueKind != JsonValueKind.Null;
-        bool hasActions = root.TryGetProperty("guiActionAttestations", out JsonElement actions)
+        bool hasActions = root.TryGetProperty(ComputerUseActionDeliveryPolicy.ActionAttestationsField, out JsonElement actions)
             && actions.ValueKind != JsonValueKind.Null;
         if (!hasRun) return !hasActions;
         if (expectedRunId is not Guid expected || expected == Guid.Empty || run.ValueKind != JsonValueKind.Object
@@ -177,11 +177,12 @@ internal static class ComputerUseResultVerifierGate
             && encoded.AsSpan().SequenceEqual(canonical);
     }
 
-    private static bool HasUniqueNames(JsonElement obj)
+    private static bool HasUniqueNames(JsonElement obj, bool isEnvelopeRoot = false)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (JsonProperty property in obj.EnumerateObject())
-            if (!seen.Add(property.Name)) return false;
+            if (!seen.Add(property.Name) || (isEnvelopeRoot && !ComputerUseActionDeliveryPolicy.IsCanonicalEnvelopeField(property.Name)))
+                return false;
         return true;
     }
 
