@@ -1,3 +1,15 @@
+## 2026-12-10 -- Label the provenance of retained Desktop workflow sources
+
+- This commit (base `387fa6ad`) labels saved sources using
+  the exact latest settled run identifier. Older retained and
+  unverified sources remain distinct from the latest outcome.
+  Saved time is displayed separately. The owner-only view,
+  existing draft association, requests and actions are unchanged.
+- 50 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. Nine linked fixtures
+  and three C# syntax parses passed. WinUI presentation and any
+  real workflow were not run.
+
 ## 2026-12-10 -- Refuse ambiguous NVIDIA telemetry attribution
 
 - This commit (base `472a6403`) retains selected NVIDIA

@@ -522,7 +522,11 @@ namespace PaRuX.Views
                     });
                 if (details.LastCollection is { } collection)
                 {
-                    Add(T("Last saved source observation: ", "Ultima raccolta di fonti salvata: ") + collection.SavedUtc.ToLocalTime().ToString("g"));
+                    if (GoalResearchSavedCollectionPresenter.Present(details, PaRuX.Services.UiText.IsItalian) is { } savedSources)
+                    {
+                        Add(savedSources.Heading);
+                        if (savedSources.SavedTime is { } savedTime) Add(savedTime);
+                    }
                     if (details.OwnerDraft?.LastDraft is { } savedDraft && savedDraft.RunId == collection.RunId)
                         AddDraftResult(savedDraft, Add);
                     int sourceNumber = 0;

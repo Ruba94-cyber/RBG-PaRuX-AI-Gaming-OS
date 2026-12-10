@@ -91,6 +91,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\DocumentSearchOpenFeedback.cs" Link="Linked\DocumentSearchOpenFeedback.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\InstalledModelMerge.cs" Link="Linked\InstalledModelMerge.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateWorkflowLoraPresenter.cs" Link="Linked\CreateWorkflowLoraPresenter.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\GoalResearchSavedCollectionPresenter.cs" Link="Linked\GoalResearchSavedCollectionPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\InpaintMaskModel.cs" Link="Linked\InpaintMaskModel.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateInpaintPresenter.cs" Link="Linked\CreateInpaintPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateLoraStackPresenter.cs" Link="Linked\CreateLoraStackPresenter.cs" />
