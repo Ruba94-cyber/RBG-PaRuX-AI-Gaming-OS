@@ -1,3 +1,16 @@
+## 2026-12-10 -- Preserve the controller profile when reset cannot persist
+
+- This commit (base `86ff56f`) preserves the active
+  mapping and load status if Core cannot remove the
+  saved settings file. The owner endpoint returns a
+  fixed conflict and Desktop leaves inputs unchanged
+  unless reset is confirmed.
+- 16 targeted compiled tests and seven plan contracts
+  passed. The blocked-delete fixture reset the active
+  mapping incorrectly on baseline; deletion retry and
+  idempotence passed. Native WinUI, active HTTP and
+  physical controllers were NOT RUN.
+
 ## 2026-12-10 -- Index exact locally awaited JavaScript imports
 
 - This commit (base `4d5e431`) adds late-priority local

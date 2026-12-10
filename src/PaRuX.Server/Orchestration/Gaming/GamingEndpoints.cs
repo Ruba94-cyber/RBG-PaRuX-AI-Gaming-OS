@@ -505,8 +505,8 @@ public static class GamingEndpoints
 
         app.MapDelete("/api/v1/gaming/controller-profile", (ControllerProfileStore profiles) =>
         {
-            profiles.Reset();
-            return Results.NoContent();
+            string? error = profiles.Reset();
+            return error is null ? Results.NoContent() : Results.Conflict(new { error });
         }).RequireDesktopOwner();
 
         // Driverless virtual Xbox pad: the XInput shim is put next to one game on the owner's request and removed again.

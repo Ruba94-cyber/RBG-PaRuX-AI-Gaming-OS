@@ -52,13 +52,20 @@ public sealed class ControllerProfileStore
         }
     }
 
-    public void Reset()
+    /// <returns>Null on success; on failure the active profile and its load status are unchanged.</returns>
+    public string? Reset()
     {
         lock (_gate)
         {
-            try { File.Delete(_path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try { File.Delete(_path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return "The saved controller profile could not be removed.";
+            }
+
             _profile = GamingControllerProfile.Default;
             _loadError = null;
+            return null;
         }
     }
 

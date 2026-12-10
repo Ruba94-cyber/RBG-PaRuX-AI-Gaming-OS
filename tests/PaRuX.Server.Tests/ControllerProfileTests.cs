@@ -103,10 +103,48 @@ public sealed class ControllerProfileTests
     {
         string path = TempFile();
         var store = new ControllerProfileStore(path);
-        store.Save(new GamingControllerProfile { LeftDeadzone = 4000 });
-        store.Reset();
+        Assert.Null(store.Save(new GamingControllerProfile { LeftDeadzone = 4000 }));
+        Assert.Null(store.Reset());
         Assert.False(File.Exists(path));
         Assert.Equal(GamingControllerProfile.DefaultLeftDeadzone, store.Get().LeftDeadzone);
+        Assert.Null(store.Reset()); // Reset remains idempotent when the file is absent.
+    }
+
+    [Fact]
+    public void A_blocked_reset_does_not_replace_the_active_profile()
+    {
+        string path = TempFile();
+        string saved = path + ".fixture";
+        try
+        {
+            var store = new ControllerProfileStore(path);
+            Assert.Null(store.Save(new GamingControllerProfile
+            {
+                LeftDeadzone = 4000, ButtonRemap = new() { [0x1000] = 0x2000 }
+            }));
+            byte[] original = File.ReadAllBytes(path);
+            // A directory occupying the file path makes File.Delete fail on either host.
+            File.Move(path, saved);
+            Directory.CreateDirectory(path);
+
+            Assert.NotNull(store.Reset());
+            Assert.Equal(4000, store.Get().LeftDeadzone);
+            Assert.Equal((ushort)0x2000, store.Get().ButtonRemap[0x1000]);
+            Assert.True(Directory.Exists(path));
+            Assert.Equal(original, File.ReadAllBytes(saved));
+
+            Directory.Delete(path);
+            File.Move(saved, path);
+            Assert.Null(store.Reset());
+            Assert.False(File.Exists(path));
+            Assert.Equal(GamingControllerProfile.DefaultLeftDeadzone, new ControllerProfileStore(path).Get().LeftDeadzone);
+        }
+        finally
+        {
+            if (Directory.Exists(path)) Directory.Delete(path);
+            File.Delete(path);
+            File.Delete(saved);
+        }
     }
 
     [Fact]

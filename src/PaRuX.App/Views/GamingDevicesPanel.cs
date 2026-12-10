@@ -1422,9 +1422,14 @@ internal sealed class GamingDevicesPanel : StackPanel
     private async Task ResetProfileAsync()
     {
         var result = await GamingOrchestratorClient.Current.ResetControllerProfileAsync();
-        ApplyToUi(GamingControllerProfile.Default);
-        _controllerStatus.Text = result.Succeeded
-            ? T("Defaults restored.", "Valori predefiniti ripristinati.")
-            : T("Defaults shown, but the saved file could not be removed.", "Mostrati i predefiniti, ma il file salvato non è stato rimosso.");
+        if (result.Succeeded)
+        {
+            ApplyToUi(GamingControllerProfile.Default);
+            _controllerStatus.Text = T("Defaults restored.", "Valori predefiniti ripristinati.");
+            return;
+        }
+
+        _controllerStatus.Text = T("Reset not confirmed. Reload the profile before trying again.",
+            "Ripristino non confermato. Ricarica il profilo prima di riprovare.");
     }
 }
