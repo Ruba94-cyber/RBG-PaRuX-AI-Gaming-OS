@@ -96,6 +96,7 @@ internal static class ChatCharacterReferencePolicy
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
+        if (TryNarrationCopyFollowUp(trimmed) is { } copyNarration) return (Story, copyNarration);
         if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
         if (TryStoryboardDuplicateFollowUp(trimmed) is { } duplicate) return (Story, duplicate);
         if (TryStoryboardSceneTitleFollowUp(trimmed) is { } sceneTitle) return (Story, sceneTitle);
@@ -205,6 +206,20 @@ internal static class ChatCharacterReferencePolicy
             "export the storyboard without narration" or "esporta lo storyboard senza narrazione" => "assemble",
             _ => null
         };
+    }
+
+    private static readonly Regex NarrationCopyFollowUp = new(
+        @"^(?:copy narration from storyboard scene (?<from>[0-9]{1,2}) to scene (?<to>[0-9]{1,2})|copia la narrazione dalla scena (?<from>[0-9]{1,2}) alla scena (?<to>[0-9]{1,2}) dello storyboard)\.?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? TryNarrationCopyFollowUp(string text)
+    {
+        if (text.Length > 120 || text.Any(char.IsControl)) return null;
+        Match match = NarrationCopyFollowUp.Match(text);
+        if (!match.Success) return null;
+        return TrySceneNumber(match.Groups["from"].Value, out int from)
+            && TrySceneNumber(match.Groups["to"].Value, out int to) && from != to
+            ? FormattableString.Invariant($"narration-copy {from} {to}") : "invalid";
     }
 
     private static readonly Regex NarrateSceneFollowUp = new(
@@ -626,7 +641,7 @@ internal static class ChatCharacterReferencePolicy
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command == "duplicate" && !input.Any(char.IsControl) && TrySceneNumber(value, out int duplicate))
             return new(command, string.Empty, duplicate);
-        if (command is "edit" or "move" or "rename-scene" or "edit-still" or "edit-motion")
+        if (command is "edit" or "move" or "rename-scene" or "edit-still" or "edit-motion" or "narration-copy")
         {
             string[] args = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
             if (args.Length != 2 || !TrySceneNumber(args[0], out int source))
@@ -639,6 +654,9 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, args[1], source);
             if (command == "move" && TrySceneNumber(args[1].Trim(), out int destination))
                 return new("move", string.Empty, source, destination);
+            if (command == "narration-copy" && !input.Any(char.IsControl)
+                && TrySceneNumber(args[1], out int other) && source != other)
+                return new(command, string.Empty, source, other);
             return new("invalid", string.Empty);
         }
         if (command is "narrate-voice" or "narration-replace-voice")
@@ -848,6 +866,26 @@ internal static class ChatCharacterReferencePolicy
         return board != null && board.ScopeId == target.ScopeId && System.Linq.Enumerable.Any(board.Scenes,
             scene => scene.Id == target.SceneId && scene.RevisionId == target.RevisionId);
     }
+
+    internal sealed record NarrationCopy(NarrationTarget Source, NarrationTarget Destination, ChatMessage Marker, StoryNarrationReceipt Receipt);
+
+    internal static NarrationCopy? CaptureNarrationCopy(Conversation chat, int from, int to)
+    {
+        if (from == to || HasActiveStoryJobs(chat)
+            || MakeNarrationTarget(chat, from) is not { } source || MakeNarrationTarget(chat, to) is not { } destination
+            || ActiveNarration(chat, source) is not { CharacterStoryNarration: { } receipt } marker)
+            return null;
+        var copy = new NarrationCopy(source, destination, marker, receipt);
+        return MatchesNarrationCopy(chat, copy) ? copy : null;
+    }
+
+    internal static bool MatchesNarrationCopy(Conversation chat, NarrationCopy copy) =>
+        copy.Source.ScopeId == copy.Destination.ScopeId && copy.Source.SceneId != copy.Destination.SceneId
+        && !HasActiveStoryJobs(chat) && MatchesNarrationTarget(chat, copy.Destination)
+        && ReferenceEquals(ActiveNarration(chat, copy.Source), copy.Marker)
+        && ReferenceEquals(copy.Marker.CharacterStoryNarration, copy.Receipt)
+        // A malformed latest attachment is not an empty scene and cannot be overwritten.
+        && LatestNarrationMarker(chat, copy.Destination)?.CharacterReferenceAction is null or StoryNarrationClear;
 
     internal sealed record NarrationReplacement(ChatMessage Marker, StoryNarrationReceipt Receipt);
 

@@ -1,3 +1,15 @@
+## 2026-12-10 -- Copy verified narration to an empty scene in the same storyboard
+
+- This commit (base `c3062f1`) adds explicit English and Italian
+  same-chat narration copy. The recorded WAV is validated and saved
+  as a separate exact destination-scoped copy. A changed source,
+  another chat, an occupied destination or interrupted ownership
+  cannot attach it. No model or download is required.
+- Ten explicitly named parser, WAV and scene-revision checks and
+  seven plan contracts passed. Native WinUI, audio playback and
+  storyboard rendering: NOT RUN. Changes remain local while the
+  GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Retire stale Local Sources scans and previews after selection changes
 
 - This commit (base `b17aa35`) separates scan and selection epochs
