@@ -1,3 +1,11 @@
+## 2026-12-10 -- Make all published coding review findings reachable
+
+- This commit (base `b9f9b56`) replaces the fixed first-30 display
+  with read-only pages of at most thirty findings, showing open
+  findings first and the displayed range explicitly.
+- Ten named direct Roslyn checks and seven plan contracts passed.
+  Native WinUI pagination, keyboard and screen-reader: NOT RUN.
+
 ## 2026-12-10 -- Describe the configured Ollama route container accurately
 
 - This commit (base `859b61b`) no longer labels every logical Ollama

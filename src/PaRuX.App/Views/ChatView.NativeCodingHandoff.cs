@@ -915,28 +915,65 @@ namespace PaRuX.Views
             catch (System.Text.Json.JsonException) { return; }
             if (status == null) return;
 
-            if (status.Findings.Count > 0)
+            if (status.Findings is { Count: > 0 })
             {
+                var pages = new CodingReviewFindingPages(status.Findings.Where(finding => finding != null));
                 var findingsStack = new StackPanel { Spacing = 2, Margin = new Thickness(0, 4, 0, 4) };
                 findingsStack.Children.Add(new TextBlock
                 {
-                    Text = T("Review findings (", "Risultati revisione (") + status.Findings.Count(f => f.State == "open") + T(" open of ", " aperti su ") + status.Findings.Count + ")",
+                    Text = T("Review findings (", "Risultati revisione (") + pages.OpenCount + T(" open of ", " aperti su ") + pages.Total + ")",
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     FontSize = 12
                 });
-                foreach (AgentReviewFindingStatusDto finding in status.Findings.Take(30))
+                var rows = new StackPanel { Spacing = 2 };
+                findingsStack.Children.Add(rows);
+                int page = 0;
+                var range = AutoId(new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap },
+                    "CodingTask_Findings_Range");
+                AutomationProperties.SetLiveSetting(range, AutomationLiveSetting.Polite);
+                var previous = AutoId(new Button { Content = T("Previous findings", "Risultati precedenti") },
+                    "CodingTask_Findings_Previous");
+                var next = AutoId(new Button { Content = T("Next findings", "Risultati successivi") },
+                    "CodingTask_Findings_Next");
+
+                void RenderFindingPage()
                 {
-                    string line = "[" + finding.State + "] " + finding.Severity + "  " + finding.File + ":" + finding.StartLine
-                        + (finding.EndLine > finding.StartLine ? "-" + finding.EndLine : string.Empty) + "  " + finding.Message;
-                    if (!string.IsNullOrWhiteSpace(finding.OutdatedReason)) line += "  (" + finding.OutdatedReason + ")";
-                    findingsStack.Children.Add(new TextBlock
+                    IReadOnlyList<AgentReviewFindingStatusDto> visible = pages.GetPage(page);
+                    rows.Children.Clear();
+                    foreach (AgentReviewFindingStatusDto finding in visible)
                     {
-                        Text = line,
-                        FontSize = 11,
-                        TextWrapping = TextWrapping.Wrap,
-                        Opacity = finding.State == "fixed" ? 0.6 : 0.9
-                    });
+                        string line = "[" + finding.State + "] " + finding.Severity + "  " + finding.File + ":" + finding.StartLine
+                            + (finding.EndLine > finding.StartLine ? "-" + finding.EndLine : string.Empty) + "  " + finding.Message;
+                        if (!string.IsNullOrWhiteSpace(finding.OutdatedReason)) line += "  (" + finding.OutdatedReason + ")";
+                        rows.Children.Add(new TextBlock
+                        {
+                            Text = line,
+                            FontSize = 11,
+                            TextWrapping = TextWrapping.Wrap,
+                            Opacity = finding.State == "fixed" ? 0.6 : 0.9
+                        });
+                    }
+
+                    int offset = page * CodingReviewFindingPages.PageSize;
+                    range.Text = visible.Count == 0
+                        ? T("No findings can be displayed.", "Nessun risultato visualizzabile.")
+                        : T("Showing ", "Risultati ") + (offset + 1) + "–" + (offset + visible.Count)
+                            + T(" of ", " di ") + pages.Total + T(" (open first)", " (prima quelli aperti)");
+                    previous.IsEnabled = page > 0;
+                    next.IsEnabled = page + 1 < pages.PageCount;
                 }
+
+                if (pages.PageCount > 1)
+                {
+                    var paging = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    previous.Click += (_, _) => { if (page > 0) { page--; RenderFindingPage(); } };
+                    next.Click += (_, _) => { if (page + 1 < pages.PageCount) { page++; RenderFindingPage(); } };
+                    paging.Children.Add(previous);
+                    paging.Children.Add(next);
+                    findingsStack.Children.Insert(1, paging);
+                }
+                findingsStack.Children.Insert(1, range);
+                RenderFindingPage();
                 panel.Children.Add(AutoId(findingsStack, "CodingTask_Findings_List"));
             }
 

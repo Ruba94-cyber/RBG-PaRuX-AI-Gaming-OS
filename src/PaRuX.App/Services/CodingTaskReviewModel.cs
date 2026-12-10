@@ -1,9 +1,36 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
+    /// <summary>A bounded, read-only view over the findings already published for the task.</summary>
+    internal sealed class CodingReviewFindingPages
+    {
+        internal const int PageSize = 30;
+        private readonly AgentReviewFindingStatusDto[] _ordered;
+        internal int OpenCount { get; }
+        internal int Total => _ordered.Length;
+        internal int PageCount => 1 + (Math.Max(1, Total) - 1) / PageSize;
+
+        internal CodingReviewFindingPages(IEnumerable<AgentReviewFindingStatusDto> findings)
+        {
+            _ordered = findings.OrderBy(static finding => Priority(finding.State)).ToArray();
+            OpenCount = _ordered.Count(static finding => Priority(finding.State) == 0);
+        }
+
+        // Stable ordering within a state preserves the original review timeline.
+        private static int Priority(string? state) => state switch { "open" => 0, "accepted" => 1, _ => 2 };
+
+        internal IReadOnlyList<AgentReviewFindingStatusDto> GetPage(int page)
+        {
+            if (page < 0 || page >= PageCount) return Array.Empty<AgentReviewFindingStatusDto>();
+            int start = page * PageSize;
+            return Array.AsReadOnly(_ordered.AsSpan(start, Math.Min(PageSize, Total - start)).ToArray());
+        }
+    }
+
     public sealed class CodingReviewFileItem
     {
         public string RelativePath { get; set; } = string.Empty;

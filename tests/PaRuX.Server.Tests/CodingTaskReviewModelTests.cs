@@ -8,6 +8,45 @@ namespace PaRuX.Server.Tests
     public class CodingTaskReviewModelTests
     {
         [Fact]
+        public void Review_pages_show_open_findings_beyond_the_old_fixed_prefix()
+        {
+            var entries = Enumerable.Range(0, 70).Select(i => Finding(i, "fixed")).ToList();
+            entries.Add(Finding(70, "open"));
+            entries.Add(Finding(71, "accepted"));
+            entries.Add(Finding(72, "open"));
+            var pages = new CodingReviewFindingPages(entries);
+
+            Assert.Equal(2, pages.OpenCount);
+            Assert.Equal(73, pages.Total);
+            Assert.Equal(3, pages.PageCount);
+            Assert.Equal(new[] { "70", "72", "71", "0" }, pages.GetPage(0).Take(4).Select(f => f.Id));
+            Assert.Equal(new[] { 30, 30, 13 }, Enumerable.Range(0, pages.PageCount).Select(p => pages.GetPage(p).Count));
+            Assert.Equal(73, Enumerable.Range(0, pages.PageCount).SelectMany(pages.GetPage).Select(f => f.Id).Distinct().Count());
+            Assert.Equal("69", pages.GetPage(2)[^1].Id);
+            Assert.Equal("0", entries[0].Id);
+            Assert.Equal("fixed", entries[0].State);
+        }
+
+        [Theory]
+        [InlineData(0, 1, 0)]
+        [InlineData(30, 1, 30)]
+        [InlineData(60, 2, 30)]
+        [InlineData(61, 3, 1)]
+        public void Review_page_bounds_keep_empty_and_exact_multiples_navigable(int count, int pageCount, int lastSize)
+        {
+            var pages = new CodingReviewFindingPages(Enumerable.Range(0, count).Select(i => Finding(i, "unknown")));
+            Assert.Equal(pageCount, pages.PageCount);
+            Assert.Equal(lastSize, pages.GetPage(pageCount - 1).Count);
+            Assert.Empty(pages.GetPage(-1));
+            Assert.Empty(pages.GetPage(pageCount));
+            Assert.Empty(pages.GetPage(int.MaxValue));
+            Assert.Equal(0, pages.OpenCount);
+        }
+
+        private static PaRuX.Contracts.AgentReviewFindingStatusDto Finding(int id, string state) =>
+            new() { Id = id.ToString(System.Globalization.CultureInfo.InvariantCulture), State = state };
+
+        [Fact]
         public void Displayed_file_choices_only_bind_to_the_exact_verified_workspace_seen_before_and_after()
         {
             string verified = new('a', 64);
