@@ -1,3 +1,15 @@
+## 2026-12-10 -- Route sidebar arrow navigation only from actual sidebar focus
+
+- This commit (base `de693fe3`) makes Preview and bubbling
+  Up/Down require focus on this window's declared sidebar item.
+  Foreign or missing focus cannot use the selected sidebar
+  fallback. Valid sidebar fallback and handled/modified key
+  behavior remain available.
+- 56 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 38 linked keyboard
+  policy cases and three C# syntax parses passed. Native
+  WinUI keyboard, assistive input and DPI remain NOT RUN.
+
 ## 2026-12-10 -- Bind guided Speech and 3D permission at installer admission
 
 - This commit (base `8f94dd50`) carries the original

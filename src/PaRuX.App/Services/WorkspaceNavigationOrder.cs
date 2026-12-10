@@ -145,8 +145,9 @@ namespace PaRuX.Services
 
         /// <summary>
         /// Resolves which workspace should anchor arrow navigation. A workspace selected
-        /// after the current focus is authoritative; focus moved after selection remains
-        /// authoritative so repeated arrows continue from the focused item.
+        /// after the current sidebar focus is authoritative; focus moved after selection
+        /// remains authoritative so repeated arrows continue from the focused item.
+        /// Selection alone cannot admit focus originating outside the sidebar.
         /// </summary>
         public static string? ResolveNavigationOrigin(
             string? focusedAutomationId,
@@ -156,6 +157,8 @@ namespace PaRuX.Services
             bool isGamingMode = false,
             SetupProfile setupProfile = SetupProfile.Both, bool? corporateMode = null)
         {
+            if (!IsWorkspaceAutomationId(focusedAutomationId)) return null;
+
             IReadOnlyList<string> visibleIds = GetOrderedAutomationIds(
                 isAdvancedMode, isGamingMode, setupProfile, corporateMode);
             bool focusedIsVisible = !string.IsNullOrWhiteSpace(focusedAutomationId)

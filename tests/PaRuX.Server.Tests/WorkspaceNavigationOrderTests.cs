@@ -168,6 +168,54 @@ namespace PaRuX.Server.Tests
                 WorkspaceNavigationOrder.GetPrevious(origin!, isAdvancedMode));
         }
 
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData("", true)]
+        [InlineData("Content_Results_List", false)]
+        [InlineData("Navigation_Unknown_Item", true)]
+        [InlineData("navigation_chat_item", true)]
+        public void Selected_sidebar_item_never_anchors_arrows_from_unrecognized_focus(string? focusedId, bool current)
+        {
+            Assert.Null(WorkspaceNavigationOrder.ResolveNavigationOrigin(
+                focusedId, WorkspaceNavigationOrder.ProjectsAutomationId, current, isAdvancedMode: true,
+                setupProfile: SetupProfile.Both, corporateMode: false));
+        }
+
+        [Fact]
+        public void Known_but_now_hidden_sidebar_focus_can_fall_back_to_visible_selection()
+        {
+            Assert.Equal(WorkspaceNavigationOrder.ProjectsAutomationId, WorkspaceNavigationOrder.ResolveNavigationOrigin(
+                WorkspaceNavigationOrder.WorkflowAutomationId, WorkspaceNavigationOrder.ProjectsAutomationId,
+                keyboardFocusIsCurrent: true, isAdvancedMode: false, corporateMode: false));
+            Assert.Null(WorkspaceNavigationOrder.ResolveNavigationOrigin(
+                WorkspaceNavigationOrder.WorkflowAutomationId, WorkspaceNavigationOrder.ModelRoutingAutomationId,
+                keyboardFocusIsCurrent: false, isAdvancedMode: false, corporateMode: false));
+        }
+
+        [Fact]
+        public void Both_root_routes_use_same_actual_sidebar_focus_gate_before_selected_fallback()
+        {
+            string source = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "PaRuX.App", "MainWindow.Accessibility.cs"));
+            int preview = source.IndexOf("private void RootGrid_WorkspaceArrowPreviewKeyDown", StringComparison.Ordinal);
+            int root = source.IndexOf("private async void RootGrid_AccessibilityKeyDown", StringComparison.Ordinal);
+            int handler = source.IndexOf("private bool HandleWorkspaceArrowNavigation", StringComparison.Ordinal);
+            int lookup = source.IndexOf("private string? FindFocusedWorkspaceAutomationId", StringComparison.Ordinal);
+            int selected = source.IndexOf("private string? GetSelectedWorkspaceAutomationId", StringComparison.Ordinal);
+            Assert.True(preview >= 0 && root > preview && handler > root && lookup > handler && selected > lookup);
+
+            const string call = "HandleWorkspaceArrowNavigation(e.Key)";
+            Assert.Contains(call, source[preview..root], StringComparison.Ordinal);
+            Assert.Contains(call, source[root..handler], StringComparison.Ordinal);
+            Assert.Contains("!e.Handled && !ctrlDown", source[root..handler], StringComparison.Ordinal);
+            string gate = source[handler..lookup];
+            int focusRead = gate.IndexOf("FocusManager.GetFocusedElement(RootGrid.XamlRoot)", StringComparison.Ordinal);
+            int focusedNonNull = gate.IndexOf("focusedAutomationId == null", StringComparison.Ordinal);
+            int selection = gate.IndexOf("GetSelectedWorkspaceAutomationId()", StringComparison.Ordinal);
+            Assert.True(focusRead >= 0 && focusedNonNull > focusRead && selection > focusedNonNull);
+            Assert.Contains("current is NavigationViewItem item", source[lookup..selected], StringComparison.Ordinal);
+            Assert.Contains("ReferenceEquals(FindWorkspaceNavigationItem(id), item)", source[lookup..selected], StringComparison.Ordinal);
+        }
+
         [Fact]
         public void Simple_And_Advanced_Filtering_Keep_Relative_Order()
         {

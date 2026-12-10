@@ -51,14 +51,6 @@ namespace PaRuX
                 return;
             }
 
-            // Only act when keyboard focus is inside a workspace navigation item; otherwise controls such as
-            // ComboBox, ListView or menus must receive Up/Down themselves.
-            if (RootGrid?.XamlRoot == null
-                || FindFocusedWorkspaceAutomationId(FocusManager.GetFocusedElement(RootGrid.XamlRoot) as UIElement) == null)
-            {
-                return;
-            }
-
             CoreVirtualKeyStates ctrlState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
             if ((ctrlState & CoreVirtualKeyStates.Down) == CoreVirtualKeyStates.Down)
             {
@@ -126,7 +118,7 @@ namespace PaRuX
                 return;
             }
 
-            if (!ctrlDown && (e.Key == VirtualKey.Up || e.Key == VirtualKey.Down))
+            if (!e.Handled && !ctrlDown && (e.Key == VirtualKey.Up || e.Key == VirtualKey.Down))
             {
                 if (HandleWorkspaceArrowNavigation(e.Key))
                 {
@@ -164,8 +156,15 @@ namespace PaRuX
                 return false;
             }
 
-            bool isAdvanced = StudioModeToggle != null && StudioModeToggle.IsOn;
+            // The root also sees keys from ordinary workspace content. A
+            // selection cannot admit the key without actual sidebar focus.
             string? focusedAutomationId = FindFocusedWorkspaceAutomationId(focused);
+            if (focusedAutomationId == null)
+            {
+                return false;
+            }
+
+            bool isAdvanced = StudioModeToggle != null && StudioModeToggle.IsOn;
             string? selectedAutomationId = GetSelectedWorkspaceAutomationId();
             // Focus is current while the selected workspace is still the one that was selected when focus landed.
             // A late SelectionChanged that re-selects the same item (e.g. the Chat home restore) is not a newer choice.
@@ -214,22 +213,12 @@ namespace PaRuX
             DependencyObject? current = element;
             while (current != null)
             {
-                if (current is UIElement uiElement)
+                if (current is NavigationViewItem item)
                 {
-                    string id = AutomationProperties.GetAutomationId(uiElement);
-                    if (WorkspaceNavigationOrder.IsWorkspaceAutomationId(id))
-                    {
-                        return id;
-                    }
-                }
-
-                if (current is NavigationViewItem nvi)
-                {
-                    string id = AutomationProperties.GetAutomationId(nvi);
-                    if (WorkspaceNavigationOrder.IsWorkspaceAutomationId(id))
-                    {
-                        return id;
-                    }
+                    string id = AutomationProperties.GetAutomationId(item);
+                    // Only this window's declared sidebar items are trusted.
+                    // A nested content control can reuse a string AutomationId.
+                    return ReferenceEquals(FindWorkspaceNavigationItem(id), item) ? id : null;
                 }
 
                 current = VisualTreeHelper.GetParent(current);
