@@ -283,6 +283,8 @@ public sealed class RuntimeInstallService
                 .ToList();
         }
 
+        if (backend == "text-cuda") return ListInstalledCudaBuilds();
+
         string activeTag = LocalAiPaths.GetActiveRuntimeBuildTag(backend) ?? LocalAiPaths.DefaultRuntimeBuildTag(backend);
         return LocalAiPaths.ListInstalledRuntimeBuildTags(backend)
             .Select(tag => new RuntimeBuildOption
@@ -292,6 +294,28 @@ public sealed class RuntimeInstallService
                 InstalledLocally = true,
                 IsActive = string.Equals(tag, activeTag, StringComparison.Ordinal)
             })
+            .ToList();
+    }
+
+    internal static List<RuntimeBuildOption> ListInstalledCudaBuilds()
+    {
+        const string backend = "text-cuda";
+        // RuntimeCudaPath is the effective managed target, not evidence of a
+        // running process. In an unconfigured root it can be a non-default tag.
+        LocalAiPaths.TryParseRuntimeFolder(backend, Path.GetFileName(LocalAiPaths.RuntimeCudaPath),
+            out string? activeTag, out string? activeToolkit);
+        return LocalAiPaths.ListInstalledRuntimeBuildTags(backend)
+            .SelectMany(tag => LocalAiPaths.ListInstalledCudaToolkits(tag)
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .Select(toolkit => new RuntimeBuildOption
+                {
+                    Backend = backend,
+                    Tag = tag,
+                    CudaToolkit = toolkit,
+                    InstalledLocally = true,
+                    IsActive = tag == activeTag && toolkit == activeToolkit
+                }))
             .ToList();
     }
 

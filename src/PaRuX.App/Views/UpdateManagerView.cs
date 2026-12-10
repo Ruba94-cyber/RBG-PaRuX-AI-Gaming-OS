@@ -475,11 +475,18 @@ namespace PaRuX.Views
             try
             {
                 List<RuntimeBuildOption> installed = await RuntimeManagerClient.Current.GetInstalledBuildsAsync(backend, CancellationToken.None);
-                List<RuntimeBuildOption> targets = installed.Where(x => !x.IsActive).ToList();
+                bool cuda = backend == "text-cuda";
+                List<RuntimeBuildOption> targets = installed.Where(x => !x.IsActive
+                    && (!cuda || !string.IsNullOrWhiteSpace(x.CudaToolkit))).ToList();
                 if (targets.Count == 0) { _status.Text = T("No previous managed build is available for rollback.", "Nessuna build gestita precedente disponibile per il ripristino."); return; }
                 var combo = new ComboBox { MinWidth = 520 };
                 foreach (RuntimeBuildOption target in targets)
-                    combo.Items.Add(new ComboBoxItem { Content = target.Tag + (string.IsNullOrWhiteSpace(target.Variant) ? string.Empty : " / " + target.Variant), Tag = target });
+                    combo.Items.Add(new ComboBoxItem
+                    {
+                        Content = target.Tag + (string.IsNullOrWhiteSpace(target.Variant) ? string.Empty : " / " + target.Variant)
+                            + (cuda ? " / CUDA " + target.CudaToolkit : string.Empty),
+                        Tag = target
+                    });
                 combo.SelectedIndex = 0;
                 var dialog = new ContentDialog
                 {
@@ -493,8 +500,10 @@ namespace PaRuX.Views
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (combo.SelectedItem is not ComboBoxItem item || item.Tag is not RuntimeBuildOption selected) return;
                 SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
-                await RuntimeManagerClient.Current.RollbackAsync(backend, selected.Tag, selected.Variant ?? string.Empty, CancellationToken.None, autoUnload: true);
-                _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + selected.Tag + ".";
+                await RuntimeManagerClient.Current.RollbackAsync(backend, selected.Tag, selected.Variant ?? string.Empty, CancellationToken.None,
+                    cudaToolkit: cuda ? selected.CudaToolkit : null, autoUnload: true);
+                _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + selected.Tag
+                    + (cuda ? " / CUDA " + selected.CudaToolkit : string.Empty) + ".";
                 await RefreshComponentsAsync();
             }
             catch (Exception ex) { _status.Text = T("Rollback failed: ", "Ripristino non riuscito: ") + ex.Message; }

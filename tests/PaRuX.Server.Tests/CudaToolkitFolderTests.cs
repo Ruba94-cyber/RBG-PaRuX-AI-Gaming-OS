@@ -87,6 +87,76 @@ public sealed class CudaToolkitFolderTests
     }
 
     [Fact]
+    public void Installed_CUDA_options_preserve_same_tag_siblings_and_only_mark_the_exact_managed_target()
+    {
+        string root = Isolated();
+        try
+        {
+            using var scope = LocalAiPaths.UseRootForTests(root);
+            foreach (string folder in new[] { "llama.cpp-b50001-cuda12.4", "llama.cpp-b50001-cuda13.4", "llama.cpp-b50002-cuda12.4",
+                         "llama.cpp-b50002-vulkan" })
+                FakeBuild(Path.Combine(LocalAiPaths.RuntimeRoot, folder));
+            Directory.CreateDirectory(Path.Combine(LocalAiPaths.RuntimeRoot, "llama.cpp-b50001-cuda11.7"));
+
+            LocalAiPaths.SetActiveRuntimeBuildTag("text-cuda", "b50001", "13.4");
+            var builds = RuntimeInstallService.ListInstalledCudaBuilds();
+            Assert.Equal(3, builds.Count);
+            Assert.All(builds, build =>
+            {
+                Assert.True(build.InstalledLocally);
+                Assert.Equal("text-cuda", build.Backend);
+                Assert.Null(build.Variant);
+            });
+            Assert.Equal(new[] { "12.4", "13.4" }, builds.Where(build => build.Tag == "b50001").Select(build => build.CudaToolkit));
+            var active = Assert.Single(builds, build => build.IsActive);
+            Assert.Equal(("b50001", "13.4"), (active.Tag, active.CudaToolkit));
+
+            // If the configured folder loses its executable marker, mark the
+            // sibling actually resolved by managed launch policy, not the stale hint.
+            File.Delete(Path.Combine(LocalAiPaths.RuntimeRoot, "llama.cpp-b50001-cuda13.4", LocalAiPaths.LlamaServerExecutable));
+            var fallback = Assert.Single(RuntimeInstallService.ListInstalledCudaBuilds(), build => build.IsActive);
+            Assert.Equal("b50001", fallback.Tag);
+            Assert.Equal("12.4", fallback.CudaToolkit);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void Unconfigured_root_marks_newest_resolved_managed_target_not_the_absent_default()
+    {
+        string root = Isolated();
+        try
+        {
+            using var scope = LocalAiPaths.UseRootForTests(root);
+            FakeBuild(Path.Combine(LocalAiPaths.RuntimeRoot, "llama.cpp-b50001-cuda13.4"));
+            FakeBuild(Path.Combine(LocalAiPaths.RuntimeRoot, "llama.cpp-b50002-cuda13.1"));
+            var active = Assert.Single(RuntimeInstallService.ListInstalledCudaBuilds(), build => build.IsActive);
+            Assert.Equal("b50002", active.Tag);
+            Assert.Equal("13.1", active.CudaToolkit);
+            Assert.Null(LocalAiPaths.GetActiveRuntimeBuildTag("text-cuda"));
+            Assert.Null(LocalAiPaths.GetActiveCudaToolkit());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void Both_rollback_pickers_exclude_missing_cuda_identity_and_send_the_same_row_they_label()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string views = Path.Combine(root.FullName, "src", "PaRuX.App", "Views");
+        string runtime = File.ReadAllText(Path.Combine(views, "RuntimeManagerView.cs"));
+        string update = File.ReadAllText(Path.Combine(views, "UpdateManagerView.cs"));
+        foreach (string view in new[] { runtime, update })
+            Assert.Contains("!cuda || !string.IsNullOrWhiteSpace(x.CudaToolkit)", view, StringComparison.Ordinal);
+        Assert.Contains("""showCudaToolkit ? " / CUDA " + option.CudaToolkit""", runtime, StringComparison.Ordinal);
+        Assert.Contains("cudaToolkit: cuda ? target.CudaToolkit : null", runtime, StringComparison.Ordinal);
+        Assert.Contains("""cuda ? " / CUDA " + target.CudaToolkit""", update, StringComparison.Ordinal);
+        Assert.Contains("cudaToolkit: cuda ? selected.CudaToolkit : null", update, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Legacy_only_folder_resolves_without_any_persisted_toolkit()
     {
         string root = Isolated();

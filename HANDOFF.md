@@ -1,3 +1,15 @@
+## 2026-12-10 -- Review and submit the exact CUDA rollback toolkit
+
+- This commit (base `94070da9`) enumerates managed CUDA
+  tag/toolkit pairs and distinguishes the effective selected
+  folder from its siblings. Both Desktop rollback pickers show
+  and submit the selected toolkit; absent legacy toolkit is not
+  silently replaced. Vulkan, Comfy and engine authority are unchanged.
+- 65 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 23 linked tests
+  and four C# syntax parses passed. Actual rollback, native
+  WinUI, driver and runtime were not run.
+
 ## 2026-12-10 -- Do not pool a one-shot client-history backup destination
 
 - This commit (base `1fb59dc5`) opens the client-history

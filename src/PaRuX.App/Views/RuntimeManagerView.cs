@@ -886,19 +886,26 @@ namespace PaRuX.Views
         {
             string backend = Backend(component.Id) ?? throw new InvalidOperationException("This component has no managed rollback surface.");
             List<RuntimeBuildOption> installed = await RuntimeManagerClient.Current.GetInstalledBuildsAsync(backend, CancellationToken.None);
-            RuntimeBuildOption? target = await PickBuildAsync("Rollback " + component.DisplayName, installed.Where(x => !x.IsActive).ToList(), preferRecommended: false);
+            bool cuda = backend == "text-cuda";
+            var targets = installed.Where(x => !x.IsActive && (!cuda || !string.IsNullOrWhiteSpace(x.CudaToolkit))).ToList();
+            RuntimeBuildOption? target = await PickBuildAsync("Rollback " + component.DisplayName, targets,
+                preferRecommended: false, showCudaToolkit: cuda);
             if (target == null) return;
             SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
             try
             {
-                await RuntimeManagerClient.Current.RollbackAsync(backend, target.Tag, target.Variant, CancellationToken.None, autoUnload: true);
-                _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + target.Tag + (string.IsNullOrWhiteSpace(target.Variant) ? string.Empty : " / " + target.Variant) + ".";
+                await RuntimeManagerClient.Current.RollbackAsync(backend, target.Tag, target.Variant, CancellationToken.None,
+                    cudaToolkit: cuda ? target.CudaToolkit : null, autoUnload: true);
+                _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + target.Tag
+                    + (string.IsNullOrWhiteSpace(target.Variant) ? string.Empty : " / " + target.Variant)
+                    + (cuda ? " / CUDA " + target.CudaToolkit : string.Empty) + ".";
                 await RefreshAsync();
             }
             finally { SetBusy(false, _status.Text); }
         }
 
-        private async Task<RuntimeBuildOption?> PickBuildAsync(string title, IReadOnlyList<RuntimeBuildOption> options, bool preferRecommended)
+        private async Task<RuntimeBuildOption?> PickBuildAsync(string title, IReadOnlyList<RuntimeBuildOption> options,
+            bool preferRecommended, bool showCudaToolkit = false)
         {
             if (options.Count == 0) { _status.Text = T("No alternate installed build is available.", "Nessuna build alternativa installata disponibile."); return null; }
             var combo = new ComboBox { MinWidth = 520 };
@@ -911,6 +918,7 @@ namespace PaRuX.Views
                 {
                     Content = option.Tag
                         + (string.IsNullOrWhiteSpace(option.Variant) ? string.Empty : " / " + option.Variant)
+                        + (showCudaToolkit ? " / CUDA " + option.CudaToolkit : string.Empty)
                         + (option.AssetSizeBytes > 0 ? " · " + FormatBytes(option.AssetSizeBytes) : string.Empty)
                         + flags,
                     Tag = option
