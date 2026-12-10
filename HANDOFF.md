@@ -1,3 +1,16 @@
+## 2026-12-10 -- Cancel only the exact pending Microsoft Inbox consent
+
+- This commit (base `3008833`) lets the internal Microsoft
+  connector retire one matching unapproved account and acquisition
+  intent. An old prompt cannot cancel a replacement or an approved
+  session. The in-flight drain fence and owner-wide disconnect
+  remain separate; no route, registration, token retention or
+  provider-side revocation is added.
+- Two explicitly named synthetic coordinator cases and seven plan
+  contracts passed. Public account linking remains blocked on
+  publisher registration and live acceptance. Native sign-in:
+  NOT RUN.
+
 ## 2026-12-10 -- Settle a parked goal run after an observed Global STOP
 
 - This commit (base `22175ab`) treats the sampled cancelled Global

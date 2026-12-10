@@ -56,6 +56,9 @@ internal sealed class MicrosoftInboxConnector : IDisposable
         }, ct) : Task.FromResult<GraphInboxReadResult?>(null);
     }
 
+    internal bool TryCancelAcquisition(MicrosoftInboxAccount selected, Guid intentId) =>
+        Admits(selected) && _coordinator.TryCancelAcquisition(selected, intentId);
+
     internal bool Disconnect(Guid ownerSessionId) =>
         ownerSessionId == _ownerSessionId && _coordinator.Disconnect(ownerSessionId);
 

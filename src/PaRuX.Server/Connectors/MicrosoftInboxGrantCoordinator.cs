@@ -129,7 +129,7 @@ internal sealed class MicrosoftInboxGrantCoordinator : IDisposable
             if (!approved || _session != null || !IsCurrentEpoch(intent.InternetEpoch)
                 || Interlocked.CompareExchange(ref _acquiring, 1, 0) != 0)
                 return null;
-            _session = session = new Session(selected, intent.InternetEpoch, _clock.GetTimestamp());
+            _session = session = new Session(selected, intent.Id, intent.InternetEpoch, _clock.GetTimestamp());
             linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, session.Revoked, intent.InternetEpoch, deadline.Token);
         }
 
@@ -186,6 +186,27 @@ internal sealed class MicrosoftInboxGrantCoordinator : IDisposable
                 return false;
             if (approved) session.Approved = true;
             else RevokeLocked();
+            return true;
+        }
+    }
+
+    // Cancel only the exact pending/in-progress local consent; a stale UI
+    // dismissal must not disconnect a replacement or an approved account.
+    internal bool TryCancelAcquisition(MicrosoftInboxAccount selected, Guid intentId)
+    {
+        if (intentId == Guid.Empty) return false;
+        lock (_gate)
+        {
+            PruneLocked();
+            if (_pendingIntent is { } pending && pending.Id == intentId && pending.Account == selected)
+            {
+                _pendingIntent = null;
+                return true;
+            }
+            if (_session is not { Approved: false } session || session.AcquisitionIntentId != intentId
+                || session.Account != selected)
+                return false;
+            RevokeLocked();
             return true;
         }
     }
@@ -303,15 +324,17 @@ internal sealed class MicrosoftInboxGrantCoordinator : IDisposable
 
     private sealed class Session
     {
-        internal Session(MicrosoftInboxAccount account, CancellationToken internetEpoch, long started)
+        internal Session(MicrosoftInboxAccount account, Guid acquisitionIntentId, CancellationToken internetEpoch, long started)
         {
             Account = account;
+            AcquisitionIntentId = acquisitionIntentId;
             InternetEpoch = internetEpoch;
             Started = started;
             Revoked = Cancellation.Token;
         }
 
         internal MicrosoftInboxAccount Account { get; }
+        internal Guid AcquisitionIntentId { get; }
         internal CancellationToken InternetEpoch { get; }
         internal long Started { get; }
         internal Guid DecisionId { get; } = Guid.NewGuid();

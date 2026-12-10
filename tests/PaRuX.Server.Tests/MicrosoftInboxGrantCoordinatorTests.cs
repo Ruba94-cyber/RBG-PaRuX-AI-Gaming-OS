@@ -97,6 +97,43 @@ public sealed class MicrosoftInboxGrantCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public void Cancel_pending_intent_cannot_revoke_a_replacement_or_other_account()
+    {
+        int invocations = 0;
+        using var coordinator = Coordinator((_, _) =>
+        {
+            invocations++;
+            return Task.FromResult<MicrosoftInboxAttestation?>(null);
+        });
+        Guid first = Assert.IsType<MicrosoftInboxAcquisitionPrompt>(coordinator.TryCreateAcquisitionPrompt(_owner)).IntentId;
+        Assert.False(coordinator.TryCancelAcquisition(_owner with { AccountObjectId = Guid.NewGuid() }, first));
+        Assert.False(coordinator.TryCancelAcquisition(_owner with { OwnerSessionId = Guid.NewGuid() }, first));
+        Assert.True(coordinator.TryCancelAcquisition(_owner, first));
+        Guid replacement = Assert.IsType<MicrosoftInboxAcquisitionPrompt>(coordinator.TryCreateAcquisitionPrompt(_owner)).IntentId;
+        Assert.False(coordinator.TryCancelAcquisition(_owner, first));
+        Assert.False(coordinator.TryCancelAcquisition(_owner, Guid.Empty));
+        Assert.True(coordinator.TryCancelAcquisition(_owner, replacement));
+        Assert.Equal(0, invocations);
+    }
+
+    [Fact]
+    public async Task Cancel_exact_inflight_acquisition_discards_its_completion_and_waits_for_drain()
+    {
+        CancellationToken observed = default;
+        var held = new TaskCompletionSource<MicrosoftInboxAttestation?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var coordinator = Coordinator((_, ct) => { observed = ct; return held.Task; });
+        Guid intent = Assert.IsType<MicrosoftInboxAcquisitionPrompt>(coordinator.TryCreateAcquisitionPrompt(_owner)).IntentId;
+        Task<Guid?> pending = coordinator.PrepareAsync(_owner, intent, approved: true);
+        Assert.True(observed.CanBeCanceled);
+        Assert.False(coordinator.TryCancelAcquisition(_owner, Guid.NewGuid()));
+        Assert.True(coordinator.TryCancelAcquisition(_owner, intent));
+        Assert.Null(await pending.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(observed.IsCancellationRequested);
+        Assert.Null(coordinator.TryCreateAcquisitionPrompt(_owner));
+        held.SetResult(null);
+    }
+
+    [Fact]
     public async Task Concurrent_decision_attempt_can_dispatch_the_acquirer_only_once()
     {
         int invocations = 0;
