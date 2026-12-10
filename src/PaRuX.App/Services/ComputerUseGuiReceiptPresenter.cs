@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
 
@@ -123,6 +124,28 @@ namespace PaRuX.Services
                 // Refuse ambiguous or undecodable evidence without disrupting task history.
                 return null;
             }
+        }
+
+        internal static string BuildVerifiedDispatchReview(
+            ComputerUseRunAttestation.VerifiedActionDispatches? verified, bool italian)
+        {
+            if (verified is not { Attempted: > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals } set
+                || (set.Mask >> set.Attempted) != 0)
+                return italian ? "Firme delle azioni non verificate." : "Action signatures unverified.";
+
+            var text = new StringBuilder(italian
+                ? "Firme dei tentativi verificate. Queste attestano solo ciò che ha registrato l'esecutore, non gli effetti o il raggiungimento dell'obiettivo."
+                : "Attempt signatures verified. They attest only to the executor's records, not OS effects or goal completion.");
+            for (int i = 0; i < set.Attempted; i++)
+            {
+                bool dispatched = (set.Mask & (1u << i)) != 0;
+                text.AppendLine().Append(italian ? "Tentativo " : "Attempt ").Append(i + 1).Append(": ");
+                text.Append(italian
+                    ? dispatched ? "invio registrato dall'esecutore" : "nessun invio registrato dall'esecutore"
+                    : dispatched ? "dispatch recorded by the executor" : "no dispatch recorded by the executor");
+            }
+
+            return text.ToString();
         }
 
         private static bool TryInt(JsonElement value, string key, int min, int max, out int result)

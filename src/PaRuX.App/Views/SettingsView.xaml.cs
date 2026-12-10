@@ -6979,14 +6979,15 @@ namespace PaRuX.Views
                     };
                     var actionEvidence = new TextBlock { TextWrapping = TextWrapping.Wrap };
                     ApplyCaptionStyle(actionEvidence);
+                    long actionReviewRevision = Interlocked.Read(ref _agentTasksViewRevision);
                     verifyActions.Click += async (s, e) =>
                     {
+                        if (actionReviewRevision != Interlocked.Read(ref _agentTasksViewRevision)) return;
                         verifyActions.IsEnabled = false;
-                        int? verified = await Task.Run(() => WindowsComputerUseReceiptKey.TryVerifyActions(task.Id, signedRun, signedReceipt));
-                        actionEvidence.Text = verified is { } count
-                            ? T("Attempt signatures verified: ", "Firme dei tentativi verificate: ") + count
-                                + T(" (not proof of effects)", " (non provano gli effetti)")
-                            : T("Action signatures unverified", "Firme delle azioni non verificate");
+                        var verified = await Task.Run(() =>
+                            WindowsComputerUseReceiptKey.TryVerifyActionDispatches(task.Id, signedRun, signedReceipt));
+                        if (actionReviewRevision != Interlocked.Read(ref _agentTasksViewRevision)) return;
+                        actionEvidence.Text = ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(verified, UiText.IsItalian);
                     };
                     stack.Children.Add(verifyActions);
                     stack.Children.Add(actionEvidence);

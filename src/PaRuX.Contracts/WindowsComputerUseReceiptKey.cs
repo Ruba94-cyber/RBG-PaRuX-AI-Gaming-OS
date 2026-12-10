@@ -55,6 +55,11 @@ internal static class WindowsComputerUseReceiptKey
         VerifyWithExistingKey<int?>(null, verifier =>
             ComputerUseRunAttestation.VerifyActions(verifier, taskId, resultJson, DateTimeOffset.UtcNow, expectedRun));
 
+    internal static ComputerUseRunAttestation.VerifiedActionDispatches? TryVerifyActionDispatches(
+        string taskId, Guid expectedRun, string resultJson) =>
+        VerifyWithExistingKey<ComputerUseRunAttestation.VerifiedActionDispatches?>(null, verifier =>
+            ComputerUseRunAttestation.VerifyActionDispatches(verifier, taskId, resultJson, DateTimeOffset.UtcNow, expectedRun));
+
     /// <summary>Verify an already structurally admitted envelope with the same existing local
     /// key for its run summary and every supplied action. This does not independently observe OS effects.</summary>
     internal static bool TryVerifyAcceptedEnvelope(string taskId, Guid expectedRun, string resultJson,

@@ -147,7 +147,15 @@ internal static class ComputerUseRunAttestation
     /// <summary>Return the verified attempt count only for an entire set bound to a verified run
     /// receipt. Missing historical proofs do not mean zero attempts or authorize completion.</summary>
     internal static int? VerifyActions(ECDsa key, string taskId, string resultJson, DateTimeOffset now,
-        Guid? expectedRunId = null)
+        Guid? expectedRunId = null) =>
+        VerifyActionDispatches(key, taskId, resultJson, now, expectedRunId)?.Attempted;
+
+    internal readonly record struct VerifiedActionDispatches(int Attempted, uint Mask);
+
+    /// <summary>Expose only the redacted exact ordinal outcomes after every
+    /// signature in the set passes. This authenticates dispatch records, not effects.</summary>
+    internal static VerifiedActionDispatches? VerifyActionDispatches(ECDsa key, string taskId, string resultJson,
+        DateTimeOffset now, Guid? expectedRunId = null)
     {
         if (!VerifyCore(key, taskId, resultJson, now, out bool actionsPresent, expectedRunId, requireActionSetShape: true)
             || !actionsPresent) return null;
@@ -193,7 +201,7 @@ internal static class ComputerUseRunAttestation
                     return null;
                 i++;
             }
-            return expected;
+            return new VerifiedActionDispatches(expected, mask);
         }
         catch (Exception ex) when (ex is JsonException or CryptographicException or FormatException or ArgumentException or InvalidOperationException)
         {

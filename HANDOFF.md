@@ -1,3 +1,13 @@
+## 2026-12-10 -- Explain each signature-verified executor dispatch observation
+
+- This commit (base `5d42715`) adds ordinal-only details to the
+  owner-initiated Command Center review. It shows no action
+  contents, does not verify operating-system effects and cannot
+  reuse review results after the card is replaced.
+- Twelve named local source-linked checks and seven plan contracts
+  passed. Contracts compiled without errors; WinUI source parsed.
+  Native CNG, Windows UI and actual desktop actions: NOT RUN.
+
 ## 2026-12-10 -- Confirm exact Playnite pause ownership after resource yield
 
 - This commit (base `77e684e`) separates passive resource yield
