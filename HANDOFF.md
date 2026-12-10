@@ -1,3 +1,16 @@
+## 2026-12-10 -- Bind Google OIDC nonce evidence to the exact consent attempt
+
+- This commit (base `7c9c44e6`) creates a distinct nonce for
+  the existing internal Google authorization request. The
+  consumed handoff offers only its digest, at most once,
+  while the original owner, client, caller, role, Internet
+  epoch and monotonic deadline still match. No identity token
+  validation, exchange, account grant or public activation is added.
+- 75 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 27 linked synthetic
+  cases and three C# syntax parses passed. No provider or
+  browser was contacted; live sign-in remains NOT RUN.
+
 ## 2026-12-10 -- Distinguish retained phone workflow results from the latest run
 
 - This commit (base `be65830b`) labels exact latest, earlier

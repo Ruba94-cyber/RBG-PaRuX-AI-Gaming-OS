@@ -76,7 +76,7 @@ internal static class GoogleDriveDesktopLoopback
                 return new(GoogleDriveDesktopCallbackStatus.Rejected);
 
             using GoogleDriveDesktopConsent? consent = GoogleDriveDesktopConsent.Begin(owner, profileId, clientId,
-                new IPEndPoint(IPAddress.Loopback, observed), reviewed, internet, time);
+                new IPEndPoint(IPAddress.Loopback, observed), reviewed, internet, time, caller, startedAt);
             if (ct.IsCancellationRequested || internet.SwitchOffToken != epoch)
                 return new(GoogleDriveDesktopCallbackStatus.Cancelled);
             if (consent?.ReviewAuthorizationUri(owner) is not { } authorization)
