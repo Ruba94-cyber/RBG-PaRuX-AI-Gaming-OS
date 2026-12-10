@@ -1,3 +1,17 @@
+## 2026-12-10 -- Distinguish signed summaries from signed dispatches in Chat
+
+- This commit (base `82ce13dc`) labels normal Chat's
+  verified local run-summary signature separately from dispatch
+  signatures. Missing historical evidence, supplied unverified
+  evidence and the exact verified count are separate. No signed
+  claim proves effects; launch, permissions, wire data and key
+  trust are unchanged.
+- 73 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Seven source-linked ephemeral
+  P-256 cases also passed and exercised the exact bound receipt,
+  malformed or tampered actions and an unrelated run attempt.
+  Native Windows CNG and WinUI remain NOT RUN.
+
 ## 2026-12-10 -- Keep idle media eviction out of the generation queue
 
 - This commit (base `0fd5167e`) lets the ten-minute

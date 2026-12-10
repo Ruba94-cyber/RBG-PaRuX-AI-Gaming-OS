@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using PaRuX.Models;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using PaRuX.Services;
 using Xunit;
@@ -113,6 +114,53 @@ public sealed class LocalChatComputerUseArchiveTests
             json, now, out _, attempt));
         Assert.False(ComputerUseRunAttestation.Verify(signer, scope, json, now, out _, Guid.NewGuid()));
         Assert.Null(ChatComputerUseReceipt.BoundCompletedReplyId(owner, message, "\ud800"));
+    }
+
+    [Theory]
+    [InlineData("missing", "no dispatch signatures recorded")]
+    [InlineData("null", "no dispatch signatures recorded")]
+    [InlineData("empty", "dispatch signatures unverified")]
+    [InlineData("object", "dispatch signatures unverified")]
+    [InlineData("wrong count", "dispatch signatures unverified")]
+    [InlineData("wrong signature", "dispatch signatures unverified")]
+    [InlineData("exact", "local dispatch signatures verified: 1")]
+    public void LocalChatSeparatesVerifiedRunSummaryFromDispatchSignatures(string shape, string expected)
+    {
+        string owner = Guid.NewGuid().ToString("N");
+        var reply = new ChatMessage { Role = "assistant", Content = "synthetic", MessageId = Guid.NewGuid().ToString("N") };
+        string scope = ChatComputerUseReceipt.BoundCompletedReplyId(owner, reply.MessageId, reply.Content)!;
+        Guid attempt = Guid.NewGuid();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var receipt = ComputerUseGuiRunTrace.LocalLaunchDispatch(returnedHandle: true);
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, scope, attempt, now, receipt));
+        var actions = Assert.IsType<ComputerUseActionAttestation[]>(
+            ComputerUseRunAttestation.SignActions(signer, scope, run, receipt));
+        var result = JsonNode.Parse(ChatComputerUseReceipt.Serialize(receipt, new(run, actions)))!.AsObject();
+        switch (shape)
+        {
+            case "missing": result.Remove("guiActionAttestations"); break;
+            case "null": result["guiActionAttestations"] = null; break;
+            case "empty": result["guiActionAttestations"] = new JsonArray(); break;
+            case "object": result["guiActionAttestations"] = new JsonObject(); break;
+            case "wrong count":
+                var array = result["guiActionAttestations"]!.AsArray();
+                array.Add(array[0]!.DeepClone());
+                break;
+            case "wrong signature": result["guiActionAttestations"]![0]!["signature"] = new string('A', 88); break;
+        }
+        var outcome = new LocalChatComputerUseOutcome(attempt, result.ToJsonString());
+
+        string? line = ChatComputerUseReceipt.BuildLine(owner, reply, outcome,
+            (task, id, json) => ComputerUseRunAttestation.Verify(signer, task, json, now, out _, id),
+            (task, id, json) => ComputerUseRunAttestation.VerifyActions(signer, task, json, now, id));
+        Assert.Equal("Local launch returned a process handle; app effect was not verified · local run summary signature verified · " + expected, line);
+
+        Assert.Equal("Local Computer Use receipt could not be verified",
+            ChatComputerUseReceipt.BuildLine(owner, reply, outcome with { AttemptId = Guid.NewGuid() },
+                (task, id, json) => ComputerUseRunAttestation.Verify(signer, task, json, now, out _, id),
+                (_, _, _) => throw new InvalidOperationException("Dispatch verification ran without a verified summary.")));
     }
 
     [Fact]

@@ -80,7 +80,13 @@ internal static class ChatComputerUseReceipt
             guiActionAttestations = attestation?.Actions
         }, WireOptions);
 
-    internal static string? BuildLine(string conversationId, ChatMessage reply, LocalChatComputerUseOutcome? outcome)
+    internal static string? BuildLine(string conversationId, ChatMessage reply, LocalChatComputerUseOutcome? outcome) =>
+        BuildLine(conversationId, reply, outcome,
+            (scope, attempt, json) => WindowsComputerUseReceiptKey.TryVerify(scope, attempt, json, out _),
+            WindowsComputerUseReceiptKey.TryVerifyActions);
+
+    internal static string? BuildLine(string conversationId, ChatMessage reply, LocalChatComputerUseOutcome? outcome,
+        Func<string, Guid, string, bool> verifySummary, Func<string, Guid, string, int?> verifyDispatches)
     {
         if (reply.IsStreaming || reply.Role != "assistant" || outcome is not { } local ||
             local.AttemptId == Guid.Empty ||
@@ -90,9 +96,8 @@ internal static class ChatComputerUseReceipt
         string json = local.ResultJson;
         string? baseline = ComputerUseGuiReceiptPresenter.BuildLine("computer-use", json);
         if (baseline == null) return null;
-        if (!WindowsComputerUseReceiptKey.TryVerify(scope, attempt, json, out bool hasActions))
+        if (!verifySummary(scope, attempt, json))
             return "Local Computer Use receipt could not be verified";
-        int? actions = hasActions ? WindowsComputerUseReceiptKey.TryVerifyActions(scope, attempt, json) : null;
         // The exact receipt is already verified. Only the signed discriminator
         // selects this fixed line; never trust a launcher message as evidence.
         using JsonDocument parsed = JsonDocument.Parse(json);
@@ -103,7 +108,20 @@ internal static class ChatComputerUseReceipt
             baseline = receipt.GetProperty("actionsDelivered").GetInt32() == 1
                 ? "Local launch returned a process handle; app effect was not verified"
                 : "Local launch was attempted; no process handle was recorded";
-        return baseline + " · local signature verified" +
-            (actions is int count ? $" · {count} signed dispatch outcomes" : "");
+        string dispatch;
+        if (!parsed.RootElement.TryGetProperty("guiActionAttestations", out JsonElement actions)
+            || actions.ValueKind == JsonValueKind.Null)
+        {
+            dispatch = "no dispatch signatures recorded";
+        }
+        else
+        {
+            int expected = receipt.GetProperty("actionsAttempted").GetInt32();
+            dispatch = actions.ValueKind == JsonValueKind.Array && expected > 0
+                && actions.GetArrayLength() == expected && verifyDispatches(scope, attempt, json) == expected
+                ? $"local dispatch signatures verified: {expected}"
+                : "dispatch signatures unverified";
+        }
+        return baseline + " · local run summary signature verified · " + dispatch;
     }
 }
