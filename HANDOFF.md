@@ -1,3 +1,13 @@
+## 2026-12-10 -- Retire a measured Model Hub shortlist when its exact cohort changes
+
+- This commit (base `25eec50`) binds the measured review to all
+  compared candidates and their exact retained evaluation jobs.
+  A changed or unavailable challenger retires only the affected
+  result. Neither pair authority nor promotion is changed.
+- Eight direct named receipt cases, three source checks and
+  seven plan contracts passed. WinUI, real benchmark, model
+  loading and native acceptance: NOT RUN.
+
 ## 2026-12-10 -- Review earlier Corporate audit categories from one verified checkpoint
 
 - This commit (base `9df5800`) lets the Desktop Owner explicitly

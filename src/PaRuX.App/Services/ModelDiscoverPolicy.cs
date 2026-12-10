@@ -84,6 +84,38 @@ public sealed record DiscoverSpeedObservation(string CandidateKey, double Decode
 
 public sealed record DiscoverSpeedRead(string Status, DiscoverSpeedObservation? Observation = null);
 
+internal sealed record DiscoverMeasuredReviewReceipt(DiscoverSpeedTarget Target, string EvaluationJobId,
+    DateTime? EvaluationCompletedUtc);
+
+/// <summary>Local owner-review identities observed when the shortlisted measurements were requested.
+/// This receipt cannot refresh Core evidence or authorize any model action.</summary>
+internal sealed class DiscoverMeasuredShortlistScope
+{
+    private readonly DiscoverMeasuredReviewReceipt[] _reviewed;
+
+    private DiscoverMeasuredShortlistScope(DiscoverMeasuredReviewReceipt[] reviewed) => _reviewed = reviewed;
+
+    internal static DiscoverMeasuredShortlistScope? Capture(IReadOnlyList<DiscoverSpeedTarget> target,
+        Func<string, DiscoverMeasuredReviewReceipt?> read)
+    {
+        if (target.Count is < 1 or > 2 || target.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() != target.Count)
+            return null;
+        var receipts = new DiscoverMeasuredReviewReceipt[target.Count];
+        for (int index = 0; index < target.Count; index++)
+        {
+            DiscoverSpeedTarget expected = target[index];
+            if (read(expected.CandidateKey) is not { } current || current.Target != expected
+                || string.IsNullOrEmpty(current.EvaluationJobId))
+                return null;
+            receipts[index] = current;
+        }
+        return new(receipts);
+    }
+
+    internal bool MatchesCurrent(Func<string, DiscoverMeasuredReviewReceipt?> read) =>
+        _reviewed.All(item => read(item.Target.CandidateKey) == item);
+}
+
 public sealed record CandidateMeasuredShortlistRow(string CandidateKey, bool Reference,
     double DecodeTokensPerSecond, DateTimeOffset MeasuredUtc, bool MeetsPolicyMargin);
 

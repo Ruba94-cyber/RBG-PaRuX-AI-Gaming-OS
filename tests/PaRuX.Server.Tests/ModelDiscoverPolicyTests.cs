@@ -10,6 +10,59 @@ namespace PaRuX.Server.Tests;
 public sealed class ModelDiscoverPolicyTests
 {
     [Theory]
+    [InlineData("unchanged", true)]
+    [InlineData("second-replaced", false)]
+    [InlineData("second-unavailable", false)]
+    [InlineData("same-file-new-job", false)]
+    [InlineData("same-job-new-completion", false)]
+    [InlineData("first-replaced", false)]
+    [InlineData("unrelated", true)]
+    public void Measured_shortlist_depends_on_every_exact_reviewed_target_and_latest_job(string scenario, bool remains)
+    {
+        var first = ShortlistReceipt("first", 'a', "job-first");
+        var second = ShortlistReceipt("second", 'b', "job-second");
+        var unrelated = ShortlistReceipt("unrelated", 'c', "job-unrelated");
+        var live = new Dictionary<string, DiscoverMeasuredReviewReceipt>(StringComparer.Ordinal)
+        {
+            ["first"] = first, ["second"] = second, ["unrelated"] = unrelated
+        };
+        DiscoverMeasuredReviewReceipt? Read(string key) => live.GetValueOrDefault(key);
+        var review = Assert.IsType<DiscoverMeasuredShortlistScope>(
+            DiscoverMeasuredShortlistScope.Capture([first.Target, second.Target], Read));
+        switch (scenario)
+        {
+            case "second-replaced": live["second"] = second with { Target = second.Target with { Sha256 = new string('f', 64) } }; break;
+            case "second-unavailable": live.Remove("second"); break;
+            case "same-file-new-job": live["second"] = second with { EvaluationJobId = "job-new" }; break;
+            case "same-job-new-completion":
+                live["second"] = second with { EvaluationCompletedUtc = second.EvaluationCompletedUtc!.Value.AddSeconds(1) }; break;
+            case "first-replaced": live["first"] = first with { Target = first.Target with { Revision = new string('2', 40) } }; break;
+            case "unrelated": live.Remove("unrelated"); break;
+        }
+        Assert.Equal(remains, review.MatchesCurrent(Read));
+    }
+
+    [Fact]
+    public void A_changed_selection_cannot_start_a_shortlist_review_or_substitute_another_receipt()
+    {
+        var selected = ShortlistReceipt("first", 'a', "job-first");
+        var current = selected with { Target = selected.Target with { Sha256 = new string('c', 64) } };
+        Assert.Null(DiscoverMeasuredShortlistScope.Capture([selected.Target], _ => current));
+        Assert.Null(DiscoverMeasuredShortlistScope.Capture([selected.Target, selected.Target], _ => selected));
+        Assert.Null(DiscoverMeasuredShortlistScope.Capture([selected.Target], _ => null));
+        Assert.Null(DiscoverMeasuredShortlistScope.Capture([selected.Target], _ => selected with { EvaluationJobId = "" }));
+        Assert.NotNull(DiscoverMeasuredShortlistScope.Capture([selected.Target], _ => selected));
+    }
+
+    private static DiscoverMeasuredReviewReceipt ShortlistReceipt(string key, char hash, string job)
+    {
+        var completed = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+        string name = key + ".gguf";
+        return new(new(key, new(name, "models/" + name, 42, completed), "publisher/model",
+            new string('1', 40), name, "", new string(hash, 64)), job, completed);
+    }
+
+    [Theory]
     [InlineData(" Completed ", "exact", true, true)]
     [InlineData("failed", "exact", true, true)]
     [InlineData("cancelled", "exact", true, true)]
