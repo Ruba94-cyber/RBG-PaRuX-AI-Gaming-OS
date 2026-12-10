@@ -63,11 +63,18 @@ private fun String?.isExactRunId(): Boolean =
 
 internal fun MobileResearchDetailsDto.savedCollectionOrigin(): SavedCollectionOrigin? {
     val collection = lastCollection ?: return null
-    val settled = overview.schedule.lastSettledRunId
+    val schedule = overview.schedule
+    val settled = schedule.lastSettledRunId
+    val active = schedule.activeRunId
     return when {
-        !settled.isExactRunId() || !collection.runId.isExactRunId() -> SavedCollectionOrigin.UNVERIFIED
-        settled == collection.runId -> SavedCollectionOrigin.LATEST_SETTLED
-        else -> SavedCollectionOrigin.PREVIOUS
+        !collection.runId.isExactRunId() -> SavedCollectionOrigin.UNVERIFIED
+        settled.isExactRunId() -> if (settled == collection.runId) SavedCollectionOrigin.LATEST_SETTLED
+            else SavedCollectionOrigin.PREVIOUS
+        // Core clears the last-settled classification on a new claim but keeps its saved
+        // collection. Two exact, different receipt IDs prove it is not the active run.
+        settled == null && schedule.lastOutcome == null && schedule.running &&
+            active.isExactRunId() && active != collection.runId -> SavedCollectionOrigin.PREVIOUS
+        else -> SavedCollectionOrigin.UNVERIFIED
     }
 }
 

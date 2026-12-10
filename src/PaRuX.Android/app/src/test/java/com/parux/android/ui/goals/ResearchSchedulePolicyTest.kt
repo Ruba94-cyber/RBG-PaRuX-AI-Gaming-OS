@@ -66,6 +66,28 @@ class ResearchSchedulePolicyTest {
         assertNull(shared.copy(lastDraft = ResearchSavedDraftDto(latest, "model_unavailable")).sharedDraft())
     }
 
+    @Test fun runningAndParkedClaimsKeepAProvenOlderCollectionDistinctFromTheActiveRun() {
+        val retainedRun = "d56fdfff-f037-42d3-afa7-67790333280f"
+        val activeRun = "f269dc4a-c6bb-4224-9005-a6ddecef8fd6"
+        val initial = details()
+        val running = initial.overview.schedule.copy(running = true, activeRunId = activeRun)
+        val saved = ResearchScheduleCollectionDto(retainedRun, "2026-12-05T13:02:00Z",
+            ResearchScheduleBatchDto(emptyList(), 1, 0, 0, 1))
+        fun review(schedule: ResearchScheduleOverviewDto) = initial.copy(
+            overview = initial.overview.copy(schedule = schedule), lastCollection = saved)
+        for (observation in listOf(running, running.copy(waitingToResume = true, enabled = false))) {
+            val current = review(observation)
+            assertEquals(SavedCollectionOrigin.PREVIOUS, current.savedCollectionOrigin())
+            assertEquals(SavedCollectionCoverage(0, 1, 0, 1, 0), current.savedCollectionCoverage(saved))
+        }
+        for (observation in listOf(running.copy(activeRunId = retainedRun), running.copy(activeRunId = null),
+                running.copy(activeRunId = "UNKNOWN"), running.copy(running = false),
+                running.copy(lastSettledRunId = ""), running.copy(lastOutcome = "draft_ready"))) {
+            assertEquals(SavedCollectionOrigin.UNVERIFIED, review(observation).savedCollectionOrigin())
+            assertNull(review(observation).savedCollectionCoverage(saved))
+        }
+    }
+
     @Test fun savedCoverageDescribesOnlyTheExactDisplayedLatestOrRetainedCollection() {
         val latest = "d56fdfff-f037-42d3-afa7-67790333280f"
         val previous = "f269dc4a-c6bb-4224-9005-a6ddecef8fd6"

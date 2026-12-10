@@ -1,3 +1,8 @@
+## 2026-12-10 -- Distinguish retained research from an active paired run
+
+This commit (base `9f20788`) labels a retained collection as previous only from two exact, distinct run receipts while a new claim is active or parked and not settled. No new request, authorization, replay or mutation.
+Nineteen named offline Kotlin tests and seven plan contracts passed. Physical phone, live Core and APK: NOT RUN.
+
 ## 2026-12-10 -- Reserve Computer Use verdicts for the exact internal review
 
 - This commit (base `fae899a`) rejects the whole ordinary Computer Use worker update if it contains any verdict or finish-condition value. The exact internal review path remains available, and verdictless progress/cancellation, other roles and historical completed records are unchanged.
