@@ -1053,7 +1053,10 @@ public sealed class RepoIndexService
         if (!candidates.Overlaps(targetPaths)) return false;
         // An added source candidate can make a previously unique alias ambiguous.
         // Rechecking only the winning target would leave the prior edge alive.
-        if (TypeScriptAliasExtensions(spec, Path.GetExtension(sourcePath).ToLowerInvariant()).Length > 0) return true;
+        // A Python module and a package initializer at the same stem also make
+        // the dependency ambiguous, so any exact candidate change can invalidate it.
+        string sourceExtension = Path.GetExtension(sourcePath).ToLowerInvariant();
+        if (sourceExtension == ".py" || TypeScriptAliasExtensions(spec, sourceExtension).Length > 0) return true;
 
         List<string> existingPaths = _graph.ListFilePathsByRelativePaths(scope, candidates);
         foreach (string path in existingPaths) RecordIndexedFilePathLoadedForTest(path);

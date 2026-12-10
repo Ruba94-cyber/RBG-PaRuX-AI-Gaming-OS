@@ -60,7 +60,7 @@ public sealed partial class SemanticIndexV2Service
     private const int JavaScriptTopologyEpoch = 5;
     // Bump when the pinned optional compiler or its declaration projection changes.
     private const int TypeScriptProjectionEpoch = 3;
-    private const int PythonTopologyEpoch = 1;
+    private const int PythonTopologyEpoch = 2;
     private const int PythonProjectionEpoch = 1;
     private const string CSharpProjectionTable = "semantic_csharp_projection";
     private const string JavaScriptProjectionTable = "semantic_javascript_projection";

@@ -1,3 +1,15 @@
+## 2026-12-10 -- Reconcile exact Python import ambiguity after incremental edits
+
+- This commit (base `096fa80`) invalidates an importer when a
+  competing module or package initializer changes its exact
+  candidate set. The previous edge is removed during ambiguity
+  and restored when the target becomes unique. The topology
+  refresh repairs stored edges without replacing owner links or
+  symbol identities.
+- Seven explicitly named SQLite and static resolver checks and
+  seven plan contracts passed. Three reproduced the baseline
+  problem. Native LSP and the 50,000-file benchmark: NOT RUN.
+
 ## 2026-12-10 -- Use one captured state for Microsoft exchange authority
 
 - This commit (base `b91c198`) uses the same stored readonly
