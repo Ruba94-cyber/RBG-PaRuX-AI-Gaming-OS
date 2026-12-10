@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Models;
 using PaRuX.Services;
+using Windows.Foundation;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage;
@@ -16,6 +17,63 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
+    private static Button VideoReviewButton(string label)
+    {
+        var button = new Button
+        {
+            Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap },
+            IsEnabled = false
+        };
+        AutomationProperties.SetName(button, label);
+        return button;
+    }
+
+    // Both groups keep their original logical children and keyboard order.
+    // Size from the available DIPs and actual localized, text-scaled widths,
+    // rather than a desktop pixel resolution or an estimated string length.
+    private sealed class AdaptiveVideoReviewPanel : Panel
+    {
+        private bool _oneRow;
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            Span<double> naturalWidths = Children.Count <= 3 ? stackalloc double[Children.Count] : new double[Children.Count];
+            for (int i = 0; i < Children.Count; i++)
+            {
+                Children[i].Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                naturalWidths[i] = Children[i].DesiredSize.Width;
+            }
+
+            _oneRow = WorkflowActionLayout.FitsOneRow(availableSize.Width, naturalWidths);
+            double height = 0, width = 0;
+            foreach (UIElement child in Children)
+            {
+                if (!_oneRow) child.Measure(new Size(availableSize.Width, double.PositiveInfinity));
+                Size desired = child.DesiredSize;
+                width = _oneRow ? width + desired.Width : Math.Max(width, desired.Width);
+                height = _oneRow ? Math.Max(height, desired.Height) : height + desired.Height;
+            }
+
+            double gaps = Math.Max(0, Children.Count - 1) * WorkflowActionLayout.Spacing;
+            return new Size(Math.Min(availableSize.Width, width + (_oneRow ? gaps : 0)),
+                height + (_oneRow ? 0 : gaps));
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            double offset = 0;
+            foreach (UIElement child in Children)
+            {
+                Size desired = child.DesiredSize;
+                double widthLeft = Math.Max(0, finalSize.Width - (_oneRow ? offset : 0));
+                child.Arrange(new Rect(_oneRow ? offset : 0, _oneRow ? 0 : offset,
+                    Math.Min(widthLeft, desired.Width), desired.Height));
+                offset += (_oneRow ? desired.Width : desired.Height) + WorkflowActionLayout.Spacing;
+            }
+            return finalSize;
+        }
+    }
+
     private static bool IsChatVideoRangeSource(ChatAttachment attachment) =>
         string.Equals(attachment.MediaType, "video/mp4", StringComparison.OrdinalIgnoreCase)
         && string.Equals(Path.GetExtension(attachment.LocalPath), ".mp4", StringComparison.OrdinalIgnoreCase);
@@ -86,23 +144,21 @@ public sealed partial class ChatView
             var video = new MediaPlayerElement { AreTransportControlsEnabled = true, Height = 278, MaxWidth = 480 };
             AutomationProperties.SetAutomationId(video, "Chat_VideoRange_Player");
             video.SetMediaPlayer(player);
-            var first = new Button { Content = T("Set start", "Segna inizio"), IsEnabled = false };
-            var last = new Button { Content = T("Set end", "Segna fine"), IsEnabled = false };
-            var play = new Button { Content = T("Play selection", "Riproduci selezione"), IsEnabled = false };
+            var first = VideoReviewButton(T("Set start", "Segna inizio"));
+            var last = VideoReviewButton(T("Set end", "Segna fine"));
+            var play = VideoReviewButton(T("Play selection", "Riproduci selezione"));
             AutomationProperties.SetAutomationId(first, "Chat_VideoRange_Start");
             AutomationProperties.SetAutomationId(last, "Chat_VideoRange_End");
             AutomationProperties.SetAutomationId(play, "Chat_VideoRange_Play");
-            var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var toolbar = new AdaptiveVideoReviewPanel();
             toolbar.Children.Add(first); toolbar.Children.Add(last); toolbar.Children.Add(play);
             var startField = new TextBox { Header = T("Start (seconds)", "Inizio (secondi)"), IsEnabled = false };
             var endField = new TextBox { Header = T("End (seconds)", "Fine (secondi)"), IsEnabled = false };
             AutomationProperties.SetAutomationId(startField, "Chat_VideoRange_StartSeconds");
             AutomationProperties.SetAutomationId(endField, "Chat_VideoRange_EndSeconds");
-            var marks = new Grid { ColumnSpacing = 8 };
-            marks.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            marks.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var seekStart = new Button { Content = T("Preview start", "Anteprima inizio"), IsEnabled = false };
-            var seekEnd = new Button { Content = T("Preview end", "Anteprima fine"), IsEnabled = false };
+            var marks = new AdaptiveVideoReviewPanel();
+            var seekStart = VideoReviewButton(T("Preview start", "Anteprima inizio"));
+            var seekEnd = VideoReviewButton(T("Preview end", "Anteprima fine"));
             AutomationProperties.SetAutomationId(seekStart, "Chat_VideoRange_SeekStart");
             AutomationProperties.SetAutomationId(seekEnd, "Chat_VideoRange_SeekEnd");
             var startColumn = new StackPanel { Spacing = 4 };
@@ -111,7 +167,6 @@ public sealed partial class ChatView
             var endColumn = new StackPanel { Spacing = 4 };
             endColumn.Children.Add(endField);
             endColumn.Children.Add(seekEnd);
-            Grid.SetColumn(endColumn, 1);
             marks.Children.Add(startColumn);
             marks.Children.Add(endColumn);
             var clipLength = new TextBox
@@ -122,17 +177,11 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(clipLength, "Chat_VideoRange_ClipLengthSeconds");
             AutomationProperties.SetHelpText(clipLength, T("Keep one mark and calculate the other from the exact length. No video is saved.",
                 "Mantieni uno dei punti e calcola l’altro dalla durata esatta. Non salva il video."));
-            var applyLength = new Button { Content = T("Set end from length", "Imposta fine dalla durata"), IsEnabled = false };
+            var applyLength = VideoReviewButton(T("Set end from length", "Imposta fine dalla durata"));
             AutomationProperties.SetAutomationId(applyLength, "Chat_VideoRange_ApplyLength");
-            var applyLengthToStart = new Button
-            {
-                Content = T("Set start from length", "Imposta inizio dalla durata"), IsEnabled = false
-            };
+            var applyLengthToStart = VideoReviewButton(T("Set start from length", "Imposta inizio dalla durata"));
             AutomationProperties.SetAutomationId(applyLengthToStart, "Chat_VideoRange_SetStartFromLength");
-            var moveSelection = new Button
-            {
-                Content = T("Move selection to playhead", "Sposta selezione alla posizione corrente"), IsEnabled = false
-            };
+            var moveSelection = VideoReviewButton(T("Move selection to playhead", "Sposta selezione alla posizione corrente"));
             AutomationProperties.SetAutomationId(moveSelection, "Chat_VideoRange_MoveSelection");
             AutomationProperties.SetHelpText(moveSelection, T("Move both marks together without changing clip length.",
                 "Sposta inizio e fine insieme senza cambiare la durata della clip."));
@@ -145,11 +194,13 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(frameField, "Chat_VideoRange_FrameSeconds");
             AutomationProperties.SetHelpText(frameField, T("Save the nearest frame before the end. This does not change the clip bounds.",
                 "Salva il fotogramma più vicino prima della fine. Non cambia l’intervallo della clip."));
+            string audioLabel = T("Remove audio from the clip copy", "Rimuovi l’audio dalla copia della clip");
             var removeAudio = new CheckBox
             {
-                Content = T("Remove audio from the clip copy", "Rimuovi l’audio dalla copia della clip"),
+                Content = new TextBlock { Text = audioLabel, TextWrapping = TextWrapping.Wrap },
                 IsEnabled = false
             };
+            AutomationProperties.SetName(removeAudio, audioLabel);
             AutomationProperties.SetAutomationId(removeAudio, "Chat_VideoRange_RemoveAudio");
             var status = new TextBlock { Text = T("Opening local video…", "Apertura del video locale…"), TextWrapping = TextWrapping.Wrap };
             var content = new StackPanel { Spacing = 8 };
@@ -173,7 +224,12 @@ public sealed partial class ChatView
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot, Title = T("Review video range", "Controlla intervallo video"),
-                Content = new ScrollViewer { Content = content, MaxHeight = 490 },
+                Content = new ScrollViewer
+                {
+                    Content = content, MaxHeight = 490,
+                    HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    VerticalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                },
                 PrimaryButtonText = T("Save clip copy", "Salva copia clip"),
                 IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
                 SecondaryButtonText = T("Save frame copy", "Salva copia fotogramma"),

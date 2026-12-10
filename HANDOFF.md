@@ -1,3 +1,8 @@
+## 2026-12-10 -- Keep Chat video review controls reachable on narrow displays
+
+- This commit (base `df8d41e`) adapts both video-range command groups to measured localized widths, retaining the existing controls, tab order and handlers. Narrow views stack without reparenting, and the dialog content scrolls vertically.
+- Three new and three existing named managed checks plus seven plan contracts passed. The view source parsed. Native DPI matrix, larger text, keyboard/Narrator and WinUI/codecs: NOT RUN.
+
 ## 2026-12-10 -- Report verified loaded models from an owned Ollama hot pool
 
 - This commit (base `9c70ca5`) enables reporting an exact pool alias only when the owned router, bounded current route catalog and immutable launch still agree and bare `GET /models` says loaded for the exact path. It does not reload, wake or start a model.
