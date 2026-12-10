@@ -1,3 +1,20 @@
+## 2026-12-10 -- Sign out a single browser from Desktop Settings
+
+- This commit (base `d74682a5`) adds owner-only no-store inventory
+  and exact selected-session sign-out. The bounded inventory contains
+  times and non-authentication handles; no cookie, CSRF, address or
+  user agent is returned. The dialog keeps the exact Core and view
+  through dispatch and passive refresh. Existing sign-out-all stays
+  separate. The Corporate audit records only the HTTP request outcome.
+- This revokes future session admission, not in-flight work, an
+  individual account, or the ability to sign in again.
+- 347 Release managed tests passed, zero failed or skipped, including
+  real in-process Core routes, cookie denial, concurrent resume,
+  plan contracts, and coding selection fixtures. Ten linked service
+  checks, 27 synthetic client checks and three portable UI contracts
+  also passed. Eleven sources parsed and XAML was well-formed.
+  Native WinUI, a physical browser client and real sign-out are NOT RUN.
+
 ## 2026-12-10 -- Use the exact confirmed file selection for coding apply
 
 - This commit (base `e29d9831`) binds the actual clicked card's

@@ -3189,12 +3189,16 @@ namespace PaRuX.Views
         /// turning it on without one is refused by the Core anyway and a switch that flips back is
         /// worse than one that is visibly not ready yet.
         /// </summary>
-        private async Task RefreshWebAccessAsync()
+        private async Task RefreshWebAccessAsync(RemoteAccessClient.BrowserSessionsOffer? sessionOffer = null,
+            Func<bool>? stillOwned = null, CancellationToken ct = default)
         {
             if (WebAccessSwitch == null) return;
             try
             {
-                WebAccessStatus status = await RemoteAccessClient.Current.GetWebAccessAsync(CancellationToken.None);
+                WebAccessStatus? status = sessionOffer is null
+                    ? await RemoteAccessClient.Current.GetWebAccessAsync(ct)
+                    : await RemoteAccessClient.Current.RefreshWebAccessForBrowserOfferAsync(sessionOffer, ct);
+                if (status is null || stillOwned?.Invoke() == false) return;
                 _webAccessLoading = true;
                 WebAccessSwitch.IsOn = status.Enabled;
                 _webAccessLoading = false;
@@ -3216,6 +3220,7 @@ namespace PaRuX.Views
             }
             catch (Exception ex)
             {
+                if (stillOwned?.Invoke() == false) return;
                 Log.Write("Refresh web access failed: " + ex);
                 WebAccessSwitch.IsEnabled = false;
                 WebAccessStatusText.Text = T("Browser-access status unavailable — PaRuX Core did not answer.", "Stato dell'accesso dal browser non disponibile: PaRuX Core non ha risposto.");

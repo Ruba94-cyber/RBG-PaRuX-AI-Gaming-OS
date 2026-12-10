@@ -55,6 +55,7 @@ internal static class CorporateAuditMiddleware
         ["DELETE /api/v1/ai/backends/cloud-fallback"] = "provider.cloud.delete",
         ["POST /api/v1/web/access"] = "browser.access.policy",
         ["DELETE /api/v1/web/access/sessions"] = "browser.sessions.revoke",
+        ["POST /api/v1/web/access/sessions/revoke"] = "browser.session.revoke.request",
         // A successful HTTP control request does not certify a background run.
         ["POST /api/v1/automations"] = "automation.create.request",
         ["POST /api/v1/automations/{id}/enabled"] = "automation.policy.request",

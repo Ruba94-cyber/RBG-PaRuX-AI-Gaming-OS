@@ -1900,6 +1900,29 @@ app.MapDelete("/api/v1/web/access/sessions", (HttpContext context, WebAccessServ
     return Results.NoContent();
 });
 
+app.MapGet("/api/v1/web/access/sessions", IResult (HttpContext context, WebAccessService web) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return web.GetManagementInventory() is { } inventory
+        ? Results.Ok(inventory)
+        : Results.Conflict(new { code = "browser_session_inventory_unavailable" });
+}).RequireDesktopOwner();
+
+app.MapPost("/api/v1/web/access/sessions/revoke", IResult (
+    WebBrowserSessionRevocationRequest request, HttpContext context, WebAccessService web) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return web.RevokeByManagementHandle(request.ManagementHandle) switch
+    {
+        WebAccessService.ManagementRevocation.Revoked => Results.NoContent(),
+        WebAccessService.ManagementRevocation.InvalidHandle =>
+            Results.BadRequest(new { code = "invalid_browser_session_handle" }),
+        WebAccessService.ManagementRevocation.NotFound =>
+            Results.NotFound(new { code = "browser_session_not_found" }),
+        _ => Results.Conflict(new { code = "browser_session_inventory_unavailable" })
+    };
+}).RequireDesktopOwner();
+
 PaRuX.Server.DesktopIntegration.AppConnectorDiscoveryEndpoints.MapAppConnectorDiscovery(app);
 
 // Apps already installed on this PC - notes, mail, calendar, bookmarks. Every source is off until

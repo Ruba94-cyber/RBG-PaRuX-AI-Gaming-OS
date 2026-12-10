@@ -55,6 +55,8 @@ public sealed class CorporateAuditMiddlewareTests
     [InlineData("POST", "/api/v1/remote/pair/start", "remote.pair.start.request", 409)]
     [InlineData("DELETE", "/api/v1/remote/devices/{id}", "remote.device.revoke.request", 204)]
     [InlineData("DELETE", "/api/v1/remote/devices", "remote.device.revoke_all.request", 200)]
+    [InlineData("POST", "/api/v1/web/access/sessions/revoke", "browser.session.revoke.request", 204)]
+    [InlineData("POST", "/api/v1/web/access/sessions/revoke", "browser.session.revoke.request", 404)]
     [InlineData("POST", "/api/v1/desktop/integrations/{id}/connect", "desktop.integration.connect.request", 403)]
     [InlineData("DELETE", "/api/v1/desktop/integrations/{id}", "desktop.integration.disconnect.request", 204)]
     [InlineData("POST", "/api/v1/skills/{id}/permissions", "skills.permissions.request", 400)]

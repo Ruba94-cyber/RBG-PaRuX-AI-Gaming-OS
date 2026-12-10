@@ -361,6 +361,7 @@ DENY GET /api/v1/training/jobs/{id}/history
 DENY GET /api/v1/updates
 DENY GET /api/v1/updates/models/install/{id}
 DENY GET /api/v1/web/access
+DENY GET /api/v1/web/access/sessions
 DENY GET /api/v1/workflows
 DENY GET /api/v1/workflows/goal-research/approvals/{revision}
 DENY GET /api/v1/workflows/{id}
@@ -808,6 +809,7 @@ DENY POST /api/v1/updates/dismiss
 DENY POST /api/v1/updates/models/install
 DENY POST /api/v1/updates/models/install/{id}/cancel
 DENY POST /api/v1/web/access
+DENY POST /api/v1/web/access/sessions/revoke
 DENY POST /api/v1/web/launch-code
 DENY POST /api/v1/web/session
 DENY POST /api/v1/workflows

@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
@@ -54,6 +56,7 @@ public sealed class WebAccessService
     private const int MaximumResumeAttempts = 8;
 
     private readonly object _gate = new();
+    // The gate serializes membership. Resume may still slide an existing session by CAS.
     private readonly ConcurrentDictionary<string, Session> _sessions = new(StringComparer.Ordinal);
     private readonly List<DateTime> _failedAttempts = new();
     private readonly string _configurationPath;
@@ -127,9 +130,8 @@ public sealed class WebAccessService
             Save(next);
             _document = next;
             _failedAttempts.Clear();
+            _sessions.Clear();
         }
-
-        _sessions.Clear();
     }
 
     /// <summary>Turning this on without a passphrase is refused rather than silently opening a door.</summary>
@@ -150,9 +152,8 @@ public sealed class WebAccessService
             };
             Save(next);
             _document = next;
+            if (!enabled) _sessions.Clear();
         }
-
-        if (!enabled) _sessions.Clear();
     }
 
     /// <summary>Forgets the passphrase and turns browser access off - the way back to how PaRuX ships.</summary>
@@ -164,8 +165,8 @@ public sealed class WebAccessService
             Save(next);
             _document = next;
             _failedAttempts.Clear();
+            _sessions.Clear();
         }
-        _sessions.Clear();
     }
 
     public bool IsLockedOut(out TimeSpan retryAfter)
@@ -198,11 +199,13 @@ public sealed class WebAccessService
             _failedAttempts.Add(DateTime.UtcNow);
         }
 
+        WebAccessDocument verifiedDocument;
         string saltText;
         string expected;
         int iterations;
         lock (_gate)
         {
+            verifiedDocument = _document;
             saltText = _document.Salt;
             expected = _document.PassphraseHash;
             iterations = _document.Iterations > 0 ? _document.Iterations : PbkdfIterations;
@@ -217,12 +220,18 @@ public sealed class WebAccessService
         bool ok = expected.Length > 0 && CryptographicOperations.FixedTimeEquals(candidate, stored);
         if (!ok) return null; // the reserved attempt stays counted
 
-        lock (_gate) _failedAttempts.Clear();
+        lock (_gate)
+        {
+            // No old verification can publish membership after a configuration change.
+            if (!ReferenceEquals(_document, verifiedDocument) || !_document.Enabled) return null;
+            _failedAttempts.Clear();
 
-        var session = new Session(NewSecret(), NewSecret(), DateTime.UtcNow, DateTime.UtcNow);
-        _sessions[session.Id] = session;
-        PruneSessions();
-        return session;
+            DateTime now = DateTime.UtcNow;
+            var session = new Session(NewSecret(), NewSecret(), now, now);
+            if (!_sessions.TryAdd(session.Id, session)) return null;
+            PruneSessions(now);
+            return session;
+        }
     }
 
     /// <summary>Returns the live session for a cookie value, sliding its idle timeout forward.</summary>
@@ -237,10 +246,14 @@ public sealed class WebAccessService
             if (!_sessions.TryGetValue(sessionId, out Session? session)) return null;
 
             DateTime now = DateTime.UtcNow;
-            if (now - session.IssuedUtc > SessionAbsoluteLifetime || now - session.LastSeenUtc > SessionIdleTimeout)
+            if (IsExpired(session, now))
             {
-                _sessions.TryRemove(sessionId, out _);
-                return null;
+                lock (_gate)
+                {
+                    if (_sessions.TryRemove(new KeyValuePair<string, Session>(sessionId, session))) return null;
+                }
+                // A concurrent slide may have refreshed the record. Check the exact replacement.
+                continue;
             }
 
             Session slid = session with { LastSeenUtc = now };
@@ -253,24 +266,93 @@ public sealed class WebAccessService
 
     public void Revoke(string? sessionId)
     {
-        if (!string.IsNullOrEmpty(sessionId)) _sessions.TryRemove(sessionId, out _);
+        if (string.IsNullOrEmpty(sessionId)) return;
+        lock (_gate) _sessions.TryRemove(sessionId, out _);
     }
 
-    public void RevokeAll() => _sessions.Clear();
+    public void RevokeAll()
+    {
+        lock (_gate) _sessions.Clear();
+    }
 
     public int ActiveSessionCount
     {
-        get { PruneSessions(); return _sessions.Count; }
+        get { lock (_gate) { PruneSessions(DateTime.UtcNow); return _sessions.Count; } }
     }
 
-    private void PruneSessions()
+    internal enum ManagementRevocation { Revoked, InvalidHandle, NotFound, Unavailable }
+
+    internal WebBrowserSessionInventory? GetManagementInventory()
     {
-        DateTime now = DateTime.UtcNow;
-        foreach (KeyValuePair<string, Session> entry in _sessions)
+        lock (_gate)
         {
-            if (now - entry.Value.IssuedUtc > SessionAbsoluteLifetime
-                || now - entry.Value.LastSeenUtc > SessionIdleTimeout)
-                _sessions.TryRemove(entry.Key, out _);
+            var entries = ReadManagementEntries(DateTime.UtcNow);
+            if (entries is null) return null;
+
+            return new WebBrowserSessionInventory
+            {
+                Sessions = entries.Values.OrderByDescending(row => row.LastSeenUtc)
+                    .ThenByDescending(row => row.IssuedUtc)
+                    .ThenBy(row => row.Handle, StringComparer.Ordinal)
+                    .Select(row => new WebBrowserSessionSummary
+                    {
+                        ManagementHandle = row.Handle,
+                        IssuedUtc = row.IssuedUtc,
+                        LastSeenUtc = row.LastSeenUtc
+                    }).ToList()
+            };
+        }
+    }
+
+    internal ManagementRevocation RevokeByManagementHandle(string? handle)
+    {
+        if (handle is null || handle.Length != 64 ||
+            handle.Any(static ch => ch is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
+            return ManagementRevocation.InvalidHandle;
+        lock (_gate)
+        {
+            var entries = ReadManagementEntries(DateTime.UtcNow);
+            if (entries is null) return ManagementRevocation.Unavailable;
+            if (!entries.TryGetValue(handle, out ManagementEntry? entry)) return ManagementRevocation.NotFound;
+
+            // Membership cannot be replaced under the gate. Removing by the stable ID also revokes
+            // a concurrent slide; the resume CAS cannot recreate the removed session.
+            return _sessions.TryRemove(entry.SessionId, out _)
+                ? ManagementRevocation.Revoked : ManagementRevocation.NotFound;
+        }
+    }
+
+    private sealed record ManagementEntry(string SessionId, string Handle, DateTime IssuedUtc, DateTime LastSeenUtc);
+
+    // Caller holds the membership gate. Slides may change timestamps but cannot change identity.
+    private Dictionary<string, ManagementEntry>? ReadManagementEntries(DateTime now)
+    {
+        var entries = new Dictionary<string, ManagementEntry>(StringComparer.Ordinal);
+        if (!_document.Enabled || _document.PassphraseHash.Length == 0) return entries;
+
+        // Count inspected membership, not only live rows. Never expose or act on a partial scan.
+        int inspected = 0;
+        foreach (var pair in _sessions)
+        {
+            if (++inspected > WebBrowserSessionInventory.MaximumSessions) return null;
+            Session row = pair.Value;
+            if (!string.Equals(pair.Key, row.Id, StringComparison.Ordinal)) return null;
+            if (IsExpired(row, now)) continue;
+            string handle = Convert.ToHexStringLower(
+                SHA256.HashData(Encoding.UTF8.GetBytes("parux.browser-session.management.v1\0" + row.Id)));
+            if (!entries.TryAdd(handle, new(row.Id, handle, row.IssuedUtc, row.LastSeenUtc))) return null;
+        }
+        return entries;
+    }
+
+    private static bool IsExpired(Session session, DateTime now) =>
+        now - session.IssuedUtc > SessionAbsoluteLifetime || now - session.LastSeenUtc > SessionIdleTimeout;
+
+    private void PruneSessions(DateTime now)
+    {
+        foreach (var entry in _sessions)
+        {
+            if (IsExpired(entry.Value, now)) _sessions.TryRemove(entry);
         }
     }
 

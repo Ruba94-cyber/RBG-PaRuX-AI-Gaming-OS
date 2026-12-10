@@ -863,7 +863,7 @@
             </StackPanel>
 
             <!-- ==================== Browser access ==================== -->
-            <StackPanel Spacing="{StaticResource PaRuXSpaceS}" Tag="Privacy &amp; Network">
+            <StackPanel x:Name="BrowserAccessSection" Spacing="{StaticResource PaRuXSpaceS}" Tag="Privacy &amp; Network">
                 <TextBlock Text="BROWSER ACCESS" loc:Loc.ItText="ACCESSO DAL BROWSER" Style="{StaticResource PaRuXSectionHeaderTextStyle}" Margin="4,0,0,0" />
                 <Border Style="{StaticResource PaRuXCardStyle}">
                     <StackPanel Spacing="{StaticResource PaRuXSpaceM}">
@@ -889,6 +889,10 @@
                             <Button x:Name="OpenWebClientButton" Grid.Column="1" Content="Open in browser" loc:Loc.ItContent="Apri nel browser" Click="OpenWebClient_Click" VerticalAlignment="Center" />
                             <Button x:Name="SignOutWebSessionsButton" Grid.Column="2" Content="Sign out all browsers" loc:Loc.ItContent="Disconnetti tutti i browser" Click="SignOutWebSessions_Click" VerticalAlignment="Center" />
                         </Grid>
+                        <Button x:Name="ManageWebSessionsButton" Content="Manage signed-in browsers" loc:Loc.ItContent="Gestisci i browser connessi"
+                                Click="ManageWebSessions_Click" />
+                        <TextBlock x:Name="WebSessionManagementStatusText" Visibility="Collapsed" TextWrapping="Wrap"
+                                   Style="{StaticResource PaRuXCaptionTextStyle}" AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                 </Border>
             </StackPanel>

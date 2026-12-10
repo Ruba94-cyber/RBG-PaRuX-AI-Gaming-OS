@@ -10,7 +10,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
-    public sealed class RemoteAccessClient
+    public sealed partial class RemoteAccessClient
     {
         public static RemoteAccessClient Current { get; } = new RemoteAccessClient();
 

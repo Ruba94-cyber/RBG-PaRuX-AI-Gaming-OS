@@ -145,6 +145,76 @@ public sealed class WebAccessServiceTests
     }
 
     [Fact]
+    public void Desktop_management_selector_removes_only_the_originating_session_and_is_not_a_credential()
+    {
+        WebAccessService web = NewService(out string path);
+        try
+        {
+            web.SetPassphrase(GoodPassphrase);
+            web.SetEnabled(true);
+            var first = web.TryAuthenticate(GoodPassphrase)!;
+            WebBrowserSessionSummary row = Assert.Single(web.GetManagementInventory()!.Sessions);
+            var second = web.TryAuthenticate(GoodPassphrase)!;
+            Assert.Equal(2, web.GetManagementInventory()!.Sessions.Count);
+            Assert.Equal(first.IssuedUtc, row.IssuedUtc);
+            Assert.Equal(first.LastSeenUtc, row.LastSeenUtc);
+            Assert.Matches("^[0-9a-f]{64}$", row.ManagementHandle);
+            Assert.Null(web.TryResume(row.ManagementHandle));
+            Assert.Equal(WebAccessService.ManagementRevocation.InvalidHandle, web.RevokeByManagementHandle(first.Id));
+            Assert.Equal(WebAccessService.ManagementRevocation.InvalidHandle,
+                web.RevokeByManagementHandle(" " + row.ManagementHandle));
+
+            web.BeforeResumeWriteForTests = () =>
+            {
+                Assert.Equal(WebAccessService.ManagementRevocation.Revoked,
+                    web.RevokeByManagementHandle(row.ManagementHandle));
+            };
+            Assert.Null(web.TryResume(first.Id));
+            web.BeforeResumeWriteForTests = null;
+            Assert.NotNull(web.TryResume(second.Id));
+            var later = web.TryAuthenticate(GoodPassphrase)!;
+            Assert.Equal(WebAccessService.ManagementRevocation.NotFound,
+                web.RevokeByManagementHandle(row.ManagementHandle));
+            Assert.NotNull(web.TryResume(later.Id));
+
+            web.SetEnabled(false);
+            Assert.Empty(web.GetManagementInventory()!.Sessions);
+        }
+        finally { Delete(path); }
+    }
+
+    [Fact]
+    public void Management_refuses_overbound_membership_without_removing_a_session()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "parux-web-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            // A cheap synthetic settings file keeps this scan-bound test independent of PBKDF2 cost.
+            byte[] salt = new byte[32];
+            byte[] hash = System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2(
+                GoodPassphrase, salt, 1, System.Security.Cryptography.HashAlgorithmName.SHA256, 32);
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                enabled = true, salt = Convert.ToBase64String(salt),
+                passphraseHash = Convert.ToBase64String(hash), iterations = 1
+            }));
+            var web = new WebAccessService(path);
+            var first = web.TryAuthenticate(GoodPassphrase)!;
+            string handle = Assert.Single(web.GetManagementInventory()!.Sessions).ManagementHandle;
+            for (int i = 1; i < WebBrowserSessionInventory.MaximumSessions; i++)
+                Assert.NotNull(web.TryAuthenticate(GoodPassphrase));
+            Assert.Equal(WebBrowserSessionInventory.MaximumSessions, web.GetManagementInventory()!.Sessions.Count);
+            var extra = web.TryAuthenticate(GoodPassphrase)!;
+            Assert.Null(web.GetManagementInventory());
+            Assert.Equal(WebAccessService.ManagementRevocation.Unavailable, web.RevokeByManagementHandle(handle));
+            Assert.NotNull(web.TryResume(first.Id));
+            web.Revoke(extra.Id);
+            Assert.Equal(WebAccessService.ManagementRevocation.Revoked, web.RevokeByManagementHandle(handle));
+        }
+        finally { Delete(path); }
+    }
+
+    [Fact]
     public void Signing_out_ends_that_session_and_leaves_the_others_alone()
     {
         WebAccessService web = NewService(out string path);
@@ -252,6 +322,43 @@ public sealed class WebAccessEndpointTests : IClassFixture<ApiSecurityTests.PaRu
         HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-PaRuX-Token", _factory.Services.GetRequiredService<ServerState>().Token);
         return client;
+    }
+
+    [Fact]
+    public async Task Desktop_can_list_and_sign_out_one_browser_without_disclosing_credentials()
+    {
+        const string sessions = "/api/v1/web/access/sessions";
+        const string passphrase = "synthetic browser passphrase";
+        Web.Reset();
+        Web.SetPassphrase(passphrase);
+        Web.SetEnabled(true);
+        try
+        {
+            using var desktop = DesktopClient();
+            var first = Web.TryAuthenticate(passphrase)!;
+            using var list = await desktop.GetAsync(sessions);
+            Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+            Assert.True(list.Headers.CacheControl?.NoStore == true);
+            string body = await list.Content.ReadAsStringAsync();
+            Assert.DoesNotContain(first.Id, body, StringComparison.Ordinal);
+            Assert.DoesNotContain(first.CsrfToken, body, StringComparison.Ordinal);
+            var row = Assert.Single((await list.Content.ReadFromJsonAsync<WebBrowserSessionInventory>())!.Sessions);
+            var second = Web.TryAuthenticate(passphrase)!;
+
+            var selector = new WebBrowserSessionRevocationRequest { ManagementHandle = row.ManagementHandle };
+            using var revoked = await desktop.PostAsJsonAsync(sessions + "/revoke", selector);
+            Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+            Assert.True(revoked.Headers.CacheControl?.NoStore == true);
+            Assert.Null(Web.TryResume(first.Id));
+            Assert.NotNull(Web.TryResume(second.Id));
+            using var stale = await desktop.PostAsJsonAsync(sessions + "/revoke", selector);
+            Assert.Equal(HttpStatusCode.NotFound, stale.StatusCode);
+            using var malformed = await desktop.PostAsJsonAsync(sessions + "/revoke",
+                new WebBrowserSessionRevocationRequest { ManagementHandle = first.Id });
+            Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+            Assert.NotNull(Web.TryResume(second.Id));
+        }
+        finally { Web.Reset(); }
     }
 
     /// <summary>

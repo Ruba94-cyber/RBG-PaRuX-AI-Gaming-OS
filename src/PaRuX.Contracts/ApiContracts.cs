@@ -187,6 +187,25 @@ public sealed class WebAccessStatus
     public string LocalUrl { get; set; } = string.Empty;
 }
 
+/// <summary>Desktop owner's non-credential view of one browser sign-in.</summary>
+public sealed class WebBrowserSessionSummary
+{
+    public string ManagementHandle { get; set; } = string.Empty;
+    public DateTime IssuedUtc { get; set; }
+    public DateTime LastSeenUtc { get; set; }
+}
+
+public sealed class WebBrowserSessionInventory
+{
+    public const int MaximumSessions = 128;
+    public List<WebBrowserSessionSummary> Sessions { get; set; } = new();
+}
+
+public sealed class WebBrowserSessionRevocationRequest
+{
+    public string ManagementHandle { get; set; } = string.Empty;
+}
+
 public sealed class WebAccessConfigRequest
 {
     public bool? Enabled { get; set; }
