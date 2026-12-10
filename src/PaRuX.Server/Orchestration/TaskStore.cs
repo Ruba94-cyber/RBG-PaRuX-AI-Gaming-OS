@@ -79,6 +79,8 @@ CREATE INDEX IF NOT EXISTS ix_agent_tasks_parent ON agent_tasks(parent_id);
 CREATE TABLE IF NOT EXISTS agent_task_edges (
     task_id TEXT NOT NULL,
     depends_on_task_id TEXT NOT NULL,
+    workflow_ordinal INTEGER CHECK (workflow_ordinal IS NULL OR
+        (typeof(workflow_ordinal) = 'integer' AND workflow_ordinal BETWEEN 0 AND 63)),
     PRIMARY KEY (task_id, depends_on_task_id)
 );
 CREATE TABLE IF NOT EXISTS agent_task_logs (
@@ -126,8 +128,32 @@ CREATE TABLE IF NOT EXISTS workflow_queue_receipts (
                 }
                 catch (SqliteException) { }
             }
+            EnsureWorkflowEdgeOrder(connection);
             _initialized = true;
         }
+    }
+
+    private static void EnsureWorkflowEdgeOrder(SqliteConnection connection)
+    {
+        bool HasOrdinal()
+        {
+            using var inspect = connection.CreateCommand();
+            inspect.CommandText = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_task_edges') WHERE name = 'workflow_ordinal');";
+            return (long)inspect.ExecuteScalar()! != 0L;
+        }
+
+        if (!HasOrdinal())
+        {
+            using var migrate = connection.CreateCommand();
+            migrate.CommandText = @"ALTER TABLE agent_task_edges ADD COLUMN workflow_ordinal INTEGER
+CHECK (workflow_ordinal IS NULL OR (typeof(workflow_ordinal) = 'integer' AND workflow_ordinal BETWEEN 0 AND 63));";
+            try { migrate.ExecuteNonQuery(); }
+            catch (SqliteException) when (HasOrdinal()) { } // Another opener completed the additive migration.
+        }
+        using var index = connection.CreateCommand();
+        index.CommandText = @"CREATE UNIQUE INDEX IF NOT EXISTS ix_workflow_edge_ordinal
+ON agent_task_edges(task_id, workflow_ordinal) WHERE workflow_ordinal IS NOT NULL;";
+        index.ExecuteNonQuery();
     }
 
     public AgentTaskDto Create(CreateAgentTaskRequest request)
@@ -312,11 +338,17 @@ VALUES ($id, $parent, $goal, $role, $status, $stage, 0, NULL, NULL, NULL, NULL, 
                 throw new InvalidDataException("A workflow task could not be inserted.");
         }
 
-        foreach (string depId in dto.DependsOnTaskIds)
+        for (int ordinal = 0; ordinal < dto.DependsOnTaskIds.Count; ordinal++)
         {
+            string depId = dto.DependsOnTaskIds[ordinal];
             using SqliteCommand edge = connection.CreateCommand();
             edge.Transaction = transaction;
-            edge.CommandText = "INSERT INTO agent_task_edges (task_id, depends_on_task_id) VALUES ($task, $dep);";
+            // Only atomic workflow creation carries the reviewed order. Other
+            // task creators keep their legacy un-ordered dependency representation.
+            edge.CommandText = requireCompleteWrites
+                ? "INSERT INTO agent_task_edges (task_id, depends_on_task_id, workflow_ordinal) VALUES ($task, $dep, $ordinal);"
+                : "INSERT INTO agent_task_edges (task_id, depends_on_task_id) VALUES ($task, $dep);";
+            if (requireCompleteWrites) edge.Parameters.AddWithValue("$ordinal", ordinal);
             edge.Parameters.AddWithValue("$task", dto.Id);
             edge.Parameters.AddWithValue("$dep", depId);
             if (edge.ExecuteNonQuery() != 1 && requireCompleteWrites)
@@ -1243,7 +1275,8 @@ FROM agent_tasks WHERE id = $id;";
         reader.Close();
 
         using SqliteCommand edges = connection.CreateCommand();
-        edges.CommandText = "SELECT depends_on_task_id FROM agent_task_edges WHERE task_id = $id;";
+        edges.CommandText = @"SELECT depends_on_task_id FROM agent_task_edges WHERE task_id = $id
+ORDER BY workflow_ordinal IS NULL, workflow_ordinal, depends_on_task_id COLLATE BINARY;";
         edges.Parameters.AddWithValue("$id", id);
         using SqliteDataReader edgeReader = edges.ExecuteReader();
         while (edgeReader.Read()) dto.DependsOnTaskIds.Add(edgeReader.GetString(0));

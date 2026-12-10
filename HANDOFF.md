@@ -1,3 +1,14 @@
+## 2026-12-10 -- Preserve reviewed workflow predecessor order after reopening
+
+- This commit (base `e21fcf1`) atomically saves each workflow edge
+  with its reviewed ordinal. Reload preserves the exact order that
+  determines which predecessor evidence fits first. The additive
+  migration leaves historical and ordinary edges in key order.
+- Three explicitly named source-linked SQLite and evidence compiler
+  cases and seven plan contracts passed. The baseline failed the
+  opposite-permutation fixture. Native Windows and real workflow
+  dispatch/model execution: NOT RUN.
+
 ## 2026-12-10 -- Preserve an explicit owner block across editions
 
 - This commit (base `3eabfa4`) saves an explicit owner denial even
