@@ -1,3 +1,12 @@
+## 2026-12-10 -- Keep image crop coordinates in the displayed orientation
+
+- This commit (base `7d96f51`) uses oriented source dimensions and
+  explicitly respects EXIF orientation when decoding local crop
+  pixels. Preview, selection, mask and output share those pixels.
+- One source wiring check, twenty-nine adjacent geometry cases and
+  seven plan contracts passed. The desktop source parsed; native
+  WIC orientation, real files and region generation: NOT RUN.
+
 ## 2026-12-10 -- Stop only the exact observed indexing run from Documents
 
 - This commit (base `25aed4f`) adds owner-bound Stop for the

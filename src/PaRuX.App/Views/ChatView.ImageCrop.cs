@@ -44,12 +44,14 @@ public sealed partial class ChatView
             if (decoder.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
                 && decoder.DecoderInformation.CodecId != BitmapDecoder.JpegDecoderId)
                 throw new InvalidDataException("This crop workflow supports PNG and JPEG files.");
-            if (decoder.PixelWidth > int.MaxValue || decoder.PixelHeight > int.MaxValue
-                || !ChatImageCropGeometry.IsSupportedSize((int)decoder.PixelWidth, (int)decoder.PixelHeight))
+            // The preview, typed bounds, region mask and saved copy must all
+            // use the same displayed orientation, including camera JPEGs.
+            if (decoder.OrientedPixelWidth > int.MaxValue || decoder.OrientedPixelHeight > int.MaxValue
+                || !ChatImageCropGeometry.IsSupportedSize((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight))
                 throw new InvalidDataException("Image dimensions exceed the crop limit.");
-            int width = (int)decoder.PixelWidth, height = (int)decoder.PixelHeight;
+            int width = (int)decoder.OrientedPixelWidth, height = (int)decoder.OrientedPixelHeight;
             var provider = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
-                new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+                new BitmapTransform(), ExifOrientationMode.RespectExifOrientation, ColorManagementMode.DoNotColorManage);
             byte[] original = provider.DetachPixelData();
             if (original.Length != width * height * 4 || !CanEditSelection())
                 return;
