@@ -4,8 +4,10 @@ Reference-grade OpenAI-compatible streaming benchmark.
 Never treats SSE chunks as tokens. Exact decode tok/s requires visible output, a non-truncated
 finish reason, explicit usage, explicit zero reasoning-token usage and no reasoning deltas.
 Responses that do not satisfy those conditions are INCONCLUSIVE, never estimated.
-AssertProvider requires an operator-attested parity manifest: artifact bytes are locally re-hashed,
-but the harness cannot prove which artifact a third-party runtime actually loaded.
+AssertProvider requires an operator-attested parity manifest: artifact bytes are locally re-hashed
+and each provider must attest endpointSha256 as the SHA-256 of the UTF-8 normalized chat request URL
+(canonical base URL with /v1/chat/completions appended). Distinct verified URLs do not prove which
+artifact a third-party runtime loaded, or that distinct URLs reach physically independent providers.
 #>
 [CmdletBinding()]
 param(
@@ -83,6 +85,11 @@ function Headers-For([string]$Name, [string]$Token) {
     return $headers
 }
 
+# Use the same canonical final URI for the witness and for the request itself.
+function Get-ReferenceChatUri([object]$Case) {
+    return [uri]("$($Case.BaseUrl)/v1/chat/completions")
+}
+
 function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$PromptText, [int]$TokenLimit) {
     $messages = [System.Collections.Generic.List[object]]::new()
     if (-not [string]::IsNullOrEmpty($SystemPrompt)) { $messages.Add(@{ role = 'system'; content = $SystemPrompt }) }
@@ -101,7 +108,7 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
         stream_options = @{ include_usage = $true }
     } | ConvertTo-Json -Depth 8 -Compress
 
-    $request = [System.Net.Http.HttpRequestMessage]::new('POST', "$($Case.BaseUrl)/v1/chat/completions")
+    $request = [System.Net.Http.HttpRequestMessage]::new('POST', (Get-ReferenceChatUri $Case))
     foreach ($key in $Headers.Keys) { $null = $request.Headers.TryAddWithoutValidation($key, [string]$Headers[$key]) }
     $request.Content = [System.Net.Http.StringContent]::new($payload, [System.Text.Encoding]::UTF8, 'application/json')
     $handler = [System.Net.Http.HttpClientHandler]::new()
@@ -240,10 +247,6 @@ function Test-ExactStreamCounter([object]$Value) {
 
 $parsed = @($Cases | ForEach-Object { Parse-Case $_ })
 if (@($parsed.Name | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique).Count -ne $parsed.Count) { throw 'Case names must be unique.' }
-$paruxEndpoint = $parsed | Where-Object { $_.Name -ieq 'parux' } | Select-Object -First 1
-$token = if ($null -ne $paruxEndpoint) {
-    Resolve-BenchmarkPaRuXToken -BaseUrl $paruxEndpoint.BaseUrl -Provided $ParuxToken
-} else { '' }
 $parityEvidence = $null
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
@@ -355,6 +358,42 @@ function Get-ManifestInteger([object]$Value, [string]$Name, [long]$Minimum, [lon
     return [int]$integer
 }
 
+# PowerShell's ConvertFrom-Json can collapse repeated properties before callers
+# see them. Walk the exact decoded bytes first; aliases and witness field names
+# must not have competing values under PowerShell's case-insensitive lookup.
+function Assert-ParityJsonUniqueProperties([System.Text.Json.JsonElement]$Element) {
+    if ($Element.ValueKind -eq [System.Text.Json.JsonValueKind]::Object) {
+        $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($property in $Element.EnumerateObject()) {
+            if (-not $names.Add($property.Name)) { throw 'Parity manifest contains a repeated JSON property.' }
+            Assert-ParityJsonUniqueProperties $property.Value
+        }
+    } elseif ($Element.ValueKind -eq [System.Text.Json.JsonValueKind]::Array) {
+        foreach ($item in $Element.EnumerateArray()) { Assert-ParityJsonUniqueProperties $item }
+    }
+}
+
+function Assert-UnambiguousParityJson([string]$Text) {
+    $options = [System.Text.Json.JsonDocumentOptions]::new()
+    $options.MaxDepth = 32
+    try { $document = [System.Text.Json.JsonDocument]::Parse($Text, $options) }
+    catch { throw 'Parity manifest is malformed JSON or exceeds the supported nesting limit.' }
+    try { Assert-ParityJsonUniqueProperties $document.RootElement }
+    finally { $document.Dispose() }
+}
+
+function Read-BoundedParityBytes([string]$Path) {
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $length = $stream.Length
+        if ($length -lt 1 -or $length -gt 1MB) { throw 'Parity manifest size must be between 1 byte and 1 MiB.' }
+        $bytes = [byte[]]::new([int]$length)
+        $stream.ReadExactly($bytes, 0, $bytes.Length)
+        if ($stream.ReadByte() -ne -1) { throw 'Parity manifest changed while being read.' }
+        return ,$bytes
+    } finally { $stream.Dispose() }
+}
+
 function Read-ParityManifest([string]$Path, [object[]]$CasesToCheck, [int]$RunCount) {
     $script:ParityArtifactSnapshots = @()
     $script:ParityManifestResolvedPath = $null
@@ -369,20 +408,23 @@ function Read-ParityManifest([string]$Path, [object[]]$CasesToCheck, [int]$RunCo
             verifiedBy = $null
             verifiedUtc = $null
             runtimeAssociationIndependentlyVerified = $false
+            endpointWitnessesVerified = $false
+            distinctNormalizedEndpoints = $false
             postRunIntegrityVerified = $null
         }
     }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Parity manifest not found: $Path" }
 
-    try {
-        $resolvedManifestPath = (Resolve-Path -LiteralPath $Path).Path
-        $manifestBytes = [System.IO.File]::ReadAllBytes($resolvedManifestPath)
-        $manifestText = [System.Text.Encoding]::UTF8.GetString($manifestBytes)
-        if ($manifestText.Length -gt 0 -and [int][char]$manifestText[0] -eq 0xFEFF) {
-            $manifestText = $manifestText.Substring(1)
-        }
-        $manifest = $manifestText | ConvertFrom-Json
-    } catch { throw "Parity manifest is not valid JSON: $($_.Exception.Message)" }
+    $resolvedManifestPath = (Resolve-Path -LiteralPath $Path).Path
+    $manifestBytes = Read-BoundedParityBytes $resolvedManifestPath
+    try { $manifestText = [System.Text.UTF8Encoding]::new($false, $true).GetString($manifestBytes) }
+    catch { throw 'Parity manifest is not valid UTF-8.' }
+    if ($manifestText.Length -gt 0 -and [int][char]$manifestText[0] -eq 0xFEFF) {
+        $manifestText = $manifestText.Substring(1)
+    }
+    Assert-UnambiguousParityJson $manifestText
+    try { $manifest = $manifestText | ConvertFrom-Json -Depth 32 }
+    catch { throw 'Parity manifest is not valid JSON.' }
     $script:ParityManifestResolvedPath = $resolvedManifestPath
     $script:ParityManifestInitialSha256 = Get-Sha256Bytes $manifestBytes
     if ($manifest.schemaVersion -ne 1) { throw 'Parity manifest schemaVersion must be 1.' }
@@ -404,7 +446,12 @@ function Read-ParityManifest([string]$Path, [object[]]$CasesToCheck, [int]$RunCo
     $providerEvidence = [ordered]@{}
     $artifactHashByPath = @{}
     $reference = $null
+    $endpointKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $endpointWitnessesVerified = $true
     foreach ($case in $CasesToCheck) {
+        $endpoint = (Get-ReferenceChatUri $case).AbsoluteUri
+        $null = $endpointKeys.Add($endpoint)
+        $actualEndpointHash = Get-Sha256Bytes ([System.Text.Encoding]::UTF8.GetBytes($endpoint))
         $entryProperty = $manifest.providers.PSObject.Properties[[string]$case.Name]
         if ($null -eq $entryProperty) { throw "Parity manifest is missing provider '$($case.Name)'." }
         $entry = $entryProperty.Value
@@ -445,7 +492,15 @@ function Read-ParityManifest([string]$Path, [object[]]$CasesToCheck, [int]$RunCo
             throw "Parity manifest requires a verificationNote for '$($case.Name)'."
         }
 
+        $claimedEndpointHash = $null
+        if (Has-Property $entry 'endpointSha256') { $claimedEndpointHash = $entry.endpointSha256 }
+        $endpointWitnessVerified = $claimedEndpointHash -is [string] -and $claimedEndpointHash -cmatch '^[A-Fa-f0-9]{64}$' -and
+            [string]::Equals($claimedEndpointHash, $actualEndpointHash, [StringComparison]::OrdinalIgnoreCase)
+        $endpointWitnessesVerified = $endpointWitnessesVerified -and $endpointWitnessVerified
+
         $normalized = [ordered]@{
+            endpointWitnessVerified = $endpointWitnessVerified
+            endpointSha256 = if ($endpointWitnessVerified) { $actualEndpointHash } else { $null }
             apiModelId = [string]$case.Model
             artifactSha256 = $actualArtifactHash
             runtimeSettingsSha256 = ([string]$entry.runtimeSettingsSha256).ToLowerInvariant()
@@ -471,21 +526,29 @@ function Read-ParityManifest([string]$Path, [object[]]$CasesToCheck, [int]$RunCo
         }
     }
 
+    $distinctNormalizedEndpoints = $endpointKeys.Count -eq $CasesToCheck.Count
     return [ordered]@{
         status = 'operator-attested'
-        speedAssertionEligible = ($CasesToCheck.Count -ge 2 -and $RunCount -ge 20)
+        speedAssertionEligible = ($CasesToCheck.Count -ge 2 -and $RunCount -ge 20 -and
+            $endpointWitnessesVerified -and $distinctNormalizedEndpoints)
         reason = if ($CasesToCheck.Count -lt 2) {
             'At least two providers are required.'
         } elseif ($RunCount -lt 20) {
             'At least 20 measured repetitions are required; this run is smoke-only.'
+        } elseif (-not $distinctNormalizedEndpoints) {
+            'Multiple provider labels share a normalized chat endpoint; this run is diagnostic only.'
+        } elseif (-not $endpointWitnessesVerified) {
+            'A provider lacks a matching endpointSha256 witness; this run is diagnostic only.'
         } else { $null }
         providerEvidence = $providerEvidence
         manifestSha256 = $script:ParityManifestInitialSha256
         verifiedBy = [string]$manifest.verifiedBy
         verifiedUtc = $verifiedUtc.ToUniversalTime().ToString('o')
         runtimeAssociationIndependentlyVerified = $false
+        endpointWitnessesVerified = $endpointWitnessesVerified
+        distinctNormalizedEndpoints = $distinctNormalizedEndpoints
         postRunIntegrityVerified = $null
-        scope = 'The harness re-hashed each listed artifact and checked matching declared runtime settings, context, concurrency and warm-up. It cannot independently prove a third-party process loaded the listed file.'
+        scope = 'The harness checks matching declared parity, artifact hashes and endpoint witnesses. It cannot independently prove a third-party process loaded the listed file or that distinct URLs reach physically independent providers.'
     }
 }
 
@@ -493,7 +556,7 @@ function Update-ParityIntegrity([System.Collections.IDictionary]$Evidence) {
     if ($Evidence.status -ne 'operator-attested') { return }
     $failures = [System.Collections.Generic.List[string]]::new()
     try {
-        $currentManifestHash = Get-Sha256File $script:ParityManifestResolvedPath
+        $currentManifestHash = Get-Sha256Bytes (Read-BoundedParityBytes $script:ParityManifestResolvedPath)
         if (-not [string]::Equals($currentManifestHash, $script:ParityManifestInitialSha256, [StringComparison]::OrdinalIgnoreCase)) {
             $failures.Add('The parity manifest changed during the benchmark.')
         }
@@ -517,10 +580,18 @@ function Update-ParityIntegrity([System.Collections.IDictionary]$Evidence) {
     }
 }
 
-$parityEvidence = Read-ParityManifest -Path $ParityManifestPath -CasesToCheck $parsed -RunCount $Repetitions
-if (-not [string]::IsNullOrWhiteSpace($AssertProvider) -and -not $parityEvidence.speedAssertionEligible) {
-    throw 'AssertProvider requires a valid parity manifest covering at least two providers.'
+function Assert-ParityEligibility([object]$Evidence) {
+    if (-not $Evidence.speedAssertionEligible) {
+        throw ('AssertProvider requires a valid parity manifest covering at least two providers with distinct attested chat endpoints. ' + $Evidence.reason)
+    }
 }
+
+$parityEvidence = Read-ParityManifest -Path $ParityManifestPath -CasesToCheck $parsed -RunCount $Repetitions
+if (-not [string]::IsNullOrWhiteSpace($AssertProvider)) { Assert-ParityEligibility $parityEvidence }
+$paruxEndpoint = $parsed | Where-Object { $_.Name -ieq 'parux' } | Select-Object -First 1
+$token = if ($null -ne $paruxEndpoint) {
+    Resolve-BenchmarkPaRuXToken -BaseUrl $paruxEndpoint.BaseUrl -Provided $ParuxToken
+} else { '' }
 $report['parityEvidence'] = $parityEvidence
 $report['speedAssertion'] = [ordered]@{
     mode = 'speed-only; output quality is not scored by this harness'
@@ -735,7 +806,7 @@ $md = [System.Text.StringBuilder]::new()
 $null = $md.AppendLine('# Reference streaming benchmark')
 $null = $md.AppendLine()
 $null = $md.AppendLine("Model identity label: $ModelIdentity (caller-supplied; it is not proof of parity).")
-$null = $md.AppendLine("Parity attestation: $($parityEvidence.status); speed assertion eligible=$($parityEvidence.speedAssertionEligible). The manifest's artifact bytes are re-hashed locally, but provider-to-file loading is not independently verified by this harness.")
+$null = $md.AppendLine("Parity attestation: $($parityEvidence.status); speed assertion eligible=$($parityEvidence.speedAssertionEligible). The manifest's artifact bytes are re-hashed locally, but provider-to-file loading and physical independence are not independently verified by this harness.")
 $null = $md.AppendLine("Speed assertion: $($report.speedAssertion.result); maximum regression=$($report.speedAssertion.allowedRegressionPercent)%; required visible-latency gain=$($report.speedAssertion.requiredVisibleLatencyGainPercent)%.")
 $null = $md.AppendLine("Visible-latency win rule: $($report.speedAssertion.visibleLatencyWinRule) The 20-round minimum is a floor, not a guarantee of statistical significance.")
 foreach ($comparison in $report.speedAssertion.comparisons) {

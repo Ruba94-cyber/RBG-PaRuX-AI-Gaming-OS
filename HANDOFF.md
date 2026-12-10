@@ -1,3 +1,17 @@
+## 2026-12-10 -- Bind competitive benchmark evidence to its exact endpoints
+
+- This commit (base `bd42050b`) requires per-provider digests
+  of the same canonical chat URIs used for transport. Changed
+  or duplicate endpoints cannot qualify, and valid older
+  manifests remain diagnostic. The bounded manifest reader
+  refuses duplicate keys, preserving exact raw-byte integrity
+  validation after the run. No endpoint value is added to
+  evidence; distinct URLs do not prove physical independence.
+- The offline PowerShell provenance suite, 39 synthetic
+  loopback benchmark scenarios and seven Release plan
+  contracts passed. No external provider, model or native
+  comparative performance measurement was run.
+
 ## 2026-12-10 -- Declare exact bundled graph inputs on video cards
 
 - This commit (base `553b36e6`) uses the supported registry

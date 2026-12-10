@@ -123,7 +123,7 @@ def write_parity_manifest(path, cases, mismatch=None):
     runtime_hash = hashlib.sha256(b'fixture-runtime-context=8192;parallel=1').hexdigest()
     for index, case in enumerate(cases):
         name, rest = case.split('=', 1)
-        _, model_id = rest.rsplit('|', 1)
+        base_url, model_id = rest.rsplit('|', 1)
         content = b'fixture-model-weights'
         if mismatch == 'artifact' and index == 1:
             content = b'different-fixture-model-weights'
@@ -131,6 +131,7 @@ def write_parity_manifest(path, cases, mismatch=None):
         model_path.write_bytes(content)
         provider = {
             'apiModelId': model_id,
+            'endpointSha256': hashlib.sha256((base_url.rstrip('/') + '/v1/chat/completions').encode()).hexdigest(),
             'artifactPath': str(model_path),
             'artifactSha256': (
                 '0' * 64 if mismatch == 'artifact-hash' and index == 1
@@ -186,8 +187,8 @@ try:
             cases = [f'fixture=http://127.0.0.1:{server.server_port}|model']
             repetitions = '20' if mode in ('assert_single', 'assert_pair', 'assert_pair_no_gain', 'assert_pair_no_gain_zero_tolerance', 'late_fail', 'parity_missing', 'parity_mismatch', 'artifact_hash_mismatch', 'runtime_mismatch', 'template_mismatch', 'context_mismatch', 'warmup_mismatch', 'fractional_context', 'string_parallel', 'missing_warmup', 'artifact_mutation', 'manifest_mutation') else '3' if mode in ('order', 'parity_smoke') else '2'
             if mode in ('order', 'assert_pair', 'assert_pair_no_gain', 'assert_pair_no_gain_zero_tolerance', 'late_fail', 'parity_missing', 'parity_mismatch', 'artifact_hash_mismatch', 'runtime_mismatch', 'template_mismatch', 'context_mismatch', 'warmup_mismatch', 'fractional_context', 'string_parallel', 'missing_warmup', 'parity_smoke', 'artifact_mutation', 'manifest_mutation'):
-                cases = [f'alpha=http://127.0.0.1:{server.server_port}|model-a',
-                         f'beta=http://127.0.0.1:{server.server_port}|model-b']
+                cases = [f'alpha=http://127.0.0.1:{server.server_port}/alpha|model-a',
+                         f'beta=http://127.0.0.1:{server.server_port}/beta|model-b']
             script = str(ROOT / 'scripts/benchmark-reference-stream.ps1')
             if mode in ('order', 'assert_pair', 'assert_pair_no_gain', 'assert_pair_no_gain_zero_tolerance', 'late_fail', 'parity_missing', 'parity_mismatch', 'artifact_hash_mismatch', 'runtime_mismatch', 'template_mismatch', 'context_mismatch', 'warmup_mismatch', 'fractional_context', 'string_parallel', 'missing_warmup', 'parity_smoke', 'artifact_mutation', 'manifest_mutation'):
                 escaped_script = script.replace("'", "''")
@@ -431,8 +432,8 @@ try:
             Handler.request_counts.clear()
         parity_output = pathlib.Path(directory) / 'local-ai-competitors-parity'
         parity_manifest = parity_output / 'parity-manifest.json'
-        parity_cases = [f'alpha=http://127.0.0.1:{server.server_port}|model-a',
-                        f'beta=http://127.0.0.1:{server.server_port}|model-b']
+        parity_cases = [f'alpha=http://127.0.0.1:{server.server_port}/alpha|model-a',
+                        f'beta=http://127.0.0.1:{server.server_port}/beta|model-b']
         write_parity_manifest(parity_manifest, parity_cases)
         escaped_output = str(parity_output).replace("'", "''")
         escaped_manifest = str(parity_manifest).replace("'", "''")
@@ -491,10 +492,11 @@ try:
             assert comparison['comparable'] is expected_comparable, comparison
             assert comparison['hasDuplicateBaseUrls'] is (mode == 'duplicate_endpoint'), comparison
             if mode == 'duplicate_endpoint':
-                assert comparison['reasons'] == ['Multiple requested provider labels share the same normalized base URL.'], comparison
+                assert 'Multiple requested provider labels share the same normalized base URL.' in comparison['reasons'], comparison
+                assert any('reference parity gate did not qualify' in reason for reason in comparison['reasons']), comparison
                 for content in (result.stdout, result.stderr, json.dumps(matrix)):
                     assert f'localhost:{server.server_port}' not in content.lower(), content
-            assert comparison['referenceParityEligible'] is (len(requested_names) >= 2 and mode != 'manifest_mutation'), comparison
+            assert comparison['referenceParityEligible'] is (len(requested_names) >= 2 and mode not in ('manifest_mutation', 'duplicate_endpoint')), comparison
             unqualified = ['missing'] if 'missing' in requested_names else ['beta'] if mode == 'late_fail' else []
             assert comparison['unqualifiedRequestedProviders'] == unqualified, comparison
             assert bool(comparison['reasons']) is not expected_comparable, comparison
