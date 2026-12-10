@@ -15,6 +15,8 @@ TREE = ast.parse(WORKER)
 RESOLVE = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name == "resolve_multi_gpu")
 MODEL_KWARGS = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) and
                     node.name == "apply_device_map_kwargs")
+EXPLICIT_SINGLE = next(node for node in TREE.body if isinstance(node, ast.Assign) and
+                       isinstance(node.targets[0], ast.Name) and node.targets[0].id == "explicit_single_gpu")
 PARSE_RANKS = next(node for node in TREE.body if isinstance(node, ast.Try))
 
 
@@ -40,14 +42,15 @@ class InertCuda:
 
 
 class TrainingWorkerGpuAdmissionTests(unittest.TestCase):
-    def resolve(self, cuda, strategy, expected=None, env=None):
+    def resolve(self, cuda, strategy, expected=None, env=None, cfg=None):
         namespace = dict(
             os=SimpleNamespace(environ={} if env is None else env),
+            cfg={} if cfg is None else cfg,
             gpu_expected_count=expected,
             multi_gpu_strategy=strategy,
         )
         with contextlib.redirect_stdout(io.StringIO()):
-            exec(compile(ast.Module(body=[PARSE_RANKS, RESOLVE], type_ignores=[]), "<worker>", "exec"), namespace)
+            exec(compile(ast.Module(body=[EXPLICIT_SINGLE, PARSE_RANKS, RESOLVE], type_ignores=[]), "<worker>", "exec"), namespace)
             namespace["is_main_process"] = namespace["global_rank"] == 0
             return namespace["resolve_multi_gpu"](SimpleNamespace(cuda=cuda))
 
@@ -124,6 +127,24 @@ class TrainingWorkerGpuAdmissionTests(unittest.TestCase):
         self.assertEqual(self.resolve(cuda, "single"), ("single", None, None, {}))
         self.assertEqual(cuda.calls, [])
 
+    def test_explicit_single_requires_exactly_one_visible_device(self):
+        for count, available in ((0, True), (1, False), (2, True)):
+            with self.subTest(count=count, available=available):
+                cuda = InertCuda((1,) * count, available=available)
+                with self.assertRaisesRegex(RuntimeError, r"explicit GPU selection needs exactly one visible CUDA device"):
+                    self.resolve(cuda, "single", cfg={"gpu_device_ids": [0]})
+                self.assertEqual(cuda.calls, ["count"] if available else [])
+        cuda = InertCuda((1,))
+        self.assertEqual(self.resolve(cuda, "single", cfg={"gpu_device_ids": [3]}), ("single", None, None, {}))
+        self.assertEqual(cuda.calls, ["count"])
+
+    def test_single_with_legacy_missing_or_empty_selectors_may_use_cpu(self):
+        for config in ({}, {"gpu_device_ids": None}, {"gpu_device_ids": []}):
+            with self.subTest(config=config):
+                cuda = InertCuda(available=False)
+                self.assertEqual(self.resolve(cuda, "single", cfg=config), ("single", None, None, {}))
+                self.assertEqual(cuda.calls, [])
+
     def model_placement(self, loader, kwargs, device_map, max_memory):
         namespace = {}
         exec(compile(ast.Module(body=[MODEL_KWARGS], type_ignores=[]), "<worker>", "exec"), namespace)
@@ -175,7 +196,18 @@ class TrainingWorkerGpuAdmissionTests(unittest.TestCase):
         for branch in (tts_branch.body, tts_branch.orelse[0].orelse):
             self.assertEqual(ast.unparse(branch[0]), "import torch")
             self.assertEqual(ast.unparse(branch[1].value), "resolve_multi_gpu(torch)")
+        embedding = tts_branch.orelse[0].body
+        self.assertEqual(ast.unparse(embedding[0]), "import torch")
+        gate = embedding[1]
+        self.assertEqual(ast.unparse(gate.test), "explicit_single_gpu")
+        calls = []
+        compiled = compile(ast.Module(body=[EXPLICIT_SINGLE, gate], type_ignores=[]), "<worker>", "exec")
+        for config in ({}, {"gpu_device_ids": []}, {"gpu_device_ids": [0]}):
+            exec(compiled, {"cfg": config, "multi_gpu_strategy": "single", "torch": "stub",
+                            "resolve_multi_gpu": calls.append})
+        self.assertEqual(calls, ["stub"])
         self.assertIn("gpu_expected_count = gpuPlan.DeviceCount,", SERVICE)
+        self.assertIn("gpu_device_ids = gpuPlan.ExplicitDeviceIds,", SERVICE)
 
 
 if __name__ == "__main__":

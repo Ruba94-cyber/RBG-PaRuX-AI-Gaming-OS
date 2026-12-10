@@ -1,3 +1,16 @@
+## 2026-12-10 -- Stop explicit single-GPU training if CUDA visibility disagrees
+
+- This commit (base `ec2d8383`) requires exactly one
+  visible device for an explicitly selected numeric CUDA
+  ordinal, including Embedding FT before models or data are
+  loaded. No-ID automatic Single keeps its existing fallback.
+  Visible count does not establish physical device identity.
+- 66 Release managed and 14 extracted production-worker
+  Python tests passed, zero failed or skipped; seven exact
+  plan contracts included. No model, Torch training or GPU
+  was started. Native Windows and real device identity
+  are NOT RUN.
+
 ## 2026-12-10 -- Separate GPU inventory from unverified training ordinals
 
 - This commit (base `f8bfd350`) displays physical DXGI

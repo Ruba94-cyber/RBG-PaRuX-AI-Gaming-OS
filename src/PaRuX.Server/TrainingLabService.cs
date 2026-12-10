@@ -1494,6 +1494,7 @@ resume_checkpoint = cfg.get("resume_checkpoint") or None
 checkpoint_steps = max(1, min(int(cfg.get("checkpoint_steps", 50)), int(cfg["max_steps"])))
 multi_gpu_strategy = cfg.get("multi_gpu_strategy", "single")
 gpu_expected_count = cfg.get("gpu_expected_count")
+explicit_single_gpu = multi_gpu_strategy == "single" and bool(cfg.get("gpu_device_ids"))
 try:
     rank_defaults = {} if multi_gpu_strategy == "data-parallel" else {"RANK": "0", "LOCAL_RANK": "0", "WORLD_SIZE": "1"}
     global_rank, local_rank, world_size = (
@@ -1512,6 +1513,11 @@ def resolve_multi_gpu(torch_mod):
             f"CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', '<all>')} "
             f"world_size={world_size} local_rank={local_rank}",
             flush=True,
+        )
+    if explicit_single_gpu and visible_gpus != 1:
+        raise RuntimeError(
+            f"[PaRuX GPU] The explicit GPU selection needs exactly one visible CUDA device, "
+            f"but torch.cuda.device_count()={visible_gpus}. Check GPU visibility and restart the training job."
         )
     if multi_gpu_strategy in ("device-map-auto", "data-parallel"):
         if type(gpu_expected_count) is not int or gpu_expected_count < 2:
@@ -1653,7 +1659,12 @@ elif method == "embedding-ft":
     # Contrastive fine-tune of an embedding / retrieval encoder: InfoNCE over in-batch negatives
     # (plus an explicit hard negative per row when the dataset provides one), trained as a LoRA/DoRA
     # adapter. No Trainer is involved, so the loop below emits the same log line the metrics parser reads.
-    import random, time, torch, torch.nn.functional as F
+    import torch
+    if explicit_single_gpu:
+        resolve_multi_gpu(torch)
+
+    import random, time
+    import torch.nn.functional as F
     from transformers import AutoTokenizer, AutoModel
     from peft import LoraConfig, get_peft_model
 
