@@ -134,6 +134,102 @@ public sealed class WorkflowStepEditorTests
         Assert.Equal(new[] { 0 }, edges);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void Inserting_a_blank_card_keeps_existing_edges_and_does_not_infer_new_ones(int position)
+    {
+        WorkflowStepTemplate[] original =
+        [
+            new() { Name = "Collect", Goal = "Collect notes" },
+            new() { Name = "Review", Goal = "Review those notes", Role = "review", DependsOnStepIndexes = [0] },
+            new() { Name = "Draft", Goal = "Draft the report", DependsOnStepIndexes = [1, 0] }
+        ];
+        var draft = WorkflowStepEditor.Copy(original);
+        var existing = draft.ToArray();
+        Assert.True(WorkflowStepEditor.TryInsertBlank(draft, position));
+
+        var inserted = draft[position];
+        Assert.Empty(inserted.Name);
+        Assert.True(string.IsNullOrEmpty(inserted.Goal));
+        Assert.Null(inserted.Role);
+        Assert.Empty(inserted.DependsOnStepIndexes);
+        Assert.NotNull(WorkflowStepEditor.Validate("Workflow", draft, italian: false));
+        inserted.Goal = "Independent notes";
+        Assert.Null(WorkflowStepEditor.Validate("Workflow", draft, italian: false));
+        Assert.Equal(existing, draft.Where(card => !ReferenceEquals(card, inserted)));
+        for (int i = 0; i < original.Length; i++)
+            Assert.Equal(original[i].DependsOnStepIndexes.Select(edge => existing[edge]),
+                existing[i].DependsOnStepIndexes.Select(edge => draft[edge]));
+    }
+
+    [Fact]
+    public void Invalid_insertions_leave_the_exact_draft_unchanged()
+    {
+        var first = new WorkflowStepTemplate { Goal = "Read notes" };
+        var malformed = new WorkflowStepTemplate { Goal = "Review", DependsOnStepIndexes = [0, 0] };
+        var draft = new List<WorkflowStepTemplate> { first, malformed };
+        var edges = malformed.DependsOnStepIndexes;
+        Assert.False(WorkflowStepEditor.TryInsertBlank(draft, -1));
+        Assert.False(WorkflowStepEditor.TryInsertBlank(draft, 3));
+        Assert.False(WorkflowStepEditor.TryInsertBlank(draft, 1));
+        Assert.Equal(new[] { first, malformed }, draft);
+        Assert.Same(edges, malformed.DependsOnStepIndexes);
+        Assert.Equal(new[] { 0, 0 }, edges);
+
+        var full = Enumerable.Range(0, WorkflowStepEditor.MaximumSteps)
+            .Select(_ => new WorkflowStepTemplate()).ToList();
+        Assert.False(WorkflowStepEditor.TryInsertBlank(full, 17));
+        Assert.Equal(WorkflowStepEditor.MaximumSteps, full.Count);
+    }
+
+    [Fact]
+    public void Inserted_card_is_independent_after_saving_a_revision_and_materializing_tasks()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-workflow-insert-");
+        try
+        {
+            var tasks = new TaskStore(temp.FullName);
+            var service = new WorkflowService(new WorkflowStore(temp.FullName), tasks);
+            var previous = service.Create(new CreateWorkflowRequest
+            {
+                Name = "Workflow",
+                Steps =
+                [
+                    new() { Name = "Collect", Goal = "Collect local notes", Role = "research" },
+                    new() { Name = "Review", Goal = "Review {{input}}", Role = "review", DependsOnStepIndexes = [0] }
+                ]
+            });
+            var draft = WorkflowStepEditor.Copy(previous.Steps);
+            Assert.True(WorkflowStepEditor.TryInsertBlank(draft, 0));
+            draft[0].Name = "Check scope";
+            draft[0].Goal = "Check local scope";
+            var revision = service.Create(new CreateWorkflowRequest
+            {
+                Name = previous.Name, PreviousVersionId = previous.Id, Steps = draft
+            });
+            Assert.Empty(tasks.List());
+
+            tasks = new TaskStore(temp.FullName);
+            service = new WorkflowService(new WorkflowStore(temp.FullName), tasks);
+            Assert.Equal(new[] { "Collect", "Review" }, service.Get(previous.Id)!.Steps.Select(step => step.Name));
+            var run = service.Run(revision.Id, new RunWorkflowRequest { Input = "local notes" });
+            Assert.Equal(3, run.CreatedTaskIds.Count);
+            var materialized = run.CreatedTaskIds.Select(id => Assert.IsType<AgentTaskDto>(tasks.Get(id))).ToArray();
+            Assert.All(materialized, task => Assert.Equal(AgentTaskStatus.Queued, task.Status));
+            Assert.Empty(materialized[0].DependsOnTaskIds);
+            Assert.Empty(materialized[1].DependsOnTaskIds);
+            Assert.Equal(materialized[1].Id, Assert.Single(materialized[2].DependsOnTaskIds));
+        }
+        finally
+        {
+            SqlitePoolIsolation.ClearDatabasePools(Path.Combine(temp.FullName, "workflows.db"));
+            SqlitePoolIsolation.ClearDatabasePools(Path.Combine(temp.FullName, "orchestrator.db"));
+            temp.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void Duplicating_a_step_keeps_existing_dependents_bound_to_the_original_cards()
     {

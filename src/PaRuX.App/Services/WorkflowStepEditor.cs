@@ -32,11 +32,18 @@ internal static class WorkflowStepEditor
         return true;
     }
 
-    // Insert a new draft card after the source. Existing edges keep their original
-    // target; only the numeric indexes of later cards change.
-    internal static bool TryDuplicate(List<WorkflowStepTemplate> steps, int index)
+    // A blank card has no implied dependencies, including on the preceding card.
+    internal static bool TryInsertBlank(List<WorkflowStepTemplate> steps, int position) =>
+        TryInsert(steps, position, duplicatePrevious: false);
+
+    // Copy only the source card's own dependencies; other cards continue to target
+    // the originals after their numeric indexes have been shifted.
+    internal static bool TryDuplicate(List<WorkflowStepTemplate> steps, int index) =>
+        index >= 0 && index < steps.Count && TryInsert(steps, index + 1, duplicatePrevious: true);
+
+    private static bool TryInsert(List<WorkflowStepTemplate> steps, int position, bool duplicatePrevious)
     {
-        if (steps.Count is < 1 or >= MaximumSteps || index < 0 || index >= steps.Count)
+        if (steps.Count is < 1 or >= MaximumSteps || position < 0 || position > steps.Count)
             return false;
 
         var seenSteps = new HashSet<WorkflowStepTemplate>(ReferenceEqualityComparer.Instance);
@@ -54,21 +61,24 @@ internal static class WorkflowStepEditor
             {
                 if (dependency < 0 || dependency >= old || !seenEdges.Add(dependency))
                     return false;
-                revised.Add(dependency > index ? dependency + 1 : dependency);
+                revised.Add(dependency >= position ? dependency + 1 : dependency);
             }
             remapped[old] = revised;
         }
 
-        WorkflowStepTemplate source = steps[index];
-        var copy = new WorkflowStepTemplate
+        WorkflowStepTemplate insertion = new();
+        if (duplicatePrevious)
         {
-            Name = source.Name, Goal = source.Goal, Role = source.Role,
-            DependsOnStepIndexes = new List<int>(source.DependsOnStepIndexes)
-        };
+            WorkflowStepTemplate source = steps[position - 1];
+            insertion.Name = source.Name;
+            insertion.Goal = source.Goal;
+            insertion.Role = source.Role;
+            insertion.DependsOnStepIndexes = new List<int>(source.DependsOnStepIndexes);
+        }
 
         // No validation refusal can leave a partly remapped draft.
-        steps.Insert(index + 1, copy);
-        for (int old = index + 1; old < remapped.Length; old++)
+        steps.Insert(position, insertion);
+        for (int old = position; old < remapped.Length; old++)
             steps[old + 1].DependsOnStepIndexes = remapped[old];
         return true;
     }

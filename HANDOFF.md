@@ -1,3 +1,17 @@
+## 2026-12-10 -- Insert an independent blank workflow step
+
+- This commit (base `9528a162`) adds an explicit Desktop action
+  to insert an empty card before any existing card. Existing
+  dependency edges keep their exact targets; no edges are
+  inferred for the inserted card. The same validated insertion
+  path handles appending. The draft must be filled and explicitly
+  saved; no tasks are queued by the editor.
+- 83 focused Release managed tests passed, zero failed or
+  skipped, including all seven exact plan contracts. A SQLite
+  fixture reopens both workflow versions and verifies the actual
+  materialized task edges after an explicit run. Desktop syntax
+  checked; native WinUI insertion, focus and scrolling NOT RUN.
+
 ## 2026-12-10 -- Replace a storyboard narration without detaching its current track
 
 - This commit (base `fdeebd4a`) adds explicit English and

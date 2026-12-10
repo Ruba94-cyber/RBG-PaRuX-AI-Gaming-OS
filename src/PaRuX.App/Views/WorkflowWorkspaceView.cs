@@ -1233,6 +1233,20 @@ namespace PaRuX.Views
                         fields.Children.Add(directMove);
                     }
 
+                    var insert = new Button
+                    {
+                        Content = T("Insert blank step before", "Inserisci un passaggio vuoto prima"),
+                        IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps
+                    };
+                    AutomationProperties.SetAutomationId(insert, "Workflows_InsertBlankStep_" + i);
+                    AutomationProperties.SetName(insert, T("Insert blank step before step ", "Inserisci un passaggio vuoto prima del passaggio ") + (i + 1));
+                    insert.Click += (_, _) =>
+                    {
+                        if (index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        InsertBlankAt(index);
+                    };
+                    fields.Children.Add(insert);
+
                     var duplicate = new Button
                     {
                         Content = T("Duplicate step", "Duplica passaggio"),
@@ -1273,13 +1287,19 @@ namespace PaRuX.Views
                 }
             }
 
-            add.Click += (_, _) =>
+            void InsertBlankAt(int position)
             {
-                if (steps.Count >= WorkflowStepEditor.MaximumSteps) return;
-                steps.Add(new WorkflowStepTemplate());
+                if (!WorkflowStepEditor.TryInsertBlank(steps, position))
+                {
+                    error.Text = T("Cannot insert a step. Check the dependencies and the 64-step limit. No steps were changed.",
+                        "Impossibile inserire un passaggio. Controlla le dipendenze e il limite di 64 passaggi. Nessun passaggio è stato modificato.");
+                    return;
+                }
                 error.Text = string.Empty;
-                RenderSteps();
-            };
+                RenderSteps(position, focusGoal: true);
+            }
+
+            add.Click += (_, _) => InsertBlankAt(steps.Count);
 
             var panel = new StackPanel { Spacing = 12 };
             panel.Children.Add(name);
