@@ -23,17 +23,22 @@ namespace PaRuX.Views
     /// </summary>
     public sealed partial class SettingsView
     {
+        private readonly LocalSourceViewRevision _localSourceView = new();
+
         private async Task RefreshDesktopIntegrationsAsync()
         {
             if (DesktopIntegrationsList == null) return;
+            LocalSourceViewRevision.Refresh refresh = _localSourceView.BeginRefresh();
+            bool IsCurrent() => _localSourceView.IsCurrent(refresh);
             try
             {
                 List<DesktopIntegrationStatus> statuses =
                     await DesktopIntegrationClient.Current.GetStatusesAsync(CancellationToken.None);
-                RenderDesktopIntegrations(statuses);
+                if (IsCurrent()) RenderDesktopIntegrations(statuses);
             }
             catch (Exception)
             {
+                if (!IsCurrent()) return;
                 ShowLocalSourceFailure("Could not read the local source list. Try scanning this PC again.",
                     "Impossibile leggere l’elenco delle fonti locali. Prova a eseguire di nuovo la scansione del PC.");
             }
@@ -177,29 +182,43 @@ namespace PaRuX.Views
 
         private async Task ConnectDesktopIntegrationAsync(string id, string? path)
         {
+            _localSourceView.BeginMutation();
             try
             {
                 await DesktopIntegrationClient.Current.ConnectAsync(id, path, CancellationToken.None);
+                _localSourceView.ObserveMutationResult();
                 await RefreshDesktopIntegrationsAsync();
             }
             catch (Exception)
             {
+                _localSourceView.ObserveMutationResult();
                 ShowLocalSourceFailure("Could not confirm the local source selection. Check that the selected file or folder is available, then scan this PC again.",
                     "Impossibile confermare la selezione della fonte locale. Verifica che il file o la cartella selezionati siano disponibili, poi ripeti la scansione del PC.");
+            }
+            finally
+            {
+                _localSourceView.EndMutation();
             }
         }
 
         private async Task DisconnectDesktopIntegrationAsync(string id)
         {
+            _localSourceView.BeginMutation();
             try
             {
                 await DesktopIntegrationClient.Current.DisconnectAsync(id, CancellationToken.None);
+                _localSourceView.ObserveMutationResult();
                 await RefreshDesktopIntegrationsAsync();
             }
             catch (Exception)
             {
+                _localSourceView.ObserveMutationResult();
                 ShowLocalSourceFailure("Could not confirm removal of the local source selection. Scan this PC again to check.",
                     "Impossibile confermare la rimozione della selezione della fonte locale. Ripeti la scansione del PC per verificare.");
+            }
+            finally
+            {
+                _localSourceView.EndMutation();
             }
         }
 
@@ -252,10 +271,14 @@ namespace PaRuX.Views
         /// </summary>
         private async Task PreviewDesktopIntegrationAsync(string id, string displayName)
         {
+            if (_localSourceView.BeginPreview() is not long selection) return;
+            bool IsCurrent() => _localSourceView.IsCurrentSelection(selection);
             try
             {
                 List<DesktopIntegrationItem> items =
                     await DesktopIntegrationClient.Current.PreviewAsync(id, 15, CancellationToken.None);
+
+                if (!IsCurrent()) return; // the response belongs to a prior local selection
 
                 var body = new StackPanel { Spacing = 10 };
                 if (items.Count == 0)
@@ -306,6 +329,7 @@ namespace PaRuX.Views
             }
             catch (Exception)
             {
+                if (!IsCurrent()) return;
                 ShowLocalSourceFailure("Could not preview the local source. Check whether the file or folder is available and readable.",
                     "Impossibile mostrare l’anteprima della fonte locale. Verifica che il file o la cartella siano disponibili e leggibili.");
             }

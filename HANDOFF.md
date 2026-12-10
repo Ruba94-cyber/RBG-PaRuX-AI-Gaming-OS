@@ -1,3 +1,15 @@
+## 2026-12-10 -- Retire stale Local Sources scans and previews after selection changes
+
+- This commit (base `b17aa35`) separates scan and selection epochs
+  in local Settings. Delayed responses cannot restore a retired
+  selection or preview; a new preview is refused while the owner
+  is selecting or removing a local source. No provider, persistence
+  or authorization contract changed.
+- Two controlled asynchronous cases, one source binding check and
+  seven plan contracts passed. Native WinUI, actual Core/file access
+  and account linking: NOT RUN. Changes remain local while the
+  GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Show the last checked Goal Mode state on the paired phone
 
 - This commit (base `0013482`) returns one allowlisted lifecycle value

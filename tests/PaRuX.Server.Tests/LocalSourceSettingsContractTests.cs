@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Xunit;
+using PaRuX.Services;
 
 namespace PaRuX.Server.Tests;
 
@@ -47,6 +48,71 @@ public sealed class LocalSourceSettingsContractTests
         Assert.DoesNotContain("ex.Message", localSources);
         Assert.Contains("+ status.ConnectedPath", localSources);
         Assert.Contains("item.Excerpt", localSources);
+    }
+
+    [Fact]
+    public void Local_source_views_reject_results_superseded_by_newer_scans_or_selection_mutations()
+    {
+        string source = File.ReadAllText(View("SettingsView.DesktopIntegrations.cs"));
+        Assert.Contains("LocalSourceViewRevision.Refresh refresh = _localSourceView.BeginRefresh();", source);
+        Assert.Contains("if (IsCurrent()) RenderDesktopIntegrations(statuses);", source);
+        Assert.Contains("if (_localSourceView.BeginPreview() is not long selection) return;", source);
+        Assert.Contains("if (!IsCurrent()) return; // the response belongs to a prior local selection", source);
+        foreach (string mutation in new[] { "ConnectAsync(id, path", "DisconnectAsync(id" })
+        {
+            int call = source.IndexOf(mutation, StringComparison.Ordinal);
+            int start = source.LastIndexOf("private async Task", call, StringComparison.Ordinal);
+            int end = source.IndexOf("private async Task", call, StringComparison.Ordinal);
+            string method = source[start..end];
+            Assert.Contains("_localSourceView.BeginMutation();", method);
+            Assert.Equal(2, method.Split("_localSourceView.ObserveMutationResult();").Length - 1);
+            Assert.Contains("_localSourceView.EndMutation();", method);
+        }
+    }
+
+    [Fact]
+    public async Task Earlier_scan_cannot_restore_selection_after_removal()
+    {
+        var revisions = new LocalSourceViewRevision();
+        var delayed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool?> ReadAsync(Task<bool> result)
+        {
+            var revision = revisions.BeginRefresh();
+            bool selected = await result;
+            return revisions.IsCurrent(revision) ? selected : null;
+        }
+        Task<bool?> old = ReadAsync(delayed.Task);
+        revisions.BeginMutation();
+        // A scan started while removal is pending may still see old data.
+        var duringRemoval = revisions.BeginRefresh();
+        revisions.ObserveMutationResult();
+        Assert.False(revisions.IsCurrent(duringRemoval));
+        Assert.False(await ReadAsync(Task.FromResult(false)));
+        revisions.EndMutation();
+        delayed.SetResult(true);
+        Assert.Null(await old);
+    }
+
+    [Fact]
+    public async Task Preview_from_before_mutation_stays_invalid_after_mutation_finishes()
+    {
+        var revisions = new LocalSourceViewRevision();
+        long first = Assert.IsType<long>(revisions.BeginPreview());
+        var delayed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<string?> PreviewAsync()
+        {
+            string item = await delayed.Task;
+            return revisions.IsCurrentSelection(first) ? item : null;
+        }
+        Task<string?> previous = PreviewAsync();
+        revisions.BeginMutation();
+        Assert.False(revisions.IsCurrentSelection(first));
+        Assert.Null(revisions.BeginPreview());
+        revisions.ObserveMutationResult();
+        revisions.EndMutation();
+        Assert.True(revisions.IsCurrentSelection(Assert.IsType<long>(revisions.BeginPreview())));
+        delayed.SetResult("synthetic previous item");
+        Assert.Null(await previous);
     }
 
     private static string View(string file)
