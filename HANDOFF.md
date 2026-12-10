@@ -1,3 +1,16 @@
+## 2026-12-10 -- Retain known index entries on metadata observation failure
+
+- This commit (base `43b19e2c`) preserves the exact previously
+  indexed file or descendant scope when a positively enumerated
+  path cannot be classified. It blocks an accidental same-digest
+  move or deletion and keeps ordinary conclusive pruning intact.
+  Only bounded fixed source-level access/I/O diagnostics are exposed;
+  unclassified names and exception detail stay internal.
+- 52 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. Five linked SQLite/FTS
+  cases and two syntax parses passed. Native Windows ACL and
+  production document validation remain NOT RUN.
+
 ## 2026-12-10 -- Bind same-chat animation to the newest eligible still
 
 - This commit (base `4c801552`) treats the newest eligible

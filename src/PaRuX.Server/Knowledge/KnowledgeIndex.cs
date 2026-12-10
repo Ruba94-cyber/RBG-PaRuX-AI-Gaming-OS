@@ -105,6 +105,7 @@ public sealed partial class KnowledgeIndex : IDisposable
     private bool _hasFts5;
     private bool _ready;
     internal Action<int>? InitialHashReadForTests { get; set; }
+    internal Func<string, FileAttributes> ReadEntryAttributes { get; set; } = File.GetAttributes;
 
     public KnowledgeIndex(string dbPath, KnowledgeIndexOptions? options = null, IRetrievalEmbeddingProvider? embedder = null,
         IRetrievalRerankerProvider? reranker = null)
@@ -388,14 +389,29 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         var memory = plan == null ? null : new MemoryBudgetGuard(plan.ManagedMemoryBudgetBytes);
         var skippedByPolicy = new List<(string rel, string reason)>();
         var failedDirs = new List<string>();
+        var unclassifiedEntries = new Dictionary<string, bool>(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var onDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var files = new List<string>();
-        await WalkAsync(root, root, files, failedDirs, skippedByPolicy, Checkpoint).ConfigureAwait(false);
+        await WalkAsync(root, root, files, failedDirs, unclassifiedEntries, skippedByPolicy, Checkpoint).ConfigureAwait(false);
         foreach (string f in files) onDisk.Add(f);
 
         await Checkpoint().ConfigureAwait(false);
         lock (_gate) { using SqliteConnection c = Open(); Exec(c, "DELETE FROM kn_problems WHERE source_id=$s;", ("$s", sourceId)); }
         foreach (string dir in failedDirs) AddProblem(sourceId, Rel(root, dir), "folder", "Folder is not accessible; its files were left as they were.");
+        // Entry names have not passed the hidden/sensitive policy. Keep them private
+        // to this scan and report at most one source-level problem for each class.
+        int unavailable = 0, denied = 0;
+        foreach (bool accessDenied in unclassifiedEntries.Values)
+        {
+            if ((unavailable + denied) % 32 == 0) await Checkpoint().ConfigureAwait(false);
+            if (accessDenied) denied++; else unavailable++;
+        }
+        failed += denied + unavailable;
+        if (denied > 0)
+            AddProblem(sourceId, ".", "access", "Access to some entry metadata was denied; affected previous index entries were left unchanged.");
+        if (unavailable > 0)
+            AddProblem(sourceId, ".", "io", "Some entry metadata could not be read; affected previous index entries were left unchanged.");
         foreach ((string rel, string reason) in skippedByPolicy) { skipped++; AddProblem(sourceId, rel, "skipped(policy)", reason); }
 
         foreach (string file in files)
@@ -452,10 +468,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             bool additiveTwin = existing == null && twin is { failed: false } &&
                 ArchiveExtractor.NeedsAdditiveLegacyRefresh(twin?.extractor, file, info.Length, limits, ct);
             // Only an absent, same-source digest twin is a move; keep any live original independent.
-            var movedAdditiveTwin = additiveTwin && twin is { } move && !onDisk.Contains(move.path) && !File.Exists(move.path) ? twin : null;
+            bool twinClassificationIncomplete = twin is { } unresolved && IsUnclassified(unresolved.path, unclassifiedEntries);
+            var movedAdditiveTwin = additiveTwin && !twinClassificationIncomplete && twin is { } move
+                && !onDisk.Contains(move.path) && !File.Exists(move.path) ? twin : null;
             if (twin is { failed: false } t && twinRefreshTarget == null && !additiveTwin)
             {
-                if (!File.Exists(t.path) && existing == null)
+                if (!twinClassificationIncomplete && existing == null && !File.Exists(t.path))
                 {
                     Rename(t.id, file, info.Length, ticks);
                     renamed++;
@@ -550,16 +568,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 if (rest > 0) await Task.Delay(rest, ct).ConfigureAwait(false);
             }
         }
-        // Deleted files are removed after the walk so a rename is recognised first; an inaccessible folder is not a deletion.
+        // Deleted files are removed after the walk so a rename is recognised first; an incomplete observation is not a deletion.
         await Checkpoint().ConfigureAwait(false);
-        removed += RemoveMissing(sourceId, onDisk, failedDirs);
+        removed += RemoveMissing(sourceId, onDisk, failedDirs, unclassifiedEntries);
         IndexProgress final = Snap(ct.IsCancellationRequested ? "cancelled" : "done");
         progress?.Report(final);
         return final;
     }
 
     private async Task WalkAsync(string root, string dir, List<string> files, List<string> failedDirs,
-        List<(string rel, string reason)> policySkips, Func<Task> checkpoint)
+        Dictionary<string, bool> unclassifiedEntries, List<(string rel, string reason)> policySkips, Func<Task> checkpoint)
     {
         const int CheckpointInterval = 32;
         await checkpoint().ConfigureAwait(false);
@@ -584,7 +602,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (i % CheckpointInterval == 0) await checkpoint().ConfigureAwait(false);
             string entry = entries[i];
             FileAttributes attributes;
-            try { attributes = File.GetAttributes(entry); } catch (Exception) { continue; }
+            try { attributes = ReadEntryAttributes(entry); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // We saw this exact entry, but cannot tell whether it is a file or a folder.
+                // Do not enter it or infer deletion from failed metadata (even if it raced away).
+                unclassifiedEntries[entry] = ex is UnauthorizedAccessException;
+                continue;
+            }
             if ((attributes & FileAttributes.ReparsePoint) != 0) continue;           // never follow links out of the folder
             string name = Path.GetFileName(entry);
             if ((attributes & FileAttributes.Directory) != 0)
@@ -594,7 +619,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 { policySkips.Add((Rel(root, entry), "Skipped: PaRuX's own data folder.")); continue; }
                 SensitiveFinding sensitiveDir = SensitivePathPolicy.EvaluateEntry(Rel(root, entry), true);
                 if (sensitiveDir.Verdict == SensitiveVerdict.Blocked) { policySkips.Add((Rel(root, entry), sensitiveDir.Reason ?? "Skipped by policy.")); continue; }
-                await WalkAsync(root, entry, files, failedDirs, policySkips, checkpoint).ConfigureAwait(false);
+                await WalkAsync(root, entry, files, failedDirs, unclassifiedEntries, policySkips, checkpoint).ConfigureAwait(false);
             }
             else
             {
@@ -703,7 +728,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
-    private int RemoveMissing(string sourceId, HashSet<string> onDisk, List<string> failedDirs)
+    private static bool IsUnclassified(string path, Dictionary<string, bool> unclassifiedEntries)
+    {
+        if (unclassifiedEntries.Count == 0) return false;
+        for (string? current = path; current != null; current = Path.GetDirectoryName(current))
+            if (unclassifiedEntries.ContainsKey(current)) return true;
+        return false;
+    }
+
+    private int RemoveMissing(string sourceId, HashSet<string> onDisk, List<string> failedDirs,
+        Dictionary<string, bool> unclassifiedEntries)
     {
         int removed = 0;
         lock (_gate)
@@ -718,7 +752,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 while (r.Read())
                 {
                     string path = r.GetString(1);
-                    if (onDisk.Contains(path)) continue;
+                    if (onDisk.Contains(path) || IsUnclassified(path, unclassifiedEntries)) continue;
                     if (failedDirs.Any(d => path.StartsWith(d + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))) continue;
                     gone.Add(r.GetInt64(0));
                 }

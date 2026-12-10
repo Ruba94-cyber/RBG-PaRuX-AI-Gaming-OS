@@ -242,6 +242,104 @@ public sealed class KnowledgeIndexTests : IDisposable
     }
 
     [Fact]
+    public async Task Unclassifiable_entries_preserve_only_exact_prior_rows_and_report_sanitized_problems()
+    {
+        string uncertainFile = W("notes.txt", "deltastone evidence");
+        string uncertainDir = Path.GetDirectoryName(W(Path.Combine("work", "child.txt"), "safestone evidence"))!;
+        string nearFile = W("notes.txt-next.txt", "singlemarker evidence");
+        string nearChild = W(Path.Combine("workbench", "gone.txt"), "doublemarker evidence");
+        await Index();
+        long fileId = Assert.Single(_index.FindFiles("notes.txt", new[] { "s1" }), x => x.Path == uncertainFile).Id;
+        long childId = Assert.Single(_index.FindFiles("child.txt", new[] { "s1" })).Id;
+        File.Delete(nearFile);
+        File.Delete(nearChild);
+        File.WriteAllText(uncertainFile, "forbiddenfreshtext must not be opened");
+        const string reservedName = ".env.synthetic-path-fixture";
+        string reservedPath = W(reservedName, "synthetic fixture, not a secret");
+        const string privateError = "absolute-private-fixture-data";
+        _index.ReadEntryAttributes = path =>
+        {
+            if (path == uncertainFile || path == reservedPath) throw new UnauthorizedAccessException(privateError);
+            if (path == uncertainDir) throw new IOException(privateError);
+            if (Path.GetDirectoryName(path) == uncertainDir)
+                throw new InvalidOperationException("Unexpected traversal of the unavailable directory.");
+            return File.GetAttributes(path);
+        };
+
+        IndexProgress p = await Index();
+        Assert.Equal(3, p.Failed);
+        Assert.Equal(2, p.Removed);
+        Assert.Equal(fileId, Assert.Single(_index.FindFiles("notes.txt", new[] { "s1" })).Id);
+        Assert.Equal(childId, Assert.Single(_index.FindFiles("child.txt", new[] { "s1" })).Id);
+        foreach (string word in new[] { "deltastone", "safestone" })
+            Assert.Single(_index.Search(word, KnowledgeSearchMode.Lexical));
+        foreach (string word in new[] { "singlemarker", "doublemarker", "forbiddenfreshtext" })
+            Assert.Empty(_index.Search(word, KnowledgeSearchMode.Lexical));
+        var problems = _index.Problems("s1");
+        Assert.Equal(2, problems.Count);
+        Assert.Contains(problems, x => x.Kind == "access");
+        Assert.Contains(problems, x => x.Kind == "io");
+        Assert.All(problems, x =>
+        {
+            Assert.Equal(".", x.RelativePath);
+            Assert.DoesNotContain(reservedName, x.Reason, StringComparison.Ordinal);
+            Assert.DoesNotContain(privateError, x.Reason, StringComparison.Ordinal);
+        });
+
+        _index.ReadEntryAttributes = File.GetAttributes;
+        File.Delete(uncertainFile);
+        File.Delete(reservedPath);
+        Directory.Delete(uncertainDir, recursive: true);
+        Assert.Equal(2, (await Index()).Removed);
+        Assert.Empty(_index.Problems("s1"));
+        Assert.Empty(_index.Search("safestone", KnowledgeSearchMode.Lexical));
+    }
+
+    [Fact]
+    public async Task Enumerated_but_raced_away_digest_twin_is_not_relocated_by_same_scan()
+    {
+        string oldFile = W("old.txt", "protectedstone contents");
+        await Index();
+        long oldId = Assert.Single(_index.FindFiles("old.txt", new[] { "s1" })).Id;
+        W("new.txt", "protectedstone contents");
+        _index.ReadEntryAttributes = path =>
+        {
+            if (path != oldFile) return File.GetAttributes(path);
+            File.Delete(path);
+            throw new FileNotFoundException("Metadata raced with deletion.");
+        };
+
+        IndexProgress p = await Index();
+        Assert.Equal(1, p.Failed);
+        Assert.Equal(0, p.Renamed);
+        Assert.Equal(0, p.Removed);
+        Assert.Equal(oldId, Assert.Single(_index.FindFiles("old.txt", new[] { "s1" })).Id);
+        Assert.NotEqual(oldId, Assert.Single(_index.FindFiles("new.txt", new[] { "s1" })).Id);
+        Assert.Equal("io", Assert.Single(_index.Problems("s1")).Kind);
+    }
+
+    [Fact]
+    public async Task Cancellation_during_entry_classification_propagates_without_cleanup()
+    {
+        string blocked = W("block.txt", "retainedstone contents");
+        string deleted = W("absent.txt", "alsoretained contents");
+        await Index();
+        File.Delete(deleted);
+        using var cts = new CancellationTokenSource();
+        _index.ReadEntryAttributes = path =>
+        {
+            if (path != blocked) return File.GetAttributes(path);
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        };
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Index(ct: cts.Token));
+        Assert.Equal(cts.Token, error.CancellationToken);
+        Assert.Single(_index.Search("alsoretained", KnowledgeSearchMode.Lexical));
+        Assert.Empty(_index.Problems("s1"));
+    }
+
+    [Fact]
     public async Task Rename_keeps_the_index_without_reextracting_and_duplicates_are_flagged()
     {
         string a = W("old.txt", "unique rename payload");
