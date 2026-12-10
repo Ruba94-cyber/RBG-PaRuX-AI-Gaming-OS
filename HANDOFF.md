@@ -1,3 +1,18 @@
+## 2026-12-10 -- Treat impossible NVIDIA memory samples as unknown
+
+- This commit (base `2e13761b`) requires the expected
+  telemetry row width, a device name and an unsigned
+  ordinal. Impossible individual VRAM counters return
+  unknown, without erasing independently valid fields
+  or a legitimate zero. It does not impose a used-plus-
+  free equality or change runtime selection.
+- 26 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Ten cases
+  reproduced the malformed or implausible evidence on
+  baseline, and two C# sources parsed cleanly. Native
+  device inventory, sampling and runtime acceptance are
+  NOT RUN; no GPU process was started.
+
 ## 2026-12-10 -- Bind comparative benchmark rows to reported model labels
 
 - This commit (base `0101ffd7`) requires the child

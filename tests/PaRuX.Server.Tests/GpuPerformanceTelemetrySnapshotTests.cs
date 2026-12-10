@@ -56,6 +56,40 @@ public sealed class GpuPerformanceTelemetrySnapshotTests
         Assert.Null(common[0].ComputeCapability);
     }
 
+    [Theory]
+    [InlineData("-1, GPU", false)]
+    [InlineData("+1, GPU", false)]
+    [InlineData("1, ", false)]
+    [InlineData("1, GPU, shifted", false)]
+    [InlineData("1, GPU, shifted", true)]
+    public void Malformed_identity_or_shifted_fields_do_not_produce_a_device(string identity, bool rich)
+    {
+        string suffix = rich ? ", 12.0" : "";
+        Assert.Empty(GpuPerformanceTelemetryService.ParseRows(
+            identity + ", 16384, 4096, 12288, 23, 48, 255, 2400" + suffix, rich, Now));
+    }
+
+    [Theory]
+    [InlineData("16384, -1, 20000", 16384, null, null)]
+    [InlineData("16384, 20000, 0", 16384, null, 0)]
+    [InlineData("16384, 100, -1", 16384, 100, null)]
+    [InlineData("-1, N/A, 0", null, null, 0)]
+    [InlineData("0, 0, N/A", null, 0, null)]
+    [InlineData("16384, 4096, 10000", 16384, 4096, 10000)]
+    public void Impossible_memory_fields_are_unknown_without_erasing_identity_or_valid_counters(
+        string memory, int? total, int? used, int? free)
+    {
+        var device = Assert.Single(GpuPerformanceTelemetryService.ParseRows(
+            "4, GPU, " + memory + ", 23, 48, 255, 2400", false, Now));
+
+        Assert.Equal(4, device.Index);
+        Assert.Equal("GPU", device.Name);
+        Assert.Equal(total, device.MemoryTotalMib);
+        Assert.Equal(used, device.MemoryUsedMib);
+        Assert.Equal(free, device.MemoryFreeMib);
+        Assert.Equal(Now, device.SampledUtc);
+    }
+
     [Fact]
     public async Task Snapshot_refresh_is_single_flight_cached_and_expires_quickly()
     {

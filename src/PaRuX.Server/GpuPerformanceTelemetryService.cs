@@ -60,17 +60,23 @@ public sealed class GpuPerformanceTelemetryService
         {
             string[] columns = raw.Split(',').Select(value => value.Trim()).ToArray();
             int expected = hasComputeCapability ? 10 : 9;
-            if (columns.Length < expected || !int.TryParse(columns[0], NumberStyles.Integer,
-                    CultureInfo.InvariantCulture, out int index))
+            if (columns.Length != expected || string.IsNullOrWhiteSpace(columns[1])
+                || !int.TryParse(columns[0], NumberStyles.None, CultureInfo.InvariantCulture, out int index))
                 continue;
+
+            // Reserved VRAM and rounding mean used plus free need not equal total.
+            // Treat only the individually impossible values as unknown.
+            int? total = ParseInt(columns[2]) is > 0 and int capacity ? capacity : null;
+            int? used = ParseMemoryCounter(columns[3], total);
+            int? free = ParseMemoryCounter(columns[4], total);
 
             rows.Add(new GpuPerformanceTelemetryDto
             {
                 Index = index,
                 Name = columns[1],
-                MemoryTotalMib = ParseInt(columns[2]),
-                MemoryUsedMib = ParseInt(columns[3]),
-                MemoryFreeMib = ParseInt(columns[4]),
+                MemoryTotalMib = total,
+                MemoryUsedMib = used,
+                MemoryFreeMib = free,
                 UtilizationPercent = ParseInt(columns[5]),
                 TemperatureC = ParseDouble(columns[6]),
                 PowerWatts = ParseDouble(columns[7]),
@@ -132,6 +138,9 @@ public sealed class GpuPerformanceTelemetryService
 
     private static int? ParseInt(string value) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) ? parsed : null;
+
+    private static int? ParseMemoryCounter(string value, int? total) =>
+        ParseInt(value) is >= 0 and int count && (total is null || count <= total) ? count : null;
 
     private static double? ParseDouble(string value) =>
         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
