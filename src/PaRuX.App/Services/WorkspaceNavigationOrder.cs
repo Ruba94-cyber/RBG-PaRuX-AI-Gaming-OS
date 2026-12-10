@@ -123,6 +123,16 @@ namespace PaRuX.Services
                 && !e.IsGamingOnly && !e.IsCorporateOnly);
         }
 
+        /// <summary>Returns only an admissible home shortcut; a refused shortcut
+        /// leaves the original key event available to its focused control.</summary>
+        public static string? ResolveHomeShortcutTarget(bool gamingShortcut, SetupProfile profile, bool corporateMode,
+            bool shellReady, bool paneVisible)
+        {
+            if (!shellReady || !paneVisible) return null;
+            string target = gamingShortcut ? GamesWorkspaceTag : ChatHomeNavigationPolicy.ChatWorkspaceTag;
+            return CanOpenWorkspace(target, profile, corporateMode) ? target : null;
+        }
+
         /// <summary>
         /// Gets the ordered AutomationIds filtered by interface mode.
         /// </summary>

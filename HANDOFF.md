@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve unclaimed Ctrl+1 and Ctrl+2 input across workspace restrictions
+
+- This commit (base `c5e99c9`) resolves existing Chat and Games
+  shortcuts against the same active profile, visible navigation
+  and onboarding gate. A refused navigation no longer claims the
+  key from its focused control. Allowed actions still use the
+  same workspace and normal keyboard focus request.
+- Ten explicitly named profile and workspace-policy cases and
+  seven plan contracts passed. Native WinUI, physical keyboard,
+  focus and DPI: NOT RUN. Changes remain local while the GitHub
+  ref update is unavailable.
+
 ## 2026-12-10 -- Stop startup display recovery at the first unresolved restore
 
 - This commit (base `39203e0`) restores newest-first within the

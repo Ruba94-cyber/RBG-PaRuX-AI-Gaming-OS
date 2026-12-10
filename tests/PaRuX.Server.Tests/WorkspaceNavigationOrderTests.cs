@@ -27,6 +27,20 @@ namespace PaRuX.Server.Tests
             throw new DirectoryNotFoundException("Could not locate PaRuX.sln from the test process.");
         }
 
+        [Theory]
+        [InlineData(false, SetupProfile.Both, false, true, true, "__chat__")]
+        [InlineData(true, SetupProfile.Both, false, true, true, "__games__")]
+        [InlineData(true, SetupProfile.AiOnly, false, true, true, null)]
+        [InlineData(false, SetupProfile.GamingOnly, false, true, true, null)]
+        [InlineData(false, SetupProfile.GamingOnly, true, true, true, "__chat__")]
+        [InlineData(true, SetupProfile.Both, true, true, true, null)]
+        [InlineData(false, SetupProfile.Both, false, false, true, null)]
+        [InlineData(true, SetupProfile.Both, false, true, false, null)]
+        public void Home_shortcuts_use_the_visible_profile_policy_and_preserve_unclaimed_keys(
+            bool games, SetupProfile profile, bool corporate, bool ready, bool paneVisible, string? expected) =>
+            Assert.Equal(expected, WorkspaceNavigationOrder.ResolveHomeShortcutTarget(
+                games, profile, corporate, ready, paneVisible));
+
         [Fact]
         public void Corporate_navigation_is_chat_documents_settings_and_help_only()
         {

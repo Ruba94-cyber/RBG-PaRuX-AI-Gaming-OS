@@ -43,20 +43,14 @@ public sealed partial class MainWindow
         var accelerator = new KeyboardAccelerator { Key = key, Modifiers = VirtualKeyModifiers.Control };
         accelerator.Invoked += (_, args) =>
         {
+            bool games = string.Equals(tab, ModeKeyGaming, StringComparison.Ordinal);
+            string? target = WorkspaceNavigationOrder.ResolveHomeShortcutTarget(
+                games, SetupProfilePolicy.Parse(SettingsStore.Current.Data.SetupProfileId),
+                PaRuX.Contracts.CorporateMode.IsActive,
+                !App.IsShuttingDown && !FirstRunSetupScreenOpen, NavView.IsPaneVisible);
+            if (target is null || !TryNavigateWorkspace(target)) return;
             args.Handled = true;
-            if (App.IsShuttingDown || NavView.IsPaneVisible == false) return;
-            if (tab == ModeKeyGaming)
-            {
-                if (!CurrentSetupPlan.ShowGamingWorkspace) return;
-                TryNavigateWorkspace(WorkspaceNavigationOrder.GamesWorkspaceTag);
-                GameLibraryNavItem.Focus(FocusState.Keyboard);
-            }
-            else
-            {
-                if (!CurrentSetupPlan.ShowAiWorkspaces) return;
-                ShowChat();
-                ChatNavItem.Focus(FocusState.Keyboard);
-            }
+            (games ? GameLibraryNavItem : ChatNavItem).Focus(FocusState.Keyboard);
         };
         RootGrid.KeyboardAccelerators.Add(accelerator);
     }
