@@ -1,3 +1,16 @@
+## 2026-12-10 -- Rename the current character storyboard from normal Chat
+
+- This commit (base `d5cf8867`) adds explicit English and
+  Italian rename commands. The owned canonical marker applies
+  only to the current exact board scope, and it preserves scene
+  order, revisions, files and undo state. This is a local edit,
+  never a render request. Active or resumable work refuses it.
+- 263 focused Release managed tests passed, zero failed,
+  including all seven exact plan contracts. The one deferred
+  synthetic FFmpeg/ffprobe case passed separately with the
+  seven contracts. Persistence fixtures only replay the managed
+  history; real WinUI Chat and native reopen are NOT RUN.
+
 ## 2026-12-10 -- Show what blocks a draft workflow step removal
 
 - This commit (base `97993af4`) reports the direct dependent

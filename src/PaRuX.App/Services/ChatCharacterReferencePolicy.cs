@@ -28,6 +28,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string Story = "story";
     internal const string StoryStart = "story-start";
     internal const string StoryClose = "story-close";
+    internal const string StoryRename = "story-rename";
     internal const string StoryScene = "story-scene";
     internal const string StoryEdit = "story-edit";
     internal const string StoryMove = "story-move";
@@ -94,6 +95,7 @@ internal static class ChatCharacterReferencePolicy
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
+        if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
@@ -229,6 +231,15 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:edit storyboard scene (?<number>[0-9]{1,2})|modifica la scena (?<number>[0-9]{1,2}) dello storyboard):(?<fields>.+)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static string? TryStoryboardRenameFollowUp(string text)
+    {
+        int renameLength = PrefixLength(text, "rename the character storyboard:", "rinomina lo storyboard del personaggio:");
+        if (renameLength == 0) return null;
+        if (!IsBoundedLine(text, renameLength + 1 + 96)) return "invalid";
+        string title = text[renameLength..].Trim();
+        return IsStoryboardRenameTitle(title) ? "rename " + title : "invalid";
+    }
+
     private static string? TryExplicitStoryFollowUp(string text)
     {
         int startLength = PrefixLength(text, "start a character storyboard:", "inizia uno storyboard del personaggio:");
@@ -287,10 +298,10 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or PinSet or UseSetReference or Clear or Edit or Notice or Render or Video or VideoRender
-            or StoryStart or StoryClose or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
+            or StoryStart or StoryClose or StoryRename or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is StoryStart or StoryClose or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
+        message.CharacterReferenceAction is StoryStart or StoryClose or StoryRename or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
@@ -390,6 +401,8 @@ internal static class ChatCharacterReferencePolicy
             or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or "restore" or "undo-move") && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
+        if (command == "rename" && !input.Any(char.IsControl) && IsStoryboardRenameTitle(value))
+            return new(command, value);
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command is "edit" or "move")
         {
@@ -470,6 +483,14 @@ internal static class ChatCharacterReferencePolicy
                     removed = null;
                     moved = null;
                 }
+                continue;
+            }
+            if (message.CharacterReferenceAction == StoryRename)
+            {
+                if (LocalStoryboardRenderArchive.IsCanonicalId(scopeId) && scopeId == message.CharacterStoryScopeId
+                    && message.CharacterStorySceneId is null && IsStoryboardRenameTitle(message.Content)
+                    && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId) && ids.Add(message.MessageId!))
+                    title = message.Content;
                 continue;
             }
             if (message.CharacterReferenceAction == StoryScene && scenes.Count < MaximumScenes
@@ -887,6 +908,9 @@ internal static class ChatCharacterReferencePolicy
             && IsBoundedLine(fields[1], 1000) && IsBoundedLine(fields[2], 1000)
             ? new Scene(id, id, fields[0], fields[1], fields[2]) : null;
     }
+
+    private static bool IsStoryboardRenameTitle(string? title) =>
+        IsBoundedLine(title, 96) && string.Equals(title, title!.Trim(), StringComparison.Ordinal);
 
     private static bool IsBoundedLine(string? value, int maximum) =>
         value is { Length: > 0 } && value.Length <= maximum && !System.Linq.Enumerable.Any(value, char.IsControl);

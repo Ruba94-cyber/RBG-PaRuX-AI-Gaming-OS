@@ -797,6 +797,86 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.Empty(board.Scenes);
     }
 
+    [Theory]
+    [InlineData("Rename the character storyboard: The lighthouse.", "The lighthouse.")]
+    [InlineData("Rinomina lo storyboard del personaggio: Il faro", "Il faro")]
+    public void Explicit_storyboard_rename_stays_local_even_without_an_active_pin(string text, string title)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var turn = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, turn.Action);
+            var rename = ChatCharacterReferencePolicy.ParseStoryCommand(turn.Prompt);
+            Assert.Equal("rename", rename.Operation);
+            Assert.Equal(title, rename.Text);
+        }
+        Assert.Equal("rename", ChatCharacterReferencePolicy.ParseStoryCommand("rename " + new string('A', 96)).Operation);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand("rename " + new string('A', 97)).Operation);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand("rename a\nb").Operation);
+        Assert.Null(ChatCharacterReferencePolicy.Parse("Could you explain 'rename the character storyboard: A'?",
+            RouteKind.ChatNormal, hasPin: true).Action);
+    }
+
+    [Fact]
+    public void Invalid_explicit_rename_never_becomes_an_ordinary_request()
+    {
+        foreach (string text in new[] { "Rename the character storyboard:", "Rename the character storyboard: a\nb",
+            "Rinomina lo storyboard del personaggio: " + new string('A', 97) })
+        {
+            var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.Image, hasPin: false);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+            Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+        }
+    }
+
+    [Fact]
+    public void Rename_uses_the_canonical_scope_and_deduplicates_old_title_without_touching_scenes()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        var start = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryStart, "Old title");
+        var first = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Pier | Dawn | Run");
+        AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Beach | Noon | Walk");
+        ChatAttachment image = CreateImage();
+        AddStoryRender(chat, pin, digest, first.MessageId!, image, "first-image");
+        var original = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        var valid = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryRename, "New title");
+        valid.CharacterStoryScopeId = start.MessageId;
+        Assert.True(ChatCharacterReferencePolicy.IsLocalTurn(valid));
+        Assert.True(ChatCharacterReferencePolicy.IsStoryTurn(valid));
+
+        var next = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryRename, "Latest title");
+        next.CharacterStoryScopeId = start.MessageId;
+        var replay = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryRename, "New title");
+        replay.CharacterStoryScopeId = start.MessageId;
+        replay.MessageId = valid.MessageId;
+        var foreign = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryRename, "Foreign");
+        foreign.CharacterStoryScopeId = start.MessageId;
+        foreign.CharacterReferenceOwnerId = new Conversation().Id;
+        AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryRename, "No scope");
+        var invalid = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryRename, "Malformed");
+        invalid.CharacterStoryScopeId = start.MessageId;
+        invalid.MessageId = "not-a-canonical-id";
+        var misaddressed = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryRename, "For a scene");
+        misaddressed.CharacterStoryScopeId = start.MessageId;
+        misaddressed.CharacterStorySceneId = first.MessageId;
+
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var renamed = ChatCharacterReferencePolicy.ReadStoryboard(reopened)!;
+        Assert.Equal("Latest title", renamed.Title);
+        Assert.Equal(original.ScopeId, renamed.ScopeId);
+        Assert.Equal(original.Scenes.ToArray(), renamed.Scenes.ToArray());
+        Assert.True(ChatCharacterReferencePolicy.MatchesRenderStoryboard(reopened, original));
+        Assert.Contains(reopened.Messages.SelectMany(message => message.Attachments), item => item.LocalPath == image.LocalPath);
+
+        var fresh = AddStoryRecord(reopened, ChatCharacterReferencePolicy.StoryStart, "Fresh scope");
+        AddStoryRecord(reopened, ChatCharacterReferencePolicy.StoryRename, "Stale title").CharacterStoryScopeId = start.MessageId;
+        Assert.Equal(fresh.MessageId, ChatCharacterReferencePolicy.ReadStoryboard(reopened)!.ScopeId);
+        Assert.Equal("Fresh scope", ChatCharacterReferencePolicy.ReadStoryboard(reopened)!.Title);
+    }
+
     [Fact]
     public void Close_preserves_active_work_and_the_exact_saved_resume()
     {
