@@ -294,6 +294,35 @@ public sealed class RepoIndexService
         }
     }
 
+    internal void RefreshVerifiedJavaScriptImports(string repoRoot, IEnumerable<string> relativePaths,
+        CancellationToken ct, Func<string, string?> expectedHash)
+    {
+        string root = Path.GetFullPath(repoRoot);
+        string scope = RepoScope(repoRoot);
+        foreach (string relative in relativePaths)
+        {
+            ct.ThrowIfCancellationRequested();
+            string sha256 = expectedHash(relative) ?? throw SnapshotChanged();
+            string source = FileSource(repoRoot, relative);
+            ContextEntityDto? file = _graph.GetEntityBySource(EntityTypeFile, source);
+            if (file == null || !string.Equals(ParseContentHash(file.MetadataJson), sha256, StringComparison.OrdinalIgnoreCase))
+                throw SnapshotChanged();
+            string fullPath = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+            byte[] content = ReadIndexableContent(fullPath, relative, ct, sha256) ?? throw SnapshotChanged();
+            string[] lines = DecodeLines(content);
+            ContextGraphStore.TopologyInputs inputs = BuildTopologyInputs(relative, lines, ct);
+            string[] specs = ParseStringArray(inputs.ImportsJson);
+            var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            AddImportResolutionCandidates(root, relative, specs, scope, candidates);
+            var files = LoadIndexedFiles(repoRoot, root, candidates);
+            var targets = ResolveImportSpecs(root, relative, specs, files.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase))
+                .Where(path => !string.Equals(path, relative, StringComparison.OrdinalIgnoreCase))
+                .Select(path => files[path].EntityId).ToHashSet(StringComparer.Ordinal);
+
+            _graph.RefreshVerifiedImportTopology(new(scope, source, relative, file.Id, sha256, inputs, targets), ct);
+        }
+    }
+
     private void ReindexFilesCore(string repoRoot, IEnumerable<string> relativePaths,
         IEnumerable<string>? removedRelativePaths, CancellationToken cancellationToken,
         Func<string, string?>? expectedHash, ITypeScriptDeclarationSource? typeScript = null, IPythonDeclarationSource? python = null)
@@ -495,8 +524,16 @@ public sealed class RepoIndexService
         ct.ThrowIfCancellationRequested();
         symbolCount = 0;
         string fullPath = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        byte[]? content = ReadIndexableContent(fullPath, relativePath, ct, expectedHash);
+        if (content == null) return null;
+        return ProjectFileContent(repoRoot, relativePath, fullPath, content, DecodeLines(content), history, out symbolCount, ct,
+            appendDeclarationsOnly: appendDeclarationsOnly, typeScript: typeScript, python: python);
+    }
+
+    private static byte[]? ReadIndexableContent(string fullPath, string relativePath,
+        CancellationToken ct, string? expectedHash)
+    {
         byte[] content;
-        string[] lines;
         try
         {
             if (expectedHash == null)
@@ -538,9 +575,7 @@ public sealed class RepoIndexService
             !string.Equals(expectedHash, Convert.ToHexString(SHA256.HashData(content)), StringComparison.OrdinalIgnoreCase))
             throw SnapshotChanged();
         ct.ThrowIfCancellationRequested();
-        lines = DecodeLines(content);
-        return ProjectFileContent(repoRoot, relativePath, fullPath, content, lines, history, out symbolCount, ct,
-            appendDeclarationsOnly: appendDeclarationsOnly, typeScript: typeScript, python: python);
+        return content;
     }
 
     private static IOException SnapshotChanged() =>
@@ -621,7 +656,7 @@ public sealed class RepoIndexService
             return new IndexedFile(relativePath, fullPath, fileId);
         }
 
-        ContextGraphStore.TopologyInputs topologyInputs = BuildTopologyInputs(relativePath, lines);
+        ContextGraphStore.TopologyInputs topologyInputs = BuildTopologyInputs(relativePath, lines, ct);
         ct.ThrowIfCancellationRequested();
         if (!_graph.IsIsolatedRepoStage)
             PhaseObserver?.Invoke("parse", System.Diagnostics.Stopwatch.GetElapsedTime(parseStart));
@@ -813,7 +848,7 @@ public sealed class RepoIndexService
             string[] lines;
             try { lines = File.ReadAllLines(source.FullPath); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
-            ContextGraphStore.TopologyInputs inputs = BuildTopologyInputs(sourcePath, lines);
+            ContextGraphStore.TopologyInputs inputs = BuildTopologyInputs(sourcePath, lines, cancellationToken);
             backfill.Add((FileSource(repoRoot, sourcePath), source.EntityId, inputs));
             Process(sourcePath, source, ParseStringArray(inputs.ImportsJson), ParseStringArray(inputs.CallsJson));
         }
@@ -897,7 +932,7 @@ public sealed class RepoIndexService
             string[] lines;
             try { lines = File.ReadAllLines(source.FullPath); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
-            ContextGraphStore.TopologyInputs rebuilt = BuildTopologyInputs(sourcePath, lines);
+            ContextGraphStore.TopologyInputs rebuilt = BuildTopologyInputs(sourcePath, lines, cancellationToken);
             inputsByPath[sourcePath] = rebuilt;
             backfill.Add((FileSource(repoRoot, sourcePath), source.EntityId, rebuilt));
         }
@@ -1210,14 +1245,16 @@ public sealed class RepoIndexService
 
     private const int MaximumImportSpecsPerFile = 2048;
 
-    /// <summary>Raw local-import specifiers of a file in first-occurrence order (resolution-independent).</summary>
-    internal static IReadOnlyList<string> ExtractImportSpecs(string sourcePath, string[] lines)
+    /// <summary>Raw local-import specifiers, retaining the existing heuristic order and appending syntax-only imports.</summary>
+    internal static IReadOnlyList<string> ExtractImportSpecs(string sourcePath, string[] lines,
+        CancellationToken cancellationToken = default)
     {
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         var specs = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (string line in lines.Take(20_000))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Match match = Match.Empty;
             try
             {
@@ -1240,6 +1277,12 @@ public sealed class RepoIndexService
             if (seen.Add(spec)) specs.Add(spec);
             if (specs.Count >= MaximumImportSpecsPerFile) break;
         }
+        if (specs.Count < MaximumImportSpecsPerFile)
+            foreach (string spec in JavaScriptDeclarationIndex.ReadBareRelativeImports(extension, lines, cancellationToken))
+            {
+                if (seen.Add(spec)) specs.Add(spec);
+                if (specs.Count >= MaximumImportSpecsPerFile) break;
+            }
         return specs;
     }
 
@@ -1271,8 +1314,9 @@ public sealed class RepoIndexService
         IReadOnlySet<string> allPaths) =>
         ResolveImportSpecs(root, sourcePath, ExtractImportSpecs(sourcePath, lines), allPaths);
 
-    private static ContextGraphStore.TopologyInputs BuildTopologyInputs(string relativePath, string[] lines) =>
-        new(JsonSerializer.Serialize(ExtractImportSpecs(relativePath, lines)),
+    private static ContextGraphStore.TopologyInputs BuildTopologyInputs(string relativePath, string[] lines,
+        CancellationToken ct) =>
+        new(JsonSerializer.Serialize(ExtractImportSpecs(relativePath, lines, ct)),
             JsonSerializer.Serialize(ExtractCallIdentifiers(lines)));
 
     private static string[] ParseStringArray(string json)

@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 using PaRuX.Server.ContextGraph;
+using PaRuX.Server.Knowledge;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -275,6 +276,117 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         Assert.True(service.Sync(request).Repositories.Single().FullRebuild);
         Assert.Equal(1, service.ListRepositories().Single().IndexedFiles);
         Assert.Single(graph.ListEntities("symbol"), item => item.Name == "VerifiedWidget");
+    }
+
+    [Fact]
+    public void Missing_JavaScript_topology_witness_refreshes_exact_unchanged_bytes_without_replacing_symbols()
+    {
+        const string importer = "src/main.mjs";
+        const string imported = "src/configure.mjs";
+        const string sourceText = "import /* side effect */\n './configure.mjs';\nexport function retained() {}";
+        Write(_repoOne, importer, sourceText);
+        Write(_repoOne, imported, "export function configure() {}");
+        ContextGraphStore graph = new(_stateDir);
+        RepoIndexService index = new(graph);
+        SemanticIndexV2Service service = new(_stateDir, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "one", RepositoryRoot = _repoOne });
+        var request = new SemanticIndexSyncRequest { Aliases = new List<string> { "one" } };
+        service.Sync(request);
+        service.Sync(request);
+        ContextEntityDto source = Assert.Single(graph.ListEntities("file"), file => file.Name == importer);
+        ContextEntityDto target = Assert.Single(graph.ListEntities("file"), file => file.Name == imported);
+        string symbolId = Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "retained").Id;
+        string scope = source.Source![..^importer.Length];
+        string dependencyId = Assert.Single(graph.GetNeighborhood(source.Id)!.OutgoingRelations,
+            edge => edge.RelationType == "DEPENDS_ON" && edge.Source == scope && edge.ToEntityId == target.Id).Id;
+        Assert.True(graph.DeleteRelation(dependencyId));
+        ContextEntityDto note = graph.CreateEntity(new CreateContextEntityRequest
+            { EntityType = "note", Name = "Fixture owner note", Source = "owner" });
+        var ownerEdge = graph.CreateRelation(new CreateContextRelationRequest
+            { FromEntityId = source.Id, ToEntityId = note.Id, RelationType = "DEPENDS_ON", Source = "owner" });
+        ExecuteGraphSql("UPDATE repo_topology_inputs SET imports_json='[]' WHERE entity_id=$file;");
+        ExecuteSemanticSql("DROP TABLE semantic_javascript_topology;");
+        var projected = new List<string>();
+        index.AfterFileProjectedForTest = projected.Add;
+
+        // A same-size edit after scanning cannot refresh old graph inputs, even with its timestamp restored.
+        string inputFile = Path.Combine(_repoOne, importer);
+        DateTime scannedWriteTime = File.GetLastWriteTimeUtc(inputFile);
+        var raced = new SemanticIndexV2Service(_stateDir, index)
+        {
+            BeforePublishForTests = () =>
+            {
+                Write(_repoOne, importer, sourceText.Replace("configure", "configurx", StringComparison.Ordinal));
+                File.SetLastWriteTimeUtc(inputFile, scannedWriteTime);
+            }
+        };
+        Assert.Throws<IOException>(() => raced.Sync(request));
+        Assert.Equal("[]", ExecuteGraphSql("SELECT imports_json FROM repo_topology_inputs WHERE entity_id=$file;"));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology;"));
+        Write(_repoOne, importer, sourceText);
+        File.SetLastWriteTimeUtc(inputFile, scannedWriteTime);
+
+        // A failure inserting the derived edge rolls back its ImportsJson update too.
+        ExecuteGraphSql(@"CREATE TRIGGER fixture_abort_dependency BEFORE INSERT ON context_relations
+ WHEN NEW.relation_type='DEPENDS_ON' BEGIN SELECT RAISE(ABORT,'fixture refusal'); END;");
+        Assert.Throws<SqliteException>(() => service.Sync(request));
+        Assert.Equal("[]", ExecuteGraphSql("SELECT imports_json FROM repo_topology_inputs WHERE entity_id=$file;"));
+        Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology;"));
+        ExecuteGraphSql("DROP TRIGGER fixture_abort_dependency;");
+
+        SemanticRepositorySyncResult migrated = Assert.Single(service.Sync(request).Repositories);
+        Assert.False(migrated.FullRebuild);
+        Assert.Equal(0, migrated.ChangedFiles);
+        Assert.Empty(projected);
+        Assert.Equal(symbolId, Assert.Single(graph.ListEntities("symbol"), symbol => symbol.Name == "retained").Id);
+        Assert.Equal("[\"./configure.mjs\"]", ExecuteGraphSql("SELECT imports_json FROM repo_topology_inputs WHERE entity_id=$file;"));
+        Assert.Equal(1L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_javascript_topology;"));
+        Assert.Contains(graph.GetNeighborhood(source.Id)!.OutgoingRelations, relation => relation.Id == ownerEdge.Id);
+        Assert.Contains(graph.GetNeighborhood(source.Id)!.OutgoingRelations, relation =>
+            relation.RelationType == "DEPENDS_ON" && relation.Source == scope && relation.ToEntityId == target.Id);
+
+        object? ExecuteGraphSql(string sql)
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Path.Combine(_stateDir, "context-graph.db"), Pooling = false }.ToString());
+            connection.Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = sql;
+            if (sql.Contains("$file", StringComparison.Ordinal)) command.Parameters.AddWithValue("$file", source.Id);
+            return command.ExecuteScalar();
+        }
+    }
+
+    [Fact]
+    public void Side_effect_import_has_detached_stage_and_legacy_edge_parity()
+    {
+        const string importer = "src/main.js";
+        const string imported = "src/configure.mjs";
+        Write(_repoOne, importer, "import\n './configure.mjs';\nexport function retained() {}");
+        Write(_repoOne, imported, "export function configure() {}");
+        var graph = new ContextGraphStore(_stateDir);
+        new RepoIndexService(graph).ReindexFiles(_repoOne, [importer, imported]);
+
+        DirectoryInfo stageRoot = Directory.CreateDirectory(Path.Combine(_stateDir, "stage"));
+        Assert.True(LocalFileProtection.RestrictToCurrentUser(stageRoot.FullName));
+        ContextGraphStore stage = ContextGraphStore.CreateIsolatedRepoStage(stageRoot, _repoOne);
+        var files = new[] { importer, imported }.Select(path =>
+        {
+            string full = Path.Combine(_repoOne, path);
+            return new RepoIndexStageEvidence.CapturedFile(path, File.ReadAllBytes(full), File.ReadAllLines(full));
+        }).ToArray();
+        RepoIndexResult projection = RepoIndexService.ProjectSnapshotForStage(stage, _repoOne, files, default);
+
+        Assert.Equal(1, projection.DependencyRelationsFound);
+        Assert.Equal(ReadEdge(graph), ReadEdge(stage));
+
+        (string Target, string? Metadata) ReadEdge(ContextGraphStore store)
+        {
+            var all = store.ListEntities("file");
+            string id = Assert.Single(all, file => file.Name == importer).Id;
+            var edge = Assert.Single(store.GetNeighborhood(id)!.OutgoingRelations, relation => relation.RelationType == "DEPENDS_ON");
+            return (Assert.Single(all, file => file.Id == edge.ToEntityId).Name, edge.MetadataJson);
+        }
     }
 
     [Fact]

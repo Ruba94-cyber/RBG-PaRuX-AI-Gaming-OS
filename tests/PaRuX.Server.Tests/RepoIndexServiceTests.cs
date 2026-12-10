@@ -35,6 +35,31 @@ public sealed class RepoIndexServiceTests : IDisposable
         File.WriteAllText(full, content);
     }
 
+    [Theory]
+    [InlineData(".js")]
+    [InlineData(".mjs")]
+    public void Bare_local_ECMAScript_imports_require_static_top_level_syntax(string extension)
+    {
+        string[] lines =
+        [
+            "// import './comment.js';",
+            "/* import './block.js'; */",
+            "const example = \"import './string.js';\";",
+            "const source = `import './template.js';`;",
+            "import 'external-package';",
+            "import '/absolute.js';",
+            "import './configure.mjs';",
+            "import /* keep this comment */",
+            "    '../lib/observe.js';",
+            "import './configure.mjs';",
+            "export function setup() {}"
+        ];
+        Assert.Equal(new[] { "./configure.mjs", "../lib/observe.js" },
+            RepoIndexService.ExtractImportSpecs("src/main" + extension, lines));
+        Assert.Empty(RepoIndexService.ExtractImportSpecs("src/main" + extension, ["function fn() { import './nested.js'; }"]));
+        Assert.Empty(RepoIndexService.ExtractImportSpecs("src/main.cjs", ["import './not-a-module.js';"]));
+    }
+
     // ---- Symbol extraction ----
 
     [Fact]

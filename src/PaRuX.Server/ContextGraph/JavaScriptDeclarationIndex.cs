@@ -16,41 +16,8 @@ internal static class JavaScriptDeclarationIndex
     internal static List<(string Name, string Signature, int LineNumber)>? TryRead(
         string extension, string[] lines, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        long length = 0;
-        foreach (string line in lines)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            length += line.Length + 1L;
-            if (length > MaxCharacters) return null;
-        }
-        string source = string.Join('\n', lines);
-        int tokens = 0;
-        var parser = new Parser(new ParserOptions
-        {
-            Tolerant = false,
-            OnToken = (in Token token) =>
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (++tokens > MaxTokens) throw new TokenBudgetExceededException();
-            }
-        });
-        Acornima.Ast.Program syntax;
-        try
-        {
-            if (extension == ".cjs") syntax = parser.ParseScript(source);
-            else if (extension == ".mjs") syntax = parser.ParseModule(source);
-            else
-            {
-                try { syntax = parser.ParseModule(source); }
-                catch (SyntaxErrorException) { syntax = parser.ParseScript(source); }
-            }
-        }
-        catch (Exception ex) when (ex is SyntaxErrorException or InsufficientExecutionStackException or TokenBudgetExceededException)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return null;
-        }
+        var syntax = Parse(extension, lines, cancellationToken);
+        if (syntax == null) return null;
 
         var rows = new List<(string Name, string Signature, int LineNumber)>();
         var seen = new HashSet<(string Name, string Signature, int LineNumber)>();
@@ -164,6 +131,69 @@ internal static class JavaScriptDeclarationIndex
             rows.Add(declaration);
             return true;
         }
+    }
+
+    internal static bool SupportsBareRelativeImports(string extension) => extension is ".js" or ".mjs";
+
+    internal static IEnumerable<string> ReadBareRelativeImports(string extension, string[] lines, CancellationToken ct)
+    {
+        if (!SupportsBareRelativeImports(extension)) yield break;
+        bool mightImport = false;
+        foreach (string line in lines)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (line.Contains("import", StringComparison.Ordinal)) { mightImport = true; break; }
+        }
+        if (!mightImport || Parse(extension, lines, ct) is not { } syntax) yield break;
+        foreach (Statement statement in syntax.Body)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (statement is ImportDeclaration { Specifiers.Count: 0, Source.Value: string spec }
+                && (spec.StartsWith("./", StringComparison.Ordinal) || spec.StartsWith("../", StringComparison.Ordinal))
+                && spec.Length <= 1024 && !spec.Any(char.IsControl))
+                yield return spec;
+        }
+    }
+
+    private static Acornima.Ast.Program? Parse(string extension, string[] lines, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        long length = 0;
+        foreach (string line in lines)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            length += line.Length + 1L;
+            if (length > MaxCharacters) return null;
+        }
+        string source = string.Join('\n', lines);
+        int tokens = 0;
+        var parser = new Parser(new ParserOptions
+        {
+            Tolerant = false,
+            OnToken = (in Token token) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (++tokens > MaxTokens) throw new TokenBudgetExceededException();
+            }
+        });
+        Acornima.Ast.Program syntax;
+        try
+        {
+            if (extension == ".cjs") syntax = parser.ParseScript(source);
+            else if (extension == ".mjs") syntax = parser.ParseModule(source);
+            else
+            {
+                try { syntax = parser.ParseModule(source); }
+                catch (SyntaxErrorException) { syntax = parser.ParseScript(source); }
+            }
+        }
+        catch (Exception ex) when (ex is SyntaxErrorException or InsufficientExecutionStackException or TokenBudgetExceededException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+
+        return syntax;
     }
 
     private sealed class TokenBudgetExceededException : Exception;

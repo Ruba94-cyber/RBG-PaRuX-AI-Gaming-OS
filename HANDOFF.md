@@ -1,3 +1,18 @@
+## 2026-12-10 -- Preserve JavaScript side-effect import topology on refresh
+
+- This commit (base `983082f8`) recognizes exact relative
+  top-level side-effect imports in .js and .mjs through the
+  bounded AST. A separate topology witness rehashes old
+  unchanged files and atomically updates the per-file stored
+  import inputs and owned dependency edges. It keeps existing
+  symbol IDs and unrelated user edges. Detached indexing agrees.
+- 147 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. Eleven linked checks
+  and six C# syntax parses passed. The current 50,000-file
+  synthetic run stopped at the scratch free-space guard before
+  completion; there is no timing or retrieval result from it.
+  Native NTFS, real corpus and full typed LSP remain NOT RUN.
+
 ## 2026-12-10 -- Preserve linear workflow revisions during concurrent edits
 
 - This commit (base `305dff00`) moves the existing immutable

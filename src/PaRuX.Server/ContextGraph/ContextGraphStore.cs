@@ -1203,29 +1203,85 @@ AND from_entity_id IN (SELECT id FROM context_entities WHERE +entity_type = 'fil
         return result;
     }
 
+    internal sealed record VerifiedTopologyRefresh(string Scope, string Source, string RelativePath, string FileEntityId,
+        string Sha256, TopologyInputs Inputs, IReadOnlySet<string> DependencyTargets);
+
+    internal void RefreshVerifiedImportTopology(VerifiedTopologyRefresh refresh, CancellationToken ct) =>
+        ApplyRelationDelta([], [], refresh, ct);
+
+    internal void ApplyRelationDelta(
+        IReadOnlyCollection<string> deleteRelationIds,
+        IReadOnlyCollection<CreateContextRelationRequest> creates) =>
+        ApplyRelationDelta(deleteRelationIds, creates, null, default);
+
     /// <summary>
     /// Applies a relation delta atomically: stale relations are deleted and missing ones inserted in a
     /// single transaction, so a crash or cancellation leaves either the old or the new edge set.
     /// Endpoints that no longer exist are skipped rather than failing the whole batch.
     /// </summary>
-    internal void ApplyRelationDelta(
+    private void ApplyRelationDelta(
         IReadOnlyCollection<string> deleteRelationIds,
-        IReadOnlyCollection<CreateContextRelationRequest> creates)
+        IReadOnlyCollection<CreateContextRelationRequest> creates,
+        VerifiedTopologyRefresh? verifiedRefresh, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(deleteRelationIds);
         ArgumentNullException.ThrowIfNull(creates);
-        if (deleteRelationIds.Count == 0 && creates.Count == 0) return;
+        ct.ThrowIfCancellationRequested();
+        if (deleteRelationIds.Count == 0 && creates.Count == 0 && verifiedRefresh == null) return;
         lock (_gate)
         {
+            ct.ThrowIfCancellationRequested();
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction();
             if (IsIsolatedRepoStage)
             {
-                if (deleteRelationIds.Count != 0)
+                if (deleteRelationIds.Count != 0 || verifiedRefresh != null)
                     throw new InvalidDataException("A private repository stage cannot replace topology.");
                 AppendStageTopology(connection, transaction, creates);
                 transaction.Commit();
                 return;
+            }
+            if (verifiedRefresh is { } refresh)
+            {
+                RefuseWitnessedLegacyFileMutation(connection, transaction, refresh.Source, ct);
+                using (SqliteCommand check = connection.CreateCommand())
+                {
+                    check.Transaction = transaction;
+                    check.CommandText = @"SELECT id, name, CASE WHEN json_valid(metadata_json)
+ THEN json_extract(metadata_json,'$.contentHash') END
+FROM context_entities WHERE entity_type='file' AND source=$source;";
+                    check.Parameters.AddWithValue("$source", refresh.Source);
+                    using var reader = check.ExecuteReader();
+                    if (!reader.Read() || reader.GetString(0) != refresh.FileEntityId
+                        || reader.GetString(1) != refresh.RelativePath || reader.IsDBNull(2)
+                        || !string.Equals(reader.GetString(2), refresh.Sha256, StringComparison.OrdinalIgnoreCase)
+                        || reader.Read())
+                        throw new IOException("Repository topology no longer matches the verified file projection.");
+                }
+                ct.ThrowIfCancellationRequested();
+                UpsertTopologyInputRow(connection, transaction, refresh.Source, refresh.FileEntityId, refresh.Inputs);
+                var remaining = refresh.DependencyTargets.ToHashSet(StringComparer.Ordinal);
+                var stale = new List<string>();
+                using (SqliteCommand owned = connection.CreateCommand())
+                {
+                    owned.Transaction = transaction;
+                    owned.CommandText = @"SELECT id, to_entity_id FROM context_relations
+WHERE from_entity_id=$from AND source=$scope AND relation_type='DEPENDS_ON' ORDER BY id;";
+                    owned.Parameters.AddWithValue("$from", refresh.FileEntityId);
+                    owned.Parameters.AddWithValue("$scope", refresh.Scope);
+                    using var reader = owned.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (!remaining.Remove(reader.GetString(1))) stale.Add(reader.GetString(0));
+                    }
+                }
+                deleteRelationIds = stale;
+                creates = remaining.Select(target => new CreateContextRelationRequest
+                {
+                    FromEntityId = refresh.FileEntityId, ToEntityId = target, Source = refresh.Scope,
+                    RelationType = "DEPENDS_ON", MetadataJson = "{\"heuristic\":\"resolved-local-import\"}"
+                }).ToArray();
             }
             RefuseWitnessedTopologyDelta(connection, transaction, deleteRelationIds, creates);
             using (SqliteCommand delete = connection.CreateCommand())
@@ -1235,6 +1291,7 @@ AND from_entity_id IN (SELECT id FROM context_entities WHERE +entity_type = 'fil
                 SqliteParameter id = delete.Parameters.Add("$id", SqliteType.Text);
                 foreach (string relationId in deleteRelationIds)
                 {
+                    ct.ThrowIfCancellationRequested();
                     id.Value = relationId;
                     delete.ExecuteNonQuery();
                 }
@@ -1258,6 +1315,7 @@ WHERE EXISTS (SELECT 1 FROM context_entities WHERE id = $from)
                 string now = DateTime.UtcNow.ToString("O");
                 foreach (CreateContextRelationRequest request in creates)
                 {
+                    ct.ThrowIfCancellationRequested();
                     id.Value = Guid.NewGuid().ToString("N");
                     from.Value = request.FromEntityId;
                     type.Value = request.RelationType;
@@ -1265,10 +1323,12 @@ WHERE EXISTS (SELECT 1 FROM context_entities WHERE id = $from)
                     metadata.Value = (object?)request.MetadataJson ?? DBNull.Value;
                     source.Value = (object?)request.Source ?? DBNull.Value;
                     created.Value = now;
-                    insert.ExecuteNonQuery();
+                    if (insert.ExecuteNonQuery() != 1 && verifiedRefresh != null)
+                        throw new IOException("Repository dependency endpoint no longer matches the verified topology.");
                 }
             }
 
+            ct.ThrowIfCancellationRequested();
             transaction.Commit();
         }
     }
