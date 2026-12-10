@@ -32,6 +32,47 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    // Insert a new draft card after the source. Existing edges keep their original
+    // target; only the numeric indexes of later cards change.
+    internal static bool TryDuplicate(List<WorkflowStepTemplate> steps, int index)
+    {
+        if (steps.Count is < 1 or >= MaximumSteps || index < 0 || index >= steps.Count)
+            return false;
+
+        var seenSteps = new HashSet<WorkflowStepTemplate>(ReferenceEqualityComparer.Instance);
+        var remapped = new List<int>[steps.Count];
+        for (int old = 0; old < steps.Count; old++)
+        {
+            WorkflowStepTemplate step = steps[old];
+            if (step?.DependsOnStepIndexes is not { } dependencies
+                || dependencies.Count > old || !seenSteps.Add(step))
+                return false;
+
+            var seenEdges = new HashSet<int>();
+            var revised = new List<int>(dependencies.Count);
+            foreach (int dependency in dependencies)
+            {
+                if (dependency < 0 || dependency >= old || !seenEdges.Add(dependency))
+                    return false;
+                revised.Add(dependency > index ? dependency + 1 : dependency);
+            }
+            remapped[old] = revised;
+        }
+
+        WorkflowStepTemplate source = steps[index];
+        var copy = new WorkflowStepTemplate
+        {
+            Name = source.Name, Goal = source.Goal, Role = source.Role,
+            DependsOnStepIndexes = new List<int>(source.DependsOnStepIndexes)
+        };
+
+        // No validation refusal can leave a partly remapped draft.
+        steps.Insert(index + 1, copy);
+        for (int old = index + 1; old < remapped.Length; old++)
+            steps[old + 1].DependsOnStepIndexes = remapped[old];
+        return true;
+    }
+
     internal static bool TryMoveAdjacent(List<WorkflowStepTemplate> steps, int index, int target) =>
         Math.Abs((long)target - index) == 1 && TryMoveTo(steps, index, target);
 

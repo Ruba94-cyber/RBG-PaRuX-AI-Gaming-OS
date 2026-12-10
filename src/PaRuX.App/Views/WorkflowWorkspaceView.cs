@@ -1067,7 +1067,7 @@ namespace PaRuX.Views
             var add = new Button { Content = T("Add step", "Aggiungi passaggio") };
             AutomationProperties.SetAutomationId(add, "Workflows_AddStep_Button");
 
-            void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false)
+            void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false, bool focusGoal = false)
             {
                 cards.Children.Clear();
                 add.IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps;
@@ -1091,6 +1091,8 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(goal, "Workflows_StepGoal_" + i);
                     stepName.TextChanged += (_, _) => step.Name = stepName.Text;
                     goal.TextChanged += (_, _) => step.Goal = goal.Text;
+                    if (index == focusIndex && focusGoal)
+                        goal.Loaded += (_, _) => goal.Focus(FocusState.Programmatic);
 
                     var role = new ComboBox { Header = T("Existing agent role", "Ruolo agente esistente") };
                     AutomationProperties.SetAutomationId(role, "Workflows_StepRole_" + i);
@@ -1179,7 +1181,7 @@ namespace PaRuX.Views
                     moveActions.Children.Add(moveUp);
                     moveActions.Children.Add(moveDown);
                     fields.Children.Add(moveActions);
-                    if (index == focusIndex && !focusPosition)
+                    if (index == focusIndex && !focusPosition && !focusGoal)
                     {
                         Button preferred = focusDirection < 0 ? moveUp : moveDown;
                         Button fallback = focusDirection < 0 ? moveDown : moveUp;
@@ -1230,6 +1232,27 @@ namespace PaRuX.Views
                             directMove.Loaded += (_, _) => position.Focus(FocusState.Programmatic);
                         fields.Children.Add(directMove);
                     }
+
+                    var duplicate = new Button
+                    {
+                        Content = T("Duplicate step", "Duplica passaggio"),
+                        IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps
+                    };
+                    AutomationProperties.SetAutomationId(duplicate, "Workflows_DuplicateStep_" + i);
+                    AutomationProperties.SetName(duplicate, T("Duplicate step ", "Duplica il passaggio ") + (i + 1));
+                    duplicate.Click += (_, _) =>
+                    {
+                        if (index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        if (!WorkflowStepEditor.TryDuplicate(steps, index))
+                        {
+                            error.Text = T("Cannot duplicate this step. Check the dependencies and the 64-step limit. No steps were changed.",
+                                "Impossibile duplicare il passaggio. Controlla le dipendenze e il limite di 64 passaggi. Nessun passaggio è stato modificato.");
+                            return;
+                        }
+                        error.Text = T("Step duplicated at position ", "Passaggio duplicato in posizione ") + (index + 2) + ".";
+                        RenderSteps(index + 1, focusGoal: true);
+                    };
+                    fields.Children.Add(duplicate);
 
                     var remove = new Button { Content = T("Remove step", "Rimuovi passaggio"), IsEnabled = steps.Count > 1 };
                     AutomationProperties.SetAutomationId(remove, "Workflows_RemoveStep_" + i);

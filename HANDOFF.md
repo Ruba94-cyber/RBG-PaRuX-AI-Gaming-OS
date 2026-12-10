@@ -1,3 +1,18 @@
+## 2026-12-10 -- Duplicate a workflow step without redirecting existing edges
+
+- This commit (base `40701e67`) adds an explicit bilingual
+  duplicate action to the Desktop workflow editor. The copied
+  name, goal, role and predecessor edges can be edited without
+  affecting the original. Existing downstream edges keep
+  their original targets, and invalid graphs or the step limit
+  refuse without changing the draft.
+- 94 Release managed tests passed, zero failed/skipped. A real
+  local SQLite fixture saved and reopened v1 and v2, then
+  materialized inert tasks and checked that a dependent kept
+  the original task ID. Saving did not enqueue work. No model
+  was started; native WinUI and keyboard focus remain NOT RUN.
+  All seven exact plan contracts passed.
+
 ## 2026-12-10 -- Use a short position reply for the exact STL clarification
 
 - This commit (base `bda0dce7`) lets normal Chat accept

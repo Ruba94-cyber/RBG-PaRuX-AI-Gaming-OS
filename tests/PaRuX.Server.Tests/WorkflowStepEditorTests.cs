@@ -1,4 +1,6 @@
 using PaRuX.Contracts;
+using PaRuX.Server.Orchestration;
+using PaRuX.Server.Workflow;
 using PaRuX.Services;
 using Xunit;
 
@@ -130,6 +132,178 @@ public sealed class WorkflowStepEditorTests
         Assert.Equal(new[] { root, peer, child }, draft);
         Assert.Same(edges, child.DependsOnStepIndexes);
         Assert.Equal(new[] { 0 }, edges);
+    }
+
+    [Fact]
+    public void Duplicating_a_step_keeps_existing_dependents_bound_to_the_original_cards()
+    {
+        WorkflowStepTemplate[] previous =
+        [
+            new() { Name = "Collect", Goal = "Collect source notes" },
+            new() { Name = "Review", Goal = "Review {{input}}\nKeep formatting.", Role = "review", DependsOnStepIndexes = [0] },
+            new() { Name = "Write", Goal = "Write a draft", DependsOnStepIndexes = [1] },
+            new() { Name = "Check", Goal = "Check local draft", DependsOnStepIndexes = [2, 0, 1] }
+        ];
+        var draft = WorkflowStepEditor.Copy(previous);
+        var originalDraft = draft.ToArray();
+        Assert.True(WorkflowStepEditor.TryDuplicate(draft, 1));
+
+        Assert.Equal(5, draft.Count);
+        Assert.Same(originalDraft[0], draft[0]);
+        Assert.Same(originalDraft[1], draft[1]);
+        Assert.Same(originalDraft[2], draft[3]);
+        Assert.Same(originalDraft[3], draft[4]);
+        Assert.Equal(new[] { 1 }, draft[3].DependsOnStepIndexes);
+        Assert.Equal(new[] { 3, 0, 1 }, draft[4].DependsOnStepIndexes);
+        Assert.Null(WorkflowStepEditor.Validate("Example", draft, italian: false));
+
+        WorkflowStepTemplate copy = draft[2], source = draft[1];
+        Assert.NotSame(source, copy);
+        Assert.Equal(source.Name, copy.Name);
+        Assert.Equal(source.Goal, copy.Goal);
+        Assert.Equal(source.Role, copy.Role);
+        Assert.Equal(new[] { 0 }, copy.DependsOnStepIndexes);
+        Assert.NotSame(source.DependsOnStepIndexes, copy.DependsOnStepIndexes);
+
+        copy.Name = "Extra review";
+        copy.Goal = "A different goal";
+        copy.Role = "testing";
+        copy.DependsOnStepIndexes.Clear();
+        Assert.Equal("Review", source.Name);
+        Assert.Equal("Review {{input}}\nKeep formatting.", source.Goal);
+        Assert.Equal("review", source.Role);
+        Assert.Equal(new[] { 0 }, source.DependsOnStepIndexes);
+        Assert.Equal(new[] { 2, 0, 1 }, previous[3].DependsOnStepIndexes);
+        Assert.Equal(4, previous.Length);
+    }
+
+    [Fact]
+    public void Persisted_revision_materializes_dependents_of_the_original_not_the_duplicate()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-workflow-duplicate-");
+        try
+        {
+            var tasks = new TaskStore(temp.FullName);
+            var service = new WorkflowService(new WorkflowStore(temp.FullName), tasks);
+            var previous = service.Create(new CreateWorkflowRequest
+            {
+                Name = "Review workflow",
+                Steps =
+                [
+                    new() { Name = "Collect", Goal = "Collect local notes", Role = "research" },
+                    new() { Name = "Review", Goal = "Read {{input}}", Role = "review", DependsOnStepIndexes = [0] },
+                    new() { Name = "Write", Goal = "Summarize the review", Role = "documentation", DependsOnStepIndexes = [1] },
+                    new() { Name = "Check", Goal = "Check the summary", Role = "testing", DependsOnStepIndexes = [2, 1] }
+                ]
+            });
+
+            WorkflowDto persisted = Assert.IsType<WorkflowDto>(service.Get(previous.Id));
+            var draft = WorkflowStepEditor.Copy(persisted.Steps);
+            Assert.True(WorkflowStepEditor.TryDuplicate(draft, 1));
+            draft[2].Name = "Extra review";
+            draft[2].Goal = "Compare {{input}}";
+            var revision = service.Create(new CreateWorkflowRequest
+            {
+                Name = persisted.Name, PreviousVersionId = persisted.Id, Steps = draft
+            });
+            Assert.Empty(tasks.List());
+
+            // Open the SQLite data through fresh stores and materialize tasks without a scheduler.
+            tasks = new TaskStore(temp.FullName);
+            service = new WorkflowService(new WorkflowStore(temp.FullName), tasks);
+            WorkflowDto stillPrevious = Assert.IsType<WorkflowDto>(service.Get(previous.Id));
+            WorkflowDto saved = Assert.IsType<WorkflowDto>(service.Get(revision.Id));
+            Assert.Equal(1, stillPrevious.VersionNumber);
+            Assert.Null(stillPrevious.PreviousVersionId);
+            Assert.Equal(persisted.UpdatedUtc, stillPrevious.UpdatedUtc);
+            Assert.Equal(new[] { "Collect", "Review", "Write", "Check" }, stillPrevious.Steps.Select(step => step.Name));
+            Assert.Equal(new[] { 1 }, stillPrevious.Steps[2].DependsOnStepIndexes);
+            Assert.Equal(new[] { 2, 1 }, stillPrevious.Steps[3].DependsOnStepIndexes);
+            Assert.Equal(2, saved.VersionNumber);
+            Assert.Equal(previous.Id, saved.PreviousVersionId);
+
+            var run = service.Run(saved.Id, new RunWorkflowRequest { Input = "local notes" });
+            Assert.Equal(saved.Id, run.WorkflowId);
+            Assert.Equal(5, run.CreatedTaskIds.Count);
+            var materialized = run.CreatedTaskIds.Select(id => Assert.IsType<AgentTaskDto>(tasks.Get(id))).ToArray();
+            Assert.All(materialized, task => Assert.Equal(AgentTaskStatus.Queued, task.Status));
+            Assert.Equal("Read local notes", materialized[1].Goal);
+            Assert.Equal("Compare local notes", materialized[2].Goal);
+            Assert.Equal(materialized[0].Id, Assert.Single(materialized[2].DependsOnTaskIds));
+            Assert.Equal(materialized[1].Id, Assert.Single(materialized[3].DependsOnTaskIds));
+            Assert.Equal(new[] { materialized[3].Id, materialized[1].Id }.Order(),
+                materialized[4].DependsOnTaskIds.Order());
+            Assert.DoesNotContain(materialized[2].Id, materialized[4].DependsOnTaskIds);
+        }
+        finally
+        {
+            SqlitePoolIsolation.ClearDatabasePools(Path.Combine(temp.FullName, "workflows.db"));
+            SqlitePoolIsolation.ClearDatabasePools(Path.Combine(temp.FullName, "orchestrator.db"));
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(4)]
+    public void Duplicate_refuses_an_invalid_index_without_editing_the_draft(int index)
+    {
+        var draft = Enumerable.Range(0, 4).Select(_ => new WorkflowStepTemplate()).ToList();
+        var before = draft.ToArray();
+        Assert.False(WorkflowStepEditor.TryDuplicate(draft, index));
+        Assert.Equal(before, draft);
+        Assert.False(WorkflowStepEditor.TryDuplicate([], 0));
+    }
+
+    [Theory]
+    [InlineData("forward")]
+    [InlineData("negative")]
+    [InlineData("repeated")]
+    [InlineData("missing edges")]
+    [InlineData("missing step")]
+    [InlineData("shared step")]
+    public void Duplicate_validates_the_whole_draft_before_remapping_any_edge(string fault)
+    {
+        var first = new WorkflowStepTemplate { Goal = "Collect notes" };
+        var source = new WorkflowStepTemplate { Goal = "Review notes", DependsOnStepIndexes = [0] };
+        var dependent = new WorkflowStepTemplate { Goal = "Write draft", DependsOnStepIndexes = [1] };
+        WorkflowStepTemplate? malformed = new() { Goal = "Check draft" };
+        switch (fault)
+        {
+            case "forward": malformed.DependsOnStepIndexes = [3]; break;
+            case "negative": malformed.DependsOnStepIndexes = [-1]; break;
+            case "repeated": malformed.DependsOnStepIndexes = [1, 1]; break;
+            case "missing edges": malformed.DependsOnStepIndexes = null!; break;
+            case "missing step": malformed = null; break;
+            case "shared step": malformed = dependent; break;
+        }
+        var originalEdges = dependent.DependsOnStepIndexes;
+        var draft = new List<WorkflowStepTemplate> { first, source, dependent, malformed! };
+        var before = draft.ToArray();
+        Assert.False(WorkflowStepEditor.TryDuplicate(draft, 1));
+        Assert.Equal(before, draft);
+        Assert.Same(originalEdges, dependent.DependsOnStepIndexes);
+        Assert.Equal(new[] { 1 }, dependent.DependsOnStepIndexes);
+        Assert.Equal(new[] { 0 }, source.DependsOnStepIndexes);
+    }
+
+    [Fact]
+    public void Duplicate_can_fill_the_last_slot_but_cannot_exceed_the_editor_limit()
+    {
+        var draft = Enumerable.Range(0, WorkflowStepEditor.MaximumSteps - 1)
+            .Select(i => new WorkflowStepTemplate { Goal = "Draft step " + i }).ToList();
+        var source = draft[^1];
+        source.DependsOnStepIndexes.Add(0);
+
+        Assert.True(WorkflowStepEditor.TryDuplicate(draft, draft.Count - 1));
+        Assert.Equal(WorkflowStepEditor.MaximumSteps, draft.Count);
+        Assert.Same(source, draft[^2]);
+        Assert.NotSame(source, draft[^1]);
+        Assert.Equal(source.Goal, draft[^1].Goal);
+        Assert.Equal(new[] { 0 }, draft[^1].DependsOnStepIndexes);
+        var before = draft.ToArray();
+        Assert.False(WorkflowStepEditor.TryDuplicate(draft, 0));
+        Assert.Equal(before, draft);
     }
 
     [Fact]
