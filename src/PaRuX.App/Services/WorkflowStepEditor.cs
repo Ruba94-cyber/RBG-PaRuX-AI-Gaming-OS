@@ -29,19 +29,7 @@ internal static class WorkflowStepEditor
     // A snapshot preview is literal text, never an editable draft or a rendered prompt.
     internal static string? InspectSavedSteps(IReadOnlyList<WorkflowStepTemplate>? steps, bool italian)
     {
-        if (steps is null || steps.Count is < 1 or > MaximumSteps) return null;
-        const int maximumLabelLength = 4096;
-        for (int i = 0; i < steps.Count; i++)
-        {
-            WorkflowStepTemplate step = steps[i];
-            if (step is null || step.Name is null || step.Name.Length > maximumLabelLength ||
-                step.Role is { Length: > maximumLabelLength } ||
-                string.IsNullOrWhiteSpace(step.Goal) || step.Goal.Length > MaximumGoalCharacters ||
-                step.DependsOnStepIndexes is null || step.DependsOnStepIndexes.Count > i ||
-                step.DependsOnStepIndexes.Any(index => index < 0 || index >= i) ||
-                step.DependsOnStepIndexes.Distinct().Count() != step.DependsOnStepIndexes.Count)
-                return null;
-        }
+        if (steps is null || !HasBoundedSavedSteps(steps)) return null;
 
         string StepNumber(int index) => (italian ? "Passaggio " : "Step ") + (index + 1);
         var text = new StringBuilder();
@@ -59,6 +47,36 @@ internal static class WorkflowStepEditor
         }
         return text.ToString();
     }
+
+    private static bool HasBoundedSavedSteps(IReadOnlyList<WorkflowStepTemplate> steps)
+    {
+        if (steps.Count is < 1 or > MaximumSteps) return false;
+        const int maximumLabelLength = 4096;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            WorkflowStepTemplate step = steps[i];
+            if (step is null || step.Name is null || step.Name.Length > maximumLabelLength ||
+                step.Role is { Length: > maximumLabelLength } ||
+                string.IsNullOrWhiteSpace(step.Goal) || step.Goal.Length > MaximumGoalCharacters ||
+                step.DependsOnStepIndexes is null || step.DependsOnStepIndexes.Count > i ||
+                step.DependsOnStepIndexes.Any(index => index < 0 || index >= i) ||
+                step.DependsOnStepIndexes.Distinct().Count() != step.DependsOnStepIndexes.Count)
+                return false;
+        }
+
+        return true;
+    }
+
+    // Copy template fields only. An independent draft cannot inherit lineage,
+    // a task ID or an execution receipt from the original saved version.
+    internal static List<WorkflowStepTemplate>? CopySavedStepsAsNewDraft(WorkflowDto source) =>
+        Guid.TryParseExact(source.Id, "N", out var id) && id != Guid.Empty
+        && source.VersionNumber > 0 && source.Steps is { } steps && HasBoundedSavedSteps(steps)
+            ? Copy(steps) : null;
+
+    internal static bool ConfirmsIndependentCopy(CreateWorkflowRequest submitted, string sourceVersionId, WorkflowDto? receipt) =>
+        receipt is not null && !string.Equals(receipt.Id, sourceVersionId, StringComparison.OrdinalIgnoreCase)
+        && ConfirmsSavedVersion(submitted, previous: null, receipt);
 
     // A parseable success response is not enough to confirm the submitted revision.
     internal static bool ConfirmsSavedVersion(CreateWorkflowRequest submitted, WorkflowDto? previous, WorkflowDto? receipt)

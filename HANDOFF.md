@@ -1,3 +1,15 @@
+## 2026-12-10 -- Use an exact saved workflow version as a new independent draft
+
+- This commit (base `307bcac`) adds an explicit saved-version action
+  that deep-copies its step graph into the existing editor. The owner
+  can change that draft or cancel. Explicit creation alone stores a
+  separate v1; the source history, schedule, approvals and run state
+  remain unchanged. Core's receipt must match the independent draft.
+- Three explicitly named source-linked checks and seven plan contracts
+  passed, including SQLite persistence of the separate v1 and source
+  history. Native dialog, focus, cancellation and live owner endpoint:
+  NOT RUN. No workflow was run.
+
 ## 2026-12-10 -- Reposition the exact crop rectangle from normal Chat
 
 - This commit (base `7a1e7df`) adds explicit drag and one-source-pixel

@@ -1088,7 +1088,13 @@ namespace PaRuX.Views
             AutomationProperties.SetName(inspect, T("Inspect saved workflow version ", "Ispeziona la versione salvata ") + workflow.VersionNumber);
             inspect.Click += async (_, _) => await InspectSavedVersionAsync(workflow);
             var actions = new StackPanel { Spacing = 4 };
+            var copy = new Button { Content = T("Use as new workflow…", "Usa come nuovo workflow…"), FontSize = 12 };
+            AutomationProperties.SetAutomationId(copy, "Workflows_CopyVersion_Button");
+            AutomationProperties.SetName(copy, T("Use saved workflow version ", "Usa la versione salvata ") + workflow.VersionNumber
+                + T(" as a new workflow", " come nuovo workflow"));
+            copy.Click += async (_, _) => await CreateOrReviseAsync(previous: null, copyFrom: workflow);
             actions.Children.Add(inspect);
+            actions.Children.Add(copy);
             actions.Children.Add(run);
             Grid.SetColumn(actions, 1); grid.Children.Add(actions);
             return grid;
@@ -1138,10 +1144,23 @@ namespace PaRuX.Views
                 + "  {\"name\":\"Report\",\"goal\":\"Report the security findings for {{input}}\",\"role\":\"documentation\",\"dependsOnStepIndexes\":[0]}\n]")
         };
 
-        private async Task CreateOrReviseAsync(WorkflowDto? previous)
+        private async Task CreateOrReviseAsync(WorkflowDto? previous, WorkflowDto? copyFrom = null)
         {
-            var name = new TextBox { Text = previous?.Name ?? string.Empty, Header = T("Workflow name", "Nome del workflow") };
-            var description = new TextBox { Text = previous?.Description ?? string.Empty, Header = T("Optional description", "Descrizione (facoltativa)") };
+            var importedSteps = copyFrom is not null && previous is null
+                ? WorkflowStepEditor.CopySavedStepsAsNewDraft(copyFrom) : null;
+            if (copyFrom is not null && importedSteps is null)
+            {
+                _status.Text = T("This saved version could not be copied safely. Nothing was changed.",
+                    "Impossibile copiare in sicurezza questa versione salvata. Nessuna modifica effettuata.");
+                return;
+            }
+            string? sourceId = copyFrom?.Id;
+            var name = new TextBox
+            {
+                Text = copyFrom is not null ? T("Copy of ", "Copia di ") + copyFrom.Name : previous?.Name ?? string.Empty,
+                Header = T("Workflow name", "Nome del workflow")
+            };
+            var description = new TextBox { Text = (copyFrom ?? previous)?.Description ?? string.Empty, Header = T("Optional description", "Descrizione (facoltativa)") };
             AutomationProperties.SetAutomationId(name, "Workflows_Name_TextBox");
             AutomationProperties.SetAutomationId(description, "Workflows_Description_TextBox");
 
@@ -1153,7 +1172,7 @@ namespace PaRuX.Views
                 return;
             }
 
-            var steps = previous == null ? new List<WorkflowStepTemplate> { new() } : WorkflowStepEditor.Copy(previous.Steps);
+            var steps = importedSteps ?? (previous == null ? new List<WorkflowStepTemplate> { new() } : WorkflowStepEditor.Copy(previous.Steps));
             var cards = new StackPanel { Spacing = 16 };
             var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(error, "Workflows_EditorError_Text");
@@ -1476,7 +1495,7 @@ namespace PaRuX.Views
             var panel = new StackPanel { Spacing = 12 };
             panel.Children.Add(name);
             panel.Children.Add(description);
-            if (previous == null)
+            if (previous == null && copyFrom is null)
             {
                 var starter = new ComboBox { PlaceholderText = T("Optional template…", "Modello facoltativo…"), MinWidth = 250 };
                 foreach (WorkflowStarter template in WorkflowStarters)
@@ -1496,7 +1515,10 @@ namespace PaRuX.Views
 
             panel.Children.Add(new TextBlock
             {
-                Text = previous == null
+                Text = copyFrom is not null
+                    ? T("Only the selected version’s template was copied into this draft. Saving creates a separate v1, without running it or changing the original.",
+                        "Solo il modello della versione selezionata è stato copiato nella bozza. Il salvataggio crea una v1 separata, senza eseguirla né modificare l’originale.")
+                    : previous == null
                     ? T("Saving a workflow does not run it.", "Salvare un workflow non lo esegue.")
                     : T("Saving creates a new revision without running it. Version ", "Il salvataggio crea una nuova revisione senza eseguirla. La versione ")
                         + previous.VersionNumber + T(" stays unchanged.", " rimane invariata."),
@@ -1529,7 +1551,9 @@ namespace PaRuX.Views
             };
             var dialog = new ContentDialog
             {
-                Title = previous == null ? T("Create workflow", "Crea il workflow") : T("Revise workflow · current v", "Rivedi il workflow · attuale v") + previous.VersionNumber,
+                Title = copyFrom is not null ? T("New workflow from v", "Nuovo workflow dalla v") + copyFrom.VersionNumber
+                    : previous == null ? T("Create workflow", "Crea il workflow")
+                    : T("Revise workflow · current v", "Rivedi il workflow · attuale v") + previous.VersionNumber,
                 Content = new StackPanel { Spacing = 10, Children = { scroll, error, saveStatus, recovery } },
                 PrimaryButtonText = previous == null ? T("Create", "Crea") : T("Save new version", "Salva la nuova versione"),
                 CloseButtonText = T("Cancel", "Annulla"),
@@ -1571,7 +1595,9 @@ namespace PaRuX.Views
                     error.Text = T("Saving…", "Salvataggio…");
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                     WorkflowDto receipt = await WorkflowClient.Current.CreateAsync(request, timeout.Token);
-                    if (!WorkflowStepEditor.ConfirmsSavedVersion(request, previous, receipt))
+                    bool confirmed = sourceId is null ? WorkflowStepEditor.ConfirmsSavedVersion(request, previous, receipt)
+                        : WorkflowStepEditor.ConfirmsIndependentCopy(request, sourceId, receipt);
+                    if (!confirmed)
                         throw new InvalidOperationException("The saved workflow receipt did not match the submission.");
                     created = receipt;
                 }
