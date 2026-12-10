@@ -1,3 +1,13 @@
+## 2026-12-10 -- Verify the exact signed dispatch details of a Normal Chat reply
+
+- This commit (base `e782044`) exposes read-only dispatch ordinals
+  from an already attached non-incognito local reply. It binds
+  review to that exact visible reply and rejects stale or incomplete
+  evidence. There are no action instructions or OS-effect claims.
+- Six named software-key fixture cases and seven plan contracts
+  passed; C# UI syntax parsed. Native Windows CNG, WinUI and
+  independent effect verification: NOT RUN.
+
 ## 2026-12-10 -- Document the required endpoint witness for controlled performance comparison
 
 - This commit (base `f78ed6a`) corrects the operational parity

@@ -1,0 +1,103 @@
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using PaRuX.Contracts;
+using PaRuX.Models;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class LocalChatDispatchReviewTests
+{
+    [Fact]
+    public void Exact_signed_chat_reply_shows_only_the_verified_redacted_dispatch()
+    {
+        var (owner, reply) = Fixture();
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var now = DateTimeOffset.UtcNow;
+        reply.LocalComputerUseReceipt = Signed(owner, reply, signer, now);
+        var review = Assert.IsType<ChatComputerUseReceipt.DispatchReview>(
+            ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
+        Assert.True(review.Matches(owner, reply));
+
+        var verified = review.Verify((scope, attempt, json) =>
+            ComputerUseRunAttestation.VerifyActionDispatches(signer, scope, json, now, attempt));
+        string text = ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(verified, false);
+        Assert.Contains("Attempt 1: dispatch recorded by the executor", text, StringComparison.Ordinal);
+        Assert.Contains("not OS effects or goal completion", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("private synthetic reply", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Changed_text_conversation_reply_or_exact_archive_receipt_invalidates_review()
+    {
+        var (owner, reply) = Fixture();
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var outcome = Signed(owner, reply, signer, DateTimeOffset.UtcNow);
+        reply.LocalComputerUseReceipt = outcome;
+        var review = ChatComputerUseReceipt.CaptureDispatchReview(owner, reply)!;
+        Assert.False(review.Matches(new Conversation { Id = owner.Id }, reply));
+        Assert.False(review.Matches(owner, new ChatMessage { MessageId = reply.MessageId, Content = reply.Content }));
+        reply.Content = "edited";
+        Assert.False(review.Matches(owner, reply));
+        reply.Content = "private synthetic reply";
+        reply.LocalComputerUseReceipt = outcome with { };
+        Assert.False(review.Matches(owner, reply));
+        reply.LocalComputerUseReceipt = outcome;
+        reply.IsStreaming = true;
+        Assert.False(review.Matches(owner, reply));
+        Assert.Null(ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
+        reply.IsStreaming = false;
+        owner.IsIncognito = true;
+        Assert.False(review.Matches(owner, reply));
+        Assert.Null(ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("null")]
+    [InlineData("empty")]
+    public void Historical_receipts_remain_readable_without_an_action_review(string shape)
+    {
+        var (owner, reply) = Fixture();
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var outcome = Signed(owner, reply, signer, DateTimeOffset.UtcNow);
+        var json = JsonNode.Parse(outcome.ResultJson)!.AsObject();
+        if (shape == "missing") json.Remove("guiActionAttestations");
+        else json["guiActionAttestations"] = shape == "empty" ? new JsonArray() : null;
+        reply.LocalComputerUseReceipt = outcome with { ResultJson = json.ToJsonString() };
+        Assert.Null(ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
+        Assert.NotNull(ComputerUseGuiReceiptPresenter.BuildLine("computer-use", reply.LocalComputerUseReceipt.ResultJson));
+    }
+
+    [Fact]
+    public void Invalid_action_signature_cannot_display_even_one_verified_ordinal()
+    {
+        var (owner, reply) = Fixture();
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var now = DateTimeOffset.UtcNow;
+        var outcome = Signed(owner, reply, signer, now);
+        var json = JsonNode.Parse(outcome.ResultJson)!.AsObject();
+        json["guiActionAttestations"]![0]!["signature"] = new string('A', 88);
+        reply.LocalComputerUseReceipt = outcome with { ResultJson = json.ToJsonString() };
+        var review = ChatComputerUseReceipt.CaptureDispatchReview(owner, reply)!;
+        var verified = review.Verify((scope, attempt, input) =>
+            ComputerUseRunAttestation.VerifyActionDispatches(signer, scope, input, now, attempt));
+        Assert.Null(verified);
+        Assert.Equal("Action signatures unverified.", ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(verified, false));
+    }
+
+    private static (Conversation, ChatMessage) Fixture() =>
+        (new Conversation { Id = Guid.NewGuid().ToString("N") },
+            new ChatMessage { MessageId = Guid.NewGuid().ToString("N"), Role = "assistant", Content = "private synthetic reply" });
+
+    private static LocalChatComputerUseOutcome Signed(Conversation owner, ChatMessage reply, ECDsa signer, DateTimeOffset now)
+    {
+        var attempt = Guid.NewGuid();
+        var scope = ChatComputerUseReceipt.BoundCompletedReplyId(owner.Id, reply.MessageId, reply.Content)!;
+        var receipt = ComputerUseGuiRunTrace.LocalLaunchDispatch(true);
+        var signed = ComputerUseRunAttestation.Sign(signer, scope, attempt, now, receipt)!;
+        return new(attempt, ChatComputerUseReceipt.Serialize(receipt,
+            new(signed, ComputerUseRunAttestation.SignActions(signer, scope, signed, receipt))));
+    }
+}

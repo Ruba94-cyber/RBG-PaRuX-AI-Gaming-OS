@@ -87,6 +87,46 @@ internal static class ChatComputerUseReceipt
             guiActionAttestations = attestation?.Actions
         }, WireOptions);
 
+    /// <summary>Read-only review of the exact displayed assistant reply. A
+    /// review carries the original bytes; the signature check never reloads history.</summary>
+    internal sealed class DispatchReview(Conversation owner, ChatMessage reply,
+        LocalChatComputerUseOutcome outcome, string scope)
+    {
+        private readonly string _ownerId = owner.Id;
+        private readonly string? _messageId = reply.MessageId;
+        private readonly string _content = reply.Content;
+
+        internal bool Matches(Conversation current, ChatMessage displayed) =>
+            ReferenceEquals(owner, current) && !current.IsIncognito && current.Id == _ownerId
+            && ReferenceEquals(reply, displayed) && displayed.MessageId == _messageId
+            && displayed.Role == "assistant" && !displayed.IsStreaming && displayed.Content == _content
+            && ReferenceEquals(displayed.LocalComputerUseReceipt, outcome);
+
+        internal ComputerUseRunAttestation.VerifiedActionDispatches? Verify() =>
+            Verify(WindowsComputerUseReceiptKey.TryVerifyActionDispatches);
+
+        internal ComputerUseRunAttestation.VerifiedActionDispatches? Verify(
+            Func<string, Guid, string, ComputerUseRunAttestation.VerifiedActionDispatches?> verify) =>
+            verify(scope, outcome.AttemptId, outcome.ResultJson);
+    }
+
+    internal static DispatchReview? CaptureDispatchReview(Conversation owner, ChatMessage reply)
+    {
+        if (owner.IsIncognito || reply.IsStreaming || reply.Role != "assistant"
+            || reply.LocalComputerUseReceipt is not { AttemptId: var attempt, ResultJson: { Length: > 0 and <= LocalChatComputerUseArchive.MaximumResultChars } json } outcome
+            || attempt == Guid.Empty || BoundCompletedReplyId(owner.Id, reply.MessageId, reply.Content) is not { } scope
+            || ComputerUseGuiReceiptPresenter.BuildLine("computer-use", json) is null)
+            return null;
+
+        // The structure can only expose the check, not authenticate it. The
+        // existing verifier checks the bound aggregate and every ordinal.
+        using JsonDocument document = JsonDocument.Parse(json);
+        return document.RootElement.TryGetProperty("guiActionAttestations", out JsonElement actions)
+            && actions.ValueKind == JsonValueKind.Array
+            && actions.GetArrayLength() is > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals
+            ? new(owner, reply, outcome, scope) : null;
+    }
+
     internal static string? BuildLine(string conversationId, ChatMessage reply, LocalChatComputerUseOutcome? outcome) =>
         BuildLine(conversationId, reply, outcome,
             (scope, attempt, json) => WindowsComputerUseReceiptKey.TryVerify(scope, attempt, json, out _),

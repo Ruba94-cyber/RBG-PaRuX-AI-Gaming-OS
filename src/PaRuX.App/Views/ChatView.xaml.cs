@@ -52,6 +52,11 @@ namespace PaRuX.Views
             /// <summary>Server-reported token usage of this reply (Advanced only). Collapsed when the server reported none.</summary>
             public TextBlock? Usage;
             public TextBlock? LocalComputerUseReceipt;
+            public StackPanel? LocalComputerUseReviewColumn;
+            public Button? CheckLocalComputerUseActions;
+            public TextBlock? LocalComputerUseActions;
+            public ChatComputerUseReceipt.DispatchReview? LocalComputerUseReview;
+            public long LocalComputerUseReviewRevision;
             public LocalChatComputerUseOutcome? DisplayedComputerUseReceipt;
             public string? DisplayedComputerUseText;
             public Storyboard? ThinkingAnimation;
@@ -1062,6 +1067,70 @@ namespace PaRuX.Views
             return panel;
         }
 
+        private static void RetireLocalComputerUseReview(
+            MessageVisuals visuals, ChatComputerUseReceipt.DispatchReview? review)
+        {
+            if (ReferenceEquals(visuals.LocalComputerUseReview, review)) return;
+            visuals.LocalComputerUseReview = review;
+            visuals.LocalComputerUseReviewRevision++;
+            if (visuals.CheckLocalComputerUseActions is { } button)
+            {
+                button.IsEnabled = review != null;
+                button.Visibility = review == null ? Visibility.Collapsed : Visibility.Visible;
+            }
+            if (visuals.LocalComputerUseActions is { } details)
+            {
+                details.Text = string.Empty;
+                details.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void AddLocalComputerUseReview(StackPanel column, ChatMessage message, MessageVisuals visuals, Style? style)
+        {
+            var check = new Button
+            {
+                Content = T("Verify action signatures", "Verifica le firme delle azioni"),
+                Visibility = Visibility.Collapsed
+            };
+            var details = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            if (style != null) details.Style = style;
+            AutomationProperties.SetAutomationId(check, "Chat_Message_VerifyLocalComputerUseActions");
+            AutomationProperties.SetAutomationId(details, "Chat_Message_LocalComputerUseActionVerification");
+            visuals.CheckLocalComputerUseActions = check;
+            visuals.LocalComputerUseActions = details;
+            column.Children.Add(check);
+            column.Children.Add(details);
+            check.Unloaded += (_, _) =>
+            {
+                visuals.LocalComputerUseReviewRevision++;
+                details.Text = string.Empty;
+                details.Visibility = Visibility.Collapsed;
+                check.IsEnabled = visuals.LocalComputerUseReview != null;
+            };
+            check.Click += async (_, _) =>
+            {
+                ChatComputerUseReceipt.DispatchReview? review = visuals.LocalComputerUseReview;
+                long revision = visuals.LocalComputerUseReviewRevision;
+                bool IsCurrent() => review != null && IsLoaded && check.IsLoaded
+                    && check.Visibility == Visibility.Visible
+                    && _visuals.TryGetValue(message, out MessageVisuals? live) && ReferenceEquals(visuals, live)
+                    && ReferenceEquals(visuals.LocalComputerUseReview, review)
+                    && visuals.LocalComputerUseReviewRevision == revision
+                    && review.Matches(ChatSession.Current.Conversation, message);
+                if (!IsCurrent() || !check.IsEnabled || review is null) return;
+                check.IsEnabled = false;
+                details.Text = string.Empty;
+                details.Visibility = Visibility.Collapsed;
+                ComputerUseRunAttestation.VerifiedActionDispatches? verified;
+                try { verified = await Task.Run(() => review.Verify()); }
+                catch (Exception) { verified = null; }
+                if (!IsCurrent()) return;
+                details.Text = ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(verified, ChatItalian);
+                details.Visibility = Visibility.Visible;
+                check.IsEnabled = true;
+            };
+        }
+
         /// <summary>
         /// Shows or hides the streaming caret and the Copy/Regenerate row for one
         /// message, and upgrades the bubble to the error style if the turn failed.
@@ -1080,6 +1149,8 @@ namespace PaRuX.Views
                 if (streaming || message.LocalComputerUseReceipt == null)
                 {
                     receiptLine.Visibility = Visibility.Collapsed;
+                    visuals.DisplayedComputerUseReceipt = null;
+                    RetireLocalComputerUseReview(visuals, null);
                 }
                 else if (!ReferenceEquals(visuals.DisplayedComputerUseReceipt, message.LocalComputerUseReceipt)
                     || !string.Equals(visuals.DisplayedComputerUseText, message.Content, StringComparison.Ordinal))
@@ -1089,6 +1160,11 @@ namespace PaRuX.Views
                     receiptLine.Text = ChatComputerUseReceipt.BuildLine(ChatSession.Current.Conversation.Id,
                         message, message.LocalComputerUseReceipt) ?? string.Empty;
                     receiptLine.Visibility = receiptLine.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                    var review = ChatComputerUseReceipt.CaptureDispatchReview(ChatSession.Current.Conversation, message);
+                    if (review != null && visuals.CheckLocalComputerUseActions is null &&
+                        visuals.LocalComputerUseReviewColumn is { } reviewColumn)
+                        AddLocalComputerUseReview(reviewColumn, message, visuals, receiptLine.Style);
+                    RetireLocalComputerUseReview(visuals, review);
                 }
             }
 
@@ -1270,6 +1346,7 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(receipt, "Chat_Message_LocalComputerUseReceipt_Text");
                 visuals.LocalComputerUseReceipt = receipt;
                 column.Children.Add(receipt);
+                visuals.LocalComputerUseReviewColumn = column;
 
                 var caret = new Border { Visibility = Visibility.Collapsed };
                 Style? caretStyle = LocalStyle("PaRuXStreamCaretStyle");
