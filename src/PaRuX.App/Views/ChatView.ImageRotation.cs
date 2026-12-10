@@ -81,10 +81,13 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(right, "Chat_ImageRotation_Right");
             var mirror = new CheckBox { Content = T("Mirror left to right", "Specchia da sinistra a destra") };
             AutomationProperties.SetAutomationId(mirror, "Chat_ImageRotation_MirrorHorizontal");
+            var verticalMirror = new CheckBox { Content = T("Mirror top to bottom", "Specchia dall’alto in basso") };
+            AutomationProperties.SetAutomationId(verticalMirror, "Chat_ImageRotation_MirrorVertical");
             var content = new StackPanel { Spacing = 8, MaxWidth = 440 };
             content.Children.Add(image);
             content.Children.Add(ArrangeImageViewerCommands(2, left, right));
             content.Children.Add(mirror);
+            content.Children.Add(verticalMirror);
             content.Children.Add(details);
             var dialog = new ContentDialog
             {
@@ -100,14 +103,19 @@ public sealed partial class ChatView
             right.Click += (_, _) => Step(1);
             mirror.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
             mirror.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
+            verticalMirror.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
+            verticalMirror.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
             Refresh();
             if (!StillAllowed()) return;
             ContentDialogResult choice = await scope.ShowAsync(dialog);
             int acceptedTurns = turns;
-            bool acceptedMirror = mirror.IsChecked == true;
-            if (choice != ContentDialogResult.Primary || (acceptedTurns == 0 && !acceptedMirror) || !StillAllowed()) return;
+            bool acceptedMirror = mirror.IsChecked == true, acceptedVerticalMirror = verticalMirror.IsChecked == true;
+            if (choice != ContentDialogResult.Primary
+                || ChatImageQuarterTurn.IsIdentity(acceptedTurns, acceptedMirror, acceptedVerticalMirror)
+                || !StillAllowed()) return;
 
-            var result = await Task.Run(() => ChatImageQuarterTurn.CopyBgra(original, width, height, acceptedTurns, ct, acceptedMirror), ct);
+            var result = await Task.Run(() => ChatImageQuarterTurn.CopyBgra(original, width, height,
+                acceptedTurns, ct, acceptedMirror, acceptedVerticalMirror), ct);
             if (!StillAllowed()) return;
             using var output = new MemoryStream();
             using (var outputStream = output.AsRandomAccessStream())
@@ -125,7 +133,7 @@ public sealed partial class ChatView
             }
             if (!StillAllowed()) return;
             if (!await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),
-                result.Width, result.Height, acceptedTurns != 0, acceptedMirror, ct) && StillAllowed())
+                result.Width, result.Height, acceptedTurns != 0, acceptedMirror || acceptedVerticalMirror, ct) && StillAllowed())
                 ShowTransientStatus(T("The image copy was not added to this chat.", "La copia dell’immagine non è stata aggiunta alla chat."));
 
             void Step(int delta)
@@ -137,10 +145,12 @@ public sealed partial class ChatView
 
             void Refresh()
             {
-                bool mirrored = mirror.IsChecked == true;
-                var preview = turns == 0 && !mirrored
+                bool mirrored = mirror.IsChecked == true, mirroredVertically = verticalMirror.IsChecked == true;
+                bool identity = ChatImageQuarterTurn.IsIdentity(turns, mirrored, mirroredVertically);
+                var preview = identity
                     ? (Pixels: thumbnail, Width: previewWidth, Height: previewHeight)
-                    : ChatImageQuarterTurn.CopyBgra(thumbnail, previewWidth, previewHeight, turns, mirrorHorizontally: mirrored);
+                    : ChatImageQuarterTurn.CopyBgra(thumbnail, previewWidth, previewHeight, turns,
+                        mirrorHorizontally: mirrored, mirrorVertically: mirroredVertically);
                 var bitmap = new WriteableBitmap(preview.Width, preview.Height);
                 using (Stream pixels = bitmap.PixelBuffer.AsStream())
                     pixels.Write(preview.Pixels, 0, preview.Pixels.Length);
@@ -150,7 +160,10 @@ public sealed partial class ChatView
                 int outputHeight = (turns & 1) == 0 ? height : width;
                 details.Text = T($"{turns * 90}° clockwise · {outputWidth} × {outputHeight} px. The original is unchanged.",
                     $"{turns * 90}° in senso orario · {outputWidth} × {outputHeight} px. L’originale non cambia.");
-                dialog.IsPrimaryButtonEnabled = turns != 0 || mirrored;
+                if (identity && turns != 0)
+                    details.Text = T("These edits cancel each other. No copy is needed.",
+                        "Queste modifiche si annullano a vicenda. Non serve salvare una copia.");
+                dialog.IsPrimaryButtonEnabled = !identity;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

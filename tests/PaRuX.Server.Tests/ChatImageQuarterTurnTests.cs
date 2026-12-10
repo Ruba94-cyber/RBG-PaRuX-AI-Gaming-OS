@@ -42,6 +42,34 @@ public sealed class ChatImageQuarterTurnTests
         Assert.Equal(ChatImageQuarterTurn.CopyBgra(source, 3, 2, turns).Pixels, restored.Pixels);
     }
 
+    [Theory]
+    [InlineData(0, 3, 2, "456123")]
+    [InlineData(1, 2, 3, "635241")]
+    [InlineData(2, 3, 2, "321654")]
+    [InlineData(3, 2, 3, "142536")]
+    public void Mirroring_is_vertical_in_the_rotated_frame_and_reversible(
+        int turns, int width, int height, string order)
+    {
+        byte[] source = Pixels("123456");
+        var mirrored = ChatImageQuarterTurn.CopyBgra(source, 3, 2, turns, mirrorVertically: true);
+        Assert.Equal((width, height), (mirrored.Width, mirrored.Height));
+        Assert.Equal(Pixels(order), mirrored.Pixels);
+        Assert.Equal(Pixels("123456"), source);
+        Assert.Equal(ChatImageQuarterTurn.CopyBgra(source, 3, 2, turns).Pixels,
+            ChatImageQuarterTurn.CopyBgra(mirrored.Pixels, width, height, 0, mirrorVertically: true).Pixels);
+    }
+
+    [Fact]
+    public void Half_turn_and_both_mirror_axes_cancel_without_a_copy_offer()
+    {
+        byte[] source = Pixels("123456");
+        Assert.True(ChatImageQuarterTurn.IsIdentity(0, false, false));
+        Assert.True(ChatImageQuarterTurn.IsIdentity(2, true, true));
+        Assert.False(ChatImageQuarterTurn.IsIdentity(0, true, true));
+        Assert.False(ChatImageQuarterTurn.IsIdentity(2, false, true));
+        Assert.Equal(source, ChatImageQuarterTurn.CopyBgra(source, 3, 2, 2, mirrorHorizontally: true, mirrorVertically: true).Pixels);
+    }
+
     [Fact]
     public void Invalid_and_precancelled_requests_do_not_allocate_a_rotated_copy()
     {

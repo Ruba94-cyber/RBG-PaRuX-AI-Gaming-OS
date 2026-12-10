@@ -1,3 +1,14 @@
+## 2026-12-10 -- Mirror an image vertically inside normal Chat
+
+- This commit (base `195ff5a`) adds independent top-to-bottom mirroring
+  after rotation in the existing local image transform. Exact pixels
+  and alpha are remapped without resampling; toggles are reversible.
+  Cancelling transforms do not offer a save; confirmed saving still
+  creates a separate copy and keeps the original.
+- Fourteen explicitly named inert pixel/cancellation and existing
+  transform cases and seven plan contracts passed. Native WinUI,
+  codec and visual acceptance: NOT RUN.
+
 ## 2026-12-10 -- Support an explicit exact seed for Create Image
 
 - This commit (base `46bd92b`) accepts an optional positive Int64
