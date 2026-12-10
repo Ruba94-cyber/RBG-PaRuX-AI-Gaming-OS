@@ -81,7 +81,10 @@ public sealed class CSharpConversionDeclarationTests
                 { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString());
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE semantic_csharp_projection SET epoch=3 WHERE alias='fixture' AND epoch=4";
+            command.CommandText = "SELECT epoch FROM semantic_csharp_projection WHERE alias='fixture'";
+            long currentEpoch = Assert.IsType<long>(command.ExecuteScalar());
+            Assert.True(currentEpoch > 3);
+            command.CommandText = "UPDATE semantic_csharp_projection SET epoch=3 WHERE alias='fixture'";
             Assert.Equal(1, command.ExecuteNonQuery());
 
             var projected = new List<string>();
@@ -95,6 +98,8 @@ public sealed class CSharpConversionDeclarationTests
             var result = service.Search(new SemanticIndexSearchRequest { Query = "Fahrenheit", Aliases = new() { "fixture" } });
             Assert.Contains("implicit operator Fahrenheit", Assert.Single(result.RelevantSymbols));
             Assert.Equal(new SemanticIndexSymbolLocation(0, "fixture", file, 5), Assert.Single(result.SymbolLocations));
+            command.CommandText = "SELECT epoch FROM semantic_csharp_projection WHERE alias='fixture'";
+            Assert.Equal(currentEpoch, command.ExecuteScalar());
             projected.Clear();
             service.Sync(request);
             Assert.Empty(projected);

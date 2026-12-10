@@ -1,3 +1,12 @@
+## 2026-12-10 -- Index exact C# record parameter locations incrementally
+
+- This commit (base `4a09391`) adds a bounded C# record parameter
+  projection after existing declarations, retaining raw identifier
+  spelling and existing symbol identity during a same-source refresh.
+- Thirteen named direct Roslyn/SQLite cases and seven plan contracts
+  passed. The previous projection missed the exact symbol fixture.
+  Native Windows, LSP and the 50,000-file corpus: NOT RUN.
+
 ## 2026-12-10 -- Accept only an unambiguous update asset pair after the repository rename
 
 - This commit (base `bc4fa30`) binds the exact asset pair and pins

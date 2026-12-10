@@ -33,6 +33,7 @@ public static class CSharpDeclarationIndex
         var operators = new List<OperatorDeclarationSyntax>();
         List<EnumMemberDeclarationSyntax>? enumMembers = null;
         List<ConversionOperatorDeclarationSyntax>? conversions = null;
+        List<(SyntaxToken Record, SyntaxToken Parameter)>? recordParameters = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -70,6 +71,18 @@ public static class CSharpDeclarationIndex
                     if (result.Count == MaxDeclarations) return result;
                 }
                 continue;
+            }
+
+            if (declaration is RecordDeclarationSyntax { ParameterList: { } parameters } record)
+            {
+                foreach (ParameterSyntax parameter in parameters.Parameters)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if ((recordParameters?.Count ?? 0) == MaxDeclarations) break;
+                    if (!record.Identifier.IsMissing && !parameter.Identifier.IsMissing
+                        && record.Identifier.Span.Length + 1 + parameter.Identifier.Span.Length <= MaxSignatureCharacters)
+                        (recordParameters ??= new()).Add((record.Identifier, parameter.Identifier));
+                }
             }
 
             (SyntaxToken identifier, int end) = declaration switch
@@ -137,6 +150,19 @@ public static class CSharpDeclarationIndex
                 if (type.Length == 0 || type.Length + prefix.Length > MaxSignatureCharacters) continue;
                 // This is a declared syntax target, not a resolved type or a call-site inference.
                 Add(target, Signature(conversion, end, redactMemberDetails: true), prefix + type);
+            }
+        }
+        if (recordParameters is not null)
+        {
+            foreach (var (record, parameter) in recordParameters)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                // This is a declared positional parameter, not a claim about a
+                // compiler-generated property or semantic visibility. A qualified
+                // name cannot enter the older identifier-only CALLS heuristics.
+                Add(parameter, record.Text + "." + parameter.Text,
+                    record.ValueText + "." + parameter.ValueText);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
