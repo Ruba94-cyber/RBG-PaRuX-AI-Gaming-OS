@@ -1,3 +1,14 @@
+## 2026-12-10 -- Undo the latest storyboard prompt edit without reusing media
+
+- This commit (base `316493e`) adds explicit bilingual undo
+  for the most recent effective prompt edit in the same active
+  storyboard. It restores the prior text as a fresh revision.
+  Existing image, video and narration files stay untouched and
+  are not adopted by the new revision.
+- Fifteen named direct undo cases plus thirty-two lifecycle and
+  insertion regressions and seven plan contracts passed. C# syntax
+  parsed. Native WinUI and model/media generation: NOT RUN.
+
 ## 2026-12-10 -- Bind external streamed token usage to the exact reported completion
 
 - This commit (base `9c79dbe`) requires the same optional

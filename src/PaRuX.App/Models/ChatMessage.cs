@@ -83,6 +83,10 @@ namespace PaRuX.Models
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StorySceneInsertionReceipt? CharacterStoryInsertion { get; set; }
 
+        /// <summary>Exact prompt edit targeted by a text-only undo, never a new media authority.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? CharacterStoryPromptEditId { get; set; }
+
         /// <summary>Exact previous full revision explicitly retaining its still lineage after a motion-only edit.</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? CharacterStoryStillParentRevisionId { get; set; }
