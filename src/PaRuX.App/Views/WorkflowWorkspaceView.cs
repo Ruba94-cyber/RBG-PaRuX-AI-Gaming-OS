@@ -1891,6 +1891,11 @@ namespace PaRuX.Views
 
         private async Task RunAsync(WorkflowDto workflow)
         {
+            if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } reviewRoot
+                || workflow.Steps is not { Count: > 0 and <= WorkflowStepEditor.MaximumSteps } runSteps)
+                return;
+            string workflowId = workflow.Id;
+            int stepCount = runSteps.Count;
             var input = new TextBox { PlaceholderText = T("Optional {{input}} value", "Valore {{input}} facoltativo"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90 };
             AutomationProperties.SetAutomationId(input, "Workflows_RunInput_TextBox");
             var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -1948,6 +1953,21 @@ namespace PaRuX.Views
             }
             content.Children.Add(recoverable);
             content.Children.Add(message);
+            var stepCheckPanel = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
+            var stepToCheck = new ComboBox { Header = T("Queued step", "Passaggio accodato") };
+            var checkStep = new Button { Content = T("Check selected step", "Controlla il passaggio selezionato") };
+            var recordedStepStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(stepToCheck, "Workflows_ConfirmedRun_Step");
+            AutomationProperties.SetAutomationId(checkStep, "Workflows_ConfirmedRun_CheckStep");
+            AutomationProperties.SetAutomationId(recordedStepStatus, "Workflows_ConfirmedRun_Status");
+            AutomationProperties.SetLiveSetting(recordedStepStatus, AutomationLiveSetting.Polite);
+            for (int i = 0; i < stepCount; i++)
+                stepToCheck.Items.Add(T("Step ", "Passaggio ") + (i + 1));
+            if (stepToCheck.Items.Count > 0) stepToCheck.SelectedIndex = 0;
+            stepCheckPanel.Children.Add(stepToCheck);
+            stepCheckPanel.Children.Add(checkStep);
+            stepCheckPanel.Children.Add(recordedStepStatus);
+            content.Children.Add(stepCheckPanel);
             var scroll = new ScrollViewer
             {
                 Content = content, MaxHeight = 410, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
@@ -1961,7 +1981,7 @@ namespace PaRuX.Views
                 IsSecondaryButtonEnabled = false,
                 CloseButtonText = T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = XamlRoot
+                XamlRoot = reviewRoot
             };
             recoverable.Checked += (_, _) => dialog.DefaultButton = ContentDialogButton.Close;
             recoverable.Unchecked += (_, _) => dialog.DefaultButton = ContentDialogButton.Primary;
@@ -1973,6 +1993,50 @@ namespace PaRuX.Views
             bool busy = false;
             bool confirmed = false;
             bool legacy = false;
+            bool checkingStep = false;
+            long stepSelectionVersion = 0;
+            bool OwnsReview() => !closed && !reviewToken.IsCancellationRequested && IsLoaded
+                && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
+            stepToCheck.SelectionChanged += (_, _) =>
+            {
+                stepSelectionVersion++;
+                recordedStepStatus.Text = string.Empty;
+            };
+            checkStep.Click += async (_, _) =>
+            {
+                if (!OwnsReview() || !confirmed || checkingStep || session is null || submitted is null || stepToCheck.SelectedIndex < 0)
+                    return;
+                checkingStep = true;
+                checkStep.IsEnabled = false;
+                int index = stepToCheck.SelectedIndex;
+                long selection = stepSelectionVersion;
+                recordedStepStatus.Text = T("Checking recorded step status…", "Controllo dello stato registrato…");
+                try
+                {
+                    string? observed = await session.CheckStepAsync(submitted, index, reviewToken);
+                    if (!OwnsReview() || selection != stepSelectionVersion || stepToCheck.SelectedIndex != index) return;
+                    string? status = observed switch
+                    {
+                        AgentTaskStatus.Queued => T("Queued", "Accodato"),
+                        AgentTaskStatus.Waiting => T("Waiting", "In attesa"),
+                        AgentTaskStatus.Running => T("Running", "In corso"),
+                        AgentTaskStatus.Verifying => T("Verifying", "In verifica"),
+                        AgentTaskStatus.Blocked => T("Blocked", "Bloccato"),
+                        AgentTaskStatus.Failed => T("Failed", "Non riuscito"),
+                        AgentTaskStatus.Completed => T("Completed", "Completato"),
+                        AgentTaskStatus.Cancelled => T("Cancelled", "Annullato"),
+                        _ => null
+                    };
+                    recordedStepStatus.Text = status is null
+                        ? T("The original Core did not confirm this step’s status.", "Il Core originale non ha confermato lo stato del passaggio.")
+                        : T($"Step {index + 1}, recorded at this check: {status}.", $"Passaggio {index + 1}, stato registrato al controllo: {status}.");
+                }
+                finally
+                {
+                    checkingStep = false;
+                    if (OwnsReview()) checkStep.IsEnabled = true;
+                }
+            };
             async Task SendAsync(bool check)
             {
                 busy = true;
@@ -1987,10 +2051,11 @@ namespace PaRuX.Views
                 try
                 {
                     bool ok = session is not null && submitted is not null && await session.SendAsync(submitted, check, reviewToken);
-                    if (closed || reviewToken.IsCancellationRequested) return;
+                    if (!OwnsReview()) return;
                     if (ok)
                     {
                         confirmed = true;
+                        stepCheckPanel.Visibility = Visibility.Visible;
                         message.Text = T("Core confirmed the task graph was queued. This does not confirm that the tasks ran.",
                             "Core ha confermato l’accodamento del grafo. Questo non conferma che le attività siano state eseguite.");
                     }
@@ -2012,7 +2077,7 @@ namespace PaRuX.Views
             dialog.PrimaryButtonClick += async (_, args) =>
             {
                 args.Cancel = true;
-                if (busy || submitted is not null) return;
+                if (busy || submitted is not null || !OwnsReview()) return;
                 if (recoverable.IsChecked != true)
                 {
                     legacy = true;
@@ -2027,7 +2092,7 @@ namespace PaRuX.Views
                     return;
                 }
                 recoverable.IsEnabled = false;
-                submitted = new WorkflowQueueAttempt(workflow.Id, input.Text, workflow.Steps.Count);
+                submitted = new WorkflowQueueAttempt(workflowId, input.Text, stepCount);
                 // Cancel the automatic Primary close synchronously. Do not hold a
                 // dialog deferral while awaiting Core: Close remains available.
                 await SendAsync(check: false);
@@ -2035,7 +2100,7 @@ namespace PaRuX.Views
             dialog.SecondaryButtonClick += async (_, args) =>
             {
                 args.Cancel = true;
-                if (busy || confirmed || submitted is null) return;
+                if (busy || confirmed || submitted is null || !OwnsReview()) return;
                 await SendAsync(check: true);
             };
             void RetireReview()
@@ -2045,9 +2110,15 @@ namespace PaRuX.Views
                 lifetime.Cancel();
             }
             dialog.Closing += (_, _) => RetireReview();
+            RoutedEventHandler onUnloaded = (_, _) => RetireReview();
+            Unloaded += onUnloaded;
             ContentDialogResult resultOfDialog;
             try { resultOfDialog = await dialog.ShowAsync(); }
-            finally { RetireReview(); }
+            finally
+            {
+                RetireReview();
+                Unloaded -= onUnloaded;
+            }
             if (resultOfDialog != ContentDialogResult.Primary || !legacy) return;
             try
             {

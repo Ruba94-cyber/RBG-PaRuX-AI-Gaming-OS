@@ -1,3 +1,14 @@
+## 2026-12-10 -- Check one exact confirmed workflow step without repeating submission
+
+- This commit (base `26cc0a7`) freezes the confirmed ordered
+  task receipt for the exact submitted workflow version. A separate
+  explicit read asks the original attested Core for one selected
+  step and displays only its recorded lifecycle status. No run,
+  retry, polling or new persistence is introduced.
+- Five named step-status cases, five existing queue receipt cases
+  and seven plan contracts passed. Actual Core, native WinUI and
+  agent execution: NOT RUN.
+
 ## 2026-12-10 -- Recover stopped TV notification monitoring for the exact selection
 
 - This commit (base `e5bb2c9`) retires only the stopped current

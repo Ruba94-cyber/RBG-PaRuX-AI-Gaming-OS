@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using PaRuX.Contracts;
 using PaRuX.Server;
 
 namespace PaRuX.Services;
@@ -26,12 +28,20 @@ internal sealed class WorkflowQueueAttempt(string workflowId, string input, int 
 internal sealed class WorkflowQueueSession(
     WorkflowQueueIdentity original,
     Func<WorkflowQueueIdentity?> readIdentity,
-    Func<WorkflowQueueIdentity, WorkflowQueueAttempt, bool, CancellationToken, Task<WorkflowQueueSession.Receipt?>> send)
+    Func<WorkflowQueueIdentity, WorkflowQueueAttempt, bool, CancellationToken, Task<WorkflowQueueSession.Receipt?>> send,
+    Func<WorkflowQueueIdentity, string, CancellationToken, Task<WorkflowQueueSession.StepStatus?>>? readStep = null)
 {
     internal sealed record Receipt(string? Nonce, string? WorkflowId, List<string>? CreatedTaskIds);
+    internal sealed record StepStatus(string? Id, string? Status);
     private sealed record QueueRequest(string Nonce, string Input);
     private WorkflowQueueAttempt? _submitted;
+    private string[]? _confirmedTaskIds;
+    private bool _checkingStep;
     private readonly object _gate = new();
+    private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false, PropertyNameCaseInsensitive = false
+    };
 
     internal async Task<bool> SendAsync(WorkflowQueueAttempt attempt, bool check, CancellationToken ct)
     {
@@ -41,7 +51,7 @@ internal sealed class WorkflowQueueSession(
         {
             if (check)
             {
-                if (!ReferenceEquals(attempt, _submitted)) return false;
+                if (!ReferenceEquals(attempt, _submitted) || _confirmedTaskIds is not null) return false;
             }
             else
             {
@@ -54,17 +64,84 @@ internal sealed class WorkflowQueueSession(
         {
             if (ct.IsCancellationRequested || original != readIdentity()) return false;
             Receipt? receipt = await send(original, attempt, check, ct).ConfigureAwait(false);
-            return !ct.IsCancellationRequested && original == readIdentity() &&
-                receipt?.Nonce == attempt.Nonce && receipt.WorkflowId == attempt.WorkflowId &&
-                receipt.CreatedTaskIds is { Count: > 0 and <= 64 } ids && ids.Count == attempt.StepCount &&
-                ids.All(id => Guid.TryParseExact(id, "N", out var value) && value != Guid.Empty && id == value.ToString("N")) &&
-                ids.Distinct(StringComparer.Ordinal).Count() == ids.Count;
+            if (ct.IsCancellationRequested || original != readIdentity() || receipt?.Nonce != attempt.Nonce
+                || receipt.WorkflowId != attempt.WorkflowId || receipt.CreatedTaskIds is not { Count: > 0 and <= 64 } ids)
+                return false;
+            // Freeze the transport's ordered IDs once; the first valid receipt is immutable.
+            string[] copied = ids.ToArray();
+            if (copied.Length != attempt.StepCount || !copied.All(IsCanonicalTaskId)
+                || copied.Distinct(StringComparer.Ordinal).Count() != copied.Length)
+                return false;
+            lock (_gate)
+            {
+                if (_confirmedTaskIds is not null || ct.IsCancellationRequested) return false;
+                _confirmedTaskIds = copied;
+                return true;
+            }
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException
             or System.IO.IOException or System.Text.Json.JsonException or InvalidOperationException)
         {
             return false; // No request/credential/exception detail is displayed or logged here.
         }
+    }
+
+    internal async Task<string?> CheckStepAsync(WorkflowQueueAttempt attempt, int index, CancellationToken ct)
+    {
+        string taskId;
+        lock (_gate)
+        {
+            if (_checkingStep || !ReferenceEquals(attempt, _submitted)
+                || _confirmedTaskIds is not { } ids || index < 0 || index >= ids.Length)
+                return null;
+            taskId = ids[index];
+            _checkingStep = true;
+        }
+        try
+        {
+            if (ct.IsCancellationRequested || original != readIdentity()) return null;
+            StepStatus? observation = await (readStep ?? ReadStepAttestedAsync)(original, taskId, ct).ConfigureAwait(false);
+            return !ct.IsCancellationRequested && original == readIdentity() && observation?.Id == taskId
+                && observation.Status is { } status && AgentTaskStatus.All.Contains(status) ? status : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException
+            or System.IO.IOException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+        finally
+        {
+            lock (_gate) _checkingStep = false;
+        }
+    }
+
+    private static bool IsCanonicalTaskId(string? id) =>
+        Guid.TryParseExact(id, "N", out var value) && value != Guid.Empty && id == value.ToString("N");
+
+    private static HttpClient Attest(WorkflowQueueIdentity identity, int bodyLimit)
+    {
+        var peer = new ExpectedPeerIdentity(identity.ProcessId, identity.ProcessStartUtcTicks, identity.ImagePath);
+        return new HttpClient(AttestedLoopbackHttp.CreateHandler(
+            endpoint => endpoint.Port == identity.Endpoint.Port ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>(),
+            allowUnattestedWhenPlatformUnsupported: false))
+        {
+            Timeout = TimeSpan.FromSeconds(25),
+            MaxResponseContentBufferSize = bodyLimit
+        };
+    }
+
+    private static async Task<StepStatus?> ReadStepAttestedAsync(WorkflowQueueIdentity identity,
+        string taskId, CancellationToken ct)
+    {
+        if (!IsCanonicalTaskId(taskId)) return null;
+        using HttpClient http = Attest(identity, 256 * 1024);
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            new Uri(identity.Endpoint, "/api/v1/orchestrator/tasks/" + taskId));
+        request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
+        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode) return null;
+        // Project away goals, logs, progress narratives and results.
+        return await response.Content.ReadFromJsonAsync<StepStatus>(WireJson, ct).ConfigureAwait(false);
     }
 
     internal static async Task<Receipt?> SendAttestedAsync(WorkflowQueueIdentity identity,
@@ -79,14 +156,7 @@ internal sealed class WorkflowQueueSession(
         try { _ = new System.Text.UTF8Encoding(false, true).GetByteCount(attempt.Input); }
         catch (System.Text.EncoderFallbackException) { return null; }
 
-        var peer = new ExpectedPeerIdentity(identity.ProcessId, identity.ProcessStartUtcTicks, identity.ImagePath);
-        using var http = new HttpClient(AttestedLoopbackHttp.CreateHandler(
-            endpoint => endpoint.Port == identity.Endpoint.Port ? new[] { peer } : Array.Empty<ExpectedPeerIdentity>(),
-            allowUnattestedWhenPlatformUnsupported: false))
-        {
-            Timeout = TimeSpan.FromSeconds(25),
-            MaxResponseContentBufferSize = 8192
-        };
+        using HttpClient http = Attest(identity, 8192);
         // One operation per fresh attested handler; do not use the legacy workflow endpoint,
         // share a connection pool, send through a proxy, or follow redirects.
         string route = check ? "/queue-receipt" : "/recoverable-run";
@@ -98,7 +168,7 @@ internal sealed class WorkflowQueueSession(
         request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
         return response.IsSuccessStatusCode
-            ? await response.Content.ReadFromJsonAsync<Receipt>(cancellationToken: ct).ConfigureAwait(false)
+            ? await response.Content.ReadFromJsonAsync<Receipt>(WireJson, ct).ConfigureAwait(false)
             : null;
     }
 }
