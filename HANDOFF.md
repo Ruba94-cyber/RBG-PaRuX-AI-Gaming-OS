@@ -1,3 +1,14 @@
+## 2026-12-10 -- Specify the missing same-worker CUDA-to-DXGI acceptance evidence
+
+- This commit (base `6c7bdab`) records the precise missing
+  native observation and acceptance requirements. Core has only
+  boot-scoped DXGI IDs; the worker currently exposes ordinal/count
+  and cannot establish a physical match. Do not infer a PASS from
+  a disconnected fixture or external process snapshot.
+- Kept BIC-04 PARTIAL. Seven canonical plan contracts passed;
+  there is no new capture, routing code, driver call or physical
+  GPU validation.
+
 ## 2026-12-10 -- Keep 4B VRAM observations bound to the same terminal release
 
 - This commit (base `c7c7636`) requires the same release receipt
