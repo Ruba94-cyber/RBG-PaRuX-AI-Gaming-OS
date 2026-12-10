@@ -1,3 +1,17 @@
+## 2026-12-10 -- Distinguish a local source selection from a linked account
+
+- This commit (base `f44fc05`) updates bilingual local
+  source Settings labels. A selected path and prior read
+  are separate, and removing a local selection claims no
+  provider account disconnect or permission revocation.
+  It does not change the local integration API or authorize
+  provider access.
+- The targeted Settings C#/XAML contract passed after
+  failing on baseline, and seven linked plan contracts
+  passed. Two C# files parsed cleanly. Native Settings,
+  public app provisioning, live account linking and
+  provider revocation remain NOT RUN.
+
 ## 2026-12-10 -- Separate saved phone grants from pairing status
 
 - This commit (base `326373f`) distinguishes a saved

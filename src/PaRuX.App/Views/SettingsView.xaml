@@ -479,11 +479,11 @@
 
             <!-- ==================== Your PC apps ==================== -->
             <StackPanel Spacing="{StaticResource PaRuXSpaceS}" Tag="Your PC apps">
-                <TextBlock Text="APPS ON THIS PC" loc:Loc.ItText="APP SU QUESTO PC" Style="{StaticResource PaRuXSectionHeaderTextStyle}" Margin="4,0,0,0" />
+                <TextBlock Text="LOCAL SOURCES ON THIS PC" loc:Loc.ItText="FONTI LOCALI SU QUESTO PC" Style="{StaticResource PaRuXSectionHeaderTextStyle}" Margin="4,0,0,0" />
                 <Border Style="{StaticResource PaRuXCardStyle}">
                     <StackPanel>
                         <TextBlock
-                            Text="PaRuX can answer from the apps you already use - your notes, your mail, your calendar, your bookmarks - by reading their files on this PC. Nothing is connected until you connect it, every source is read-only, each one is limited to the single folder or file you choose, and every answer cites the file it came from. Connecting a source sends nothing anywhere: the reading happens here." loc:Loc.ItText="PaRuX può rispondere usando le app che già usi (note, posta, calendario, segnalibri) leggendone i file su questo PC. Nulla è collegato finché non lo colleghi tu, ogni fonte è di sola lettura, ciascuna è limitata alla singola cartella o al singolo file che scegli e ogni risposta cita il file da cui proviene. Collegare una fonte non invia nulla da nessuna parte: la lettura avviene qui."
+                            Text="Choose a local folder or file for read-only access. A saved selection does not mean the files are available or have been read. Selecting or removing a source here does not link an online account or revoke its permissions." loc:Loc.ItText="Scegli una cartella o un file locale da usare in sola lettura. Una selezione salvata non significa che i file siano disponibili o che siano stati letti. Selezionare o rimuovere una fonte qui non collega un account online né ne revoca i permessi."
                             TextWrapping="Wrap"
                             Style="{StaticResource PaRuXCaptionTextStyle}" />
 

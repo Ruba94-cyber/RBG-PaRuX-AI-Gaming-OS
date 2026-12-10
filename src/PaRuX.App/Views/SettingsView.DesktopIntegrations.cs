@@ -13,12 +13,12 @@ using Windows.Storage.Pickers;
 namespace PaRuX.Views
 {
     /// <summary>
-    /// The "Apps on this PC" settings card, built in code because it is a list whose rows depend on
+    /// The local sources settings card, built in code because it is a list whose rows depend on
     /// what is actually installed - a fixed XAML list of every supported app would show a user
     /// entries for four things they do not have.
     ///
     /// Each row leads with what PaRuX would read, in the app's own terms, <em>before</em> the button
-    /// that connects it. Consent given after reading "Markdown notes in your vault, including
+    /// that selects it. Consent given after reading "Markdown notes in your vault, including
     /// sub-folders" is consent; consent given to "Connect Obsidian?" is a guess.
     /// </summary>
     public sealed partial class SettingsView
@@ -45,19 +45,21 @@ namespace PaRuX.Views
             if (DesktopIntegrationsList == null) return;
             DesktopIntegrationsList.Children.Clear();
 
-            int connected = statuses.Count(s => s.Connected);
+            // The wire flag means a local path was saved, not an available
+            // source or linked provider account.
+            int selected = statuses.Count(s => s.Connected);
             int detected = statuses.Count(s => s.Detected && !s.Connected);
             if (DesktopIntegrationsStatusText != null)
             {
-                DesktopIntegrationsStatusText.Text = connected == 0
-                    ? (detected == 0
-                        ? T("Nothing connected. Choose a folder below to connect an app.", "Nulla è collegato. Scegli una cartella qui sotto per collegare un'app.")
-                        : (detected == 1 ? T("1 app found on this PC and not connected.", "1 app trovata su questo PC e non collegata.") : T($"{detected} apps found on this PC and not connected.", $"{detected} app trovate su questo PC e non collegate.")))
-                    : connected + T(" connected", " collegata") + (detected > 0 ? ", " + detected + T(" more found on this PC.", " altre trovate su questo PC.") : ".");
+                DesktopIntegrationsStatusText.Text = selected == 0 && detected == 0
+                    ? T("No local sources selected.", "Nessuna fonte locale selezionata.")
+                    : T($"Selected local sources: {selected}.", $"Fonti locali selezionate: {selected}.")
+                        + (detected > 0
+                            ? T($" Other local sources found: {detected}.", $" Altre fonti locali trovate: {detected}.")
+                            : string.Empty);
             }
 
-            // Connected first, then what was found, then the rest: the list should open on what the
-            // user has already decided rather than on a catalogue.
+            // Saved selections first, then detected sources, then the rest.
             foreach (DesktopIntegrationStatus status in statuses
                 .OrderByDescending(s => s.Connected)
                 .ThenByDescending(s => s.Detected)
@@ -81,7 +83,7 @@ namespace PaRuX.Views
             });
             heading.Children.Add(new TextBlock
             {
-                Text = status.Connected ? T("Connected", "Collegata") : status.Detected ? T("Found on this PC", "Trovata su questo PC") : status.Kind,
+                Text = status.Connected ? T("Local source selected", "Fonte locale selezionata") : status.Detected ? T("Found on this PC", "Trovata su questo PC") : status.Kind,
                 Style = (Style)Application.Current.Resources["PaRuXSubtleCaptionStyle"],
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -99,9 +101,9 @@ namespace PaRuX.Views
             {
                 panel.Children.Add(new TextBlock
                 {
-                    Text = T("Reading: ", "Lettura: ") + status.ConnectedPath
+                    Text = T("Selected path: ", "Percorso selezionato: ") + status.ConnectedPath
                         + (status.LastReadUtc.HasValue
-                            ? "  ·  " + status.LastItemCount + T(" items at ", " elementi in ")
+                            ? T("  ·  Last read: ", "  ·  Ultima lettura: ") + status.LastItemCount + T(" items at ", " elementi alle ")
                               + status.LastReadUtc.Value.ToLocalTime().ToString("g")
                             : string.Empty),
                     TextWrapping = TextWrapping.Wrap,
@@ -142,7 +144,7 @@ namespace PaRuX.Views
                 preview.Click += async (_, _) => await PreviewDesktopIntegrationAsync(id, status.DisplayName);
                 buttons.Children.Add(preview);
 
-                var disconnect = new Button { Content = T("Disconnect", "Disconnetti") };
+                var disconnect = new Button { Content = T("Remove local selection", "Rimuovi selezione locale") };
                 disconnect.Click += async (_, _) => await DisconnectDesktopIntegrationAsync(id);
                 buttons.Children.Add(disconnect);
             }
@@ -152,7 +154,7 @@ namespace PaRuX.Views
                 {
                     var connect = new Button
                     {
-                        Content = T("Connect", "Collega"),
+                        Content = T("Use local source", "Usa fonte locale"),
                         Style = (Style)Application.Current.Resources["AccentButtonStyle"]
                     };
                     connect.Click += async (_, _) => await ConnectDesktopIntegrationAsync(id, null);
