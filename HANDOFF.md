@@ -1,3 +1,13 @@
+## 2026-12-10 -- Bind single-model speed evidence to the exact selected file
+
+- This commit (base `78cae35`) carries only the exact managed
+  basename and verified publisher pin out of the measured
+  observation. The same key with changed bytes cannot display
+  a speed. Requests, native loading and AUTO are unchanged.
+- Ten named direct Roslyn checks and seven plan contracts passed.
+  Live HTTP endpoint, Windows workload measurement and WinUI:
+  NOT RUN.
+
 ## 2026-12-10 -- Open the exact speech setup destination from Model Hub
 
 - This commit (base `6304eff`) opens manual file verification

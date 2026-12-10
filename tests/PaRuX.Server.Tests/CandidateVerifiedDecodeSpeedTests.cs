@@ -73,6 +73,18 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         Assert.Equal(Now.AddMinutes(-1), result.RecordedUtc);
         Assert.Equal(CandidateTextPerformanceWorkload.Id, result.WorkloadId);
         Assert.Equal(CandidateTextPerformanceWorkload.Version, result.WorkloadVersion);
+        Assert.Equal(FileName, result.ManagedFileName);
+        Assert.True(result.ReviewedPublisherPin.Matches(_provenance.ExpectedSha256, _provenance.SizeBytes));
+        var web = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var json = System.Text.Json.JsonSerializer.Serialize(new { status = "measured", observation = result }, web);
+        Assert.DoesNotContain(_root, json, StringComparison.Ordinal);
+        var cardReply = System.Text.Json.JsonSerializer.Deserialize<PaRuX.Services.DiscoverSpeedRead>(json, web);
+        Assert.NotNull(cardReply);
+        var card = new PaRuX.Services.DiscoverSpeedTarget(_candidate.Key,
+            new(FileName, ModelPath, _provenance.SizeBytes, _provenance.FileLastWriteUtc),
+            _candidate.RepoId, _candidate.Revision, _candidate.RepoFilePath, _candidate.PinnedUrl, _provenance.ExpectedSha256!);
+        Assert.True(PaRuX.Services.ModelDiscoverPolicy.IsVerifiedSpeedFor(card, cardReply, Now));
+        Assert.False(PaRuX.Services.ModelDiscoverPolicy.IsVerifiedSpeedFor(card with { Sha256 = new string('e', 64) }, cardReply, Now));
         Assert.Equal(ModelPath, _runtime.ResolvedPath);
     }
 

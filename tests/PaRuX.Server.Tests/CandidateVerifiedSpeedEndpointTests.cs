@@ -93,9 +93,14 @@ public sealed class CandidateVerifiedSpeedEndpointTests : IClassFixture<ApiSecur
         using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal("measured", payload.RootElement.GetProperty("status").GetString());
         JsonElement observation = payload.RootElement.GetProperty("observation");
-        Assert.Equal(new[] { "candidateKey", "decodeTokensPerSecond", "recordedUtc", "workloadId", "workloadVersion" },
+        Assert.Equal(new[] { "candidateKey", "decodeTokensPerSecond", "managedFileName", "recordedUtc", "reviewedPublisherPin", "workloadId", "workloadVersion" },
             observation.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
         Assert.Equal(_key, observation.GetProperty("candidateKey").GetString());
+        Assert.Equal(FileName, observation.GetProperty("managedFileName").GetString());
+        JsonElement pin = observation.GetProperty("reviewedPublisherPin");
+        Assert.Equal(new[] { "sha256", "sizeBytes" }, pin.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(_digest, pin.GetProperty("sha256").GetString());
+        Assert.Equal(_size, pin.GetProperty("sizeBytes").GetInt64());
         Assert.Equal(100d, observation.GetProperty("decodeTokensPerSecond").GetDouble());
         Assert.Equal(_recordedUtc, observation.GetProperty("recordedUtc").GetDateTime());
         Assert.Equal(1, _runtime.Calls);

@@ -53,7 +53,8 @@ internal sealed class CandidateEvidenceIdentityReadLease(CandidateEvidenceIdenti
 
 /// <summary>A fixed local workload observation, not a quality score or permission to activate a model.</summary>
 internal sealed record CandidateDecodeSpeedObservation(string CandidateKey, double DecodeTokensPerSecond,
-    DateTime RecordedUtc, string WorkloadId, int WorkloadVersion);
+    DateTime RecordedUtc, string WorkloadId, int WorkloadVersion, string ManagedFileName,
+    CandidateUtilityReviewedPublisherPin ReviewedPublisherPin);
 
 /// <summary>Internal producer boundary and fail-closed policy for Candidate evidence.</summary>
 internal sealed partial class CandidateEvidenceService
@@ -191,7 +192,8 @@ internal sealed partial class CandidateEvidenceService
                         && item.Unit == CandidatePerformanceMetric.TokensPerSecondUnit);
                     if (decode is null || !double.IsFinite(decode.Value) || decode.Value <= 0) return null;
                     return new CandidateDecodeSpeedObservation(expected.CandidateKey, decode.Value,
-                        latest.RecordedUtc, latest.WorkloadId, latest.WorkloadVersion);
+                        latest.RecordedUtc, latest.WorkloadId, latest.WorkloadVersion,
+                        lease.Identity.ManagedFileName, new(lease.Identity.LocalSha256, lease.Identity.SizeBytes));
                 });
             }
         }

@@ -67,7 +67,11 @@ public sealed record DiscoverSpeedTarget(string CandidateKey, DiscoverLocalFile 
     string Revision, string RepoFilePath, string PinnedUrl, string Sha256);
 
 public sealed record DiscoverSpeedObservation(string CandidateKey, double DecodeTokensPerSecond,
-    DateTime RecordedUtc, string WorkloadId, int WorkloadVersion);
+    DateTime RecordedUtc, string WorkloadId, int WorkloadVersion)
+{
+    public string? ManagedFileName { get; init; }
+    public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
+}
 
 public sealed record DiscoverSpeedRead(string Status, DiscoverSpeedObservation? Observation = null);
 
@@ -270,8 +274,11 @@ public static class ModelDiscoverPolicy
     public static bool IsVerifiedSpeedFor(DiscoverSpeedTarget target, DiscoverSpeedRead result, DateTime checkedUtc)
         => result.Status == "measured" && result.Observation is { } observation
             && observation.CandidateKey == target.CandidateKey
+            && string.Equals(observation.ManagedFileName, target.LocalFile.FileName, StringComparison.Ordinal)
+            && observation.ReviewedPublisherPin is { } reviewed && reviewed.IsValid()
+            && reviewed.Matches(target.Sha256, target.LocalFile.SizeBytes)
             && double.IsFinite(observation.DecodeTokensPerSecond) && observation.DecodeTokensPerSecond > 0
-            && observation.RecordedUtc.Kind == DateTimeKind.Utc
+            && checkedUtc.Kind == DateTimeKind.Utc && observation.RecordedUtc.Kind == DateTimeKind.Utc
             && observation.RecordedUtc > DateTime.UnixEpoch && observation.RecordedUtc <= checkedUtc
             && observation.WorkloadId == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
             && observation.WorkloadVersion == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion;

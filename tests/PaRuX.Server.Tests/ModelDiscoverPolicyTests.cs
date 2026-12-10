@@ -361,8 +361,14 @@ public sealed class ModelDiscoverPolicyTests
         DateTime now = new(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc);
         var valid = new DiscoverSpeedObservation(target.CandidateKey, 52.3, now.AddMinutes(-1),
             CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
-            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion);
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion)
+        {
+            ManagedFileName = target.LocalFile.FileName,
+            ReviewedPublisherPin = new(target.Sha256, target.LocalFile.SizeBytes)
+        };
         Assert.True(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", valid), now));
+        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", valid),
+            DateTime.SpecifyKind(now, DateTimeKind.Unspecified)));
         Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("unavailable", valid), now));
         Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured"), now));
         foreach (DiscoverSpeedObservation rejected in new[]
@@ -376,6 +382,37 @@ public sealed class ModelDiscoverPolicyTests
             valid with { DecodeTokensPerSecond = 0 },
         })
             Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", rejected), now));
+    }
+
+    [Theory]
+    [InlineData("missing receipt")]
+    [InlineData("wrong same-key hash")]
+    [InlineData("wrong same-key size")]
+    [InlineData("alias basename")]
+    [InlineData("absolute file")]
+    public void Same_candidate_speed_requires_exact_returned_bytes_and_basename(string change)
+    {
+        var (entry, model, candidate) = SpeedFixture();
+        DiscoverSpeedTarget target = Assert.IsType<DiscoverSpeedTarget>(
+            ModelDiscoverPolicy.BindVerifiedSpeed(entry, [model], [candidate]));
+        DateTime now = new(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc);
+        var valid = new DiscoverSpeedObservation(target.CandidateKey, 52.3, now.AddMinutes(-1),
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion)
+        {
+            ManagedFileName = target.LocalFile.FileName,
+            ReviewedPublisherPin = new(target.Sha256, target.LocalFile.SizeBytes)
+        };
+        var changed = change switch
+        {
+            "missing receipt" => valid with { ManagedFileName = null, ReviewedPublisherPin = null },
+            "wrong same-key hash" => valid with { ReviewedPublisherPin = new(new string('e', 64), target.LocalFile.SizeBytes) },
+            "wrong same-key size" => valid with { ReviewedPublisherPin = new(target.Sha256, target.LocalFile.SizeBytes + 1) },
+            "alias basename" => valid with { ManagedFileName = valid.ManagedFileName!.ToUpperInvariant() },
+            "absolute file" => valid with { ManagedFileName = target.LocalFile.FilePath },
+            _ => throw new InvalidOperationException()
+        };
+        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", changed), now));
     }
 
     private static (DiscoverEntry Entry, ManagedModelInfo Model, ModelDiscoveryCandidate Candidate) SpeedFixture()
