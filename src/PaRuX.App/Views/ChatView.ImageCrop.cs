@@ -26,7 +26,7 @@ public sealed partial class ChatView
     private async Task ShowChatImageCropAsync(Conversation owner, ChatAttachment source)
     {
         ChatSession session = ChatSession.Current;
-        if (session.IsBusy || !session.CanEditChatMedia(owner, source) || !IsChatCropSource(source) || XamlRoot == null) return;
+        if (session.IsBusy || !session.CanEditChatMedia(owner, source) || !IsChatCropSource(source) || XamlRoot is not { } root) return;
         string selectedPath = source.LocalPath;
         try
         {
@@ -51,7 +51,7 @@ public sealed partial class ChatView
             var provider = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                 new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
             byte[] original = provider.DetachPixelData();
-            if (original.Length != width * height * 4 || !session.CanEditChatMedia(owner, source) || XamlRoot == null)
+            if (original.Length != width * height * 4 || !CanEditSelection())
                 return;
 
             double factor = Math.Min(1, Math.Min(440.0 / width, 310.0 / height));
@@ -100,6 +100,11 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(oval, "Chat_ImageCrop_Oval");
             var lasso = new CheckBox { Content = T("Freehand lasso (AI edit only)", "Lazo a mano libera (solo modifica IA)") };
             AutomationProperties.SetAutomationId(lasso, "Chat_ImageCrop_Lasso");
+            var moveSelection = new CheckBox { Content = T("Move the selected area", "Sposta l’area selezionata"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(moveSelection, "Chat_ImageCrop_MoveSelection");
+            AutomationProperties.SetHelpText(moveSelection,
+                T("Outside Gaming Mode, check this to drag the crop without resizing it, or use the arrow keys here to move it by one source pixel.",
+                    "Fuori dalla modalità Gaming, attiva questa opzione per trascinare il ritaglio senza ridimensionarlo, oppure usa qui le frecce per spostarlo di un pixel originale."));
             var info = new TextBlock
             {
                 Text = T("Drag to choose a region. A new copy stays in this chat; the original is untouched.",
@@ -133,10 +138,11 @@ public sealed partial class ChatView
                 content.Children.Add(oval);
                 content.Children.Add(lasso);
             }
+            content.Children.Add(moveSelection);
             content.Children.Add(exact);
             var dialog = new ContentDialog
             {
-                XamlRoot = XamlRoot, Title = T("Select image area", "Seleziona un’area dell’immagine"),
+                XamlRoot = root, Title = T("Select image area", "Seleziona un’area dell’immagine"),
                 Content = new ScrollViewer { Content = content, MaxHeight = 490 },
                 PrimaryButtonText = T("Save cropped copy", "Salva copia ritagliata"),
                 SecondaryButtonText = T("Local AI edit", "Modifica con IA locale"), IsSecondaryButtonEnabled = false,
@@ -145,7 +151,7 @@ public sealed partial class ChatView
             };
             uint? pointerId = null;
             Point origin = default;
-            ChatImageCropBounds? selected = null;
+            ChatImageCropBounds? selected = null, rectangleAtPress = null;
             bool updatingFields = false, lassoAtPress = false, overflow = false;
             var trace = new List<ChatImageLassoPoint>();
             ChatImageLassoPoint[]? reviewedLasso = null;
@@ -154,8 +160,7 @@ public sealed partial class ChatView
                 button.IsEnabled = area.HasValue;
                 button.Click += (_, _) =>
                 {
-                    if (area is null || pointerId.HasValue || oval.IsChecked == true || lasso.IsChecked == true
-                        || GamingManager.Current.IsActive || !session.CanEditChatMedia(owner, source, selectedPath)) return;
+                    if (area is null || pointerId.HasValue || !CanMoveSelection()) return;
                     SetFields(area);
                     Select(ReadFields());
                 };
@@ -165,16 +170,34 @@ public sealed partial class ChatView
                 {
                     if (!updatingFields && !pointerId.HasValue && lasso.IsChecked != true) Select(ReadFields());
                 };
-            oval.Checked += (_, _) => Select(selected);
+            moveSelection.Checked += (_, _) => Select(selected);
+            moveSelection.Unchecked += (_, _) => Select(selected);
+            moveSelection.PreviewKeyDown += (_, e) =>
+            {
+                if (moveSelection.IsChecked != true || pointerId.HasValue || selected is not { } current
+                    || !CanMoveSelection()) return;
+                (int dx, int dy) = e.Key switch
+                {
+                    Windows.System.VirtualKey.Left => (-1, 0), Windows.System.VirtualKey.Right => (1, 0),
+                    Windows.System.VirtualKey.Up => (0, -1), Windows.System.VirtualKey.Down => (0, 1),
+                    _ => (0, 0)
+                };
+                if (dx == 0 && dy == 0) return;
+                SetFields(ChatImageCropGeometry.MovePixels(width, height, current, dx, dy));
+                Select(ReadFields());
+                e.Handled = true;
+            };
+            oval.Checked += (_, _) => { moveSelection.IsChecked = false; Select(selected); };
             oval.Unchecked += (_, _) => Select(selected);
             lasso.Checked += (_, _) => SwitchLasso(true);
             lasso.Unchecked += (_, _) => SwitchLasso(false);
             canvas.PointerPressed += (_, e) =>
             {
-                if (pointerId.HasValue || !canvas.CapturePointer(e.Pointer)) return;
+                if (pointerId.HasValue || !CanEditSelection() || !canvas.CapturePointer(e.Pointer)) return;
                 pointerId = e.Pointer.PointerId;
                 origin = Clamp(e.GetCurrentPoint(canvas).Position);
                 lassoAtPress = lasso.IsChecked == true;
+                rectangleAtPress = StillMoving() ? selected : null;
                 if (lassoAtPress)
                 {
                     ClearLasso();
@@ -186,7 +209,15 @@ public sealed partial class ChatView
             };
             canvas.PointerMoved += (_, e) =>
             {
-                if (pointerId != e.Pointer.PointerId || lassoAtPress != (lasso.IsChecked == true)) return;
+                if (pointerId != e.Pointer.PointerId) return;
+                if (!ObservesOriginalSelection() || lassoAtPress != (lasso.IsChecked == true)
+                    || (rectangleAtPress.HasValue && !StillMoving()))
+                {
+                    pointerId = null;
+                    canvas.ReleasePointerCapture(e.Pointer);
+                    RestoreUncommittedSelection();
+                    return;
+                }
                 Point end = Clamp(e.GetCurrentPoint(canvas).Position);
                 if (lassoAtPress) TraceLasso(end);
                 else Update(end);
@@ -195,12 +226,18 @@ public sealed partial class ChatView
             {
                 if (pointerId != e.Pointer.PointerId) return;
                 Point end = Clamp(e.GetCurrentPoint(canvas).Position);
-                bool sameMode = lassoAtPress == (lasso.IsChecked == true);
+                bool sameMode = CanEditSelection() && lassoAtPress == (lasso.IsChecked == true)
+                    && (!rectangleAtPress.HasValue || StillMoving());
                 if (sameMode && lassoAtPress) TraceLasso(end);
                 else if (sameMode) Update(end);
                 pointerId = null;
                 canvas.ReleasePointerCapture(e.Pointer);
-                if (!sameMode) { ClearLasso(); SetFields(null); Select(null); return; }
+                if (!sameMode)
+                {
+                    RestoreUncommittedSelection();
+                    return;
+                }
+                rectangleAtPress = null;
                 if (lassoAtPress)
                 {
                     if (!overflow && ChatImageRegionPixels.LassoBounds(width, height, trace) is { } bounds)
@@ -220,16 +257,14 @@ public sealed partial class ChatView
             {
                 if (pointerId != e.Pointer.PointerId) return;
                 pointerId = null;
-                ClearLasso();
-                SetFields(null);
-                Select(null);
+                RestoreUncommittedSelection();
             };
 
             ContentDialogResult choice = await dialog.ShowAsync();
             ChatImageCropBounds? reviewed = lasso.IsChecked == true && reviewedLasso is not null
                 ? ChatImageRegionPixels.LassoBounds(width, height, reviewedLasso) : ReadFields();
             if (pointerId.HasValue || reviewed is not { } area
-                || (lasso.IsChecked == true && reviewedLasso is null) || !session.CanEditChatMedia(owner, source, selectedPath)) return;
+                || (lasso.IsChecked == true && reviewedLasso is null) || !CanEditSelection()) return;
             if (choice == ContentDialogResult.Secondary)
             {
                 await EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area, oval.IsChecked == true, reviewedLasso);
@@ -249,8 +284,33 @@ public sealed partial class ChatView
                 ShowTransientStatus(T("The crop was not added to this chat.", "Il ritaglio non è stato aggiunto alla chat."));
 
             Point Clamp(Point point) => new(Math.Clamp(point.X, 0, previewWidth), Math.Clamp(point.Y, 0, previewHeight));
-            void Update(Point end) =>
-                Select(ChatImageCropGeometry.Map(width, height, previewWidth, previewHeight, origin.X, origin.Y, end.X, end.Y));
+            // Pointer moves use observations only; chat attachment membership is
+            // checked at gesture admission/commit and again before explicit save.
+            bool ObservesOriginalSelection() => ReferenceEquals(ChatSession.Current, session)
+                && ReferenceEquals(session.Conversation, owner) && ReferenceEquals(XamlRoot, root)
+                && string.Equals(source.LocalPath, selectedPath, StringComparison.Ordinal);
+
+            bool CanEditSelection() => ObservesOriginalSelection() && session.CanEditChatMedia(owner, source, selectedPath);
+
+            bool CanMoveSelection() => oval.IsChecked != true && lasso.IsChecked != true
+                && !GamingManager.Current.IsActive && CanEditSelection();
+
+            bool StillMoving() => moveSelection.IsChecked == true && oval.IsChecked != true && lasso.IsChecked != true
+                && !GamingManager.Current.IsActive;
+
+            void RestoreUncommittedSelection()
+            {
+                ChatImageCropBounds? originalRectangle = rectangleAtPress;
+                rectangleAtPress = null;
+                ClearLasso();
+                SetFields(originalRectangle);
+                Select(originalRectangle);
+            }
+
+            void Update(Point end) => Select(rectangleAtPress is { } area
+                ? ChatImageCropGeometry.MoveFromPreview(width, height, previewWidth, previewHeight, area,
+                    origin.X, origin.Y, end.X, end.Y)
+                : ChatImageCropGeometry.Map(width, height, previewWidth, previewHeight, origin.X, origin.Y, end.X, end.Y));
 
             void ClearLasso()
             {
@@ -264,7 +324,11 @@ public sealed partial class ChatView
 
             void SwitchLasso(bool next)
             {
-                if (next) oval.IsChecked = false;
+                if (next)
+                {
+                    moveSelection.IsChecked = false;
+                    oval.IsChecked = false;
+                }
                 oval.IsEnabled = !next;
                 exact.Visibility = next ? Visibility.Collapsed : Visibility.Visible;
                 ClearLasso();
@@ -335,6 +399,9 @@ public sealed partial class ChatView
                 bool useOval = !useLasso && oval.IsChecked == true;
                 foreach (var (button, presetArea) in presets)
                     button.IsEnabled = presetArea.HasValue && !pointerId.HasValue && !useOval && !useLasso;
+                // Keep the checked state while its own pointer move is active.
+                moveSelection.IsEnabled = area.HasValue && !useOval && !useLasso
+                    && !pointerId.HasValue && !GamingManager.Current.IsActive;
                 border.Visibility = area.HasValue && !useOval && !useLasso ? Visibility.Visible : Visibility.Collapsed;
                 ovalBorder.Visibility = area.HasValue && useOval ? Visibility.Visible : Visibility.Collapsed;
                 lassoBorder.Visibility = area.HasValue && useLasso ? Visibility.Visible : Visibility.Collapsed;

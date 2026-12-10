@@ -26,6 +26,30 @@ internal static class ChatImageCropGeometry
         return new(x, y, (int)Math.Ceiling(right) - x, (int)Math.Ceiling(bottom) - y);
     }
 
+    // A move operates on the original reviewed rectangle; it cannot change the
+    // selected pixel width/height even when the preview or image edge clamps it.
+    internal static ChatImageCropBounds? MoveFromPreview(int width, int height, int previewWidth, int previewHeight,
+        ChatImageCropBounds area, double x0, double y0, double x1, double y1)
+    {
+        if (!IsInside(width, height, area) || previewWidth <= 0 || previewHeight <= 0
+            || !double.IsFinite(x0) || !double.IsFinite(y0) || !double.IsFinite(x1) || !double.IsFinite(y1))
+            return null;
+        int dx = (int)Math.Round((Math.Clamp(x1, 0, previewWidth) - Math.Clamp(x0, 0, previewWidth)) * width / previewWidth,
+            MidpointRounding.AwayFromZero);
+        int dy = (int)Math.Round((Math.Clamp(y1, 0, previewHeight) - Math.Clamp(y0, 0, previewHeight)) * height / previewHeight,
+            MidpointRounding.AwayFromZero);
+        return MovePixels(width, height, area, dx, dy);
+    }
+
+    internal static ChatImageCropBounds? MovePixels(int width, int height, ChatImageCropBounds area, int dx, int dy)
+    {
+        if (!IsInside(width, height, area)) return null;
+        return area with {
+            X = (int)Math.Clamp((long)area.X + dx, 0, width - area.Width),
+            Y = (int)Math.Clamp((long)area.Y + dy, 0, height - area.Height)
+        };
+    }
+
     // Largest exact ratio representable in whole source pixels. On odd remainders,
     // the left/top margins use floor, so the two margins differ by at most one pixel.
     internal static ChatImageCropBounds? CenteredAspect(int width, int height, int ratioWidth, int ratioHeight)

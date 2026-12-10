@@ -1,3 +1,15 @@
+## 2026-12-10 -- Reposition the exact crop rectangle from normal Chat
+
+- This commit (base `7a1e7df`) adds explicit drag and one-source-pixel
+  nudge for a rectangular selection, preserving dimensions and
+  proportions. Pointer movement does not scan chat history. Admission,
+  completion and save recheck exact attachment ownership. Interrupted
+  movement restores the starting selection; ordinary crop behavior in
+  Gaming is unchanged. Saving a copy still requires an explicit action.
+- Fifteen explicitly named geometry, copy and existing crop regression
+  cases and seven plan contracts passed. Native WinUI mouse, keyboard,
+  touch and PNG encoding checks: NOT RUN.
+
 ## 2026-12-10 -- Expand the explicit Corporate Activity Log review window
 
 - This commit (base `f13d0ab`) displays up to 100 recent entries from
