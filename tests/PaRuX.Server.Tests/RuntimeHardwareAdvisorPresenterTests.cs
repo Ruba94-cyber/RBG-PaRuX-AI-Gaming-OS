@@ -127,6 +127,25 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
         Assert.DoesNotContain("Optimize for this PC", text);
     }
 
+    [Theory]
+    [InlineData(null, 1200, false)]
+    [InlineData("unrecognized", 1200, false)]
+    [InlineData("nvidia-device-telemetry", -1, false)]
+    [InlineData("nvidia-device-telemetry", 0, true)]
+    [InlineData("windows-system-dedicated-usage", 1200, true)]
+    public void Whole_adapter_usage_is_shown_only_for_observed_numbers_and_not_as_model_usage(
+        string? source, int used, bool shown)
+    {
+        var hardware = NvidiaHardware();
+        hardware.TextLoad = new RuntimeTextLoadReport { VramUsedMib = used, VramUsedSource = source };
+
+        string en = RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: false);
+        string it = RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: true);
+
+        Assert.Equal(shown, en.Contains("does not identify its active adapter", StringComparison.Ordinal));
+        Assert.Equal(shown, it.Contains("non identifica il suo adattatore attivo", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Historical_speed_does_not_claim_current_gpu_use_or_a_best_fit()
     {

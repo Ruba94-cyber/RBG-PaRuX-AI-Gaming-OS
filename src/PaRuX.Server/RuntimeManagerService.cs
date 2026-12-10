@@ -66,19 +66,30 @@ public sealed class RuntimeManagerService
     /// not 0, so a consumer never mistakes "no data" for "card full" (or the reverse).
     /// </summary>
     internal async Task<int?> ResolveVramFreeMibAsync(
+        RuntimeManagerStatus status, long systemRamTotalBytes, CancellationToken ct) =>
+        (await ResolveDedicatedVramAsync(status, systemRamTotalBytes, ct).ConfigureAwait(false)).FreeMib;
+
+    private async Task<(int? FreeMib, int? UsedMib, string? UsedSource)> ResolveDedicatedVramAsync(
         RuntimeManagerStatus status, long systemRamTotalBytes, CancellationToken ct)
     {
         GpuInventoryStatus? inventory = _inventoryProvider?.Invoke();
-        RuntimeHardwareProfile hardware = inventory == null
-            ? RuntimeHardwareProfileResolver.Resolve(status, systemRamTotalBytes)
-            : RuntimeHardwareProfileResolver.Resolve(status, inventory, systemRamTotalBytes);
+        RuntimeHardwareProfile hardware = RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(
+            status, inventory, systemRamTotalBytes);
         if (!hardware.AcceleratorEligible
             || hardware.UsesSharedSystemMemoryAsPrimary
             || hardware.DedicatedVideoMemoryBytes <= 0)
-            return null; // no dedicated pool to measure
+            return (null, null, null); // no dedicated pool to measure
 
         GpuPerformanceTelemetrySnapshot? snapshot = await _gpuTelemetryProvider.GetSnapshotAsync(ct).ConfigureAwait(false);
-        return ToFreeMib(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, snapshot, DateTime.UtcNow));
+        long? freeBytes = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
+            hardware, snapshot, DateTime.UtcNow, out long? usedBytes);
+        string? usedSource = usedBytes is null ? null : hardware.Vendor.ToLowerInvariant() switch
+        {
+            "nvidia" => "nvidia-device-telemetry",
+            "amd" or "intel" => "windows-system-dedicated-usage",
+            _ => null
+        };
+        return (ToFreeMib(freeBytes), usedSource is null ? null : ToFreeMib(usedBytes), usedSource);
     }
 
     internal static int? ToFreeMib(long? freeBytes) =>
@@ -215,13 +226,18 @@ public sealed class RuntimeManagerService
                 // Status must not fail because a saved model path/profile is unreadable.
             }
         }
-        try { result.VramFreeMib = await ResolveVramFreeMibAsync(result, result.RamTotalBytes, ct).ConfigureAwait(false); }
+        int? usedMib = null;
+        string? usedSource = null;
+        try { (result.VramFreeMib, usedMib, usedSource) = await ResolveDedicatedVramAsync(result, result.RamTotalBytes, ct).ConfigureAwait(false); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { result.VramFreeMib = null; } // a failed sample is unknown, never a guess
         if (textResident)
         {
-            int? used = result.VramFreeMib is { } free && result.VramTotalMib > 0 ? Math.Max(0, result.VramTotalMib - free) : null;
-            try { result.TextLoad = _process.ReadTextLoadReport(used); }
+            try
+            {
+                result.TextLoad = _process.ReadTextLoadReport(usedMib);
+                result.TextLoad.VramUsedSource = usedSource;
+            }
             catch (Exception ex) when (ex is not OperationCanceledException) { result.TextLoad = null; }
         }
         return result;

@@ -1,3 +1,14 @@
+## 2026-12-10 -- Show observed whole-adapter VRAM use with its source
+
+- This commit (base `11afdd9`) uses the same admitted sample and
+  keeps headroom/admission unchanged. NVIDIA must agree on unique
+  selected labels and compatible capacity; AMD/Intel uses the
+  existing exact adapter proof and system-wide dedicated counter.
+- Seventeen named fake-policy/presenter cases and seven plan contracts
+  passed. Integrated direct C# compilation had 0 errors and 11 Core
+  reference warnings; this is not a full SDK build. Native WinUI,
+  physical DXGI/PDH, GPU load and eGPU: NOT RUN.
+
 ## 2026-12-10 -- Make all published coding review findings reachable
 
 - This commit (base `b9f9b56`) replaces the fixed first-30 display

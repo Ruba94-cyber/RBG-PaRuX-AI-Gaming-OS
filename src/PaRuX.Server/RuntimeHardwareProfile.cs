@@ -23,6 +23,9 @@ public readonly record struct RuntimeHardwareProfile(
     // In-memory identity from the same DXGI inventory row the backend policy chose.
     internal long? SelectedDxgiLuid { get; init; }
     internal uint? SelectedDxgiDeviceId { get; init; }
+    // Advisory NVIDIA usage needs a unique label on both sides of the
+    // DXGI/CLI join. This is not a shared physical device identifier.
+    internal bool SelectedNvidiaNameUnique { get; init; }
 
     public bool UsesSharedSystemMemoryAsPrimary => AcceleratorEligible && SharedMemoryPrimary;
 
@@ -63,10 +66,15 @@ public static class RuntimeHardwareProfileResolver
         return Resolve(status, Inventory.Get(), systemRamBytes);
     }
 
+    internal static RuntimeHardwareProfile ResolveForDedicatedVramStatus(
+        RuntimeManagerStatus status, GpuInventoryStatus? inventory, long systemRamBytes) =>
+        Resolve(status, inventory ?? Inventory.Get(), systemRamBytes, inspectUsageAttribution: true);
+
     internal static RuntimeHardwareProfile Resolve(
         RuntimeManagerStatus status,
         GpuInventoryStatus? inventory,
-        long systemRamBytes)
+        long systemRamBytes,
+        bool inspectUsageAttribution = false)
     {
         ArgumentNullException.ThrowIfNull(status);
         inventory ??= new GpuInventoryStatus { Available = false, Source = "unavailable" };
@@ -164,7 +172,13 @@ public static class RuntimeHardwareProfileResolver
             InventorySource: inventory.Source)
         {
             SelectedDxgiLuid = profileAdapter?.DxgiLuid,
-            SelectedDxgiDeviceId = profileAdapter?.DeviceId
+            SelectedDxgiDeviceId = profileAdapter?.DeviceId,
+            SelectedNvidiaNameUnique = inspectUsageAttribution && inventory.Error is null && inventory.Source == "dxgi"
+                && profileAdapter is { VendorId: NvidiaVendorId } nvidia
+                && RuntimeGpuMemoryBudget.NormalizeName(nvidia.Name) is { Length: > 0 } selectedName
+                && hardwareAdapters.Where(a => a.VendorId == NvidiaVendorId &&
+                    string.Equals(RuntimeGpuMemoryBudget.NormalizeName(a.Name), selectedName, StringComparison.OrdinalIgnoreCase))
+                    .Take(2).Count() == 1
         };
     }
 

@@ -58,6 +58,14 @@ internal static class RuntimeHardwareAdvisorPresenter
             recommendations.Add(T("Hardware: GPU inventory is unavailable. GPU presence and the active inference backend are not confirmed.",
                 "Hardware: l’inventario GPU non è disponibile. La presenza di una GPU e il backend di inferenza attivo non sono confermati."));
 
+        if (hardware.TextLoad is { VramUsedMib: >= 0 and int used,
+            VramUsedSource: "nvidia-device-telemetry" or "windows-system-dedicated-usage" })
+        {
+            string amount = used.ToString("N0", culture);
+            recommendations.Add(T($"Memory: the latest sample observed {amount} MiB in use across one graphics adapter. This is not allocation by the text model and does not identify its active adapter.",
+                $"Memoria: l’ultimo campione ha rilevato {amount} MiB in uso su un adattatore grafico. Non è la memoria allocata dal modello di testo e non identifica il suo adattatore attivo."));
+        }
+
         bool canRecommendGpuTuning = backend != null && !hardware.GamingActive && !hardware.GamingShutdownPending;
         if (savedBenchmark is { DecodeTokensPerSecond: > 0 } && double.IsFinite(savedBenchmark.DecodeTokensPerSecond))
         {

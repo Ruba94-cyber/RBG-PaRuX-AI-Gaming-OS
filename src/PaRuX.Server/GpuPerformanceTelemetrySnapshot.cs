@@ -294,8 +294,17 @@ internal static class RuntimeGpuMemoryBudget
     internal static long? TryResolveAvailableDedicatedGpuBytes(
         RuntimeHardwareProfile hardware,
         GpuPerformanceTelemetrySnapshot? snapshot,
-        DateTime nowUtc)
+        DateTime nowUtc) => TryResolveAvailableDedicatedGpuBytes(hardware, snapshot, nowUtc, out _);
+
+    /// <summary>Also returns directly observed whole-adapter usage when attributable to the same eligible adapter.
+    /// The status path alone reports it; an absent use counter never changes headroom/admission.</summary>
+    internal static long? TryResolveAvailableDedicatedGpuBytes(
+        RuntimeHardwareProfile hardware,
+        GpuPerformanceTelemetrySnapshot? snapshot,
+        DateTime nowUtc,
+        out long? usedBytes)
     {
+        usedBytes = null;
         if (!hardware.AcceleratorEligible
             || hardware.UsesSharedSystemMemoryAsPrimary
             || hardware.DedicatedVideoMemoryBytes <= 0)
@@ -324,7 +333,7 @@ internal static class RuntimeGpuMemoryBudget
             // AMD/Intel discrete: the dedicated total is not free capacity. Use the OS video-memory
             // budget (DXGI QueryVideoMemoryInfo), matched to exactly one adapter; anything else is
             // unknown (0). Shared UMA capacity is handled via RAM, not here.
-            return ResolveDxgiBudgetFreeBytes(hardware, snapshot, nowUtc);
+            return ResolveDxgiBudgetFreeBytes(hardware, snapshot, nowUtc, out usedBytes);
         }
 
         GpuPerformanceTelemetryDto[] matches = candidates.ToArray();
@@ -343,6 +352,14 @@ internal static class RuntimeGpuMemoryBudget
             return null;
 
         long freeBytes = (long)freeMib * Mib;
+        // NVIDIA can reserve memory, so total minus free is not necessarily
+        // used. Capacity-only legacy matches are not sufficient for this report.
+        if (hardware.SelectedNvidiaNameUnique
+            && string.Equals(hardware.Vendor, "nvidia", StringComparison.OrdinalIgnoreCase)
+            && selected.MemoryUsedMib is int usedMib && usedMib >= 0
+            && (long)usedMib + freeMib <= totalMib
+            && (long)usedMib * Mib <= hardware.DedicatedVideoMemoryBytes)
+            usedBytes = (long)usedMib * Mib;
         return Math.Min(hardware.DedicatedVideoMemoryBytes, freeBytes);
     }
 
@@ -355,8 +372,9 @@ internal static class RuntimeGpuMemoryBudget
     /// are zero or duplicate, or the budget is non-positive. Advisory, not a reservation.
     /// </summary>
     private static long? ResolveDxgiBudgetFreeBytes(
-        RuntimeHardwareProfile hardware, GpuPerformanceTelemetrySnapshot snapshot, DateTime nowUtc)
+        RuntimeHardwareProfile hardware, GpuPerformanceTelemetrySnapshot snapshot, DateTime nowUtc, out long? usedBytes)
     {
+        usedBytes = null;
         uint vendorId = hardware.Vendor.ToLowerInvariant() switch { "amd" => 0x1002u, "intel" => 0x8086u, _ => 0u };
         if (vendorId == 0 || string.IsNullOrWhiteSpace(hardware.AdapterName) || snapshot.AdapterMemory is null
             || hardware.SelectedDxgiLuid is not long luid || luid == 0
@@ -379,6 +397,10 @@ internal static class RuntimeGpuMemoryBudget
             || selected.SystemDedicatedUsageBytes is not long systemUsage || systemUsage < 0)
             return null; // no trusted system-wide usage: never report per-process-only headroom
 
+        // The per-process DXGI usage still floors the admission calculation.
+        // Only the system-wide counter can be shown as whole-adapter usage.
+        if (systemUsage <= hardware.DedicatedVideoMemoryBytes && systemUsage >= selected.CurrentUsageBytes)
+            usedBytes = systemUsage;
         long used = Math.Max(systemUsage, selected.CurrentUsageBytes);
         long headroom = Math.Min(selected.BudgetBytes, selected.DedicatedBytes) - used;
         return Math.Clamp(headroom, 0, hardware.DedicatedVideoMemoryBytes);
@@ -392,6 +414,6 @@ internal static class RuntimeGpuMemoryBudget
         return difference <= Math.Max(MemoryTotalToleranceBytes, adapterBytes / 50); // max(512 MiB, 2%)
     }
 
-    private static string NormalizeName(string? name) =>
+    internal static string NormalizeName(string? name) =>
         string.Join(' ', (name ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }

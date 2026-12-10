@@ -36,7 +36,7 @@ public sealed class GpuPerformanceTelemetrySnapshotTests
         SharedSystemMemoryLimitBytes: 0,
         SystemRamBytes: 64 * Gib,
         SharedMemoryPrimary: false,
-        InventorySource: "dxgi");
+        InventorySource: "dxgi") { SelectedNvidiaNameUnique = true };
 
     [Fact]
     public void Telemetry_parser_reads_device_free_memory_in_both_driver_shapes()
@@ -228,6 +228,66 @@ public sealed class GpuPerformanceTelemetrySnapshotTests
         RuntimeHardwareProfile amdDiscrete = RtxProfile() with { Vendor = "amd", AdapterName = "AMD Radeon" };
         Assert.Equal(0, RuntimeGpuMemoryBudget.ResolveAvailableDedicatedGpuBytes(
             amdDiscrete, new GpuPerformanceTelemetrySnapshot(Now, new[] { Nvidia() }), Now));
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1940, 1940)]
+    [InlineData(9000, null)]
+    [InlineData(null, null)]
+    public void Nvidia_used_is_reported_directly_not_inferred_from_free(int? used, int? expectedMiB)
+    {
+        RuntimeHardwareProfile hardware = RtxProfile();
+        var gpu = Nvidia(freeMib: 8192);
+        gpu.MemoryUsedMib = used;
+        var sample = new GpuPerformanceTelemetrySnapshot(Now, new[] { gpu });
+
+        Assert.Equal(8 * Gib, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, sample, Now, out long? observed));
+        Assert.Equal((long?)expectedMiB * Mib, observed);
+        Assert.Equal(8 * Gib, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware with
+        { SelectedNvidiaNameUnique = false }, sample, Now, out observed));
+        Assert.Null(observed);
+        Assert.Equal(8 * Gib, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware with
+        { Vendor = "nvidia-legacy", AdapterName = null }, sample, Now, out observed));
+        Assert.Null(observed);
+    }
+
+    [Fact]
+    public void Same_name_DXGI_adapters_never_supply_the_usage_observation_witness()
+    {
+        var runtime = new RuntimeManagerStatus { Backends = [new RuntimeBackendStatus { Backend = "text-cuda", Installed = true }] };
+        var inventory = new GpuInventoryStatus { Available = true, Source = "dxgi", Adapters =
+            [new GpuAdapterStatus { Name = "Fixture GPU", VendorId = 0x10de, DedicatedVideoMemoryBytes = 16 * Gib }] };
+        Assert.True(RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(runtime, inventory, systemRamBytes: 32 * Gib).SelectedNvidiaNameUnique);
+        inventory.Adapters.Add(new GpuAdapterStatus
+        {
+            Name = "  fixture   gpu ", VendorId = 0x10de, DedicatedVideoMemoryBytes = 8 * Gib
+        });
+        Assert.False(RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(runtime, inventory, systemRamBytes: 32 * Gib).SelectedNvidiaNameUnique);
+        inventory.Adapters.RemoveAt(1);
+        inventory.Error = "fixture incomplete";
+        Assert.False(RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(runtime, inventory, systemRamBytes: 32 * Gib).SelectedNvidiaNameUnique);
+    }
+
+    [Theory]
+    [InlineData("amd", 0x1002u)]
+    [InlineData("intel", 0x8086u)]
+    public void Whole_adapter_use_is_the_exact_system_counter_not_budget_minus_headroom(string vendor, uint vendorId)
+    {
+        RuntimeHardwareProfile hardware = RtxProfile(8 * Gib) with
+        { Vendor = vendor, AdapterName = "Discrete fixture", SelectedDxgiLuid = 2, SelectedDxgiDeviceId = 3 };
+        var adapter = new GpuAdapterMemorySample(vendorId, 3, "Discrete fixture", 8 * Gib, 6 * Gib, 1 * Gib, Now,
+            Luid: 2, SystemDedicatedUsageBytes: 2 * Gib);
+        var sample = new GpuPerformanceTelemetrySnapshot(Now, Array.Empty<GpuPerformanceTelemetryDto>(), new[] { adapter });
+
+        Assert.Equal(4 * Gib, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, sample, Now, out long? observed));
+        Assert.Equal(2 * Gib, observed);
+        var later = sample with { AdapterMemory = new[] { adapter with { CurrentUsageBytes = 3 * Gib } } };
+        Assert.Equal(3 * Gib, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, later, Now, out observed));
+        Assert.Null(observed);
+        var replacement = sample with { AdapterMemory = new[] { adapter with { Luid = 4 } } };
+        Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, replacement, Now, out observed));
+        Assert.Null(observed);
     }
 
     [Fact]

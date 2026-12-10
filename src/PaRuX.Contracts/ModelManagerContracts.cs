@@ -902,8 +902,11 @@ public sealed class RuntimeTextLoadReport
     public long? LoadedGpuBufferMib { get; set; }
     /// <summary>The <c>--gpu-layers</c>/<c>-ngl</c> value PaRuX asked for ("all", "99", ...). This is a request, not the observed split.</summary>
     public string? RequestedGpuLayers { get; set; }
-    /// <summary>Whole-card used VRAM when this status was read (total minus free), in MiB; null when unknown.</summary>
+    /// <summary>Whole-adapter dedicated VRAM in use, in MiB; not model or runtime-process allocation. Null when unknown.
+    /// Older Core builds may send an unqualified estimate. Check <see cref="VramUsedSource"/> before showing this as measured.</summary>
     public int? VramUsedMib { get; set; }
+    /// <summary>Source of the observed whole-adapter figure, or null when absent or unverified.</summary>
+    public string? VramUsedSource { get; set; }
     /// <summary>Why the numbers are unavailable, when they are.</summary>
     public string? Note { get; set; }
 }
