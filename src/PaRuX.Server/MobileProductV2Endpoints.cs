@@ -99,7 +99,7 @@ public static class MobileProductV2Endpoints
                 // A paired device may choose the goal/role but never grant itself new Core
                 // capabilities. The resulting task follows the same Windows worker/approval gates
                 // as an ordinary mobile-created AgentTask.
-                AgentTaskDto task = tasks.Create(new CreateAgentTaskRequest
+                var (task, binding) = GoalModeTaskAdmission.Create(tasks, GoalModeV2Store.Current, specification, new CreateAgentTaskRequest
                 {
                     Goal = specification.Goal,
                     Role = string.IsNullOrWhiteSpace(request.Role) ? null : request.Role.Trim(),
@@ -110,10 +110,7 @@ public static class MobileProductV2Endpoints
                     {
                         "goal-mode-v2:" + specification.GoalId + ":v" + specification.Version
                     }
-                });
-                GoalTaskBindingDto binding = GoalModeV2Store.Current.BindTask(task.Id, specification);
-                tasks.AppendLog(task.Id,
-                    $"Goal Mode V2 mobile bind immutable to {binding.GoalId} v{binding.GoalVersion} sha256={binding.ContentSha256}.");
+                }, mobile: true);
                 _ = orchestrator.RunSchedulingPass();
                 return Results.Ok(new
                 {

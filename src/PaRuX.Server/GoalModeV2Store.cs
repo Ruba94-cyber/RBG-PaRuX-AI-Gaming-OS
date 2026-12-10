@@ -209,7 +209,8 @@ VALUES($task,$goal,$version,$hash,$bound);";
             command.Parameters.AddWithValue("$version", binding.GoalVersion);
             command.Parameters.AddWithValue("$hash", binding.ContentSha256);
             command.Parameters.AddWithValue("$bound", binding.BoundUtc.ToString("O"));
-            command.ExecuteNonQuery();
+            if (command.ExecuteNonQuery() != 1)
+                throw new InvalidDataException("The goal task binding could not be persisted.");
             return binding;
         }
     }

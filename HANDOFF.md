@@ -1,3 +1,17 @@
+## 2026-12-10 -- Persist the exact Goal Mode binding before queueing
+
+- This commit (base `55ba5a7`) uses the same deferred admission for
+  Desktop and mobile Goal Mode. The task is not schedulable until the
+  immutable version binding is durably inserted and the exact waiting
+  stage is queued. A prequeue failure cancels only the matching waiting
+  row when possible; a surviving unqueued row does not consume a slot
+  and can be cancelled. There is no cross-store atomicity, retry or
+  capability change. The successful mobile receipt remains queued.
+- Four explicitly named SQLite and policy checks (success, ignored bind,
+  failed queue write and restart) and seven plan contracts passed.
+  Endpoint dispatch, actual scheduler/agent execution, native Windows,
+  and physical Android: NOT RUN.
+
 ## 2026-12-10 -- Preserve the broad Model Hub capacity observation across reopen
 
 - This commit (base `d5eaa85`) records the original UTC observation for

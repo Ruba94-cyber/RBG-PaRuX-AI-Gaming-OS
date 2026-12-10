@@ -14,6 +14,7 @@ namespace PaRuX.Server.Orchestration;
 public sealed partial class TaskStore
 {
     internal const string ProjectRepositoryProvisioningStage = "Project repository authority is being provisioned";
+    internal const string GoalModeProvisioningStage = "Goal specification binding is being provisioned";
     private const string ComputerUseRole = "computer-use";
     private static bool IsComputerUseRole(string? role) =>
         string.Equals(role, ComputerUseRole, StringComparison.OrdinalIgnoreCase);
@@ -178,6 +179,32 @@ CREATE TABLE IF NOT EXISTS workflow_queue_receipts (
                     throw new InvalidDataException("A Project task could not be queued after provisioning.");
             }
             transaction.Commit();
+        }
+    }
+
+    internal void TryCancelUnqueuedGoalProvisioning(string id)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                using SqliteConnection connection = Open();
+                using SqliteCommand command = connection.CreateCommand();
+                command.CommandText = @"UPDATE agent_tasks
+SET status = $cancelled, stage = $reason, updated_utc = $updated
+WHERE id = $id AND status = $waiting AND stage = $goalProvisioning;";
+                command.Parameters.AddWithValue("$cancelled", AgentTaskStatus.Cancelled);
+                command.Parameters.AddWithValue("$reason", "Goal specification provisioning did not finish");
+                command.Parameters.AddWithValue("$updated", DateTime.UtcNow.ToString("O"));
+                command.Parameters.AddWithValue("$id", id);
+                command.Parameters.AddWithValue("$waiting", AgentTaskStatus.Waiting);
+                command.Parameters.AddWithValue("$goalProvisioning", GoalModeProvisioningStage);
+                command.ExecuteNonQuery();
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // Preserve the original provisioning error. A remaining exact waiting row cannot run.
         }
     }
 
@@ -966,7 +993,8 @@ WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
        AND result_json COLLATE BINARY IS $reviewResult))
   AND ($isComputerUseReview = 1 OR COALESCE(role, '') COLLATE NOCASE <> 'computer-use'
        OR ($status <> $completed AND LOWER(COALESCE($verification, '')) <> 'pass'))
-  AND NOT (status = $waiting AND stage = $waitingStage AND $status = $running AND COALESCE($stage, '') <> $resumedStage);";
+  AND NOT (status = $waiting AND stage = $waitingStage AND $status = $running AND COALESCE($stage, '') <> $resumedStage)
+  AND (status <> $waiting OR stage IS NOT $goalModeProvisioningStage OR $status = $cancelled);";
             // Cancelled is terminal (AgentTaskResumeService: "cancelled tasks are immutable"). Live
             // benchmark: a worker's per-step "running" stage update landed after an API cancel, the
             // worker's poll then saw "running" and never stopped, and the task resumed after restart.
@@ -977,6 +1005,7 @@ WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
             // cancel, fail and manual resume use other statuses or other store methods.
             command.Parameters.AddWithValue("$waiting", AgentTaskStatus.Waiting);
             command.Parameters.AddWithValue("$waitingStage", AgentUserQuestionService.WaitingStage);
+            command.Parameters.AddWithValue("$goalModeProvisioningStage", GoalModeProvisioningStage);
             command.Parameters.AddWithValue("$running", AgentTaskStatus.Running);
             command.Parameters.AddWithValue("$resumedStage", AgentUserQuestionService.ResumedStage);
             command.Parameters.AddWithValue("$expectedComputerUse", (object?)request.ExpectedComputerUseRunId?.ToString("N") ?? DBNull.Value);
