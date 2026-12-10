@@ -1,3 +1,8 @@
+## 2026-12-10 -- Account for MCP streaming usage only after event dispatch
+
+- This commit (base `f7d5424`) ties MCP usage and timings to a completed standard SSE message. Custom, multi-data and incomplete events cannot certify exact accounting; text and tool dispatch are unchanged and DONE does not wait for a held stream tail.
+- Ten named event-boundary cases and five accounting regressions passed in memory, plus seven plan contracts. Native Windows, real provider transport and real tool calls: NOT RUN.
+
 ## 2026-12-10 -- Show Android workflow step status only for the confirmed paired receipt
 
 - This commit (base `b6619a8`) binds the reviewed PC Studio

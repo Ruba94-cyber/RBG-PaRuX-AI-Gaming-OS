@@ -378,6 +378,8 @@ internal sealed class StreamingMcpToolLoop
         var calls = new SortedDictionary<int, PendingToolCall>();
         bool sawDone = false, sawFinish = false, sawAccountingFinish = false;
         string? finalFinishReason = null;
+        var accountingDispatch = new McpUsageDispatchFence();
+        (JsonObject Metrics, bool SawFinish)? pendingUsage = null;
 
         // A model that writes its call as text (<tool_call>... or <function=...>) must not have that raw markup
         // shown as the answer: while the start of the reply could still become such a call, frames are held back.
@@ -403,6 +405,21 @@ internal sealed class StreamingMcpToolLoop
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string line = frame.Text;
+                if (frame.IsTerminated)
+                {
+                    switch (accountingDispatch.Observe(line))
+                    {
+                        case McpUsageDispatchFence.Dispatch.StandardSingleData:
+                            if (pendingUsage is { } pending)
+                                turn.CaptureUsage(pending.Metrics, pending.SawFinish);
+                            pendingUsage = null;
+                            break;
+                        case McpUsageDispatchFence.Dispatch.AmbiguousData:
+                            turn.InvalidateAccounting();
+                            pendingUsage = null;
+                            break;
+                    }
+                }
                 if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
                 string data = line[5..].Trim();
                 if (!frame.IsTerminated)
@@ -413,7 +430,15 @@ internal sealed class StreamingMcpToolLoop
                     break;
                 }
                 if (data.Length == 0) continue;
-                if (data == "[DONE]") { sawDone = true; break; }
+                if (data == "[DONE]")
+                {
+                    // Do not delay legacy text/tool completion after its terminal line.
+                    // An unclosed prior usage event or a non-message terminal cannot certify counts.
+                    if (!accountingDispatch.IsPlainSingleData || pendingUsage is not null)
+                        turn.InvalidateAccounting();
+                    sawDone = true;
+                    break;
+                }
 
                 string forwardLine = line;
                 JsonNode? parsed;
@@ -444,7 +469,7 @@ internal sealed class StreamingMcpToolLoop
                 // Preserve mixed content/finish frames after removing only the metrics.
                 if (chunk.ContainsKey("usage") || chunk.ContainsKey("timings"))
                 {
-                    turn.CaptureUsage(chunk, sawAccountingFinish);
+                    pendingUsage = (ExtractAccountingFields(chunk), sawAccountingFinish);
                     chunk.Remove("usage");
                     chunk.Remove("timings");
                     if (chunk["choices"] is not JsonArray { Count: > 0 }) continue;
@@ -569,6 +594,8 @@ internal sealed class StreamingMcpToolLoop
             return turn;
         }
 
+        if (!sawDone && accountingDispatch.HasPendingData)
+            turn.InvalidateAccounting();
         if (!sawDone && !sawFinish)
         {
             turn.Failed = true;
@@ -615,6 +642,17 @@ internal sealed class StreamingMcpToolLoop
 
         if (toolsAllowed) foreach (PendingToolCall call in calls.Values) turn.ToolCalls.Add(call);
         return turn;
+    }
+
+    private static JsonObject ExtractAccountingFields(JsonObject frame)
+    {
+        // Retain only metrics while awaiting dispatch. A nonempty choice marker
+        // preserves mixed-vs-dedicated semantics without copying generated text.
+        var metrics = new JsonObject();
+        if (frame["usage"] is { } usage) metrics["usage"] = usage.DeepClone();
+        if (frame["timings"] is { } timings) metrics["timings"] = timings.DeepClone();
+        if (frame["choices"] is JsonArray { Count: > 0 }) metrics["choices"] = new JsonArray(new JsonObject());
+        return metrics;
     }
 
     /// <summary>
@@ -905,5 +943,40 @@ internal sealed class StreamingMcpToolLoop
         public bool Failed;
         public bool Errored;
         public string? FailureMessage;
+    }
+}
+
+
+// Accounting observes SSE event framing independently of the existing MCP
+// text/tool line parser. Multiple data fields are conservatively non-accountable;
+// this observer never dispatches text, completions, or tool calls.
+internal sealed class McpUsageDispatchFence
+{
+    internal enum Dispatch { None, StandardSingleData, AmbiguousData }
+    private int _dataFields;
+    private bool _isMessage = true;
+
+    internal bool HasPendingData => _dataFields > 0;
+    internal bool IsPlainSingleData => _dataFields == 1 && _isMessage;
+
+    internal Dispatch Observe(string physicallyTerminatedLine)
+    {
+        ReadOnlySpan<char> line = physicallyTerminatedLine;
+        if (line.IsEmpty)
+        {
+            Dispatch dispatched = !HasPendingData ? Dispatch.None
+                : IsPlainSingleData ? Dispatch.StandardSingleData : Dispatch.AmbiguousData;
+            _dataFields = 0;
+            _isMessage = true;
+            return dispatched;
+        }
+
+        int colon = line.IndexOf(':');
+        ReadOnlySpan<char> field = colon < 0 ? line : line[..colon];
+        ReadOnlySpan<char> value = colon < 0 ? [] : line[(colon + 1)..];
+        if (!value.IsEmpty && value[0] == ' ') value = value[1..];
+        if (field.SequenceEqual("event")) _isMessage = value.IsEmpty || value.SequenceEqual("message");
+        else if (field.SequenceEqual("data") && _dataFields < 2) _dataFields++;
+        return Dispatch.None;
     }
 }

@@ -105,13 +105,78 @@ public sealed class McpDedicatedUsageFreshnessTests
         else Assert.DoesNotContain(result.Frames, frame => frame["usage"] is not null);
     }
 
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    [InlineData("\r")]
+    public async Task A_dispatched_standard_usage_event_accepts_physical_line_endings(string newline)
+    {
+        string wire = string.Join(newline, new[]
+        {
+            "data: " + First, "", "data: " + Stop, "", "event: message", "data: " + Usage, "",
+            "data: [DONE]", "", ""
+        });
+        var result = await RunAsync([wire]);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        Assert.Equal(11, Assert.Single(result.Frames, frame => frame["usage"] is not null)
+            ["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Empty(result.Calls);
+    }
+
+    [Theory]
+    [InlineData("custom-before")]
+    [InlineData("custom-after")]
+    [InlineData("multiple-data")]
+    [InlineData("no-final-newline")]
+    [InlineData("no-blank-event-boundary")]
+    [InlineData("done-before-blank")]
+    public async Task Undispatched_or_ambiguous_events_cannot_certify_usage_but_keep_visible_text(string scenario)
+    {
+        string usageLine = "data: " + Usage;
+        string tail = scenario switch
+        {
+            "custom-before" => "event: diagnostic\n" + usageLine + "\n\n" + "data: [DONE]\n\n",
+            "custom-after" => usageLine + "\nevent: diagnostic\n\n" + "data: [DONE]\n\n",
+            "multiple-data" => usageLine + "\n" + usageLine + "\n\n" + "data: [DONE]\n\n",
+            "no-final-newline" => usageLine,
+            "no-blank-event-boundary" => usageLine + "\n",
+            "done-before-blank" => usageLine + "\ndata: [DONE]\n\n",
+            _ => throw new InvalidOperationException("unknown synthetic event case")
+        };
+        var result = await RunAsync(["data: " + First + "\n\ndata: " + Stop + "\n\n" + tail]);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        Assert.DoesNotContain(result.Frames, frame => frame["usage"] is not null);
+        Assert.Empty(result.Calls);
+    }
+
+    [Fact]
+    public async Task The_legacy_done_line_does_not_wait_for_a_held_tail_to_check_prior_dispatched_usage()
+    {
+        string wire = "data: " + First + "\n\ndata: " + Stop + "\n\ndata: " + Usage + "\n\ndata: [DONE]\n";
+        var result = await RunAsync([wire], rejectTailRead: true);
+        Assert.Equal(11, Assert.Single(result.Frames, frame => frame["usage"] is not null)
+            ["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Empty(result.Calls);
+    }
+
+    private sealed class RejectTailStream(byte[] prefix) : MemoryStream(prefix, writable: false)
+    {
+        public override int Read(byte[] buffer, int offset, int count) => Position < Length
+            ? base.Read(buffer, offset, count) : throw new InvalidOperationException("terminal line was already sent");
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Position < Length ? base.ReadAsync(buffer, cancellationToken)
+                : throw new InvalidOperationException("terminal line was already sent");
+    }
+
     private static string Sse(params string[] data) =>
         string.Concat(data.Select(json => "data: " + json + "\n\n")) + "data: [DONE]\n\n";
 
     private static string? DeltaField(JsonNode frame, string name) =>
         frame["choices"] is JsonArray { Count: > 0 } choices ? choices[0]?["delta"]?[name]?.GetValue<string>() : null;
 
-    private static async Task<(JsonNode[] Frames, List<(string, string)> Calls)> RunAsync(string[] turns, bool allowFixtureTool = false)
+    private static async Task<(JsonNode[] Frames, List<(string, string)> Calls)> RunAsync(
+        string[] turns, bool allowFixtureTool = false, bool rejectTailRead = false)
     {
         var output = new List<string>();
         var calls = new List<(string, string)>();
@@ -120,7 +185,8 @@ public sealed class McpDedicatedUsageFreshnessTests
             new JsonArray(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "local_fixture" } }),
             (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(turns[round++], Encoding.UTF8, "text/event-stream")
+                Content = rejectTailRead ? new StreamContent(new RejectTailStream(Encoding.UTF8.GetBytes(turns[round++])))
+                    : new StringContent(turns[round++], Encoding.UTF8, "text/event-stream")
             }),
             (name, arguments, _) =>
             {
