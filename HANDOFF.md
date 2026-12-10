@@ -1,3 +1,15 @@
+## 2026-12-10 -- Ignore retired Playnite return observations
+
+- This commit (base `6853910`) ignores a live Playnite
+  status reply that finishes after the desktop return watch
+  retires. A cancelled read settles as Cancelled without
+  using its old result for a return or support-app cleanup.
+- 55 focused Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. A source-linked
+  baseline reproduced the late-return bug. Native Windows
+  focus, TV, controller and support-app lifecycle remain
+  NOT RUN; no game or Playnite was started.
+
 ## 2026-12-10 -- Preserve the Internet permission for Hugging Face update checks
 
 - This commit (base `39994bcc`) binds the managed Hugging Face

@@ -230,9 +230,59 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Equal(4, s.Polls);
 
         var shut = new Script(Status(5, ownedAlive: true));
-        int calls = 0;
-        Assert.Equal(PlayniteReturnWatchOutcome.TimedOut, await Run(shut, 5, shuttingDown: () => calls++ >= 2));
+        Assert.Equal(PlayniteReturnWatchOutcome.TimedOut, await Run(shut, 5, shuttingDown: () => shut.Delays >= 2));
         Assert.Equal(2, shut.Polls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Retirement_during_a_live_poll_does_not_process_the_late_sample(bool desktopReplacement)
+    {
+        bool retired = false;
+        int polls = 0, releases = 0, delays = 0;
+        var log = new List<string>();
+        var status = desktopReplacement
+            ? Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop)
+            : Status(6);
+
+        var outcome = await PlayniteReturnWatcher.RunAsync(_ =>
+        {
+            if (++polls == (desktopReplacement ? 2 : 1)) retired = true;
+            return Task.FromResult<PlayniteStatusDto?>(status);
+        }, (_, _) => { delays++; return Task.CompletedTask; }, () => retired, log.Add,
+            5, true, false, false, Line, TimeSpan.Zero,
+            releaseOnOwnedDesktopReplacement: () => { releases++; return Task.FromResult(true); });
+
+        Assert.Equal(PlayniteReturnWatchOutcome.TimedOut, outcome);
+        Assert.Equal(desktopReplacement ? 2 : 1, polls);
+        Assert.Equal(desktopReplacement ? 1 : 0, delays);
+        Assert.Equal(0, releases);
+        Assert.Empty(log);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancellation_during_live_poll_does_not_return_or_escape(bool pollObservesCancellation)
+    {
+        using var cts = new CancellationTokenSource();
+        var log = new List<string>();
+        int delays = 0;
+
+        var outcome = await PlayniteReturnWatcher.RunAsync(token =>
+        {
+            Assert.Equal(cts.Token, token);
+            cts.Cancel();
+            return pollObservesCancellation
+                ? Task.FromCanceled<PlayniteStatusDto?>(token)
+                : Task.FromResult<PlayniteStatusDto?>(Status(6));
+        }, (_, _) => { delays++; return Task.CompletedTask; }, () => false, log.Add,
+            5, true, false, false, Line, TimeSpan.Zero, ct: cts.Token);
+
+        Assert.Equal(PlayniteReturnWatchOutcome.Cancelled, outcome);
+        Assert.Equal(0, delays);
+        Assert.Empty(log);
     }
 
     [Fact]

@@ -81,7 +81,17 @@ public static class PlayniteReturnWatcher
                 pendingDesktopRelease = null;
             }
 
-            PlayniteStatusDto? status = await poll(ct).ConfigureAwait(false);
+            PlayniteStatusDto? status;
+            try { status = await poll(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return PlayniteReturnWatchOutcome.Cancelled;
+            }
+
+            // The status request can complete after the desktop retires this watch.
+            // A late sample must not authorize Console cleanup or a return.
+            if (ct.IsCancellationRequested) return PlayniteReturnWatchOutcome.Cancelled;
+            if (shuttingDown()) return PlayniteReturnWatchOutcome.TimedOut;
             if (status is not null)
             {
                 if (!desktopReleaseHandled && releaseOnOwnedDesktopReplacement is not null &&
