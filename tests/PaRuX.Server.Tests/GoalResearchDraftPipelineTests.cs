@@ -163,20 +163,42 @@ public sealed class GoalResearchDraftPipelineTests
         const string output = """[{"hook":"Looking for lighter mounts?","body":"A museum tested lightweight replica mounts.","callToAction":"What would you compare?","uncertainty":"The report does not measure popularity.","evidence":[1]}]""";
         var pipeline = new GoalResearchDraftPipeline((stage, _, instruction, prompt, _) =>
         {
-            if (stage == GoalResearchStage.SynthesizeDraft)
+            if (stage != GoalResearchStage.ExtractEvidence)
             {
                 Assert.Contains("never claim popularity", instruction);
                 Assert.Contains("Do not publish", instruction);
                 Assert.Contains(Passage, prompt);
+                var route = GoalResearchLocalStage.BuildRoute(stage, "Private social draft");
+                Assert.Equal("reasoning", route.TaskType);
+                var body = System.Text.Json.JsonSerializer.SerializeToElement(
+                    GoalResearchLocalStage.BuildBody(stage, "local-test", instruction, prompt));
+                var schema = body.GetProperty("response_format").GetProperty("json_schema")
+                    .GetProperty("schema").GetProperty("items");
+                var names = schema.GetProperty("required").EnumerateArray().Select(value => value.GetString()).ToArray();
+                Assert.Equal(new[] { "hook", "body", "callToAction", "uncertainty", "evidence" }, names);
+                Assert.False(schema.GetProperty("additionalProperties").GetBoolean());
+                var fields = schema.GetProperty("properties");
+                Assert.Equal(65, fields.GetProperty("hook").GetProperty("maxLength").GetInt32());
+                Assert.Equal(230, fields.GetProperty("body").GetProperty("maxLength").GetInt32());
+                Assert.Equal(60, fields.GetProperty("callToAction").GetProperty("maxLength").GetInt32());
+                Assert.False(fields.TryGetProperty("idea", out _));
             }
             return Task.FromResult<GoalResearchStageOutput?>(
-                new(stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : output, "model.gguf", "standard", false));
+                new(stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : output, "model.gguf", "standard",
+                    stage != GoalResearchStage.ExtractEvidence, "text-vulkan",
+                    "ld1-sha256:" + new string('b', 64), new string('a', 64)));
         });
 
         var result = await pipeline.RunAsync(recipe, Collection, Retrieval, default);
         Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
         var saved = result.Draft!;
         Assert.True(GoalResearchDraftPipeline.IsValidDraftReceipt(saved, recipe, Collection));
+        Assert.Equal("reasoning", saved.SynthesisRoute!.RequestedRole);
+        Assert.Equal("standard", saved.SynthesisRoute.ResolvedRole);
+        Assert.Equal("text-vulkan", saved.SynthesisRoute.RuntimeBackend);
+        Assert.True(saved.SynthesisUsedFallback);
+        Assert.Equal("ld1-sha256:" + new string('b', 64), saved.SynthesisRoute.LaunchConfigurationFingerprint);
+        Assert.Equal(new string('a', 64), saved.SynthesisRoute.VerifiedAtLaunchModelSha256);
         Assert.False(GoalResearchDraftPipeline.IsValidDraftReceipt(saved, Recipe, Collection));
         Assert.Equal(Passage, Assert.Single(saved.Evidence).Quote);
         var idea = Assert.Single(saved.Ideas);
@@ -186,6 +208,30 @@ public sealed class GoalResearchDraftPipelineTests
         {
             Ideas = [idea with { Idea = "Changed text" }]
         }, recipe, Collection));
+    }
+
+    [Fact]
+    public async Task Printable_synthesis_keeps_the_ordinary_idea_grammar_and_reasoning_route()
+    {
+        var printable = Recipe with { PrivateGoal = "Propose a 3D printable stand." };
+        var pipeline = new GoalResearchDraftPipeline((stage, goal, instruction, prompt, cancellation) =>
+        {
+            if (stage == GoalResearchStage.ExtractEvidence)
+                return Task.FromResult<GoalResearchStageOutput?>(new(ValidEvidence, "model.gguf", "standard", false));
+            Assert.Equal(GoalResearchStage.SynthesizeDraft, stage);
+            Assert.Equal("reasoning", GoalResearchLocalStage.BuildRoute(stage, goal).TaskType);
+            Assert.Contains("one physical object", instruction);
+            var body = System.Text.Json.JsonSerializer.SerializeToElement(
+                GoalResearchLocalStage.BuildBody(stage, "local-test", instruction, prompt));
+            var fields = body.GetProperty("response_format").GetProperty("json_schema")
+                .GetProperty("schema").GetProperty("items").GetProperty("properties");
+            Assert.True(fields.TryGetProperty("idea", out _));
+            Assert.False(fields.TryGetProperty("hook", out _));
+            return Task.FromResult<GoalResearchStageOutput?>(new(ValidIdea, "model.gguf", "reasoning", false, "text-vulkan"));
+        });
+        var result = await pipeline.RunAsync(printable, Collection, Retrieval, default);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.Null(Assert.Single(result.Draft!.Ideas).SocialPost);
     }
 
     [Theory]

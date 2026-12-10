@@ -137,7 +137,9 @@ internal sealed class GoalResearchDraftPipeline
         checkAdmission?.Invoke();
         string instruction = recipe.IsSocial ? SocialPostInstruction
             : GoalResearchObjects.Wanted(recipe.PrivateGoal) ? SynthesizeInstruction + "\n" + PrintableIdeaInstruction : SynthesizeInstruction;
-        var synthesized = await _runStage(GoalResearchStage.SynthesizeDraft, recipe.PrivateGoal,
+        GoalResearchStage synthesisStage = recipe.IsSocial
+            ? GoalResearchStage.SynthesizeSocialDraft : GoalResearchStage.SynthesizeDraft;
+        var synthesized = await _runStage(synthesisStage, recipe.PrivateGoal,
             instruction, drafting, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (synthesized is null) return new(GoalResearchDraftOutcome.ModelUnavailable);
@@ -146,7 +148,7 @@ internal sealed class GoalResearchDraftPipeline
         if (ideas.Count == 0) return new(GoalResearchDraftOutcome.NoEvidence);
         return new(GoalResearchDraftOutcome.Ready, new(evidence, ideas, extraction.ModelFile, synthesized.ModelFile,
             extraction.UsedStandardFallback, synthesized.UsedStandardFallback, extraction.Route,
-            GoalResearchLocalStage.StageRoute(GoalResearchStage.SynthesizeDraft, synthesized)));
+            GoalResearchLocalStage.StageRoute(synthesisStage, synthesized)));
     }
 
     // The short Stop poll checks source slices, freshness and receipt shape

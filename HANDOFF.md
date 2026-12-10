@@ -1,3 +1,15 @@
+## 2026-12-10 -- Use the matching response grammar for private social drafts
+
+- This commit (base `65033da`) fixes the live local request contract:
+  Social Draft synthesis asks for its own bounded hook/body/call-to-action
+  envelope rather than the ordinary idea envelope that its parser rejects.
+  The reasoning route and launch evidence are preserved; source extraction,
+  ordinary and printable synthesis, and publication permissions are unchanged.
+- Six explicitly named inert checks and seven plan contracts passed. The
+  former generic grammar reproduced the social shape failure. Live local
+  grammar execution, native Windows, and any external publication: NOT RUN
+  (no account access or publication attempted).
+
 ## 2026-12-10 -- Enforce the persisted owner quota before staged 3D publication
 
 - This commit (base `d93fc1d`) shares one 3D output category
