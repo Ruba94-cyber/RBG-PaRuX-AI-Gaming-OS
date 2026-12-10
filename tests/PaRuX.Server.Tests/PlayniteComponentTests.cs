@@ -642,6 +642,40 @@ public sealed class PlayniteLauncherTests
         Assert.Equal(PlayniteModes.Console, l.LaunchedMode);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Switch_cannot_close_a_retired_process_or_focus_its_replacement(bool duringWait)
+    {
+        var (launcher, host, _, component, dir) = Make();
+        try
+        {
+            var settings = new PlayniteSettingsDto();
+            Assert.True(launcher.Launch(component, settings, PlayniteModes.Desktop, null).Ok);
+            FakeHost.Proc original = host.Last!;
+            void Replace()
+            {
+                original.ExitNow();
+                Assert.True(launcher.Launch(component, settings, PlayniteModes.Console, null).Ok);
+            }
+
+            if (duringWait) original.OnWait = Replace;
+            var result = launcher.Switch(component, settings, false, null, stillKnownIdle: () =>
+            {
+                if (!duringWait) Replace();
+                return true;
+            });
+
+            Assert.Equal("refused", result.Outcome);
+            Assert.Equal(duringWait ? 1 : 0, original.CloseCalls);
+            Assert.Equal(0, host.Last!.CloseCalls);
+            Assert.Equal(2, host.Starts.Count);
+            Assert.Empty(host.Focused);
+            Assert.Equal(PlayniteModes.Console, launcher.LaunchedMode);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     [Fact]
     public void Switch_does_not_close_desktop_when_required_tv_is_disconnected()
     {

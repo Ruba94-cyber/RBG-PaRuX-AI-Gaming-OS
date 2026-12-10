@@ -48,7 +48,8 @@ internal sealed class FakeHost : IPlayniteProcessHost
         public bool ExitsOnClose = true;
         public int CloseCalls;
         public bool CloseMainWindow() { CloseCalls++; if (ExitsOnClose) { HasExited = true; Exited?.Invoke(); } return true; }
-        public bool WaitForExit(int ms) => HasExited;
+        public Action? OnWait;
+        public bool WaitForExit(int ms) { OnWait?.Invoke(); return HasExited; }
         public event Action? Exited;
         public void Dispose() { }
         public void ExitNow() { HasExited = true; Exited?.Invoke(); }

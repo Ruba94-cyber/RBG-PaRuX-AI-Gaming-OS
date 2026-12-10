@@ -148,7 +148,8 @@ internal sealed class PlayniteLauncher
         });
 
     private PlayniteLaunchResultDto LaunchCore(PlayniteComponentDto component, PlayniteSettingsDto settings,
-        string? requestedMode, string? requestedDisplay, bool explicitRequest, bool requireConnectedDisplay, string? stableDisplayId, Func<bool>? canDispatch)
+        string? requestedMode, string? requestedDisplay, bool explicitRequest, bool requireConnectedDisplay,
+        string? stableDisplayId, Func<bool>? canDispatch, IOwnedPlayniteProcess? switchSource = null)
     {
         if (settings.Skipped) return Refused("Playnite is skipped. Choose it again in Settings before starting it.");
         if (requireConnectedDisplay && !settings.ConsoleStartsPlaynite)
@@ -164,6 +165,10 @@ internal sealed class PlayniteLauncher
 
         lock (_gate)
         {
+            // The graceful close wait must not authorize actions on a different owned session.
+            if (switchSource is not null && (!ReferenceEquals(_owned, switchSource) || !switchSource.HasExited))
+                return Refused("The original Playnite session is no longer available for this switch; nothing else was changed.");
+
             // A just-started process may not yet be visible in a Windows process snapshot.
             // The exact process PaRuX owns is stronger evidence than discovery, and must
             // prevent another launch even if a user has since changed the located folder.
@@ -275,10 +280,16 @@ internal sealed class PlayniteLauncher
         // preflight. This does not start a second OS process enumeration.
         if (stillKnownIdle?.Invoke() == false)
             return Refused("Game activity is not confirmed idle. Playnite was left running in its current mode.");
-        owned.CloseMainWindow();
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_owned, owned) || owned.HasExited)
+                return Refused("The original Playnite session is no longer available for this switch; nothing was changed.");
+            owned.CloseMainWindow();
+        }
         if (!owned.WaitForExit(10_000))
             return Refused("Playnite did not close in time (it may be asking to save). PaRuX never force-closes it; close it yourself.");
-        return Launch(component, settings, target, displayId);
+        return LaunchCore(component, settings, target, displayId, explicitRequest: false, requireConnectedDisplay: false,
+            stableDisplayId: null, canDispatch: null, switchSource: owned);
     }
 
     private static PlayniteLaunchResultDto Refused(string message) => new() { Ok = false, Outcome = "refused", Message = message };

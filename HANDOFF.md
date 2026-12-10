@@ -1,3 +1,12 @@
+## 2026-12-10 -- Keep a Playnite switch bound to its original process
+
+- This commit (base `4f521bf`) rechecks the exact owned process before
+  a graceful close and again before launch or focus. A replaced
+  process is never used as confirmation of the older mode switch.
+- Twelve named fake-host cases and seven plan contracts passed.
+  Both replacement races failed on the previous source. No real
+  Playnite process, game, display or native Windows run: NOT RUN.
+
 ## 2026-12-10 -- Require one verified result per Simple setup job
 
 - This commit (base `59f574e`) confirms unique expected job IDs before
