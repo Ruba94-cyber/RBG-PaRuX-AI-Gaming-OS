@@ -136,7 +136,7 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
 
                 def measure_then_replace(path, *args, **kwargs):
                     result = measure(path, *args, **kwargs)
-                    if path.name == "wrapper.json":
+                    if path.name == "wrapper.json" and kwargs.get("collect"):
                         observed = self.root / target
                         newer = observed.with_suffix(".temporary")
                         # Parsed JSON is unchanged; only the bytes read by the
@@ -186,6 +186,34 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
                                          "corp.json", self.previous, corporate_wrapper_name="wrapper.json")
             finally:
                 self.assertTrue(touched, "selected failure must happen after the wrapper was read")
+
+    def test_changed_report_bytes_with_unchanged_observed_metadata_invalidate_only_the_bound_lane(self):
+        for target in ("clean.json", "wrapper.json"):
+            with self.subTest(target=target):
+                self.emit("clean.json", self.clean)
+
+                def mutate():
+                    observed = self.root / target
+                    stat = observed.stat()
+                    original = observed.read_bytes()
+                    changed = original.replace(b'"PASS"', b'"FAIL"', 1)
+                    self.assertNotEqual(original, changed)
+                    self.assertEqual(len(original), len(changed))
+                    observed.write_bytes(changed)
+                    os.utime(observed, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+                result = self.collect_after_final_report(mutate, ignore_change_time=True)
+                self.assertEqual("INCONSISTENT", result["collectionStatus"])
+                lane = "msiClean" if target == "clean.json" else "corporateSyntheticPackage"
+                other = "corporateSyntheticPackage" if target == "clean.json" else "msiClean"
+                self.assertEqual("PASS", result["lanes"]["msiUpgrade"]["status"])
+                self.assertEqual("PASS", result["lanes"][other]["status"])
+                self.assertEqual("FAIL", result["lanes"][lane]["status"])
+                if target == "clean.json":
+                    self.assertNotIn("reportSha256", result["lanes"][lane])
+                else:
+                    self.assertEqual("NOT MATCHED", result["corporateWrapperReceipt"])
+                    self.assertIsNone(result["corporateWrapperSha256"])
 
     def test_same_bytes_and_mtime_at_a_replaced_package_path_invalidate_only_its_lanes(self):
         package = self.root / "candidate.msi"
@@ -272,13 +300,14 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             inputs.append(path.name)
             return measure(path, *args, **kwargs)
 
-        with patch.dict(internal, measure=count_measures):
+        with patch.dict(internal, measure=count_measures), patch.dict(inventory, measure=count_measures):
             report = module["collect"](self.root / "candidate.json", "clean.json", "upgrade.json",
                                        "corp.json", self.previous, corporate_wrapper_name="wrapper.json")
         self.assertEqual("REPORTS MATCHED", report["collectionStatus"])
         for name in ("candidate.msi", "candidate.zip"):
             self.assertEqual(1, inputs.count(name))
-        for name in ("candidate.json", "windows-msi.json", "corporate-portable.json"):
+        for name in ("candidate.json", "windows-msi.json", "corporate-portable.json",
+                     "clean.json", "upgrade.json", "corp.json", "wrapper.json"):
             self.assertEqual(2, inputs.count(name))
 
     def test_absent_reports_do_not_pass_and_upgrade_needs_independent_previous_identity(self):

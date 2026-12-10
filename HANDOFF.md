@@ -1,3 +1,19 @@
+## 2026-12-10 -- Recheck bounded Windows acceptance report bytes
+
+- This commit (base `b33a54a`) remeasures bounded
+  Windows acceptance-report and wrapper bytes instead
+  of relying on their final metadata alone. Observed
+  report drift invalidates its bound lane. A large
+  package still receives only one content hash and a
+  final metadata observation; this is not atomic.
+- 56 local synthetic Python checks passed: 25 collector,
+  21 MSI lifecycle evidence and 10 pre-signing inventory.
+  Seven source-linked plan contracts also passed. The
+  same-length change case reproduced false acceptance
+  on baseline for both a report and a wrapper. Native
+  MSI, Corporate packaging, signing and installation
+  remain NOT RUN.
+
 ## 2026-12-10 -- Stop STL preview work when its Chat scope retires
 
 - This commit (base `515f3f2`) checks the same preview

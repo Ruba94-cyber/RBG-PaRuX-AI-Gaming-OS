@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cross-check separate Windows package reports against exact candidate bytes.
 
-This reads bounded local inputs and emits a summary to stdout. Producer receipt
-and plan bytes are rechecked, while final large-artifact checks observe metadata
+This reads bounded local inputs and emits a summary to stdout. Acceptance reports,
+producer receipts and plan bytes are rechecked; final large-artifact checks observe metadata
 only; this is not an atomic snapshot. It does not run installers, launch PaRuX,
 adjudicate the Windows host, or certify the release.
 """
@@ -140,7 +140,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         result = INVENTORY["decode_json"](raw)
         if not isinstance(result, dict):
             raise ValueError("report is not a JSON object")
-        observations.append((name, stamp, lane_key, is_wrapper))
+        observations.append((name, stamp, digest, lane_key, is_wrapper))
         return result, digest
 
     def evaluate(name, lane_key, binding, check, blocker):
@@ -193,12 +193,13 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     corporate = evaluate(corporate_name, corporate_lane, corporate_zip, check_corporate,
                          "candidate Corporate ZIP bytes and producer receipt did not match")
     lanes = {"msiClean": clean, "msiUpgrade": upgrade, corporate_lane: corporate}
-    # Recheck path and file observation after the final report measurement.
-    # This detects observed changes; it is not an atomic report snapshot.
-    for name, stamp, lane_key, is_wrapper in observations:
+    # Recheck bounded report bytes, not just timestamps that may stay unchanged.
+    # These are new observations, not an atomic report snapshot.
+    for name, stamp, digest, lane_key, is_wrapper in observations:
         try:
             selected = INVENTORY["relative_file"](root, name, ".json")
-            unchanged = INVENTORY["fingerprint"](selected.lstat()) == stamp
+            _, final_digest, final_stamp, _ = INVENTORY["measure"](selected, INVENTORY["MAX_JSON"])
+            unchanged = final_stamp == stamp and final_digest == digest
         except (OSError, ValueError, RuntimeError):
             unchanged = False
         if not unchanged:
