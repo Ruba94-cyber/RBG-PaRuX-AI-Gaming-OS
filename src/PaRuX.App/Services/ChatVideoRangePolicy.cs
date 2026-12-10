@@ -134,6 +134,14 @@ internal static class ChatVideoRangePolicy
         return target == duration ? target - TimeSpan.FromTicks(1) : target;
     }
 
+    internal static ChatVideoRange? ResolveFromStartAndLength(TimeSpan duration, string? start, string? length)
+    {
+        if (ParseMark(start) is not { } from || ParseMark(length) is not { } span) return null;
+        // ParseMark bounds both operands to two hours. An exact length that would
+        // exceed the source is refused, not silently shortened.
+        return Resolve(duration, from, from + span);
+    }
+
     internal static ChatVideoRange? ResolveEdits(TimeSpan duration, string? from, string? to) =>
         Resolve(duration, ParseMark(from), ParseMark(to));
 

@@ -1,3 +1,13 @@
+## 2026-12-10 -- Set a Chat video clip end from exact start and duration
+
+- This commit (base `81b7637`) adds a separate explicit mark action
+  that computes the end from the start and requested millisecond
+  duration. Invalid or out-of-range durations are not silently
+  truncated. The action does not seek, export or modify the original.
+- Twenty-three explicitly named timeline, duration and existing
+  frame/export cases and seven plan contracts passed. Native
+  WinUI, video decoding and export: NOT RUN.
+
 ## 2026-12-10 -- Identify the first bounded inconsistency in an owner audit review
 
 - This commit (base `81b7637`) shows the first validated mismatch

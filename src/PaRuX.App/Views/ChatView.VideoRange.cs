@@ -114,6 +114,16 @@ public sealed partial class ChatView
             Grid.SetColumn(endColumn, 1);
             marks.Children.Add(startColumn);
             marks.Children.Add(endColumn);
+            var clipLength = new TextBox
+            {
+                Header = T("Clip length (seconds, optional)", "Durata clip (secondi, facoltativa)"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(clipLength, "Chat_VideoRange_ClipLengthSeconds");
+            AutomationProperties.SetHelpText(clipLength, T("Use the existing start mark and set a new end. No video is saved.",
+                "Usa l’inizio già segnato per impostare una nuova fine. Non salva il video."));
+            var applyLength = new Button { Content = T("Set end from length", "Imposta fine dalla durata"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(applyLength, "Chat_VideoRange_ApplyLength");
             var frameField = new TextBox
             {
                 Header = T("Frame position (seconds, optional)", "Posizione del fotogramma (secondi, facoltativa)"),
@@ -134,6 +144,8 @@ public sealed partial class ChatView
             content.Children.Add(video);
             content.Children.Add(toolbar);
             content.Children.Add(marks);
+            content.Children.Add(clipLength);
+            content.Children.Add(applyLength);
             content.Children.Add(removeAudio);
             content.Children.Add(frameField);
             content.Children.Add(status);
@@ -190,6 +202,13 @@ public sealed partial class ChatView
                 if (!closed && !release && !GamingManager.Current.IsActive && StillInChat())
                     RefreshFrameButton();
             };
+            clipLength.TextChanged += (_, _) => RefreshLengthButton();
+            applyLength.Click += (_, _) =>
+            {
+                if (!CanSetLength() || ChatVideoRangePolicy.ResolveFromStartAndLength(duration, startField.Text, clipLength.Text)
+                    is not { } selected) return;
+                endField.Text = ChatVideoRangePolicy.FormatMark(selected.End);
+            };
             seekStart.Click += (_, _) => SeekToMark(startField.Text);
             seekEnd.Click += (_, _) => SeekToMark(endField.Text);
             play.Click += (_, _) =>
@@ -205,7 +224,8 @@ public sealed partial class ChatView
                 if (closed || release) return;
                 duration = player.PlaybackSession.NaturalDuration;
                 bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
-                first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = supported;
+                first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = clipLength.IsEnabled = supported;
+                RefreshLengthButton();
                 frameField.IsEnabled = supported && canExportSource;
                 RefreshFrameButton();
                 RefreshSeekButtons();
@@ -223,6 +243,7 @@ public sealed partial class ChatView
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = false;
+                clipLength.IsEnabled = applyLength.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
             });
@@ -282,6 +303,12 @@ public sealed partial class ChatView
                 field.Text = ChatVideoRangePolicy.FormatMark(player.PlaybackSession.Position);
             }
 
+            bool CanSetLength() => !closed && !release && !GamingManager.Current.IsActive && StillInChat()
+                && clipLength.IsEnabled;
+
+            void RefreshLengthButton() => applyLength.IsEnabled = CanSetLength()
+                && ChatVideoRangePolicy.ResolveFromStartAndLength(duration, startField.Text, clipLength.Text).HasValue;
+
             ChatVideoRange? ReadRange() =>
                 ChatVideoRangePolicy.ResolveEdits(duration, startField.Text, endField.Text);
 
@@ -314,6 +341,7 @@ public sealed partial class ChatView
             {
                 if (release || GamingManager.Current.IsActive || !StillInChat()) return;
                 RefreshSeekButtons();
+                RefreshLengthButton();
                 if (playing.HasValue)
                 {
                     playing = null;
@@ -341,6 +369,7 @@ public sealed partial class ChatView
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = false;
+                clipLength.IsEnabled = applyLength.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)
                     status.Text = T("Video preview stopped. Reopen it to continue.",
