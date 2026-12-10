@@ -1312,10 +1312,20 @@ internal static class ChatCharacterReferencePolicy
             Version = 1, Chat = chat.Id, board.ScopeId, Pin = pin.Id, PinSha256 = digest,
             Scenes = board.Scenes.Select(scene => new { scene.Id, scene.RevisionId, scene.Still, scene.Motion }).ToArray()
         };
-        byte[] bytes = board.Scenes.Any(scene => scene.StillLineage is not null)
-            ? JsonSerializer.SerializeToUtf8Bytes(new { Version = 2, Board = payload,
-                StillLineage = board.Scenes.Select(scene => new { scene.StillLineage, scene.StillAnchor }).ToArray() })
-            : JsonSerializer.SerializeToUtf8Bytes(payload);
+        byte[] bytes;
+        if (board.ReopenedById is { } activation)
+        {
+            if (!LocalStoryboardRenderArchive.IsCanonicalId(activation)) return null;
+            // Keep scene/media identities, but require a new explicit render
+            // selection for this later activation of the same storyboard.
+            bytes = JsonSerializer.SerializeToUtf8Bytes(new { Version = 3, Board = payload, Activation = activation,
+                StillLineage = board.Scenes.Select(scene => new { scene.StillLineage, scene.StillAnchor }).ToArray() });
+        }
+        else
+            bytes = board.Scenes.Any(scene => scene.StillLineage is not null)
+                ? JsonSerializer.SerializeToUtf8Bytes(new { Version = 2, Board = payload,
+                    StillLineage = board.Scenes.Select(scene => new { scene.StillLineage, scene.StillAnchor }).ToArray() })
+                : JsonSerializer.SerializeToUtf8Bytes(payload);
         return Convert.ToHexStringLower(SHA256.HashData(bytes));
     }
 

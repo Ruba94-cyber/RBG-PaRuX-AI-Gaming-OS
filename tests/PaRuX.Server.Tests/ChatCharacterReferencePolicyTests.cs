@@ -962,6 +962,41 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Fact]
+    public void Reopening_cannot_reuse_a_render_selection_from_a_prior_activation()
+    {
+        var chat = new Conversation();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        var start = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryStart, "Local story");
+        var scene = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Pier | Dawn | Run");
+        var before = Assert.IsType<ChatCharacterReferencePolicy.Storyboard>(ChatCharacterReferencePolicy.ReadStoryboard(chat));
+        var original = Assert.IsType<StoryRenderResumeTicket>(
+            ChatCharacterReferencePolicy.SelectStoryRenderResume(chat, before, pin, digest, 1, nextOnly: true, Limit));
+        Assert.True(ChatCharacterReferencePolicy.MatchesStoryRenderResume(chat, before, pin, digest, original));
+
+        var close = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryClose, "close");
+        close.CharacterStoryScopeId = start.MessageId;
+        close.CharacterStoryLifecycleParentId = start.MessageId;
+        var reopen = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryReopen, "reopen");
+        reopen.CharacterStoryScopeId = start.MessageId;
+        reopen.CharacterStoryLifecycleParentId = close.MessageId;
+        reopen.CharacterReferenceDigest = digest;
+
+        Conversation saved = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var after = Assert.IsType<ChatCharacterReferencePolicy.Storyboard>(ChatCharacterReferencePolicy.ReadStoryboard(saved));
+        Assert.Equal(scene.MessageId, Assert.Single(after.Scenes).RevisionId);
+        Assert.Equal(reopen.MessageId, after.ReopenedById);
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryRenderResume(saved, after, pin, digest, original));
+
+        var renewed = Assert.IsType<StoryRenderResumeTicket>(
+            ChatCharacterReferencePolicy.SelectStoryRenderResume(saved, after, pin, digest, 1, nextOnly: true, Limit));
+        Assert.Equal(original.AllowedRevisions, renewed.AllowedRevisions);
+        Assert.NotEqual(original.BoardSha256, renewed.BoardSha256);
+        Assert.True(ChatCharacterReferencePolicy.MatchesStoryRenderResume(saved, after, pin, digest, renewed));
+    }
+
+    [Fact]
     public void Reopen_cannot_be_prepared_while_story_media_is_running()
     {
         var chat = new Conversation();

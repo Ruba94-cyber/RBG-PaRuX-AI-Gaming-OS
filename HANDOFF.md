@@ -1,3 +1,12 @@
+## 2026-12-10 -- Retire saved render selections from a prior storyboard activation
+
+- This commit (base `318a49a`) binds each new saved render
+  selection to the exact reopened activation. Current unchanged
+  boards retain the existing fingerprint and media identity.
+- Thirteen named local history cases and seven plan contracts
+  passed. The previous source accepted the old saved selection
+  in the new activation. Native WinUI and rendering: NOT RUN.
+
 ## 2026-12-10 -- Measure projected distances in the local STL preview
 
 - This commit (base `2e2120c`) adds a separate two-point
