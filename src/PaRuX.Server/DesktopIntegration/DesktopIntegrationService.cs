@@ -152,17 +152,21 @@ public sealed class DesktopIntegrationService
             state = found;
         }
 
+        List<DesktopItem> items;
         try
         {
-            List<DesktopItem> items = ReadFrom(definition, state.Path, limits).Take(limits.MaxItems).ToList();
-            Record(definition.Id, items.Count, null);
-            return items;
+            items = ReadFrom(definition, state.Path, limits).Take(limits.MaxItems).ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Record(definition.Id, 0, ex.Message);
+            if (!TryRecord(definition.Id, state, 0, ex.Message))
+                throw new InvalidOperationException("The local source selection changed during this read. Try again.");
             throw;
         }
+
+        if (!TryRecord(definition.Id, state, items.Count, null))
+            throw new InvalidOperationException("The local source selection changed during this read. Try again.");
+        return items;
     }
 
     /// <summary>Everything connected, in one list. Used by the model-facing search tool.</summary>
@@ -267,17 +271,29 @@ public sealed class DesktopIntegrationService
         }
     }
 
-    private void Record(string id, int itemCount, string? error)
+    private bool TryRecord(string id, ConnectedSource admitted, int itemCount, string? error)
     {
         lock (_gate)
         {
             Dictionary<string, ConnectedSource> connected = LoadUnsafe();
-            if (!connected.TryGetValue(id, out ConnectedSource? state)) return;
-            state.LastReadUtc = DateTime.UtcNow;
-            state.LastItemCount = itemCount;
-            state.LastError = error;
+            if (!TryRecordCurrentSelection(connected, id, admitted, itemCount, error, DateTime.UtcNow))
+                return false;
             SaveUnsafe(connected);
+            return true;
         }
+    }
+
+    // Called under the same lock as Connect/Disconnect. Identity, not path or
+    // provider ID alone, distinguishes an explicit re-selection of the same path.
+    internal static bool TryRecordCurrentSelection(Dictionary<string, ConnectedSource> connected,
+        string id, ConnectedSource admitted, int itemCount, string? error, DateTime observedUtc)
+    {
+        if (!connected.TryGetValue(id, out ConnectedSource? current) || !ReferenceEquals(current, admitted))
+            return false;
+        admitted.LastReadUtc = observedUtc;
+        admitted.LastItemCount = itemCount;
+        admitted.LastError = error;
+        return true;
     }
 
     private Dictionary<string, ConnectedSource> Load()
@@ -307,7 +323,7 @@ public sealed class DesktopIntegrationService
         File.WriteAllText(StorePath, JsonSerializer.Serialize(connected, JsonOptions));
     }
 
-    private sealed class ConnectedSource
+    internal sealed class ConnectedSource
     {
         public string Path { get; set; } = string.Empty;
         public DateTime? LastReadUtc { get; set; }

@@ -4,6 +4,36 @@ using Xunit;
 
 namespace PaRuX.Server.Tests;
 
+public sealed class LocalSourceCompletionTests
+{
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(true, "synthetic read failure")]
+    public void Read_completed_after_removal_or_reselection_cannot_update_new_selection(bool reselect, string? error)
+    {
+        const string id = "synthetic-source";
+        var prior = new DesktopIntegrationService.ConnectedSource { Path = "synthetic-path" };
+        var current = new DesktopIntegrationService.ConnectedSource { Path = prior.Path };
+        var active = new Dictionary<string, DesktopIntegrationService.ConnectedSource> { [id] = prior };
+        active.Remove(id);
+        if (reselect) active[id] = current;
+        var observed = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        Assert.False(DesktopIntegrationService.TryRecordCurrentSelection(active, id, prior, 2, error, observed));
+        Assert.Null(current.LastReadUtc);
+        Assert.Null(current.LastError);
+        Assert.Equal(0, current.LastItemCount);
+
+        if (reselect)
+        {
+            Assert.True(DesktopIntegrationService.TryRecordCurrentSelection(active, id, current, 3, null, observed));
+            Assert.Equal(observed, current.LastReadUtc);
+            Assert.Equal(3, current.LastItemCount);
+        }
+    }
+}
+
 /// <summary>
 /// Reading someone's mail and notes is the most invasive thing PaRuX can do, so what these tests pin
 /// is not that it works - it is that it cannot happen by accident. Nothing is connected until it is

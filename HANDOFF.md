@@ -1,3 +1,16 @@
+## 2026-12-10 -- Reject read completions for retired local sources in Core
+
+- This commit (base `d85123a`) binds a local source read to the
+  admitted selection object under the existing selection lock.
+  Late success or failure cannot update another selection, even
+  when the owner reselects the same path. A stale successful read
+  is not returned as current. No permission or persistence schema
+  changed.
+- Three explicitly named inert state cases and seven plan contracts
+  passed. Actual Core/endpoints, native Windows and local source
+  file reads: NOT RUN. Changes remain local while the GitHub ref
+  update is unavailable.
+
 ## 2026-12-10 -- Verify one current storyboard clip without rendering the story
 
 - This commit (base `ccd1efb`) adds explicit English and Italian
