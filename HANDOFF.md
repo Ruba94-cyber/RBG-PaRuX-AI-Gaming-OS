@@ -1,3 +1,8 @@
+## 2026-12-10 -- Audition an exact existing local voice in Settings
+
+- This commit (base `390641d`) adds a visit-only choice of five existing voice presets next to the unchanged text-based automatic option. WAV and streaming use the exact selected preset; changing it stops the previous preview and rejects a late result. It does not configure, install or attest any speech model.
+- Thirteen named selector/source-fence cases and seven plan contracts passed. Settings C# parsed and XAML XML is well-formed. Native WinUI, actual Kokoro synthesis/playback and dynamic catalog compatibility: NOT RUN.
+
 ## 2026-12-10 -- Report an Ollama model only with owned awake residency evidence
 
 - This commit (base `e342404`) replaces `/api/ps` marker guesses with a bounded non-waking observation of the exact owned single runtime. It does not start a runtime, send unkeyed requests or assert model-pool residency. Another binding, sleeping runtime and unavailable evidence are omitted.

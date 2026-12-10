@@ -1876,6 +1876,11 @@
                             <TextBox x:Name="TtsTextBox" Grid.Column="0" MaxLength="500" PlaceholderText="Text to speak…" loc:Loc.ItPlaceholder="Testo da pronunciare…" AcceptsReturn="True" MaxHeight="80" TextWrapping="Wrap" />
                             <Button x:Name="TtsSpeakButton" Grid.Column="1" Content="Speak" loc:Loc.ItContent="Pronuncia" Click="TtsSpeak_Click" VerticalAlignment="Bottom" />
                         </Grid>
+                        <ComboBox x:Name="TtsPreviewVoice" HorizontalAlignment="Stretch"
+                                  Header="Voice for this preview only" loc:Loc.ItHeader="Voce solo per questa anteprima" />
+                        <TextBlock Text="Selecting a preset does not check or install its local files."
+                                   loc:Loc.ItText="La scelta della voce non verifica né installa i suoi file locali."
+                                   Style="{StaticResource PaRuXCaptionTextStyle}" TextWrapping="Wrap" />
                         <CheckBox x:Name="TtsExperimentalStreaming" IsChecked="False"
                                   Content="Stream the voice preview (experimental, this visit only)"
                                   loc:Loc.ItContent="Riproduci l’anteprima in streaming (sperimentale, solo per questa visita)" />

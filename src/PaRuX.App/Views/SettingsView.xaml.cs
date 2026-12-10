@@ -46,6 +46,7 @@ namespace PaRuX.Views
         public SettingsView()
         {
             InitializeComponent();
+            InitializeSpeechPreviewVoices();
             SttVerificationChecklist.Text = LocalParakeetPack.RenderVerificationChecklist();
             ApplyStoreEditionRestrictions();
             InitializeCorporateSettingsLayout();
@@ -4268,11 +4269,37 @@ namespace PaRuX.Views
             }
         }
 
+        private void InitializeSpeechPreviewVoices()
+        {
+            AddVoice(LocalSpeechPreviewVoices.Automatic, T("Automatic from text", "Automatica dal testo"));
+            AddVoice(LocalSpeechPreviewVoices.English, T("English", "Inglese"));
+            AddVoice(LocalSpeechPreviewVoices.Italian, T("Italian", "Italiano"));
+            AddVoice(LocalSpeechPreviewVoices.Spanish, T("Spanish", "Spagnolo"));
+            AddVoice(LocalSpeechPreviewVoices.French, T("French", "Francese"));
+            AddVoice(LocalSpeechPreviewVoices.Portuguese, T("Portuguese", "Portoghese"));
+            TtsPreviewVoice.SelectedIndex = 0;
+            TtsPreviewVoice.SelectionChanged += TtsPreviewVoice_SelectionChanged;
+
+            void AddVoice(string preset, string label) =>
+                TtsPreviewVoice.Items.Add(new ComboBoxItem { Tag = preset, Content = label });
+        }
+
+        private string? SelectedPreviewVoice() => (TtsPreviewVoice.SelectedItem as ComboBoxItem)?.Tag as string;
+
+        private void TtsPreviewVoice_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            _voicePreviewGeneration++;
+            _voicePreview.Stop();
+            TtsSpeakButton.Content = T("Speak", "Pronuncia");
+            TtsStatus.Text = string.Empty;
+        }
+
         private void ResetVoicePreview()
         {
             _voicePreviewGeneration++;
             _voicePreview.Stop();
             TtsExperimentalStreaming.IsChecked = false;
+            TtsPreviewVoice.SelectedIndex = 0;
             TtsSpeakButton.Content = T("Speak", "Pronuncia");
             TtsStatus.Text = string.Empty;
         }
@@ -4287,8 +4314,12 @@ namespace PaRuX.Views
 
             string text = (TtsTextBox?.Text ?? string.Empty).Trim();
             if (text.Length == 0) return;
+            string? selection = SelectedPreviewVoice();
+            if (!LocalSpeechPreviewVoices.TryGetRequestVoice(selection, out string? voice)) return;
+
             int generation = ++_voicePreviewGeneration;
-            bool IsCurrent() => generation == _voicePreviewGeneration;
+            bool IsCurrent() => IsLoaded && generation == _voicePreviewGeneration
+                && string.Equals(selection, SelectedPreviewVoice(), StringComparison.Ordinal);
             bool stream = TtsExperimentalStreaming.IsChecked == true;
             TtsSpeakButton.Content = T("Stop preview", "Ferma anteprima");
             TtsStatus.Text = stream
@@ -4300,7 +4331,7 @@ namespace PaRuX.Views
                 if (stream)
                 {
                     SpeechPlaybackOutcome outcome = await _voicePreview.RunStreamingAsync(text,
-                        (value, queue, ct) => SpeechClient.Current.StreamSynthesizeToPlaybackQueueAsync(value, null, queue, ct),
+                        (value, queue, ct) => SpeechClient.Current.StreamSynthesizeToPlaybackQueueAsync(value, voice, queue, ct),
                         WinRtSpeechPlaybackSink.PlayAsync);
                     status = outcome switch
                     {
@@ -4316,11 +4347,11 @@ namespace PaRuX.Views
                 else
                 {
                     VoicePreviewOutcome outcome = await _voicePreview.RunAsync(text,
-                        (value, ct) => SpeechClient.Current.SynthesizeBytesAsync(value, null, ct),
+                        (value, ct) => SpeechClient.Current.SynthesizeBytesAsync(value, voice, ct),
                         async (bytes, ct) =>
                         {
-                            if (IsCurrent())
-                                TtsStatus.Text = T("Playing local voice preview…", "Riproduzione dell’anteprima vocale locale…");
+                            if (!IsCurrent()) return;
+                            TtsStatus.Text = T("Playing local voice preview…", "Riproduzione dell’anteprima vocale locale…");
                             await PlayTtsPreviewAsync(bytes, ct);
                         });
                     status = outcome switch

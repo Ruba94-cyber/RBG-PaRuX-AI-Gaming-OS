@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using System.Numerics;
 using System.Text.RegularExpressions;
 
@@ -13,14 +14,14 @@ namespace PaRuX.Server;
 /// </summary>
 internal static class SpeechVoiceSelector
 {
-    internal const string EnglishVoice = "af_heart";
+    internal const string EnglishVoice = LocalSpeechPreviewVoices.English;
 
     private static readonly (string Voice, string[] Words)[] LatinLanguages =
     {
-        ("if_sara", new[] { "il", "lo", "gli", "della", "delle", "che", "non", "sono", "è", "per", "una", "questo", "oggi", "ciao", "grazie", "anche", "molto", "come", "perché", "nel", "alla", "sei", "hai", "di", "e" }),
-        ("ef_dora", new[] { "el", "los", "las", "que", "del", "una", "por", "para", "está", "es", "hoy", "gracias", "muy", "pero", "como", "sí", "y" }),
-        ("ff_siwis", new[] { "le", "les", "des", "est", "une", "que", "pour", "pas", "avec", "je", "vous", "nous", "aujourd", "merci", "très", "dans", "et" }),
-        ("pf_dora", new[] { "o", "os", "as", "que", "não", "uma", "para", "está", "hoje", "obrigado", "muito", "você", "com", "do", "da", "e" }),
+        (LocalSpeechPreviewVoices.Italian, new[] { "il", "lo", "gli", "della", "delle", "che", "non", "sono", "è", "per", "una", "questo", "oggi", "ciao", "grazie", "anche", "molto", "come", "perché", "nel", "alla", "sei", "hai", "di", "e" }),
+        (LocalSpeechPreviewVoices.Spanish, new[] { "el", "los", "las", "que", "del", "una", "por", "para", "está", "es", "hoy", "gracias", "muy", "pero", "como", "sí", "y" }),
+        (LocalSpeechPreviewVoices.French, new[] { "le", "les", "des", "est", "une", "que", "pour", "pas", "avec", "je", "vous", "nous", "aujourd", "merci", "très", "dans", "et" }),
+        (LocalSpeechPreviewVoices.Portuguese, new[] { "o", "os", "as", "que", "não", "uma", "para", "está", "hoje", "obrigado", "muito", "você", "com", "do", "da", "e" }),
         (EnglishVoice, new[] { "the", "and", "is", "are", "you", "this", "that", "with", "for", "not", "have", "today", "thanks", "what", "of", "to" })
     };
 
