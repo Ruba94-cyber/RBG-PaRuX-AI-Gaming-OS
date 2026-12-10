@@ -22,7 +22,8 @@ public readonly record struct PlayniteLauncherAvailability(
             return new(true, component?.Skipped == true, false, false, false);
         bool desktop = !string.IsNullOrWhiteSpace(component.DesktopExe);
         bool fullscreen = !string.IsNullOrWhiteSpace(component.FullscreenExe);
-        bool canSwitch = status.Session is { PaRuXLaunchedPlaynite: true } owned && (owned.LaunchedMode switch
+        bool canSwitch = status.Session is { PaRuXLaunchedPlaynite: true } owned &&
+            PlayniteLauncherForegroundPolicy.HasKnownNoGame(owned) && (owned.LaunchedMode switch
         {
             PlayniteModes.Desktop => fullscreen,
             PlayniteModes.Console => desktop,

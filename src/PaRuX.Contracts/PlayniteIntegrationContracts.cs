@@ -152,12 +152,12 @@ public static class PlayniteLauncherForegroundPolicy
     public static bool MayOpen(PlayniteLauncherAction action, bool nativeGameActive, PlayniteStatusDto? status)
     {
         if (!RequiresGamePreflight(action)) return true; // explicit settings/setup can be opened by the owner
-        if (nativeGameActive || status?.Session is not { } session) return false;
-        // A nonzero process count and all transitional/failure states fail closed.
-        // An unrecognized new session state must not automatically steal focus.
-        return session.TrackedProcessCount == 0 &&
-            (session.State is "idle" or "disabled");
+        return !nativeGameActive && HasKnownNoGame(status?.Session);
     }
+
+    /// <summary>A cached idle value is not proof when the underlying process observation failed.</summary>
+    public static bool HasKnownNoGame(PlayniteSessionDto? session) =>
+        session is { ProcessSnapshotUnavailable: false, TrackedProcessCount: 0, State: "idle" or "disabled" };
 }
 
 public enum PlayniteLauncherRequestDisposition

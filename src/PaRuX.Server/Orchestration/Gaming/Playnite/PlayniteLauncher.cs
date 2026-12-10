@@ -248,7 +248,8 @@ internal sealed class PlayniteLauncher
         PlayniteTvConnectionGate.Matches(snapshot, new(displayId, stableDisplayId));
 
     /// <summary>Console &lt;-&gt; Desktop. Only possible for a Playnite that PaRuX started and only while no game is running.</summary>
-    public PlayniteLaunchResultDto Switch(PlayniteComponentDto component, PlayniteSettingsDto settings, bool gameRunning, string? displayId)
+    public PlayniteLaunchResultDto Switch(PlayniteComponentDto component, PlayniteSettingsDto settings, bool gameRunning,
+        string? displayId, Func<bool>? stillKnownIdle = null)
     {
         string? current;
         IOwnedPlayniteProcess? owned;
@@ -270,6 +271,10 @@ internal sealed class PlayniteLauncher
         if (targetExe is null || !CustomExecutableInputProvider.IsSafeHelperPath(targetExe))
             return Refused("The other Playnite executable is missing or unsafe. The current session was left open.");
 
+        // Reconfirm the current process observation after display/executable
+        // preflight. This does not start a second OS process enumeration.
+        if (stillKnownIdle?.Invoke() == false)
+            return Refused("Game activity is not confirmed idle. Playnite was left running in its current mode.");
         owned.CloseMainWindow();
         if (!owned.WaitForExit(10_000))
             return Refused("Playnite did not close in time (it may be asking to save). PaRuX never force-closes it; close it yourself.");

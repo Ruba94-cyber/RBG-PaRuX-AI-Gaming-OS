@@ -1,3 +1,14 @@
+## 2026-12-10 -- Preserve Playnite when current game activity cannot be confirmed
+
+- This commit (base `d59a5d7`) uses the same no-unknown-game policy in
+  the Desktop Switch control and the owner endpoint. Core rechecks its
+  latest cached observation just before asking the existing owned
+  window to close. No new OS process scan, launch permission or
+  forced close. TV startup/hot-plug and Settings remain unchanged.
+- Seventeen explicitly named fake-host and policy tests and seven
+  plan contracts passed. Native Windows, Playnite, controller and
+  HTTP execution: NOT RUN. No application or game was started.
+
 ## 2026-12-10 -- Distinguish browser policy observation from verified shutdown
 
 - This commit (base `729d2fe`) separates filtered response records from

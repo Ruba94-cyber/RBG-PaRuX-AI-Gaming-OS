@@ -151,7 +151,8 @@ public static class PlayniteEndpoints
         app.MapPost(root + "/switch", (PlayniteLaunchRequest? request, PlayniteSessionService session, PlayniteLauncher launcher, PlayniteSettingsStore settings) =>
         {
             session.Boost();
-            PlayniteLaunchResultDto result = launcher.Switch(session.Component(true), settings.Get(), session.GameRunning, request?.DisplayId);
+            PlayniteLaunchResultDto result = launcher.Switch(session.Component(true), settings.Get(), session.GameRunning, request?.DisplayId,
+                stillKnownIdle: () => PlayniteLauncherForegroundPolicy.HasKnownNoGame(session.GetSession()));
             return result.Outcome == "refused" ? Results.Conflict(result) : Results.Ok(result);
         }).RequireDesktopOwner();
 

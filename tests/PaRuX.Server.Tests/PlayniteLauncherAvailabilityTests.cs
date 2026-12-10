@@ -50,6 +50,29 @@ public sealed class PlayniteLauncherAvailabilityTests
         Assert.False(PlayniteLauncherAvailability.FromStatus(status).CanSwitch);
     }
 
+    [Theory]
+    [InlineData(true, "idle", 0)]
+    [InlineData(true, "disabled", 0)]
+    [InlineData(false, "idle", 1)]
+    [InlineData(false, "restoring", 0)]
+    public void Unknown_or_unsafe_game_state_disallows_switch_and_automatic_focus_but_not_setup(
+        bool unavailable, string state, int tracked)
+    {
+        var status = Status(true, false, "desktop.exe", "fullscreen.exe");
+        status.Session.PaRuXLaunchedPlaynite = true;
+        status.Session.LaunchedMode = PlayniteModes.Desktop;
+        status.Session.ProcessSnapshotUnavailable = unavailable;
+        status.Session.State = state;
+        status.Session.TrackedProcessCount = tracked;
+
+        var availability = PlayniteLauncherAvailability.FromStatus(status);
+        Assert.True(availability.FullscreenDetected);
+        Assert.False(availability.CanSwitch);
+        Assert.False(PlayniteLauncherForegroundPolicy.MayOpen(PlayniteLauncherAction.Console, false, status));
+        Assert.False(PlayniteLauncherForegroundPolicy.MayOpen(PlayniteLauncherAction.Desktop, false, status));
+        Assert.True(PlayniteLauncherForegroundPolicy.MayOpen(PlayniteLauncherAction.Settings, false, status));
+    }
+
     [Fact]
     public void Unknown_status_has_no_launch_or_switch_evidence()
     {

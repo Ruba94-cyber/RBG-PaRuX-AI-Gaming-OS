@@ -612,6 +612,37 @@ public sealed class PlayniteLauncherTests
     }
 
     [Fact]
+    public void Switch_rechecks_game_observation_after_preflight_without_closing_a_working_window()
+    {
+        var (l, h, _, c, _) = Make();
+        var settings = new PlayniteSettingsDto();
+        Assert.True(l.Launch(c, settings, PlayniteModes.Desktop, null).Ok);
+        var original = h.Last!;
+        int observations = 0;
+        var unknown = new PlayniteSessionDto { State = "idle", ProcessSnapshotUnavailable = true };
+
+        var result = l.Switch(c, settings, gameRunning: false, displayId: null, stillKnownIdle: () =>
+        {
+            observations++;
+            return PlayniteLauncherForegroundPolicy.HasKnownNoGame(unknown);
+        });
+
+        Assert.False(result.Ok);
+        Assert.Equal("refused", result.Outcome);
+        Assert.Contains("not confirmed idle", result.Message);
+        Assert.Equal(0, original.CloseCalls);
+        Assert.Equal(1, observations);
+        Assert.Single(h.Starts);
+        Assert.True(l.PaRuXLaunched);
+        Assert.Equal(PlayniteModes.Desktop, l.LaunchedMode);
+
+        unknown.ProcessSnapshotUnavailable = false;
+        Assert.True(l.Switch(c, settings, false, null, () => PlayniteLauncherForegroundPolicy.HasKnownNoGame(unknown)).Ok);
+        Assert.Equal(1, original.CloseCalls);
+        Assert.Equal(PlayniteModes.Console, l.LaunchedMode);
+    }
+
+    [Fact]
     public void Switch_does_not_close_desktop_when_required_tv_is_disconnected()
     {
         var (l, h, _, c, _) = Make(displayConnected: false);
