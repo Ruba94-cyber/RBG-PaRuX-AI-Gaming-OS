@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -30,18 +29,20 @@ internal static class CandidateLaunchHostAttestation
         EvaluationHardwareAttestation hardware = EvaluationHardwareFingerprint.Build(inventory,
             HostEvaluationFacts.Current(), backend);
         if (!hardware.Complete) return null;
-        string binarySha;
-        await using (var file = new FileStream(executable, FileMode.Open, FileAccess.Read, FileShare.Read,
-            1024 * 1024, useAsync: true))
+        try
         {
-            binarySha = Convert.ToHexString(await SHA256.HashDataAsync(file, cancellationToken)
-                .ConfigureAwait(false)).ToLowerInvariant();
+            string dependencies = await RuntimeDependencyFingerprint.ComputeWithExecutableAsync(directory,
+                executable, cancellationToken).ConfigureAwait(false);
+            return new CandidateLaunchHost(backend, hardware.Fingerprint,
+                backend + ":" + (LocalAiPaths.GetActiveRuntimeBuildTag(backend) ?? LocalAiPaths.DefaultRuntimeBuildTag(backend)),
+                dependencies);
         }
-        string dependencies = await RuntimeDependencyFingerprint.ComputeAsync(directory, binarySha, cancellationToken)
-            .ConfigureAwait(false);
-        return new CandidateLaunchHost(backend, hardware.Fingerprint,
-            backend + ":" + (LocalAiPaths.GetActiveRuntimeBuildTag(backend) ?? LocalAiPaths.DefaultRuntimeBuildTag(backend)),
-            dependencies);
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            // An unobservable/incomplete manifest is not a comparable host identity.
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
     }
 }
 

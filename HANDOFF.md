@@ -1,3 +1,17 @@
+## 2026-12-10 -- Refuse incomplete or ambiguous runtime fingerprints
+
+- This commit (base `13ef6e0`) admits a measured host only with an
+  observed complete bounded dependency set. Inventory overflow,
+  case collisions, non-local entries and observed cohort changes
+  are refused rather than silently truncated. The executable hash
+  comes from its admitted dependency read and complete ordinary
+  sets retain their previous digest format. No atomic directory or
+  launch lease is claimed.
+- Six explicitly named synthetic inventory and hash cases and seven
+  plan contracts passed. The baseline reused its exact previous
+  hash after a 513th dependency appeared. Native Windows runtime,
+  Model Hub interaction and reference-PC measurements: NOT RUN.
+
 ## 2026-12-10 -- Restore a scene's most recently detached narration
 
 - This commit (base `64e5973`) lets normal Chat restore the exact

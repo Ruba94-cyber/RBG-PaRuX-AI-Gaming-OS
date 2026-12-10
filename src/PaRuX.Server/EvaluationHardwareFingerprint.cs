@@ -156,21 +156,38 @@ internal static class RuntimeDependencyFingerprint
 {
     internal const string Prefix = "rtv2-sha256:";
     private const int MaxFiles = 512;
+    private const int MaxDirectoryEntries = 8192;
+    private const FileAttributes NonLocalAttributes = FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Device
+        | (FileAttributes)0x00440000; // Recall-on-open / recall-on-data-access placeholders.
+
     private static readonly string[] Extensions = { ".dll", ".so", ".dylib", ".exe", ".spv" };
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Cache = new();
 
-    internal static async Task<string> ComputeAsync(string directory, string executableSha256Hex,
-        CancellationToken cancellationToken)
+    internal static Task<string> ComputeAsync(string directory, string executableSha256Hex,
+        CancellationToken cancellationToken) =>
+        HashManifestAsync(directory, executableSha256Hex, null, cancellationToken);
+
+    internal static Task<string> ComputeWithExecutableAsync(string directory, string executable,
+        CancellationToken cancellationToken) =>
+        HashManifestAsync(directory, null, Path.GetFullPath(executable), cancellationToken);
+
+    private static async Task<string> HashManifestAsync(string directory, string? executableSha256Hex,
+        string? executablePath, CancellationToken cancellationToken)
     {
-        var lines = new List<string>();
-        var files = new DirectoryInfo(directory).EnumerateFiles("*", SearchOption.TopDirectoryOnly)
-            .Where(f => Extensions.Contains(f.Extension, StringComparer.OrdinalIgnoreCase))
-            .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).Take(MaxFiles).ToArray();
+        FileInfo[] files = ReadManifestInventory(directory, cancellationToken);
+        if (executablePath is not null &&
+            !files.Any(file => string.Equals(file.FullName, executablePath, StringComparison.OrdinalIgnoreCase)))
+            throw InvalidManifest();
+        var lines = new List<string>(files.Length);
         foreach (FileInfo f in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            f.Refresh();
+            if ((f.Attributes & (NonLocalAttributes | FileAttributes.Directory)) != 0)
+                throw InvalidManifest();
             await using var s = new FileStream(f.FullName, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete, 1024 * 1024, useAsync: true);
+                FileShare.Read, 1024 * 1024, useAsync: true);
+            long length = s.Length;
             string? key = TryIdentityKey(s);
             if (key is null || !Cache.TryGetValue(key, out string? hash))
             {
@@ -178,19 +195,53 @@ internal static class RuntimeDependencyFingerprint
                     .ConfigureAwait(false)).ToLowerInvariant();
                 if (key is not null)
                 {
-                    // Re-check identity after hashing: a file modified mid-read is not cached.
-                    if (TryIdentityKey(s) == key)
-                    {
-                        if (Cache.Count > 4096) Cache.Clear();
-                        Cache[key] = hash;
-                    }
+                    // A known changed handle is neither comparable nor safe to cache.
+                    if (TryIdentityKey(s) != key) throw InvalidManifest();
+                    if (Cache.Count > 4096) Cache.Clear();
+                    Cache[key] = hash;
                 }
             }
-            lines.Add(f.Name.ToLowerInvariant() + ":" + f.Length.ToString(CultureInfo.InvariantCulture) + ":" + hash);
+            if (s.Length != length) throw InvalidManifest();
+            if (executablePath is not null && string.Equals(f.FullName, executablePath, StringComparison.OrdinalIgnoreCase))
+                executableSha256Hex = hash; // One observed executable digest, not a second file read.
+            lines.Add(f.Name.ToLowerInvariant() + ":" + length.ToString(CultureInfo.InvariantCulture) + ":" + hash);
         }
+        // A newly added/removed pathname during the bounded observation cannot look like the
+        // earlier exact cohort. Equal samples are not a native file/launch lease.
+        FileInfo[] after = ReadManifestInventory(directory, cancellationToken);
+        if (!files.Select(f => f.Name).SequenceEqual(after.Select(f => f.Name), StringComparer.Ordinal))
+            throw InvalidManifest();
+        if (executableSha256Hex is null) throw InvalidManifest();
         string manifest = "exe=" + executableSha256Hex + "|" + string.Join(";", lines);
         return Prefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(manifest))).ToLowerInvariant();
     }
+
+    private static FileInfo[] ReadManifestInventory(string directory, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var root = new DirectoryInfo(directory);
+        if ((root.Attributes & NonLocalAttributes) != 0) throw InvalidManifest();
+        var files = new List<FileInfo>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int visited = 0;
+        foreach (FileSystemInfo item in root.EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (++visited > MaxDirectoryEntries) throw InvalidManifest();
+            if (item is not FileInfo file || !Extensions.Contains(file.Extension, StringComparer.OrdinalIgnoreCase)) continue;
+            // Do not truncate at MaxFiles. One unverified eligible sibling would permit
+            // an incomplete runtime's byte digest to match an older measured environment.
+            if (files.Count == MaxFiles || !names.Add(file.Name)
+                || (file.Attributes & (NonLocalAttributes | FileAttributes.Directory)) != 0)
+                throw InvalidManifest();
+            files.Add(file);
+        }
+        files.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+        return files.ToArray();
+    }
+
+    private static InvalidDataException InvalidManifest() =>
+        new("The runtime dependency inventory is incomplete or ambiguous.");
 
     /// <summary>Volume serial + file index + size + last-write + change time, or null if any is unreadable.</summary>
     private static string? TryIdentityKey(FileStream stream)

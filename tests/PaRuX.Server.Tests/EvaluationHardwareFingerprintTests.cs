@@ -210,4 +210,94 @@ public sealed class EvaluationHardwareFingerprintTests
         }
         finally { Directory.Delete(dir, recursive: true); }
     }
+    [Fact]
+    public async Task Runtime_manifest_hash_is_unchanged_for_the_same_complete_ordinary_inventory()
+    {
+        string directory = Directory.CreateTempSubdirectory("parux-rtdep-v2-format-").FullName;
+        try
+        {
+            string exe = Path.Combine(directory, "llama-server.exe");
+            await File.WriteAllBytesAsync(exe, [1]);
+            await File.WriteAllBytesAsync(Path.Combine(directory, "GGML-CUDA.DLL"), [2]);
+            await File.WriteAllBytesAsync(Path.Combine(directory, "notes.txt"), [3]);
+            // Reproduce the existing v2 format independently, including the duplicate executable
+            // digest in its role as a sibling entry; the production read need not hash it twice.
+            string exeHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(new byte[] { 1 }));
+            string dllHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(new byte[] { 2 }));
+            string previousManifest = $"exe={exeHash}|ggml-cuda.dll:1:{dllHash};llama-server.exe:1:{exeHash}";
+            string expected = "rtv2-sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(previousManifest)));
+
+            Assert.Equal(expected, await RuntimeDependencyFingerprint.ComputeWithExecutableAsync(directory, exe, default));
+            Assert.Equal(expected, await RuntimeDependencyFingerprint.ComputeAsync(directory, exeHash, default));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Exactly_512_dependencies_attest_but_a_513th_is_never_silently_truncated()
+    {
+        string directory = Directory.CreateTempSubdirectory("parux-rtdep-full-").FullName;
+        try
+        {
+            for (int i = 0; i < 511; i++) File.WriteAllBytes(Path.Combine(directory, $"a-{i:000}.dll"), [1]);
+            string exe = Path.Combine(directory, "llama-server.exe");
+            File.WriteAllBytes(exe, [2]);
+            string within = await RuntimeDependencyFingerprint.ComputeWithExecutableAsync(directory, exe, default);
+            Assert.StartsWith(RuntimeDependencyFingerprint.Prefix, within);
+            string overflow = Path.Combine(directory, "z-overflow.spv");
+            File.WriteAllBytes(overflow, [3]);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                RuntimeDependencyFingerprint.ComputeWithExecutableAsync(directory, exe, default));
+            File.Delete(overflow);
+            Assert.Equal(within, await RuntimeDependencyFingerprint.ComputeWithExecutableAsync(directory, exe, default));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Case_colliding_native_dependency_names_are_not_a_windows_identity()
+    {
+        string directory = Directory.CreateTempSubdirectory("parux-rtdep-case-").FullName;
+        try
+        {
+            string first = Path.Combine(directory, "library.dll");
+            string second = Path.Combine(directory, "Library.dll");
+            File.WriteAllBytes(first, [1]);
+            if (File.Exists(second)) return; // Cannot create this ambiguous inventory on the fixture volume.
+            File.WriteAllBytes(second, [2]);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                RuntimeDependencyFingerprint.ComputeWithExecutableAsync(directory, first, default));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Linked_manifest_siblings_refuse_instead_of_hashing_their_target()
+    {
+        string fixture = Directory.CreateTempSubdirectory("parux-rtdep-link-").FullName;
+        try
+        {
+            string directory = Directory.CreateDirectory(Path.Combine(fixture, "runtime")).FullName;
+            string local = Path.Combine(directory, "llama-server.exe");
+            File.WriteAllBytes(local, [1]);
+            string outside = Path.Combine(fixture, "same-size.bin");
+            File.WriteAllBytes(outside, [2]);
+            if (OperatingSystem.IsWindows()) return; // Native reparse acceptance is separate.
+            File.CreateSymbolicLink(Path.Combine(directory, "foreign.dll"), outside);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                RuntimeDependencyFingerprint.ComputeWithExecutableAsync(directory, local, default));
+        }
+        finally { Directory.Delete(fixture, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Cancellation_prevents_even_an_empty_runtime_manifest_from_attesting()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            RuntimeDependencyFingerprint.ComputeAsync("unused", "irrelevant", cts.Token));
+    }
+
 }
