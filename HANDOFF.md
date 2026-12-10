@@ -1,3 +1,8 @@
+## 2026-12-10 -- Check retained Trending evidence without running the provider or Core
+
+This commit (base `99084f8`) adds a read-only opt-in checker for two owner-supplied saved catalog copies and one successful explicit-refresh response. It checks the original broad epoch and capacity, retained exact public pin, and a distinct later unrelated candidate and matching receipt. Without opt-in and inputs it reports NOT RUN. No lookup is issued and native evidence is not inferred.
+Nine isolated Python fixtures, the actual NOT RUN CLI path and seven plan contracts passed. Owner snapshots, Windows, provider access, inference and promotion: NOT RUN.
+
 ## 2026-12-10 -- Keep a lost Model Hub transition response explicitly unconfirmed
 
 This commit (base `13b5778`) requires exact generation and outcome evidence before showing commitment or a documented pre-write refusal. Missing replies, uncertain storage and failed Pending aborts can report a separate passive state only. The existing interaction remains one send; status read never starts Core, and a retired view does not publish late feedback. No runtime, promotion authority or AUTO change.
