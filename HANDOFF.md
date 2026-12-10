@@ -1,3 +1,14 @@
+## 2026-12-10 -- Prepare bounded alternative Wan image-to-video validation profiles
+
+- This commit (base `3c31bde`) adds the explicit offline
+  `--image-profile` validation mode. It checks valid dimensions
+  before reading input, keeps the fixed validation prompt/seed
+  and emits an exact path-free input and graph observation.
+- Thirteen named direct Roslyn checks and seven plan contracts
+  passed. The CLI compiled directly; native file reads, model
+  asset verification for the custom profile and rendering:
+  NOT RUN. The production size and frame limits are unchanged.
+
 ## 2026-12-10 -- Show the next step for each same-chat storyboard scene
 
 - This commit (base `a5b973b`) adds an explicit bilingual

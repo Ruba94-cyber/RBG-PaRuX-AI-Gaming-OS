@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using PaRuX.Server;
 using Xunit;
@@ -73,4 +75,55 @@ public sealed class Wan14BImageValidationGraphTests
         int width, int height, int frames)
         => Assert.Throws<InvalidDataException>(() =>
             Wan14BImageValidationGraph.Prepare(id, image, "a blue mug", width, height, frames, 0));
+    [Fact]
+    public void Explicit_portrait_profile_binds_its_dimensions_and_exact_input_bytes_in_path_free_evidence()
+    {
+        var profile = Wan14BImageValidationGraph.ValidationProfile.Parse("352", "640", "9");
+        JsonObject graph = profile.PrepareGraph("synthetic-profile", "local-reference.png");
+        JsonNode node = graph["prompt"]!["6"]!["inputs"]!;
+        Assert.Equal(352, node["width"]!.GetValue<int>());
+        Assert.Equal(640, node["height"]!.GetValue<int>());
+        Assert.Equal(9, node["length"]!.GetValue<int>());
+        byte[] graphBytes = JsonSerializer.SerializeToUtf8Bytes(graph);
+        byte[] imageBytes = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0, 0, 0, 0, 1 };
+        using var image = new MemoryStream(imageBytes);
+        string receipt = profile.MakeReceipt(image, ".png", graphBytes);
+        using var parsed = JsonDocument.Parse(receipt);
+        JsonElement row = parsed.RootElement;
+        Assert.Equal("NOT RUN", row.GetProperty("nativeExecution").GetString());
+        Assert.Equal("NOT RUN", row.GetProperty("modelAssetVerification").GetString());
+        Assert.Equal(352, row.GetProperty("width").GetInt32());
+        Assert.Equal(640, row.GetProperty("height").GetInt32());
+        Assert.Equal(9, row.GetProperty("frames").GetInt32());
+        Assert.Equal(16, row.GetProperty("fps").GetInt32());
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(imageBytes)),
+            row.GetProperty("image").GetProperty("sha256").GetString());
+        Assert.Equal(graphBytes.Length, row.GetProperty("graph").GetProperty("sizeBytes").GetInt32());
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(graphBytes)),
+            row.GetProperty("graph").GetProperty("sha256").GetString());
+        Assert.DoesNotContain("local-reference", receipt);
+    }
+
+    [Theory]
+    [InlineData(" 352", "640", "9")]
+    [InlineData("+352", "640", "9")]
+    [InlineData("035", "640", "9")]
+    [InlineData("٣٥٢", "640", "9")]
+    [InlineData("352", "641", "9")]
+    [InlineData("368", "640", "9")]
+    [InlineData("352", "640", "21")]
+    [InlineData("352", "640", "8")]
+    public void Explicit_profile_refuses_inexact_values_and_does_not_expand_validation_caps(
+        string width, string height, string frames) =>
+        Assert.Throws<InvalidDataException>(() =>
+            Wan14BImageValidationGraph.ValidationProfile.Parse(width, height, frames).PrepareGraph("case", "seed.png"));
+
+    [Fact]
+    public void Explicit_profile_refuses_mismatched_magic_without_a_receipt()
+    {
+        var profile = Wan14BImageValidationGraph.ValidationProfile.Parse("352", "640", "9");
+        byte[] graph = JsonSerializer.SerializeToUtf8Bytes(profile.PrepareGraph("case", "seed.png"));
+        using var image = new MemoryStream(new byte[16]);
+        Assert.Throws<InvalidDataException>(() => profile.MakeReceipt(image, ".png", graph));
+    }
 }

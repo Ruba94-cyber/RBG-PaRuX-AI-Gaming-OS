@@ -10,28 +10,32 @@ if (!NativeWindowsAmd64.IsSupported())
 }
 
 bool verifySpeech = args.Length > 0 && args[0] == "--verify-speech";
+bool customImage = args.Length > 0 && args[0] == "--image-profile";
 bool speech = verifySpeech || (args.Length > 0 && args[0] == "--speech");
-if (args.Length != (verifySpeech ? 7 : speech ? 6 : 4))
+if (args.Length != (verifySpeech ? 7 : speech ? 6 : customImage ? 8 : 4))
 {
     Console.Error.WriteLine("Usage: <ComfyUI directory> <existing input image basename> <validation id> <new output JSON path>");
     Console.Error.WriteLine("  or: --speech <ComfyUI directory> <existing input image basename> <existing input WAV basename> <validation id> <new output JSON path>");
     Console.Error.WriteLine("  or: --verify-speech <ComfyUI directory> <start image basename> <input WAV basename> <validation id> <existing graph JSON> <saved receipt JSON>");
+    Console.Error.WriteLine("  or: --image-profile <ComfyUI directory> <start image basename> <validation id> <new output JSON path> <width> <height> <frames>");
     return 2;
 }
 
-string imageName = args[speech ? 2 : 1];
-string outputPath = args[speech ? 5 : 3];
+string imageName = args[speech || customImage ? 2 : 1];
+string outputPath = args[speech ? 5 : customImage ? 4 : 3];
 
 var files = new List<FileStream>();
 string? temporary = null;
 bool ownsTemporary = false;
 try
 {
+    var profile = customImage
+        ? Wan14BImageValidationGraph.ValidationProfile.Parse(args[5], args[6], args[7])
+        : new Wan14BImageValidationGraph.ValidationProfile(640, 352, 17);
     var request = speech
         ? Wan14BSpeechValidationGraph.PrepareValidationRun(args[4], imageName, args[3])
-        : Wan14BImageValidationGraph.Prepare(args[2], imageName,
-            "A blue ceramic mug on a white table, camera slowly moves to the right.", 640, 352, 17, 7);
-    string root = OrdinaryLocalPath(args[speech ? 1 : 0], directory: true);
+        : profile.PrepareGraph(args[customImage ? 3 : 2], imageName);
+    string root = OrdinaryLocalPath(args[speech || customImage ? 1 : 0], directory: true);
     string rootInput = Path.Combine(root, "input");
     string input = OrdinaryLocalPath(Path.Combine(rootInput, imageName), directory: false);
     FileStream startImage = OpenLeased(input);
@@ -44,7 +48,14 @@ try
         files.Add(wav);
         speechInputs = Wan14BSpeechValidationGraph.ObserveInputs(startImage, Path.GetExtension(input), wav);
     }
-    else if (startImage.Length is < 16 or > 16 * 1024 * 1024 || !HasSupportedImageHeader(startImage, Path.GetExtension(input)))
+    var graphOptions = new JsonSerializerOptions { WriteIndented = true };
+    byte[]? exactGraph = (!verifySpeech && speechInputs is not null) || customImage
+        ? JsonSerializer.SerializeToUtf8Bytes(request, graphOptions) : null;
+    string? imageReceipt = null;
+    if (customImage)
+        imageReceipt = profile.MakeReceipt(startImage, Path.GetExtension(input), exactGraph!);
+    else if (!speech && (startImage.Length is < 16 or > 16 * 1024 * 1024 ||
+        !HasSupportedImageHeader(startImage, Path.GetExtension(input))))
         throw new InvalidDataException("A bounded supported start-image header is required.");
 
     if (verifySpeech)
@@ -66,33 +77,39 @@ try
     if (File.Exists(output) || Directory.Exists(output))
         throw new IOException("The validation output already exists.");
 
-    var expectedAssets = speech ? Wan14BSpeechValidationGraph.ExpectedAssets : Wan14BImageValidationGraph.ExpectedAssets;
-    foreach (var asset in expectedAssets)
+    // The alternate profile is input/graph preflight only; it is useful before
+    // acquiring any model assets and supplies no asset-admission evidence.
+    if (!customImage)
     {
-        string assetPath = OrdinaryLocalPath(Path.Combine(root, "models", asset.Folder, asset.File), directory: false);
-        FileStream stream = OpenLeased(assetPath);
-        files.Add(stream);
-        if (stream.Length != asset.Bytes || !string.Equals(Convert.ToHexStringLower(SHA256.HashData(stream)),
-            asset.Sha256, StringComparison.Ordinal))
-            throw new InvalidDataException("An installed model asset did not match its exact published length and SHA-256.");
+        var expectedAssets = speech ? Wan14BSpeechValidationGraph.ExpectedAssets : Wan14BImageValidationGraph.ExpectedAssets;
+        foreach (var asset in expectedAssets)
+        {
+            string assetPath = OrdinaryLocalPath(Path.Combine(root, "models", asset.Folder, asset.File), directory: false);
+            FileStream stream = OpenLeased(assetPath);
+            files.Add(stream);
+            if (stream.Length != asset.Bytes || !string.Equals(Convert.ToHexStringLower(SHA256.HashData(stream)),
+                asset.Sha256, StringComparison.Ordinal))
+                throw new InvalidDataException("An installed model asset did not match its exact published length and SHA-256.");
+        }
     }
 
-    var graphOptions = new JsonSerializerOptions { WriteIndented = true };
-    byte[]? speechGraph = speechInputs is null ? null : JsonSerializer.SerializeToUtf8Bytes(request, graphOptions);
-    string? inputReceipt = speechGraph is null ? null : Wan14BSpeechValidationGraph.InputReceipt(speechInputs!, speechGraph);
+    string? inputReceipt = speechInputs is null
+        ? imageReceipt : Wan14BSpeechValidationGraph.InputReceipt(speechInputs, exactGraph!);
 
     temporary = Path.Combine(parent, (speech ? ".parux-s2v-validation-" : ".parux-i2v-validation-")
         + Guid.NewGuid().ToString("N") + ".json");
     using (var result = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
     {
         ownsTemporary = true;
-        if (speechGraph is null) JsonSerializer.Serialize(result, request, graphOptions);
-        else result.Write(speechGraph);
+        if (exactGraph is null) JsonSerializer.Serialize(result, request, graphOptions);
+        else result.Write(exactGraph);
         result.Flush(flushToDisk: true);
     }
     File.Move(temporary, output, overwrite: false);
     temporary = null;
-    Console.WriteLine("PASS: verified inputs and generated a bounded validation graph. No render was started.");
+    Console.WriteLine(customImage
+        ? "PASS: prepared a bounded image profile. Model assets and native execution were not checked."
+        : "PASS: verified inputs and generated a bounded validation graph. No render was started.");
     if (inputReceipt is not null) Console.WriteLine(inputReceipt);
     return 0;
 }
@@ -101,7 +118,9 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or I
     // Do not echo paths or arbitrary exception content into a release-validation report.
     Console.Error.WriteLine(verifySpeech
         ? "BLOCKED: the saved receipt could not be verified against the exact local graph and media inputs."
-        : "BLOCKED: the validation graph was not written. Check exact local asset pins, media inputs and the new output path.");
+        : customImage
+            ? "BLOCKED: the image profile was not written. Check dimensions, the local image and the new output path."
+            : "BLOCKED: the validation graph was not written. Check exact local asset pins, media inputs and the new output path.");
     return 2;
 }
 finally

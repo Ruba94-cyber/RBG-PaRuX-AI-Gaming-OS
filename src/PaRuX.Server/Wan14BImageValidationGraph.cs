@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace PaRuX.Server;
@@ -66,6 +69,55 @@ internal static class Wan14BImageValidationGraph
             ["15"] = Node("LoadImage", new() { ["image"] = startImage })
         };
         return new JsonObject { ["prompt"] = nodes };
+    }
+
+    internal sealed record ValidationProfile(int Width, int Height, int Frames)
+    {
+        private const string Prompt = "A blue ceramic mug on a white table, camera slowly moves to the right.";
+
+        internal static ValidationProfile Parse(string width, string height, string frames) =>
+            new(ParseDimension(width), ParseDimension(height), ParseDimension(frames));
+
+        private static int ParseDimension(string value)
+        {
+            if (value.Length is < 1 or > 3 || (value.Length > 1 && value[0] == '0') ||
+                !value.All(char.IsAsciiDigit) ||
+                !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int result))
+                throw new InvalidDataException("A plain decimal image validation dimension is required.");
+            return result;
+        }
+
+        internal JsonObject PrepareGraph(string validationId, string startImage) =>
+            Prepare(validationId, startImage, Prompt, Width, Height, Frames, 7);
+
+        internal string MakeReceipt(Stream startImage, string imageExtension, ReadOnlySpan<byte> graph)
+        {
+            if (!startImage.CanSeek || startImage.Position != 0 ||
+                startImage.Length is < 16 or > 16 * 1024 * 1024 || graph.Length is < 1 or > 64 * 1024)
+                throw new InvalidDataException("An unread, bounded image and graph are required.");
+
+            byte[] image = new byte[(int)startImage.Length];
+            startImage.ReadExactly(image);
+            if (startImage.ReadByte() != -1 || !HasSupportedImageHeader(image, imageExtension))
+                throw new InvalidDataException("A bounded supported start-image header is required.");
+
+            return JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                scope = "Isolated image-to-video profile and input bytes only",
+                nativeExecution = "NOT RUN",
+                modelAssetVerification = "NOT RUN",
+                width = Width,
+                height = Height,
+                frames = Frames,
+                fps = NativeFps,
+                graph = Identify(graph),
+                image = Identify(image)
+            }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+
+        private static object Identify(ReadOnlySpan<byte> bytes) =>
+            new { sizeBytes = bytes.Length, sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)) };
     }
 
     private static JsonObject Sampler(string model, JsonArray latent, bool high, long seed, int start, int end)
