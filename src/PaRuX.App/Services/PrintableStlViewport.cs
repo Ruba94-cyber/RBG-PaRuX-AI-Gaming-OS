@@ -184,9 +184,21 @@ internal sealed class PrintableStlViewport
 
     /// <summary>Projected XY offset from the bounds center. This does not intersect the surface or prove material exists.</summary>
     internal (double X, double Y)? PickTopProjected(
+        int width, int height, float zoom, double pixelX, double pixelY, Vector2 pan = default) =>
+        PickOrthographicProjected(null, width, height, zoom, pixelX, pixelY, pan);
+
+    /// <summary>Offsets in the displayed XY, XZ or YZ plane; not a surface hit test.</summary>
+    internal (double X, double Y)? PickOrthographicProjected(AxisView? elevation,
         int width, int height, float zoom, double pixelX, double pixelY, Vector2 pan = default)
     {
-        if (width <= 0 || height <= 0 || !float.IsFinite(zoom)
+        var limits = elevation switch
+        {
+            null => new Vector2(SizeMm.X, SizeMm.Y),
+            AxisView.Front => new Vector2(SizeMm.X, SizeMm.Z),
+            AxisView.Side => new Vector2(SizeMm.Y, SizeMm.Z),
+            _ => default
+        };
+        if (limits.X <= 0 || limits.Y <= 0 || width <= 0 || height <= 0 || !float.IsFinite(zoom)
             || !double.IsFinite(pixelX) || !double.IsFinite(pixelY)
             || pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height)
             return null;
@@ -194,7 +206,7 @@ internal sealed class PrintableStlViewport
         if (!float.IsFinite(scale) || scale <= 0) return null;
         pan = ClampPan(width, height, pan);
         double x = (pixelX - width / 2.0 - pan.X) / scale, y = (height / 2.0 + pan.Y - pixelY) / scale;
-        if (Math.Abs(x) > SizeMm.X / 2 || Math.Abs(y) > SizeMm.Y / 2)
+        if (Math.Abs(x) > limits.X / 2 || Math.Abs(y) > limits.Y / 2)
             return null;
         return (x, y);
     }
@@ -212,7 +224,12 @@ internal sealed class PrintableStlViewport
         }
     }
 
-    internal Vector2 ProjectTop(int width, int height, float zoom, Vector2 offset, Vector2 pan = default)
+    // All orthographic planes share the same pixel transform after selecting
+    // their two visible coordinates. Hidden depth never enters the ruler.
+    internal Vector2 ProjectTop(int width, int height, float zoom, Vector2 offset, Vector2 pan = default) =>
+        ProjectOrthographic(width, height, zoom, offset, pan);
+
+    internal Vector2 ProjectOrthographic(int width, int height, float zoom, Vector2 offset, Vector2 pan = default)
     {
         float scale = Scale(width, height, zoom);
         pan = ClampPan(width, height, pan);

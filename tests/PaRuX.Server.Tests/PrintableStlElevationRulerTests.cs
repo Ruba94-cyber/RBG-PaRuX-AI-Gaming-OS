@@ -1,0 +1,109 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class PrintableStlElevationRulerTests
+{
+    [Theory]
+    [InlineData("front", 0.65f)]
+    [InlineData("front", 2.5f)]
+    [InlineData("side", 0.65f)]
+    [InlineData("side", 2.5f)]
+    public void Measures_projected_horizontal_and_vertical_offsets_with_only_visible_axes(string orientation, float zoom)
+    {
+        const int width = 420, height = 288;
+        byte[] mesh = Cuboid(), original = mesh.ToArray();
+        var scene = PrintableStlViewport.Read(mesh); // 30 mm X × 20 mm Y × 8 mm Z.
+        var pan = new Vector2(-22, 11);
+        var plane = orientation == "front" ? PrintableStlViewport.AxisView.Front : PrintableStlViewport.AxisView.Side;
+        float h = orientation == "front" ? 14 : 9;
+        var a = scene.ProjectOrthographic(width, height, zoom, new(h - 3, -2), pan);
+        var b = scene.ProjectOrthographic(width, height, zoom, new(h, 2), pan);
+        var first = scene.PickOrthographicProjected(plane, width, height, zoom, a.X, a.Y, pan);
+        var second = scene.PickOrthographicProjected(plane, width, height, zoom, b.X, b.Y, pan);
+        var ruler = new PrintableStlViewport.TopRuler().Add(first!.Value).Add(second!.Value);
+        var measure = ruler.Measure()!.Value;
+        Assert.InRange(measure.Distance, 4.9999, 5.0001);
+        Assert.InRange(measure.XSpan, 2.9999, 3.0001);
+        Assert.InRange(measure.YSpan, 3.9999, 4.0001);
+        Assert.Equal(original, mesh);
+    }
+
+    [Fact]
+    public void A_depth_or_height_outside_the_selected_plane_does_not_become_a_point()
+    {
+        const int width = 420, height = 288;
+        var scene = PrintableStlViewport.Read(Cuboid());
+        var frontWidthOnly = scene.ProjectOrthographic(width, height, 1, new(14, 0));
+        Assert.NotNull(scene.PickOrthographicProjected(PrintableStlViewport.AxisView.Front, width, height, 1, frontWidthOnly.X, frontWidthOnly.Y));
+        Assert.Null(scene.PickOrthographicProjected(PrintableStlViewport.AxisView.Side, width, height, 1, frontWidthOnly.X, frontWidthOnly.Y));
+
+        var topDepthOnly = scene.ProjectOrthographic(width, height, 1, new(0, 7));
+        Assert.NotNull(scene.PickTopProjected(width, height, 1, topDepthOnly.X, topDepthOnly.Y));
+        Assert.Null(scene.PickOrthographicProjected(PrintableStlViewport.AxisView.Front, width, height, 1, topDepthOnly.X, topDepthOnly.Y));
+        Assert.Null(scene.PickOrthographicProjected(PrintableStlViewport.AxisView.Side, width, height, 1, topDepthOnly.X, topDepthOnly.Y));
+        Assert.Null(scene.PickOrthographicProjected(PrintableStlViewport.AxisView.Side, width, height, float.NaN, 100, 100));
+        Assert.Null(scene.PickOrthographicProjected(PrintableStlViewport.AxisView.Side, width, height, 1, -1, 100));
+    }
+
+    [Theory]
+    [InlineData("front")]
+    [InlineData("side")]
+    public void Orthographic_ruler_pixel_scale_agrees_with_the_actual_rendered_cuboid(string orientation)
+    {
+        const int width = 128, height = 96;
+        var scene = PrintableStlViewport.Read(Cuboid());
+        var pan = new Vector2(7, -9);
+        var frame = new byte[width * height * 4];
+        var plane = orientation == "front" ? PrintableStlViewport.AxisView.Front : PrintableStlViewport.AxisView.Side;
+        scene.RenderAxisInto(plane, frame, width, height, 1, pan);
+        float extent = orientation == "front" ? 15 : 10;
+        foreach (float horizontal in new[] { -extent, extent })
+        foreach (float vertical in new[] { -4f, 4f })
+        {
+            var location = scene.ProjectOrthographic(width, height, 1, new(horizontal, vertical), pan);
+            int i = ((int)MathF.Round(location.Y) * width + (int)MathF.Round(location.X)) * 4;
+            Assert.NotEqual((byte)28, frame[i]);
+        }
+    }
+
+    [Fact]
+    public void View_switch_discards_points_and_active_ruler_never_dispatches_an_edit()
+    {
+        const string target = "src/PaRuX.App/Views/ChatView.PrintableViewport.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, target)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, target));
+        Assert.Contains("if (!CanMeasureProjection()) ruler.IsChecked = false;", view);
+        Assert.Contains("else if (rulerPlane != axisView)", view);
+        Assert.Contains("rulerPlane = axisView;\n                    rulerSelection = default;", view.Replace("\r\n", "\n"));
+        Assert.Contains("scene.PickOrthographicProjected(axisView", view);
+        Assert.Contains("Projected {axes} only, not a surface measurement.", view);
+        Assert.Contains("if (!scope.IsCurrent() || ruler.IsChecked == true) return;", view);
+        Assert.Contains("pick.IsChecked == true && IsTopView()", view);
+        Assert.Contains("picked = scene.PickTop(", view);
+    }
+
+    private static byte[] Cuboid()
+    {
+        Vector3[] points = [new(-15,-10,-4), new(15,-10,-4), new(15,10,-4), new(-15,10,-4),
+            new(-15,-10,4), new(15,-10,4), new(15,10,4), new(-15,10,4)];
+        int[] corners = [0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7];
+        var bytes = new byte[84 + 12 * 50];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(80), 12);
+        for (int i = 0; i < corners.Length; i++)
+        {
+            Vector3 point = points[corners[i]];
+            int start = 84 + 50 * (i / 3) + 12 + 12 * (i % 3);
+            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(start), point.X);
+            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(start + 4), point.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(start + 8), point.Z);
+        }
+        return bytes;
+    }
+}

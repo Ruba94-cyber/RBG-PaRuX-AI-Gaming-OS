@@ -1,3 +1,8 @@
+## 2026-12-10 -- Measure front and side STL projections without altering the file
+
+- This commit (base `8c2c6e6`) extends the local read-only STL ruler to front and side orthographic views with the same pan/zoom projection. Plane changes clear points and hole picking remains top-only. No geometry edits or exports.
+- Eight named managed projection, raster and scope checks plus seven plan contracts passed. View syntax parsed. Actual WinUI, pointer/DPI, physical dimensions and printing: NOT RUN.
+
 ## 2026-12-10 -- Make passive 4B idle timer yield to active process transitions
 
 - This commit (base `f6ed671`) gives the idle media assistant a zero-wait attempt at the process gate while the shared timer holds the GPU. If a foreground transition owns it, the passive attempt yields without starting or stopping anything.

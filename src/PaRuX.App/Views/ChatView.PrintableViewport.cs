@@ -75,8 +75,8 @@ public sealed partial class ChatView
             Content = T("Measure projected distance", "Misura distanza proiettata")
         };
         AutomationProperties.SetAutomationId(ruler, "Chat_Printable_XYRuler");
-        AutomationProperties.SetHelpText(ruler, T("Select two points in top view. Measures only the XY projection, not the surface.",
-            "Scegli due punti nella vista dall’alto. Misura solo la proiezione XY, non la superficie."));
+        AutomationProperties.SetHelpText(ruler, T("Select two points in Top, Front or Side view. Measures only the visible projection, not the surface.",
+            "Scegli due punti nella vista dall’alto, frontale o laterale. Misura solo la proiezione visibile, non la superficie."));
         var measurement = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         AutomationProperties.SetAutomationId(measurement, "Chat_Printable_XYRuler_Result");
         var move = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = T("Move view", "Sposta vista") };
@@ -124,7 +124,9 @@ public sealed partial class ChatView
         Vector2? picked = null;
         PrintableStlViewport.TopRuler rulerSelection = default;
         PrintableStlViewport.AxisView? axisView = null;
+        PrintableStlViewport.AxisView? rulerPlane = null;
         bool IsTopView() => axisView is null && yaw.Value == 0 && pitch.Value == 0;
+        bool CanMeasureProjection() => axisView.HasValue || IsTopView();
         Vector2 pan = default;
         bool movingPointer = false;
         bool changingView = false;
@@ -156,7 +158,8 @@ public sealed partial class ChatView
             pick.IsChecked = false;
             pick.IsEnabled = false;
             move.IsChecked = false;
-            SetView(0, 0, resetFraming: false);
+            if (!CanMeasureProjection()) SetView(0, 0, resetFraming: false);
+            rulerPlane = axisView;
             dialog.IsPrimaryButtonEnabled = false;
             dialog.IsSecondaryButtonEnabled = false;
             measurement.Visibility = Visibility.Visible;
@@ -195,11 +198,11 @@ public sealed partial class ChatView
         image.PointerPressed += (_, e) =>
         {
             if (pointerId.HasValue) return;
-            if (move.IsChecked != true && ruler.IsChecked == true && IsTopView())
+            if (move.IsChecked != true && ruler.IsChecked == true && CanMeasureProjection())
             {
                 if (!scope.IsCurrent()) return;
                 var point = e.GetCurrentPoint(image).Position;
-                if (scene.PickTopProjected(width, height, (float)zoom.Value, point.X, point.Y, pan) is { } location)
+                if (scene.PickOrthographicProjected(axisView, width, height, (float)zoom.Value, point.X, point.Y, pan) is { } location)
                 {
                     rulerSelection = rulerSelection.Add(location);
                     ShowMeasurement();
@@ -298,7 +301,7 @@ public sealed partial class ChatView
                 int x = (int)MathF.Round(pixel.X), y = (int)MathF.Round(pixel.Y);
                 for (int d = -6; d <= 6; d++) { Mark(x + d, y); Mark(x, y + d); }
             }
-            if (ruler.IsChecked == true && IsTopView())
+            if (ruler.IsChecked == true && CanMeasureProjection())
             {
                 DrawRulerPoint(rulerSelection.First);
                 DrawRulerPoint(rulerSelection.Second);
@@ -311,18 +314,25 @@ public sealed partial class ChatView
         void DrawRulerPoint((double X, double Y)? point)
         {
             if (point is not { } p) return;
-            Vector2 pixel = scene.ProjectTop(width, height, (float)zoom.Value, new((float)p.X, (float)p.Y), pan);
+            Vector2 pixel = scene.ProjectOrthographic(width, height, (float)zoom.Value, new((float)p.X, (float)p.Y), pan);
             int x = (int)MathF.Round(pixel.X), y = (int)MathF.Round(pixel.Y);
             for (int d = -6; d <= 6; d++) { Mark(x + d, y); Mark(x, y + d); }
         }
 
         void ShowMeasurement()
         {
-            string label = T("Projected XY only, not a surface measurement.", "Solo proiezione XY, non una misura sulla superficie.");
+            string axes = axisView switch
+            {
+                PrintableStlViewport.AxisView.Front => "XZ",
+                PrintableStlViewport.AxisView.Side => "YZ",
+                _ => "XY"
+            };
+            string label = T($"Projected {axes} only, not a surface measurement.",
+                $"Solo proiezione {axes}, non una misura sulla superficie.");
             if (rulerSelection.Measure() is { } measure)
             {
                 string dimensions = FormattableString.Invariant(
-                    $"≈ {measure.Distance:0.0} mm · |ΔX| {measure.XSpan:0.0} mm · |ΔY| {measure.YSpan:0.0} mm");
+                    $"≈ {measure.Distance:0.0} mm · |Δ{axes[0]}| {measure.XSpan:0.0} mm · |Δ{axes[1]}| {measure.YSpan:0.0} mm");
                 measurement.Text = dimensions + "\n" + label + " "
                     + T("Select another first point to measure again.", "Scegli un nuovo primo punto per misurare ancora.");
             }
@@ -349,7 +359,16 @@ public sealed partial class ChatView
         void ApplyOrientation()
         {
             if (!IsTopView() && pick.IsChecked == true) pick.IsChecked = false;
-            if (!IsTopView() && ruler.IsChecked == true) ruler.IsChecked = false;
+            if (ruler.IsChecked == true)
+            {
+                if (!CanMeasureProjection()) ruler.IsChecked = false;
+                else if (rulerPlane != axisView)
+                {
+                    rulerPlane = axisView;
+                    rulerSelection = default;
+                    ShowMeasurement();
+                }
+            }
             Invalidate();
         }
 
