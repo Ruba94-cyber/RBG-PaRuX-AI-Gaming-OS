@@ -1,3 +1,12 @@
+## 2026-12-10 -- Explain the unmet latency margin for an exact comparison
+
+- This commit (base `53d5e5d`) places the optional latency
+  detail inside the existing current pair evidence. It does
+  not turn fast decode into a recommendation or change limits.
+- Eleven named direct Roslyn checks and seven plan contracts
+  passed. The Contracts source compiled. Native Windows, real
+  paired benchmarks and WinUI result display: NOT RUN.
+
 ## 2026-12-10 -- Confirm Corporate Chat assignment after exact local import
 
 - This commit (base `14c629e`) ties an explicitly authorized

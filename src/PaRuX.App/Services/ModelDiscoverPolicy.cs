@@ -447,6 +447,24 @@ public static class ModelDiscoverPolicy
                 : " Speed does not determine the policy outcome.");
     }
 
+    public static string? VerifiedPairLatencyExplanation(string? reason, CandidateDecodeSpeedComparison? speed,
+        DateTimeOffset checkedUtc, bool italian)
+    {
+        if (reason != "candidate_does_not_meet_reference_margin"
+            || VerifiedPairSpeedText(speed, checkedUtc, italian) is null)
+            return null;
+        return speed?.UnmetLatencyMargin switch
+        {
+            "first_token" => italian ? "Il candidato ha mancato il margine richiesto per iniziare la risposta."
+                : "The challenger missed the required time-to-first-token margin.",
+            "completion" => italian ? "Il candidato ha mancato il margine richiesto per completare la risposta."
+                : "The challenger missed the required response-completion margin.",
+            "both" => italian ? "Il candidato ha mancato entrambi i margini: inizio e completamento della risposta."
+                : "The challenger missed both margins: time to first token and time to complete the response.",
+            _ => null
+        };
+    }
+
     public static string SpeedText(double? tokensPerSecond, bool measured, bool italian)
     {
         if (!measured || tokensPerSecond is not double v || !double.IsFinite(v) || v <= 0)

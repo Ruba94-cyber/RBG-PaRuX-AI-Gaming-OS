@@ -487,6 +487,30 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(pair with { ReferenceTokensPerSecond = 0 }, now, false));
     }
 
+    [Theory]
+    [InlineData("first_token", false, "time-to-first-token")]
+    [InlineData("completion", true, "completare la risposta")]
+    [InlineData("both", false, "both margins")]
+    [InlineData(null, false, null)]
+    [InlineData("not_a_wire_value", false, null)]
+    public void PairedLatencyExplanationIsLocalizedAndRequiresAnExactCurrentMarginFailure(
+        string? failure, bool italian, string? fragment)
+    {
+        var now = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        const string reason = "candidate_does_not_meet_reference_margin";
+        var pair = new CandidateDecodeSpeedComparison("HigherCandidateMeasuredThroughput", 43, 20,
+            now.AddMinutes(-2), now.AddMinutes(-1), now) { UnmetLatencyMargin = failure };
+        string? text = ModelDiscoverPolicy.VerifiedPairLatencyExplanation(reason, pair, now, italian);
+        if (fragment is null) Assert.Null(text);
+        else Assert.Contains(fragment, text);
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairLatencyExplanation("candidate_quality_below_incumbent", pair, now, italian));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairLatencyExplanation(reason, null, now, italian));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairLatencyExplanation(reason,
+            pair with { VerifiedUtc = now.AddTicks(1) }, now, italian));
+        Assert.Null(ModelDiscoverPolicy.VerifiedPairLatencyExplanation(reason,
+            pair with { Order = "HigherReferenceMeasuredThroughput" }, now, italian));
+    }
+
     [Fact]
     public void Desktop_comparison_wire_shape_reads_optional_decode_pair_without_changing_authority()
     {

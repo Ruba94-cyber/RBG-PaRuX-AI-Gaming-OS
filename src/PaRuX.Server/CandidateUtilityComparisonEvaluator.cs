@@ -85,10 +85,16 @@ internal static class CandidateUtilityComparisonEvaluator
             return NoWinner("performance_metric_invalid_or_out_of_range");
         decimal margin = policy.MinimumCompletionLatencyMarginBasisPoints!.Value;
         decimal ttftMargin = policy.MinimumTimeToFirstTokenMarginBasisPoints!.Value;
-        bool marginMet = candidateValue * 10000m <= referenceValue * (10000m - margin)
-            && candidateTtftValue * 10000m <= referenceTtftValue * (10000m - ttftMargin);
+        bool completionMet = candidateValue * 10000m <= referenceValue * (10000m - margin);
+        bool ttftMet = candidateTtftValue * 10000m <= referenceTtftValue * (10000m - ttftMargin);
+        bool marginMet = completionMet && ttftMet;
         CandidateDecodeSpeedComparison? decodeSpeed = observationTime is { } now
             ? CompareDecodeSpeed(candidate.Performance!, referenceCandidate.Performance!, now) : null;
+        if (decodeSpeed is not null && !marginMet)
+            decodeSpeed = decodeSpeed with
+            {
+                UnmetLatencyMargin = completionMet ? "first_token" : ttftMet ? "completion" : "both"
+            };
         return marginMet
             ? new(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, "candidate_meets_reference_margin", decodeSpeed)
             : new(CandidateUtilityComparisonDisposition.NoWinner, "candidate_does_not_meet_reference_margin", decodeSpeed);

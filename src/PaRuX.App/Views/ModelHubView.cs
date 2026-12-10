@@ -3012,6 +3012,10 @@ namespace PaRuX.Views
                     return;
                 }
                 bool marginMet = exactReply && string.Equals(response.Disposition, "CandidateMeetsReferenceMargin", StringComparison.Ordinal);
+                DateTimeOffset checkedUtc = DateTimeOffset.UtcNow;
+                string? latencyExplanation = exactReply && noWinner
+                    ? ModelDiscoverPolicy.VerifiedPairLatencyExplanation(response.ReasonCode, response.DecodeSpeed, checkedUtc, StartItalian)
+                    : null;
                 string result = marginMet
                     ? (StartItalian
                         ? "Margine di evidenza configurato raggiunto per " + LimitDisplay(response.Capability, 80) + "; richiede revisione umana. Questa non è una raccomandazione."
@@ -3019,11 +3023,12 @@ namespace PaRuX.Views
                     : (StartItalian
                         ? "Nessun vincitore del confronto (" + LimitDisplay(response.ReasonCode, 80) + "). Questa non è una raccomandazione."
                         : "No comparison winner (" + LimitDisplay(response.ReasonCode, 80) + "). This is not a recommendation.")
-                        + (CandidateReasonText.Explain(response.ReasonCode) is { Length: > 0 } why && why != response.ReasonCode.Replace('_', ' ')
+                        + (latencyExplanation is not null ? " " + latencyExplanation :
+                            CandidateReasonText.Explain(response.ReasonCode) is { Length: > 0 } why && why != response.ReasonCode.Replace('_', ' ')
                             ? " " + LimitDisplay(why, 400) : string.Empty);
                 if (response.ManualPinReason is { Length: > 0 } pinReason)
                     result += " " + LimitDisplay(CandidateReasonText.Explain(pinReason), 400);
-                if (exactReply && ModelDiscoverPolicy.VerifiedPairSpeedText(response.DecodeSpeed, DateTimeOffset.UtcNow, StartItalian)
+                if (exactReply && ModelDiscoverPolicy.VerifiedPairSpeedText(response.DecodeSpeed, checkedUtc, StartItalian)
                     is { } speedComparison)
                     result += " " + speedComparison;
                 if (IsCurrentComparison())

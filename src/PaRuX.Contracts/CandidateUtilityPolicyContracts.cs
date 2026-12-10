@@ -153,7 +153,11 @@ public sealed record CandidateDecodeSpeedComparison(
     double ReferenceTokensPerSecond,
     DateTimeOffset CandidateRecordedUtc,
     DateTimeOffset ReferenceRecordedUtc,
-    DateTimeOffset VerifiedUtc);
+    DateTimeOffset VerifiedUtc)
+{
+    /// <summary>Optional comparison detail tied to this exact historical observation, not a second decision.</summary>
+    public string? UnmetLatencyMargin { get; init; }
+}
 
 /// <summary>
 /// Reliability estimator identifiers accepted by the policy contract. The supported estimator is an

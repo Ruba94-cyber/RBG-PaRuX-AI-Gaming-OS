@@ -191,6 +191,33 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
     }
 
     [Theory]
+    [InlineData(427.5, 95, null)]
+    [InlineData(427.5, 95.01, "first_token")]
+    [InlineData(427.51, 95, "completion")]
+    [InlineData(427.51, 95.01, "both")]
+    public void CompleteVerifiedPairExplainsExactlyWhichLatencyMarginFailed(double completion, double ttft,
+        string? expected)
+    {
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, completion);
+        CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 450);
+        Completion(candidate.Performance!, completion);
+        Completion(reference.Performance!, 450);
+        Ttft(candidate.Performance!, ttft);
+        Ttft(reference.Performance!, 100);
+        Decode(candidate.Performance!, 2);
+        Decode(reference.Performance!, 4);
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, reference, now);
+        var speed = Assert.IsType<CandidateDecodeSpeedComparison>(result.DecodeSpeed);
+        Assert.Equal("HigherCandidateMeasuredThroughput", speed.Order);
+        Assert.Equal(expected, speed.UnmetLatencyMargin);
+        Assert.Equal(expected is null ? CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin
+            : CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+        Assert.Null(CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, reference).DecodeSpeed);
+    }
+
+    [Theory]
     [InlineData("quality")]
     [InlineData("hardware")]
     [InlineData("runtime")]
