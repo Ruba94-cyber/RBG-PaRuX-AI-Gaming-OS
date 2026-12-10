@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve viable model cohorts when broad discovery exceeds capacity
+
+- This commit (base `a94b143`) lets the built-in broad adapter select
+  whole observed candidate groups across cohort ranks when the list
+  exceeds the existing catalogue cap. It does not slice a selected
+  observed shard group, change pins or alter exact lookups. The completed
+  request and Desktop summary disclose that capacity excluded repositories.
+- Ten explicitly named in-memory HTTP fixtures and seven plan contracts
+  passed. The oversized local fixture persisted 962 exact candidates
+  rather than rejecting the entire refresh. Real public search, Model Hub
+  WinUI, downloads, evaluation and AUTO promotion: NOT RUN.
+
 ## 2026-12-10 -- Find repository files and symbols by exact Unicode names
 
 - This commit (base `61328e8`) extends the local lexical scorer and

@@ -10,6 +10,9 @@ internal interface IModelDiscoveryProvider
     Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverAsync(CancellationToken cancellationToken);
 }
 
+internal sealed class BoundedModelDiscoveryBatch(List<ModelDiscoveryCandidate> candidates)
+    : System.Collections.ObjectModel.ReadOnlyCollection<ModelDiscoveryCandidate>(candidates);
+
 internal interface IExplicitModelDiscoveryProvider
 {
     Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverExplicitAsync(
@@ -75,11 +78,14 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         // identity (repo+revision+file) with every cohort label that listed it.
         var byKey = new Dictionary<string, ModelDiscoveryCandidate>(StringComparer.Ordinal);
         var detailsByRepo = new Dictionary<string, List<ModelDiscoveryCandidate>>(StringComparer.Ordinal);
+        var cohortRepositories = new List<List<string>>(Cohorts.Length);
         ModelDiscoveryFetchException? firstFailure = null;
         int succeededCohorts = 0;
         foreach ((string label, string sort, int limit) in Cohorts)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var repositories = new List<string>(limit);
+            cohortRepositories.Add(repositories);
             try
             {
                 using JsonDocument feed = await FetchAsync(
@@ -110,6 +116,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                         }
                         detailsByRepo[repoId!] = repoCandidates;
                     }
+                    if (repoCandidates.Count > 0) repositories.Add(repoId!);
                     foreach (ModelDiscoveryCandidate candidate in repoCandidates)
                     {
                         if (!byKey.TryGetValue(candidate.Key, out ModelDiscoveryCandidate? known))
@@ -130,7 +137,23 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (succeededCohorts == 0 && firstFailure is not null) throw firstFailure;
         if (byKey.Count == 0)
             throw new ModelDiscoveryFetchException("no_safe_gguf_candidate");
-        return byKey.Values.ToList();
+        if (byKey.Count <= ModelDiscoveryCatalogStore.MaximumCandidates) return byKey.Values.ToList();
+
+        // Take whole observed repositories in round-robin feed rank order. A full
+        // downloads feed must not crowd out the first Trending/New/Updated offers,
+        // and a capacity boundary must never cut through a repository's shard set.
+        int maxRank = cohortRepositories.Max(repos => repos.Count);
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        for (int rank = 0; rank < maxRank; rank++)
+        foreach (List<string> repositories in cohortRepositories)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (rank >= repositories.Count || !visited.Add(repositories[rank])) continue;
+            List<ModelDiscoveryCandidate> group = detailsByRepo[repositories[rank]];
+            if (group.Count <= ModelDiscoveryCatalogStore.MaximumCandidates - candidates.Count)
+                candidates.AddRange(group);
+        }
+        return new BoundedModelDiscoveryBatch(candidates);
     }
 
     private async Task AppendDetailsAsync(string repoId, bool required,

@@ -163,6 +163,64 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Equal(6, handler.Requests.Count(uri => uri.Contains("blobs=true", StringComparison.Ordinal)));
     }
 
+    [Fact]
+    public async Task Built_in_overflow_persists_a_fair_whole_repository_batch_and_reports_the_limit()
+    {
+        using var offline = ModelNetworkPolicy.OverrideForTests(false);
+        var feeds = new Dictionary<string, string[]>
+        {
+            ["downloads"] = Enumerable.Range(0, 8).Select(i => "org/popular-" + i).ToArray(),
+            ["createdAt"] = Enumerable.Range(0, 6).Select(i => "org/new-" + i).ToArray(),
+            ["lastModified"] = Enumerable.Range(0, 6).Select(i => "org/recent-" + i).ToArray(),
+            ["trendingScore"] = ["org/trend-0", "org/popular-0", "org/trend-2", "org/trend-3", "org/trend-4", "org/small"]
+        };
+        var handler = new RecordingHandler(request =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/models") return Reply(request, feeds);
+            string id = path["/api/models/".Length..];
+            int count = id == "org/small" ? 2 : 120;
+            string[] names = Enumerable.Range(0, count - 2).Select(i => $"model-{i:000}.gguf")
+                .Concat(["model-Q4_K_M-00001-of-00002.gguf", "model-Q4_K_M-00002-of-00002.gguf"]).ToArray();
+            string json = JsonSerializer.Serialize(new
+            {
+                id, sha = Revision, @private = false, gated = false, cardData = new { license = "apache-2.0" },
+                siblings = names.Select(name => new { rfilename = name, size = 1000, lfs = new { sha256 = new string('b', 64) } })
+            });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        });
+        using var http = new HttpClient(handler);
+        DateTime observed = new(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        var service = new ModelDiscoveryService(provider, store, () => observed);
+
+        ModelDiscoveryRefreshResult result = await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal("refreshed", result.Outcome);
+        Assert.Equal("catalogue_capacity_limited", result.ReasonCode);
+        Assert.Equal(observed, result.ObservedUtc);
+        List<ModelDiscoveryCandidate> saved = store.Load().Candidates;
+        Assert.Equal(962, saved.Count);
+        Assert.All(new[] { "org/popular-0", "org/new-0", "org/recent-0", "org/trend-0" },
+            repo => Assert.Contains(saved, file => file.RepoId == repo));
+        Assert.DoesNotContain(saved, file => file.RepoId == "org/popular-7");
+        Assert.All(saved.GroupBy(file => file.RepoId), repo =>
+        {
+            Assert.Equal(repo.Key == "org/small" ? 2 : 120, repo.Count());
+            Assert.Equal(2, repo.Count(file => file.RepoFilePath.Contains("-of-00002", StringComparison.Ordinal)));
+        });
+        Assert.All(saved.Where(file => file.RepoId == "org/popular-0"), file =>
+        {
+            Assert.Equal(new[] { "popular", "trending" }, file.DiscoveryCohorts);
+            Assert.Equal(ModelDiscoveryIdentity.Key(file.RepoId, Revision, file.RepoFilePath), file.Key);
+            Assert.Equal(new string('b', 64), file.DeclaredSha256);
+        });
+
+        var again = await provider.DiscoverAsync(CancellationToken.None);
+        Assert.Equal(saved.Select(file => file.Key).Order(StringComparer.Ordinal),
+            again.Select(file => file.Key).Order(StringComparer.Ordinal));
+    }
+
     private static HttpResponseMessage Reply(HttpRequestMessage request, Dictionary<string, string[]> feeds)
     {
         string path = request.RequestUri!.AbsolutePath;

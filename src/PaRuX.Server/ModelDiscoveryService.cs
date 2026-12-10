@@ -186,7 +186,10 @@ internal sealed class ModelDiscoveryService
                 cancellationToken.ThrowIfCancellationRequested();
                 if (internetSwitchOffToken.IsCancellationRequested) return CancelledByInternet(current);
                 _store.Save(updated);
-                return Result("refreshed", updated);
+                return discovered is BoundedModelDiscoveryBatch
+                    ? Result("refreshed", updated, "catalogue_capacity_limited",
+                        "Only whole repositories fitting the candidate limit were refreshed.")
+                    : Result("refreshed", updated);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

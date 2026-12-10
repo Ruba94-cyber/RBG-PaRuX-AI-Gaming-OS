@@ -1840,6 +1840,9 @@ namespace PaRuX.Views
                 }
                 outcomeMessage = result.Outcome switch
                 {
+                    "refreshed" when result.ReasonCode == "catalogue_capacity_limited" => StartItalian
+                        ? "Catalogo aggiornato in parte: il limite del catalogo esclude alcuni repository."
+                        : "Catalog partially refreshed: some repositories did not fit the catalog limit.",
                     "refreshed" => StartItalian
                         ? "Catalogo dei candidati aggiornato · " + result.CandidateCount + " record di metadati."
                         : "Candidate catalog refreshed · " + result.CandidateCount + " metadata record(s).",
