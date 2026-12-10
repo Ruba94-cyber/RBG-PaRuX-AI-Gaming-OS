@@ -580,8 +580,8 @@ namespace PaRuX.Services
                         RecordStoryNotice(T("Create a verified image for this scene with /character story image N before generating its clip.",
                             "Crea un’immagine verificata per questa scena con /character story image N prima di generare la clip."), error: true);
                     else
-                        RecordCharacterNotice(T("First pin the character and create a new still of this scene with /character. The video needs that still from this chat.",
-                            "Prima fissa il personaggio e crea una nuova immagine della scena con /character. Il video usa quell’immagine di questa chat."), error: true);
+                        RecordCharacterNotice(T("The video needs a verified image from the latest request for this character in this chat. Wait for it to finish, or create a new image with /character.",
+                            "Il video richiede un’immagine verificata dell’ultima richiesta per questo personaggio in questa chat. Attendi che sia pronta o creane una nuova con /character."), error: true);
                     return;
                 }
                 LastRoute = RouteKind.Video;

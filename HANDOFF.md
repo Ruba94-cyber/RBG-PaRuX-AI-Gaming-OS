@@ -1,3 +1,16 @@
+## 2026-12-10 -- Bind same-chat animation to the newest eligible still
+
+- This commit (base `4c801552`) treats the newest eligible
+  same-owner and exact pin-bound request as authoritative.
+  If that still is absent, unfinished, failed or cancelled,
+  animation cannot silently use an older shot. Exact storyboard
+  scene/revision and unrelated override guards remain intact.
+- 250 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 237 linked policy
+  tests also passed; four new invalid cases exposed the old
+  fallback when run against the prior policy. Three sources
+  parsed. Native WinUI and video generation were not run.
+
 ## 2026-12-10 -- Preserve a synchronized Windows ML count worker on cancellation
 
 - This commit (base `011e13f5`) passively observes at most

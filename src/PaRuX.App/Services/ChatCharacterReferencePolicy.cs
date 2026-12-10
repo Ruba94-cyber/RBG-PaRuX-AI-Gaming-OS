@@ -415,23 +415,23 @@ internal static class ChatCharacterReferencePolicy
         ChatMessage? pin = LastPin(chat);
         if (pin == null || !IsDigest(pin.CharacterReferenceDigest)) return default;
         int pinIndex = chat.Messages.IndexOf(pin);
-        for (int i = chat.Messages.Count - 1; i > pinIndex + 1; i--)
+        for (int i = chat.Messages.Count - 1; i > pinIndex; i--)
         {
-            ChatMessage render = chat.Messages[i];
-            ChatMessage request = chat.Messages[i - 1];
-            if (render.Role != "assistant" || render.CharacterReferenceAction != Render || !IsOwnedBy(chat, render)
-                || request.Role != "user" || request.CharacterReferenceAction != Edit || !IsOwnedBy(chat, request)
-                || (sceneId != null && (!string.Equals(sceneId, request.CharacterStorySceneId, StringComparison.Ordinal)
-                    || !string.Equals(sceneId, render.CharacterStorySceneId, StringComparison.Ordinal)))
+            ChatMessage request = chat.Messages[i];
+            if (request.Role != "user" || request.CharacterReferenceAction != Edit || !IsOwnedBy(chat, request)
+                || (sceneId != null && !string.Equals(sceneId, request.CharacterStorySceneId, StringComparison.Ordinal))
                 || !string.Equals(request.CharacterReferenceDigest, pin.CharacterReferenceDigest, StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (render.IsError || render.IsStreaming || render.MediaJobKind != "edit"
+            // The newest matching request is authoritative, even if its reply is missing.
+            // An unfinished attempt never implies consent to animate an older shot.
+            if (i + 1 >= chat.Messages.Count) return default;
+            ChatMessage render = chat.Messages[i + 1];
+            if (render.Role != "assistant" || render.CharacterReferenceAction != Render || !IsOwnedBy(chat, render)
+                || !string.Equals(request.CharacterStorySceneId, render.CharacterStorySceneId, StringComparison.Ordinal)
+                || !string.Equals(request.CharacterStoryScopeId, render.CharacterStoryScopeId, StringComparison.Ordinal)
+                || render.IsError || render.IsStreaming || render.MediaJobKind != "edit"
                 || render.MediaJobState != ChatMediaJobReconciler.Completed || string.IsNullOrEmpty(render.MediaJobId))
-            {
-                if (sceneId != null) return default;
-                continue;
-            }
-            // Do not jump to a different shot if this scene's image is malformed or missing.
+                return default;
             ChatAttachment? still = SingleVideoStill(render.Attachments, limit);
             return still?.MediaJobId == render.MediaJobId && IsDigest(render.CharacterReferenceDigest)
                 ? (still, render.CharacterReferenceDigest) : default;

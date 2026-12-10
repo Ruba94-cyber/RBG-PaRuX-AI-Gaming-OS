@@ -294,6 +294,55 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.Null(ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit).Still);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(ChatMediaJobReconciler.Running)]
+    [InlineData(ChatMediaJobReconciler.Failed)]
+    [InlineData(ChatMediaJobReconciler.Cancelled)]
+    [InlineData(ChatMediaJobReconciler.Completed)]
+    public void Latest_matching_character_request_is_authoritative_for_chat_and_its_explicit_scene(string? state)
+    {
+        var chat = new Conversation();
+        const string Scene = "scene-revision";
+        string pinDigest = new('A', 64), outputDigest = new('B', 64);
+        ChatAttachment pin = Image("pin"), older = Image("older"), latest = Image("latest");
+        chat.Messages.Add(Action(chat, "pin", pin, pinDigest));
+        AddRequest(chat, pinDigest);
+        var previous = CompletedStill(chat, older, "old-job", outputDigest);
+        previous.CharacterStorySceneId = Scene;
+        chat.Messages.Add(previous);
+
+        AddRequest(chat, new string('C', 64)); // A different reference override.
+        AddRequest(new Conversation(), pinDigest); // Foreign ownership, even with the same pin digest.
+        Assert.Equal(older.Id, ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit).Still?.Id);
+        Assert.Equal(older.Id, ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, Scene).Still?.Id);
+
+        AddRequest(chat, pinDigest);
+        if (state != null)
+        {
+            var reply = CompletedStill(chat, latest, "new-job", outputDigest);
+            reply.CharacterStorySceneId = Scene;
+            reply.MediaJobState = state;
+            chat.Messages.Add(reply);
+        }
+        foreach (var scene in new string?[] { null, Scene })
+        {
+            var selected = ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, scene);
+            Assert.Equal(state == ChatMediaJobReconciler.Completed ? latest.Id : null, selected.Still?.Id);
+            Assert.Equal(state == ChatMediaJobReconciler.Completed ? outputDigest : null, selected.Digest);
+        }
+
+        void AddRequest(Conversation owner, string digest)
+        {
+            var request = Action(owner, "edit", pin, digest);
+            request.CharacterStorySceneId = Scene;
+            chat.Messages.Add(request);
+        }
+
+        static ChatAttachment Image(string id) =>
+            new() { Id = id, LocalPath = id + ".png", FileName = id + ".png", MediaType = "image/png", SizeBytes = 10 };
+    }
+
     [Fact]
     public async Task Video_retry_is_local_and_bound_to_the_original_still_not_a_later_scene()
     {
