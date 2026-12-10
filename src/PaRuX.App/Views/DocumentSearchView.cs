@@ -745,8 +745,28 @@ namespace PaRuX.Views
                 {
                     var item = new StackPanel { Spacing = 3 };
                     item.Children.Add(new TextBlock { Text = hit.Citation, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-                    string snippet = hit.Text.Length > 320 ? hit.Text[..320] + "…" : hit.Text;
-                    item.Children.Add(new TextBlock { Text = snippet, TextWrapping = TextWrapping.Wrap, Opacity = 0.85, FontSize = 13 });
+                    var excerpt = DocumentSearchExcerpt.FromReturnedText(hit.Text);
+                    var snippet = new TextBlock { Text = excerpt.Summary, TextWrapping = TextWrapping.Wrap, Opacity = 0.85, FontSize = 13 };
+                    item.Children.Add(snippet);
+                    if (excerpt.Expanded is { } fullExcerpt)
+                    {
+                        bool expanded = false;
+                        var toggleExcerpt = new Button
+                        {
+                            Content = T("Show more of the excerpt", "Mostra altro dell’estratto"),
+                            HorizontalAlignment = HorizontalAlignment.Left
+                        };
+                        AutomationProperties.SetAutomationId(toggleExcerpt, "DocSearch_ToggleExcerpt");
+                        toggleExcerpt.Click += (_, _) =>
+                        {
+                            if (!_shown || !_openFeedback.IsDisplayed(displayed)) return;
+                            expanded = !expanded;
+                            snippet.Text = expanded ? fullExcerpt : excerpt.Summary;
+                            toggleExcerpt.Content = expanded ? T("Show less", "Mostra meno")
+                                : T("Show more of the excerpt", "Mostra altro dell’estratto");
+                        };
+                        item.Children.Add(toggleExcerpt);
+                    }
                     string where = DocumentOpenPlanner.Describe(hit.Page, hit.Sheet, hit.CellRange, hit.Slide, hit.Heading);
                     bool corporate = CorporateMode.IsActive;
                     bool available = !corporate || CorporateDocumentHandoff.CanReview(hit.FilePath);

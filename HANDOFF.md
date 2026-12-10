@@ -1,3 +1,12 @@
+## 2026-12-10 -- Review more of an existing document excerpt without reopening the source
+
+- This commit (base `9b8fc26`) adds a bounded expand/collapse control
+  for an already returned search excerpt. Switching results or
+  leaving the view invalidates its action. No extra search or file open.
+- Eight named direct local excerpt and feedback checks and seven
+  plan contracts passed; C# UI syntax parsed. Native Windows
+  search UI and accessibility: NOT RUN.
+
 ## 2026-12-10 -- Keep Playnite launcher actions reachable on narrow displays
 
 - This commit (base `1bddf98`) removes the forced launcher

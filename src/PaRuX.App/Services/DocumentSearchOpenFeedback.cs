@@ -32,17 +32,39 @@ internal sealed class DocumentSearchOpenFeedback
 
     public void Resume() => _suspended = false;
 
+    internal bool IsDisplayed(ResultList displayed) => !_suspended && ReferenceEquals(_current, displayed);
+
     public Task OpenAsync(ResultList displayed, Func<Task<string>> open, Action<string> publish) =>
         OpenReviewedAsync(displayed, async _ => await open(), publish);
 
     public async Task OpenReviewedAsync(ResultList displayed, Func<Func<bool>, Task<string?>> open, Action<string> publish)
     {
-        if (_suspended || !ReferenceEquals(_current, displayed)) return;
+        if (!IsDisplayed(displayed)) return;
 
         var click = new object();
         _latestClick = click;
-        bool IsCurrent() => !_suspended && ReferenceEquals(_current, displayed) && ReferenceEquals(_latestClick, click);
+        bool IsCurrent() => IsDisplayed(displayed) && ReferenceEquals(_latestClick, click);
         string? status = await open(IsCurrent);
         if (status is not null && IsCurrent()) publish(status);
+    }
+}
+
+/// <summary>Two sizes of the same already returned search excerpt. No file read or query.</summary>
+internal static class DocumentSearchExcerpt
+{
+    private const int SummaryLimit = 320;
+    private const int FullLimit = 4096;
+
+    internal sealed record Preview(string Summary, string? Expanded);
+
+    internal static Preview FromReturnedText(string text) =>
+        new(Bound(text, SummaryLimit), text.Length > SummaryLimit ? Bound(text, FullLimit) : null);
+
+    private static string Bound(string text, int limit)
+    {
+        if (text.Length <= limit) return text;
+        // Do not leave half a surrogate pair before the truncation marker.
+        if (char.IsHighSurrogate(text[limit - 1]) && char.IsLowSurrogate(text[limit])) limit--;
+        return text[..limit] + "…";
     }
 }
