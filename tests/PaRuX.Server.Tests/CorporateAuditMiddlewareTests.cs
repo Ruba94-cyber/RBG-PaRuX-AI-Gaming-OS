@@ -85,6 +85,49 @@ public sealed class CorporateAuditMiddlewareTests
     }
 
     [Theory]
+    [InlineData("POST", "/api/v1/skills", "skills.create_or_update.request", 200)]
+    [InlineData("POST", "/api/v1/skills/import", "skills.import.request", 409)]
+    [InlineData("POST", "/api/v1/skills/{id}/enabled", "skills.enablement.request", 204)]
+    [InlineData("DELETE", "/api/v1/skills/{id}", "skills.delete.request", 404)]
+    public async Task Skill_lifecycle_requests_are_audited_without_manifest_or_identifier(
+        string method, string route, string action, int status)
+    {
+        var ctx = Context(method, route);
+        ctx.Request.RouteValues["id"] = "private-skill-name";
+        var entries = new List<(string Action, string Actor, string Detail)>();
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return Task.CompletedTask;
+        }, (a, s, d) => entries.Add((a, s, d)));
+
+        Assert.Equal(("http." + action, "desktop",
+            (status < 300 ? "success" : "rejected") + " http=" + status), Assert.Single(entries));
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
+    [Theory]
+    [InlineData(200, "success http=200")]
+    [InlineData(403, "denied http=403")]
+    public async Task Mobile_skill_mutation_audits_only_session_fingerprint_and_http_outcome(
+        int status, string outcome)
+    {
+        const string principal = "device:private-phone-id";
+        var ctx = Context("POST", "/api/v1/mobile/skills", principal);
+        var entries = new List<(string Action, string Actor, string Detail)>();
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return Task.CompletedTask;
+        }, (a, s, d) => entries.Add((a, s, d)));
+
+        Assert.Equal(("http.skills.mobile.create_or_update.request", CorporateAuditMiddleware.Actor(principal),
+            outcome), Assert.Single(entries));
+        Assert.DoesNotContain("private", Assert.Single(entries).ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
+    [Theory]
     [InlineData("POST", "/api/v1/workflows/goal-research/approvals", "goal.scope.approve.request", 200)]
     [InlineData("POST", "/api/v1/workflows/goal-research/draft-approvals", "goal.draft.approve.request", 403)]
     [InlineData("POST", "/api/v1/workflows/goal-research/draft-revisions", "goal.draft.revise.request", 200)]

@@ -1,3 +1,15 @@
+## 2026-12-10 -- Audit existing Corporate skill lifecycle requests
+
+- This commit (base `a2f30a6`) includes the existing local skill
+  creation/update, import, enablement and deletion routes and the
+  existing paired-phone creation route in Corporate request audit.
+  Records contain a fixed action, the existing authenticated actor
+  representation and HTTP outcome, not identifiers or manifests.
+  No permission changed or skill operation was executed during tests.
+- Six explicitly named in-memory cases (including mobile success and
+  denial) and seven plan contracts passed. Native Corporate, phone
+  integration and actual registry persistence: NOT RUN.
+
 ## 2026-12-10 -- Preserve viable model cohorts when broad discovery exceeds capacity
 
 - This commit (base `a94b143`) lets the built-in broad adapter select
