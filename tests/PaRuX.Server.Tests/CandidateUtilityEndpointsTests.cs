@@ -185,6 +185,34 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
         Assert.Empty(payload.RootElement.GetProperty("items").EnumerateArray());
     }
 
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(null, 9L)]
+    [InlineData("uppercase", 9L)]
+    [InlineData("canonical", 0L)]
+    public async Task Compare_with_unbound_legacy_or_malformed_pin_has_no_rates(string? digest, long? size)
+    {
+        using HttpClient client = AuthorizedClient();
+        var context = await client.GetFromJsonAsync<CandidateUtilityPolicyCalibrationContext>(
+            "/api/v1/models/candidate-utility/policy/context") ?? throw new InvalidOperationException("Missing context.");
+        using HttpResponseMessage configured = await client.PutAsJsonAsync(
+            "/api/v1/models/candidate-utility/policy/configure", Configuration(context.ContextFingerprint));
+        Assert.Equal(HttpStatusCode.OK, configured.StatusCode);
+        using HttpResponseMessage response = await client.PostAsJsonAsync(
+            "/api/v1/models/candidate-utility/compare",
+            new CandidateUtilityComparisonRequest("candidate-key", "candidate.gguf")
+            {
+                ReviewedPublisherSha256 = digest is null ? null : new string(digest == "canonical" ? 'a' : 'A', 64),
+                ReviewedPublisherSizeBytes = size
+            });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("NoWinner", payload.RootElement.GetProperty("disposition").GetString());
+        Assert.Equal("comparison_reviewed_pin_missing_or_invalid", payload.RootElement.GetProperty("reasonCode").GetString());
+        Assert.Equal(JsonValueKind.Null, payload.RootElement.GetProperty("decodeSpeed").ValueKind);
+        Assert.False(payload.RootElement.TryGetProperty("reviewedPublisherPin", out _));
+    }
+
     [Fact]
     public async Task Compare_returns_no_winner_if_calibration_runtime_scope_changes_during_comparison()
     {
@@ -199,7 +227,11 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
         _performanceRuntime.ChangeScopeOnSecondResolution(FakeRuntimeSpecs.Performance("sha256:" + new string('e', 64)));
         HttpResponseMessage compared = await client.PostAsJsonAsync(
             "/api/v1/models/candidate-utility/compare",
-            new CandidateUtilityComparisonRequest("candidate-key", "candidate.gguf"));
+            new CandidateUtilityComparisonRequest("candidate-key", "candidate.gguf")
+            {
+                ReviewedPublisherSha256 = new string('a', 64),
+                ReviewedPublisherSizeBytes = 9
+            });
         JsonDocument payload = JsonDocument.Parse(await compared.Content.ReadAsStringAsync());
 
         Assert.Equal(HttpStatusCode.OK, compared.StatusCode);
@@ -228,7 +260,11 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
 
         HttpResponseMessage compared = await client.PostAsJsonAsync(
             "/api/v1/models/candidate-utility/compare",
-            new CandidateUtilityComparisonRequest("candidate-key", "candidate.gguf"));
+            new CandidateUtilityComparisonRequest("candidate-key", "candidate.gguf")
+            {
+                ReviewedPublisherSha256 = new string('a', 64),
+                ReviewedPublisherSizeBytes = 9
+            });
         JsonDocument payload = JsonDocument.Parse(await compared.Content.ReadAsStringAsync());
 
         Assert.Equal(HttpStatusCode.OK, compared.StatusCode);

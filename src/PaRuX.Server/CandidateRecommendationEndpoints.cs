@@ -31,8 +31,16 @@ internal static class CandidateRecommendationEndpoints
             if (request is null || !ModelDiscoveryIdentity.IsSafeKey(request.CandidateKey)
                 || !ModelDownloadProvenanceManifestStore.IsSafeFileName(request.ManagedFileName))
                 return Results.BadRequest(new { error = "invalid_candidate_or_filename" });
+            // The previous wire confirmation was not bound to a publisher digest. Refuse it rather
+            // than treating a re-proven replacement as a file the owner approved.
+            if (!request.Confirmed && !request.ReviewedConfirmed)
+                return Respond(new(RecommendationTransitionResult.Refused, "consent_required", request.ExpectedGeneration));
+            if (request.Confirmed || request.ReviewedPublisherPin is not { } pin || !pin.IsValid())
+                return Respond(new(RecommendationTransitionResult.Refused, "promotion_reviewed_pin_missing_or_invalid",
+                    request.ExpectedGeneration));
             return Respond(await service.PromoteAsync(request.CandidateKey, request.ManagedFileName,
-                request.ExpectedGeneration, request.Confirmed, cancellationToken).ConfigureAwait(false));
+                request.ExpectedGeneration, request.ReviewedConfirmed, cancellationToken, reviewedPublisherPin: pin)
+                .ConfigureAwait(false));
         });
 
         app.MapPost("/api/v1/models/candidate-recommendation/rollback", async (RollbackCandidateRecommendationRequest request,

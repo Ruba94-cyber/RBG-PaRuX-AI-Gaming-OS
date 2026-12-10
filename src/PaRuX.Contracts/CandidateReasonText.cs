@@ -46,6 +46,13 @@ public static class CandidateReasonText
         {
             case "promotion_policy_requires_confirmation": return "Your promotion setting asks before replacing the active model, so PaRuX did not switch automatically. Review the candidate in Model Hub and confirm the change yourself.";
             case "consent_required": return "Confirm the change to continue; nothing was changed.";
+            case "promotion_reviewed_pin_missing_or_invalid":
+                return "Promotion requires a new confirmation for an exact reviewed file. Use a current PaRuX Desktop and compare again; nothing was changed.";
+            case "promotion_reviewed_pin_changed":
+                return "The proven file no longer matches the file you confirmed. Compare it again; nothing was changed.";
+            case "comparison_reviewed_pin_missing_or_invalid":
+            case "comparison_reviewed_pin_changed":
+                return "The exact reviewed file could not be confirmed. Refresh the catalog and compare again; no measured speed is available.";
             case "policy_requires_current_quality_evidence": return "This comparison used an older quality check. Configure the policy again and rerun evaluation before comparing models.";
             case "stale_generation": return "The recommendation state changed since you looked. Refresh and try again; nothing was changed.";
             case "pending_unreconciled": return "A previous change did not finish. PaRuX will settle it on its own; try again afterwards.";

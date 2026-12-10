@@ -69,6 +69,36 @@ public sealed class CandidateRecommendationServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Reviewed_confirmation_is_bound_to_the_independent_proof_before_the_durable_transition(
+        bool wrongSha, bool wrongSize)
+    {
+        var identity = _proof.Challenger.Identity;
+        var pin = new CandidateUtilityReviewedPublisherPin(
+            wrongSha ? new string('f', 64) : identity.LocalSha256,
+            wrongSize ? identity.SizeBytes + 1 : identity.SizeBytes);
+        RecommendationTransitionResult result = await Service().PromoteAsync(identity.CandidateKey,
+            identity.ManagedFileName, 0, true, CancellationToken.None, reviewedPublisherPin: pin);
+        if (wrongSha || wrongSize)
+        {
+            Assert.Equal("promotion_reviewed_pin_changed", result.Reason);
+            Assert.Equal(0, _store.Load().Generation);
+            Assert.Null(_store.Load().Pending);
+            Assert.Null(_store.Load().Active);
+            Assert.Empty(_runtime.Loads);
+        }
+        else
+        {
+            Assert.True(result.IsCommitted, result.Reason);
+            Assert.Equal(2, _store.Load().Generation);
+            Assert.Equal(identity.LocalSha256, _store.Load().GetActiveRecord()!.Proof.Challenger.Identity.LocalSha256);
+            Assert.Equal(identity.SizeBytes, _store.Load().GetActiveRecord()!.Proof.Challenger.Identity.SizeBytes);
+        }
+    }
+
+    [Theory]
     [InlineData(ModelDiscoveryPolicyValues.PromotionAskBeforeReplacing)]
     [InlineData(ModelDiscoveryPolicyValues.PromotionNeverReplacePinnedOrManual)]
     [InlineData(ModelDiscoveryPolicyValues.PromotionAutoPromoteClearlyBetter)]

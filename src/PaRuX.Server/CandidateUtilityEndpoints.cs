@@ -129,6 +129,11 @@ internal static class CandidateUtilityEndpoints
             if (!CandidateEvaluationProfileCatalog.TryResolve(policy, out CandidateEvaluationProfileDefinition profile))
                 return Results.Ok(NoWinner("unsupported_evidence_scope", policy.Capability));
 
+            CandidateUtilityReviewedPublisherPin? reviewedPublisherPin =
+                CandidateUtilityReviewedPublisherPin.FromRequest(request);
+            if (reviewedPublisherPin is null)
+                return Results.Ok(NoWinner("comparison_reviewed_pin_missing_or_invalid", policy.Capability));
+
             // Actual-launch scopes: the Candidate's planned launch must be exactly the incumbent's planned launch,
             // otherwise the two cannot be compared under one AUTO configuration.
             string? candidatePath = profile.ActualLaunchScope && ModelDownloadProvenanceManifestStore.IsSafeFileName(request.ManagedFileName)
@@ -158,7 +163,8 @@ internal static class CandidateUtilityEndpoints
                 performance.Environment,
                 new ActiveTextModelIdentitySource(process, runtime),
                 cancellationToken, expectedDecodeReferencePath: incumbentPath,
-                expectedDecodeReference: expectedDecodeReference).ConfigureAwait(false);
+                expectedDecodeReference: expectedDecodeReference,
+                reviewedPublisherPin: reviewedPublisherPin).ConfigureAwait(false);
             CandidateUtilityPolicySnapshot currentPolicy;
             try { currentPolicy = policies.Load(); }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
@@ -170,6 +176,10 @@ internal static class CandidateUtilityEndpoints
                 profile, candidatePath, cancellationToken).ConfigureAwait(false);
             if (!SameRuntimeScope(quality, after.Quality) || !SameRuntimeScope(performance, after.Performance))
                 return Results.Ok(NoWinner("comparison_environment_changed_during_comparison", policy.Capability));
+
+            if (!evidence.IsReviewedComparisonPublisherPinCurrent(request.CandidateKey, request.ManagedFileName,
+                    reviewedPublisherPin))
+                return Results.Ok(NoWinner("comparison_reviewed_pin_changed", policy.Capability));
 
             bool policyMarginMet = result.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin;
             return Results.Ok(new CandidateUtilityComparisonResponse(
@@ -185,7 +195,10 @@ internal static class CandidateUtilityEndpoints
                     : "no_candidate_recommendation",
                 ManualPinReason: profile.ActualLaunchScope
                     ? ManualSelectionGate.GetUserPinReason(profile.RouteRole!, profile.AutoProfile!) : null,
-                DecodeSpeed: result.DecodeSpeed));
+                DecodeSpeed: result.DecodeSpeed)
+            {
+                ReviewedPublisherPin = reviewedPublisherPin
+            });
         });
     }
 

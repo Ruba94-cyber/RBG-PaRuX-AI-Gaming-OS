@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
@@ -60,6 +61,22 @@ public sealed class CandidateRecommendationEndpointTests
         CandidateRecommendationTransitionResponse? typed = await unconfirmed.Content.ReadFromJsonAsync<CandidateRecommendationTransitionResponse>();
         Assert.Equal("consent_required", typed!.ReasonCode);
         Assert.False(string.IsNullOrWhiteSpace(typed.Message));
+
+        using HttpResponseMessage legacyConfirmed = await client.PostAsJsonAsync(Base + "/promote",
+            new PromoteCandidateRecommendationRequest(new string('a', 64), "m.gguf", 0, true));
+        Assert.Equal(HttpStatusCode.Conflict, legacyConfirmed.StatusCode);
+        Assert.Equal("promotion_reviewed_pin_missing_or_invalid",
+            (await legacyConfirmed.Content.ReadFromJsonAsync<CandidateRecommendationTransitionResponse>())!.ReasonCode);
+
+        PromoteCandidateRecommendationRequest exact = PromoteCandidateRecommendationRequest.ForReviewedFile(
+            new string('a', 64), "m.gguf", -2, new CandidateUtilityReviewedPublisherPin(new string('b', 64), 9));
+        using JsonDocument wire = JsonDocument.Parse(JsonSerializer.Serialize(exact, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        Assert.False(wire.RootElement.GetProperty("confirmed").GetBoolean());
+        Assert.True(wire.RootElement.GetProperty("reviewedConfirmed").GetBoolean());
+        using HttpResponseMessage routed = await client.PostAsJsonAsync(Base + "/promote", exact);
+        Assert.Equal(HttpStatusCode.Conflict, routed.StatusCode);
+        Assert.Equal("stale_generation",
+            (await routed.Content.ReadFromJsonAsync<CandidateRecommendationTransitionResponse>())!.ReasonCode);
 
         // Unsafe identity is rejected before any work.
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(Base + "/promote",

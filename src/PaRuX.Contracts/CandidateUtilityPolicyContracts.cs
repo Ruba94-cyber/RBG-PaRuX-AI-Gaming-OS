@@ -100,8 +100,7 @@ public sealed record CandidateUtilityPolicyConfigurationRequest(
 /// <summary>Manual request to compare stored evidence for one exact managed Candidate.</summary>
 public sealed record CandidateUtilityComparisonRequest(string CandidateKey, string ManagedFileName)
 {
-    // Required to produce a measured shortlist, not used by the ordinary two-side
-    // comparison or single-model speed reader.
+    // Required for a pair or measured shortlist. Not used by the single-model speed reader.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ReviewedPublisherSha256 { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -122,7 +121,29 @@ public sealed record CandidateUtilityComparisonResponse(
     bool RoutingChanged,
     string Interpretation,
     string? ManualPinReason = null,
-    CandidateDecodeSpeedComparison? DecodeSpeed = null);
+    CandidateDecodeSpeedComparison? DecodeSpeed = null)
+{
+    // Older Core releases did not prove the bytes selected by Desktop. Never render their
+    // measurements or positive disposition as evidence for the card now displayed.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
+}
+
+/// <summary>Exact publisher byte identity associated with a reviewed challenger.</summary>
+public sealed record CandidateUtilityReviewedPublisherPin(string Sha256, long SizeBytes)
+{
+    public static CandidateUtilityReviewedPublisherPin? FromRequest(CandidateUtilityComparisonRequest request) =>
+        request.ReviewedPublisherSha256 is { } digest && request.ReviewedPublisherSizeBytes is long size
+        && IsCanonical(digest, size) ? new(digest, size) : null;
+
+    internal static bool IsCanonical(string? digest, long size) =>
+        size > 0 && digest is { Length: 64 } && digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    public bool IsValid() => IsCanonical(Sha256, SizeBytes);
+
+    public bool Matches(string? sha256, long sizeBytes) =>
+        SizeBytes == sizeBytes && string.Equals(Sha256, sha256, StringComparison.Ordinal);
+}
 
 /// <summary>Historical pair verified together at VerifiedUtc, not a claim about the presently
 /// serving model or a model recommendation/promotion result.</summary>

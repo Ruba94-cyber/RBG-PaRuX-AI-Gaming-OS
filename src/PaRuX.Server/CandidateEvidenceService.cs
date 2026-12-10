@@ -550,6 +550,25 @@ internal sealed partial class CandidateEvidenceService
         { return null; }
     }
 
+    internal bool IsReviewedComparisonPublisherPinCurrent(string candidateKey, string managedFileName,
+        CandidateUtilityReviewedPublisherPin pin)
+    {
+        try
+        {
+            lock (CandidateEvidenceMetadataGate.SyncRoot)
+            {
+                CandidateEvidenceIdentity? identity = TryCaptureProvenanceSnapshot(candidateKey, managedFileName);
+                return identity is not null && pin.Matches(identity.LocalSha256, identity.SizeBytes)
+                    && IsManagedFilePathCurrent(managedFileName, identity.SizeBytes) && HasVerifiedPublisherPin(identity);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Compares against exactly one active managed Candidate only when the live text runtime
     /// has a current process-bound SHA proof. The active model is byte-pinned under a read lease
     /// across the comparison and runtime identity is rechecked before returning any winner.</summary>
@@ -560,15 +579,19 @@ internal sealed partial class CandidateEvidenceService
         CandidateEvaluationEnvironment performanceEnvironment,
         IActiveTextModelIdentitySource activeSource,
         CancellationToken cancellationToken, string? expectedDecodeReferencePath = null,
-        CandidateEvidenceIdentity? expectedDecodeReference = null)
+        CandidateEvidenceIdentity? expectedDecodeReference = null,
+        CandidateUtilityReviewedPublisherPin? reviewedPublisherPin = null)
     {
         ArgumentNullException.ThrowIfNull(activeSource);
+        if (reviewedPublisherPin is not null
+            && !IsReviewedComparisonPublisherPinCurrent(candidateKey, candidateManagedFileName, reviewedPublisherPin))
+            return NoUtilityWinner("comparison_reviewed_pin_changed");
         (bool healthy, string? activePath) = await activeSource.ReadAsync(cancellationToken).ConfigureAwait(false);
         if (!healthy || !IsManagedActivePath(activePath)) return NoUtilityWinner("active_runtime_identity_unavailable");
 
         // Advisory evidence must be tied to the exact reference whose execution scope the
         // caller resolved. A reference swap must not attach a different model to that scope.
-        bool includeDecodeSpeed = expectedDecodeReferencePath is not null
+        bool includeDecodeSpeed = reviewedPublisherPin is not null && expectedDecodeReferencePath is not null
             && PathsEqual(activePath!, expectedDecodeReferencePath);
         string activeFile = Path.GetFileName(activePath!);
         ModelDiscoveryCandidate[] candidates;
@@ -615,13 +638,17 @@ internal sealed partial class CandidateEvidenceService
         // keeps the active reference bytes stable for its entire evidence comparison.
         CandidateUtilityComparisonResult result = await CompareCandidateCoreAsync(
             policy, candidateKey, candidateManagedFileName, active.CandidateKey, active.ManagedFileName,
-            qualityEnvironment, performanceEnvironment, active, cancellationToken, includeDecodeSpeed).ConfigureAwait(false);
+            qualityEnvironment, performanceEnvironment, active, cancellationToken, includeDecodeSpeed,
+            reviewedPublisherPin).ConfigureAwait(false);
 
         (bool finalHealthy, string? finalPath) = await activeSource.ReadAsync(cancellationToken).ConfigureAwait(false);
         if (!finalHealthy || !PathsEqual(activePath!, finalPath)
             || !activeSource.IsSameLiveModel(activePath!, digest, finalHealthy)
             || !IsProvenanceSnapshotCurrent(active))
             return NoUtilityWinner("active_runtime_changed_during_comparison");
+        if (reviewedPublisherPin is not null
+            && !IsReviewedComparisonPublisherPinCurrent(candidateKey, candidateManagedFileName, reviewedPublisherPin))
+            return NoUtilityWinner("comparison_reviewed_pin_changed");
         return result;
     }
 
@@ -970,7 +997,8 @@ internal sealed partial class CandidateEvidenceService
         CandidateEvaluationEnvironment qualityEnvironment,
         CandidateEvaluationEnvironment performanceEnvironment,
         CandidateEvidenceIdentity? prevalidatedReference,
-        CancellationToken cancellationToken, bool includeDecodeSpeed = false)
+        CancellationToken cancellationToken, bool includeDecodeSpeed = false,
+        CandidateUtilityReviewedPublisherPin? reviewedPublisherPin = null)
     {
         if (!CandidateEvaluationProfileCatalog.TryResolveCapability(policy?.Capability, out CandidateEvaluationProfileDefinition profile))
             return NoUtilityWinner("unsupported_evidence_scope");
@@ -1007,6 +1035,9 @@ internal sealed partial class CandidateEvidenceService
                 ? prevalidatedReference : null;
         if (candidate is null || reference is null)
             return NoUtilityWinner("candidate_or_reference_identity_unavailable");
+        if (reviewedPublisherPin is not null
+            && !reviewedPublisherPin.Matches(candidate.LocalSha256, candidate.SizeBytes))
+            return NoUtilityWinner("comparison_reviewed_pin_changed");
         if (candidate.CandidateKey == reference.CandidateKey || candidate.LocalSha256 == reference.LocalSha256)
             return NoUtilityWinner("candidate_and_reference_are_not_distinct");
 

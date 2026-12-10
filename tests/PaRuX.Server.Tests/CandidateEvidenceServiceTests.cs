@@ -489,6 +489,44 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ActivePairRequiresTheSameReviewedDigestAndLengthAtSameKeyAndName(bool staleDigest, bool staleLength)
+    {
+        CandidateEvidenceIdentity challenger = (await Snapshot())!;
+        ModelDiscoveryCandidate activeCandidate = AddComparisonCandidate("org/active", "active.gguf");
+        CandidateEvidenceIdentity incumbent = (await _service.TryCaptureSnapshotAsync(
+            activeCandidate.Key, "active.gguf", CancellationToken.None))!;
+        SeedComparisonEvidence(challenger, incumbent);
+        ModelDiscoveryCatalog catalog = _catalog.Load();
+        ModelDiscoveryCandidate entry = catalog.Candidates.Single(item => item.Key == challenger.CandidateKey);
+        entry.DeclaredSha256 = challenger.LocalSha256;
+        entry.DeclaredSizeBytes = challenger.SizeBytes;
+        _catalog.Save(catalog);
+        ModelDownloadProvenance provenance =
+            ModelDownloadProvenanceManifestStore.Get(_models, challenger.ManagedFileName)!;
+        provenance.ExpectedSha256 = challenger.LocalSha256;
+        provenance.IntegrityStatus = "verified";
+        ModelDownloadProvenanceManifestStore.Upsert(_models, challenger.ManagedFileName, provenance);
+
+        var pin = new CandidateUtilityReviewedPublisherPin(staleDigest ? new string('0', 64) : challenger.LocalSha256,
+            staleLength ? challenger.SizeBytes + 1 : challenger.SizeBytes);
+        var source = new FakeActiveTextModelIdentitySource(Path.Combine(_models, "active.gguf"));
+        CandidateUtilityComparisonResult result = await _service.CompareCandidateToActiveReferenceCandidateAsync(
+            UtilityPolicy(), challenger.CandidateKey, challenger.ManagedFileName, Environment(), PerformanceEnvironment(),
+            source, CancellationToken.None, reviewedPublisherPin: pin);
+        if (staleDigest || staleLength)
+        {
+            Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+            Assert.Equal("comparison_reviewed_pin_changed", result.ReasonCode);
+        }
+        else
+            Assert.Equal(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, result.Disposition);
+        Assert.Null(result.DecodeSpeed);
+    }
+
+    [Theory]
     [InlineData(true, true, true, false, true, 0)]
     [InlineData(false, true, true, false, true, 0)]
     [InlineData(true, false, true, false, true, 0)]
@@ -538,7 +576,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             challenger.CandidateKey, challenger.ManagedFileName, quality, performance,
             source, CancellationToken.None,
             expectedDecodeReferencePath: Path.Combine(_models, expectedIncumbent ? "active.gguf" : "another.gguf"),
-            expectedDecodeReference: expectedIdentity ? incumbent : challenger);
+            expectedDecodeReference: expectedIdentity ? incumbent : challenger,
+            reviewedPublisherPin: new(challenger.LocalSha256, challenger.SizeBytes));
 
         if (pinIncumbent && commonScope && expectedIncumbent && !futureQuality && expectedIdentity && rollbackMilliseconds == 0)
         {

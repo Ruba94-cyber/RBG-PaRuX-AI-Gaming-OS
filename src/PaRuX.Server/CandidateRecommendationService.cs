@@ -128,10 +128,18 @@ internal sealed class CandidateRecommendationService
 
     private const string AutomaticAuthorityRequired = "promotion_policy_requires_confirmation";
 
-    private RecommendationTransitionChecks PromoteChecks(bool automatic) => new(_fence.ReadVerifiedFence,
-        _fence.IsLiveExactModel, _proofs.IsSnapshotCurrent,
+    private RecommendationTransitionChecks PromoteChecks(bool automatic, string candidateKey, string managedFileName,
+        CandidateUtilityReviewedPublisherPin? reviewedPublisherPin) => new(_fence.ReadVerifiedFence,
+        _fence.IsLiveExactModel, proof => MatchesReviewedPromotion(proof, candidateKey, managedFileName, reviewedPublisherPin)
+            && _proofs.IsSnapshotCurrent(proof),
         () => !ManualSelectionGate.HasUserPin(_role, _profile, _pinRoot),
         automatic ? HasAutomaticAuthority : null);
+
+    private static bool MatchesReviewedPromotion(CandidateUtilityComparisonProof proof, string candidateKey,
+        string managedFileName, CandidateUtilityReviewedPublisherPin? reviewedPublisherPin) =>
+        reviewedPublisherPin is null || (proof.Challenger.Identity.CandidateKey == candidateKey
+            && proof.Challenger.Identity.ManagedFileName == managedFileName
+            && reviewedPublisherPin.Matches(proof.Challenger.Identity.LocalSha256, proof.Challenger.Identity.SizeBytes));
 
     private RecommendationTransitionChecks RollbackChecks() => new(_fence.ReadVerifiedFence, _fence.IsLiveExactModel,
         proof => _proofs.IsPolicyCurrent(proof) && _proofs.IsSideCurrent(proof.Challenger) == true,
@@ -197,9 +205,12 @@ internal sealed class CandidateRecommendationService
 
     /// <summary>Promote <paramref name="candidateKey"/> (exact managed file) over the live incumbent.</summary>
     internal async Task<RecommendationTransitionResult> PromoteAsync(string candidateKey, string managedFileName,
-        long expectedGeneration, bool consent, CancellationToken cancellationToken, bool automatic = false)
+        long expectedGeneration, bool consent, CancellationToken cancellationToken, bool automatic = false,
+        CandidateUtilityReviewedPublisherPin? reviewedPublisherPin = null)
     {
         if (Preflight(consent, automatic) is { } early) return Refuse(early, expectedGeneration);
+        if (reviewedPublisherPin is not null && !reviewedPublisherPin.IsValid())
+            return Refuse("promotion_reviewed_pin_missing_or_invalid", expectedGeneration);
         if (!await _single.WaitAsync(0, cancellationToken).ConfigureAwait(false))
             return Refuse("transition_in_progress", expectedGeneration);
         try
@@ -232,6 +243,8 @@ internal sealed class CandidateRecommendationService
                 }
                 return Refuse("proof_" + proofResult.Comparison.ReasonCode, expectedGeneration);
             }
+            if (!MatchesReviewedPromotion(proof, candidateKey, managedFileName, reviewedPublisherPin))
+                return Refuse("promotion_reviewed_pin_changed", expectedGeneration);
             if (_proofs.CheckLicenseEvidence(candidateKey, managedFileName, proof.Challenger) is { } changedLicense)
                 return Refuse(changedLicense, expectedGeneration);
             if (proof.RouteRole != _role || proof.AutoProfile != _profile) return Refuse("unsupported_scope", expectedGeneration);
@@ -243,7 +256,9 @@ internal sealed class CandidateRecommendationService
             if (admission is null) return Refuse("incumbent_not_admissible", expectedGeneration);
 
             Guid transaction = Guid.NewGuid();
-            RecommendationTransitionChecks checks = PromoteChecks(automatic);
+            // The store invokes this proof guard both before Pending and against the durable
+            // Pending proof at the final Active CAS. The same proof also supplies the exact load.
+            RecommendationTransitionChecks checks = PromoteChecks(automatic, candidateKey, managedFileName, reviewedPublisherPin);
             using (IDisposable? licenseReadLease = await _proofs.CaptureLicenseEvidenceReadLeaseAsync(
                 candidateKey, managedFileName, proof.Challenger, cancellationToken).ConfigureAwait(false))
             {

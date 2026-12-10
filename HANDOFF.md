@@ -1,3 +1,21 @@
+## 2026-12-10 -- Bind model comparison and manual promotion to reviewed bytes
+
+- This commit (base `5bcd9b7d`) requires the clicked catalogue
+  card's SHA-256 and length for Desktop pair comparison. Current
+  publisher metadata and the hashed candidate lease must agree.
+  Missing, stale or old Core evidence cannot provide a displayed
+  winner, speed or promotable pair.
+- Manual confirmation uses a proof-bound wire that old Core will
+  refuse. Upgraded Core independently verifies the same candidate
+  and digest/length through Pending and Active; legacy unpinned
+  confirmations refuse. Existing automatic authority and model
+  downloads are unchanged.
+- 228 Release managed tests passed, zero failed or skipped,
+  including pair data replacement, manual promotion and plan
+  fixtures. Fourteen linked wire checks, twenty-two source checks,
+  and twelve exact C# syntax parses passed. Native WinUI, live
+  discovery, physical benchmarking and a real promotion are NOT RUN.
+
 ## 2026-12-10 -- Sign out a single browser from Desktop Settings
 
 - This commit (base `d74682a5`) adds owner-only no-store inventory

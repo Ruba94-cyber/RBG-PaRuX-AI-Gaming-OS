@@ -133,6 +133,7 @@ namespace PaRuX.Views
         private readonly HashSet<string> _candidateIgnoreFixtureIgnored = new HashSet<string>(StringComparer.Ordinal);
 #endif
         private readonly Dictionary<string, long> _candidateUtilityCompareInFlight = new Dictionary<string, long>(StringComparer.Ordinal);
+        private readonly Dictionary<string, DiscoverSpeedTarget> _candidateUtilityPairTargets = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _candidateUtilityResultMessages = new Dictionary<string, string>(StringComparer.Ordinal);
         private bool _candidateJobHistoryRefreshFailed;
         private readonly ModelHubRefreshRequest _refreshRequest = new();
@@ -1047,6 +1048,7 @@ namespace PaRuX.Views
                 _recommendationStatus = recommendationStatusTask.Result; // null = unknown: no promote/rollback is offered
                 _candidatePromotable.Clear();
                 _candidateUtilityResultMessages.Clear();
+                _candidateUtilityPairTargets.Clear();
                 _managedModels = installedTask.Result;
                 _downloadJobs = downloadsTask.Result;
                 _candidateDownloadUnknown.Clear();
@@ -1480,6 +1482,7 @@ namespace PaRuX.Views
                         _candidateUtilityPolicy = saved;
                         _candidateUtilityPolicyUnavailable = false;
                         _candidateUtilityResultMessages.Clear();
+                        _candidateUtilityPairTargets.Clear();
                         _candidateUtilityStateVersion++;
                         RenderCandidateUtilityPolicyStatus();
                         RenderCandidates();
@@ -1543,6 +1546,7 @@ namespace PaRuX.Views
                 _candidateUtilityPolicy = reset;
                 _candidateUtilityPolicyUnavailable = false;
                 _candidateUtilityResultMessages.Clear();
+                _candidateUtilityPairTargets.Clear();
                 _candidateUtilityStateVersion++;
                 _status.Text = StartItalian
                     ? "Criteri di confronto candidati reimpostati. Nessuna soglia ripristinata o dedotta; nessun modello o instradamento modificato."
@@ -1611,6 +1615,7 @@ namespace PaRuX.Views
         {
             _candidateUtilityStateVersion++;
             _candidateUtilityResultMessages.Clear();
+            _candidateUtilityPairTargets.Clear();
             _candidatePromotable.Clear();
         }
 
@@ -2371,6 +2376,7 @@ namespace PaRuX.Views
                         && string.Equals(jobStatus.CandidateKey, candidate.Key, StringComparison.Ordinal);
                     bool utilityPolicyReady = _candidateUtilityPolicy is
                         { Configured: true, Readiness: "WellFormed", Policy: not null };
+                    DiscoverSpeedTarget? reviewedPairTarget = GetShortlistChallenger(candidate.Key);
                     var compare = new Button
                     {
                         Content = candidateUtilityComparisonInFlight
@@ -2385,12 +2391,19 @@ namespace PaRuX.Views
                             && !_candidateUtilityPolicyUnavailable && !_candidateUtilityPolicyMutationInFlight
                             && !anyCandidateIgnoreInFlight
                     };
+                    if (reviewedPairTarget is null)
+                    {
+                        compare.IsEnabled = false;
+                        ToolTipService.SetToolTip(compare, StartItalian
+                            ? "Il confronto richiede un file gestito con hash e dimensione verificati."
+                            : "Comparison requires a managed file with verified hash and size.");
+                    }
                     AutomationProperties.SetAutomationId(compare, "ModelHub_CandidateCompare_" + candidate.Key);
                     long comparisonScope = _candidateUtilityStateVersion;
                     compare.Click += async (_, _) =>
                     {
-                        if (comparisonScope == _candidateUtilityStateVersion)
-                            await CompareCandidateUtilityAsync(candidate.Key);
+                        if (comparisonScope == _candidateUtilityStateVersion && reviewedPairTarget is not null)
+                            await CompareCandidateUtilityAsync(candidate.Key, reviewedPairTarget: reviewedPairTarget);
                     };
                     actions.Children.Add(compare);
                     var shortlist = new Button
@@ -2409,7 +2422,9 @@ namespace PaRuX.Views
                             await CompareCandidateUtilityAsync(candidate.Key, visibleCandidateKeys, trendingShortlist);
                     };
                     actions.Children.Add(shortlist);
-                    if (_candidatePromotable.Contains(candidate.Key) && _recommendationStatus is { CanPromote: true }
+                    if (_candidatePromotable.Contains(candidate.Key) && reviewedPairTarget is not null
+                        && _candidateUtilityPairTargets.TryGetValue(candidate.Key, out DiscoverSpeedTarget? comparedTarget)
+                        && comparedTarget == reviewedPairTarget && _recommendationStatus is { CanPromote: true }
                         && CandidateManagedFileName(candidate) is { } promoteFile)
                     {
                         var promote = new Button
@@ -2484,7 +2499,8 @@ namespace PaRuX.Views
                     card.Children.Add(lifecycleActions);
                 }
 
-                if (_candidateUtilityResultMessages.TryGetValue(candidate.Key, out string? comparisonMessage))
+                if (IsUtilityPairTargetCurrent(candidate.Key)
+                    && _candidateUtilityResultMessages.TryGetValue(candidate.Key, out string? comparisonMessage))
                 {
                     var comparisonText = new TextBlock { Text = comparisonMessage, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
                     AutomationProperties.SetAutomationId(comparisonText, "ModelHub_CandidateUtilityResult_" + candidate.Key);
@@ -2870,11 +2886,17 @@ namespace PaRuX.Views
             };
         }
 
+        private bool IsUtilityPairTargetCurrent(string candidateKey) =>
+            !_candidateUtilityPairTargets.TryGetValue(candidateKey, out DiscoverSpeedTarget? recorded)
+            || GetShortlistChallenger(candidateKey) == recorded;
+
         private async Task CompareCandidateUtilityAsync(string candidateKey, IReadOnlyList<string>? shortlistVisibleKeys = null,
-            bool trendingShortlist = false)
+            bool trendingShortlist = false, DiscoverSpeedTarget? reviewedPairTarget = null)
         {
             if (!IsLoaded || _candidateUtilityCompareInFlight.Count > 0 || _candidateUtilityPolicyUnavailable
-                || _candidateUtilityPolicyMutationInFlight) return;
+                || _candidateUtilityPolicyMutationInFlight
+                || (shortlistVisibleKeys is null && (reviewedPairTarget is null
+                    || GetShortlistChallenger(candidateKey) != reviewedPairTarget))) return;
             long requestId = ++_candidateUtilityRequestId;
             long stateVersion = _candidateUtilityStateVersion;
             CancellationToken originalScope = _refreshCts?.Token ?? CancellationToken.None;
@@ -2882,8 +2904,11 @@ namespace PaRuX.Views
             bool IsCurrentComparison() => IsLoaded && !originalScope.IsCancellationRequested &&
                 stateVersion == _candidateUtilityStateVersion &&
                 _candidateUtilityCompareInFlight.TryGetValue(candidateKey, out long activeRequest) &&
-                activeRequest == requestId;
+                activeRequest == requestId &&
+                (reviewedPairTarget is null || GetShortlistChallenger(candidateKey) == reviewedPairTarget);
             _candidateUtilityResultMessages.Remove(candidateKey);
+            _candidateUtilityPairTargets.Remove(candidateKey);
+            if (reviewedPairTarget is not null) _candidateUtilityPairTargets[candidateKey] = reviewedPairTarget;
             _candidatePromotable.Remove(candidateKey);
             RenderCandidates();
             RenderCandidateUtilityPolicyStatus();
@@ -2941,16 +2966,30 @@ namespace PaRuX.Views
                     return;
                 }
 
+                var request = new CandidateUtilityComparisonRequest(candidateKey, reviewedPairTarget!.LocalFile.FileName)
+                {
+                    ReviewedPublisherSha256 = reviewedPairTarget.Sha256,
+                    ReviewedPublisherSizeBytes = reviewedPairTarget.LocalFile.SizeBytes
+                };
                 CandidateUtilityComparisonResponse? response = await CandidateUtilityReadFence.ReadAsync(
-                    ct => ModelDownloadClient.Current.CompareCandidateUtilityAsync(
-                        new CandidateUtilityComparisonRequest(candidateKey, managedMatch.FileName), ct),
+                    ct => ModelDownloadClient.Current.CompareCandidateUtilityAsync(request, ct),
                     originalScope, IsCurrentComparison);
                 if (response == null || !IsCurrentComparison()) return;
                 if (!response.RequiresHumanReview || response.IsRecommendation || response.PromotionPerformed
                     || response.RoutingChanged)
                     throw new InvalidDataException("Core returned an invalid Candidate comparison authority contract.");
 
-                bool marginMet = string.Equals(response.Disposition, "CandidateMeetsReferenceMargin", StringComparison.Ordinal);
+                bool exactReply = response.ReviewedPublisherPin is not null
+                    && response.ReviewedPublisherPin == CandidateUtilityReviewedPublisherPin.FromRequest(request);
+                bool noWinner = string.Equals(response.Disposition, "NoWinner", StringComparison.Ordinal);
+                if (!exactReply && (!noWinner || response.DecodeSpeed is not null))
+                {
+                    _candidateUtilityResultMessages[candidateKey] = StartItalian
+                        ? "Nessun vincitore: Core non ha confermato il file esaminato. Nessuna velocità disponibile."
+                        : "No comparison winner: Core did not confirm the reviewed file. No speed is available.";
+                    return;
+                }
+                bool marginMet = exactReply && string.Equals(response.Disposition, "CandidateMeetsReferenceMargin", StringComparison.Ordinal);
                 string result = marginMet
                     ? (StartItalian
                         ? "Margine di evidenza configurato raggiunto per " + LimitDisplay(response.Capability, 80) + "; richiede revisione umana. Questa non è una raccomandazione."
@@ -2962,7 +3001,7 @@ namespace PaRuX.Views
                             ? " " + LimitDisplay(why, 400) : string.Empty);
                 if (response.ManualPinReason is { Length: > 0 } pinReason)
                     result += " " + LimitDisplay(CandidateReasonText.Explain(pinReason), 400);
-                if (ModelDiscoverPolicy.VerifiedPairSpeedText(response.DecodeSpeed, DateTimeOffset.UtcNow, StartItalian)
+                if (exactReply && ModelDiscoverPolicy.VerifiedPairSpeedText(response.DecodeSpeed, DateTimeOffset.UtcNow, StartItalian)
                     is { } speedComparison)
                     result += " " + speedComparison;
                 if (IsCurrentComparison())
@@ -3027,7 +3066,10 @@ namespace PaRuX.Views
         private async Task PromoteCandidateAsync(string candidateKey, string managedFileName)
         {
             if (_recommendationTransitionInFlight || _recommendationStatus is not { CanPromote: true } status
-                || !_candidatePromotable.Contains(candidateKey)) return;
+                || !_candidatePromotable.Contains(candidateKey)
+                || !_candidateUtilityPairTargets.TryGetValue(candidateKey, out DiscoverSpeedTarget? reviewed)
+                || reviewed.LocalFile.FileName != managedFileName || GetShortlistChallenger(candidateKey) != reviewed) return;
+            var reviewedPin = new CandidateUtilityReviewedPublisherPin(reviewed.Sha256, reviewed.LocalFile.SizeBytes);
             long comparisonScope = _candidateUtilityStateVersion;
             var confirm = new ContentDialog
             {
@@ -3042,11 +3084,13 @@ namespace PaRuX.Views
                 XamlRoot = XamlRoot
             };
             if (!await ConfirmRecommendationTransitionAsync(confirm)
-                || comparisonScope != _candidateUtilityStateVersion || !_candidatePromotable.Contains(candidateKey)) return;
+                || comparisonScope != _candidateUtilityStateVersion || !_candidatePromotable.Contains(candidateKey)
+                || !_candidateUtilityPairTargets.TryGetValue(candidateKey, out DiscoverSpeedTarget? current)
+                || current != reviewed || GetShortlistChallenger(candidateKey) != reviewed) return;
             await RunRecommendationTransitionAsync(candidateKey,
                 () => ModelDownloadClient.Current.PromoteCandidateRecommendationAsync(
-                    new PromoteCandidateRecommendationRequest(candidateKey, managedFileName, status.Generation, true),
-                    CancellationToken.None));
+                    PromoteCandidateRecommendationRequest.ForReviewedFile(candidateKey, managedFileName, status.Generation,
+                        reviewedPin), CancellationToken.None));
         }
 
         private async Task RollbackRecommendationAsync(string candidateKey)
@@ -3133,7 +3177,11 @@ namespace PaRuX.Views
             try { _recommendationStatus = await ModelDownloadClient.Current.GetCandidateRecommendationStatusAsync(CancellationToken.None); }
             catch (Exception) { _recommendationStatus = null; }
             if (candidateKey is null) _recommendationWithdrawalMessage = message;
-            else _candidateUtilityResultMessages[candidateKey] = message;
+            else
+            {
+                _candidateUtilityPairTargets.Remove(candidateKey);
+                _candidateUtilityResultMessages[candidateKey] = message;
+            }
             _recommendationTransitionInFlight = false;
             RenderCandidates();
         }
@@ -4480,6 +4528,7 @@ namespace PaRuX.Views
             _candidateUtilityPolicy = null;
             _candidateUtilityPolicyUnavailable = false;
             _candidateUtilityResultMessages.Clear();
+            _candidateUtilityPairTargets.Clear();
             RenderCandidates();
             RenderCandidateUtilityPolicyStatus();
             _status.Text = fixtureIgnored

@@ -31,7 +31,20 @@ public sealed record WithdrawCandidateRecommendationRequest(long ExpectedGenerat
 
 /// <summary>Explicit, confirmed promotion of one exact managed Candidate over the live reference model.</summary>
 public sealed record PromoteCandidateRecommendationRequest(
-    string CandidateKey, string ManagedFileName, long ExpectedGeneration, bool Confirmed);
+    string CandidateKey, string ManagedFileName, long ExpectedGeneration, bool Confirmed)
+{
+    public bool ReviewedConfirmed { get; init; }
+    public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
+
+    /// <summary>Old Core sees Confirmed=false and must refuse; there is deliberately no downgrade to unpinned consent.</summary>
+    public static PromoteCandidateRecommendationRequest ForReviewedFile(string candidateKey, string managedFileName,
+        long expectedGeneration, CandidateUtilityReviewedPublisherPin pin) =>
+        new(candidateKey, managedFileName, expectedGeneration, Confirmed: false)
+        {
+            ReviewedConfirmed = true,
+            ReviewedPublisherPin = pin
+        };
+}
 
 /// <summary>Explicit, confirmed return to the previously recommended winner.</summary>
 public sealed record RollbackCandidateRecommendationRequest(long ExpectedGeneration, bool Confirmed);
