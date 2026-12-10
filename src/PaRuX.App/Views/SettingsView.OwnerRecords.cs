@@ -199,8 +199,15 @@ namespace PaRuX.Views
                         if (pinBlock != null) pinBlock.IsEnabled = false;
                         try
                         {
-                            await OwnerRecordsClient.Current.SetRoleAsync(principal, role, current, CancellationToken.None);
+                            List<PrincipalRoleEntry> savedRoles = await OwnerRecordsClient.Current.SetRoleAsync(
+                                principal, role, current, CancellationToken.None);
                             if (!IsCurrent()) return;
+                            if (!LocalDeviceBlockPolicy.ConfirmsRoleChange(savedRoles, principal, role))
+                            {
+                                await RefreshRolesAsync(T("Could not confirm the role change.",
+                                    "Impossibile confermare la modifica del ruolo."));
+                                return;
+                            }
                             current = role;
                             if (pinBlock != null) pinBlock.Visibility = Visibility.Collapsed;
                             _rolesStatus!.Text = T("Saved.", "Salvato.");

@@ -1,3 +1,13 @@
+## 2026-12-10 -- Confirm role changes only from exact returned rows
+
+- This commit (base `39fca1c`) prevents optimistic Saved feedback
+  when owner role readback is missing, mismatched or duplicate.
+  A prior Standard policy can come from another Core instance and
+  is not evidence that an absent row means Operator. The view
+  refreshes; Core defaults, grants and explicit block are unchanged.
+- Nine explicitly named in-memory role result cases and seven plan
+  contracts passed. Native WinUI, live Core and accounts: NOT RUN.
+
 ## 2026-12-10 -- Verify the documented native Ollama continuation boundary
 
 - This test-only commit (base `ec996d0`) uses synthetic values in
