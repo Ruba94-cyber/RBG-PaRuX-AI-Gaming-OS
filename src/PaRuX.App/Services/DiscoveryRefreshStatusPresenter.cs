@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services
@@ -113,6 +114,41 @@ namespace PaRuX.Services
             string? pausedReason,
             bool? isOffline,
             DateTime nowUtc) => Present(catalog, pausedReason, isOffline, () => nowUtc);
+
+        /// <summary>Show a future check only after this view has affirmative online policy evidence.</summary>
+        public static DiscoveryRefreshStatusPresentation PresentWithOnlinePolicy(
+            ModelDiscoveryCatalog? catalog,
+            bool? onlinePolicyAllowed,
+            string? pausedReason,
+            bool refreshUnconfirmed,
+            Func<DateTime>? clock = null)
+        {
+            if (!string.IsNullOrWhiteSpace(pausedReason))
+                return Present(catalog, pausedReason, clock: clock);
+
+            DateTime now = (clock ?? (() => DateTime.UtcNow))();
+            if (now.Kind == DateTimeKind.Local) now = now.ToUniversalTime();
+            DateTime? lastCheck = catalog?.LastSuccessUtc is { Kind: DateTimeKind.Utc } success
+                && success > DateTime.UnixEpoch && success <= now ? success : null;
+
+            if (onlinePolicyAllowed == true && !refreshUnconfirmed && catalog is not null
+                && !IsFailedRefreshCode(catalog.LastErrorCode))
+                return Present(lastCheck, catalog.NextRefreshUtc, null, false, now);
+
+            string label = onlinePolicyAllowed switch
+            {
+                false => UiText.Pick("Online discovery is disabled", "La ricerca online è disattivata"),
+                null => UiText.Pick("Online discovery permission could not be confirmed",
+                    "Impossibile confermare l'autorizzazione alla ricerca online"),
+                true => UiText.Pick("Candidate catalog refresh could not be confirmed",
+                    "Impossibile confermare l'aggiornamento del catalogo dei candidati")
+            };
+            string details = lastCheck is { } verified
+                ? UiText.Pick("Last successful check: ", "Ultimo controllo riuscito: ")
+                    + verified.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC"
+                : UiText.Pick("No verified previous check", "Nessun controllo precedente verificato");
+            return new DiscoveryRefreshStatusPresentation(label + "; " + details);
+        }
 
         /// <summary>
         /// Formats a past timestamp as relative text. Clamps future timestamps to 'just now'

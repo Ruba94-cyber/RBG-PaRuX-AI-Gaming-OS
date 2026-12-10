@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Xunit;
@@ -245,6 +246,129 @@ namespace PaRuX.Server.Tests
                 BaseTimeUtc);
 
             Assert.Equal("Last checked 5 minutes ago", presLastOnly.StatusText);
+        }
+        [Theory]
+        [InlineData(false, false, null, "Online discovery is disabled")]
+        [InlineData(null, false, null, "Online discovery permission could not be confirmed")]
+        [InlineData(true, true, null, "Candidate catalog refresh could not be confirmed")]
+        [InlineData(true, false, "network_error", "Candidate catalog refresh could not be confirmed")]
+        public void Schedule_needs_affirmative_policy_and_successful_catalog_observation(
+            bool? onlineAllowed, bool unconfirmed, string? lastError, string expected)
+        {
+            var cached = new ModelDiscoveryCatalog
+            {
+                LastSuccessUtc = BaseTimeUtc.AddHours(-1),
+                NextRefreshUtc = BaseTimeUtc.AddMinutes(10),
+                LastErrorCode = lastError
+            };
+            var shown = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
+                cached, onlineAllowed, null, unconfirmed, () => BaseTimeUtc);
+
+            Assert.Equal(expected + "; Last successful check: 2026-10-21 13:00:00 UTC", shown.StatusText);
+            Assert.Null(shown.TooltipText);
+        }
+
+        [Theory]
+        [InlineData("empty")]
+        [InlineData("missing")]
+        [InlineData("future")]
+        [InlineData("sentinel")]
+        [InlineData("unspecified")]
+        public void Disabled_first_run_or_invalid_date_never_claims_a_saved_catalog(string fixture)
+        {
+            DateTime? stamp = fixture switch
+            {
+                "future" => BaseTimeUtc.AddSeconds(1),
+                "sentinel" => DateTime.UnixEpoch,
+                "unspecified" => DateTime.SpecifyKind(BaseTimeUtc.AddHours(-1), DateTimeKind.Unspecified),
+                _ => null
+            };
+            var catalog = fixture == "missing" ? null : new ModelDiscoveryCatalog
+            {
+                LastSuccessUtc = stamp,
+                NextRefreshUtc = BaseTimeUtc.AddHours(1)
+            };
+
+            var shown = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
+                catalog, false, null, false, () => BaseTimeUtc);
+            Assert.Equal("Online discovery is disabled; No verified previous check", shown.StatusText);
+        }
+
+        [Fact]
+        public void Gaming_keeps_precedence_and_online_with_valid_policy_keeps_schedule()
+        {
+            var cache = new ModelDiscoveryCatalog
+            {
+                LastSuccessUtc = BaseTimeUtc,
+                NextRefreshUtc = BaseTimeUtc.AddMinutes(10),
+                LastErrorCode = "cancelled"
+            };
+            var paused = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
+                cache, false, "gaming_active", true, () => BaseTimeUtc);
+            Assert.Equal(DiscoveryRefreshStatusPresenter.DefaultPausedReason, paused.StatusText);
+
+            var online = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
+                cache, true, null, false, () => BaseTimeUtc);
+            Assert.Equal("Last checked just now; next check in 10 minutes", online.StatusText);
+
+            var unavailable = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
+                null, true, null, false, () => BaseTimeUtc);
+            Assert.Equal("Candidate catalog refresh could not be confirmed; No verified previous check", unavailable.StatusText);
+        }
+
+        [Fact]
+        public void A_previously_online_catalog_does_not_keep_its_schedule_during_a_failed_policy_refresh()
+        {
+            var cached = new ModelDiscoveryCatalog
+            {
+                LastSuccessUtc = BaseTimeUtc.AddHours(-1),
+                NextRefreshUtc = BaseTimeUtc.AddMinutes(10)
+            };
+
+            var before = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
+                cached, true, null, false, () => BaseTimeUtc);
+            Assert.Contains("next check", before.StatusText);
+
+            var failedRefresh = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
+                cached, null, null, true, () => BaseTimeUtc);
+            Assert.Equal("Online discovery permission could not be confirmed; Last successful check: 2026-10-21 13:00:00 UTC",
+                failedRefresh.StatusText);
+        }
+
+        [Fact]
+        public void View_uses_admitted_advice_and_both_explicit_refusals_avoid_a_saved_catalog_claim()
+        {
+            DirectoryInfo? directory = new(AppContext.BaseDirectory);
+            while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")))
+                directory = directory.Parent;
+            Assert.NotNull(directory);
+            string view = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Views", "ModelHubView.cs"));
+
+            int start = view.IndexOf("private async Task RefreshAllAsync()", StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            int reset = view.IndexOf("_discoveryOnlinePolicyAllowed = null;", start, StringComparison.Ordinal);
+            int earlyRender = view.IndexOf("RenderCandidates();", start, StringComparison.Ordinal);
+            Assert.True(reset > start && earlyRender > reset);
+
+            int admission = view.IndexOf("if (!request.IsCurrent || generation != _refreshGeneration) return;", start, StringComparison.Ordinal);
+            Assert.True(admission >= 0);
+            int assignment = view.IndexOf("_firstAdvice = adviceTask.Result;", admission, StringComparison.Ordinal);
+            int render = view.IndexOf("RenderDiscoveryRefreshStatus();", admission, StringComparison.Ordinal);
+            Assert.True(assignment > admission && render > assignment);
+            Assert.Contains("_discoveryOnlinePolicyAllowed = _firstAdvice is { } advice ? !advice.OfflineMode : null;", view[assignment..render]);
+            int error = view.IndexOf("catch (Exception ex)", render, StringComparison.Ordinal);
+            int invalidation = view.IndexOf("private void InvalidatePendingRefresh", error, StringComparison.Ordinal);
+            string cleanup = view[error..invalidation];
+            Assert.Contains("if (request.IsCurrent && generation == _refreshGeneration)", cleanup);
+            Assert.Contains("if (!refreshPublished)", cleanup);
+            Assert.Contains("_discoveryOnlinePolicyAllowed = null;", cleanup);
+            Assert.Contains("RenderDiscoveryRefreshStatus();", cleanup);
+
+            Assert.Contains("onlinePolicyAllowed: _discoveryOnlinePolicyAllowed,", view);
+            Assert.Contains("refreshUnconfirmed: _catalogStale", view);
+            Assert.Contains("_explicitDiscoveryStatus.Text = DiscoveryOfflineMessage;", view);
+            Assert.Contains("\"offline\" or \"cancelled_internet_off\" => DiscoveryOfflineMessage", view);
+            Assert.DoesNotContain("the saved catalog is still available", view);
         }
     }
 }

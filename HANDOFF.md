@@ -1,3 +1,16 @@
+## 2026-12-10 -- Show discovery scheduling only with an admitted online policy
+
+- This commit (base `e40de5ef`) clears the Model Hub's
+  presentation policy at refresh/invalidation and shows a
+  next check only after current online policy and catalogue
+  evidence are admitted. Disabled, unknown and failed status
+  remain distinct, with a valid historical UTC date when known.
+  Gaming precedence, actual requests and eligibility are unchanged.
+- 74 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 32 linked presenter
+  tests and three C# syntax parses passed. WinUI and live
+  discovery were not run.
+
 ## 2026-12-10 -- Do not rearm Playnite from a malformed TV endpoint
 
 - This commit (base `e1c97824`) treats an exact selected stable

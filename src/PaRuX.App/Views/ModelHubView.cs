@@ -35,6 +35,8 @@ namespace PaRuX.Views
         private string _hardwareDetailText = string.Empty;
         private readonly TextBlock _discoveryRefreshStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75 };
         private string? _discoveryRefreshPausedReason;
+        // Presentation only: older recommendation hints cannot authorize a scheduled check.
+        private bool? _discoveryOnlinePolicyAllowed;
         private readonly ProgressBar _busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
         private readonly Border _activityBar = new Border
         {
@@ -968,6 +970,8 @@ namespace PaRuX.Views
 
             int generation = ++_refreshGeneration;
             await using var request = _refreshRequest.Begin();
+            _discoveryOnlinePolicyAllowed = null;
+            bool refreshPublished = false;
             InvalidatePendingSearch();
             _refreshBusy = true;
             InvalidateDiscoverSpeed();
@@ -1057,6 +1061,7 @@ namespace PaRuX.Views
                 _maintenanceUnavailable = maintenanceTask.Result == null;
                 RenderSuggestions();
                 _firstAdvice = adviceTask.Result;
+                _discoveryOnlinePolicyAllowed = _firstAdvice is { } advice ? !advice.OfflineMode : null;
                 _startRecommended = FirstModelRecommendationPresenter.PickDiscoveryHints(_firstAdvice)
                     .Select(candidate => candidate.Model).ToArray();
                 RenderRecommended(_startRecommended);
@@ -1085,6 +1090,7 @@ namespace PaRuX.Views
                 UpdateDownloadPolling(downloadsTask.Result);
                 UpdateCandidateEvaluationPolling();
                 _ = RefreshStartAsync();
+                refreshPublished = true;
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)
@@ -1096,6 +1102,11 @@ namespace PaRuX.Views
             {
                 if (request.IsCurrent && generation == _refreshGeneration)
                 {
+                    if (!refreshPublished)
+                    {
+                        _discoveryOnlinePolicyAllowed = null;
+                        RenderDiscoveryRefreshStatus();
+                    }
                     _refreshBusy = false;
                     SetBusy(false, _status.Text);
                 }
@@ -1105,6 +1116,8 @@ namespace PaRuX.Views
         private void InvalidatePendingRefresh(bool keepExplicitDiscovery = false)
         {
             ++_refreshGeneration;
+            _discoveryOnlinePolicyAllowed = null;
+            RenderDiscoveryRefreshStatus();
             InvalidateCandidateUtilityComparisons();
             InvalidateDiscoverSpeed();
             _refreshRequest.Invalidate();
@@ -1794,8 +1807,8 @@ namespace PaRuX.Views
         }
 
         private static string DiscoveryOfflineMessage => StartItalian
-            ? "Internet disattivato. La ricerca non è stata aggiornata; il catalogo salvato rimane disponibile."
-            : "Internet is off. Discovery was not refreshed; the saved catalog is still available.";
+            ? "La ricerca non è stata aggiornata perché l'accesso a Internet era disattivato."
+            : "Discovery was not refreshed because Internet access was disabled.";
 
         private static string StaleCatalogMessage => StartItalian
             ? "Impossibile aggiornare il catalogo dei candidati; visualizzazione dei dati precedenti."
@@ -1855,11 +1868,11 @@ namespace PaRuX.Views
                 pausedReason = DiscoveryRefreshStatusPresenter.DefaultPausedReason;
             }
 
-            bool isOffline = _catalogStale || DiscoveryRefreshStatusPresenter.IsFailedRefreshCode(_discoveryCatalog?.LastErrorCode);
-            DiscoveryRefreshStatusPresentation presentation = DiscoveryRefreshStatusPresenter.Present(
+            DiscoveryRefreshStatusPresentation presentation = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
                 _discoveryCatalog,
+                onlinePolicyAllowed: _discoveryOnlinePolicyAllowed,
                 pausedReason: pausedReason,
-                isOffline: isOffline);
+                refreshUnconfirmed: _catalogStale);
 
             _discoveryRefreshStatus.Text = presentation.StatusText;
             if (!string.IsNullOrEmpty(presentation.TooltipText))
