@@ -348,6 +348,121 @@ public sealed class GameBarSuppressionServiceTests : IDisposable
     }
 
     [Fact]
+    public void Earlier_default_writer_shape_with_explicit_null_prior_is_still_restorable()
+    {
+        var (svc, reg) = Make();
+        reg.Values[Startup] = new GameBarRegState(true, 0);
+        // Default serialization from the pre-validation record wrote false and null,
+        // along with the computed Id property. A nullable prior is not an omitted prior.
+        string receipt = JsonSerializer.Serialize(new
+        {
+            Permanent = false,
+            AppliedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            Values = new[] { new { Startup.SubKey, Startup.Name, Prior = (int?)null, Id = Startup } }
+        });
+        File.WriteAllText(JournalPath, receipt);
+        Assert.True(svc.Status().RestorePointReadable);
+        Assert.Equal(GameBarOutcome.Ok, svc.RecoverAfterCrash().Outcome);
+        Assert.Equal(new[] { "del " + Startup.Name }, reg.Calls);
+        Assert.False(reg.Values.ContainsKey(Startup));
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    [Theory]
+    [InlineData("utf8")]
+    [InlineData("utf8-bom")]
+    [InlineData("utf16-le")]
+    [InlineData("utf16-be")]
+    [InlineData("utf32-le")]
+    public void The_receipt_limit_counts_opened_bytes_including_any_bom(string kind)
+    {
+        var (svc, reg) = Make();
+        const int cap = (int)GameBarSuppressionService.MaxJournalBytes;
+        System.Text.Encoding encoding = kind switch
+        {
+            "utf8-bom" => new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true),
+            "utf16-le" => System.Text.Encoding.Unicode,
+            "utf16-be" => System.Text.Encoding.BigEndianUnicode,
+            "utf32-le" => System.Text.Encoding.UTF32,
+            _ => new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false)
+        };
+        var journal = new GameBarJournal(false, DateTime.UnixEpoch, new()
+        {
+            new(Startup.SubKey, Startup.Name, null)
+        });
+        string json = JsonSerializer.Serialize(journal);
+        byte[] bom = encoding.GetPreamble();
+        int width = encoding.GetByteCount(" ");
+        string atLimit = json.PadRight(json.Length + (cap - bom.Length - encoding.GetByteCount(json)) / width);
+        byte[] exact = bom.Concat(encoding.GetBytes(atLimit)).ToArray();
+        Assert.Equal(cap, exact.Length);
+
+        reg.Values[Startup] = new GameBarRegState(true, 0);
+        File.WriteAllBytes(JournalPath, exact);
+        Assert.True(svc.Status().RestorePointReadable);
+        Assert.Empty(reg.Calls);
+        Assert.Equal(GameBarOutcome.Ok, svc.RecoverAfterCrash().Outcome);
+        Assert.Equal(new[] { "del " + Startup.Name }, reg.Calls);
+        Assert.False(File.Exists(JournalPath));
+
+        reg.Calls.Clear();
+        reg.Values[Startup] = new GameBarRegState(true, 0);
+        byte[] over = bom.Concat(encoding.GetBytes(atLimit + " ")).ToArray();
+        Assert.Equal(cap + width, over.Length);
+        File.WriteAllBytes(JournalPath, over);
+        Assert.Equal(GameBarBlockReadback.RestorePointUnreadable, Readback(svc.Status()));
+        Assert.Equal(over, File.ReadAllBytes(JournalPath));
+        Assert.Empty(reg.Calls);
+        Assert.Equal(GameBarOutcome.Ok, svc.RecoverAfterCrash().Outcome); // quarantine only
+        Assert.Empty(reg.Calls);
+        Assert.Equal(0, reg.Values[Startup].Dword);
+        Assert.Single(Directory.GetFiles(_dir, "*.corrupt-*"));
+    }
+
+    [Theory]
+    [InlineData("missing-prior")]
+    [InlineData("missing-permanence")]
+    [InlineData("null-entry")]
+    [InlineData("duplicate-prior")]
+    [InlineData("duplicate-value")]
+    public void Malformed_restore_point_is_not_an_authority_for_changes(string malformed)
+    {
+        var (svc, reg) = Make();
+        reg.Values[Nexus] = new GameBarRegState(true, 0);
+        string subKey = JsonSerializer.Serialize(Nexus.SubKey);
+        string aliasKey = JsonSerializer.Serialize(Nexus.SubKey.ToLowerInvariant());
+        string name = JsonSerializer.Serialize(Nexus.Name);
+        string row = $$"""{"SubKey":{{subKey}},"Name":{{name}},"Prior":1}""";
+        string values = malformed switch
+        {
+            "missing-prior" => $$"""[{"SubKey":{{subKey}},"Name":{{name}}}]""",
+            "null-entry" => "[null]",
+            "duplicate-prior" => $$"""[{"SubKey":{{subKey}},"Name":{{name}},"Prior":1,"Prior":null}]""",
+            "duplicate-value" => $$"""[{{row}},{"SubKey":{{aliasKey}},"Name":{{name}},"Prior":null}]""",
+            _ => $$"""[{{row}}]"""
+        };
+        const string applied = """
+            "AppliedUtc":"2026-01-01T00:00:00Z"
+            """;
+        string permanent = malformed == "missing-permanence" ? "" : "\"Permanent\":false,";
+        string receipt = "{" + permanent + applied + ",\"Values\":" + values + "}";
+        File.WriteAllText(JournalPath, receipt);
+
+        var status = svc.Status();
+        Assert.Equal(GameBarBlockReadback.RestorePointUnreadable, Readback(status));
+        Assert.False(status.Applied);
+        Assert.Equal(receipt, File.ReadAllText(JournalPath));
+        Assert.Empty(Directory.GetFiles(_dir, "*.corrupt-*"));
+        Assert.Empty(reg.Calls);
+
+        Assert.Equal(GameBarOutcome.Ok, svc.RecoverAfterCrash().Outcome); // quarantine only; no registry compensation
+        Assert.Empty(reg.Calls);
+        Assert.Equal(0, reg.Values[Nexus].Dword);
+        Assert.False(File.Exists(JournalPath));
+        Assert.Single(Directory.GetFiles(_dir, "*.corrupt-*"));
+    }
+
+    [Fact]
     public void Adapter_rejects_values_outside_the_whitelist()
     {
         var adapter = new WindowsGameBarRegistry();

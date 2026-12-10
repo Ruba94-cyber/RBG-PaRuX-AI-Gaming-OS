@@ -1,3 +1,16 @@
+## 2026-12-10 -- Refuse incomplete or oversized Game Bar restore journals
+
+- This commit (base `ceffd63`) requires explicit
+  restore fields, rejects missing/duplicate entries
+  and bounds input from one opened stream. An explicit
+  legacy null prior remains the absent-value signal.
+  Read-only status leaves the original journal unchanged.
+- 20 explicitly allowlisted fake-registry cases and
+  seven plan contracts passed. The baseline could delete
+  a setting for an omitted prior. Exact and excess byte
+  limits covered five encodings. Native Windows HKCU
+  and controller behavior were NOT RUN.
+
 ## 2026-12-10 -- Store recoverable workflow queue receipts
 
 - This commit (base `f24641a`) adds distinct owner-only

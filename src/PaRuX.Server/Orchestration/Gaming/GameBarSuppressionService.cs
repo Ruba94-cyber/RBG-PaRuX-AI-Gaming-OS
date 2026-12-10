@@ -1,5 +1,6 @@
 using System.Security;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
 
 namespace PaRuX.Server.Orchestration.Gaming;
@@ -31,12 +32,18 @@ internal enum GameBarRestoreKind { Restore, LeaveUserChange, AlreadyGone, RetryU
 internal sealed record GameBarRestorePlanItem(GameBarJournalValue Value, GameBarRestoreKind Kind);
 
 /// <summary>The restore point: what each changed value held before (null = absent) and whether the owner asked for a permanent block.</summary>
-internal sealed record GameBarJournalValue(string SubKey, string Name, int? Prior)
+internal sealed record GameBarJournalValue(
+    [property: JsonRequired] string SubKey,
+    [property: JsonRequired] string Name,
+    [property: JsonRequired] int? Prior)
 {
     public GameBarValueId Id => new(SubKey, Name);
 }
 
-internal sealed record GameBarJournal(bool Permanent, DateTime AppliedUtc, List<GameBarJournalValue> Values);
+internal sealed record GameBarJournal(
+    [property: JsonRequired] bool Permanent,
+    [property: JsonRequired] DateTime AppliedUtc,
+    [property: JsonRequired] List<GameBarJournalValue> Values);
 
 internal sealed record GameBarTargetStatus(string SubKey, string Name, bool Exists, int? Value);
 
@@ -73,8 +80,11 @@ internal static class GameBarSuppressionPolicy
 
     internal const int OffValue = 0;
 
-    internal static bool IsTarget(GameBarValueId id) =>
-        Targets.Any(t => string.Equals(t.SubKey, id.SubKey, StringComparison.OrdinalIgnoreCase) && string.Equals(t.Name, id.Name, StringComparison.Ordinal));
+    internal static bool IsTarget(GameBarValueId id) => FindTarget(id) is not null;
+
+    internal static GameBarValueId? FindTarget(GameBarValueId id) =>
+        Targets.FirstOrDefault(t => string.Equals(t.SubKey, id.SubKey, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(t.Name, id.Name, StringComparison.Ordinal));
 
     internal static IReadOnlyList<GameBarPlanItem> PlanApply(Func<GameBarValueId, GameBarRegState> current, IReadOnlyCollection<GameBarJournalValue> alreadyJournaled)
     {
@@ -118,6 +128,7 @@ internal static class GameBarSuppressionPolicy
 internal sealed class GameBarSuppressionService
 {
     internal const long MaxJournalBytes = 8192;
+    private static readonly JsonSerializerOptions JournalReadOptions = new() { AllowDuplicateProperties = false };
 
     private readonly IGameBarRegistry _registry;
     private readonly string _journalPath;
@@ -276,12 +287,29 @@ internal sealed class GameBarSuppressionService
         corrupt = false;
         try
         {
-            if (!File.Exists(_journalPath)) return null;
-            if (new FileInfo(_journalPath).Length > MaxJournalBytes) throw new JsonException("journal too large");
-            var j = JsonSerializer.Deserialize<GameBarJournal>(File.ReadAllText(_journalPath)) ?? throw new JsonException("null");
-            if (j.Values is null || j.Values.Count == 0 || j.Values.Count > GameBarSuppressionPolicy.Targets.Count
-                || j.Values.Any(v => !GameBarSuppressionPolicy.IsTarget(v.Id))) throw new JsonException("bad entry");
+            // The limit applies to bytes from this one opened handle, not to
+            // an earlier path observation. Keep the old default BOM detection.
+            using var source = new FileStream(_journalPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var buffer = new byte[MaxJournalBytes + 1];
+            int length = source.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+            if (length > MaxJournalBytes) throw new JsonException("journal too large");
+            using var bytes = new MemoryStream(buffer, 0, length, writable: false);
+            using var reader = new StreamReader(bytes, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var j = JsonSerializer.Deserialize<GameBarJournal>(reader.ReadToEnd(), JournalReadOptions)
+                ?? throw new JsonException("null");
+            if (j.Values is null || j.Values.Count == 0 || j.Values.Count > GameBarSuppressionPolicy.Targets.Count)
+                throw new JsonException("bad entry");
+            var targets = new HashSet<GameBarValueId>();
+            foreach (GameBarJournalValue? v in j.Values)
+            {
+                if (v is null || GameBarSuppressionPolicy.FindTarget(v.Id) is not { } target || !targets.Add(target))
+                    throw new JsonException("bad or repeated entry");
+            }
             return j;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
