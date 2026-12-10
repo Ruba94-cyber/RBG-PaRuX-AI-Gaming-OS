@@ -1,3 +1,17 @@
+## 2026-12-10 -- Redact Local Sources Settings failure details
+
+- This commit (base `bb6a59e`) uses fixed bilingual
+  failure status text and fixed diagnostic log entries
+  for Local Sources. Core/client exception text and
+  historical read detail are not copied into these
+  Settings surfaces. Unconfirmed changes stay unconfirmed;
+  intentional path display, preview, API and underlying
+  Core error data are unchanged.
+- Nine targeted source-linked contracts passed, zero
+  failed, including seven plan contracts. The new
+  error/privacy contract failed on baseline and two
+  C# files parsed cleanly. Native Settings remains NOT RUN.
+
 ## 2026-12-10 -- Preserve update offers on ambiguous managed model metadata
 
 - This commit (base `13a8c9a`) refuses repeated fields

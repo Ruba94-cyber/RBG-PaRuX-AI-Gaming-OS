@@ -32,11 +32,10 @@ namespace PaRuX.Views
                     await DesktopIntegrationClient.Current.GetStatusesAsync(CancellationToken.None);
                 RenderDesktopIntegrations(statuses);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Log.Write("RefreshDesktopIntegrationsAsync failed: " + ex.Message);
-                if (DesktopIntegrationsStatusText != null)
-                    DesktopIntegrationsStatusText.Text = T("Couldn't read integration status: ", "Impossibile leggere lo stato delle integrazioni: ") + ex.Message;
+                ShowLocalSourceFailure("Could not read the local source list. Try scanning this PC again.",
+                    "Impossibile leggere l’elenco delle fonti locali. Prova a eseguire di nuovo la scansione del PC.");
             }
         }
 
@@ -124,7 +123,8 @@ namespace PaRuX.Views
             {
                 panel.Children.Add(new TextBlock
                 {
-                    Text = T("Last read failed: ", "Ultima lettura non riuscita: ") + status.LastError,
+                    Text = T("The last read of this source failed. Verify the file or folder is available and try Preview.",
+                        "L’ultima lettura di questa fonte non è riuscita. Verifica che il file o la cartella siano disponibili e prova l’anteprima."),
                     TextWrapping = TextWrapping.Wrap,
                     Style = (Style)Application.Current.Resources["PaRuXSubtleCaptionStyle"]
                 });
@@ -182,10 +182,10 @@ namespace PaRuX.Views
                 await DesktopIntegrationClient.Current.ConnectAsync(id, path, CancellationToken.None);
                 await RefreshDesktopIntegrationsAsync();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Log.Write("ConnectDesktopIntegrationAsync failed: " + ex.Message);
-                if (DesktopIntegrationsStatusText != null) DesktopIntegrationsStatusText.Text = ex.Message;
+                ShowLocalSourceFailure("Could not confirm the local source selection. Check that the selected file or folder is available, then scan this PC again.",
+                    "Impossibile confermare la selezione della fonte locale. Verifica che il file o la cartella selezionati siano disponibili, poi ripeti la scansione del PC.");
             }
         }
 
@@ -196,10 +196,10 @@ namespace PaRuX.Views
                 await DesktopIntegrationClient.Current.DisconnectAsync(id, CancellationToken.None);
                 await RefreshDesktopIntegrationsAsync();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Log.Write("DisconnectDesktopIntegrationAsync failed: " + ex.Message);
-                if (DesktopIntegrationsStatusText != null) DesktopIntegrationsStatusText.Text = ex.Message;
+                ShowLocalSourceFailure("Could not confirm removal of the local source selection. Scan this PC again to check.",
+                    "Impossibile confermare la rimozione della selezione della fonte locale. Ripeti la scansione del PC per verificare.");
             }
         }
 
@@ -217,10 +217,10 @@ namespace PaRuX.Views
                 if (string.IsNullOrWhiteSpace(path)) return;
                 await ConnectDesktopIntegrationAsync(id, path);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Log.Write("ChooseDesktopIntegrationPathAsync failed: " + ex.Message);
-                if (DesktopIntegrationsStatusText != null) DesktopIntegrationsStatusText.Text = ex.Message;
+                ShowLocalSourceFailure("Could not open the local file or folder picker. Try choosing the source again.",
+                    "Impossibile aprire il selettore di file o cartelle locali. Prova a scegliere di nuovo la fonte.");
             }
         }
 
@@ -304,11 +304,20 @@ namespace PaRuX.Views
                 };
                 await dialog.ShowAsync();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Log.Write("PreviewDesktopIntegrationAsync failed: " + ex.Message);
-                if (DesktopIntegrationsStatusText != null) DesktopIntegrationsStatusText.Text = ex.Message;
+                ShowLocalSourceFailure("Could not preview the local source. Check whether the file or folder is available and readable.",
+                    "Impossibile mostrare l’anteprima della fonte locale. Verifica che il file o la cartella siano disponibili e leggibili.");
             }
+        }
+
+        // User-facing explanations are fixed per operation. Core/client and
+        // picker exceptions may carry private paths, URIs or response text.
+        private void ShowLocalSourceFailure(string english, string italian)
+        {
+            Log.Write(english);
+            if (DesktopIntegrationsStatusText != null)
+                DesktopIntegrationsStatusText.Text = T(english, italian);
         }
 
         /// <summary>

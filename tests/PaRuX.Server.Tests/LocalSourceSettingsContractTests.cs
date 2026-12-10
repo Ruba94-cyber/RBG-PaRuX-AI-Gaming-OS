@@ -27,6 +27,28 @@ public sealed class LocalSourceSettingsContractTests
         Assert.DoesNotContain("T(\"Disconnect\", \"Disconnetti\")", source);
     }
 
+    [Fact]
+    public void Local_source_errors_use_fixed_operation_messages_without_disclosing_paths()
+    {
+        string source = File.ReadAllText(View("SettingsView.DesktopIntegrations.cs"));
+        int end = source.IndexOf("private async Task RefreshDocumentOutputAsync()", StringComparison.Ordinal);
+        Assert.True(end > 0);
+        string localSources = source[..end];
+        Assert.Contains("ShowLocalSourceFailure(\"Could not read the local source list.", localSources);
+        Assert.Contains("ShowLocalSourceFailure(\"Could not confirm the local source selection.", localSources);
+        Assert.Contains("ShowLocalSourceFailure(\"Could not confirm removal of the local source selection.", localSources);
+        Assert.Contains("ShowLocalSourceFailure(\"Could not open the local file or folder picker.", localSources);
+        Assert.Contains("ShowLocalSourceFailure(\"Could not preview the local source.", localSources);
+        Assert.Contains("Log.Write(english);", localSources);
+        Assert.Contains("DesktopIntegrationsStatusText.Text = T(english, italian);", localSources);
+        Assert.Contains("!string.IsNullOrWhiteSpace(status.LastError)", localSources);
+        Assert.Contains("The last read of this source failed.", localSources);
+        Assert.DoesNotContain("+ status.LastError", localSources);
+        Assert.DoesNotContain("ex.Message", localSources);
+        Assert.Contains("+ status.ConnectedPath", localSources);
+        Assert.Contains("item.Excerpt", localSources);
+    }
+
     private static string View(string file)
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
