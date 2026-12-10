@@ -1,3 +1,16 @@
+## 2026-12-10 -- Edit one scene prompt in normal Chat
+
+- This commit (base `4447d55`) adds bounded English
+  and Italian commands for changing the current scene's
+  image or motion prompt only. The existing storyboard
+  scope and saved-run gates apply; the pinned character,
+  other prompts and prior files are not changed. Identical
+  input does not create a revision.
+- Six explicitly named managed checks (including serialized
+  scene replay) and seven plan contracts passed. Three sources
+  parsed. Native Chat, prior attachment display and media
+  generation were NOT RUN.
+
 ## 2026-12-10 -- Restore a removed step without losing edits to the workflow draft
 
 - This commit (base `80754e7`) adds a bilingual single-step

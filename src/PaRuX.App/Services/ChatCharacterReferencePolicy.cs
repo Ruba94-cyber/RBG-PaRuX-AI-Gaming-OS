@@ -99,6 +99,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
         if (TryStoryboardDuplicateFollowUp(trimmed) is { } duplicate) return (Story, duplicate);
         if (TryStoryboardSceneTitleFollowUp(trimmed) is { } sceneTitle) return (Story, sceneTitle);
+        if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
@@ -242,6 +243,24 @@ internal static class ChatCharacterReferencePolicy
     private static readonly Regex EditSceneFollowUp = new(
         @"^(?:edit storyboard scene (?<number>[0-9]{1,2})|modifica la scena (?<number>[0-9]{1,2}) dello storyboard):(?<fields>.+)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ScenePromptFollowUp = new(
+        @"^(?:change storyboard scene (?<number>[0-9]{1,2}) (?<field>still|motion)|cambia (?<field>immagine|movimento) della scena (?<number>[0-9]{1,2}) dello storyboard):(?<prompt>.*)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? TryScenePromptFollowUp(string text)
+    {
+        if (text.Length > 2400) return null;
+        Match match = ScenePromptFollowUp.Match(text);
+        if (!match.Success) return null;
+        string prompt = match.Groups["prompt"].Value.Trim();
+        if (text.Any(char.IsControl) || !TrySceneNumber(match.Groups["number"].Value, out int scene)
+            || !IsScenePrompt(prompt)) return "invalid";
+        string field = match.Groups["field"].Value.ToLowerInvariant() is "still" or "immagine" ? "still" : "motion";
+        return FormattableString.Invariant($"edit-{field} {scene} {prompt}");
+    }
+
+    private static bool IsScenePrompt(string prompt) => IsBoundedLine(prompt, 1000) && !prompt.Contains('|');
 
     private static string? TryStoryboardRenameFollowUp(string text)
     {
@@ -488,13 +507,15 @@ internal static class ChatCharacterReferencePolicy
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command == "duplicate" && !input.Any(char.IsControl) && TrySceneNumber(value, out int duplicate))
             return new(command, string.Empty, duplicate);
-        if (command is "edit" or "move" or "rename-scene")
+        if (command is "edit" or "move" or "rename-scene" or "edit-still" or "edit-motion")
         {
             string[] args = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
             if (args.Length != 2 || !TrySceneNumber(args[0], out int source))
                 return new("invalid", string.Empty);
             if (command == "edit" && ParseScene("pending", args[1].Trim()) != null)
                 return new("edit", args[1].Trim(), source);
+            if ((command is "edit-still" or "edit-motion") && !input.Any(char.IsControl) && IsScenePrompt(args[1]))
+                return new(command, args[1], source);
             if (command == "rename-scene" && !input.Any(char.IsControl) && IsSceneTitle(args[1]))
                 return new(command, args[1], source);
             if (command == "move" && TrySceneNumber(args[1].Trim(), out int destination))
@@ -813,6 +834,24 @@ internal static class ChatCharacterReferencePolicy
         string fields = string.Join('|', source.Title, source.Still, source.Motion);
         Scene? roundTrip = ParseScene("pending", fields);
         return roundTrip is not null && roundTrip.Title == source.Title && roundTrip.Still == source.Still && roundTrip.Motion == source.Motion
+            ? (SceneDuplicateAdmission.Allowed, fields) : (SceneDuplicateAdmission.ChangedBoard, null);
+    }
+
+    internal static (SceneDuplicateAdmission Admission, string? Fields) PrepareScenePromptChange(Conversation chat,
+        Storyboard board, StoryCommand command, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
+    {
+        var admission = AdmitSceneCopyOrTitleChange(chat, board, command.Number, pin, digest, resume);
+        if (admission != SceneDuplicateAdmission.Allowed) return (admission, null);
+        if ((command.Operation is not ("edit-still" or "edit-motion")) || !IsScenePrompt(command.Text))
+            return (SceneDuplicateAdmission.ChangedBoard, null);
+
+        Scene scene = board.Scenes[command.Number - 1];
+        string still = command.Operation == "edit-still" ? command.Text : scene.Still;
+        string motion = command.Operation == "edit-motion" ? command.Text : scene.Motion;
+        // A no-op preserves the exact current revision, clips and pending undo.
+        if (still == scene.Still && motion == scene.Motion) return (SceneDuplicateAdmission.Allowed, null);
+        string fields = $"{scene.Title} | {still} | {motion}";
+        return ParseScene(scene.Id, fields) != null
             ? (SceneDuplicateAdmission.Allowed, fields) : (SceneDuplicateAdmission.ChangedBoard, null);
     }
 
