@@ -108,6 +108,76 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Equal(_clock.Now, Schedules.Read(due)!.NextDueUtc);
     }
 
+    [Fact]
+    public async Task Observed_universal_stop_retires_parked_draft_without_a_per_run_stop_or_replay()
+    {
+        string parkedRevision = ApproveDraft();
+        _clock.Now = _clock.Now.AddHours(1);
+        string dueRevision = Approve(true, "Unrelated due fixture");
+        GoalResearchRunClaim previous;
+        using (var published = Schedules.TryClaim(parkedRevision, allowLocalDraft: true)!)
+        {
+            previous = published.Claim;
+            const string phrase = "A private synthetic prior observation.";
+            var source = new GoalResearchPage("https://one.example.com/article", "Source", phrase, false, _clock.Now,
+                new("2026-12-05", "date"));
+            var draft = new GoalResearchDraft([new(1, phrase)], [new("Previous draft", "Unknown", [1])],
+                "fixture.gguf", "fixture.gguf", false, false);
+            Assert.True(published.TrySaveDraft(new([source], 1, 0, 0, 0),
+                new(GoalResearchDraftOutcome.Ready, draft), default));
+        }
+        var due = _clock.Now = _clock.Now.AddHours(1);
+        GoalResearchRunClaim exact;
+        using (var run = Assert.IsType<GoalResearchScheduleStore.ClaimedGoalResearchRun>(
+            Schedules.TryClaim(parkedRevision, allowLocalDraft: true)))
+        {
+            exact = run.Claim;
+            var page = new GoalResearchPage("https://one.example.com/article", "Source", "Private local observation", false, _clock.Now);
+            Assert.True(run.TryStageCollection(new([page], 1, 0, 0, 0)));
+            Assert.True(run.TryParkForAvailability());
+        }
+        const string noReplay = "No provider, local model or due slot may run while blocked.";
+        using var host = Host((_, _, _) => throw new Exception(noReplay), (_, _) => throw new Exception(noReplay),
+            drafts: new GoalResearchDraftPipeline((_, _, _, _, _) => throw new Exception(noReplay)));
+        _available = false;
+        await host.TickAsync(default); // Passive first observation does not stop the checkpoint.
+        Assert.Equal(exact, Schedules.Read(parkedRevision)!.ActiveRun);
+        Assert.True(Schedules.Read(parkedRevision)!.ParkedForAvailability);
+
+        _pause.IsPaused = true;
+        await host.TickAsync(default);
+        var stopped = Schedules.Read(parkedRevision)!;
+        Assert.Equal(exact, stopped.LastSettledRun);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, stopped.LastOutcome);
+        Assert.Null(stopped.ActiveRun);
+        Assert.Equal(previous, stopped.LastCollection!.Run);
+        Assert.Equal("Previous draft", stopped.LastCollection.DraftResult!.Draft!.Ideas.Single().Idea);
+        Assert.Null(stopped.StagedCollection);
+        Assert.False(stopped.ParkedForAvailability);
+        Assert.Null(Schedules.Read(dueRevision)!.ActiveRun);
+        Assert.Equal(due, Schedules.Read(dueRevision)!.NextDueUtc);
+    }
+
+    [Fact]
+    public void Universal_stop_recovery_waits_for_the_exact_lease_and_refuses_a_later_claim()
+    {
+        string revision = ApproveDraft();
+        var due = _clock.Now = _clock.Now.AddHours(1);
+        using var run = Schedules.TryClaim(revision, allowLocalDraft: true)!;
+        var page = new GoalResearchPage("https://one.example.com/article", "Source", "Private local observation", false, _clock.Now);
+        Assert.True(run.TryStageCollection(new([page], 1, 0, 0, 0)));
+        Assert.True(run.TryParkForAvailability());
+        Schedules.ReconcileInterruptedRun(revision, globalStopObservedUtc: due.AddTicks(-1));
+        Assert.Throws<IOException>(() => Schedules.ReconcileInterruptedRun(revision, globalStopObservedUtc: due));
+        Assert.Equal(run.Claim, Schedules.Read(revision)!.ActiveRun);
+        run.Dispose();
+        Schedules.ReconcileInterruptedRun(revision, globalStopObservedUtc: due.AddTicks(-1));
+        Assert.Equal(run.Claim, Schedules.Read(revision)!.ActiveRun);
+        Schedules.ReconcileInterruptedRun(revision, globalStopObservedUtc: due);
+        Assert.Equal(run.Claim, Schedules.Read(revision)!.LastSettledRun);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, Schedules.Read(revision)!.LastOutcome);
+    }
+
     [Theory]
     [InlineData("gaming")]
     [InlineData("internet")]

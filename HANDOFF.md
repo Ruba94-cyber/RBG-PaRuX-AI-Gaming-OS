@@ -1,3 +1,15 @@
+## 2026-12-10 -- Settle a parked goal run after an observed Global STOP
+
+- This commit (base `22175ab`) treats the sampled cancelled Global
+  STOP token as authority to settle an eligible abandoned checkpoint
+  using its existing execution lease. It neither claims upcoming
+  slots nor replays sources, and preserves prior saved results. Held
+  and observably later claims stay unchanged. A STOP and Resume
+  that Core does not observe remain outside this guarantee.
+- Four explicitly named local state cases and seven plan contracts
+  passed. The baseline did not settle the parked checkpoint.
+  Native Core, live scheduling and real model execution: NOT RUN.
+
 ## 2026-12-10 -- Use complete display evidence for the chosen-TV startup
 
 - This commit (base `2e14818`) keeps an incomplete read from

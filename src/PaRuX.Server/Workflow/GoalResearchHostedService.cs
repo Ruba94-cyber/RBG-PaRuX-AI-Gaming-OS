@@ -77,7 +77,8 @@ internal sealed class GoalResearchHostedService : BackgroundService
             if (linked.IsCancellationRequested || !IsAvailable())
             {
                 if (!stoppingToken.IsCancellationRequested)
-                    ReconcileWhileUnavailable(stoppingToken, stoppedOnly: !initial);
+                    ReconcileWhileUnavailable(stoppingToken, stoppedOnly: !initial,
+                        globalStopObservedUtc: gates.Stop.IsCancellationRequested ? _clock.GetUtcNow() : null);
                 return;
             }
             var now = _clock.GetUtcNow();
@@ -115,14 +116,15 @@ internal sealed class GoalResearchHostedService : BackgroundService
         finally { _tick.Release(); }
     }
 
-    // After startup only an explicit, exact Stop advances durable state while unavailable.
-    // Recovery still requires the orphan's execution lease and never runs search or drafting.
-    private void ReconcileWhileUnavailable(CancellationToken stoppingToken, bool stoppedOnly)
+    // After startup only an exact Stop or a sampled Universal STOP advances durable state
+    // while unavailable. Recovery requires the exact lease and never runs search or drafting.
+    private void ReconcileWhileUnavailable(CancellationToken stoppingToken, bool stoppedOnly,
+        DateTimeOffset? globalStopObservedUtc)
     {
         foreach (string revision in _schedules.ListRevisions())
         {
             if (stoppingToken.IsCancellationRequested) return;
-            try { _schedules.ReconcileInterruptedRun(revision, stoppedOnly); }
+            try { _schedules.ReconcileInterruptedRun(revision, stoppedOnly, globalStopObservedUtc); }
             catch (Exception ex) when (IsStateFailure(ex)) { WarnState(); }
         }
     }
