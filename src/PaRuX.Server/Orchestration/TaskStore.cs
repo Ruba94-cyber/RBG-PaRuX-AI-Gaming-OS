@@ -1031,12 +1031,13 @@ WHERE id = $id AND (status <> $cancelled OR $status = $cancelled)
        AND computer_use_run_id COLLATE BINARY IS $reviewRun
        AND result_json COLLATE BINARY IS $reviewResult))
   AND ($isComputerUseReview = 1 OR COALESCE(role, '') COLLATE NOCASE <> 'computer-use'
-       OR (status <> $completed AND $status <> $completed AND LOWER(COALESCE($verification, '')) <> 'pass'))
+       OR (status <> $completed AND $status <> $completed AND $verification IS NULL AND $finishSatisfied IS NULL))
   AND NOT (status = $waiting AND stage = $waitingStage AND $status = $running AND COALESCE($stage, '') <> $resumedStage)
   AND (status <> $waiting OR stage IS NOT $goalModeProvisioningStage OR $status = $cancelled);";
-            // A completed Computer Use row retains the exact evidence the verifier reviewed.
-            // Its run ID can still match a delayed ordinary worker update; a match is not
-            // authority to replace the reviewed receipt or its disposition after completion.
+            // Ordinary Computer Use workers report execution and receipts, not
+            // verifier verdicts or finish-condition outcomes (including false).
+            // Refuse the whole mixed write in this statement. A completed row
+            // also keeps its previous result even if the worker's run ID matches.
             // Cancelled is terminal (AgentTaskResumeService: "cancelled tasks are immutable"). Live
             // benchmark: a worker's per-step "running" stage update landed after an API cancel, the
             // worker's poll then saw "running" and never stopped, and the task resumed after restart.

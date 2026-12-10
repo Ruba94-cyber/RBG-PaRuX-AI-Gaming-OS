@@ -1,3 +1,8 @@
+## 2026-12-10 -- Reserve Computer Use verdicts for the exact internal review
+
+- This commit (base `fae899a`) rejects the whole ordinary Computer Use worker update if it contains any verdict or finish-condition value. The exact internal review path remains available, and verdictless progress/cancellation, other roles and historical completed records are unchanged.
+- Six synthetic tests against the exact SQL passed, plus seven plan contracts. Ten canonical C# integration cases were added but not executed; native CNG, processes and OS effects: NOT RUN.
+
 ## 2026-12-10 -- Index unambiguous C# local function declarations without losing ownership links
 
 - This commit (base `b2c3e90`) adds bounded method-qualified local function locations below existing declaration priority. Ambiguous or overflowing local declarations are withheld. The existing guarded index upgrade refreshes unchanged input without replacing existing IDs or explicit user links.

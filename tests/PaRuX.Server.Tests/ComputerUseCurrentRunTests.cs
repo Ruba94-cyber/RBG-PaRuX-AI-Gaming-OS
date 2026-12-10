@@ -112,5 +112,80 @@ public sealed class ComputerUseCurrentRunTests : IDisposable
         Assert.Equal(AgentTaskStatus.Cancelled, store.Get(task.Id)!.Status);
     }
 
+    [Theory]
+    [InlineData("pass", null)]
+    [InlineData("fail", null)]
+    [InlineData("error", null)]
+    [InlineData("inconclusive", null)]
+    [InlineData("", null)]
+    [InlineData("unverified", true)]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    public void Mixed_ordinary_worker_update_cannot_write_any_part_of_a_computer_use_verdict(
+        string? verdict, bool? finish)
+    {
+        var store = new TaskStore(_root.FullName);
+        AgentTaskDto task = store.Create(new CreateAgentTaskRequest { Goal = "Synthetic receipt", Role = "computer-use" });
+        Guid run = Assert.IsType<Guid>(task.ComputerUseRunId);
+        const string retained = """{"response":"prior receipt"}""";
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            ExpectedComputerUseRunId = run, Status = AgentTaskStatus.Running, Stage = "In progress",
+            ResultJson = retained, ProgressPercent = 22
+        }));
+        Assert.False(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            ExpectedComputerUseRunId = run, Status = AgentTaskStatus.Verifying, Stage = "Late mixed update",
+            ResultJson = """{"response":"replacement receipt"}""", ProgressPercent = 99,
+            VerificationStatus = verdict, FinishConditionSatisfied = finish
+        }));
+        AgentTaskDto saved = new TaskStore(_root.FullName).Get(task.Id)!;
+        Assert.Equal(AgentTaskStatus.Running, saved.Status);
+        Assert.Equal("In progress", saved.Stage);
+        Assert.Equal(22, saved.ProgressPercent);
+        Assert.Equal(retained, saved.ResultJson);
+        Assert.Null(saved.VerificationStatus);
+        Assert.Null(saved.FinishConditionSatisfied);
+    }
+
+    [Fact]
+    public void Exact_current_core_review_can_still_write_verdict_and_finish_condition()
+    {
+        var store = new TaskStore(_root.FullName);
+        AgentTaskDto task = store.Create(new CreateAgentTaskRequest { Goal = "Synthetic receipt", Role = "computer-use" });
+        Guid run = Assert.IsType<Guid>(task.ComputerUseRunId);
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            ExpectedComputerUseRunId = run, Status = AgentTaskStatus.Verifying,
+            ResultJson = """{"response":"synthetic receipt"}"""
+        }));
+        AgentTaskDto snapshot = store.Get(task.Id)!;
+        var final = new UpdateAgentTaskStatusRequest
+        {
+            ExpectedComputerUseRunId = run, Status = AgentTaskStatus.Failed, VerificationStatus = "fail",
+            FinishConditionSatisfied = false, Stage = "Internal review"
+        };
+        Assert.True(store.UpdateComputerUseReview(snapshot, final));
+        AgentTaskDto saved = store.Get(task.Id)!;
+        Assert.Equal("fail", saved.VerificationStatus);
+        Assert.False(saved.FinishConditionSatisfied);
+        Assert.Equal(snapshot.ResultJson, saved.ResultJson);
+        Assert.False(store.UpdateComputerUseReview(snapshot, final));
+    }
+
+    [Fact]
+    public void Other_roles_keep_existing_status_and_verdict_fields()
+    {
+        var store = new TaskStore(_root.FullName);
+        AgentTaskDto task = store.Create(new CreateAgentTaskRequest { Goal = "Synthetic receipt", Role = "review" });
+        Assert.True(store.UpdateStatus(task.Id, new UpdateAgentTaskStatusRequest
+        {
+            Status = AgentTaskStatus.Completed, VerificationStatus = "pass", FinishConditionSatisfied = true
+        }));
+        AgentTaskDto saved = store.Get(task.Id)!;
+        Assert.Equal("pass", saved.VerificationStatus);
+        Assert.True(saved.FinishConditionSatisfied);
+    }
+
     public void Dispose() => _root.Delete(recursive: true);
 }
