@@ -60,11 +60,11 @@ internal sealed class PrintableStlViewport
         return bytes;
     }
 
-    internal static bool VerifyGeneratedReceipt(string generatedDirectory, string localPath, string digest, CancellationToken ct)
+    internal static bool VerifyGeneratedReceipt(string generatedDirectory, string localPath, string? digest, CancellationToken ct)
     {
         try
         {
-            if (digest.Length != 64 || !digest.All(Uri.IsHexDigit)) return false;
+            if (digest is not { Length: 64 } || !digest.All(Uri.IsHexDigit)) return false;
             byte[] bytes = ReadGeneratedBytes(generatedDirectory, localPath, ct);
             return MatchesReceipt(digest, Convert.ToHexString(SHA256.HashData(bytes)));
         }

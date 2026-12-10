@@ -210,6 +210,8 @@ public sealed class PrintableStlViewportTests
             File.WriteAllBytes(outside, mesh);
 
             Assert.True(PrintableStlViewport.VerifyGeneratedReceipt(generated, selected, digest.ToLowerInvariant(), default));
+            Assert.False(PrintableStlViewport.VerifyGeneratedReceipt(generated, selected, null, default));
+            Assert.False(PrintableStlViewport.VerifyGeneratedReceipt(generated, selected, string.Empty, default));
             Assert.False(PrintableStlViewport.VerifyGeneratedReceipt(generated, outside, digest, default));
             Assert.False(PrintableStlViewport.VerifyGeneratedReceipt(generated, selected, new string('z', 64), default));
 

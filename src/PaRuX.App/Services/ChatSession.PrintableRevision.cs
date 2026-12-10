@@ -82,23 +82,31 @@ public sealed partial class ChatSession
         string? recipe = target?.PrintableRecipeJson;
         if (target is null || recipe is null) return Unavailable();
 
-        if (target.PrintableStlSha256 is { } receipt)
-        {
-            ChatAttachment? attachment = target.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl");
-            string? path = attachment?.LocalPath;
-            if (string.IsNullOrEmpty(path) || !await Task.Run(() =>
-                PrintableStlViewport.VerifyGeneratedReceipt(AppPaths.GeneratedModelsDir, path, receipt, ct), ct))
-                return Unavailable();
-            ct.ThrowIfCancellationRequested();
-            if (!ReferenceEquals(owner, Conversation)
-                || !ReferenceEquals(target, ChatPrintableRevisionPolicy.ResolveTarget(owner, request))
-                || !string.Equals(instruction, request.Content, StringComparison.Ordinal)
-                || !string.Equals(recipe, target.PrintableRecipeJson, StringComparison.Ordinal)
-                || !string.Equals(path, attachment?.LocalPath, StringComparison.Ordinal)
-                || !string.Equals(receipt, target.PrintableStlSha256, StringComparison.Ordinal)
-                || !ReferenceEquals(attachment, target.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl")))
-                return Unavailable();
-        }
+        // Recipe and attachment selection also support historical previews. Neither proves
+        // that this chat still owns the exact original bytes needed for a revision.
+        string? receipt = target.PrintableStlSha256;
+        if (string.IsNullOrEmpty(receipt))
+            return new PrintableModelResponse
+            {
+                ErrorCode = "invalid_recipe",
+                Error = T(
+                    "This STL has no verification receipt for the original file, so it remains read-only. No change was made.",
+                    "Questo STL è in sola lettura perché manca la verifica del file originale. Non ho modificato nulla.")
+            };
+        ChatAttachment? attachment = target.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl");
+        string? path = attachment?.LocalPath;
+        if (string.IsNullOrEmpty(path) || !await Task.Run(() =>
+            PrintableStlViewport.VerifyGeneratedReceipt(AppPaths.GeneratedModelsDir, path, receipt, ct), ct))
+            return Unavailable();
+        ct.ThrowIfCancellationRequested();
+        if (!ReferenceEquals(owner, Conversation)
+            || !ReferenceEquals(target, ChatPrintableRevisionPolicy.ResolveTarget(owner, request))
+            || !string.Equals(instruction, request.Content, StringComparison.Ordinal)
+            || !string.Equals(recipe, target.PrintableRecipeJson, StringComparison.Ordinal)
+            || !string.Equals(path, attachment?.LocalPath, StringComparison.Ordinal)
+            || !string.Equals(receipt, target.PrintableStlSha256, StringComparison.Ordinal)
+            || !ReferenceEquals(attachment, target.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl")))
+            return Unavailable();
 
         return await PrintableModelClient.Current.DesignAsync(instruction, ct, recipe);
 

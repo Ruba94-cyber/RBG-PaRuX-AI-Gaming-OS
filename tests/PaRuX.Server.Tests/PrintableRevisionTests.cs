@@ -152,6 +152,19 @@ public sealed class PrintableRevisionTests
         Assert.Equal(expected, PrintableHeightRevision.IsHeightIncrease(text));
 
     [Fact]
+    public void An_unpinned_legacy_stl_remains_the_target_of_a_recognized_follow_up()
+    {
+        var chat = new Conversation();
+        var original = Result(chat, "legacy-recipe");
+        Assert.Null(original.PrintableStlSha256);
+        Assert.True(ChatPrintableRevisionPolicy.IsSelectable(chat, original));
+
+        var plan = ChatPrintableRevisionPolicy.InspectFollowUp(chat, "Make it taller");
+        Assert.Same(original, plan.Target);
+        Assert.False(plan.NeedsPosition);
+    }
+
+    [Fact]
     public void The_explicit_prior_target_is_never_replaced_by_the_latest_or_foreign_design()
     {
         var chat = new Conversation();

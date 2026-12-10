@@ -1,3 +1,17 @@
+## 2026-12-10 -- Require the original STL receipt before a Chat edit
+
+- This commit (base `7b8e813f`) requires the saved
+  SHA-256 and exact current original bytes before any same-chat
+  revision dispatch. Existing attachment, recipe and ownership
+  checks still apply after hashing. A historical STL remains
+  previewable; a recognized edit cannot fall back to generating
+  a replacement, and an absent receipt gets a read-only notice.
+- 89 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Files with missing, malformed
+  or wrong digests refuse and the legacy target stays bound.
+  The affected Desktop sources passed syntax parsing.
+  Native WinUI preview and edit acceptance are NOT RUN.
+
 ## 2026-12-10 -- Distinguish signed summaries from signed dispatches in Chat
 
 - This commit (base `82ce13dc`) labels normal Chat's
