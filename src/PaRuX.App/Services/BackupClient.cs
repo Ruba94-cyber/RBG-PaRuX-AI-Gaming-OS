@@ -68,22 +68,16 @@ namespace PaRuX.Services
             request.Content = new ByteArrayContent(zipBytes);
             request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/zip");
             using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
-            {
-                BackupImportRefusal? refusal = null;
-                try { refusal = await response.Content.ReadFromJsonAsync<BackupImportRefusal>(cancellationToken: ct).ConfigureAwait(false); }
-                catch (System.Text.Json.JsonException) { }
-                if (refusal is { Code: BackupImportRefusal.IncompleteRollbackSnapshotCode })
-                    throw new IncompleteRollbackSnapshotException(refusal.Error, refusal.UnsnapshottableStores);
-            }
+            string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.Conflict
+                && BackupImportResponsePolicy.ReadIncompleteSnapshot(body) is { } refusal)
+                throw new IncompleteRollbackSnapshotException(refusal.Error, refusal.UnsnapshottableStores);
+
             if (!response.IsSuccessStatusCode)
-            {
-                string detail = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                throw new LocalAiException("Backup import failed (" + (int)response.StatusCode + "): " + detail);
-            }
-            BackupImportResult? result = await response.Content.ReadFromJsonAsync<BackupImportResult>(cancellationToken: ct).ConfigureAwait(false);
-            if (result == null) throw new LocalAiException("PaRuX Core returned an empty backup-import response.");
-            return result;
+                throw new LocalAiException("Backup import failed (" + (int)response.StatusCode + "): " + body);
+
+            return BackupImportResponsePolicy.ReadSuccess(body) ?? throw new LocalAiException(
+                "Restore completion could not be confirmed. Review the current data and safety snapshots before retrying.");
         }
     }
 

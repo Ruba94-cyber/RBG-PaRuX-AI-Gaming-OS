@@ -318,6 +318,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ToggleFailureRecovery.cs" Link="Settings\ToggleFailureRecovery.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DraftSubmission.cs" Link="Settings\DraftSubmission.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ConfirmedAction.cs" Link="Settings\ConfirmedAction.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\BackupImportResponsePolicy.cs" Link="Settings\BackupImportResponsePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BackupRestoreDecisionPresenter.cs" Link="Settings\BackupRestoreDecisionPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateImageSeed.cs" Link="CreateWorkspace\CreateImageSeed.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateOperationGate.cs" Link="CreateWorkspace\CreateOperationGate.cs" />

@@ -1,3 +1,14 @@
+## 2026-12-10 -- Require explicit current Core backup restore evidence
+
+- This commit (base `e88f0c4`) treats an empty, partial or
+  contradictory successful HTTP response as an unconfirmed restore.
+  Legitimate zero counts still work. Only the exact incomplete
+  safety snapshot refusal and valid reported store labels can offer
+  the existing explicit override flow; its prose is fixed locally.
+- Seventeen explicitly named in-memory response cases and seven plan
+  contracts passed. Actual restore, native Windows, live HTTP and
+  packet capture: NOT RUN.
+
 ## 2026-12-10 -- Show exact same-run research citations on paired Android
 
 - This commit (base `338e58c`) associates an approved shared
