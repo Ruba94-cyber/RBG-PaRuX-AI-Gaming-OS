@@ -85,6 +85,8 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/desktop/integrations/{id}/connect"] = "desktop.integration.connect.request",
         ["DELETE /api/v1/desktop/integrations/{id}"] = "desktop.integration.disconnect.request",
         ["POST /api/v1/skills/{id}/permissions"] = "skills.permissions.request",
+        // Distinguish the fixed uninstall HTTP outcome from legacy plugin lifecycle events.
+        ["DELETE /api/v2/plugins/{pluginId}/{version}"] = "plugin.uninstall.request",
         // The outcome records an owner request, not the publisher fingerprint or an uninstall.
         ["DELETE /api/v2/plugins/trusted-publishers/{fingerprint}"] = "plugin.publisher_trust.revoke.request",
         ["POST /api/v1/desktop/documents/output"] = "documents.output.policy",

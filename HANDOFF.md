@@ -1,3 +1,17 @@
+## 2026-12-10 -- Audit Corporate plugin uninstall HTTP outcomes
+
+- This commit (base `bdfd065b`) records the fixed plugin
+  uninstall HTTP outcome for Corporate owner requests.
+  The new record excludes the route's plugin or version
+  values and keeps the existing uninstall behavior,
+  authorization and legacy lifecycle records unchanged.
+- 75 focused Release managed tests passed, zero failed
+  or skipped, including seven plan contracts. This covered
+  the actual TestServer route in both Corporate and standard
+  modes and a denied anonymous request, with no plugin
+  installed or removed. Native Corporate and independent
+  audit anchoring remain NOT RUN.
+
 ## 2026-12-10 -- Index multiline JavaScript default and namespace imports
 
 - This commit (base `a6ebc470`) adds explicit local

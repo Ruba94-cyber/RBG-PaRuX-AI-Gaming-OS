@@ -387,6 +387,76 @@ public sealed class CorporateAuditMiddlewareTests
     }
 
     [Theory]
+    [InlineData(200, "success http=200")]
+    [InlineData(400, "rejected http=400")]
+    [InlineData(403, "denied http=403")]
+    [InlineData(404, "rejected http=404")]
+    public async Task Plugin_uninstall_http_audit_omits_installation_identifiers(int status, string outcome)
+    {
+        const string route = "/api/v2/plugins/{pluginId}/{version}";
+        var ctx = Context("DELETE", route, "device:private-owner");
+        ctx.Request.RouteValues["pluginId"] = "synthetic-private-plugin";
+        ctx.Request.RouteValues["version"] = "42.7.9";
+        var entries = new List<(string Action, string Actor, string Detail)>();
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return c.Response.WriteAsync("private result");
+        }, (a, s, d) => entries.Add((a, s, d)));
+
+        var entry = Assert.Single(entries);
+        Assert.Equal(("http.plugin.uninstall.request",
+            CorporateAuditMiddleware.Actor("device:private-owner"), outcome), entry);
+        Assert.DoesNotContain("private", entry.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("42.7.9", entry.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", entry.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Absent_plugin_uninstall_is_audited_only_for_the_corporate_owner(bool corporate)
+    {
+        string? originalMode = Environment.GetEnvironmentVariable(CorporateMode.EnvironmentVariable);
+        const string plugins = "/api/v2/plugins";
+        string missing = plugins + "/audit-fixture-" + Guid.NewGuid().ToString("N") + "/42.7.9";
+        try
+        {
+            Environment.SetEnvironmentVariable(CorporateMode.EnvironmentVariable, corporate ? "1" : null);
+            using var factory = new ApiSecurityTests.PaRuXFactory();
+            using HttpClient client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add(PaRuXHeaders.Token, factory.Services.GetRequiredService<ServerState>().Token);
+            var audit = new AuditLogService();
+            int previousCount = audit.ReviewRecent().Verification.Entries;
+            using var listed = await client.GetAsync(plugins);
+            Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+            using var refused = await client.DeleteAsync(missing);
+            Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+            using var anonymous = factory.CreateClient();
+            using var denied = await anonymous.DeleteAsync(missing);
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+
+            var snapshot = audit.ReviewRecent();
+            Assert.True(snapshot.Verification.Intact);
+            var entries = snapshot.Recent.Where(entry => entry.Sequence > previousCount &&
+                entry.Action.StartsWith("http.plugin.", StringComparison.Ordinal)).ToArray();
+            if (corporate)
+            {
+                var entry = Assert.Single(entries);
+                Assert.Equal(("http.plugin.uninstall.request", "desktop", "rejected http=404"),
+                    (entry.Action, entry.Subject, entry.Detail));
+            }
+            else
+                Assert.Empty(entries);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(CorporateMode.EnvironmentVariable, originalMode);
+        }
+    }
+
+    [Theory]
     [InlineData(204, "success http=204")]
     [InlineData(403, "denied http=403")]
     [InlineData(404, "rejected http=404")]
