@@ -695,13 +695,25 @@ public static class ModelDiscoverPolicy
     private static string Normalize(string value) =>
         new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
-    public enum CardAction { Download, Resume, Pause, Use, Retry, GoOnline, None }
+    public enum CardAction { Download, Resume, Pause, Use, Retry, GoOnline, None, ConfigureSpeech }
+
+    internal static bool IsFixedSpeechRoute(string id) =>
+        id is "audio:" + ModelCapabilityIds.AudioTranscribe + ":engine:parakeet-stt"
+            or "audio:" + ModelCapabilityIds.AudioSpeak + ":engine:kokoro-tts";
 
     public sealed record CardState(string Headline, string Fix, CardAction Primary, double? Progress, bool IsProblem);
 
     public static CardState DescribeCard(
         DiscoverEntry entry, ModelDownloadStatus? job, bool online, DiscoverDiskCheck? disk, bool italian)
     {
+        // These exact built-in routes only navigate to Speech settings. Package detection
+        // does not attest model bytes, and must not expose Use or Download on these rows.
+        if (entry.Task == DiscoverTask.Audio && !entry.Online && IsFixedSpeechRoute(entry.Id))
+            return new CardState(
+                italian ? "Asset locali non verificati" : "Local assets not verified",
+                italian ? "Apri Voce e audio per configurare il runtime e verificare gli asset locali."
+                    : "Open Speech & Audio to configure the runtime and check local assets.",
+                CardAction.ConfigureSpeech, null, false);
         if (job != null && ModelDownloadStatusPolicy.IsActive(job.Status))
         {
             double? p = job.TotalBytes > 0 ? Math.Clamp((double)job.BytesDownloaded / job.TotalBytes, 0, 1) : null;

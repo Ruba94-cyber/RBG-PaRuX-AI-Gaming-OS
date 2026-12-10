@@ -1,3 +1,15 @@
+## 2026-12-10 -- Connect fixed Speech starter cards to their real setup
+
+- This commit (base `e20b960`) preserves guided navigation
+  to local Speech & Audio for the existing Parakeet and
+  Kokoro routes. Runtime package detection cannot attest
+  assets; catalogue-only alternates no longer imply a live
+  loader. Music and actual Speech setup are unchanged.
+- Twelve explicitly named managed checks and seven plan
+  contracts passed. Six new cases failed on baseline.
+  Four sources parsed. Native navigation, package setup
+  and inference were NOT RUN.
+
 ## 2026-12-10 -- Reject ambiguous phase timestamps in idle VRAM acceptance
 
 - This commit (base `318366f`) requires strictly ordered

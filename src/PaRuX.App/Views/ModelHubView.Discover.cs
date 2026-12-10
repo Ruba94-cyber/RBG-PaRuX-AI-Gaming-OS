@@ -218,12 +218,14 @@ namespace PaRuX.Views
                         {
                             string audioId = "audio:" + group.CapabilityId + ":" + alt.CandidateId;
                             if (entries.Any(e => e.Id == audioId)) continue;
-                            bool builtinReady = alt.IsInstalled && alt.IsAvailableInCurrentEdition;
+                            bool fixedSpeechRoute = ModelDiscoverPolicy.IsFixedSpeechRoute(audioId);
+                            bool builtinReady = !fixedSpeechRoute && alt.IsInstalled && alt.IsAvailableInCurrentEdition;
                             long size = group.MediaCandidates.FirstOrDefault(c => c.Id == alt.CandidateId)?.EstimatedSizeBytes ?? 0;
                             entries.Add(new DiscoverEntry(
                                 audioId, alt.Title, alt.Reason, string.Empty, DiscoverTask.Audio, true,
                                 size, string.Empty, string.Empty, 0,
-                                alt.Tradeoff.Contains("Too large", StringComparison.OrdinalIgnoreCase) ? DiscoverFit.TooBig : DiscoverFit.RunsFast,
+                                fixedSpeechRoute ? DiscoverFit.Unknown
+                                    : alt.Tradeoff.Contains("Too large", StringComparison.OrdinalIgnoreCase) ? DiscoverFit.TooBig : DiscoverFit.RunsFast,
                                 null, false, builtinReady, false,
                                 alt.EstimateConfidence, "catalog-estimate", "open", null,
                                 alt.IsAvailableInCurrentEdition ? "ready" : "store_requires_locate",
@@ -503,6 +505,11 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(btn, "ModelHub_Discover_Tier_" + pick.Tier);
                 switch (state.Primary)
                 {
+                    case ModelDiscoverPolicy.CardAction.ConfigureSpeech:
+                        btn.Content = T("Open Speech & Audio", "Apri Voce e audio");
+                        btn.IsEnabled = true;
+                        btn.Click += (_, _) => OpenAudioDestination(pick.Entry);
+                        break;
                     case ModelDiscoverPolicy.CardAction.Use:
                         btn.Content = pick.Entry.Task is DiscoverTask.Image or DiscoverTask.Video
                             ? T("Open in Image & video", "Apri in Immagini e video")
@@ -664,6 +671,7 @@ namespace PaRuX.Views
                 ModelDiscoverPolicy.CardAction.Pause => (T("Pause", "Pausa"), true),
                 ModelDiscoverPolicy.CardAction.Use => (e.Task is DiscoverTask.Image or DiscoverTask.Video ? T("Open in Image & video", "Apri in Immagini e video") : T("Use in Chat", "Usa in Chat"), true),
                 ModelDiscoverPolicy.CardAction.GoOnline => (T("Open settings", "Apri impostazioni"), true),
+                ModelDiscoverPolicy.CardAction.ConfigureSpeech => (T("Open Speech & Audio", "Apri Voce e audio"), true),
                 _ => (state.IsProblem ? T("Unavailable", "Non disponibile") : T("Not available", "Non disponibile"), false)
             };
             if (e.Task == DiscoverTask.Uncensored && state.Primary == ModelDiscoverPolicy.CardAction.Download)
@@ -807,6 +815,9 @@ namespace PaRuX.Views
                         await RefreshAllAsync();
                         break;
                     }
+                    case ModelDiscoverPolicy.CardAction.ConfigureSpeech:
+                        OpenAudioDestination(v.Entry);
+                        break;
                     case ModelDiscoverPolicy.CardAction.Use:
                         await DiscoverUseAsync(v.Entry);
                         break;

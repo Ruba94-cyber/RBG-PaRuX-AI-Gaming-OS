@@ -902,75 +902,50 @@ public static class FirstModelAdvisor
         return alternatives;
     }
 
-    private static FirstModelCapabilityGroup BuildAudioTranscribeGroup(FirstModelAdvisorContext? context, string contentProfileId)
+    private static FirstModelCapabilityGroup BuildAudioTranscribeGroup(FirstModelAdvisorContext? context, string contentProfileId) =>
+        BuildFixedSpeechGroup(context, contentProfileId, ModelCapabilityIds.AudioTranscribe,
+            "Speech-to-Text (STT)", "engine:parakeet-stt", "Parakeet TDT 0.6B v3 (Speech-to-Text)", "fast",
+            "Local transcription uses the fixed Parakeet TDT 0.6B v3 snapshot.");
+
+    private static FirstModelCapabilityGroup BuildAudioSpeakGroup(FirstModelAdvisorContext? context, string contentProfileId) =>
+        BuildFixedSpeechGroup(context, contentProfileId, ModelCapabilityIds.AudioSpeak,
+            "Text-to-Speech (TTS)", "engine:kokoro-tts", "Kokoro-82M (Text-to-Speech)", "balanced",
+            "Local synthesis uses the fixed Kokoro-82M engine and its local voices.");
+
+    private static FirstModelCapabilityGroup BuildFixedSpeechGroup(
+        FirstModelAdvisorContext? context, string contentProfileId, string capabilityId, string title,
+        string routeId, string routeTitle, string tier, string routeNote)
     {
         bool storeBlocked = context is { IsStoreEdition: true, SpeechEngineInstalled: false };
-        bool installed = context?.SpeechEngineInstalled ?? false;
-        List<RecommendedCheckpoint> checkpoints = context?.MediaCatalogue != null
-            ? CollectMediaCheckpoints(context.MediaCatalogue, ModelCapabilityIds.AudioTranscribe, contentProfileId)
-            : new List<RecommendedCheckpoint>();
-
-        var alts = BuildMediaAlternatives(checkpoints, storeBlocked, "Runs on local Speech runtime.", "Microsoft Store edition: locate an existing Speech runtime.");
-        if (contentProfileId == ModelContentProfileIds.Standard)
+        bool standard = contentProfileId == ModelContentProfileIds.Standard;
+        const string assetNote = "Runtime package detection does not verify local model or voice assets.";
+        // The Speech runtime has no catalogue-to-loader selection contract. A catalogue listing,
+        // however complete, cannot determine which files the actual speech request will open.
+        var alternatives = new List<FirstModelTierAlternative>();
+        if (standard)
         {
-            alts.Insert(0, new FirstModelTierAlternative
+            alternatives.Add(new FirstModelTierAlternative
             {
-                Tier = installed ? "installed" : "fast",
-                CandidateId = "engine:parakeet-stt",
-                Title = "Parakeet TDT 0.6B v3 (Speech-to-Text)",
-                Reason = "Built-in local speech transcription engine.",
-                Tradeoff = storeBlocked ? "Microsoft Store edition: locate an existing Speech runtime." : "Dedicated local STT engine.",
-                EstimateConfidence = "high",
-                IsInstalled = installed,
+                Tier = tier,
+                CandidateId = routeId,
+                Title = routeTitle,
+                Reason = "Fixed local Speech route. " + assetNote,
+                Tradeoff = storeBlocked ? "Microsoft Store edition: locate an existing Speech runtime."
+                    : "Open Speech & Audio to configure the runtime and check local assets.",
+                EstimateConfidence = "unknown",
+                IsInstalled = false,
                 IsAvailableInCurrentEdition = !storeBlocked
             });
         }
 
         return new FirstModelCapabilityGroup
         {
-            CapabilityId = ModelCapabilityIds.AudioTranscribe,
-            Title = contentProfileId == ModelContentProfileIds.Uncensored ? "Speech-to-Text (STT) — uncensored" : "Speech-to-Text (STT)",
+            CapabilityId = capabilityId,
+            Title = standard ? title : title + " — uncensored",
             ContentProfileId = contentProfileId,
             EvidenceState = ModelAdviceEvidenceStates.Provisional,
-            EvidenceNote = "PaRuX transcribes speech locally using Parakeet TDT 0.6B v3 or Whisper Large v3 Turbo.",
-            MediaCandidates = checkpoints,
-            Alternatives = alts
-        };
-    }
-
-    private static FirstModelCapabilityGroup BuildAudioSpeakGroup(FirstModelAdvisorContext? context, string contentProfileId)
-    {
-        bool storeBlocked = context is { IsStoreEdition: true, SpeechEngineInstalled: false };
-        bool installed = context?.SpeechEngineInstalled ?? false;
-        List<RecommendedCheckpoint> checkpoints = context?.MediaCatalogue != null
-            ? CollectMediaCheckpoints(context.MediaCatalogue, ModelCapabilityIds.AudioSpeak, contentProfileId)
-            : new List<RecommendedCheckpoint>();
-
-        var alts = BuildMediaAlternatives(checkpoints, storeBlocked, "Runs on local Speech runtime.", "Microsoft Store edition: locate an existing Speech runtime.");
-        if (contentProfileId == ModelContentProfileIds.Standard)
-        {
-            alts.Insert(0, new FirstModelTierAlternative
-            {
-                Tier = installed ? "installed" : "balanced",
-                CandidateId = "engine:kokoro-tts",
-                Title = "Kokoro-82M (Text-to-Speech)",
-                Reason = "Built-in local neural voice synthesis engine.",
-                Tradeoff = storeBlocked ? "Microsoft Store edition: locate an existing Speech runtime." : "Dedicated local TTS engine.",
-                EstimateConfidence = "high",
-                IsInstalled = installed,
-                IsAvailableInCurrentEdition = !storeBlocked
-            });
-        }
-
-        return new FirstModelCapabilityGroup
-        {
-            CapabilityId = ModelCapabilityIds.AudioSpeak,
-            Title = contentProfileId == ModelContentProfileIds.Uncensored ? "Text-to-Speech (TTS) — uncensored" : "Text-to-Speech (TTS)",
-            ContentProfileId = contentProfileId,
-            EvidenceState = ModelAdviceEvidenceStates.Provisional,
-            EvidenceNote = "PaRuX synthesizes local speech using Kokoro-82M v1.0.",
-            MediaCandidates = checkpoints,
-            Alternatives = alts
+            EvidenceNote = routeNote + " " + assetNote + " Catalogue entries cannot select an alternate Speech model.",
+            Alternatives = alternatives
         };
     }
 
