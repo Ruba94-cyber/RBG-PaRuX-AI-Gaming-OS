@@ -1,3 +1,18 @@
+## 2026-12-10 -- Recheck SMART fit against the effective execution profile
+
+- This commit (base `e9beab7`) retires warm route and fit memo
+  evidence when the effective profile changes. An awaited stale
+  estimate is discarded and the entire candidate cohort rechecked
+  once. Repeated changes refuse automatic ranking, not substitute
+  a stale positive or fabricate capacity. Failed updates preserve
+  the prior cached state.
+- Eight explicitly named inert profile and fit cases and seven plan
+  contracts passed. Native SMART routing, live model loading and
+  hardware: NOT RUN. This is a same-process observed guard, not an
+  atomic native launch guarantee or external file watcher. The
+  separate direct Core compiler probe had zero errors and eleven
+  cross-target reference warnings; it was not an SDK project build.
+
 ## 2026-12-10 -- Bind private goal revision consent to its exact reviewed fields
 
 - This commit (base `5734a7b`) freezes the reviewed public scope

@@ -45,10 +45,12 @@ internal static class RoutingStamp
 /// the ranker actually reads (task-intelligence demand and the trivial-turn flag), never the prompt text itself.</summary>
 internal sealed record RouteMemoKey(
     string Mode, string RequestedRole, string NormalizedRole, string AutoProfile,
-    double Demand, bool Trivial, bool ManagedLibraryExpanded)
+    double Demand, bool Trivial, bool ManagedLibraryExpanded, long ExecutionProfileRevision = 0)
 {
     /// <summary>The key for a pool with at most one candidate: nothing is ranked, so the prompt features cannot change the outcome.</summary>
     internal RouteMemoKey WithoutPromptFeatures() => this with { Demand = 0, Trivial = false };
+
+    internal bool MatchesExecutionProfile(long revision) => ExecutionProfileRevision == revision;
 }
 
 /// <summary>One remembered AUTO selection with the evidence it was made from.</summary>

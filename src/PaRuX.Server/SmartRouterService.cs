@@ -75,7 +75,8 @@ public sealed class SmartRouterService : IRoleRouter
         long FileLength,
         long LastWriteUtcTicks,
         bool GpuDetected,
-        long RoutingInputsStamp);
+        long RoutingInputsStamp,
+        long ExecutionProfileRevision);
 
     private readonly RouteDecisionMemo _memo = new();
     private readonly ConcurrentDictionary<HardwareFitMemoKey, (DateTime CachedUtc, HardwareFitEstimate? Estimate)> _fitMemo = new();
@@ -138,6 +139,7 @@ public sealed class SmartRouterService : IRoleRouter
         long routingInputsStamp,
         CancellationToken ct)
     {
+        long profileRevision = ExecutionProfileStore.Current.RoutingRevision;
         HardwareFitMemoKey? key = null;
         try
         {
@@ -145,9 +147,10 @@ public sealed class SmartRouterService : IRoleRouter
             if (info.Exists)
             {
                 string normalized = OperatingSystem.IsWindows() ? info.FullName.ToLowerInvariant() : info.FullName;
-                key = new HardwareFitMemoKey(normalized, info.Length, info.LastWriteTimeUtc.Ticks, gpuDetected, routingInputsStamp);
+                key = new HardwareFitMemoKey(normalized, info.Length, info.LastWriteTimeUtc.Ticks, gpuDetected, routingInputsStamp, profileRevision);
                 if (_fitMemo.TryGetValue(key.Value, out var cached)
-                    && DateTime.UtcNow - cached.CachedUtc < FitMemoTtl)
+                    && DateTime.UtcNow - cached.CachedUtc < FitMemoTtl
+                    && ExecutionProfileStore.Current.RoutingRevision == profileRevision)
                 {
                     return cached.Estimate;
                 }
@@ -158,13 +161,29 @@ public sealed class SmartRouterService : IRoleRouter
             key = null;
         }
 
-        HardwareFitEstimate? estimate = await _runtimeManager.EstimateHardwareFitAsync(path, ct).ConfigureAwait(false);
+        var observation = await ObserveRoutingFitAsync(profileRevision,
+            () => ExecutionProfileStore.Current.RoutingRevision,
+            token => _runtimeManager.EstimateHardwareFitAsync(path, token), ct).ConfigureAwait(false);
+        if (!observation.Current) return null;
         if (key is { } memoKey)
         {
             if (_fitMemo.Count >= MaxFitMemoEntries) _fitMemo.Clear();
-            _fitMemo[memoKey] = (DateTime.UtcNow, estimate);
+            _fitMemo[memoKey] = (DateTime.UtcNow, observation.Fit);
         }
-        return estimate;
+        return observation.Fit;
+    }
+
+    // Unknown from telemetry and obsolete because the budget changed are distinct
+    // observations. The whole ranking pass checks the revision independently.
+    internal static async Task<(bool Current, HardwareFitEstimate? Fit)> ObserveRoutingFitAsync(
+        long revision, Func<long> readRevision, Func<CancellationToken, Task<HardwareFitEstimate?>> readFit,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (readRevision() != revision) return (false, null);
+        HardwareFitEstimate? fit = await readFit(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return readRevision() == revision ? (true, fit) : (false, null);
     }
 
     private long ComputeRoutingStamp() => RoutingStampOverride?.Invoke() ?? RoutingStamp.Combine(
@@ -242,6 +261,45 @@ public sealed class SmartRouterService : IRoleRouter
         CancellationToken ct,
         bool allowRetrievalReclaim = false,
         bool includeHistoricalInspection = false)
+    {
+        var (current, candidates) = await RetryRoutingFitCohortAsync(
+            () => ExecutionProfileStore.Current.RoutingRevision,
+            (revision, token) => CollectCandidateEvidenceAsync(role, includeManagedLibrary, token,
+                allowRetrievalReclaim, includeHistoricalInspection, revision), ct).ConfigureAwait(false);
+        if (current) return candidates;
+
+        // Null fit alone is not safe for routing (the standard, coding and modality
+        // selectors admit unknown). Refuse Smart routing; external selector inputs
+        // must not be eligible, while explicit inspection shows unknown estimates.
+        if (allowRetrievalReclaim) throw new RoutingProfileChangedException();
+        foreach (CandidateEvidenceDto candidate in candidates)
+        {
+            candidate.HardwareCompatible = includeHistoricalInspection ? null : false;
+            candidate.EstimatedNeededMib = null;
+            candidate.AvailableMib = null;
+        }
+        return candidates;
+    }
+
+    internal static async Task<(bool Current, T Observation)> RetryRoutingFitCohortAsync<T>(
+        Func<long> readRevision, Func<long, CancellationToken, Task<T>> observe, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        long revision = readRevision();
+        T observation = await observe(revision, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        long after = readRevision();
+        if (after == revision) return (true, observation);
+        observation = await observe(after, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return (readRevision() == after, observation);
+    }
+
+    private sealed class RoutingProfileChangedException : Exception;
+
+    private async Task<List<CandidateEvidenceDto>> CollectCandidateEvidenceAsync(
+        string role, bool includeManagedLibrary, CancellationToken ct,
+        bool allowRetrievalReclaim, bool includeHistoricalInspection, long profileRevision)
     {
         string? normalizedRole = LocalAiPaths.NormalizeTextRole(role);
         if (normalizedRole == null) return new List<CandidateEvidenceDto>();
@@ -333,7 +391,8 @@ public sealed class SmartRouterService : IRoleRouter
         // A cancelled or read-only request must never unload the retrieval cache.
         // On AUTO only, recheck after releasing our own idle caches. A Corporate
         // run with no trustworthy RAM sample must not treat a release as fit.
-        if (await RoutingRetrievalMemoryRecovery.WaitForFreshFitAsync(
+        if (ExecutionProfileStore.Current.RoutingRevision == profileRevision
+            && await RoutingRetrievalMemoryRecovery.WaitForFreshFitAsync(
             allowRetrievalReclaim, !corporateAuto || corporateRam?.IsValid == true, results,
             static () => Knowledge.KnowledgeContextProvider.Current?.ReleaseIdleRetrievalModelsForMemoryPressure() ?? 0,
             ct).ConfigureAwait(false))
@@ -485,7 +544,7 @@ public sealed class SmartRouterService : IRoleRouter
         {
             memoKey = new RouteMemoKey(mode, requestedRole, normalizedTextRole, autoProfile, requiredIntelligence ?? 0,
                 AutoTrivialTurnPolicy.IsTrivial(request.PromptText ?? request.TaskType, requestedRole, autoProfile),
-                managedLibraryExpanded);
+                managedLibraryExpanded, ExecutionProfileStore.Current.RoutingRevision);
             ChatPhaseTrace.Current?.Mark("r.memo_key");
             memoStamp = ComputeRoutingStamp();
             ChatPhaseTrace.Current?.Mark("r.memo_stamp");
@@ -495,14 +554,15 @@ public sealed class SmartRouterService : IRoleRouter
                 && await _runtimeManager.TryReuseActiveExactCandidateAsync(
                     remembered.Role, remembered.SelectedPath, ct).ConfigureAwait(false) is { } reusedResult)
             {
-                ChatPhaseTrace.Current?.Mark("r.memo_reuse");
-                memoHit = remembered;
-                memoReuse = reusedResult;
+                RecommendedRoute? recommendedNow = null;
                 if (_recommendation is not null && normalizedTextRole == "standard" && autoProfile == AutoIntelligenceProfile.Balanced)
+                    (recommendedNow, memoRecommendationSkip) = await _recommendation.ConsultAsync(ct).ConfigureAwait(false);
+                // Media wait and recommendation consultation can both outlive a profile change.
+                if (recommendedNow is null && memoKey.MatchesExecutionProfile(ExecutionProfileStore.Current.RoutingRevision))
                 {
-                    (RecommendedRoute? recommendedNow, string? skip) = await _recommendation.ConsultAsync(ct).ConfigureAwait(false);
-                    if (recommendedNow is not null) { memoHit = null; memoReuse = null; }
-                    else memoRecommendationSkip = skip;
+                    ChatPhaseTrace.Current?.Mark("r.memo_reuse");
+                    memoHit = remembered;
+                    memoReuse = reusedResult;
                 }
             }
         }
@@ -510,12 +570,17 @@ public sealed class SmartRouterService : IRoleRouter
         // An exact managed-model lock cannot select from alternatives. Avoid collecting
         // per-candidate hardware and capability evidence on this latency-sensitive path;
         // EnsureExactCandidateLoadedAsync still applies the strict live admission checks.
-        List<CandidateEvidenceDto> candidates = memoHit is not null
-            ? new List<CandidateEvidenceDto>(memoHit.Candidates)
-            : normalizedTextRole != null && !scopedForce
-            && (!exactManagedForced || exactRegisteredForced)
-            ? await GetCandidateEvidenceAsync(normalizedTextRole, managedLibraryExpanded, ct, allowRetrievalReclaim: true)
-            : new List<CandidateEvidenceDto>();
+        List<CandidateEvidenceDto> candidates;
+        try
+        {
+            candidates = memoHit is not null
+                ? new List<CandidateEvidenceDto>(memoHit.Candidates)
+                : normalizedTextRole != null && !scopedForce
+                && (!exactManagedForced || exactRegisteredForced)
+                ? await GetCandidateEvidenceAsync(normalizedTextRole, managedLibraryExpanded, ct, allowRetrievalReclaim: true)
+                : new List<CandidateEvidenceDto>();
+        }
+        catch (RoutingProfileChangedException) { return RefuseUnstableExecutionProfile(); }
         ChatPhaseTrace.Current?.Mark("r.evidence");
         int candidatesConsidered = candidates.Count;
         CandidateEvidenceDto? selectedEvidence = null;
@@ -757,17 +822,22 @@ public sealed class SmartRouterService : IRoleRouter
         }
 
         bool fellBack = false;
+        List<CandidateEvidenceDto>? fallbackEvidence = null;
         bool wasTextRoleRequest = normalizedTextRole != null;
         if (ShouldFallBackToStandard(exactForced || capOverride?.Mode == ScopedRouteMode.Force, scopedPrefer,
                 scopedPreferenceFallbackReason is not null, result.Success, wasTextRoleRequest, result.Role))
         {
             fellBack = true;
             noCandidateForStageSize = false;
-            List<CandidateEvidenceDto> standardCandidates =
-                await GetCandidateEvidenceAsync("standard", managedLibraryExpanded, ct, allowRetrievalReclaim: true);
-            candidatesConsidered += standardCandidates.Count;
+            try
+            {
+                fallbackEvidence = await GetCandidateEvidenceAsync(
+                    "standard", managedLibraryExpanded, ct, allowRetrievalReclaim: true).ConfigureAwait(false);
+            }
+            catch (RoutingProfileChangedException) { return RefuseUnstableExecutionProfile(); }
+            candidatesConsidered += fallbackEvidence.Count;
             result = await SelectAndLoadAsync(
-                "standard", "standard", requestedRole, standardCandidates, mode,
+                "standard", "standard", requestedRole, fallbackEvidence, mode,
                 request.PromptText ?? request.TaskType, autoProfile, autoTuning, ct,
                 evidence => selectedEvidence = evidence, note => escalationNote = note,
                 minimumAutomaticCandidateBytes, markStageSizeRefusal);
@@ -776,17 +846,14 @@ public sealed class SmartRouterService : IRoleRouter
         if (selectedEvidence == null && result.ModelPath != null)
         {
             selectedEvidence = candidates.FirstOrDefault(candidate => PathsEqual(candidate.FilePath, result.ModelPath));
-            if (selectedEvidence == null && fellBack)
-            {
-                List<CandidateEvidenceDto> standardCandidates =
-                    await GetCandidateEvidenceAsync("standard", managedLibraryExpanded, ct, allowRetrievalReclaim: true);
-                selectedEvidence = standardCandidates.FirstOrDefault(candidate => PathsEqual(candidate.FilePath, result.ModelPath));
-            }
+            if (selectedEvidence == null && fallbackEvidence is not null)
+                selectedEvidence = fallbackEvidence.FirstOrDefault(candidate => PathsEqual(candidate.FilePath, result.ModelPath));
         }
 
         if (memoKey is not null)
         {
-            if (memoHit is null && result.Success && !fellBack && !recommendedApplied && !scopedPreferApplied
+            if (memoHit is null && memoKey.MatchesExecutionProfile(ExecutionProfileStore.Current.RoutingRevision)
+                && result.Success && !fellBack && !recommendedApplied && !scopedPreferApplied
                 && selectedEvidence is not null && result.ModelPath is not null
                 && PathsEqual(selectedEvidence.FilePath, result.ModelPath)
                 && (capOverride is null || capOverride.Mode == ScopedRouteMode.Automatic)
@@ -874,6 +941,23 @@ public sealed class SmartRouterService : IRoleRouter
         _decisions.Enqueue(decision);
         while (_decisions.Count > MaxDecisionHistory) _decisions.TryDequeue(out _);
         return decision;
+
+        RouteDecisionDto RefuseUnstableExecutionProfile()
+        {
+            var refused = new RouteDecisionDto
+            {
+                Mode = mode, RequestedRole = string.IsNullOrWhiteSpace(request.Role) ? null : request.Role,
+                TaskType = string.IsNullOrWhiteSpace(request.Role) ? request.TaskType : null,
+                ResolvedRole = normalizedTextRole ?? requestedRole,
+                FellBackToStandard = false, Success = false, Swapped = false,
+                Message = "The Execution Profile kept changing while checking model fit. Retry when the profile is stable.",
+                DurationMs = stopwatch.ElapsedMilliseconds, DecidedUtc = DateTime.UtcNow,
+                FailureReasonCode = "execution_profile_changed"
+            };
+            _decisions.Enqueue(refused);
+            while (_decisions.Count > MaxDecisionHistory) _decisions.TryDequeue(out _);
+            return refused;
+        }
     }
 
     // A scheduled stage's private size floor is an admission constraint, not

@@ -22,11 +22,22 @@ public sealed class ExecutionProfileStore
 
     private readonly string _filePath;
     private State? _cache;
+    private readonly Action<string>? _persistForTesting;
+    private long _routingRevision;
+    // No disk access or wait on profile persistence for a warm routing turn.
+    internal long RoutingRevision => Interlocked.Read(ref _routingRevision);
 
     public ExecutionProfileStore(string stateDirectory)
     {
         if (string.IsNullOrWhiteSpace(stateDirectory)) throw new ArgumentException("stateDirectory is required.", nameof(stateDirectory));
         _filePath = Path.Combine(Path.GetFullPath(stateDirectory), "execution-profiles.json");
+    }
+
+    internal ExecutionProfileStore(Action<string> persistForTesting)
+    {
+        _filePath = string.Empty;
+        _cache = new State();
+        _persistForTesting = persistForTesting;
     }
 
     public ExecutionProfileStatus Get(string? modelKey = null)
@@ -51,7 +62,7 @@ public sealed class ExecutionProfileStore
             throw new InvalidDataException("Unknown execution quality profile. Use fast, balanced, maximum-quality or overnight.");
         lock (Gate)
         {
-            State state = LoadUnsafe();
+            State state = CopyForUpdate(LoadUnsafe());
             state.ActiveQualityProfile = ExecutionQualityProfile.Normalize(qualityProfile);
             SaveUnsafe(state);
             return Get(modelKey);
@@ -66,7 +77,7 @@ public sealed class ExecutionProfileStore
         ModelExecutionProfile normalized = ValidateAndNormalize(profile, key, quality, requireEvidence: true);
         lock (Gate)
         {
-            State state = LoadUnsafe();
+            State state = CopyForUpdate(LoadUnsafe());
             state.Models[key] = normalized;
             SaveUnsafe(state);
             return Clone(normalized);
@@ -78,7 +89,7 @@ public sealed class ExecutionProfileStore
         string key = NormalizeModelKey(modelKey);
         lock (Gate)
         {
-            State state = LoadUnsafe();
+            State state = CopyForUpdate(LoadUnsafe());
             if (!state.Models.Remove(key)) return false;
             SaveUnsafe(state);
             return true;
@@ -123,7 +134,7 @@ public sealed class ExecutionProfileStore
 
         lock (Gate)
         {
-            State state = LoadUnsafe();
+            State state = CopyForUpdate(LoadUnsafe());
             string quality = ExecutionQualityProfile.Normalize(state.ActiveQualityProfile);
             ModelExecutionProfile baseline = BuildDefault(key, quality);
             int context = observedContextTokens > 0 ? observedContextTokens : baseline.PreferredContextTokens;
@@ -266,12 +277,49 @@ public sealed class ExecutionProfileStore
         return _cache;
     }
 
+    private static State CopyForUpdate(State state) => new()
+    {
+        ActiveQualityProfile = state.ActiveQualityProfile,
+        Models = new Dictionary<string, ModelExecutionProfile>(state.Models, StringComparer.OrdinalIgnoreCase)
+    };
+
+    private static bool RoutingRamBudgetChanged(State prior, State next)
+    {
+        string priorQuality = ExecutionQualityProfile.Normalize(prior.ActiveQualityProfile);
+        string nextQuality = ExecutionQualityProfile.Normalize(next.ActiveQualityProfile);
+        if (priorQuality != nextQuality) return true;
+        double defaultRam = BuildDefault(null, priorQuality).Budget.MaxSystemRamPercent;
+        foreach (string key in prior.Models.Keys.Union(next.Models.Keys, StringComparer.OrdinalIgnoreCase))
+        {
+            double before = EffectiveRam(prior, key, priorQuality, defaultRam);
+            double after = EffectiveRam(next, key, nextQuality, defaultRam);
+            if (!before.Equals(after)) return true;
+        }
+        return false;
+    }
+
+    private static double EffectiveRam(State state, string key, string quality, double defaultRam) =>
+        state.Models.TryGetValue(key, out ModelExecutionProfile? model) && model.QualityProfile == quality
+            ? model.Budget.MaxSystemRamPercent : defaultRam;
+
     private void SaveUnsafe(State state)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
-        string temp = _filePath + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllText(temp, JsonSerializer.Serialize(state, JsonOptions));
-        File.Move(temp, _filePath, overwrite: true);
+        bool changed = RoutingRamBudgetChanged(LoadUnsafe(), state);
+        string json = JsonSerializer.Serialize(state, JsonOptions);
+        if (_persistForTesting is not null)
+        {
+            _persistForTesting(json);
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
+            string temp = _filePath + ".tmp-" + Guid.NewGuid().ToString("N");
+            File.WriteAllText(temp, json);
+            File.Move(temp, _filePath, overwrite: true);
+        }
+        // Retire old advice after successful persistence, before exposing new values.
+        // Get() holds Gate, so a new revision never resolves using the prior cache.
+        if (changed) Interlocked.Increment(ref _routingRevision);
         _cache = state;
     }
 
