@@ -85,6 +85,72 @@ public sealed class GamingVramReleaseVerificationTests
             1, Sequence(1), () => new[] { 1 }, cts.Token, TimeSpan.FromSeconds(5), Fast));
     }
 
+    [Fact]
+    public async Task Verifier_never_probes_gpu_when_the_first_owned_check_has_already_exhausted_the_budget()
+    {
+        int ownedReads = 0, telemetryReads = 0;
+        var report = await GamingVramReleaseVerifier.VerifyAsync(1000,
+            _ => { telemetryReads++; return Task.FromResult<int?>(1); },
+            () => { ownedReads++; return new[] { 404 }; },
+            CancellationToken.None, TimeSpan.Zero);
+
+        Assert.Equal(1, ownedReads);
+        Assert.Equal(0, telemetryReads);
+        Assert.Equal(GamingVramReleaseOutcome.NotReleased, report.Outcome);
+        Assert.Null(report.AfterUsedMib);
+        Assert.Null(report.ReleasedMib);
+    }
+
+    [Fact]
+    public async Task Verifier_defers_two_gpu_samples_until_owned_processes_exit()
+    {
+        int ownedReads = 0, telemetryReads = 0;
+        var report = await GamingVramReleaseVerifier.VerifyAsync(1000,
+            _ => { Assert.True(ownedReads >= 2); telemetryReads++; return Task.FromResult<int?>(200); },
+            () => ++ownedReads == 1 ? new[] { 404 } : Array.Empty<int>(),
+            CancellationToken.None, TimeSpan.FromSeconds(2), TimeSpan.Zero);
+
+        Assert.Equal(4, ownedReads); // survivor, before each GPU read, and one final check
+        Assert.Equal(2, telemetryReads);
+        Assert.Equal(GamingVramReleaseOutcome.Verified, report.Outcome);
+        Assert.Equal(800, report.ReleasedMib);
+    }
+
+    [Fact]
+    public async Task Verifier_discards_apparent_stability_if_ownership_reappears_during_the_gpu_sample()
+    {
+        int telemetryReads = 0;
+        bool reappeared = false;
+        var report = await GamingVramReleaseVerifier.VerifyAsync(1000,
+            _ => Task.FromResult<int?>(++telemetryReads <= 2 ? 200 : 205),
+            () =>
+            {
+                if (telemetryReads != 2 || reappeared) return Array.Empty<int>();
+                reappeared = true;
+                return new[] { 404 };
+            },
+            CancellationToken.None, TimeSpan.FromSeconds(2), TimeSpan.Zero);
+
+        Assert.True(reappeared);
+        Assert.Equal(4, telemetryReads);
+        Assert.Equal(205, report.AfterUsedMib);
+        Assert.Equal(GamingVramReleaseOutcome.Verified, report.Outcome);
+    }
+
+    [Fact]
+    public async Task Verifier_rechecks_ownership_after_even_an_unavailable_final_gpu_sample()
+    {
+        int ownedReads = 0;
+        var report = await GamingVramReleaseVerifier.VerifyAsync(1000,
+            _ => Task.FromResult<int?>(null),
+            () => ++ownedReads == 1 ? Array.Empty<int>() : new[] { 404 },
+            CancellationToken.None, TimeSpan.Zero);
+
+        Assert.Equal(2, ownedReads);
+        Assert.Equal(GamingVramReleaseOutcome.NotReleased, report.Outcome);
+        Assert.Null(report.ReleasedMib);
+    }
+
     private sealed class OkInput : IInputProvider
     {
         public string Id => "vram-test-input";

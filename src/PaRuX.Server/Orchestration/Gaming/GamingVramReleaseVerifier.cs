@@ -57,25 +57,38 @@ internal static class GamingVramReleaseVerifier
         int? previous = null;
         int? last = null;
         bool settled = false;
-        IReadOnlyList<int> alive = ownedProcessesAlive();
+        IReadOnlyList<int> alive;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             alive = ownedProcessesAlive();
-            int? current = await SafeSampleAsync(sampleUsedMib, ct).ConfigureAwait(false);
-            if (current is not null)
+            if (alive.Count == 0)
             {
-                settled = previous is not null && Math.Abs(current.Value - previous.Value) <= toleranceMib;
-                previous = current;
+                int? current = await SafeSampleAsync(sampleUsedMib, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
                 last = current;
+                settled = current is int used && previous is int before
+                    && Math.Abs((long)used - before) <= toleranceMib;
+                previous = current;
+
+                if (current is null || settled || watch.Elapsed >= limit)
+                {
+                    // Confirm only a potential terminal result after the awaited
+                    // probe. Earlier reads are not evidence of present ownership.
+                    alive = ownedProcessesAlive();
+                    if (alive.Count == 0) break;
+                }
             }
-            else
+
+            if (alive.Count > 0)
             {
-                settled = false;
+                // No GPU probe can prove release while owned inference is alive.
+                // Two observations from opposite sides of its lifetime cannot
+                // prove that memory has remained stable since it stopped.
+                previous = null;
                 last = null;
+                settled = false;
             }
-            bool memoryOk = current is null || settled;
-            if (alive.Count == 0 && memoryOk) break;
             if (watch.Elapsed >= limit) break;
             await Task.Delay(step, ct).ConfigureAwait(false);
         }

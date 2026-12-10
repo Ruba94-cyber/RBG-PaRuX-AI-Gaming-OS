@@ -1,3 +1,12 @@
+## 2026-12-10 -- Defer Gaming GPU observations until owned inference has exited
+
+- This commit (base `b224a0c`) skips redundant ownership and
+  GPU probes while known owned inference remains alive. A
+  potential terminal result rechecks ownership after sampling.
+- Ten named fake-policy cases and seven plan contracts passed.
+  No physical GPU use, frame-time measurement, game or Windows
+  performance acceptance was run.
+
 ## 2026-12-10 -- Prepare bounded alternative Wan image-to-video validation profiles
 
 - This commit (base `3c31bde`) adds the explicit offline
