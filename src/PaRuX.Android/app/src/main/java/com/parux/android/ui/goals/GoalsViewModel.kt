@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.parux.android.core.AppContainer
 import com.parux.android.core.network.CreateGoalModeTaskRequestDto
 import com.parux.android.core.network.CreateGoalSpecificationRequestDto
-import com.parux.android.core.network.GoalModeTaskResponseDto
+import com.parux.android.core.network.GoalTaskBindingDto
 import com.parux.android.core.network.GoalSpecificationVersionDto
 import com.parux.android.core.network.GoalVerificationRecordDto
 import com.parux.android.core.network.PaRuXHttpClient
@@ -21,9 +21,19 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
+/** A selected task for review, not a new submission receipt. */
+data class GoalTaskSelection(
+    val id: String,
+    val binding: GoalTaskBindingDto,
+    val specification: GoalSpecificationVersionDto,
+    val role: String? = null,
+    val queuedAtSubmission: Boolean = false,
+)
+
 data class GoalsUiState(
     val latestSpecification: GoalSpecificationVersionDto? = null,
-    val latestTask: GoalModeTaskResponseDto? = null,
+    val latestTask: GoalTaskSelection? = null,
+    val reviewSession: Any? = null,
     val taskObservation: GoalTaskObservation? = null,
     val verificationRecords: List<GoalVerificationRecordDto> = emptyList(),
     val loading: Boolean = false,
@@ -47,7 +57,7 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
                 if (pairing.adopt(client)) {
                     creation?.cancel()
                     verification?.cancel()
-                    _state.value = GoalsUiState()
+                    _state.value = GoalsUiState(reviewSession = if (client == null) null else Any())
                 }
             }
         }
@@ -58,7 +68,7 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
 
     private fun publishError(error: Exception, messageId: Int) {
         val message = container.appContext.getString(messageId)
-        if ((error as? HttpException)?.code() in listOf(401, 403)) _state.value = GoalsUiState(error = message)
+        if ((error as? HttpException)?.code() in listOf(401, 403)) _state.value = GoalsUiState(error = message, reviewSession = Any())
         else _state.value = _state.value.copy(loading = false, error = message)
     }
 
@@ -108,13 +118,15 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
                 currentCoroutineContext().ensureActive()
                 if (!owns(owner)) return@launch
                 check(GoalReceiptBinding.confirmsQueuedTask(specification, task))
+                val selected = GoalTaskSelection(task.task.id, task.binding, specification, task.task.role, queuedAtSubmission = true)
                 _state.value = GoalsUiState(
                     latestSpecification = specification,
-                    latestTask = task,
+                    latestTask = selected,
+                    reviewSession = _state.value.reviewSession,
                     loading = false,
                     message = container.appContext.getString(R.string.goals_created, specification.version)
                 )
-                refreshVerification(task)
+                refreshVerification(selected)
             } catch (e: CancellationException) {
                 throw e
             } catch (error: Exception) {
@@ -128,9 +140,44 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun refreshVerification(selected: GoalModeTaskResponseDto) {
+    fun reopenTask(requestedId: String, reviewSession: Any) {
+        val owner = pairing.borrow(container.client.value) ?: return
+        if (_state.value.loading || _state.value.reviewSession !== reviewSession || !owns(owner)) return
+        if (!GoalReceiptBinding.isCanonicalTaskId(requestedId)) {
+            _state.value = _state.value.copy(error = container.appContext.getString(R.string.goals_reopen_invalid))
+            return
+        }
+        fun stillCurrent() = owns(owner) && _state.value.reviewSession === reviewSession && _state.value.loading
+        verification?.cancel()
+        _state.value = _state.value.copy(loading = true, error = null, message = null)
+        verification = viewModelScope.launch {
+            if (!stillCurrent()) return@launch
+            try {
+                val (detail, records) = GoalReceiptBinding.reviewExistingTask(requestedId, ::stillCurrent,
+                    owner.client.api::getGoalTaskDetail, owner.client.api::getGoalVerificationRecords) ?: return@launch
+                if (!stillCurrent()) return@launch
+                _state.value = GoalsUiState(
+                    latestSpecification = detail.specification,
+                    latestTask = GoalTaskSelection(requestedId, detail.binding, detail.specification),
+                    reviewSession = reviewSession,
+                    taskObservation = GoalTaskObservation.fromWire(detail.taskStatus),
+                    verificationRecords = records,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
+                if (stillCurrent()) publishError(error, when ((error as? HttpException)?.code()) {
+                    401, 403 -> R.string.goals_reopen_access_denied
+                    404 -> R.string.goals_reopen_not_found
+                    else -> R.string.goals_err_reopen
+                })
+            }
+        }
+    }
+
+    fun refreshVerification(selected: GoalTaskSelection) {
         if (_state.value.latestTask !== selected) return
-        val taskId = selected.task.id
+        val taskId = selected.id
         val owner = pairing.borrow(container.client.value) ?: return
         if (_state.value.loading || !owns(owner)) return
         fun stillCurrent() = owns(owner) && _state.value.latestTask === selected
@@ -141,14 +188,14 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
                 val detail = owner.client.api.getGoalTaskDetail(taskId)
                 currentCoroutineContext().ensureActive()
                 if (!stillCurrent()) return@launch
-                check(GoalReceiptBinding.confirmsDetail(selected, detail))
+                check(GoalReceiptBinding.confirmsDetail(taskId, selected.binding, selected.specification, detail))
                 // Status comes from the exact selected task even if its separate verification read is unavailable.
                 _state.value = _state.value.copy(taskObservation = GoalTaskObservation.fromWire(detail.taskStatus))
                 if (!stillCurrent()) return@launch
                 val records = owner.client.api.getGoalVerificationRecords(taskId)
                 currentCoroutineContext().ensureActive()
                 if (!stillCurrent()) return@launch
-                check(GoalReceiptBinding.confirmsVerification(selected, records))
+                check(GoalReceiptBinding.confirmsVerification(taskId, selected.binding, records))
                 _state.value = _state.value.copy(
                     latestSpecification = detail.specification,
                     verificationRecords = records,

@@ -521,6 +521,14 @@
     <string name="studio_workflow_started">Workflow started %1$d task(s).</string>
     <string name="studio_action_failed">PC action failed.</string>
     <string name="goals_title">Goal Mode</string>
+    <string name="goals_reopen">Reopen a goal task</string>
+    <string name="goals_reopen_caption">Paste a complete task ID previously shown by this paired PC. This only reads the goal and its verification records.</string>
+    <string name="goals_reopen_id">Complete task ID</string>
+    <string name="goals_reopen_action">Review existing task</string>
+    <string name="goals_reopen_invalid">Enter the complete 32-character task ID.</string>
+    <string name="goals_reopen_not_found">This PC did not return that exact goal task. Check the ID and the current pairing.</string>
+    <string name="goals_reopen_access_denied">This pairing was not allowed to review the goal. Check the pairing permissions on the PC.</string>
+    <string name="goals_err_reopen">The exact goal task and its verification records could not be confirmed. Nothing was started.</string>
     <string name="goals_define_done">Define done before PaRuX starts</string>
     <string name="goals_caption">Android creates the same immutable/versioned Goal Mode V2 specification used by Windows. The task still executes on the Windows workstation and Android cannot grant itself extra capabilities.</string>
     <string name="goals_criteria">Acceptance criteria · one per line</string>

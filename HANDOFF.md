@@ -1,3 +1,14 @@
+## 2026-12-10 -- Reopen one exact existing Goal task on the paired Android client
+
+- This commit (base `a12a108`) adds explicit read-only review by
+  the exact task ID on the current pairing. It validates both
+  returned bindings and cancels stale results on a pairing change.
+  Reviewed tasks do not show a new queue receipt. IDs are selectable
+  only from authorized results and are not persisted or auto-copied.
+- A focused Kotlin and Compose source slice compiled; seven new and
+  eight adjacent JUnit cases and seven plan contracts passed. Native
+  APK, Android device, Windows Core transport and pairing: NOT RUN.
+
 ## 2026-12-10 -- Compare exact adjacent saved workflow versions read-only
 
 - This commit (base `56a9c98`) adds a comparison of adjacent

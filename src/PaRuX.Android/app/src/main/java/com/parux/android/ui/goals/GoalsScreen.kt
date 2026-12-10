@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,12 +39,37 @@ fun GoalsScreen(viewModel: GoalsViewModel) {
     var goal by remember { mutableStateOf("") }
     var criteria by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("coding") }
+    val reviewSession = state.reviewSession
+    var taskId by remember(reviewSession) { mutableStateOf("") }
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.goals_title)) }) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp)) {
             if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
 
             item { ResearchScheduleSection(viewModel.researchSchedules) }
+
+            if (reviewSession != null) {
+                item {
+                    Text(stringResource(R.string.goals_reopen), style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(top = 14.dp))
+                    Text(stringResource(R.string.goals_reopen_caption), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    OutlinedTextField(
+                        value = taskId,
+                        onValueChange = { if (it.length <= 32) taskId = it },
+                        label = { Text(stringResource(R.string.goals_reopen_id)) },
+                        singleLine = true,
+                        enabled = !state.loading,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                    )
+                    TextButton(onClick = {
+                        viewModel.reopenTask(taskId, reviewSession)
+                        taskId = ""
+                    }, enabled = !state.loading && GoalReceiptBinding.isCanonicalTaskId(taskId)) {
+                        Text(stringResource(R.string.goals_reopen_action))
+                    }
+                }
+            }
 
             item {
                 Text(
@@ -150,16 +176,18 @@ fun GoalsScreen(viewModel: GoalsViewModel) {
                         Column(Modifier.padding(14.dp)) {
                             Text(stringResource(R.string.goals_windows_task), style = MaterialTheme.typography.titleSmall)
                             Text(
-                                if (state.taskObservation == null) stringResource(R.string.goals_task_at_submission)
+                                if (state.taskObservation == null && response.queuedAtSubmission) stringResource(R.string.goals_task_at_submission)
                                 else stringResource(R.string.goals_task_last_checked,
                                     stringResource(goalTaskObservationLabel(state.taskObservation))),
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(top = 4.dp)
                             )
-                            response.task.role?.let { role ->
+                            response.role?.let { role ->
                                 Text(role, style = MaterialTheme.typography.labelSmall)
                             }
-                            Text(stringResource(R.string.goals_task_id, response.task.id.take(10)), style = MaterialTheme.typography.labelSmall)
+                            SelectionContainer {
+                                Text(stringResource(R.string.goals_task_id, response.id), style = MaterialTheme.typography.labelSmall)
+                            }
                             TextButton(onClick = { viewModel.refreshVerification(response) }, enabled = !state.loading) { Text(stringResource(R.string.goals_refresh_verification)) }
                         }
                     }
