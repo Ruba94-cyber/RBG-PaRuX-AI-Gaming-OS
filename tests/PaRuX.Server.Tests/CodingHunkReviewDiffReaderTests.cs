@@ -35,6 +35,24 @@ public sealed class CodingHunkReviewDiffReaderTests
     public void Untrusted_paths_are_rejected_before_git_execution(string path) =>
         Assert.False(CodingHunkReviewDiffReader.SafePath(path));
 
+    [Theory]
+    [InlineData("src/[draft].cs")]
+    [InlineData("src/draft.cs")]
+    [InlineData("-notes.cs")]
+    public void Diff_command_passes_one_root_anchored_literal_argument(string path)
+    {
+        Assert.Equal(new[] { "--no-renames", "--unified=3", "HEAD", "--", ":(top,literal)" + path },
+            CodingHunkReviewDiffReader.ExactFileDiffArguments(path));
+        Assert.Equal(path, Assert.Single(CodingHunkReviewDiffReader.ParsePathList(path + "\0")!));
+    }
+
+    [Fact]
+    public void Literal_scope_does_not_make_an_unsafe_path_reviewable()
+    {
+        Assert.Null(CodingHunkReviewDiffReader.ExactFileDiffArguments("../[draft].cs"));
+        Assert.Null(CodingHunkReviewDiffReader.ExactFileDiffArguments(":(glob)src/[draft].cs"));
+    }
+
     [Fact]
     public void Malformed_truncated_oversized_and_duplicate_path_lists_fail_closed()
     {

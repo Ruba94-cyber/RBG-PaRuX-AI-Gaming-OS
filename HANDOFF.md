@@ -1,3 +1,14 @@
+## 2026-12-10 -- Use a literal worktree-relative path for selected-file review
+
+- This commit (base `9d45030`) asks Git for one rooted
+  literal pathspec in the existing read-only diff command.
+  A bracketed tracked filename no longer selects a second
+  file by pattern. Path, approval and write gates remain.
+- Seven explicitly named managed checks, one local synthetic
+  Git comparison and seven plan contracts passed. The old
+  Git query included a neighboring fixture file. Two sources
+  parsed. Native Git integration, WinUI and apply were NOT RUN.
+
 ## 2026-12-10 -- Use one reviewed local model on its original Core
 
 - This commit (base `9956ea9`) adds a separate owner-only

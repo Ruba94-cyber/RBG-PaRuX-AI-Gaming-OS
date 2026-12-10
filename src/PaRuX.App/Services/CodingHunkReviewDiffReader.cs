@@ -54,7 +54,8 @@ namespace PaRuX.Services
         {
             CodingHunkDiffRead Refuse(string why) =>
                 new(false, why, null, Array.Empty<CodingReviewHunk>());
-            if (!SafePath(relativePath))
+            string[]? arguments = ExactFileDiffArguments(relativePath);
+            if (arguments is null)
                 return Refuse("Select one safe, tracked file in the coding task worktree.");
             IReadOnlyList<string>? changed = await ChangedPathsAsync(worktree, ct)
                 .ConfigureAwait(false);
@@ -63,7 +64,7 @@ namespace PaRuX.Services
             if (!changed.Contains(relativePath, StringComparer.Ordinal))
                 return Refuse("The file is not a current tracked change in this task.");
             (int exit, string diff) = await CodingAgentTools.RunGitDiffAsync(
-                worktree, ct, "--no-renames", "--unified=3", "HEAD", "--", relativePath)
+                worktree, ct, arguments)
                 .ConfigureAwait(false);
             if (exit != 0 || string.IsNullOrWhiteSpace(diff) || diff.Length > MaximumDiffLength)
                 return Refuse("The selected file has no bounded text diff.");
@@ -80,6 +81,13 @@ namespace PaRuX.Services
                 return Refuse("This file has a binary, renamed, new/deleted or unsupported diff; use full-file review.");
             }
         }
+
+        internal static string[]? ExactFileDiffArguments(string relativePath) =>
+            SafePath(relativePath)
+                // "--" ends options but does not disable Git pathspec patterns.
+                // Keep brackets in ordinary tracked names literal and anchor to this worktree.
+                ? ["--no-renames", "--unified=3", "HEAD", "--", ":(top,literal)" + relativePath]
+                : null;
 
         public static bool SafePath(string? path)
         {
