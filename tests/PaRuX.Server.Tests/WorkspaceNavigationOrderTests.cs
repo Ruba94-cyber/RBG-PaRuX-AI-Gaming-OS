@@ -217,6 +217,21 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
+        public void Workspace_arrow_does_not_consume_or_remember_refused_keyboard_focus()
+        {
+            string source = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "PaRuX.App", "MainWindow.Accessibility.cs"));
+            int handler = source.IndexOf("private bool HandleWorkspaceArrowNavigation", StringComparison.Ordinal);
+            int next = source.IndexOf("private string? FindFocusedWorkspaceAutomationId", StringComparison.Ordinal);
+            Assert.True(handler >= 0 && next > handler);
+
+            string gate = source[handler..next];
+            int reveal = gate.IndexOf("targetItem.StartBringIntoView()", StringComparison.Ordinal);
+            int accepted = gate.IndexOf("if (!targetItem.Focus(FocusState.Keyboard)) return false;", StringComparison.Ordinal);
+            int remembered = gate.IndexOf("RememberWorkspaceNavigationFocus(targetAutomationId)", StringComparison.Ordinal);
+            Assert.True(reveal >= 0 && accepted > reveal && remembered > accepted);
+        }
+
+        [Fact]
         public void Simple_And_Advanced_Filtering_Keep_Relative_Order()
         {
             // Acceptance (3): Simple and Advanced filtering keep the relative order

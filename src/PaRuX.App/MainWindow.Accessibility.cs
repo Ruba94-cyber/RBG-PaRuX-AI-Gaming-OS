@@ -200,7 +200,10 @@ namespace PaRuX
             if (targetItem != null && targetItem.Visibility == Visibility.Visible)
             {
                 targetItem.StartBringIntoView();
-                targetItem.Focus(FocusState.Keyboard);
+                // A visible target can still refuse keyboard focus while the
+                // pane is being brought into view. Do not remember or consume
+                // a move that did not occur; leave normal navigation available.
+                if (!targetItem.Focus(FocusState.Keyboard)) return false;
                 RememberWorkspaceNavigationFocus(targetAutomationId);
                 return true;
             }

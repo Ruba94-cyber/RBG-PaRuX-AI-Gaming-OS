@@ -1,3 +1,13 @@
+## 2026-12-10 -- Preserve normal navigation when a sidebar target refuses focus
+
+- This commit (base `6e240f8`) preserves keyboard
+  navigation fallback when a visible sidebar target cannot
+  receive focus. A refused move is not remembered.
+- Four explicitly named extracted behavior/source checks
+  and seven plan contracts passed. The baseline consumed
+  a refused move. Two sources parsed. Native keyboard
+  reachability and 100/125/150 percent DPI were NOT RUN.
+
 ## 2026-12-10 -- Preserve direct display restore points on partial topology
 
 - This commit (base `f520703`) requires complete display
