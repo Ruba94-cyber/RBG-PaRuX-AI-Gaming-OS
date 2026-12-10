@@ -1,3 +1,16 @@
+## 2026-12-10 -- Retain quarantined archive ingress until the exact read settles
+
+- This commit (base `4ebe3a4e`) defers disposal of the
+  cancellation source and exact owned top-level or nested stream
+  while its unfinished ingress task drains. Quarantine remains
+  permanent and no replacement is launched. A borrowed solid
+  archive cannot enter the asynchronous contained read without
+  owning that lifetime. Ordinary borrowed formats stay unchanged.
+- 89 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 31 linked tests
+  and five C# syntax parses passed. Native launcher, nested
+  solid support and actual Windows decoder behavior are NOT RUN.
+
 ## 2026-12-10 -- Archive a local Chat receipt only for the exact reply
 
 - This commit (base `8dc7a7b8`) captures the completed reply

@@ -218,11 +218,15 @@ internal abstract class StreamExtractor : IDocumentExtractor
 
     public abstract void Read(Stream stream, string fileName, ExtractionSink sink);
 
+    internal virtual void ReadOwned(ArchiveSourceLifetime source, string fileName, ExtractionSink sink) =>
+        Read(source.Stream, fileName, sink);
+
     public ExtractedDocument Extract(string path, ExtractionLimits limits, CancellationToken ct)
     {
         var sink = new ExtractionSink(limits, ct);
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, FileOptions.SequentialScan);
-        Read(stream, Path.GetFileName(path), sink);
+        using var source = new ArchiveSourceLifetime(new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite, 64 * 1024, FileOptions.SequentialScan));
+        ReadOwned(source, Path.GetFileName(path), sink);
         return sink.Build(path, Name);
     }
 

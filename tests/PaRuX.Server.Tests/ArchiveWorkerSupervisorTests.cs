@@ -479,13 +479,103 @@ public sealed class ArchiveWorkerSupervisorTests
         finally { source.Finish.TrySetResult(0); }
     }
 
+    [Fact]
+    public async Task Quarantined_source_keeps_its_cancelled_token_alive_until_that_read_drains()
+    {
+        var supervisor = new ArchiveWorkerSupervisor(TimeSpan.FromMilliseconds(600), TimeSpan.FromMilliseconds(200));
+        using var source = new StalledSource();
+        var launcher = new InertLauncher((_, _, _, _) => Task.FromResult(ArchiveWorkerLaunchOutcome.RefusedCleanly));
+        var attempt = supervisor.RunFromSourceAsync(launcher, source, 6, default);
+        var work = await source.ReadToken.Task.WaitAsync(TestDeadline);
+        try
+        {
+            var result = await attempt.WaitAsync(TestDeadline);
+            Assert.Equal(ArchiveWorkerSupervisorStatus.ContainmentUnconfirmed, result.Status);
+            Assert.True(work.IsCancellationRequested);
+            Assert.True(work.WaitHandle.WaitOne(0));
+            int observed = 0;
+            using (work.Register(() => observed++)) Assert.Equal(1, observed);
+            Assert.True(source.CanRead);
+        }
+        finally { source.Finish.TrySetResult(0); }
+
+        using var proofBudget = new CancellationTokenSource(TestDeadline);
+        while (!IsDisposed(work)) await Task.Delay(10, proofBudget.Token);
+        Assert.Equal(ArchiveWorkerSupervisorStatus.ContainmentUnconfirmed,
+            (await supervisor.RunAsync(launcher, Fixture, default)).Status);
+        Assert.Equal(0, launcher.Calls);
+
+        static bool IsDisposed(CancellationToken token)
+        {
+            try { _ = token.WaitHandle; return false; }
+            catch (ObjectDisposedException) { return true; }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_owned_source_is_retired_only_after_its_exact_snapshot_settles(bool readFaults)
+    {
+        var supervisor = new ArchiveWorkerSupervisor(TimeSpan.FromMilliseconds(600), TimeSpan.FromMilliseconds(200));
+        var source = new StalledSource();
+        var launcher = new InertLauncher((_, _, _, _) => Task.FromResult(ArchiveWorkerLaunchOutcome.RefusedCleanly));
+        try
+        {
+            Task? drain;
+            using (var owner = new ArchiveSourceLifetime(source))
+            {
+                var attempt = supervisor.RunFromSourceAsync(launcher, owner.Stream, 6, default);
+                var result = await attempt.WaitAsync(TestDeadline);
+                Assert.Equal(ArchiveWorkerSupervisorStatus.ContainmentUnconfirmed, result.Status);
+                drain = result.PendingSourceRead;
+                owner.DeferUntil(drain);
+            }
+            Assert.NotNull(drain);
+            Assert.False(drain.IsCompleted);
+            Assert.False(source.Disposed.Task.IsCompleted);
+            Assert.True(source.CanRead);
+
+            var refusal = await supervisor.RunFromSourceAsync(launcher, source, 6, default);
+            Assert.Equal(ArchiveWorkerSupervisorStatus.ContainmentUnconfirmed, refusal.Status);
+            Assert.Null(refusal.PendingSourceRead);
+            Assert.Equal(0, launcher.Calls);
+
+            if (readFaults) source.Finish.TrySetException(new IOException("Synthetic read failure."));
+            else source.Finish.TrySetResult(0);
+            await source.Disposed.Task.WaitAsync(TestDeadline);
+            Assert.True(drain.IsFaulted);
+            Assert.False(source.CanRead);
+        }
+        finally { source.Finish.TrySetResult(0); }
+    }
+
+    [Fact]
+    public void Ordinary_owning_scope_disposes_on_return_without_an_ingress_task()
+    {
+        var source = new StalledSource();
+        using (var owner = new ArchiveSourceLifetime(source)) Assert.Same(source, owner.Stream);
+        Assert.True(source.Disposed.Task.IsCompleted);
+        Assert.False(source.CanRead);
+    }
+
     private sealed class StalledSource() : MemoryStream(Array.Empty<byte>(), writable: false)
     {
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource<int> Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing) Disposed.TrySetResult();
+        }
+
+        internal TaskCompletionSource<CancellationToken> ReadToken { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            ReadToken.TrySetResult(cancellationToken);
             Entered.TrySetResult();
             return new(Finish.Task); // Ordinary non-cooperative I/O fixture; no bytes or archive are decoded.
         }

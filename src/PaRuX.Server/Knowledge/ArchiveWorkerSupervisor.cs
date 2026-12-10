@@ -15,7 +15,11 @@ internal enum ArchiveWorkerSupervisorStatus { Rejected, Discarded, Published, Co
 internal sealed record ArchiveWorkerSupervisorResult(
     ArchiveWorkerSupervisorStatus Status,
     ArchiveWorkerStatus? WorkerStatus,
-    ImmutableArray<ArchiveWorkerText> Records);
+    ImmutableArray<ArchiveWorkerText> Records)
+{
+    // Exact managed ingress only; never transfers a launcher or transport task.
+    internal Task? PendingSourceRead { get; init; }
+}
 
 /// <summary>
 /// Trusted host contract, not a process launcher. One attempt may create at most one contained
@@ -85,6 +89,7 @@ internal sealed class ArchiveWorkerSupervisor
     {
         private readonly CancellationTokenSource _source = CancellationTokenSource.CreateLinkedTokenSource(deadline, caller);
         private Task? _dispatch;
+        private Task? _ingress;
         private Task? _transport;
         private Task? _drain;
 
@@ -100,14 +105,17 @@ internal sealed class ArchiveWorkerSupervisor
             ObserveLateFault(_dispatch);
         }
 
+        internal void TrackIngress(Task sourceRead) => _ingress = sourceRead;
         internal void TrackTransport(Task transport) => _transport = transport;
 
-        private Task Drain => _drain ??= (_dispatch, _transport) switch
+        private Task Drain => _drain ??= (_dispatch, _transport, _ingress) switch
         {
-            (null, null) => Task.CompletedTask,
-            ({ } dispatch, null) => dispatch,
-            (null, { } transport) => transport,
-            ({ } dispatch, { } transport) => Task.WhenAll(dispatch, transport)
+            (null, null, null) => Task.CompletedTask,
+            (null, null, { } ingress) => ingress,
+            ({ } dispatch, null, null) => dispatch,
+            (null, { } transport, null) => transport,
+            _ => Task.WhenAll(_dispatch ?? Task.CompletedTask, _transport ?? Task.CompletedTask,
+                _ingress ?? Task.CompletedTask)
         };
 
         internal async Task<bool> IsDrainedAsync(CancellationToken deadlineToken)
@@ -132,7 +140,7 @@ internal sealed class ArchiveWorkerSupervisor
             }
             else
             {
-                // A quarantined transport may still hold the token or request.
+                // Quarantined ingress or transport may still hold the token or request.
                 // Keep its source alive without blocking the supervisor; the
                 // quarantine is permanent even after this disposal runs.
                 _ = drain.ContinueWith(static (settled, source) =>
@@ -162,7 +170,9 @@ internal sealed class ArchiveWorkerSupervisor
         RunCoreAsync(launcher, requestBytes, null, requestBytes.Length, cancellationToken);
 
     // From a trusted host's already-opened read-only source. The caller owns the
-    // stream and must keep it open and not reposition it until this task returns.
+    // stream and must keep it open and not reposition it while reading. A
+    // ContainmentUnconfirmed result during ingress does not prove that reading ended;
+    // retain the stream unchanged until its exact pending read is known to have settled.
     // Portable ingress binds bytes, not source identity, format safety or containment.
     internal Task<ArchiveWorkerSupervisorResult> RunFromSourceAsync(IArchiveWorkerSupervisorLauncher launcher,
         Stream source, int length, CancellationToken cancellationToken)
@@ -192,6 +202,7 @@ internal sealed class ArchiveWorkerSupervisor
             {
                 if (!source.CanRead || source.CanWrite) return Rejected;
                 Task<ReadOnlyMemory<byte>> snapshot = ArchiveWorkerRequest.ReadSourceAsync(source, length, work.Token);
+                work.TrackIngress(snapshot);
                 try { requestBytes = await snapshot.WaitAsync(work.Token).ConfigureAwait(false); }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
                     or UnauthorizedAccessException or OperationCanceledException or NotSupportedException)
@@ -204,7 +215,7 @@ internal sealed class ArchiveWorkerSupervisor
                     // Without confirmed completion, a late reader may still hold the
                     // input buffer. Don't admit another snapshot on this instance.
                     safeToRelease = snapshot.IsCompleted;
-                    if (!safeToRelease) return Unconfirmed;
+                    if (!safeToRelease) return Unconfirmed with { PendingSourceRead = snapshot };
                     return work.IsCancellationRequested || ex is OperationCanceledException ? Discarded : Rejected;
                 }
                 if (work.IsCancellationRequested) return Discarded;

@@ -110,18 +110,23 @@ internal sealed class ArchiveExtractor : StreamExtractor
     public override void Read(Stream stream, string fileName, ExtractionSink sink) =>
         ReadInternal(stream, fileName, sink, inContainedWorker: false);
 
-    private void ReadInternal(Stream stream, string fileName, ExtractionSink sink, bool inContainedWorker)
+    internal override void ReadOwned(ArchiveSourceLifetime source, string fileName, ExtractionSink sink) =>
+        ReadInternal(source.Stream, fileName, sink, inContainedWorker: false, owner: source);
+
+    private void ReadInternal(Stream stream, string fileName, ExtractionSink sink, bool inContainedWorker,
+        ArchiveSourceLifetime? owner = null)
     {
         if (sink.ArchiveDepth == 0 && sink.Prefix == null && sink.ArchiveMemberPath.IsDefaultOrEmpty &&
             stream.CanSeek && IsSmallZipCandidate(fileName, stream.Length) && TryReadLegacySlides(stream, fileName, sink))
             return;
         if (!inContainedWorker && fileName.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) &&
-            TryHandleSolidSevenZipInContainedWorker(stream, fileName, sink))
+            TryHandleSolidSevenZipInContainedWorker(stream, fileName, sink, owner))
             return;
         ReadMembers(fileName, sink, visit => Walk(stream, fileName, sink, visit));
     }
 
-    private static bool TryHandleSolidSevenZipInContainedWorker(Stream stream, string fileName, ExtractionSink sink)
+    private static bool TryHandleSolidSevenZipInContainedWorker(Stream stream, string fileName, ExtractionSink sink,
+        ArchiveSourceLifetime? owner)
     {
         if (!stream.CanSeek) return false;
         long savedPos = stream.Position;
@@ -130,7 +135,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
         try
         {
             stream.Position = 0;
-            using IArchive archive = ArchiveFactory.OpenArchive(stream);
+            using IArchive archive = ArchiveFactory.OpenArchive(stream, new ReaderOptions { LeaveStreamOpen = true });
             if (archive is not SevenZipArchive || !archive.IsSolid)
             {
                 stream.Position = savedPos;
@@ -168,6 +173,13 @@ internal sealed class ArchiveExtractor : StreamExtractor
             return true;
         }
 
+        if (owner is null)
+        {
+            sink.Truncated = true;
+            sink.Note = Join(sink.Note, "Solid 7z contained worker requires an owned source stream.");
+            return true;
+        }
+
         string? savedPrefix = sink.Prefix;
         var savedMemberPath = sink.ArchiveMemberPath;
         try
@@ -177,6 +189,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
             ArchiveWorkerSupervisorResult result = Task.Run(() =>
                 SolidSevenZipSupervisor.RunFromSourceAsync(WindowsContainedArchiveWorkerLauncher.Shared, stream, length, sink.Ct))
                 .GetAwaiter().GetResult();
+            owner.DeferUntil(result.PendingSourceRead);
             if (result.Status == ArchiveWorkerSupervisorStatus.Published)
             {
                 var extractedMembers = new HashSet<string>(StringComparer.Ordinal);
@@ -371,7 +384,8 @@ internal sealed class ArchiveExtractor : StreamExtractor
                     return StopIfSevenZip();
                 }
             }
-            using var ms = new MemoryStream();
+            using var memberSource = new ArchiveSourceLifetime(new MemoryStream());
+            var ms = (MemoryStream)memberSource.Stream;
             bool more, continueAfterMember = true;
             using (Stream src = it.Open())
             {
@@ -439,7 +453,7 @@ internal sealed class ArchiveExtractor : StreamExtractor
                     if (!withinLimits) { legacyDocLimited++; sink.Truncated = true; }
                     else if (unsupported) legacyDocUnsupported++;
                 }
-                else (ex ?? new SourceCodeExtractor()).Read(ms, Path.GetFileName(safe), sink);
+                else (ex ?? new SourceCodeExtractor()).ReadOwned(memberSource, Path.GetFileName(safe), sink);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { failed++; }
