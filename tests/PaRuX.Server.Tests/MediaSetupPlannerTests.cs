@@ -106,6 +106,94 @@ public sealed class MediaSetupPlannerTests
         Assert.Null(step.DownloadUrl);
     }
 
+    [Theory]
+    [InlineData("image")]
+    [InlineData("edit")]
+    [InlineData("video")]
+    public void Guided_discovery_without_an_admitted_listing_never_substitutes_a_curated_transfer(string type)
+    {
+        var guided = MediaSetupPlanner.Plan(MediaCatalogue.Shipped, Hw(32, 64), Facts(), NoSpeed, type,
+            requireCurrentDiscovery: true);
+        var checkpoint = guided.Steps.Single(s => s.Id == MediaSetupPlanner.CheckpointStepIdFor(type));
+        Assert.Equal(MediaSetupStepState.Blocked, checkpoint.State);
+        Assert.Contains("Refresh the catalogue", checkpoint.Detail);
+        Assert.Null(checkpoint.DownloadUrl);
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(guided, type));
+        Assert.False(guided.Ready);
+
+        var legacy = MediaSetupPlanner.Plan(MediaCatalogue.Shipped, Hw(32, 64), Facts(), NoSpeed, type);
+        Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(legacy, type));
+    }
+
+    [Fact]
+    public void Missing_reviewed_checkpoint_refuses_guided_setup_before_any_step_is_enqueued()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-guided-no-offer-");
+        try
+        {
+            int steps = 0;
+            var internet = new InternetSettingsService(temp.FullName);
+            var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(),
+                internet: internet)
+            {
+                PlanOverride = (type, _) => MediaSetupPlanner.Plan(MediaCatalogue.Shipped, Hw(32, 64), Facts(), NoSpeed, type,
+                    requireCurrentDiscovery: true),
+                StepOverride = (_, _, _) =>
+                {
+                    Interlocked.Increment(ref steps);
+                    return Task.CompletedTask;
+                }
+            };
+            var status = service.Start("video", discover: true);
+
+            Assert.Equal("blocked", status.State);
+            Assert.Contains("No current discovery", status.Message);
+            Assert.False(service.IsBusy);
+            Assert.Equal(0, Volatile.Read(ref steps));
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("current")]
+    [InlineData("cached")]
+    [InlineData("unpinned")]
+    [InlineData("historical")]
+    public void Only_exact_current_discovery_can_issue_a_guided_checkpoint_offer(string state)
+    {
+        string sha = new('a', 64);
+        var catalogue = DiscoveredCatalogue(state == "unpinned" ? null : sha, seen:
+            state == "historical" ? DiscoveryObserved.AddDays(-1) : DiscoveryObserved);
+        var plan = MediaSetupPlanner.Plan(catalogue, Hw(24, 64), Facts(), NoSpeed,
+            allowDiscovered: state != "cached", discoveryLastSuccessUtc: DiscoveryObserved, requireCurrentDiscovery: true);
+        var checkpoint = plan.Steps.Single(s => s.Id == "image-checkpoint");
+
+        if (state == "current")
+        {
+            Assert.True(checkpoint.IsDiscovered);
+            Assert.Equal(sha, checkpoint.Sha256);
+            Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(plan, "image"));
+        }
+        else
+        {
+            Assert.Equal(MediaSetupStepState.Blocked, checkpoint.State);
+            Assert.Null(MediaSetupPlanner.CheckpointOfferToken(plan, "image"));
+            Assert.Null(checkpoint.DownloadUrl);
+            Assert.Equal(state is "cached" or "historical" ? "current-image.safetensors" : null, plan.HistoricalCheckpointName);
+        }
+    }
+
+    [Fact]
+    public void Guided_discovery_keeps_the_existing_local_standard_model_without_a_transfer_offer()
+    {
+        const string installed = "z_image_turbo_bf16.safetensors";
+        var plan = MediaSetupPlanner.Plan(MediaCatalogue.Shipped, Hw(24, 64), Facts(true, true, installed), NoSpeed,
+            requireCurrentDiscovery: true);
+        Assert.True(plan.Ready);
+        Assert.Equal(installed, plan.Steps.Single(s => s.Id == "image-checkpoint").FileName);
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(plan, "image"));
+    }
+
     [Fact]
     public void Fresh_verified_discovery_precedes_the_seed_and_pins_the_exact_publisher_file()
     {

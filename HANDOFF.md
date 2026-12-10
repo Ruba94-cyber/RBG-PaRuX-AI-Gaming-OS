@@ -1,3 +1,13 @@
+## 2026-12-10 -- Keep guided media setup on the exact current discovery offer
+
+- This commit (base `3f2412a`) leaves retained listings historical
+  and refuses setup if there is no exact usable Standard model.
+  No transfer token or engine staging is issued for that case.
+  Explicit legacy/manual catalogue routes are unchanged.
+- Twenty-three named direct Roslyn cases and seven plan contracts
+  passed. Live discovery, network, download, runtime and desktop
+  setup: NOT RUN.
+
 ## 2026-12-10 -- Explain each signature-verified executor dispatch observation
 
 - This commit (base `5d42715`) adds ordinal-only details to the

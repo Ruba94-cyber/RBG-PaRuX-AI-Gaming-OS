@@ -253,10 +253,12 @@ internal static class MediaSetupPlanner
     internal const string SpeechLicense = "Apache-2.0 (Kokoro), CC-BY-4.0 (Parakeet), BSD-3 (PyTorch)";
 
     internal static MediaSetupPlan Plan(
-        MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type = "image", bool allowDiscovered = false, DateTime? discoveryLastSuccessUtc = null)
+        MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds,
+        string type = "image", bool allowDiscovered = false, DateTime? discoveryLastSuccessUtc = null,
+        bool requireCurrentDiscovery = false)
     {
         MediaSetupStep checkpoint = CheckpointStep(catalogue, hw, facts, lastJobSeconds, type,
-            allowDiscovered, discoveryLastSuccessUtc, out MediaCatalogueVariant? historicalCheckpoint);
+            allowDiscovered, discoveryLastSuccessUtc, requireCurrentDiscovery, out MediaCatalogueVariant? historicalCheckpoint);
         var steps = new List<MediaSetupStep>
         {
             facts.ComfyInstalled
@@ -314,7 +316,7 @@ internal static class MediaSetupPlanner
 
     private static MediaSetupStep CheckpointStep(
         MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type, bool allowDiscovered,
-        DateTime? batchObservedUtc, out MediaCatalogueVariant? historicalCheckpoint)
+        DateTime? batchObservedUtc, bool requireCurrentDiscovery, out MediaCatalogueVariant? historicalCheckpoint)
     {
         historicalCheckpoint = null;
         string title = type switch { "video" => "Video model", "edit" => "Image editing model", _ => "Image model" };
@@ -348,12 +350,22 @@ internal static class MediaSetupPlanner
                 v.Variant.Discovery?.LastObservedUtc is { Kind: DateTimeKind.Utc } seen
                 && seen != default && seen <= batch), "standard")?.Variant;
         }
-        pick ??= selection.Ranked.FirstOrDefault(v =>
-            !v.Variant.IsDiscovered && v.Variant.Lane == "standard" && v.AutomaticCandidate && v.Variant.ListingVerified && !v.Variant.Bundled
-            && v.Variant.DownloadUrl is not null && VerifiedDownload.IsValidSha256(v.Variant.Sha256));
+        // The curated catalogue stays available to explicit/legacy setup. A
+        // discovery-first review cannot substitute its seed for a missing or
+        // ineligible current publisher offer.
+        if (pick is null && !requireCurrentDiscovery)
+            pick = selection.Ranked.FirstOrDefault(v =>
+                !v.Variant.IsDiscovered && v.Variant.Lane == "standard" && v.AutomaticCandidate && v.Variant.ListingVerified && !v.Variant.Bundled
+                && v.Variant.DownloadUrl is not null && VerifiedDownload.IsValidSha256(v.Variant.Sha256));
         if (pick is null)
-            return new(checkpointId, title, MediaSetupStepState.Blocked, 0,
-                $"No Standard {type} model is eligible for guided setup. {selection.Explanation}");
+        {
+            string reason = !requireCurrentDiscovery
+                ? $"No Standard {type} model is eligible for guided setup. {selection.Explanation}"
+                : !allowDiscovered || batchObservedUtc is null
+                    ? "No current discovery can be used. Refresh the catalogue when Internet access is permitted, or review models manually in Model Hub."
+                    : "No file in the current discovery meets the Standard setup checks for this PC. Review the catalogue in Model Hub.";
+            return new(checkpointId, title, MediaSetupStepState.Blocked, 0, reason);
+        }
 
         var chosen = pick.Variant;
         string? download = chosen.IsDiscovered

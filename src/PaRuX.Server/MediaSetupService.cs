@@ -121,7 +121,7 @@ public sealed class MediaSetupService
                     snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable),
                 checkpoint, stamp);
         }
-        if (type != "speech") return CurrentPlan(type, discover);
+        if (type != "speech") return CurrentPlan(type, discover, _internet.GetEnabled);
         SpeechEngineStatus engine = ReadSpeechStatus(freshSpeech);
         return MediaSetupPlanner.PlanSpeech(engine.SttInstalled, engine.TtsInstalled);
     }
@@ -180,7 +180,7 @@ public sealed class MediaSetupService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    internal static MediaSetupPlan CurrentPlan(string type = "image", bool discover = false)
+    internal static MediaSetupPlan CurrentPlan(string type = "image", bool discover = false, Func<bool>? internetEnabled = null)
     {
         var (hw, _, _) = MediaCatalogueLive.DetectHardware();
         MediaCatalogue catalogue = MediaCatalogue.Shipped;
@@ -193,12 +193,12 @@ public sealed class MediaSetupService
             {
                 lastSuccess = observed;
                 catalogue = snapshot.Catalogue;
-                usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status);
+                usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, internetEnabled: internetEnabled);
             }
         }
         MediaSetupFacts facts = ReadFacts(type);
         return MediaSetupPlanner.Plan(catalogue, hw, facts,
-            MediaCatalogueLive.NoVerifiedJobTiming, type, usable, lastSuccess);
+            MediaCatalogueLive.NoVerifiedJobTiming, type, usable, lastSuccess, requireCurrentDiscovery: discover);
     }
 
     internal static string NormalizeType(string? type) => type is "video" or "edit" or "speech" or "3d" or "music" or "cutout" ? type : "image";
@@ -323,6 +323,14 @@ public sealed class MediaSetupService
             verifyOnly && type == "music" ? current?.CompanionInventoryStamp : null,
             supportsComfy ? currentEpoch : CancellationToken.None, prior);
         if (verifyOnly && !CanVerifyOnly(current!, type)) return InventoryChanged();
+        if (discoverSetup && !verifyOnly && type is ("image" or "edit" or "video")
+            && current?.Steps.FirstOrDefault(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type)
+                && step.State == MediaSetupStepState.Blocked) is { } blockedCheckpoint)
+        {
+            // A missing admitted model is not a request to stage the engine or
+            // assistant. Refuse before the setup can enter the worker queue.
+            return new MediaSetupStatus { State = "blocked", Message = blockedCheckpoint.Detail };
+        }
         if (current?.Steps.FirstOrDefault(step => RequiresInternetEpoch(request, step)) is not null
             && !IsCurrentInternetEpoch(request))
             return new MediaSetupStatus { State = "failed", Message = InternetRevokedMessage };
