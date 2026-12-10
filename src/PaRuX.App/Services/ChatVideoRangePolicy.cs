@@ -30,6 +30,15 @@ internal static class ChatVideoRangePolicy
             : new(position, duration, 0, (int)Math.Min(height, (uint)MaximumFrameDimension));
     }
 
+    internal static ChatVideoFrameRequest? ResolveFrameAtMark(TimeSpan duration, TimeSpan playhead, string? mark,
+        uint width, uint height)
+    {
+        if (string.IsNullOrEmpty(mark)) return ResolveFrame(duration, playhead, width, height);
+        // The frame field is independent of the clip bounds. Invalid explicit input
+        // is not a request to save the different frame currently at the playhead.
+        return ParseMark(mark) is { } position ? ResolveFrame(duration, position, width, height) : null;
+    }
+
     internal static bool MatchesFrameTimeline(ChatVideoFrameRequest request, TimeSpan actualDuration) =>
         SupportsDuration(request.Duration) && SupportsDuration(actualDuration)
         && Math.Abs((actualDuration - request.Duration).TotalMilliseconds) <= 150

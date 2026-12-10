@@ -1,3 +1,14 @@
+## 2026-12-10 -- Save a Chat video frame from an explicit timeline position
+
+- This commit (base `ca83bfe`) adds an optional exact millisecond
+  position to the existing frame-copy action. It neither seeks the
+  preview nor changes clip bounds. Invalid explicit input cannot
+  capture a different playhead frame. The existing bounded extractor,
+  local attachment ownership and separate PNG save remain unchanged.
+- Thirteen explicitly named timeline and existing frame/clip regression
+  cases and seven plan contracts passed. Native WinUI, video decoding
+  and frame export: NOT RUN. The original source is not modified.
+
 ## 2026-12-10 -- Keep single-repository review bound to the reviewed destination
 
 - This commit (base `325387f`) links the exact card selection and

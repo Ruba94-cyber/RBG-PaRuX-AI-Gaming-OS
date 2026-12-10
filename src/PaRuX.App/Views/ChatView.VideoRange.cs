@@ -114,6 +114,15 @@ public sealed partial class ChatView
             Grid.SetColumn(endColumn, 1);
             marks.Children.Add(startColumn);
             marks.Children.Add(endColumn);
+            var frameField = new TextBox
+            {
+                Header = T("Frame position (seconds, optional)", "Posizione del fotogramma (secondi, facoltativa)"),
+                PlaceholderText = T("Empty uses the current position", "Vuoto usa la posizione corrente"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(frameField, "Chat_VideoRange_FrameSeconds");
+            AutomationProperties.SetHelpText(frameField, T("Save the nearest frame before the end. This does not change the clip bounds.",
+                "Salva il fotogramma più vicino prima della fine. Non cambia l’intervallo della clip."));
             var removeAudio = new CheckBox
             {
                 Content = T("Remove audio from the clip copy", "Rimuovi l’audio dalla copia della clip"),
@@ -126,6 +135,7 @@ public sealed partial class ChatView
             content.Children.Add(toolbar);
             content.Children.Add(marks);
             content.Children.Add(removeAudio);
+            content.Children.Add(frameField);
             content.Children.Add(status);
 
             TimeSpan duration = TimeSpan.Zero;
@@ -140,7 +150,7 @@ public sealed partial class ChatView
                 Content = new ScrollViewer { Content = content, MaxHeight = 490 },
                 PrimaryButtonText = T("Save clip copy", "Salva copia clip"),
                 IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
-                SecondaryButtonText = T("Save current frame", "Salva fotogramma corrente"),
+                SecondaryButtonText = T("Save frame copy", "Salva copia fotogramma"),
                 IsSecondaryButtonEnabled = false, DefaultButton = ContentDialogButton.Close
             };
             AutomationProperties.SetAutomationId(dialog, "Chat_VideoRange_Dialog");
@@ -166,8 +176,8 @@ public sealed partial class ChatView
                 if (frameToSave is null)
                 {
                     args.Cancel = true;
-                    status.Text = T("Choose a video position before the end to save a frame.",
-                        "Scegli una posizione prima della fine del video per salvare un fotogramma.");
+                    status.Text = T("Choose a position before the end, or type valid seconds in the frame field.",
+                        "Scegli una posizione prima della fine oppure inserisci secondi validi nel campo fotogramma.");
                 }
             };
             ContentDialogResult choice;
@@ -175,6 +185,11 @@ public sealed partial class ChatView
             last.Click += (_, _) => Mark(start: false);
             startField.TextChanged += (_, _) => ReviewMarks();
             endField.TextChanged += (_, _) => ReviewMarks();
+            frameField.TextChanged += (_, _) =>
+            {
+                if (!closed && !release && !GamingManager.Current.IsActive && StillInChat())
+                    RefreshFrameButton();
+            };
             seekStart.Click += (_, _) => SeekToMark(startField.Text);
             seekEnd.Click += (_, _) => SeekToMark(endField.Text);
             play.Click += (_, _) =>
@@ -191,8 +206,8 @@ public sealed partial class ChatView
                 duration = player.PlaybackSession.NaturalDuration;
                 bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
                 first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = supported;
-                dialog.IsSecondaryButtonEnabled = canExportSource && CanSaveCopy()
-                    && CaptureFrameRequest() is not null;
+                frameField.IsEnabled = supported && canExportSource;
+                RefreshFrameButton();
                 RefreshSeekButtons();
                 status.Text = supported
                     ? T("Mark the start and end in the player or type seconds (up to three decimals). The file is not changed.",
@@ -207,7 +222,7 @@ public sealed partial class ChatView
                 duration = TimeSpan.Zero;
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
-                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = false;
+                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
             });
@@ -253,9 +268,12 @@ public sealed partial class ChatView
                 && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
                 await ExportChatVideoFrameAsync(owner, attachment, selectedPath, file, frame);
 
-            ChatVideoFrameRequest? CaptureFrameRequest() => ChatVideoRangePolicy.ResolveFrame(duration,
-                player.PlaybackSession.Position, player.PlaybackSession.NaturalVideoWidth,
+            ChatVideoFrameRequest? CaptureFrameRequest() => ChatVideoRangePolicy.ResolveFrameAtMark(duration,
+                player.PlaybackSession.Position, frameField.Text, player.PlaybackSession.NaturalVideoWidth,
                 player.PlaybackSession.NaturalVideoHeight);
+
+            void RefreshFrameButton() =>
+                dialog.IsSecondaryButtonEnabled = frameField.IsEnabled && CanSaveCopy() && CaptureFrameRequest() is not null;
 
             void Mark(bool start)
             {
@@ -322,7 +340,7 @@ public sealed partial class ChatView
                 try { player.Source = null; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
-                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = false;
+                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)
                     status.Text = T("Video preview stopped. Reopen it to continue.",
