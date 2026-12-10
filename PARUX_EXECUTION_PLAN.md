@@ -127,6 +127,20 @@ The code exists and its automated tests pass; the real check needs the owner, ha
 | Xbox Game Bar | The opt-in HKCU block keeps a restore point when an attempted rollback is incomplete or a registry value cannot be read. Gaming Settings distinguishes a recorded restore point from observing all four settings at the requested values, without writing or moving the journal during a status read. Verify the actual Guide/Xbox control and session recovery on Windows; Win+G is not blocked. Playnite routing, TV and controller profiles are unchanged. |
 | Competitive backlog | The PARTIAL rows of the table below |
 
+### Acceptance gates for held Windows work
+
+The following checks are NOT RUN. A managed prototype or fixture is not evidence
+that the production feature works. Do not enable or promote these paths before
+their stated acceptance, and do not reuse an unrelated device result.
+
+| Held change | Required evidence before integration or enablement |
+|---|---|
+| Local MP4 two-range editing | Use a private synthetic red/blue source on an ordinary local Windows device, not a user video. Verify the output file's identity survives native encoding, that the verified open handle can publish without replacement, and that a collision/admission loss cannot publish or delete unrelated bytes. Independently inspect segment order and audio/mute instead of inferring either from duration. Keep the existing one-range editor available. |
+| Managed grouped-dataset save | Preview remains read-only. Prove exact preview/source binding, complete bounded input, integrity of all staged leaves through one same-volume no-replace directory publication, and no partial visible package or modification of earlier outputs after collision, cancellation or failure. Use synthetic groups only. |
+| Partial multi-repository full-file apply | Keep rejecting exclusions until an explicit exact repository-and-file manifest, literal tracked modifications, current authority leases and exact patch bytes agree. Verify same relative names in distinct repositories, stale/ambiguous refusal and exact rollback/recovery without touching unselected files. Existing explicit whole-set apply is separate. |
+| Passive 4B idle retirement | A quiet or unknown slot sample and a freshly looked-up PID do not prove exact idle ownership. Require admitted runtime identity, an admission fence or verified runtime-native idle behavior, cleanup of only the exact owned instance, and same-device before/after VRAM proof. Do not use another process or a busy Gaming transition as evidence of a release. |
+| Developer-browser OS network confinement | Browser response evidence does not establish OS isolation. A strict path needs independently demonstrated native confinement of the exact owned browser and its descendants, with a supported control channel that does not require weakening the network boundary. Normal browser startup and application-level flags are not fallback proof. |
+
 ## 4. Not implemented (MISSING)
 
 1. Security: unconditional server-side signature/provenance enforcement and independent event-level effect receipts (UAI-07; worker, direct Chat agent and returned bare-launch dispatch observations tracked in section 3); OS-level egress confinement of the browser

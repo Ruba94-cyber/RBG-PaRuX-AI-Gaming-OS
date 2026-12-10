@@ -1,3 +1,14 @@
+## 2026-12-10 -- Keep exact Windows acceptance criteria for held changes
+
+- This plan-only commit (base `c2092a88`) records why
+  two-range MP4 editing, grouped dataset saving, selected
+  multi-repository apply, passive 4B retirement and operating-
+  system browser confinement cannot be promoted from managed
+  checks alone. No held candidate is installed or enabled.
+- Seven exact Release plan contracts passed, zero failed or
+  skipped. All added acceptance checks remain NOT RUN; no
+  new production code, process, runtime or permission change.
+
 ## 2026-12-10 -- Retain known index entries on metadata observation failure
 
 - This commit (base `43b19e2c`) preserves the exact previously
