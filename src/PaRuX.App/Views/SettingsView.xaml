@@ -1330,6 +1330,9 @@
                         <TextBlock TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}"
                             Text="While PaRuX is open, a newly connected selected TV can start Playnite Fullscreen if no game or Playnite session is active. Playnite uses its own monitor and theme settings."
                             loc:Loc.ItText="Quando PaRuX è aperto, il collegamento di una TV selezionata può avviare Playnite a schermo intero se non è in corso un gioco o una sessione Playnite. Playnite usa le proprie impostazioni per monitor e tema." />
+                        <TextBlock x:Name="ConsoleTvConnectionReadinessText" TextWrapping="Wrap"
+                            AutomationProperties.AutomationId="Settings_ConsoleDisplays_TvConnectionReadiness_Text"
+                            Style="{StaticResource PaRuXCaptionTextStyle}" />
                         <ComboBox x:Name="ConsoleStartWithoutTvCombo" MinWidth="320"
                             Header="When PaRuX starts (also at sign-in) and no chosen TV is connected, the window" loc:Loc.ItHeader="Quando PaRuX parte (anche all'accesso) e nessuna TV scelta è collegata, la finestra"
                             AutomationProperties.AutomationId="Settings_ConsoleDisplays_StartWithoutTv_Combo"

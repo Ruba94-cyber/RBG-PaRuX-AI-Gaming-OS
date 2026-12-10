@@ -54,7 +54,11 @@ public sealed partial class SettingsView
         var data = SettingsStore.Current.Data;
         bool before = data.ConsoleStartOnTvConnection;
         data.ConsoleStartOnTvConnection = ConsoleStartOnTvConnectionSwitch.IsOn;
-        if (SettingsStore.Current.TrySave()) return;
+        if (SettingsStore.Current.TrySave())
+        {
+            RenderTvConnectionReadiness();
+            return;
+        }
         data.ConsoleStartOnTvConnection = before;
         _syncingOwnedGameRouteSwitch = true;
         try { ConsoleStartOnTvConnectionSwitch.IsOn = before; }
@@ -203,6 +207,16 @@ public sealed partial class SettingsView
     }
 
     private GamingDisplaySnapshotDto? _lastConsoleDisplaySnapshot;
+    // A failed/partial refresh must not borrow the previous routable snapshot
+    // when it describes the last Settings read.
+    private GamingDisplaySnapshotDto? _tvConnectionReadinessSnapshot;
+
+    private void RenderTvConnectionReadiness()
+    {
+        var settings = SettingsStore.Current.Data;
+        ConsoleTvConnectionReadinessText.Text = ConsoleModeReadiness.DescribeTvConnectionPrerequisite(
+            settings.ConsoleStartOnTvConnection, settings.ConsoleTvs, _tvConnectionReadinessSnapshot, TvT);
+    }
 
     /// <summary>"Use the current monitor as TV": the primary connected monitor is remembered and selected. Nothing in Windows changes.</summary>
     private async void ConsoleDisplaysUseCurrent_Click(object sender, RoutedEventArgs e)
@@ -305,6 +319,8 @@ public sealed partial class SettingsView
         _ = RefreshConsolePowerPlansAsync();
         int version = ++_consoleDisplayRefreshVersion;
         ConsoleDisplaysRefresh.IsEnabled = false;
+        _tvConnectionReadinessSnapshot = null;
+        RenderTvConnectionReadiness();
         ConsoleDisplaysStatus.Text = TvT("Detecting connected screens…", "Rilevamento schermi collegati…");
         try
         {
@@ -321,6 +337,7 @@ public sealed partial class SettingsView
             }
 
             GamingDisplaySnapshotDto snapshot = reply.Value;
+            _tvConnectionReadinessSnapshot = snapshot;
             _lastConsoleDisplaySnapshot = snapshot;
             // Remember what is connected and bring the older single-target fields in line with the selected TVs.
             if (ConsoleTvSettingsSync.Apply(SettingsStore.Current.Data, snapshot, ConsoleTvSimulation.Mode.Off, DateTime.UtcNow, out _))
@@ -337,7 +354,10 @@ public sealed partial class SettingsView
         finally
         {
             if (version == _consoleDisplayRefreshVersion)
+            {
                 ConsoleDisplaysRefresh.IsEnabled = true;
+                RenderTvConnectionReadiness();
+            }
         }
     }
 
@@ -346,6 +366,7 @@ public sealed partial class SettingsView
         ConsoleDisplaysList.Children.Clear();
         var settings = SettingsStore.Current.Data;
         settings.ConsoleTvs = ConsoleTvRegistry.Sanitize(settings.ConsoleTvs);
+        RenderTvConnectionReadiness();
         bool live = snapshot is { Supported: true };
         ConsoleTvSimulation.Mode simulation = ConsoleTvSimulation.FromEnvironment();
         var connectedTvs = ConsoleTvRegistry.ConnectedTvs(settings.ConsoleTvs, snapshot, ConsoleTvSimulation.Mode.Off);
@@ -354,6 +375,9 @@ public sealed partial class SettingsView
         string state = selectedCount == 0
             ? TvT("No TV chosen. Console opens on the current screen and starts normally.",
                 "Nessuna TV scelta. La Console si apre sullo schermo attuale e parte normalmente.")
+            : snapshot is { InventoryIncomplete: true }
+                ? TvT("The display list is incomplete. Connection status for the selected TVs is not confirmed.",
+                    "L’elenco schermi è incompleto. Il collegamento delle TV selezionate non è confermato.")
             : live && connectedTvs.Count > 0
                 ? TvT("Chosen TVs connected now: ", "TV scelte collegate adesso: ") +
                     string.Join(", ", connectedTvs.Select(ConsoleTvRegistry.DisplayName))

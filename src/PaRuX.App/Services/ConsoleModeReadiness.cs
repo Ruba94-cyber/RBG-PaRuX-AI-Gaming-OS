@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services
@@ -78,6 +79,50 @@ namespace PaRuX.Services
             launch is { Ok: true, Mode: PlayniteModes.Desktop, Outcome: "started" or "already-running" }
                 ? ConsolePlayniteStartResult.DesktopFallback
                 : ConsolePlayniteStartResult.Unavailable;
+
+        /// <summary>Inspect the last topology supplied to Settings, not the live connection gate or a launch test.</summary>
+        public static string DescribeTvConnectionPrerequisite(bool enabled, IEnumerable<ConsoleTvEntry?>? choices,
+            GamingDisplaySnapshotDto? snapshot, Func<string, string, string> t)
+        {
+            if (!enabled)
+                return t("Open Playnite on TV connection is off. This is separate from TV mode at app startup.",
+                    "L’apertura di Playnite al collegamento della TV è disattivata. È distinta dalla modalità TV all’avvio.");
+            var selected = ConsoleTvRegistry.Sanitize(choices).Where(e => e.Selected).ToArray();
+            if (selected.Length == 0)
+                return t("Choose a TV below before using automatic opening on connection.",
+                    "Scegli una TV qui sotto prima di usare l’apertura automatica al collegamento.");
+            var exact = selected.Where(e => PlayniteTvConnectionGate.IsStrongDisplayId(e.StableId)).ToArray();
+            if (exact.Length == 0)
+                return t("The saved choice has no verified hardware identity for automatic connection. Detect displays and select the TV again if Windows exposes its identity.",
+                    "La scelta salvata non ha un’identità hardware verificata per l’apertura al collegamento. Rileva gli schermi e riseleziona la TV se Windows ne espone l’identità.");
+
+            string unavailable = t("The last display reading could not confirm the TV connection. Use Detect connected displays to check again.",
+                "L’ultima lettura degli schermi non ha potuto confermare il collegamento della TV. Usa Rileva schermi collegati per ricontrollare.");
+            if (snapshot is not { Supported: true, InventoryIncomplete: false, Displays: { } displays }
+                || displays.Any(d => d is null)) return unavailable;
+            var active = displays.Where(d => d.Width > 0 && d.Height > 0).ToArray();
+            if (active.Length == 0 || active.Any(d => !ConsoleDisplaySelectionPolicy.ValidDisplayId(d.DisplayId))
+                || active.GroupBy(d => d.DisplayId, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
+                return unavailable;
+
+            bool matched = false;
+            foreach (var choice in exact)
+            {
+                var same = active.Where(d => StringComparer.OrdinalIgnoreCase.Equals(d.StableId, choice.StableId)).Take(2).ToArray();
+                if (same.Length > 1) return unavailable;
+                if (same is [var display])
+                    matched |= PlayniteTvConnectionGate.Matches(snapshot, new(display.DisplayId, choice.StableId));
+                else if (active.Any(d => StringComparer.OrdinalIgnoreCase.Equals(d.DisplayId, choice.LastDisplayId)
+                    && !PlayniteTvConnectionGate.IsStrongDisplayId(d.StableId)))
+                    return unavailable; // An active alias without identity does not prove disconnection.
+            }
+
+            return matched
+                ? t("A selected TV matched its exact hardware identity in the last reading. An existing connection by itself does not trigger a new opening. Playnite was not tested.",
+                    "Una TV selezionata corrispondeva alla sua identità hardware nell’ultima lettura. Una TV già collegata, da sola, non provoca una nuova apertura. Playnite non è stato provato.")
+                : t("No TV with the saved exact identity appeared in the last reading. Automatic opening is checked on a new connection. Playnite was not tested.",
+                    "Nell’ultima lettura non è comparsa alcuna TV con l’identità esatta salvata. L’apertura automatica viene controllata a un nuovo collegamento. Playnite non è stato provato.");
+        }
 
         /// <summary>The one-button test needs a Playnite with the Fullscreen executable that the owner has not skipped.</summary>
         public static bool CanTest(PlayniteComponentDto component) =>

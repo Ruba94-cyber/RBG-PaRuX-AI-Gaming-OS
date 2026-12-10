@@ -1,3 +1,12 @@
+## 2026-12-10 -- Explain Playnite hot-plug readiness separately from TV startup
+
+- This commit (base `8184b00`) distinguishes the two intended
+  TV flows in Console Settings using the most recent exact
+  topology observation. A fallback same-model label does not
+  turn incomplete evidence into a confirmed selected TV.
+- Eleven named local presenter/source cases and seven plan
+  contracts passed. Native TV, Playnite and hot-plug: NOT RUN.
+
 ## 2026-12-10 -- Preserve the exact reviewed desktop resume row
 
 - This commit (base `1749375`) holds the saved source, digest and

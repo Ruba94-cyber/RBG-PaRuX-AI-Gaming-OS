@@ -15,6 +15,88 @@ public sealed class ConsoleModeReadinessTests
 
     private static string T(string en, string it) => en;
 
+    private const string TvId = "ABC1234-010203040506";
+    private const string Alias = "display:fixture";
+
+    private static ConsoleTvEntry ChosenTv(string stable = TvId) => new()
+    {
+        Selected = true, StableId = stable, LastDisplayId = Alias, MonitorCode = "ABC1234", Name = "Synthetic TV"
+    };
+
+    private static GamingDisplayModeDto Screen(string? stable = TvId, string alias = Alias) =>
+        new(alias, true, 0, 0, 1920, 1080, 60) { StableId = stable, MonitorCode = "ABC1234" };
+
+    [Fact]
+    public void TV_connection_notice_distinguishes_the_preference_selection_and_missing_identity()
+    {
+        var complete = new GamingDisplaySnapshotDto(true, "", [Screen()]);
+        Assert.Contains("off. This is separate from TV mode at app startup",
+            ConsoleModeReadiness.DescribeTvConnectionPrerequisite(false, [ChosenTv()], complete, T));
+        Assert.Contains("Choose a TV",
+            ConsoleModeReadiness.DescribeTvConnectionPrerequisite(true, [], complete, T));
+        Assert.Contains("no verified hardware identity",
+            ConsoleModeReadiness.DescribeTvConnectionPrerequisite(true, [ChosenTv("win:display:fixture")], complete, T));
+    }
+
+    [Fact]
+    public void TV_connection_notice_requires_exact_presence_without_same_model_fallback_or_a_launch_claim()
+    {
+        var complete = new GamingDisplaySnapshotDto(true, "", [Screen(TvId, "display:newport")]);
+        string exact = ConsoleModeReadiness.DescribeTvConnectionPrerequisite(true, [ChosenTv()], complete, T);
+        Assert.Contains("matched its exact hardware identity in the last reading", exact);
+        Assert.Contains("existing connection by itself does not trigger", exact);
+        Assert.Contains("Playnite was not tested", exact);
+        string italian = ConsoleModeReadiness.DescribeTvConnectionPrerequisite(true, [ChosenTv()], complete, (_, it) => it);
+        Assert.Contains("Playnite non è stato provato", italian);
+        Assert.DoesNotContain(TvId, exact);
+
+        var sameModel = complete with { Displays = [Screen("ABC1234-aabbccddeeff")] };
+        Assert.Contains("No TV with the saved exact identity appeared",
+            ConsoleModeReadiness.DescribeTvConnectionPrerequisite(true, [ChosenTv()], sameModel, T));
+    }
+
+    [Theory]
+    [InlineData("unavailable")]
+    [InlineData("partial")]
+    [InlineData("duplicate-alias")]
+    [InlineData("duplicate-hardware")]
+    [InlineData("active-alias-without-identity")]
+    public void TV_connection_notice_leaves_ambiguous_evidence_unconfirmed(string observation)
+    {
+        GamingDisplaySnapshotDto? topology = observation switch
+        {
+            "unavailable" => null,
+            "partial" => new(true, "", [Screen()]) { InventoryIncomplete = true },
+            "duplicate-alias" => new(true, "", [Screen(), Screen("ABC1234-aabbccddeeff")]),
+            "duplicate-hardware" => new(true, "", [Screen(), Screen(TvId, "display:other")]),
+            _ => new(true, "", [Screen(stable: null)])
+        };
+        string actual = ConsoleModeReadiness.DescribeTvConnectionPrerequisite(true, [ChosenTv()], topology, T);
+        Assert.Contains("could not confirm the TV connection", actual);
+        Assert.DoesNotContain("matched its exact hardware identity", actual);
+        Assert.DoesNotContain("No TV with the saved exact identity", actual);
+    }
+
+    [Fact]
+    public void TV_connection_notice_uses_only_the_latest_settings_observation_not_the_routing_cache()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "SettingsView.ConsoleDisplays.cs"));
+        int render = view.IndexOf("private void RenderTvConnectionReadiness()", StringComparison.Ordinal);
+        int next = view.IndexOf("ConsoleDisplaysUseCurrent_Click", render, StringComparison.Ordinal);
+        Assert.True(render >= 0 && next > render);
+        var notice = view[render..next];
+        Assert.Contains("_tvConnectionReadinessSnapshot", notice);
+        Assert.DoesNotContain("_lastConsoleDisplaySnapshot", notice);
+        Assert.DoesNotContain("GetDisplayTopologyAsync", notice);
+        Assert.DoesNotContain("SettingsStore.Current.Save", notice);
+        Assert.Contains("_tvConnectionReadinessSnapshot = null;", view);
+        Assert.Contains("_tvConnectionReadinessSnapshot = snapshot;", view);
+        Assert.Contains("Connection status for the selected TVs is not confirmed.", view);
+    }
+
     [Fact]
     public void Console_start_uses_optional_Playnite_and_never_assumes_it_is_installed()
     {
