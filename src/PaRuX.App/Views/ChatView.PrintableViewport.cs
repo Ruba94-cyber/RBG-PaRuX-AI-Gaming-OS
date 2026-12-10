@@ -415,8 +415,9 @@ public sealed partial class ChatView
     private static (PrintableStlViewport Scene, string Sha256) ReadGeneratedViewport(string localPath, CancellationToken ct)
     {
         byte[] bytes = PrintableStlViewport.ReadGeneratedBytes(AppPaths.GeneratedModelsDir, localPath, ct);
-        var scene = PrintableStlViewport.Read(bytes);
+        var scene = PrintableStlViewport.Read(bytes, ct);
+        string digest = Convert.ToHexString(SHA256.HashData(bytes));
         ct.ThrowIfCancellationRequested();
-        return (scene, Convert.ToHexString(SHA256.HashData(bytes)));
+        return (scene, digest);
     }
 }

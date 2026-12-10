@@ -7,6 +7,53 @@ namespace PaRuX.Server.Tests;
 
 public sealed class PrintableStlViewportTests
 {
+    [Fact]
+    public void Preview_read_cancels_after_one_bounded_read_without_probing_the_tail()
+    {
+        using var cts = new CancellationTokenSource();
+        using var stream = new CancelOnReadStream(cts);
+        var failure = Assert.Throws<OperationCanceledException>(() =>
+            PrintableStlViewport.ReadPreviewBytes(stream, 256 * 1024, cts.Token));
+        Assert.Equal(cts.Token, failure.CancellationToken);
+        Assert.Equal(1, stream.Reads);
+        Assert.InRange(stream.Offered, 1, 64 * 1024);
+    }
+
+    [Fact]
+    public void Preview_read_keeps_exact_bytes_and_refuses_truncation_or_growth()
+    {
+        byte[] source = Enumerable.Range(0, 130 * 1024).Select(i => (byte)i).ToArray();
+        using var stream = new MemoryStream(source);
+        Assert.Equal(source, PrintableStlViewport.ReadPreviewBytes(stream, source.Length, default));
+        stream.Position = 0;
+        Assert.Throws<EndOfStreamException>(() => PrintableStlViewport.ReadPreviewBytes(stream, source.Length + 1, default));
+        stream.Position = 0;
+        Assert.Throws<InvalidDataException>(() => PrintableStlViewport.ReadPreviewBytes(stream, source.Length - 1, default));
+    }
+
+    [Fact]
+    public void Retired_scope_refuses_to_parse_even_valid_binary_stl_bytes()
+    {
+        byte[] source = Mesh().Stl;
+        var retired = new CancellationToken(canceled: true);
+        Assert.Equal(retired, Assert.Throws<OperationCanceledException>(() =>
+            PrintableStlViewport.Read(source, retired)).CancellationToken);
+    }
+
+    private sealed class CancelOnReadStream(CancellationTokenSource cancellation) : MemoryStream
+    {
+        internal int Reads;
+        internal int Offered;
+        public override int Read(Span<byte> buffer)
+        {
+            Reads++;
+            Offered = buffer.Length;
+            cancellation.Cancel();
+            return 1;
+        }
+        public override int ReadByte() => throw new InvalidOperationException("A cancelled read must not probe EOF.");
+    }
+
     private static PrintableMesh Mesh()
     {
         var (mesh, _) = PrintableStlBuilder.Build([new("add", "box", 0, 0, 0, 27, 21, 5)]);

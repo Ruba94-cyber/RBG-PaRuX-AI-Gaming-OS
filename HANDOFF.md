@@ -1,3 +1,19 @@
+## 2026-12-10 -- Stop STL preview work when its Chat scope retires
+
+- This commit (base `515f3f2`) checks the same preview
+  cancellation during bounded source reads and binary
+  triangle parsing, and after hashing before a preview
+  or a receipt can return. Geometry and file authority
+  are unchanged. A single in-progress OS read or hash
+  call is still synchronous.
+- 27 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. The new cases
+  cover cancellation before parse, cancellation after a
+  single bounded read with no tail probe, and exact,
+  growing and truncated byte sequences. Three sources
+  parsed cleanly. Native WinUI navigation and Gaming
+  timing, and physical printing, remain NOT RUN.
+
 ## 2026-12-10 -- Require a dispatched Ollama finish event
 
 - This commit (base `a71439c8`) requires a fully dispatched

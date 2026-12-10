@@ -51,11 +51,25 @@ internal sealed class PrintableStlViewport
                 throw new InvalidDataException("The generated directory redirects outside the local STL store.");
 
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (file.Length is < Prefix or > MaximumBytes)
+        return ReadPreviewBytes(file, file.Length, ct);
+    }
+
+    internal static byte[] ReadPreviewBytes(Stream source, long length, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (length is < Prefix or > MaximumBytes)
             throw new InvalidDataException("The STL is outside the preview size limit.");
-        byte[] bytes = new byte[(int)file.Length];
-        file.ReadExactly(bytes);
-        if (file.ReadByte() != -1) throw new InvalidDataException("The STL length changed while reading.");
+        byte[] bytes = new byte[(int)length];
+        const int ReadChunkBytes = 64 * 1024;
+        for (int offset = 0; offset < bytes.Length;)
+        {
+            ct.ThrowIfCancellationRequested();
+            int read = source.Read(bytes.AsSpan(offset, Math.Min(ReadChunkBytes, bytes.Length - offset)));
+            ct.ThrowIfCancellationRequested();
+            if (read == 0) throw new EndOfStreamException("The STL length changed while reading.");
+            offset += read;
+        }
+        if (source.ReadByte() != -1) throw new InvalidDataException("The STL length changed while reading.");
         ct.ThrowIfCancellationRequested();
         return bytes;
     }
@@ -66,15 +80,18 @@ internal sealed class PrintableStlViewport
         {
             if (digest is not { Length: 64 } || !digest.All(Uri.IsHexDigit)) return false;
             byte[] bytes = ReadGeneratedBytes(generatedDirectory, localPath, ct);
-            return MatchesReceipt(digest, Convert.ToHexString(SHA256.HashData(bytes)));
+            string actual = Convert.ToHexString(SHA256.HashData(bytes));
+            ct.ThrowIfCancellationRequested();
+            return MatchesReceipt(digest, actual);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException)
         { return false; }
     }
 
-    internal static PrintableStlViewport Read(ReadOnlySpan<byte> bytes)
+    internal static PrintableStlViewport Read(ReadOnlySpan<byte> bytes, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (bytes.Length is < Prefix or > MaximumBytes)
             throw new InvalidDataException("The binary STL is not within the preview size limit.");
         uint count = BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(80, 4));
@@ -86,6 +103,7 @@ internal sealed class PrintableStlViewport
         int target = 0;
         for (int i = 0; i < count; i++)
         {
+            if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
             bool sample = (long)i * take / count != (long)(i + 1) * take / count;
             int start = Prefix + TriangleBytes * i + 12;
             for (int corner = 0; corner < 3; corner++)
@@ -103,6 +121,7 @@ internal sealed class PrintableStlViewport
         Vector3 size = max - min;
         if (size.X <= 0 || size.Y <= 0 || size.Z <= 0)
             throw new InvalidDataException("The STL has no three-dimensional bounds.");
+        ct.ThrowIfCancellationRequested();
         return new PrintableStlViewport(points, min, max, (int)count);
 
         static bool InBounds(float value) => float.IsFinite(value) && Math.Abs(value) <= 400;
