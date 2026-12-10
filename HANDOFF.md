@@ -1,3 +1,14 @@
+## 2026-12-10 -- Explain recorded role changes in the verified Activity Log
+
+- This commit (base `b877aa6`) displays fixed bilingual
+  device and browser role transitions only after the
+  displayed local snapshot matches its checkpoint.
+  No raw audit detail, fingerprint or newly inferred
+  identity is shown. Permissions and writes are unchanged.
+- Eleven explicitly named presenter checks and seven
+  plan contracts passed. Three sources parsed. Native
+  WinUI and independent audit anchoring were NOT RUN.
+
 ## 2026-12-10 -- Preserve an observed owner power plan after an unconfirmed apply
 
 - This commit (base `f8ef36f`) requires live readback

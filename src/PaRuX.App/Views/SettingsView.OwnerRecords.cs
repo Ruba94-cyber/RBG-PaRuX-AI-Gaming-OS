@@ -307,13 +307,15 @@ namespace PaRuX.Views
 
         // ---- activity log ----
 
-        private void ShowAuditRows(IReadOnlyList<AuditEntry> entries)
+        private void ShowAuditRows(IReadOnlyList<AuditEntry> entries, bool checkpointMatched = false)
         {
             _auditList!.Children.Clear();
             if (entries.Count == 0) _auditList.Children.Add(Line(T("Nothing recorded yet.", "Ancora nulla registrato."), 0.7));
             foreach (AuditEntry entry in entries)
                 _auditList.Children.Add(Line(entry.TimestampUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
-                    + " · " + entry.Action + (string.IsNullOrWhiteSpace(entry.Subject) ? "" : " · " + entry.Subject), 0.9));
+                    + " · " + entry.Action + (string.IsNullOrWhiteSpace(entry.Subject) ? "" : " · " + entry.Subject)
+                    + (RoleAuditReviewText.Format(entry, checkpointMatched, UiText.IsItalian) is { } role
+                        ? " · " + role : string.Empty), 0.9));
         }
 
         private async Task RefreshAuditAsync()
@@ -347,7 +349,7 @@ namespace PaRuX.Views
                 AuditReviewedSnapshot snapshot = await OwnerRecordsClient.Current.ReviewRecentAuditAsync(15, CancellationToken.None);
                 if (revision != Interlocked.Read(ref _auditViewRevision)) return;
                 AuditVerification v = snapshot.Verification;
-                if (v.Intact) ShowAuditRows(snapshot.Recent);
+                if (v.Intact) ShowAuditRows(snapshot.Recent, checkpointMatched: v.Checkpointed);
                 else _auditList.Children.Clear();
                 _auditStatus.Text = !v.Intact
                     ? T("Integrity check failed. Preserve the log for review.", "Verifica di integrità non riuscita. Conserva il registro per la revisione.")
