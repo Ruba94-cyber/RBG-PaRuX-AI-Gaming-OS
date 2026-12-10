@@ -148,11 +148,17 @@ public sealed class GoalResearchDraftPipelineTests
             (await pipeline.RunAsync(Recipe, collection, atDraftStart, default)).Outcome);
         Assert.Equal(0, calls);
 
-        var atNewCutoff = original with { DeclaredPublication = new("2026-11-09T12:00:00.0000000Z", "instant") };
+        // An independent sentence isolates the date boundary: an exact copy of
+        // the expired excerpt is rejected by the separate older-copy policy.
+        var atNewCutoff = original with
+        {
+            DeclaredPublication = new("2026-11-09T12:00:00.0000000Z", "instant"),
+            Excerpt = "A later workshop tested removable brackets."
+        };
         var result = await pipeline.RunAsync(Recipe, collection with { Pages = [expired, futureReceipt, atNewCutoff] },
             atDraftStart, default);
         Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
-        Assert.Equal(3, Assert.Single(result.Draft!.Evidence).SourceIndex);
+        Assert.Equal(new GoalResearchDraftQuote(3, atNewCutoff.Excerpt), Assert.Single(result.Draft!.Evidence));
         Assert.Equal(2, calls);
     }
 
@@ -188,6 +194,67 @@ public sealed class GoalResearchDraftPipelineTests
         var result = await pipeline.RunAsync(Recipe, collection, Retrieval, default, recoveredExtraction: recovered);
         Assert.Equal(GoalResearchDraftOutcome.NoEvidence, result.Outcome);
         Assert.Null(result.Draft);
+    }
+
+    [Fact]
+    public async Task Reposts_cannot_spend_the_passage_quota_before_the_real_update()
+    {
+        GoalResearchBatchResult collection = QuotaOfCopies();
+        GoalResearchDraftExtraction? saved = null;
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, prompt, _) =>
+        {
+            if (stage == GoalResearchStage.ExtractEvidence)
+            {
+                using var contents = System.Text.Json.JsonDocument.Parse(prompt);
+                Assert.Equal(NovelSentence, contents.RootElement.GetProperty("passages")[0]
+                    .GetProperty("text").GetString());
+                Assert.DoesNotContain("Historic", prompt);
+            }
+            return Task.FromResult<GoalResearchStageOutput?>(new(
+                stage == GoalResearchStage.ExtractEvidence ? ValidEvidence : ValidIdea, "model.gguf", "standard", false));
+        });
+
+        var result = await pipeline.RunAsync(Recipe, collection, Retrieval, default, stageExtraction: receipt =>
+        {
+            saved = receipt;
+            return GoalResearchDraftPipeline.IsValidExtraction(receipt, collection, exact: true);
+        });
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.Equal(new GoalResearchDraftQuote(2, NovelSentence), Assert.Single(result.Draft!.Evidence));
+        Assert.NotNull(saved);
+        var resumed = await pipeline.RunAsync(Recipe, collection, Retrieval, default, recoveredExtraction: saved);
+        Assert.Equal(result.Draft.Evidence, resumed.Draft!.Evidence);
+    }
+
+    [Fact]
+    public async Task Still_fresh_legacy_citation_keeps_its_original_source_after_resampling()
+    {
+        GoalResearchBatchResult collection = QuotaOfCopies();
+        var legacy = new GoalResearchDraftExtraction(Retrieval, [new(3, NovelSentence)], "model.gguf", false, null);
+        Assert.True(GoalResearchDraftPipeline.IsValidExtraction(legacy, collection, exact: true));
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, _, _) =>
+        {
+            Assert.Equal(GoalResearchStage.SynthesizeDraft, stage);
+            return Task.FromResult<GoalResearchStageOutput?>(new(ValidIdea, "model.gguf", "standard", false));
+        });
+
+        var result = await pipeline.RunAsync(Recipe, collection, Retrieval, default, recoveredExtraction: legacy);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.Equal(new GoalResearchDraftQuote(3, NovelSentence), Assert.Single(result.Draft!.Evidence));
+    }
+
+    private static GoalResearchBatchResult QuotaOfCopies()
+    {
+        string copies = string.Join(" ", Enumerable.Range(1, 24)
+            .Select(number => $"Historic sample number {number} supports the early trial."));
+        return new([
+            new("https://one.example.com/article", "Archive fixture", copies, false, Retrieval, new("2026-10-01", "date")),
+            new("https://two.example.com/update", "Later fixture", copies + " " + NovelSentence, false, Retrieval, Recent),
+            new("https://three.example.com/update", "Independent fixture", NovelSentence, false, Retrieval, Recent),
+            new("https://four.example.com/update", "Fourth fixture", "A different workshop used paper mounts.", false, Retrieval, Recent),
+            new("https://five.example.com/update", "Fifth fixture", "A new lab used printed matte bases.", false, Retrieval, Recent),
+            new("https://six.example.com/update", "Sixth fixture", "Trial users also compared wall fixtures.", false, Retrieval, Recent)
+        ], 6, 0, 0, 0);
     }
 
     [Theory]

@@ -1,3 +1,8 @@
+## 2026-12-10 -- Reserve the research passage quota for eligible evidence
+
+- This commit (base `918fe8e`) applies the existing older-whole-sentence exclusion before the bounded per-page quota. A genuine recent update behind 24 archive quotations now keeps its exact source, and a still-fresh legacy receipt is not silently rebound.
+- Two named new source/recovery cases and thirteen adjacent fixture checks passed, plus seven plan contracts. The cutoff fixture now isolates publication time with a distinct eligible sentence and asserts exact quote and source; duplicate exclusion remains separately covered. Live research, live models, and native Windows: NOT RUN.
+
 ## 2026-12-10 -- Account for MCP streaming usage only after event dispatch
 
 - This commit (base `f7d5424`) ties MCP usage and timings to a completed standard SSE message. Custom, multi-data and incomplete events cannot certify exact accounting; text and tool dispatch are unchanged and DONE does not wait for a held stream tail.

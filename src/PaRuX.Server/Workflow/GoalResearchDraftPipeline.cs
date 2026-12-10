@@ -94,19 +94,26 @@ internal sealed class GoalResearchDraftPipeline
             return new(GoalResearchDraftOutcome.RejectedOutput);
         // Old and undated pages remain readable in the collection but are not evidence
         // for a new draft. Preserve original source indexes after filtering.
-        IReadOnlyList<GoalResearchDraftQuote> legacyPassages = RecentPassages(pages, draftStartedUtc);
-        IReadOnlyList<GoalResearchDraftQuote> passages = ExcludeKnownOlderCopies(pages, draftStartedUtc, legacyPassages);
+        IReadOnlyList<GoalResearchDraftQuote> passages = RecentPassages(pages, draftStartedUtc, excludeKnownCopies: true);
         if (passages.Count == 0) return new(GoalResearchDraftOutcome.NoEvidence);
 
         GoalResearchDraftExtraction extraction;
         if (recoveredExtraction is { } recovered)
         {
             checkAdmission?.Invoke();
-            if (recovered.StartedUtc != draftStartedUtc || !ExtractionMatches(recovered, legacyPassages))
+            if (recovered.StartedUtc != draftStartedUtc)
                 return new(GoalResearchDraftOutcome.RejectedOutput);
-            // Old checkpoint validation remains readable, but new local synthesis
-            // cannot silently use (or substitute for) a now-excluded source passage.
-            if (!ExtractionMatches(recovered, passages)) return new(GoalResearchDraftOutcome.NoEvidence);
+            if (!ExtractionMatches(recovered, passages))
+            {
+                // Preserve exact legacy receipts that are still fresh, even if
+                // the new range would cite a different source for duplicate text.
+                if (!ExtractionMatches(recovered, RecentPassages(pages, draftStartedUtc, excludeKnownCopies: false)))
+                    return new(GoalResearchDraftOutcome.RejectedOutput);
+                var olderCopies = KnownOlderCopies(pages, draftStartedUtc);
+                if (recovered.Evidence.Any(row =>
+                    RepeatedWholeSentences(pages[row.SourceIndex - 1].Excerpt, olderCopies)?.Contains(row.Quote) == true))
+                    return new(GoalResearchDraftOutcome.NoEvidence);
+            }
             extraction = recovered;
         }
         else
@@ -164,7 +171,9 @@ internal sealed class GoalResearchDraftPipeline
             || sources.Pages.Any(page => page is null || !Text(page.Excerpt, 1, GoalResearchPageTransport.MaximumExcerptCharacters))
             || !ExtractionShapeIsValid(extraction))
             return false;
-        if (exact) return ExtractionMatches(extraction, RecentPassages(sources.Pages, extraction.StartedUtc));
+        if (exact)
+            return ExtractionMatches(extraction, RecentPassages(sources.Pages, extraction.StartedUtc, excludeKnownCopies: true))
+                || ExtractionMatches(extraction, RecentPassages(sources.Pages, extraction.StartedUtc, excludeKnownCopies: false));
 
         DateTimeOffset earliest = extraction.StartedUtc - PublicationWindow;
         return extraction.Evidence.All(row => row.SourceIndex > 0 && row.SourceIndex <= sources.Pages.Count
@@ -183,18 +192,18 @@ internal sealed class GoalResearchDraftPipeline
     private static bool ExtractionMatches(GoalResearchDraftExtraction extraction, IReadOnlyList<GoalResearchDraftQuote> passages) =>
         ExtractionShapeIsValid(extraction) && extraction.Evidence.All(row => passages.Contains(row));
 
-    private static IReadOnlyList<GoalResearchDraftQuote> RecentPassages(IReadOnlyList<GoalResearchPage> pages, DateTimeOffset started)
+    private static IReadOnlyList<GoalResearchDraftQuote> RecentPassages(IReadOnlyList<GoalResearchPage> pages,
+        DateTimeOffset started, bool excludeKnownCopies)
     {
         DateTimeOffset earliest = started - PublicationWindow;
         var recent = pages.Select((page, index) => (Page: page, SourceIndex: index + 1))
             .Where(item => HasRecentPublication(item.Page, started, earliest)).ToArray();
-        return recent.Length == 0 ? [] : Passages(recent);
+        if (recent.Length == 0) return [];
+        return Passages(recent, excludeKnownCopies ? KnownOlderCopies(pages, started) : null);
     }
 
-    private static IReadOnlyList<GoalResearchDraftQuote> ExcludeKnownOlderCopies(IReadOnlyList<GoalResearchPage> pages,
-        DateTimeOffset started, IReadOnlyList<GoalResearchDraftQuote> recentCandidates)
+    private static HashSet<string> KnownOlderCopies(IReadOnlyList<GoalResearchPage> pages, DateTimeOffset started)
     {
-        if (recentCandidates.Count == 0) return recentCandidates;
         DateTimeOffset earliest = started - PublicationWindow;
         var previouslyObserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var page in pages)
@@ -204,13 +213,7 @@ internal sealed class GoalResearchDraftPipeline
                 continue; // An imprecise day must be fully outside the existing publication window.
             foreach (var quote in WholeSentences(page.Excerpt)) previouslyObserved.Add(OlderCopyIdentity(quote));
         }
-        if (previouslyObserved.Count == 0) return recentCandidates;
-
-        // Only subtract exact whole sentences from the existing bounded set.
-        // Partial chunks of a long sentence and all unrelated clauses retain their original scope.
-        var fullSentences = pages.Select(page => WholeSentences(page.Excerpt).ToHashSet(StringComparer.Ordinal)).ToArray();
-        return recentCandidates.Where(item => !fullSentences[item.SourceIndex - 1].Contains(item.Quote)
-            || !previouslyObserved.Contains(OlderCopyIdentity(item.Quote))).ToArray();
+        return previouslyObserved;
     }
 
     private static IEnumerable<string> WholeSentences(string excerpt) =>
@@ -283,12 +286,19 @@ internal sealed class GoalResearchDraftPipeline
 
     // Exact substrings of each excerpt, 20 to 240 characters, shared fairly between sources and interleaved so that
     // a pick of neighbouring numbers still spans several sources.
-    private static IReadOnlyList<GoalResearchDraftQuote> Passages((GoalResearchPage Page, int SourceIndex)[] pages)
+    private static IReadOnlyList<GoalResearchDraftQuote> Passages((GoalResearchPage Page, int SourceIndex)[] pages,
+        HashSet<string>? knownOlderCopies)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var bySource = pages.Select(item => Split(item.Page.Excerpt)
-            .Where(quote => seen.Add(PassageIdentity(quote))).Take(MaxPassages / pages.Length).ToArray())
-            .ToArray();
+        int perPage = MaxPassages / pages.Length;
+        var bySource = pages.Select(item =>
+        {
+            // Exclude only copies of complete observed sentences, before applying
+            // the per-source quota. Copies cannot consume a slot meant for fresh evidence.
+            HashSet<string>? repeats = RepeatedWholeSentences(item.Page.Excerpt, knownOlderCopies);
+            return Split(item.Page.Excerpt)
+                .Where(quote => repeats?.Contains(quote) != true && seen.Add(PassageIdentity(quote))).Take(perPage).ToArray();
+        }).ToArray();
         var result = new List<GoalResearchDraftQuote>();
         for (int row = 0; row < bySource.Max(list => list.Length); row++)
             for (int source = 0; source < bySource.Length; source++)
@@ -296,6 +306,12 @@ internal sealed class GoalResearchDraftPipeline
                     result.Add(new(pages[source].SourceIndex, bySource[source][row]));
         return result;
     }
+
+    private static HashSet<string>? RepeatedWholeSentences(string excerpt, HashSet<string>? knownOlderCopies) =>
+        knownOlderCopies is { Count: > 0 }
+            ? WholeSentences(excerpt).Where(quote => knownOlderCopies.Contains(OlderCopyIdentity(quote)))
+                .ToHashSet(StringComparer.Ordinal)
+            : null;
 
     // De-duplicate typographic copies across sources without changing the exact quote we cite.
     // Keep digits, signs and sentence punctuation: those can change the underlying claim.
