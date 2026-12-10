@@ -1,3 +1,14 @@
+## 2026-12-10 -- Do not use another GPU node for primary AMD/Intel headroom
+
+- This commit (base `2519c76`) keeps the existing node-zero
+  estimate unavailable unless the exact nonzero adapter LUID has
+  one canonical primary PDH counter. A lone alternate node and
+  ambiguous same-LUID sets do not report available VRAM. NVIDIA and
+  the existing routing fallback are unchanged.
+- Sixteen explicitly named inert PDH and budget cases and seven plan
+  contracts passed. Four cases reproduced the prior behavior.
+  Native AMD/Intel PDH/DXGI binding and load tests: NOT RUN.
+
 ## 2026-12-10 -- Preserve an exact parked goal run's retired Stop epoch
 
 - This commit (base `d09ac1f`) remembers the existing Stop

@@ -8,7 +8,8 @@ namespace PaRuX.Server;
 /// memory the OS currently lets this process use (it shrinks under cross-process pressure);
 /// <see cref="CurrentUsageBytes"/> is what THIS process already uses (not system-wide).
 /// <see cref="SystemDedicatedUsageBytes"/> is the system-wide PDH "GPU Adapter Memory" dedicated
-/// usage for the adapter LUID (null when unavailable or ambiguous). The LUID is boot-scoped and
+/// usage for a sole canonical primary physical counter under the adapter LUID
+/// (null when unavailable or ambiguous). The LUID is boot-scoped and
 /// held in memory only; it is never persisted or fingerprinted.
 /// </summary>
 internal sealed record GpuAdapterMemorySample(
@@ -353,14 +354,16 @@ internal static class PdhMemoryCounterValues
     // https://learn.microsoft.com/windows/win32/perfctrs/checking-pdh-interface-return-values
     internal static long Decode(uint status, long bytes) => status is 0 or 1 && bytes >= 0 ? bytes : -1;
 
-    /// <summary>Instance names look like "luid_0x00000000_0x0000D2F1_phys_0". Exactly one instance
-    /// for the LUID is required; none or several (multi-node/phys) is ambiguous and returns null.</summary>
+    /// <summary>The DXGI sampler only queries node zero. Require a sole canonical
+    /// "luid_0x00000000_0x0000D2F1_phys_0" instance and do not infer that a lone other
+    /// physical index describes the primary adapter budget. This is not a multi-node mapping.</summary>
     internal static long? TryMatchLuid(IEnumerable<KeyValuePair<string, long>> byInstance, long luid) =>
         Match(byInstance, luid, out long value) == PdhLuidMatch.Found ? value : null;
 
     internal static PdhLuidMatch Match(IEnumerable<KeyValuePair<string, long>> byInstance, long luid, out long value)
     {
         value = 0;
+        if (luid == 0) return PdhLuidMatch.Invalid;
         uint high = (uint)((ulong)luid >> 32), low = (uint)((ulong)luid & 0xFFFFFFFF);
         string prefix = $"luid_0x{high:X8}_0x{low:X8}_phys_";
         PdhLuidMatch match = PdhLuidMatch.Absent;
@@ -372,7 +375,7 @@ internal static class PdhMemoryCounterValues
                 value = 0;
                 return PdhLuidMatch.Ambiguous;
             }
-            if (entry.Value < 0 || !PdhMemoryCounterValues.IsPhysicalIndex(name.AsSpan(prefix.Length)))
+            if (entry.Value < 0 || !name.AsSpan(prefix.Length).SequenceEqual("0"))
                 match = PdhLuidMatch.Invalid;
             else
             {
@@ -381,14 +384,5 @@ internal static class PdhMemoryCounterValues
             }
         }
         return match;
-    }
-
-    internal static bool IsPhysicalIndex(ReadOnlySpan<char> tail)
-    {
-        if (tail.Length is < 1 or > 10) return false;
-        foreach (char digit in tail)
-            if (!char.IsAsciiDigit(digit)) return false;
-        return uint.TryParse(tail, System.Globalization.NumberStyles.None,
-            System.Globalization.CultureInfo.InvariantCulture, out _);
     }
 }

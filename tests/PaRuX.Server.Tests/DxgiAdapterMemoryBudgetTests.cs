@@ -79,6 +79,34 @@ public sealed class DxgiAdapterMemoryBudgetTests
     }
 
     [Theory]
+    [InlineData("amd", 0x1002u, "AMD Radeon RX 9070", "1")]
+    [InlineData("intel", 0x8086u, "Intel Arc B580", "3")]
+    [InlineData("intel", 0x8086u, "Intel Arc B580", "00")]
+    public void A_lone_noncanonical_counter_for_the_luid_cannot_supply_primary_adapter_headroom(
+        string vendor, uint vendorId, string name, string physicalIndex)
+    {
+        KeyValuePair<string, long>[] counters =
+        [
+            new("luid_0x00000000_0x00001234_phys_" + physicalIndex, 0),
+            new("luid_0x00000000_0x00004321_phys_0", 2 * Gib)
+        ];
+        long? observed = PdhMemoryCounterValues.TryMatchLuid(counters, 0x1234);
+        Assert.Equal(PdhLuidMatch.Invalid, PdhMemoryCounterValues.Match(counters, 0x1234, out _));
+        Assert.Null(observed);
+        Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
+            Amd(vendor: vendor, name: name), Snap(Sample(vendorId, name, system: observed)), Now));
+        Assert.Equal(2 * Gib, PdhMemoryCounterValues.TryMatchLuid(counters, 0x4321));
+    }
+
+    [Fact]
+    public void A_zero_luid_is_not_a_physical_adapter_identity_even_with_a_canonical_counter_name()
+    {
+        KeyValuePair<string, long>[] counters = [new("luid_0x00000000_0x00000000_phys_0", 0)];
+        Assert.Equal(PdhLuidMatch.Invalid, PdhMemoryCounterValues.Match(counters, 0, out _));
+        Assert.Null(PdhMemoryCounterValues.TryMatchLuid(counters, 0));
+    }
+
+    [Theory]
     [InlineData(0u, 0L, 0L)]
     [InlineData(1u, 67108864L, 67108864L)]
     [InlineData(1u, -1L, -1L)]
