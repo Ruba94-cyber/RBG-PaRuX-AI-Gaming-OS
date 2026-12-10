@@ -935,6 +935,64 @@ public sealed class VirtualPadActivationTests : IDisposable
     }
 
     [Fact]
+    public async Task Auto_switch_uses_the_same_feel_sample_for_the_restarted_pad()
+    {
+        Assert.True(_gameStore.Save("game-1", Pad, MapTo(Xbox360Report.X), out _));
+        var verified = new GamingControllerProfile { ButtonRemap = new() { [Xbox360Report.X] = Xbox360Report.B } };
+        int lookups = 0;
+        await using var rig = MakeRig(feel: (_, _) => ++lookups == 1
+            ? Task.FromResult<GamingControllerProfile?>(verified)
+            : throw new InvalidOperationException("fixture: Core disappeared after admission"));
+        await rig.Service.StartAsync(Identity(), false, null, allowUnhidden: true);
+        await WaitUntil(() => rig.Backend.Pad.Last?.Buttons == Xbox360Report.A, "old mapping");
+
+        var status = await rig.Service.OnGameStartedAsync("game-1");
+        Assert.Equal(PadMappingSource.GameProfile, status.MappingSource);
+        Assert.Equal(1, lookups);
+        await WaitUntil(() => rig.Backend.Pad.Last?.Buttons == Xbox360Report.B, "admitted feel on restarted mapping");
+        Assert.Equal(2, rig.Backend.Attempts);
+    }
+
+    [Fact]
+    public async Task Unknown_feel_does_not_replace_the_working_pad_even_when_raw_mapping_changes()
+    {
+        Assert.True(_gameStore.Save("game-2", Pad, MapTo(Xbox360Report.X), out _));
+        await using var rig = MakeRig(feel: (game, _) => game == "game-2"
+            ? throw new InvalidOperationException("fixture: settings unavailable")
+            : Task.FromResult<GamingControllerProfile?>(SwapAToB));
+        await rig.Service.StartAsync(Identity(), false, "game-1", allowUnhidden: true);
+        await WaitUntil(() => rig.Backend.Pad.Last?.Buttons == Xbox360Report.B, "working feel");
+
+        var status = await rig.Service.OnGameStartedAsync("game-2");
+        Assert.Equal(VirtualPadPhase.Running, status.Phase);
+        Assert.Equal(PadMappingSource.DeviceMapping, status.MappingSource);
+        Assert.Equal(1, rig.Backend.Attempts);
+        Assert.Equal(0, rig.Backend.Pad.Disposals);
+        Assert.Equal(Xbox360Report.B, rig.Backend.Pad.Last?.Buttons);
+        Assert.Contains("could not be verified", status.Message);
+        Assert.Contains(VirtualPadForwardingService.UnhiddenWarning, status.Message);
+    }
+
+    [Fact]
+    public async Task A_matching_verified_profile_clears_the_unavailable_notice_without_reconnecting()
+    {
+        bool fail = false;
+        await using var rig = MakeRig(feel: (_, _) => fail
+            ? throw new InvalidOperationException("fixture: settings unavailable")
+            : Task.FromResult<GamingControllerProfile?>(SwapAToB));
+        await rig.Service.StartAsync(Identity(), false, "game-1", allowUnhidden: true);
+        fail = true;
+        Assert.Contains("could not be verified", (await rig.Service.OnGameStartedAsync("game-2")).Message);
+        fail = false;
+
+        var status = await rig.Service.OnGameStartedAsync("game-2");
+        Assert.DoesNotContain("could not be verified", status.Message);
+        Assert.Equal(PadMappingSource.DeviceMapping, status.MappingSource);
+        Assert.True(status.Phase == VirtualPadPhase.Running);
+        Assert.Equal(1, rig.Backend.Attempts);
+    }
+
+    [Fact]
     public async Task A_failed_lookup_on_game_switch_keeps_the_running_settings_without_restarting()
     {
         bool fail = false;

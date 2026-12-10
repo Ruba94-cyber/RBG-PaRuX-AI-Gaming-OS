@@ -1,3 +1,14 @@
+## 2026-12-10 -- Use one admitted controller feel sample through a game handoff
+
+- This commit (base `a5e56ee`) keeps an armed automatic controller
+  handoff on the same settings sample through comparison and restart.
+  Unknown settings leave the working mapping and pad in place; a
+  later verified match clears the notice without reconnecting.
+  Explicit Start, Stop and Re-arm authority are unchanged.
+- Thirteen explicitly named inert source/backend/controller cases
+  and seven plan contracts passed. Native Playnite, controller,
+  gaming input and Windows lifecycle: NOT RUN.
+
 ## 2026-12-10 -- Preserve original Internet admission for guided ComfyUI setup
 
 - This commit (base `7c959fb`) binds the existing release query and

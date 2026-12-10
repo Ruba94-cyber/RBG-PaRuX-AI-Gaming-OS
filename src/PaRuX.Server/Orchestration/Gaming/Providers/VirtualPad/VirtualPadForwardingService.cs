@@ -219,6 +219,12 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         string? feelGame;
         lock (_gate) feelGame = _gameId;
         (_, PaRuX.Contracts.GamingControllerProfile? feel) = await ResolveFeelAsync(feelGame, ct).ConfigureAwait(false);
+        return await LaunchWithFeelAsync(device, isolatedPath, resolved, feel, ct).ConfigureAwait(false);
+    }
+
+    private async Task<VirtualPadServiceStatus> LaunchWithFeelAsync(PadDeviceIdentity device, string? isolatedPath,
+        ResolvedPadMapping resolved, PaRuX.Contracts.GamingControllerProfile? feel, CancellationToken ct)
+    {
         IRawGamepadSource? source = SafeOpen(device.DeviceId);
         if (source is null)
         {
@@ -445,21 +451,30 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
                 if (resolved.Mapping is null) return Status; // keep the working mapping rather than dropping input
                 bool changed;
                 (bool feelKnown, PaRuX.Contracts.GamingControllerProfile? feel) = await ResolveFeelAsync(gameId, ct).ConfigureAwait(false);
-                // A failed lookup says nothing about the settings: keep the running ones instead of restarting without them.
+                // A failed lookup says nothing about the settings. Keep the
+                // working pad even if the requested raw mapping differs.
                 lock (_gate)
                 {
                     if (_phase != VirtualPadPhase.Running) return Status;
+                    if (!feelKnown)
+                    {
+                        _message = "The game settings could not be verified. Forwarding kept the current mapping." +
+                            (path is null ? UnhiddenWarning : string.Empty);
+                        return Status;
+                    }
                     changed = Fingerprint(resolved.Mapping) != _mappingFingerprint ||
-                        (feelKnown && PadFeel.Fingerprint(feel) != _feelFingerprint);
+                        PadFeel.Fingerprint(feel) != _feelFingerprint;
                     // The selected mapping source may change even if the
                     // forwarded inputs do not. Don't reconnect a working pad.
-                    if (!changed && _source != resolved.Source)
+                    if (!changed)
                         DescribeRunningMappingLocked(resolved.Source, path);
                 }
                 if (!changed) return Status;
+                ct.ThrowIfCancellationRequested();
                 if (await TearDownAsync(ct).ConfigureAwait(false) is { Running: true } stuck)
                 { Set(VirtualPadPhase.Failed, stuck.Message); return Status; }
-                return await LaunchAsync(device, path, resolved, ct).ConfigureAwait(false);
+                // Do not fetch a different profile after dropping the working pad.
+                return await LaunchWithFeelAsync(device, path, resolved, feel, ct).ConfigureAwait(false);
             }
             return Status;
         }
