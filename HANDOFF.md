@@ -1,3 +1,15 @@
+## 2026-12-10 -- Refuse offline Parakeet output after an observed pinned asset change
+
+- This commit (base `5dc0591`) keeps read handles for the existing
+  six pinned assets, without copying the pack or hashing weights on
+  every request. Changed observations cause a typed refusal and
+  warm worker retirement without an automatic retry. The external
+  path-based loader does not provide an atomic Windows file lease.
+- Twelve named Python compatibility and mutation fixtures, ten
+  inert direct warm-frame cases and seven plan contracts passed;
+  C# syntax parsed. Actual Transformers inference, Windows file
+  identity behaviour and dynamic speech discovery: NOT RUN.
+
 ## 2026-12-10 -- Verify the exact signed dispatch details of a Normal Chat reply
 
 - This commit (base `e782044`) exposes read-only dispatch ordinals

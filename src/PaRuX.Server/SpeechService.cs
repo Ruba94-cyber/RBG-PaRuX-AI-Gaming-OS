@@ -516,40 +516,9 @@ import contextlib, json, sys, time
 mode = sys.argv[1]
 
 
-def verify_stt_file(path, length, kind, expected):
-    import hashlib, os, stat
-    # Hugging Face may symlink snapshot entries to cache blobs.
-    discovered = path.stat()
-    if not stat.S_ISREG(discovered.st_mode) or discovered.st_size != length:
-        return False
-
-    if kind == 'sha256':
-        digest = hashlib.sha256()
-    elif kind == 'git-blob':
-        digest = hashlib.sha1(usedforsecurity=False)
-        digest.update(b'blob ' + str(length).encode('ascii') + b'\0')
-    else:
-        return False
-
-    with path.open('rb') as stream:
-        opened = os.fstat(stream.fileno())
-        if not stat.S_ISREG(opened.st_mode) or opened.st_size != length or not os.path.samestat(discovered, opened):
-            return False
-        remaining = length
-        while remaining:
-            block = stream.read(min(remaining, 1024 * 1024))
-            if not block:
-                return False
-            remaining -= len(block)
-            digest.update(block)
-        if stream.read(1):
-            return False
-        final = os.fstat(stream.fileno())
-        current = path.stat()
-        return (os.path.samestat(opened, current) and final.st_size == current.st_size == length
-                and opened.st_mtime_ns == final.st_mtime_ns == current.st_mtime_ns
-                and opened.st_ctime_ns == final.st_ctime_ns == current.st_ctime_ns
-                and digest.hexdigest() == expected)
+def speech_file_identity(status):
+    return (status.st_dev, status.st_ino, status.st_mode, status.st_size,
+            status.st_mtime_ns, status.st_ctime_ns)
 
 
 class LocalSttAssetsUnavailable(RuntimeError):
@@ -558,10 +527,75 @@ class LocalSttAssetsUnavailable(RuntimeError):
                          'PaRuX does not download speech-to-text model files during inference.')
 
 
+class LocalSttSnapshot:
+    def __init__(self, opened_assets, streams):
+        self.opened_assets = opened_assets
+        self.streams = streams
+
+    @classmethod
+    def open(cls, snapshot, assets):
+        import os, stat
+        with contextlib.ExitStack() as streams:
+            opened_assets = []
+            for name, (length, kind, expected) in sorted(assets.items(), key=lambda entry: entry[1][0]):
+                path = snapshot / name
+                # Hugging Face may symlink a snapshot entry to a cache blob. Record
+                # both the entry and the target, and hash only the opened regular file.
+                alias = speech_file_identity(path.lstat())
+                discovered = path.stat()
+                if not stat.S_ISREG(discovered.st_mode) or discovered.st_size != length or discovered.st_ino == 0:
+                    raise LocalSttAssetsUnavailable()
+                stream = streams.enter_context(path.open('rb'))
+                identity = speech_file_identity(os.fstat(stream.fileno()))
+                if identity != speech_file_identity(discovered) or not verify_stt_stream(stream, length, kind, expected):
+                    raise LocalSttAssetsUnavailable()
+                opened_assets.append((path, stream, alias, identity))
+            retained = cls(opened_assets, streams.pop_all())
+        try:
+            retained.require_current()
+            return retained
+        except BaseException:
+            retained.close()
+            raise
+
+    def require_current(self):
+        import os
+        try:
+            for path, stream, alias, identity in self.opened_assets:
+                if (speech_file_identity(os.fstat(stream.fileno())) != identity
+                    or speech_file_identity(path.lstat()) != alias
+                    or speech_file_identity(path.stat()) != identity):
+                    raise LocalSttAssetsUnavailable()
+        except OSError:
+            raise LocalSttAssetsUnavailable() from None
+
+    def close(self):
+        self.streams.close()
+
+
+def verify_stt_stream(stream, length, kind, expected):
+    import hashlib
+    if kind == 'sha256':
+        digest = hashlib.sha256()
+    elif kind == 'git-blob':
+        digest = hashlib.sha1(usedforsecurity=False)
+        digest.update(b'blob ' + str(length).encode('ascii') + b'\0')
+    else:
+        return False
+    remaining = length
+    while remaining:
+        block = stream.read(min(remaining, 1024 * 1024))
+        if not block:
+            return False
+        remaining -= len(block)
+        digest.update(block)
+    return not stream.read(1) and digest.hexdigest() == expected
+
+
 def load_stt():
-    # Preflight the existing Transformers lane only. The loader subsequently
-    # opens paths itself, so this is not attestation of the bytes it loaded.
-    # Inference never becomes an implicit model installer.
+    # One bounded digest pass over the pinned files; keep the original handles
+    # for observed-identity fences. Transformers independently reopens paths,
+    # so this is not an atomic loader attestation or a native deny-write lease.
     with contextlib.redirect_stdout(sys.stderr):
         from pathlib import Path
         from huggingface_hub import snapshot_download
@@ -571,25 +605,36 @@ def load_stt():
                             revision=_STT_COMPATIBILITY_REVISION,
                             local_files_only=True, token=False,
                             allow_patterns=list(_STT_CACHE_FILES)))
-            # Check small configs first so invalid metadata avoids reading the weights.
-            assets = sorted(_STT_CACHE_FILES.items(), key=lambda entry: entry[1][0])
-            if not all(verify_stt_file(snapshot / name, *evidence) for name, evidence in assets):
-                raise OSError('unverified local speech snapshot')
+            assets = LocalSttSnapshot.open(snapshot, _STT_CACHE_FILES)
         except (LocalEntryNotFoundError, OSError):
             raise LocalSttAssetsUnavailable() from None
 
-        import torch
-        from transformers import pipeline
-        device = 0 if torch.cuda.is_available() else -1
-        return pipeline('automatic-speech-recognition', model=str(snapshot), device=device,
-                        trust_remote_code=False, token=False,
-                        model_kwargs={'local_files_only': True, 'use_safetensors': True})
+        try:
+            import torch
+            from transformers import pipeline
+            device = 0 if torch.cuda.is_available() else -1
+            assets.require_current()
+            try:
+                recognizer = pipeline('automatic-speech-recognition', model=str(snapshot), device=device,
+                                      trust_remote_code=False, token=False,
+                                      model_kwargs={'local_files_only': True, 'use_safetensors': True})
+            finally:
+                assets.require_current()
+            return recognizer, assets
+        except BaseException:
+            assets.close()
+            raise
 
 
 def transcribe(asr, audio_path, language):
     start = time.monotonic()
-    with contextlib.redirect_stdout(sys.stderr):
-        result = asr(audio_path)
+    recognizer, assets = asr
+    assets.require_current()
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            result = recognizer(audio_path)
+    finally:
+        assets.require_current()
     elapsed = time.monotonic() - start
     text = result['text'] if isinstance(result, dict) else str(result)
     return {'text': text, 'language': language or '', 'duration': elapsed}
@@ -635,9 +680,12 @@ def synthesize(KPipeline, sf, np, pipelines, text_path, voice, output_path):
 if mode == 'transcribe':
     try:
         asr = load_stt()
+        try:
+            payload = transcribe(asr, sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else '')
+        finally:
+            asr[1].close()
     except LocalSttAssetsUnavailable as exc:
         sys.exit(str(exc))
-    payload = transcribe(asr, sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else '')
     print(json.dumps(payload), flush=True)
 
 elif mode == 'synthesize':
@@ -652,14 +700,20 @@ elif mode == 'worker-transcribe':
         print(json.dumps({'ready': False, 'code': 'local_stt_assets_unavailable'}), flush=True)
         sys.exit(1)
     print(json.dumps({'ready': True}), flush=True)
-    for line in sys.stdin:
-        try:
-            request = json.loads(line)
-            payload = transcribe(asr, request['audioPath'], request.get('language', ''))
-            payload['ok'] = True
-            print(json.dumps(payload), flush=True)
-        except Exception as exc:
-            print(json.dumps({'ok': False, 'error': str(exc)[:800]}), flush=True)
+    try:
+        for line in sys.stdin:
+            try:
+                request = json.loads(line)
+                payload = transcribe(asr, request['audioPath'], request.get('language', ''))
+                payload['ok'] = True
+                print(json.dumps(payload), flush=True)
+            except LocalSttAssetsUnavailable:
+                print(json.dumps({'ok': False, 'code': 'local_stt_assets_unavailable'}), flush=True)
+                sys.exit(1)
+            except Exception as exc:
+                print(json.dumps({'ok': False, 'error': str(exc)[:800]}), flush=True)
+    finally:
+        asr[1].close()
 
 elif mode == 'worker-synthesize':
     KPipeline, sf, np = load_tts_modules()

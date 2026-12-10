@@ -61,6 +61,24 @@ public sealed class SpeechWarmWorkerFramingTests
     }
 
     [Theory]
+    [InlineData("transcribe", """{"ok":false,"code":"local_stt_assets_unavailable"}""", true)]
+    [InlineData("transcribe", """{"code":"local_stt_assets_unavailable","ok":false}""", true)]
+    [InlineData("transcribe", """{"code":"local_stt_assets_unavailable"}""", false)]
+    [InlineData("transcribe", """{"ok":false,"code":"local_stt_assets_unavailable","error":"extra"}""", false)]
+    [InlineData("transcribe", """{"ok":"false","code":"local_stt_assets_unavailable"}""", false)]
+    [InlineData("transcribe", """{"ok":true,"code":"local_stt_assets_unavailable"}""", false)]
+    [InlineData("transcribe", """{"ok":false,"code":"LOCAL_STT_ASSETS_UNAVAILABLE"}""", false)]
+    [InlineData("transcribe", """{"ok":false,"code":1}""", false)]
+    [InlineData("transcribe", """{"ok":false}""", false)]
+    [InlineData("synthesize", """{"ok":false,"code":"local_stt_assets_unavailable"}""", false)]
+    public void Only_an_exact_typed_transcription_response_is_classified_as_stt_asset_refusal(
+        string mode, string wire, bool recognized)
+    {
+        using JsonDocument document = JsonDocument.Parse(wire);
+        Assert.Equal(recognized, SpeechWarmWorker.IsLocalSttAssetsRefusal(mode, document.RootElement));
+    }
+
+    [Theory]
     [InlineData("\n")]
     [InlineData("\r\n")]
     public async Task Readiness_and_multiple_responses_share_the_same_bounded_reader(string delimiter)

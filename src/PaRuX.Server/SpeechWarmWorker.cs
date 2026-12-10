@@ -80,6 +80,8 @@ internal sealed class SpeechWarmWorker : IDisposable
                 JsonElement root = document.RootElement;
                 if (!root.TryGetProperty("ok", out JsonElement ok) || !ok.GetBoolean())
                 {
+                    if (IsLocalSttAssetsRefusal(_mode, root))
+                        throw new LocalSttAssetsUnavailableException();
                     string error = root.TryGetProperty("error", out JsonElement errorElement)
                         ? errorElement.GetString() ?? "unknown worker error"
                         : "invalid worker response";
@@ -233,6 +235,13 @@ internal sealed class SpeechWarmWorker : IDisposable
         // killed every registered child, and this ticket check turns the late readiness into a typed refusal.
         _admission.Check(generation);
     }
+
+    internal static bool IsLocalSttAssetsRefusal(string mode, JsonElement root) =>
+        mode == "transcribe" && root.ValueKind == JsonValueKind.Object
+        && root.EnumerateObject().Count() == 2
+        && root.TryGetProperty("ok", out JsonElement ok) && ok.ValueKind == JsonValueKind.False
+        && root.TryGetProperty("code", out JsonElement code) && code.ValueKind == JsonValueKind.String
+        && code.GetString() == LocalSttAssetsUnavailableException.Code;
 
     internal static void CheckReadiness(string mode, JsonElement root)
     {

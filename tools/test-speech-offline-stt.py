@@ -84,7 +84,7 @@ class SpeechLocalCacheTest(unittest.TestCase):
             (self.snapshot / name).write_bytes(payload)
         self.scope["_STT_CACHE_FILES"] = self.assets
 
-    def runtime(self, available=True, cuda=True):
+    def runtime(self, available=True, cuda=True, before_open=None, run=None):
         hub = ModuleType("huggingface_hub")
         errors = ModuleType("huggingface_hub.errors")
         transformers = ModuleType("transformers")
@@ -105,7 +105,9 @@ class SpeechLocalCacheTest(unittest.TestCase):
 
         def pipeline(task, **options):
             self.loads.append((task, options))
-            return "fixture recognizer"
+            if before_open is not None:
+                before_open()
+            return run or (lambda _: {"text": "fixture transcript"})
 
         hub.snapshot_download = snapshot_download
         transformers.pipeline = pipeline
@@ -115,10 +117,71 @@ class SpeechLocalCacheTest(unittest.TestCase):
             "transformers": transformers, "torch": torch
         })
 
+    def load_verified(self):
+        asr = self.scope["load_stt"]()
+        self.addCleanup(asr[1].close)
+        return asr
+
+    def replace_with_identical_bytes(self, name):
+        path = self.snapshot / name
+        replacement = self.snapshot / "replacement"
+        replacement.write_bytes(path.read_bytes())
+        replacement.replace(path)
+
+    def test_equal_bytes_at_new_path_identity_while_loader_opens_config_arent_accepted(self):
+        with self.runtime(before_open=lambda: self.replace_with_identical_bytes("config.json")):
+            with self.assertRaisesRegex(RuntimeError, "compatible local speech-to-text model is unavailable"):
+                self.scope["load_stt"]()
+            self.assertEqual(1, len(self.loads))
+
+    def test_warm_changed_tokenizer_refuses_before_recognizer_dispatch(self):
+        calls = []
+        with self.runtime(run=lambda path: calls.append(path)):
+            asr = self.load_verified()
+            self.replace_with_identical_bytes("tokenizer.json")
+            with self.assertRaisesRegex(RuntimeError, "compatible local speech-to-text model is unavailable"):
+                self.scope["transcribe"](asr, "fixture.wav", "")
+        self.assertEqual([], calls)
+
+    def test_edited_weight_after_dispatch_cannot_publish_transcript(self):
+        def recognizer(_):
+            (self.snapshot / "model.safetensors").write_bytes(b"fixture Data")
+            return {"text": "must not be published"}
+
+        with self.runtime(run=recognizer):
+            asr = self.load_verified()
+            with self.assertRaisesRegex(RuntimeError, "compatible local speech-to-text model is unavailable"):
+                self.scope["transcribe"](asr, "fixture.wav", "")
+
+    def test_warm_mutation_uses_typed_failure_and_never_emits_stale_text(self):
+        def recognizer(_):
+            self.replace_with_identical_bytes("processor_config.json")
+            return {"text": "must not be published"}
+
+        out = io.StringIO()
+        err = io.StringIO()
+        self.scope["mode"] = "worker-transcribe"
+        request = io.StringIO('{"audioPath":"fixture.wav"}\n')
+        with self.runtime(run=recognizer), patch("sys.stdin", request), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as failure:
+                exec(compile(modes, str(SOURCE), "exec"), self.scope)
+        self.assertEqual(1, failure.exception.code)
+        self.assertEqual('{"ready": true}\n{"ok": false, "code": "local_stt_assets_unavailable"}\n', out.getvalue())
+        self.assertEqual("", err.getvalue())
+
+    def test_successful_serving_reuses_the_opened_snapshot_without_rehashing_weights(self):
+        with self.runtime():
+            asr = self.load_verified()
+            def forbidden_hash(*args):
+                raise AssertionError("serving must not repeat the multi-GB cold digest")
+            self.scope["verify_stt_stream"] = forbidden_hash
+            for _ in range(2):
+                self.assertEqual("fixture transcript", self.scope["transcribe"](asr, "fixture.wav", "en")["text"])
+
     def test_existing_local_snapshot_uses_cuda_or_prioritizes_compatibility_on_cpu(self):
         for cuda in (True, False):
             with self.subTest(cuda=cuda), self.runtime(cuda=cuda):
-                self.assertEqual("fixture recognizer", self.scope["load_stt"]())
+                self.load_verified()
                 self.assertEqual([("automatic-speech-recognition", {
                     "model": str(self.snapshot),
                     "device": 0 if cuda else -1,
@@ -157,7 +220,26 @@ class SpeechLocalCacheTest(unittest.TestCase):
         except (OSError, NotImplementedError):
             self.skipTest("local filesystem does not support symlinks")
         with self.runtime():
-            self.assertEqual("fixture recognizer", self.scope["load_stt"]())
+            self.load_verified()
+
+    def test_warm_symlink_retarget_to_equal_blob_is_not_the_opened_snapshot(self):
+        asset = self.snapshot / "model.safetensors"
+        blob = self.snapshot / "cache-blob"
+        other = self.snapshot / "other-blob"
+        asset.rename(blob)
+        other.write_bytes(blob.read_bytes())
+        try:
+            asset.symlink_to(blob.name)
+        except (OSError, NotImplementedError):
+            self.skipTest("local filesystem does not support symlinks")
+        calls = []
+        with self.runtime(run=lambda path: calls.append(path)):
+            asr = self.load_verified()
+            asset.unlink()
+            asset.symlink_to(other.name)
+            with self.assertRaisesRegex(RuntimeError, "compatible local speech-to-text model is unavailable"):
+                self.scope["transcribe"](asr, "fixture.wav", "")
+        self.assertEqual([], calls)
 
     def test_warm_worker_emits_only_typed_redacted_refusal(self):
         out = io.StringIO()
@@ -177,7 +259,7 @@ class SpeechLocalCacheTest(unittest.TestCase):
         asset.write_bytes(payload)
         self.assets[asset.name] = (len(payload), "sha256", hashlib.sha256(payload).hexdigest())
         with self.runtime():
-            self.assertEqual("fixture recognizer", self.scope["load_stt"]())
+            self.load_verified()
 
 
 if __name__ == "__main__":
