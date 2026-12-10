@@ -32,6 +32,7 @@ public static class CSharpDeclarationIndex
         var result = new List<(string, string, int)>();
         var operators = new List<OperatorDeclarationSyntax>();
         List<EnumMemberDeclarationSyntax>? enumMembers = null;
+        List<ConversionOperatorDeclarationSyntax>? conversions = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -41,6 +42,12 @@ public static class CSharpDeclarationIndex
             {
                 // Keep the existing declaration budget/order; operators occupy only spare rows.
                 if (operators.Count < MaxDeclarations) operators.Add(op);
+                continue;
+            }
+
+            if (declaration is ConversionOperatorDeclarationSyntax conversion)
+            {
+                if ((conversions?.Count ?? 0) < MaxDeclarations) (conversions ??= new()).Add(conversion);
                 continue;
             }
 
@@ -111,6 +118,25 @@ public static class CSharpDeclarationIndex
                 // also prevents identifier-only CALLS heuristics from using enum values.
                 Add(member.Identifier, owner.Identifier.Text + "." + member.Identifier.Text,
                     owner.Identifier.ValueText + "." + member.Identifier.ValueText);
+            }
+        }
+        if (conversions != null)
+        {
+            foreach (ConversionOperatorDeclarationSyntax conversion in conversions)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                SyntaxToken target = conversion.Type.GetFirstToken();
+                int end = conversion.Body?.SpanStart ?? conversion.ExpressionBody?.SpanStart ?? conversion.SemicolonToken.SpanStart;
+                if (target.RawKind == 0 || target.IsMissing || end <= target.SpanStart
+                    || conversion.Type.Span.Length > MaxSignatureCharacters
+                    || conversion.ImplicitOrExplicitKeyword.IsMissing) continue;
+                string prefix = conversion.ImplicitOrExplicitKeyword.ValueText + " operator "
+                    + (conversion.CheckedKeyword.RawKind == 0 ? "" : "checked ");
+                string type = string.Join(' ', conversion.Type.DescendantTokens().Select(token => token.Text));
+                if (type.Length == 0 || type.Length + prefix.Length > MaxSignatureCharacters) continue;
+                // This is a declared syntax target, not a resolved type or a call-site inference.
+                Add(target, Signature(conversion, end, redactMemberDetails: true), prefix + type);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();

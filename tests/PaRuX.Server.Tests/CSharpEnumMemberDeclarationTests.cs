@@ -77,7 +77,10 @@ public sealed class CSharpEnumMemberDeclarationTests
                 { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString());
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE semantic_csharp_projection SET epoch=2 WHERE alias='repo' AND epoch=3";
+            command.CommandText = "SELECT epoch FROM semantic_csharp_projection WHERE alias='repo'";
+            long currentEpoch = Assert.IsType<long>(command.ExecuteScalar());
+            Assert.True(currentEpoch > 2);
+            command.CommandText = "UPDATE semantic_csharp_projection SET epoch=2 WHERE alias='repo'";
             Assert.Equal(1, command.ExecuteNonQuery());
             var projected = new List<string>();
             projector.AfterFileProjectedForTest = projected.Add;
@@ -90,6 +93,8 @@ public sealed class CSharpEnumMemberDeclarationTests
             var result = index.Search(new SemanticIndexSearchRequest { Query = "resting", Aliases = new() { "repo" } });
             Assert.Contains("LocalState.Resting", Assert.Single(result.RelevantSymbols));
             Assert.Equal(new SemanticIndexSymbolLocation(0, "repo", file, 3), Assert.Single(result.SymbolLocations));
+            command.CommandText = "SELECT epoch FROM semantic_csharp_projection WHERE alias='repo'";
+            Assert.Equal(currentEpoch, command.ExecuteScalar());
             projected.Clear();
             index.Sync(request);
             Assert.Empty(projected);

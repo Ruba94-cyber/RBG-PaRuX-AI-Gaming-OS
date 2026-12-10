@@ -106,7 +106,10 @@ public sealed class CSharpOperatorDeclarationTests
             using var connection = new SqliteConnection(cs.ToString());
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE semantic_csharp_projection SET epoch=1 WHERE alias='repo' AND epoch=2";
+            command.CommandText = "SELECT epoch FROM semantic_csharp_projection WHERE alias='repo'";
+            long currentEpoch = Assert.IsType<long>(command.ExecuteScalar());
+            Assert.True(currentEpoch > 1);
+            command.CommandText = "UPDATE semantic_csharp_projection SET epoch=1 WHERE alias='repo'";
             Assert.Equal(1, command.ExecuteNonQuery());
             var projected = new List<string>();
             index.AfterFileProjectedForTest = projected.Add;
@@ -120,7 +123,7 @@ public sealed class CSharpOperatorDeclarationTests
             Assert.Equal(oldFile.Id, Assert.Single(graph.ListEntities("file"), item => item.Name == "Measure.cs").Id);
             Assert.Contains(graph.GetNeighborhood(note.Id)!.OutgoingRelations, relation => relation.Id == owned.Id);
             command.CommandText = "SELECT epoch FROM semantic_csharp_projection WHERE alias='repo'";
-            Assert.Equal(2L, command.ExecuteScalar());
+            Assert.Equal(currentEpoch, command.ExecuteScalar());
             projected.Clear();
             reopened.Sync(request);
             Assert.Empty(projected);

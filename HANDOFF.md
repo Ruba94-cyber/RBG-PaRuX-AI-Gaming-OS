@@ -1,3 +1,15 @@
+## 2026-12-10 -- Index exact declared C sharp conversion locations
+
+- This commit (base `236c886`) adds bounded syntax locations for
+  implicit, explicit and checked conversion operators. It records
+  the target token, not semantic resolution, and excludes bodies
+  or attributes. The projection epoch appends locations for
+  unchanged source without replacing existing symbol or owner
+  identities.
+- Eleven explicitly named Roslyn and SQLite cases and seven plan
+  contracts passed. Two cases reproduced the baseline omission.
+  Native navigation, LSP and the 50,000-file benchmark: NOT RUN.
+
 ## 2026-12-10 -- Trim a scene's current WAV narration to a verified prefix
 
 - This commit (base `80daca7`) supports an explicit same-chat
