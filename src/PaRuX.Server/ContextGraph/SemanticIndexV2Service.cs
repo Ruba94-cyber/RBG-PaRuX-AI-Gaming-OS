@@ -358,19 +358,33 @@ ON CONFLICT(alias) DO UPDATE SET
         int maxSymbols = Math.Clamp(request.MaxSymbols, 1, 200);
         List<SemanticRepositoryRegistrationDto> repositories = ResolveRepositories(request.Aliases);
         var perRepoFiles = new List<List<string>>();
-        var perRepoSymbols = new List<List<string>>();
+        var perRepoSymbols = new List<List<(string Text, string Alias, RepoSymbolLocation? Location)>>();
         foreach (SemanticRepositoryRegistrationDto repository in repositories)
         {
             RepoContextPack pack = _index.SearchContext(repository.RepositoryRoot, query, maxFiles, maxSymbols);
             perRepoFiles.Add(pack.RelevantFiles.Select(value => repository.Alias + ":" + value).ToList());
-            perRepoSymbols.Add(pack.RelevantSymbols.Select(value => repository.Alias + ":" + value).ToList());
+            var locations = pack.SymbolLocations.ToDictionary(location => location.Rank);
+            perRepoSymbols.Add(pack.RelevantSymbols.Select((value, rank) =>
+                (repository.Alias + ":" + value, repository.Alias, locations.GetValueOrDefault(rank))).ToList());
+        }
+
+        // Keep each hint attached to the exact row during merge/deduplication.
+        // Old reports and unverified metadata may intentionally have no location.
+        var symbols = MergeRoundRobin(perRepoSymbols, maxSymbols, static item => item.Text);
+        var symbolLocations = new List<SemanticIndexSymbolLocation>();
+        for (int rank = 0; rank < symbols.Count; rank++)
+        {
+            var item = symbols[rank];
+            if (item.Location is { } location)
+                symbolLocations.Add(new(rank, item.Alias, location.RelativePath, location.LineNumber));
         }
 
         return new SemanticIndexSearchResponse
         {
             RepositoriesSearched = repositories.Select(x => x.Alias).ToList(),
-            RelevantFiles = MergeRoundRobin(perRepoFiles, maxFiles),
-            RelevantSymbols = MergeRoundRobin(perRepoSymbols, maxSymbols),
+            RelevantFiles = MergeRoundRobin(perRepoFiles, maxFiles, static value => value),
+            RelevantSymbols = symbols.Select(item => item.Text).ToList(),
+            SymbolLocations = symbolLocations,
             EmbeddingCapable = _embeddings?.GetStatus().Loaded == true
         };
     }
@@ -910,16 +924,16 @@ FROM semantic_repositories r ORDER BY r.alias COLLATE NOCASE;";
         }
     }
 
-    private static List<string> MergeRoundRobin(IReadOnlyList<List<string>> lists, int max)
+    private static List<T> MergeRoundRobin<T>(IReadOnlyList<List<T>> lists, int max, Func<T, string> identity)
     {
-        var result = new List<string>(max);
+        var result = new List<T>(max);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int rank = 0; result.Count < max && lists.Any(list => rank < list.Count); rank++)
         {
-            foreach (List<string> list in lists)
+            foreach (List<T> list in lists)
             {
                 if (rank >= list.Count) continue;
-                if (seen.Add(list[rank])) result.Add(list[rank]);
+                if (seen.Add(identity(list[rank]))) result.Add(list[rank]);
                 if (result.Count >= max) break;
             }
         }

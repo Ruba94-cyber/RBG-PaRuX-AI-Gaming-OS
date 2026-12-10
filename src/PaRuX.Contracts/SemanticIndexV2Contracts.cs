@@ -54,10 +54,14 @@ public sealed class SemanticIndexSearchRequest
     public int MaxSymbols { get; set; } = 24;
 }
 
+/// <summary>Indexed hint for the zero-based rank of a returned symbol, scoped to one registered repository.</summary>
+public sealed record SemanticIndexSymbolLocation(int Rank, string RepositoryAlias, string RelativePath, int LineNumber);
+
 public sealed class SemanticIndexSearchResponse
 {
     public List<string> RepositoriesSearched { get; set; } = new();
     public List<string> RelevantFiles { get; set; } = new();
     public List<string> RelevantSymbols { get; set; } = new();
+    public List<SemanticIndexSymbolLocation> SymbolLocations { get; set; } = new();
     public bool EmbeddingCapable { get; set; }
 }

@@ -1,3 +1,13 @@
+## 2026-12-10 -- Preserve indexed symbol locations in multi-repository search
+
+- This commit (base `88698a4`) keeps an eligible indexed declaration
+  location on the exact selected alias and rank after interleaving
+  multiple registered repositories. Existing result order and
+  deduplication remain unchanged; a missing location never comes
+  from a neighboring result. This is not a live-file or LSP proof.
+- Three explicitly named SQLite indexing/search cases and seven plan
+  contracts passed. Native Windows, LSP, WinUI and HTTP: NOT RUN.
+
 ## 2026-12-10 -- Preview the exact expanded goal before running a saved workflow
 
 - This commit (base `a87e33b`) shares the bounded literal expansion
