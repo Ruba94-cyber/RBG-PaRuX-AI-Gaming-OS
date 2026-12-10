@@ -107,6 +107,7 @@ internal sealed class PlayniteLauncher
     public string? LaunchedMode { get { lock (_gate) return _owned is { HasExited: false } ? _ownedMode : null; } }
     public long ClosedCounter => Interlocked.Read(ref _closedCounter);
     public int? OwnedPid { get { lock (_gate) return _owned is { HasExited: false } ? _owned.Id : null; } }
+    public Guid ObservationEpoch { get; } = Guid.NewGuid();
     public (int Pid, DateTime StartUtc)? OwnedIdentity { get { lock (_gate) return _owned is { HasExited: false } o ? (o.Id, o.StartUtc) : null; } }
     public string? LastExePath { get; private set; }
 
@@ -280,16 +281,22 @@ internal sealed class PlayniteLauncher
         // preflight. This does not start a second OS process enumeration.
         if (stillKnownIdle?.Invoke() == false)
             return Refused("Game activity is not confirmed idle. Playnite was left running in its current mode.");
+        long beforeCloseCounter;
         lock (_gate)
         {
             if (!ReferenceEquals(_owned, owned) || owned.HasExited)
                 return Refused("The original Playnite session is no longer available for this switch; nothing was changed.");
+            beforeCloseCounter = ClosedCounter;
             owned.CloseMainWindow();
         }
         if (!owned.WaitForExit(10_000))
             return Refused("Playnite did not close in time (it may be asking to save). PaRuX never force-closes it; close it yourself.");
-        return LaunchCore(component, settings, target, displayId, explicitRequest: false, requireConnectedDisplay: false,
-            stableDisplayId: null, canDispatch: null, switchSource: owned);
+        PlayniteLaunchResultDto result = LaunchCore(component, settings, target, displayId, explicitRequest: false,
+            requireConnectedDisplay: false, stableDisplayId: null, canDispatch: null, switchSource: owned);
+        if (current is PlayniteModes.Console or PlayniteModes.Desktop &&
+            result is { Ok: true, Outcome: "started" } && result.Mode == target)
+            result.SwitchReturnAnchor = new(ObservationEpoch, beforeCloseCounter, current);
+        return result;
     }
 
     private static PlayniteLaunchResultDto Refused(string message) => new() { Ok = false, Outcome = "refused", Message = message };

@@ -192,13 +192,13 @@ public sealed partial class MainWindow
     /// handoff always returns; Playnite started by the user, or while a game runs, never moves PaRuX.
     /// </summary>
     internal void BeginPlayniteReturnWatch(long? beforeLaunchCounter = null, bool forceReturn = false,
-        bool watchExternalClose = false, bool externalInitiallyRunning = false) =>
+        bool watchExternalClose = false, bool externalInitiallyRunning = false, Guid? expectedLauncherEpoch = null) =>
         BeginPlayniteReturnWatchCore(beforeLaunchCounter, forceReturn, watchExternalClose, externalInitiallyRunning,
-            consoleHandoffWatcher: false, support: null);
+            consoleHandoffWatcher: false, support: null, expectedLauncherEpoch: expectedLauncherEpoch);
 
     private void BeginPlayniteReturnWatchCore(long? beforeLaunchCounter, bool forceReturn,
         bool watchExternalClose, bool externalInitiallyRunning, bool consoleHandoffWatcher,
-        ConsoleSupportAppLifecycle.Session? support, bool mayReleaseOnOwnedDesktop = false)
+        ConsoleSupportAppLifecycle.Session? support, bool mayReleaseOnOwnedDesktop = false, Guid? expectedLauncherEpoch = null)
     {
         long consoleEpoch = Volatile.Read(ref _playniteConsoleEpoch);
         if (!consoleHandoffWatcher &&
@@ -225,7 +225,8 @@ public sealed partial class MainWindow
                     returnLine, TimeSpan.FromSeconds(3),
                     releaseOnOwnedDesktopReplacement: mayReleaseOnOwnedDesktop && support is not null
                         ? () => support.TryEndAfterStartupAsync(() => CanReturn() && !GamingManager.Current.IsActive)
-                        : null);
+                        : null,
+                    expectedLauncherEpoch: expectedLauncherEpoch);
                 confirmedConsoleExit = consoleHandoffWatcher && CanReturn() &&
                     outcome is PlayniteReturnWatchOutcome.Returned or PlayniteReturnWatchOutcome.SettledNoReturn;
                 if (outcome == PlayniteReturnWatchOutcome.Returned && CanReturn())

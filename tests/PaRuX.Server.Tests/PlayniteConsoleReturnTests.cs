@@ -1,4 +1,5 @@
 using PaRuX.Contracts;
+using PaRuX.Server.Orchestration.Gaming.Playnite;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -83,6 +84,115 @@ public sealed class PlayniteConsoleReturnTests
         bool externalRunning = false, int maxIdle = 40, Func<bool>? shuttingDown = null, Func<Task<bool>>? release = null) =>
         PlayniteReturnWatcher.RunAsync(s.Poll, s.Delay, shuttingDown ?? (() => false), s.Log.Add, baseline, force, external,
             externalRunning, Line, TimeSpan.FromSeconds(3), maxIdle, releaseOnOwnedDesktopReplacement: release);
+
+    [Theory]
+    [InlineData(PlayniteModes.Console, PlayniteModes.Desktop)]
+    [InlineData(PlayniteModes.Desktop, PlayniteModes.Console)]
+    public async Task Confirmed_owned_switch_keeps_its_pre_close_anchor_when_replacement_exits_before_first_poll(
+        string oldMode, string targetMode)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "parux-switch-fixture-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var env = new FakeEnv();
+            var host = new FakeHost();
+            var launcher = new PlayniteLauncher(host, env, _ => true);
+            var before = OwnedSwitchStatus(launcher.ObservationEpoch, oldMode, 0);
+            before.Component.Folder = folder;
+            before.Component.DesktopExe = Path.Combine(folder, "Playnite.DesktopApp.exe");
+            before.Component.FullscreenExe = Path.Combine(folder, "Playnite.FullscreenApp.exe");
+            File.WriteAllText(before.Component.DesktopExe, "Synthetic fixture, never executed.");
+            File.WriteAllText(before.Component.FullscreenExe, "Synthetic fixture, never executed.");
+            Assert.Null(launcher.Launch(before.Component, before.Settings, oldMode, null, explicitRequest: true).SwitchReturnAnchor);
+            var result = launcher.Switch(before.Component, before.Settings, gameRunning: false, displayId: null);
+            Assert.Equal(targetMode, result.Mode);
+            var anchor = Assert.IsType<PlayniteSwitchReturnAnchor>(PlayniteLauncherAvailability.ConfirmSwitchReturn(before, result));
+            Assert.Equal(0, anchor.BeforeCloseCounter);
+            Assert.Equal(2, host.Starts.Count);
+
+            Assert.IsType<FakeHost.Proc>(host.Last).ExitNow();
+            var closed = Status(launcher.ClosedCounter);
+            closed.Session.LauncherEpoch = launcher.ObservationEpoch;
+            var script = new Script(closed);
+            var outcome = await PlayniteReturnWatcher.RunAsync(script.Poll, script.Delay, () => false, script.Log.Add,
+                anchor.BeforeCloseCounter, false, false, false, Line, TimeSpan.Zero, expectedLauncherEpoch: anchor.LauncherEpoch);
+            Assert.Equal(PlayniteReturnWatchOutcome.Returned, outcome);
+            Assert.Equal(1, script.Polls);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("no-ack")]
+    [InlineData("refused")]
+    [InlineData("already-running")]
+    [InlineData("same-mode")]
+    [InlineData("stale-counter")]
+    [InlineData("other-core")]
+    [InlineData("wrong-previous-mode")]
+    [InlineData("no-exact-precheck")]
+    public void Missing_ambiguous_or_stale_switch_receipts_do_not_admit_a_return_watch(string drift)
+    {
+        Guid epoch = Guid.NewGuid();
+        var before = OwnedSwitchStatus(epoch, PlayniteModes.Console, 7);
+        var result = new PlayniteLaunchResultDto
+        {
+            Ok = true, Outcome = "started", Mode = PlayniteModes.Desktop,
+            SwitchReturnAnchor = new(epoch, 7, PlayniteModes.Console)
+        };
+        switch (drift)
+        {
+            case "no-ack": result.SwitchReturnAnchor = null; break;
+            case "refused": result.Ok = false; result.Outcome = "refused"; break;
+            case "already-running": result.Outcome = "already-running"; break;
+            case "same-mode": result.Mode = PlayniteModes.Console; break;
+            case "stale-counter": before.Session.PaRuXLaunchedClosedCounter++; break;
+            case "other-core": before.Session.LauncherEpoch = Guid.NewGuid(); break;
+            case "wrong-previous-mode": result.SwitchReturnAnchor = new(epoch, 7, PlayniteModes.Desktop); break;
+            case "no-exact-precheck": before.Session.ProcessSnapshotUnavailable = true; break;
+        }
+        Assert.Null(PlayniteLauncherAvailability.ConfirmSwitchReturn(before, result));
+    }
+
+    [Fact]
+    public async Task Confirmed_switch_does_not_return_on_a_close_from_a_different_launcher_epoch()
+    {
+        var foreign = Status(99);
+        foreign.Session.LauncherEpoch = Guid.NewGuid();
+        var script = new Script(foreign);
+        var outcome = await PlayniteReturnWatcher.RunAsync(script.Poll, script.Delay, () => false, script.Log.Add,
+            7, true, false, false, Line, TimeSpan.Zero, expectedLauncherEpoch: Guid.NewGuid());
+        Assert.Equal(PlayniteReturnWatchOutcome.Cancelled, outcome);
+        Assert.Empty(script.Log);
+    }
+
+    [Fact]
+    public void Settings_switch_does_not_dispatch_retired_prechecks_or_watch_unconfirmed_results()
+    {
+        string view = Src("src", "PaRuX.App", "Views", "SettingsView.Playnite.cs");
+        int from = view.IndexOf("private async Task SwitchPlayniteAsync()", StringComparison.Ordinal);
+        int to = view.IndexOf("private async Task TogglePlayniteSkipAsync()", from, StringComparison.Ordinal);
+        string action = view[from..to];
+        Assert.Contains("Unloaded += onUnload;", action);
+        Assert.Contains("if (retired || !IsLoaded || App.IsShuttingDown) return;", action);
+        Assert.Contains("!string.Equals(displayId, MainWindow.PlayniteDisplayId(), StringComparison.Ordinal)", action);
+        Assert.Contains("var before = await PlayniteClient.Current.GetLiveStatusAsync();", action);
+        Assert.Contains("ConfirmSwitchReturn(before.Value, result.Value)", action);
+        Assert.Contains("BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)", action);
+        Assert.Equal(1, action.Split("SwitchAsync(displayId)", StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("BeginPlayniteReturnWatch()", action);
+    }
+
+    private static PlayniteStatusDto OwnedSwitchStatus(Guid epoch, string mode, long counter)
+    {
+        var status = Status(counter, ownedAlive: true, running: true, mode: mode);
+        status.Session.LauncherEpoch = epoch;
+        status.Component.Detected = true;
+        status.Component.DesktopExe = "Desktop.exe";
+        status.Component.FullscreenExe = "Fullscreen.exe";
+        return status;
+    }
 
     [Fact]
     public async Task Closing_fullscreen_returns_once_and_writes_the_return_line()

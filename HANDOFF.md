@@ -1,3 +1,8 @@
+## 2026-12-10 -- Track an exact Settings mode switch through the first Playnite close
+
+This commit (base `ef52b19`) checks the owned starting mode, captures its counter before closing, and admits return monitoring only on a matching confirmed opposite start from the same launcher lifetime. Ambiguous results never report success, replay, or seed the watcher. Existing launch authorization is unchanged.
+Forty-two named direct checked cases with owned-process fixtures, two changed WinUI syntax parses and seven plan contracts passed. Actual Playnite switching, Windows foreground return and physical controls: NOT RUN.
+
 ## 2026-12-10 -- Track creation and revision of illustrated stories in normal Chat
 
 This commit (base `a8d0792`) records the requested full comic-story experience in the single canonical Windows plan, including natural-language creation with an exact panel count, read-only discussion, exact text or panel revision and same-chat continuation. Existing character/video storyboards are useful primitives, not proof this workflow is delivered.

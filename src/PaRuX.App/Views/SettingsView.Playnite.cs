@@ -277,12 +277,50 @@ namespace PaRuX.Views
             await RefreshPlayniteAsync();
         }
 
+        private bool _plSwitching;
+
         private async Task SwitchPlayniteAsync()
         {
-            var result = await PlayniteClient.Current.SwitchAsync(MainWindow.PlayniteDisplayId());
-            SetPlayniteStatus(result.Error ?? result.Value?.Message ?? T("Switched.", "Cambiato."));
-            App.MainWin?.BeginPlayniteReturnWatch();
-            await RefreshPlayniteAsync();
+            if (_plSwitching || !IsLoaded || App.IsShuttingDown) return;
+            _plSwitching = true;
+            bool retired = false;
+            RoutedEventHandler onUnload = (_, _) => retired = true;
+            Unloaded += onUnload;
+            try
+            {
+                string? displayId = MainWindow.PlayniteDisplayId();
+                var before = await PlayniteClient.Current.GetLiveStatusAsync();
+                if (retired || !IsLoaded || App.IsShuttingDown) return;
+                if (!string.Equals(displayId, MainWindow.PlayniteDisplayId(), StringComparison.Ordinal))
+                {
+                    SetPlayniteStatus(T("The selected display changed. Check Playnite status before switching again.",
+                        "Lo schermo scelto è cambiato. Controlla lo stato di Playnite prima di riprovare."));
+                    return;
+                }
+                if (!before.Succeeded || !PlayniteLauncherAvailability.FromStatus(before.Value).CanSwitch)
+                {
+                    SetPlayniteStatus(before.Error ?? T("Switching requires a known PaRuX-started mode and the other Playnite mode.",
+                        "Per cambiare modalità, PaRuX deve aver avviato quella attuale e l’altra deve essere disponibile."));
+                    return;
+                }
+
+                var result = await PlayniteClient.Current.SwitchAsync(displayId);
+                var anchor = result.Succeeded ? PlayniteLauncherAvailability.ConfirmSwitchReturn(before.Value, result.Value) : null;
+                if (anchor is not null && !App.IsShuttingDown)
+                    App.MainWin?.BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch);
+                if (retired || !IsLoaded || App.IsShuttingDown) return;
+                SetPlayniteStatus(anchor is not null
+                    ? result.Value?.Message ?? T("Switched.", "Cambiato.")
+                    : result.Error ?? (result.Value is { Ok: false, Outcome: "refused" } refusal ? refusal.Message : null)
+                        ?? T("The switch was not confirmed. Refresh Playnite status before trying again.",
+                            "Il cambio modalità non è confermato. Aggiorna lo stato di Playnite prima di riprovare."));
+                await RefreshPlayniteAsync();
+            }
+            finally
+            {
+                Unloaded -= onUnload;
+                _plSwitching = false;
+            }
         }
 
         private async Task TogglePlayniteSkipAsync()

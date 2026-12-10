@@ -31,4 +31,22 @@ public readonly record struct PlayniteLauncherAvailability(
         });
         return new(true, false, desktop, fullscreen, canSwitch);
     }
+
+    public static PlayniteSwitchReturnAnchor? ConfirmSwitchReturn(PlayniteStatusDto? before, PlayniteLaunchResultDto? result)
+    {
+        if (!FromStatus(before).CanSwitch || before?.Session is not { } session ||
+            result is not { Ok: true, Outcome: "started", SwitchReturnAnchor: { } anchor } ||
+            session.LauncherEpoch == Guid.Empty || anchor.LauncherEpoch != session.LauncherEpoch ||
+            anchor.BeforeCloseCounter < 0 || anchor.BeforeCloseCounter != session.PaRuXLaunchedClosedCounter ||
+            anchor.PreviousMode != session.LaunchedMode)
+            return null;
+        string? target = session.LaunchedMode switch
+        {
+            PlayniteModes.Console => PlayniteModes.Desktop,
+            PlayniteModes.Desktop => PlayniteModes.Console,
+            _ => null
+        };
+        return target is not null && result.Mode == target ? anchor : null;
+    }
+
 }

@@ -69,6 +69,8 @@ public sealed class PlayniteSessionDto
     public int YieldAttempts { get; set; }
     /// <summary>Increments each time a Playnite process PaRuX started has closed; the app returns to PaRuX on a change.</summary>
     public long PaRuXLaunchedClosedCounter { get; set; }
+    /// <summary>In-memory ownership generation; counters from different launchers do not have a common history.</summary>
+    public Guid LauncherEpoch { get; set; }
 }
 
 /// <summary>
@@ -195,6 +197,9 @@ public sealed class PlayniteLaunchRequest
 /// <summary>Stable monitor identity plus the connected display identifier from the same topology observation.</summary>
 public sealed record PlayniteConnectedTvLaunchRequest(string? DisplayId, string? StableDisplayId);
 
+/// <summary>Baseline observed when beginning an exact owned mode switch. Not a session key or process identifier.</summary>
+public sealed record PlayniteSwitchReturnAnchor(Guid LauncherEpoch, long BeforeCloseCounter, string PreviousMode);
+
 public sealed class PlayniteLaunchResultDto
 {
     public bool Ok { get; set; }
@@ -202,6 +207,8 @@ public sealed class PlayniteLaunchResultDto
     public string Outcome { get; set; } = "refused";
     public string? Mode { get; set; }
     public string? Message { get; set; }
+    /// <summary>Only for a confirmed different mode started after closing the owned source.</summary>
+    public PlayniteSwitchReturnAnchor? SwitchReturnAnchor { get; set; }
 }
 
 /// <summary>Official release of JosefNemec/Playnite resolved for the owner to confirm. Nothing is downloaded by resolving it.</summary>

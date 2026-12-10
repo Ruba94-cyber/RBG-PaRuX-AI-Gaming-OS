@@ -60,7 +60,8 @@ public static class PlayniteReturnWatcher
         TimeSpan interval,
         int maxIdle = 40,
         CancellationToken ct = default,
-        Func<Task<bool>>? releaseOnOwnedDesktopReplacement = null)
+        Func<Task<bool>>? releaseOnOwnedDesktopReplacement = null,
+        Guid? expectedLauncherEpoch = null)
     {
         // Keep the original close counter even when the regular return watcher follows the
         // replacement. Never infer a replacement from an unknown Console baseline.
@@ -92,6 +93,9 @@ public static class PlayniteReturnWatcher
             // A late sample must not authorize Console cleanup or a return.
             if (ct.IsCancellationRequested) return PlayniteReturnWatchOutcome.Cancelled;
             if (shuttingDown()) return PlayniteReturnWatchOutcome.TimedOut;
+            if (status is not null && expectedLauncherEpoch is { } epoch && status.Session.LauncherEpoch != epoch)
+                return PlayniteReturnWatchOutcome.Cancelled; // a different owned-process lifetime cannot prove this return
+
             // Do not seed/advance a close counter or continue confirmation across an
             // unavailable sample. Treat it as a missing reply, within the same idle bound.
             if (status is not null && !status.Session.ProcessSnapshotUnavailable)

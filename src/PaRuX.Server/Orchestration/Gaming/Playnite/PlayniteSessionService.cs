@@ -136,7 +136,8 @@ internal sealed class PlayniteSessionService : BackgroundService
                 ProcessSnapshotUnavailable = _last is null || _snapshotUnavailable || _lastTickFailed,
                 LastError = _snapshotUnavailable ? "The Playnite process snapshot is temporarily unavailable." : _lastError,
                 YieldAttempts = _attempts,
-                PaRuXLaunchedClosedCounter = _launcher.ClosedCounter
+                PaRuXLaunchedClosedCounter = _launcher.ClosedCounter,
+                LauncherEpoch = _launcher.ObservationEpoch
             };
         }
     }
