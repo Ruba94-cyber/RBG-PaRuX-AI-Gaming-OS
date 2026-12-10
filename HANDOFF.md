@@ -1,3 +1,14 @@
+## 2026-12-10 -- Preserve exact publisher identity from Model Hub advice to download
+
+- This commit (base `1cd1e29`) binds guided review and the
+  request to the exact current recommended publisher files. The
+  reviewed revision, paths, sizes and digests are shown and
+  revalidated after confirmation. A changed or unsupported plan
+  does not fall back to manual download. AUTO stays unchanged.
+- Fourteen direct named plan and advice cases, source ordering
+  and seven plan contracts passed. Native WinUI, live publisher
+  requests and actual transfers: NOT RUN.
+
 ## 2026-12-10 -- Undo the latest storyboard prompt edit without reusing media
 
 - This commit (base `316493e`) adds explicit bilingual undo

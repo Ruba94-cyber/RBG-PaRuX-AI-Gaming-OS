@@ -5166,7 +5166,8 @@ namespace PaRuX.Views
                 });
         }
 
-        private async Task ChooseQuantChoiceAsync(string repoId, ModelQuantChoice choice)
+        private async Task ChooseQuantChoiceAsync(string repoId, ModelQuantChoice choice,
+            RecommendedModel? reviewedRecommendation = null, Func<bool>? recommendationIsCurrent = null)
         {
             SetBusy(true, "Preparing " + choice.Quantization + "…");
             ModelRepoDetails? details = null;
@@ -5192,6 +5193,8 @@ namespace PaRuX.Views
                 && !string.Equals(ModelRevisionIdentity.Normalize(details!.Revision), plan.Revision, StringComparison.Ordinal))
                 throw new InvalidOperationException("The repository changed while the download plan was being prepared. Refresh the search and try again.");
 
+            List<RecommendedModelPublisherFile>? expectedPublisherFiles = ReadReviewedRecommendationPins();
+
             if (_hardware == null) _hardware = await TryGetHardwareAsync(CancellationToken.None);
             ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(plan.TotalBytes, _hardware);
             var planContent = new StackPanel { Spacing = 8 };
@@ -5209,7 +5212,11 @@ namespace PaRuX.Views
             });
             planContent.Children.Add(new TextBlock
             {
-                Text = string.Join("\n", plan.Parts.Select(part => part.FileName + " · " + FormatBytes(part.SizeBytes))),
+                Text = expectedPublisherFiles is null
+                    ? string.Join("\n", plan.Parts.Select(part => part.FileName + " · " + FormatBytes(part.SizeBytes)))
+                    : T("Publisher revision: ", "Revisione del publisher: ") + plan.Revision + "\n"
+                        + string.Join("\n", expectedPublisherFiles.Select(part => part.Path + " · " + FormatBytes(part.SizeBytes)
+                            + " · SHA-256 " + part.Sha256)),
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12,
                 Opacity = 0.78
@@ -5233,12 +5240,14 @@ namespace PaRuX.Views
                 DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = XamlRoot
             };
+            _ = ReadReviewedRecommendationPins();
             if (await planDialog.ShowAsync() != ContentDialogResult.Primary)
             {
                 SetBusy(false, "Download cancelled.");
                 return;
             }
 
+            _ = ReadReviewedRecommendationPins();
             ModelLicenseConsentPolicy.Decision licenseDecision =
                 ModelLicenseConsentPolicy.Evaluate(details?.License, detailsRetrieved);
             int jobsStarted = 0;
@@ -5250,6 +5259,11 @@ namespace PaRuX.Views
                 plan.Revision,
                 async (_, licenseEvidence) =>
                 {
+                    List<RecommendedModelPublisherFile>? currentPins = ReadReviewedRecommendationPins();
+                    if (expectedPublisherFiles != null && (currentPins is null || !currentPins
+                        .Select(pin => (pin.Path, pin.SizeBytes, pin.Sha256))
+                        .SequenceEqual(expectedPublisherFiles.Select(pin => (pin.Path, pin.SizeBytes, pin.Sha256)))))
+                        throw RecommendationNoLongerMatches();
                     SetBusy(true, "Starting " + plan.SetName + "…");
                     jobsStarted = (await ModelDownloadClient.Current.StartDownloadPlanAsync(new ModelDownloadPlanRequest
                     {
@@ -5259,6 +5273,7 @@ namespace PaRuX.Views
                         Directory = choice.Directory,
                         PartCount = choice.PartCount,
                         Revision = plan.Revision,
+                        ExpectedPublisherFiles = expectedPublisherFiles,
                         LicenseEvidence = licenseEvidence
                     }, CancellationToken.None)).Count;
                 });
@@ -5272,7 +5287,21 @@ namespace PaRuX.Views
                 ? T("The existing set was verified. No download was needed.", "Il set esistente è stato verificato. Nessun download necessario.")
                 : T("Queued the missing files for ", "Messi in coda i file mancanti per ") + plan.SetName + ".";
             await RefreshAllAsync();
+
+            List<RecommendedModelPublisherFile>? ReadReviewedRecommendationPins()
+            {
+                if (reviewedRecommendation is null) return null;
+                if (recommendationIsCurrent?.Invoke() != true
+                    || ModelHubSplitSetPresentation.PinDiscoveryPlan(reviewedRecommendation, choice, plan, details)
+                        is not { } pins)
+                    throw RecommendationNoLongerMatches();
+                return pins;
+            }
         }
+
+        private InvalidOperationException RecommendationNoLongerMatches() => new(T(
+            "The recommended model or its publisher files could not be confirmed. Refresh recommendations and review again. No download was requested.",
+            "Non è stato possibile confermare il modello consigliato o i file del publisher. Aggiorna i consigli e controlla di nuovo. Nessun download è stato richiesto."));
 
         private void RenderMedia(
             IReadOnlyList<MediaCheckpointStatus> current,
@@ -5412,12 +5441,22 @@ namespace PaRuX.Views
 
         private async Task ChooseRecommendedFileAsync(RecommendedModel recommendation)
         {
-            if (_firstAdvice?.OfflineMode != false) return;
+            FirstModelAdvice? reviewedAdvice = _firstAdvice;
+            int reviewedGeneration = _refreshGeneration;
+            ModelHubTab reviewedTab = _activeTab;
+            XamlRoot? reviewedRoot = XamlRoot;
+            bool RecommendationIsCurrent() => IsLoaded && Visibility == Visibility.Visible
+                && reviewedRoot is not null && ReferenceEquals(XamlRoot, reviewedRoot)
+                && reviewedGeneration == _refreshGeneration && reviewedTab == _activeTab
+                && ModelHubSplitSetPresentation.IsCurrentDiscoveryRecommendation(
+                    reviewedAdvice, _firstAdvice, recommendation, DateTimeOffset.UtcNow);
             SetBusy(true, T("Resolving a complete GGUF set for ", "Ricerca di un set GGUF completo per ") + recommendation.Title + "…");
             try
             {
+                if (!RecommendationIsCurrent()) throw RecommendationNoLongerMatches();
                 List<ModelSearchResult> matches = await ModelDownloadClient.Current.SearchAsync(
                     recommendation.HuggingFaceRepoId, 10, CancellationToken.None);
+                if (!RecommendationIsCurrent()) throw RecommendationNoLongerMatches();
                 ModelSearchResult[] repositories = matches.Where(result => string.Equals(result.RepoId,
                     recommendation.HuggingFaceRepoId, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
                 if (repositories.Length == 1 && repositories[0].QuantChoices.Any(choice => choice.SizeBytes <= 0))
@@ -5434,7 +5473,8 @@ namespace PaRuX.Views
                 // Use the same revision-pinned multipart download planner and license review
                 // as a manually selected GGUF set, including projector and storage checks.
                 SetBusy(false, T("Review the recommended quantization and complete download plan.", "Controlla la quantizzazione consigliata e il piano di download completo."));
-                await ChooseQuantChoiceAsync(selected.RepoId, selected.Choice);
+                if (!RecommendationIsCurrent()) throw RecommendationNoLongerMatches();
+                await ChooseQuantChoiceAsync(selected.RepoId, selected.Choice, recommendation, RecommendationIsCurrent);
             }
             catch (Exception ex) { _status.Text = T("Could not resolve recommendation: ", "Impossibile risolvere il consiglio: ") + ex.Message; }
             finally { SetBusy(false, _status.Text); }

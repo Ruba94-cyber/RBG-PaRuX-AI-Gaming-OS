@@ -120,6 +120,32 @@ namespace PaRuX.Services
             return choices.Length == 1 ? new RecommendedSetOption(repositories[0].RepoId, choices[0]) : null;
         }
 
+        internal static bool IsCurrentDiscoveryRecommendation(FirstModelAdvice? reviewed, FirstModelAdvice? current,
+            RecommendedModel model, DateTimeOffset now)
+        {
+            if (!ReferenceEquals(reviewed, current) || reviewed is not { DiscoveryFirst: true }) return false;
+            FirstModelCandidate[] matches = reviewed.Candidates.Where(item =>
+                string.Equals(item.Model.Id, model.Id, StringComparison.Ordinal)).Take(2).ToArray();
+            return matches.Length == 1 && ReferenceEquals(matches[0].Model, model)
+                && !matches[0].IsInstalled && AutoSetupModelPicker.CanUseDiscoveryEvidence(reviewed, matches[0], now);
+        }
+
+        internal static List<RecommendedModelPublisherFile>? PinDiscoveryPlan(
+            RecommendedModel model, ModelQuantChoice choice, ModelDownloadPlan plan, ModelRepoDetails? details)
+        {
+            if (!plan.SupportsExpectedPublisherFiles || details is null
+                || !string.Equals(details.RepoId, model.HuggingFaceRepoId, StringComparison.Ordinal)
+                || !string.Equals(ModelRevisionIdentity.Normalize(details.Revision), plan.Revision, StringComparison.Ordinal)
+                || !string.Equals(details.License, model.DeclaredLicense, StringComparison.Ordinal)
+                || ModelLicenseReviewRules.RequiresReview(details.License, metadataRetrieved: true)
+                || !AutoSetupModelPicker.PlanMatchesPublisherInventory(model, choice, plan))
+                return null;
+            return model.ProviderFiles.Select(part => new RecommendedModelPublisherFile
+            {
+                Path = part.Path, SizeBytes = part.SizeBytes, Sha256 = part.Sha256
+            }).ToList();
+        }
+
         public static IncompleteSetRow? BuildIncompleteSetRow(ManagedModelInfo model)
         {
             ManagedModelSplitInfo? split = model.SplitSet;

@@ -127,6 +127,92 @@ public sealed class ModelHubSplitSetPresentationTests
         Assert.Null(ModelHubSplitSetPresentation.PickDiscoverySet([repo], hint));
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("new-revision-same-size", false)]
+    [InlineData("different-path-same-size", false)]
+    [InlineData("different-hash-same-size", false)]
+    [InlineData("different-size", false)]
+    [InlineData("old-core", false)]
+    [InlineData("extra-projector", false)]
+    [InlineData("changed-license", false)]
+    [InlineData("unavailable-license-evidence", false)]
+    public void Guided_download_uses_only_the_current_supported_exact_publisher_plan(string scenario, bool admitted)
+    {
+        var (model, choice, plan, details) = PinnedRecommendationFixture();
+        switch (scenario)
+        {
+            case "new-revision-same-size": details!.Revision = plan.Revision = new string('2', 40); break;
+            case "different-path-same-size": choice.FilePaths[0] = plan.Parts[0].RepoFilePath = "other.gguf"; break;
+            case "different-hash-same-size": plan.Parts[0].Sha256 = new string('b', 64); break;
+            case "different-size": plan.Parts[0].SizeBytes++; break;
+            case "old-core": plan.SupportsExpectedPublisherFiles = false; break;
+            case "extra-projector": plan.Projector = new() { FileName = "mmproj.gguf" }; break;
+            case "changed-license": details!.License = "apache-2.0"; break;
+            case "unavailable-license-evidence": details = null; break;
+        }
+        List<RecommendedModelPublisherFile>? pins =
+            ModelHubSplitSetPresentation.PinDiscoveryPlan(model, choice, plan, details);
+        Assert.Equal(admitted, pins is not null);
+        if (admitted)
+        {
+            RecommendedModelPublisherFile pin = Assert.Single(pins!);
+            Assert.NotSame(model.ProviderFiles[0], pin);
+            Assert.Equal((model.ProviderFiles[0].Path, model.ProviderFiles[0].SizeBytes, model.ProviderFiles[0].Sha256),
+                (pin.Path, pin.SizeBytes, pin.Sha256));
+        }
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("new-advice", false)]
+    [InlineData("replaced-model", false)]
+    [InlineData("expired-catalog", false)]
+    [InlineData("offline", false)]
+    public void A_review_cannot_queue_after_the_displayed_recommendation_changes(string scenario, bool admitted)
+    {
+        var (model, _, _, _) = PinnedRecommendationFixture();
+        DateTimeOffset now = new(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        model.ProviderObservedUtc = now.UtcDateTime;
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = now.UtcDateTime,
+            Candidates = [new() { Model = model, LicenseStatus = "permissive" }]
+        };
+        FirstModelAdvice current = advice;
+        switch (scenario)
+        {
+            case "new-advice": current = new() { DiscoveryFirst = true, Candidates = advice.Candidates }; break;
+            case "replaced-model": advice.Candidates[0].Model = model.Clone(); break;
+            case "expired-catalog": now = now.AddHours(25); break;
+            case "offline": advice.OfflineMode = true; break;
+        }
+        Assert.Equal(admitted,
+            ModelHubSplitSetPresentation.IsCurrentDiscoveryRecommendation(advice, current, model, now));
+    }
+
+    private static (RecommendedModel Model, ModelQuantChoice Choice, ModelDownloadPlan Plan, ModelRepoDetails? Details)
+        PinnedRecommendationFixture()
+    {
+        string revision = new('1', 40), sha = new('a', 64);
+        const string repo = "publisher/fixture";
+        const string leaf = "fixture-Q4_K_M.gguf";
+        var model = new RecommendedModel
+        {
+            Id = "fixture-recommendation", HuggingFaceRepoId = repo, ChosenQuant = "Q4_K_M", EstimatedSizeBytes = 100,
+            SourceKind = "discovered", ProviderRevision = revision, PublicUngatedVerified = true, DeclaredLicense = "mit",
+            ProviderFiles = [new() { Path = leaf, SizeBytes = 100, Sha256 = sha }]
+        };
+        var choice = new ModelQuantChoice { Quantization = "Q4_K_M", SetName = leaf, FilePaths = [leaf], PartCount = 1 };
+        var plan = new ModelDownloadPlan
+        {
+            RepoId = repo, SetName = leaf, Revision = revision, Quantization = "Q4_K_M", PartCount = 1,
+            Parts = [new() { Index = 1, RepoFilePath = leaf, SizeBytes = 100, Sha256 = sha }],
+            SupportsExpectedPublisherFiles = true
+        };
+        return (model, choice, plan, new() { RepoId = repo, Revision = revision, License = "mit" });
+    }
+
     [Fact]
     public void RecommendedModel_RejectsAnUnrelatedSearchResultInsteadOfDownloadingAnotherRepository()
     {
