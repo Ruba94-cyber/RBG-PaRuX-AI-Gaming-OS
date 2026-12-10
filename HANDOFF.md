@@ -1,3 +1,14 @@
+## 2026-12-10 -- Preserve an unconfirmed backup outcome for undecodable replies
+
+- This commit (base `bb67359`) makes an undecodable
+  backup error envelope fall back to rollback-unconfirmed.
+  It does not expose the original reply or change any
+  valid success, failure, or archive redaction.
+- Six explicitly named managed presentation checks and
+  seven plan contracts passed. Two malformed input cases
+  reproduced the exception on baseline. Two sources parsed.
+  Native WinUI, Windows restore and packet capture were NOT RUN.
+
 ## 2026-12-10 -- Reconfirm small pre-signing inventory inputs by digest
 
 - This commit (base `3353993`) rechecks bounded plan and

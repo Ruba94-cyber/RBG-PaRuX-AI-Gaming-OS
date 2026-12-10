@@ -249,7 +249,13 @@ namespace PaRuX.Services
                 }
                 return !string.IsNullOrWhiteSpace(message);
             }
-            catch (JsonException) { return false; }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+            {
+                // A syntactically readable envelope can still contain an
+                // undecodable JSON string. It cannot establish restore evidence.
+                message = null;
+                return false;
+            }
         }
 
         /// <summary>

@@ -215,6 +215,20 @@ namespace PaRuX.Server.Tests
             Assert.DoesNotContain("private folder", decision.Body);
         }
 
+        [Theory]
+        [InlineData(@"\uD800")]
+        [InlineData(@"\uDC00")]
+        public void Undecodable_client_error_still_presents_an_unconfirmed_restore(string escape)
+        {
+            string message = "Backup import failed (500): {\"error\":\"private reply " + escape + "\"}";
+            Assert.False(BackupRestoreDecisionPresenter.IsRollbackOutcome(message));
+
+            var decision = BackupRestoreDecisionPresenter.ForRestoreFailure(message);
+            Assert.Equal("Restore failed", decision.Title);
+            Assert.Contains("Automatic rollback was not confirmed", decision.Body);
+            Assert.DoesNotContain("private reply", decision.Body);
+        }
+
         [Fact]
         public void Unexpected_client_error_body_does_not_confirm_a_rollback()
         {
