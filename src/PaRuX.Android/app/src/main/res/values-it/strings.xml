@@ -763,4 +763,13 @@
     <string name="research_proposal_unknown">Ricevuta non confermata. Controlla le proposte sul PC prima di inviarne un’altra.</string>
     <string name="research_proposal_lan">Collegati alla stessa rete locale del PC per inviare la proposta. L’obiettivo privato non viene inviato tramite il tunnel Internet.</string>
     <string name="research_schedule_draft_route">Ruolo %1$s → %2$s · runtime %3$s</string>
+    <string name="goals_requested_criteria">Criteri di accettazione richiesti</string>
+    <string name="goals_requested_criterion">%1$d. %2$s</string>
+    <string name="goals_verification_unavailable">Evidenze di verifica non disponibili</string>
+    <string name="goals_criterion_met">soddisfatto</string>
+    <string name="goals_criterion_unmet">non soddisfatto</string>
+    <string name="goals_criterion_unconfirmed">non confermato</string>
+    <string name="goals_criterion_review">%1$d. %2$s: %3$s</string>
+    <string name="goals_required_criteria_met">Criteri obbligatori soddisfatti</string>
+    <string name="goals_required_criteria_unmet">Criteri obbligatori non soddisfatti</string>
 </resources>

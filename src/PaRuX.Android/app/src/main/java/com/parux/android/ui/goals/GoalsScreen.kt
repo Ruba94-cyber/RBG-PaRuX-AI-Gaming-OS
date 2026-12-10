@@ -158,9 +158,14 @@ fun GoalsScreen(viewModel: GoalsViewModel) {
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                stringResource(R.string.goals_requested_criteria),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
                             specification.acceptanceCriteria.sortedBy { it.order }.forEach { criterion ->
                                 Text(
-                                    "✓ ${criterion.text}",
+                                    stringResource(R.string.goals_requested_criterion, criterion.order, criterion.text),
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
@@ -194,22 +199,40 @@ fun GoalsScreen(viewModel: GoalsViewModel) {
                 }
             }
 
-            if (state.verificationRecords.isNotEmpty()) {
+            val verifiedSpecification = state.latestSpecification
+            val reviewedTask = state.latestTask
+            if (verifiedSpecification != null && reviewedTask != null && state.verificationRecords.isNotEmpty()) {
                 item { Text(stringResource(R.string.goals_verification), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 18.dp)) }
                 items(state.verificationRecords, key = { it.id }) { record ->
+                    val review = reviewGoalCriteria(reviewedTask.id, verifiedSpecification, record)
+                    val summary = when (review.summary) {
+                        GoalReviewSummary.Satisfied -> R.string.goals_required_criteria_met
+                        GoalReviewSummary.NotSatisfied -> R.string.goals_required_criteria_unmet
+                        GoalReviewSummary.Unavailable -> R.string.goals_verification_unavailable
+                    }
                     Card(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                         Column(Modifier.padding(12.dp)) {
                             Text(
-                                stringResource(R.string.goals_pass, record.verificationPass, stringResource(if (record.allRequiredSatisfied) R.string.goals_accepted else R.string.goals_not_accepted)),
-                                color = if (record.allRequiredSatisfied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                if (review.summary == GoalReviewSummary.Unavailable) stringResource(summary)
+                                else stringResource(R.string.goals_pass, record.verificationPass, stringResource(summary)),
                                 style = MaterialTheme.typography.labelLarge
                             )
-                            record.criteria.forEach { criterion ->
+                            review.rows.forEach { row ->
+                                val outcome = when (row.satisfied) {
+                                    true -> R.string.goals_criterion_met
+                                    false -> R.string.goals_criterion_unmet
+                                    null -> R.string.goals_criterion_unconfirmed
+                                }
                                 Text(
-                                    "${if (criterion.satisfied) "✓" else "✗"} ${criterion.evidence}",
+                                    stringResource(R.string.goals_criterion_review,
+                                        row.criterion.order, row.criterion.text, stringResource(outcome)),
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
+                                row.evidence?.let {
+                                    Text(it, style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }

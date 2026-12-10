@@ -1,3 +1,8 @@
+## 2026-12-10 -- Separate requested criteria from confirmed paired Goal Mode evidence
+
+This commit (base `c024e40`) removes premature checkmarks and shows the original criterion with its exactly matched outcome and evidence. Absent serialized booleans, incomplete or duplicated records and mismatched versions or hashes produce an unavailable review. No task status, permissions, read access or dispatch changes.
+Six direct Kotlin/JVM cases including actual JSON decoding and seven plan contracts passed. EN and IT resource references checked. Compose native rendering, APK, and physically paired phone or live Core: NOT RUN.
+
 ## 2026-12-10 -- Copy an exact indexed symbol location without opening a file
 
 This commit (base `697e923`) adds a per-row explicit path-and-line copy to the existing saved-symbol and exact-file outline dialog. The copied line is advisory and the action retires with its exact visible result and scope. No file, index, process or network operation is invoked; Windows clipboard history and roaming are requested off.

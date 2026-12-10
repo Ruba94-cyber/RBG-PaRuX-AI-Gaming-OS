@@ -153,7 +153,7 @@ data class GoalTaskDetailDto(
 @Serializable
 data class GoalAcceptanceCriterionVerificationDto(
     val criterionId: String = "",
-    val satisfied: Boolean = false,
+    val satisfied: Boolean? = null,
     val evidence: String = ""
 )
 
@@ -165,7 +165,7 @@ data class GoalVerificationRecordDto(
     val goalVersion: Int = 0,
     val contentSha256: String = "",
     val verificationPass: Int = 0,
-    val allRequiredSatisfied: Boolean = false,
+    val allRequiredSatisfied: Boolean? = null,
     val criteria: List<GoalAcceptanceCriterionVerificationDto> = emptyList(),
     val createdUtc: String = ""
 )
