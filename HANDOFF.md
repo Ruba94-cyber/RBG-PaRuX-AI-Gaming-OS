@@ -1,3 +1,14 @@
+## 2026-12-10 -- Do not report unknown Corporate device inventory as empty
+
+- This commit (base `182934b`) distinguishes a confirmed
+  zero inventory from an empty fallback list, using all
+  four Corporate counts including expired devices. Unknown
+  or contradictory observations show a fixed refresh hint.
+  No device records or permissions change.
+- Seven explicitly named presenter checks and seven plan
+  contracts passed. Three sources parsed. Native WinUI and
+  device-registry recovery were NOT RUN.
+
 ## 2026-12-10 -- Index C# operators without replacing existing declarations
 
 - This commit (base `00fc3ad`) projects C# operator

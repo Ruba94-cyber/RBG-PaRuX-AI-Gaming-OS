@@ -71,6 +71,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ConversationMarkdown.cs" Link="Linked\ConversationMarkdown.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CommandPaletteFilter.cs" Link="Linked\CommandPaletteFilter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\UiText.cs" Link="Linked\UiText.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\PairedDeviceInventoryText.cs" Link="Linked\PairedDeviceInventoryText.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RoleAuditReviewText.cs" Link="Linked\RoleAuditReviewText.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\TrainingGpuSelectionPresentation.cs" Link="Linked\TrainingGpuSelectionPresentation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\AttachmentDropPolicy.cs" Link="Linked\AttachmentDropPolicy.cs" />

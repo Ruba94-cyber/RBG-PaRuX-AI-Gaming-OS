@@ -139,7 +139,9 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(inventory, "Settings_Roles_Inventory");
                     _rolesList.Children.Add(inventory);
                 }
-                if (remote.Devices.Count == 0) _rolesList.Children.Add(Line(T("No paired devices.", "Nessun dispositivo abbinato."), 0.7));
+                if (PairedDeviceInventoryText.DescribeEmptyList(remote.Devices.Count, policy.Corporate,
+                    policy.PairedDeviceRoles, UiText.IsItalian) is { } emptyList)
+                    _rolesList.Children.Add(Line(emptyList, 0.7));
                 foreach (PairedDeviceInfo device in remote.Devices)
                 {
                     string principal = "device:" + device.Id;
