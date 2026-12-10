@@ -1121,14 +1121,19 @@ namespace PaRuX.Views
             var history = new Expander { Header = T("Version history", "Cronologia delle versioni"), IsExpanded = false };
             AutomationProperties.SetAutomationId(history, "Workflows_VersionHistory_Expander");
             var versions = new StackPanel { Spacing = 7, Margin = new Thickness(4, 8, 0, 0) };
+            var lineageById = lineage.ToDictionary(v => v.Id, StringComparer.Ordinal);
             foreach (WorkflowDto version in lineage.OrderByDescending(v => v.VersionNumber))
-                versions.Children.Add(BuildVersionRow(version, version.Id == latest.Id));
+            {
+                WorkflowDto? previous = version.PreviousVersionId is { } parent
+                    && lineageById.TryGetValue(parent, out var predecessor) ? predecessor : null;
+                versions.Children.Add(BuildVersionRow(version, previous, version.Id == latest.Id));
+            }
             history.Content = versions;
             body.Children.Add(history);
             return card;
         }
 
-        private UIElement BuildVersionRow(WorkflowDto workflow, bool current)
+        private UIElement BuildVersionRow(WorkflowDto workflow, WorkflowDto? previous, bool current)
         {
             var grid = new Grid { ColumnSpacing = 8 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1165,6 +1170,32 @@ namespace PaRuX.Views
                 + T(" as a new workflow", " come nuovo workflow"));
             copy.Click += async (_, _) => await CreateOrReviseAsync(previous: null, copyFrom: workflow);
             actions.Children.Add(inspect);
+            if (previous != null)
+            {
+                var compare = new Button { Content = T("Compare with previous…", "Confronta con precedente…"), FontSize = 12 };
+                AutomationProperties.SetAutomationId(compare, "Workflows_ComparePreviousVersion_Button");
+                compare.Click += async (_, _) =>
+                {
+                    if (!IsLoaded || !compare.IsLoaded || XamlRoot is null
+                        || !_snapshot.Any(v => ReferenceEquals(v, workflow))
+                        || !_snapshot.Any(v => ReferenceEquals(v, previous))) return;
+                    string? diff = WorkflowStepEditor.CompareSavedVersions(workflow, previous, T("en", "it") == "it");
+                    var details = new TextBox
+                    {
+                        IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 440,
+                        Text = diff ?? T("The saved versions could not be compared safely.", "Impossibile confrontare in sicurezza le versioni salvate.")
+                    };
+                    ScrollViewer.SetVerticalScrollBarVisibility(details, ScrollBarVisibility.Auto);
+                    AutomationProperties.SetAutomationId(details, "Workflows_VersionComparison_Text");
+                    var dialog = new ContentDialog
+                    {
+                        Title = "v" + previous.VersionNumber + " → v" + workflow.VersionNumber,
+                        XamlRoot = XamlRoot, Content = details, CloseButtonText = T("Close", "Chiudi")
+                    };
+                    await dialog.ShowAsync();
+                };
+                actions.Children.Add(compare);
+            }
             actions.Children.Add(copy);
             actions.Children.Add(run);
             Grid.SetColumn(actions, 1); grid.Children.Add(actions);

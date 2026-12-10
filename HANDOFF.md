@@ -1,3 +1,14 @@
+## 2026-12-10 -- Compare exact adjacent saved workflow versions read-only
+
+- This commit (base `56a9c98`) adds a comparison of adjacent
+  versions already visible in the same workflow lineage. It reports
+  exact fields by saved position, neither identifies a move nor
+  copies goal text, and edits or runs nothing. Unrelated or damaged
+  versions are refused.
+- Three named comparison cases, four adjacent move-undo regressions
+  and seven plan contracts passed; C# UI syntax parsed. Native WinUI
+  version history and modal interactions: NOT RUN.
+
 ## 2026-12-10 -- Refuse offline Parakeet output after an observed pinned asset change
 
 - This commit (base `5dc0591`) keeps read handles for the existing

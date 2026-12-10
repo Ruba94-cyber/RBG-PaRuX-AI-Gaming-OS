@@ -48,6 +48,51 @@ internal static class WorkflowStepEditor
         return text.ToString();
     }
 
+    // Versions do not have stable step IDs. Compare by saved position rather
+    // than guessing whether an item was edited, inserted or moved.
+    internal static string? CompareSavedVersions(WorkflowDto newer, WorkflowDto previous, bool italian)
+    {
+        if (!Guid.TryParseExact(newer.Id, "N", out var nextId) || nextId == Guid.Empty
+            || !Guid.TryParseExact(previous.Id, "N", out var priorId) || priorId == Guid.Empty || nextId == priorId
+            || !string.Equals(newer.PreviousVersionId, previous.Id, StringComparison.Ordinal)
+            || previous.VersionNumber is < 1 or int.MaxValue || newer.VersionNumber != previous.VersionNumber + 1
+            || newer.Steps is not { } after || previous.Steps is not { } before
+            || !HasBoundedSavedSteps(before) || !HasBoundedSavedSteps(after))
+            return null;
+
+        string T(string en, string it) => italian ? it : en;
+        var text = new StringBuilder(T(
+            "Compared by saved position. Moved steps may affect more than one position.",
+            "Confronto per posizione salvata. Uno spostamento può cambiare più posizioni."));
+        if (!string.Equals(newer.Name, previous.Name, StringComparison.Ordinal))
+            text.AppendLine().Append(T("Workflow name changed.", "Nome del workflow modificato."));
+        if (!string.Equals(newer.Description, previous.Description, StringComparison.Ordinal))
+            text.AppendLine().Append(T("Description changed.", "Descrizione modificata."));
+
+        int reported = text.Length;
+        for (int i = 0; i < Math.Max(before.Count, after.Count); i++)
+        {
+            string? summary = null;
+            if (i >= before.Count) summary = T("Only in the newer version", "Solo nella versione più recente");
+            else if (i >= after.Count) summary = T("Only in the previous version", "Solo nella versione precedente");
+            else
+            {
+                var fields = new List<string>(4);
+                if (!string.Equals(before[i].Name, after[i].Name, StringComparison.Ordinal)) fields.Add(T("name", "nome"));
+                if (!string.Equals(before[i].Goal, after[i].Goal, StringComparison.Ordinal)) fields.Add(T("goal", "obiettivo"));
+                if (!string.Equals(before[i].Role, after[i].Role, StringComparison.Ordinal)) fields.Add(T("role", "ruolo"));
+                if (!before[i].DependsOnStepIndexes.SequenceEqual(after[i].DependsOnStepIndexes))
+                    fields.Add(T("dependency positions or order", "posizioni o ordine delle dipendenze"));
+                if (fields.Count > 0) summary = string.Join(", ", fields);
+            }
+            if (summary != null)
+                text.AppendLine().Append(T("Step ", "Passaggio ")).Append(i + 1).Append(": ").Append(summary);
+        }
+        if (text.Length == reported)
+            text.AppendLine().Append(T("No step fields changed.", "Nessun campo dei passaggi è cambiato."));
+        return text.ToString();
+    }
+
     internal static bool HasBoundedSavedSteps(IReadOnlyList<WorkflowStepTemplate> steps)
     {
         if (steps.Count is < 1 or > MaximumSteps) return false;
