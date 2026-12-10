@@ -1,3 +1,14 @@
+## 2026-12-10 -- Verify the documented native Ollama continuation boundary
+
+- This test-only commit (base `ec996d0`) uses synthetic values in
+  the shape from [Ollama's streaming tool documentation](https://docs.ollama.com/capabilities/tool-calling#tool-calling-with-streaming).
+  A buffered follow-up preserves assistant text and tool-result
+  correlation; collected reasoning stays explicitly unsupported.
+  No streaming tool capability or execution is enabled.
+- Four explicitly named direct local routing cases and seven plan
+  contracts passed. Real client, provider and tool execution:
+  NOT RUN.
+
 ## 2026-12-10 -- Preserve the owner's current Playnite opt-out on preference save
 
 - This commit (base `36246d2`) samples the current dedicated

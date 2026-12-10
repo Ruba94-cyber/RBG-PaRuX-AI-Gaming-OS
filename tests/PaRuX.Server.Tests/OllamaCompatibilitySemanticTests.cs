@@ -296,6 +296,65 @@ public sealed class OllamaCompatibilitySemanticTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Documented_native_stream_collection_has_a_no_thinking_continuation_boundary(bool hasThinking)
+    {
+        // Ollama's documented streaming tool workflow collects message.content,
+        // message.thinking and message.tool_calls before appending one assistant message.
+        // https://docs.ollama.com/capabilities/tool-calling#tool-calling-with-streaming
+        // These are synthetic native message shapes, not an accepted PaRuX streaming response.
+        string[] messageChunks =
+        [
+            """{"role":"assistant","content":"Checking "}""",
+            """{"role":"assistant","content":"both.","tool_calls":[{"type":"function","function":{"index":0,"name":"weather","arguments":{"city":"Turin"}}}]}""",
+            """{"role":"assistant","content":"","tool_calls":[{"type":"function","function":{"index":1,"name":"clock","arguments":{"zone":"UTC"}}}]}"""
+        ];
+        var calls = new JsonArray();
+        var content = new StringBuilder();
+        foreach (string chunk in messageChunks)
+        {
+            JsonObject message = JsonNode.Parse(chunk)!.AsObject();
+            content.Append(message["content"]!.GetValue<string>());
+            if (message["tool_calls"] is JsonArray delivered)
+                foreach (JsonNode? call in delivered)
+                    calls.Add(call!.DeepClone());
+        }
+
+        var assistant = new JsonObject
+        {
+            ["role"] = "assistant", ["content"] = content.ToString(), ["tool_calls"] = calls
+        };
+        if (hasThinking) assistant["thinking"] = "Synthetic reasoning from the streamed reply";
+        var followUp = new JsonObject
+        {
+            ["model"] = "parux-main", ["stream"] = false, ["think"] = false,
+            ["messages"] = new JsonArray(
+                new JsonObject { ["role"] = "user", ["content"] = "Weather and time?" },
+                assistant,
+                new JsonObject { ["role"] = "tool", ["tool_name"] = "clock", ["content"] = "12:00" },
+                new JsonObject { ["role"] = "tool", ["tool_name"] = "weather", ["content"] = "sunny" })
+        };
+        if (hasThinking)
+        {
+            Assert.Contains("assistant thinking history", TranslateFailure(followUp.ToJsonString()).Message);
+            return;
+        }
+
+        using JsonDocument translated = JsonDocument.Parse(Translate(followUp.ToJsonString()));
+        Assert.False(translated.RootElement.GetProperty("chat_template_kwargs").GetProperty("enable_thinking").GetBoolean());
+        JsonElement messages = translated.RootElement.GetProperty("messages");
+        Assert.Equal("Checking both.", messages[1].GetProperty("content").GetString());
+        JsonElement translatedCalls = messages[1].GetProperty("tool_calls");
+        Assert.Equal("weather", translatedCalls[0].GetProperty("function").GetProperty("name").GetString());
+        Assert.Equal("clock", translatedCalls[1].GetProperty("function").GetProperty("name").GetString());
+        Assert.Equal(translatedCalls[1].GetProperty("id").GetString(), messages[2].GetProperty("tool_call_id").GetString());
+        Assert.Equal(translatedCalls[0].GetProperty("id").GetString(), messages[3].GetProperty("tool_call_id").GetString());
+        using JsonDocument args = JsonDocument.Parse(translatedCalls[0].GetProperty("function").GetProperty("arguments").GetString()!);
+        Assert.Equal("Turin", args.RootElement.GetProperty("city").GetString());
+    }
+
+    [Theory]
     [InlineData("-1")]
     [InlineData("1")]
     [InlineData("0.5")]
