@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Runtime.InteropServices;
 
 namespace PaRuX.Services;
 
@@ -7,6 +9,8 @@ internal readonly record struct ChatImageCropBounds(int X, int Y, int Width, int
 internal static class ChatImageCropGeometry
 {
     internal const int MaximumPixels = 12_000_000;
+    internal const int MaximumPreviewWidth = 440;
+    internal const int MaximumPreviewHeight = 310;
 
     internal static bool IsSupportedSize(int width, int height) =>
         width is > 0 and <= 8192 && height is > 0 and <= 8192 && (long)width * height <= MaximumPixels;
@@ -105,6 +109,35 @@ internal static class ChatImageCropGeometry
             number = number * 10 + ch - '0';
         }
         return true;
+    }
+
+    // Keep the existing nearest-neighbour coordinate rule. Map columns once
+    // and copy packed BGRA pixels instead of making a method call per pixel.
+    internal static void WritePreviewBgra(Stream destination, byte[] pixels, int width, int height,
+        int previewWidth, int previewHeight)
+    {
+        if (!IsSupportedSize(width, height) || pixels.Length != width * height * 4
+            || previewWidth is < 1 or > MaximumPreviewWidth || previewWidth > width
+            || previewHeight is < 1 or > MaximumPreviewHeight || previewHeight > height)
+            throw new ArgumentException("The pixel buffer or preview dimensions are invalid.");
+
+        if (width == previewWidth && height == previewHeight)
+        {
+            destination.Write(pixels, 0, pixels.Length);
+            return;
+        }
+
+        Span<int> columns = stackalloc int[previewWidth];
+        for (int x = 0; x < previewWidth; x++) columns[x] = x * width / previewWidth;
+        ReadOnlySpan<uint> source = MemoryMarshal.Cast<byte, uint>(pixels.AsSpan());
+        var buffer = new byte[previewWidth * 4];
+        Span<uint> row = MemoryMarshal.Cast<byte, uint>(buffer.AsSpan());
+        for (int y = 0; y < previewHeight; y++)
+        {
+            int sourceRow = (y * height / previewHeight) * width;
+            for (int x = 0; x < previewWidth; x++) row[x] = source[sourceRow + columns[x]];
+            destination.Write(buffer, 0, buffer.Length);
+        }
     }
 
     internal static byte[] CopyBgra(byte[] pixels, int width, int height, ChatImageCropBounds area)

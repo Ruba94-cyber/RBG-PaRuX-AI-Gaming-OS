@@ -1,3 +1,12 @@
+## 2026-12-10 -- Reduce repeated work when preparing the Chat crop preview
+
+- This commit (base `ccf7c7f`) preserves the previous preview
+  coordinates and exact BGRA bytes. Column mapping is reused
+  across rows and unchanged dimensions take a direct path.
+- Forty named pixel/geometry/source checks and seven plan contracts
+  passed. The desktop source parsed; WIC/WinUI, native preview
+  latency and whole-app benchmarks: NOT RUN.
+
 ## 2026-12-10 -- Explain the unmet latency margin for an exact comparison
 
 - This commit (base `53d5e5d`) places the optional latency

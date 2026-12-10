@@ -56,23 +56,14 @@ public sealed partial class ChatView
             if (original.Length != width * height * 4 || !CanEditSelection())
                 return;
 
-            double factor = Math.Min(1, Math.Min(440.0 / width, 310.0 / height));
+            double factor = Math.Min(1, Math.Min(
+                (double)ChatImageCropGeometry.MaximumPreviewWidth / width,
+                (double)ChatImageCropGeometry.MaximumPreviewHeight / height));
             int previewWidth = Math.Max(1, (int)Math.Round(width * factor));
             int previewHeight = Math.Max(1, (int)Math.Round(height * factor));
             var bitmap = new WriteableBitmap(previewWidth, previewHeight);
             using (Stream previewPixels = bitmap.PixelBuffer.AsStream())
-            {
-                var row = new byte[previewWidth * 4];
-                for (int y = 0; y < previewHeight; y++)
-                {
-                    for (int x = 0; x < previewWidth; x++)
-                    {
-                        int offset = (y * height / previewHeight * width + x * width / previewWidth) * 4;
-                        Buffer.BlockCopy(original, offset, row, x * 4, 4);
-                    }
-                    previewPixels.Write(row, 0, row.Length);
-                }
-            }
+                ChatImageCropGeometry.WritePreviewBgra(previewPixels, original, width, height, previewWidth, previewHeight);
             bitmap.Invalidate();
             var canvas = new Canvas { Width = previewWidth, Height = previewHeight };
             canvas.Children.Add(new Image { Width = previewWidth, Height = previewHeight, Source = bitmap, Stretch = Stretch.Fill });
