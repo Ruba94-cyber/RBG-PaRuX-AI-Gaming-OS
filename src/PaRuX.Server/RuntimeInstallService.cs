@@ -473,7 +473,8 @@ public sealed class RuntimeInstallService
 
     // A non-null scope identifies an explicit manual attempt, even if Internet was off.
     // It is never persisted or reused by a later resume.
-    private sealed record ManualInstallInternet(RuntimeDependencyInternetAdmission? Admission);
+    private sealed record ManualInstallInternet(RuntimeDependencyInternetAdmission? Admission,
+        bool ExactGuidedComfyVariant = false);
 
     private const string ManualInternetUnavailable =
         "Current Internet permission is required for a runtime build that is not installed. Enable Internet if needed and retry.";
@@ -513,6 +514,16 @@ public sealed class RuntimeInstallService
     {
         ArgumentNullException.ThrowIfNull(admission);
         return CreateInstall(request, new ManualInstallInternet(admission));
+    }
+
+    internal RuntimeInstallStatus CreateGuidedComfyInstallWithAdmission(RuntimeInstallRequest request,
+        RuntimeDependencyInternetAdmission admission)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(admission);
+        if (request.Backend != MediaBackend || !ComfyBuildCatalog.IsGuidedVariantCompatible(_gpu.GetStatus(), request.Variant))
+            throw new InvalidDataException("A compatible ComfyUI build could not be confirmed for the current GPU. Choose a compatible build in Runtime Manager.");
+        return CreateInstall(request, new ManualInstallInternet(admission, ExactGuidedComfyVariant: true));
     }
 
     private RuntimeInstallStatus CreateInstall(RuntimeInstallRequest request, ManualInstallInternet? scope)
@@ -1084,6 +1095,11 @@ public sealed class RuntimeInstallService
     {
         string? requestedVariant = request.Variant;
         GpuInventoryStatus gpu = _gpu.GetStatus();
+        if (scope?.ExactGuidedComfyVariant == true && !ComfyBuildCatalog.IsGuidedVariantCompatible(gpu, requestedVariant))
+        {
+            Fail(entry, new InvalidDataException("The guided ComfyUI variant is no longer compatible. Choose a compatible build in Runtime Manager."));
+            return;
+        }
         string? preselected = requestedVariant ?? ComfyBuildCatalog.InferRecommendedVariant(gpu);
         if (stageOnly && preselected != null && _comfyStore.ListInstalled().Contains(new ComfyBuildIdentity(request.Tag, preselected)))
         {
@@ -1124,7 +1140,7 @@ public sealed class RuntimeInstallService
             RuntimeReleaseInfo release = await GetReleaseByTagAsync(
                 ComfyBuildCatalog.Owner, ComfyBuildCatalog.Repo, request.Tag, entry.Cancellation.Token, admission);
             ComfyBuildCatalog.Selection selection = ComfyBuildCatalog.SelectForInstall(
-                release.Assets, gpu, requestedVariant);
+                release.Assets, gpu, requestedVariant, requireExactVariant: scope?.ExactGuidedComfyVariant == true);
             RuntimeArtifactSecurityPolicy.ValidateAsset(selection.Asset, ComfyBuildCatalog.Owner, ComfyBuildCatalog.Repo);
             var identity = new ComfyBuildIdentity(request.Tag, selection.Variant);
             lock (entry.Gate) entry.Status.Variant = selection.Variant;

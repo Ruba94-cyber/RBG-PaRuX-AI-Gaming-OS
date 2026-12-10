@@ -755,17 +755,18 @@ public sealed class MediaSetupService
         CancellationToken ct = linked.Token;
         ComfyInstallHooks hooks = ComfyInstallOverride ?? new(
             (permission, token) => _runtime.ListAvailableAsync("media-comfyui", null, token, permission),
-            _runtime.CreateInstallWithAdmission, _runtime.GetJob, _runtime.CancelJob,
+            _runtime.CreateGuidedComfyInstallWithAdmission, _runtime.GetJob, _runtime.CancelJob,
             token => Task.Delay(1500, token));
         string? ownedJob = null;
         try
         {
             List<RuntimeBuildOption> available = await hooks.List(admission, ct).ConfigureAwait(false);
-            RuntimeBuildOption? pick = available.FirstOrDefault(o => o.Recommended) ?? available.FirstOrDefault();
+            RuntimeBuildOption? pick = ComfyBuildCatalog.PickGuidedOption(available);
             ct.ThrowIfCancellationRequested();
             if (!admission.IsCurrent) throw new MediaSetupException(step.Id, InternetRevokedMessage);
             RefuseWhileGaming();
-            if (pick is null) throw new MediaSetupException(step.Id, "No ComfyUI release could be listed. Check the internet connection and try again.");
+            if (pick is null) throw new MediaSetupException(step.Id,
+                "No compatible ComfyUI build could be selected automatically. Choose a compatible build or locate an existing runtime in Runtime Manager.");
             RuntimeInstallStatus job = hooks.Create(new RuntimeInstallRequest
             {
                 Backend = "media-comfyui", Tag = pick.Tag, Variant = pick.Variant

@@ -81,4 +81,62 @@ public sealed class ComfyBuildCatalogTests
     {
         Assert.Throws<InvalidDataException>(() => ComfyBuildCatalog.SelectForInstall(AllAssets, Gpu(0x10DE), "mystery"));
     }
+    [Fact]
+    public void The_compatible_cuda_fallback_is_recommended_only_when_the_normal_asset_is_missing()
+    {
+        var assets = AllAssets.Where(a => a.Name != "ComfyUI_windows_portable_nvidia.7z").ToArray();
+        var primary = Assert.Single(ComfyBuildCatalog.ListSelections(AllAssets, Gpu(0x10DE)).Where(s => s.Recommended));
+        var compatible = Assert.Single(ComfyBuildCatalog.ListSelections(assets, Gpu(0x10DE)).Where(s => s.Recommended));
+        Assert.Equal("nvidia", primary.Variant);
+        Assert.Equal("nvidia-cu126", compatible.Variant);
+        Assert.Equal(3, ComfyBuildCatalog.ListSelections(assets, Gpu(0x10DE)).Count);
+        Assert.Equal("nvidia-cu126", ComfyBuildCatalog.SelectForInstall(assets, Gpu(0x10DE), "nvidia-cu126", requireExactVariant: true).Variant);
+        Assert.Throws<InvalidOperationException>(() =>
+            ComfyBuildCatalog.SelectForInstall(assets, Gpu(0x10DE), "nvidia", requireExactVariant: true));
+    }
+
+    [Theory]
+    [InlineData(0x1002u)]
+    [InlineData(0x8086u)]
+    [InlineData(0u)]
+    public void Another_vendor_or_an_unavailable_inventory_never_guides_a_cuda_install(uint vendor)
+    {
+        GpuInventoryStatus inventory = vendor == 0 ? new GpuInventoryStatus { Available = false } : Gpu(vendor);
+        var onlyCuda = AllAssets.Where(a => a.Name.Contains("nvidia", StringComparison.Ordinal)).ToArray();
+        var choices = ComfyBuildCatalog.ListSelections(onlyCuda, inventory);
+        Assert.Equal(2, choices.Count); // still available for manual review
+        Assert.DoesNotContain(choices, option => option.Recommended);
+        Assert.False(ComfyBuildCatalog.IsGuidedVariantCompatible(inventory, "nvidia-cu126"));
+    }
+
+    [Theory]
+    [InlineData(0x10DEu, "nvidia", true)]
+    [InlineData(0x10DEu, "nvidia-cu126", true)]
+    [InlineData(0x1002u, "amd", true)]
+    [InlineData(0x8086u, "intel", true)]
+    [InlineData(0x8086u, "amd", false)]
+    [InlineData(0x10DEu, "NVIDIA", false)]
+    [InlineData(0x1002u, "nvidia-cu126", false)]
+    public void Fresh_gpu_selection_must_still_support_the_exact_admitted_variant(uint vendor, string variant, bool compatible) =>
+        Assert.Equal(compatible, ComfyBuildCatalog.IsGuidedVariantCompatible(Gpu(vendor), variant));
+
+    [Fact]
+    public void Guided_options_skip_nonrecommended_or_ambiguous_offers_without_falling_back()
+    {
+        RuntimeBuildOption Option(string tag, bool recommended, string variant, long bytes = 1, string backend = "media-comfyui") =>
+            new() { Backend = backend, Tag = tag, Variant = variant, AssetSizeBytes = bytes, Recommended = recommended };
+        RuntimeBuildOption[] unsuitable =
+        [
+            Option("v6", false, "amd"),
+            Option("v5", true, "unknown"),
+            Option("v4", true, "nvidia", bytes: 0),
+            Option("v3", true, "nvidia", backend: "text-cuda"),
+            Option("v2", true, "nvidia"),
+            Option("v2", true, "nvidia-cu126")
+        ];
+        Assert.Null(ComfyBuildCatalog.PickGuidedOption(unsuitable));
+        var valid = Option("v1", true, "nvidia-cu126");
+        Assert.Same(valid, ComfyBuildCatalog.PickGuidedOption([.. unsuitable, valid]));
+    }
+
 }

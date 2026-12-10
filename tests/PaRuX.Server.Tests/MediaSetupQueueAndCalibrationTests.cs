@@ -31,6 +31,7 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
     [InlineData("already-installed")]
     [InlineData("gaming")]
     [InlineData("gaming-after-listing")]
+    [InlineData("no-compatible-asset")]
     [InlineData("completed")]
     public async Task Guided_comfy_stage_never_rebinds_permission_or_cancels_when_ownership_is_unconfirmed(string scenario)
     {
@@ -64,7 +65,8 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
                     }
                     return Task.FromResult(new List<RuntimeBuildOption>
                     {
-                        new() { Backend = "media-comfyui", Tag = "v1", Variant = "nvidia", Recommended = true }
+                        new() { Backend = "media-comfyui", Tag = "v1", Variant = scenario == "no-compatible-asset" ? "amd" : "nvidia",
+                            AssetSizeBytes = 1, Recommended = scenario != "no-compatible-asset" }
                     });
                 },
                 (request, admission) =>
@@ -111,12 +113,13 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
         await WaitForSetupDrainAsync(service);
 
         Assert.Equal(scenario is "offline" or "already-installed" or "gaming" ? 0 : 1, listings);
-        Assert.Equal(scenario is "offline" or "retired-listing" or "already-installed" or "gaming" or "gaming-after-listing" ? 0 : 1, admissions);
+        Assert.Equal(scenario is "offline" or "retired-listing" or "already-installed" or "gaming" or "gaming-after-listing" or "no-compatible-asset" ? 0 : 1, admissions);
         Assert.Equal(scenario is "retired-child" or "cancelled" ? 1 : 0, delays);
         Assert.Equal(scenario == "cancelled" ? new[] { "owned-child" } : Array.Empty<string>(), cancels);
         MediaSetupStatus status = service.GetStatus("image");
         Assert.Equal(scenario switch { "completed" or "already-installed" => "completed", "cancelled" => "cancelled", _ => "failed" }, status.State);
         if (scenario is "gaming" or "gaming-after-listing") Assert.Contains("Gaming Mode", status.Message);
+        if (scenario == "no-compatible-asset") Assert.Contains("Runtime Manager", status.Message);
         if (scenario == "interrupted") Assert.Contains("resume it explicitly", status.Message);
         if (scenario is "offline" or "retired-listing" or "retired-child")
             Assert.Contains("Internet permission changed", status.Message);

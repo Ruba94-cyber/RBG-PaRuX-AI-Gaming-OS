@@ -1,3 +1,15 @@
+## 2026-12-10 -- Use only an exact compatible build for guided ComfyUI setup
+
+- This commit (base `ed53f4a`) refuses an unproven advertised
+  build instead of defaulting to the first option. It preserves
+  the existing NVIDIA-only compatibility variant, checks a fresh
+  vendor observation before queueing and again at child admission,
+  and refuses if the exact advertised asset disappears. Manual
+  options and the original Internet approval flow stay available.
+- Thirty-three explicitly named inert release-option and setup
+  admission cases and seven plan contracts passed. Actual GPU,
+  release fetch, extraction and ComfyUI: NOT RUN.
+
 ## 2026-12-10 -- Confirm role changes only from exact returned rows
 
 - This commit (base `39fca1c`) prevents optimistic Saved feedback

@@ -16,6 +16,8 @@ internal static class ComfyBuildCatalog
         GpuInventoryStatus gpu)
     {
         string? recommended = InferRecommendedVariant(gpu);
+        if (recommended == "nvidia" && FindVariantAsset("nvidia", assets) is null)
+            recommended = "nvidia-cu126"; // The existing NVIDIA-only fallback, not another vendor.
         var result = new List<Selection>();
         foreach (string variant in KnownVariants)
         {
@@ -29,7 +31,8 @@ internal static class ComfyBuildCatalog
     public static Selection SelectForInstall(
         IReadOnlyList<RuntimeReleaseAsset> assets,
         GpuInventoryStatus gpu,
-        string? requestedVariant)
+        string? requestedVariant,
+        bool requireExactVariant = false)
     {
         string variant;
         if (!string.IsNullOrWhiteSpace(requestedVariant))
@@ -48,7 +51,7 @@ internal static class ComfyBuildCatalog
         }
 
         RuntimeReleaseAsset? asset = FindVariantAsset(variant, assets);
-        if (asset == null && variant == "nvidia")
+        if (asset == null && variant == "nvidia" && !requireExactVariant)
         {
             // Some upstream releases only publish the compatibility CUDA build. Keep auto mode
             // useful in that case while still preferring the normal NVIDIA portable when present.
@@ -73,6 +76,22 @@ internal static class ComfyBuildCatalog
         if (hardware.Any(a => a.VendorId == 0x8086)) return "intel";
         return null;
     }
+
+    internal static bool IsGuidedVariantCompatible(GpuInventoryStatus gpu, string? variant)
+    {
+        string? preferred = InferRecommendedVariant(gpu);
+        return preferred is not null && (string.Equals(preferred, variant, StringComparison.Ordinal)
+            || preferred == "nvidia" && variant == "nvidia-cu126");
+    }
+
+    /// <summary>Guided setup uses only compatible release options already admitted by Core.
+    /// No missing or ambiguous recommendation falls through to a manual vendor choice.</summary>
+    internal static RuntimeBuildOption? PickGuidedOption(IReadOnlyList<RuntimeBuildOption> options) =>
+        options.Where(option => option is { Backend: "media-comfyui", Recommended: true, AssetSizeBytes: > 0 }
+                && !string.IsNullOrWhiteSpace(option.Tag)
+                && option.Variant is { } variant && NormalizeVariant(variant) == variant)
+            .GroupBy(option => option.Tag, StringComparer.Ordinal)
+            .FirstOrDefault(group => group.Count() == 1)?.Single();
 
     public static string? NormalizeVariant(string? variant)
     {
