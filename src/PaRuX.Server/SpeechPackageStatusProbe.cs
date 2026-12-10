@@ -40,11 +40,7 @@ internal sealed class SpeechPackageStatusProbe(TimeProvider? timeProvider = null
             ct.ThrowIfCancellationRequested();
             if (admission.IsClosed || Volatile.Read(ref _installations) != 0)
                 return new SpeechEngineStatus();
-            if (!installed())
-            {
-                Volatile.Write(ref _snapshot, null);
-                return new SpeechEngineStatus();
-            }
+            if (!ObserveInstalled(installed)) return new SpeechEngineStatus();
             long generation = admission.Capture();
             long installerEpoch = Volatile.Read(ref _installerEpoch);
             SpeechEngineStatus? cached = ReadCurrent(admission, generation, installerEpoch);
@@ -53,13 +49,13 @@ internal sealed class SpeechPackageStatusProbe(TimeProvider? timeProvider = null
             await _reader.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (!StillCurrent(admission, generation, installerEpoch) || !installed()) return new SpeechEngineStatus();
+                if (!StillCurrent(admission, generation, installerEpoch) || !ObserveInstalled(installed)) return new SpeechEngineStatus();
                 cached = ReadCurrent(admission, generation, installerEpoch);
                 if (cached is not null) return cached;
 
                 (int exitCode, string stdout) = await probe(generation, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                if (exitCode != 0 || stdout.Length > 64 || !StillCurrent(admission, generation, installerEpoch) || !installed())
+                if (exitCode != 0 || stdout.Length > 64 || !StillCurrent(admission, generation, installerEpoch) || !ObserveInstalled(installed))
                     return new SpeechEngineStatus();
                 string[] lines = stdout.Trim().Split('\n', StringSplitOptions.TrimEntries);
                 if (lines is not [("True" or "False"), ("True" or "False")])
@@ -72,6 +68,16 @@ internal sealed class SpeechPackageStatusProbe(TimeProvider? timeProvider = null
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { return new SpeechEngineStatus(); }
+    }
+
+    private bool ObserveInstalled(Func<bool> installed)
+    {
+        if (installed()) return true;
+        // An observed disappearance retires both the cache and any probe
+        // admitted before the environment became unavailable.
+        Interlocked.Increment(ref _installerEpoch);
+        Volatile.Write(ref _snapshot, null);
+        return false;
     }
 
     private SpeechEngineStatus? ReadCurrent(SpeechProcessAdmission admission, long generation, long installerEpoch)

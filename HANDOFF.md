@@ -1,3 +1,15 @@
+## 2026-12-10 -- Retire speech package evidence after observed absence
+
+- This commit (base `63ec2fa`) invalidates prior
+  package observations when the local environment is
+  missing, including results from already-admitted probes.
+  Package presence is not proof of installed voice
+  weights or working inference.
+- Nine explicitly allowlisted inert tests and seven
+  plan contracts passed. Two cases failed on baseline.
+  Two sources parsed cleanly. Native Windows and real
+  speech inference were NOT RUN.
+
 ## 2026-12-10 -- Require a current discovery batch for online advice
 
 - This commit (base `3f6478a`) refuses an online starter
