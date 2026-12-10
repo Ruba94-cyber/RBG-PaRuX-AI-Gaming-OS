@@ -3432,8 +3432,9 @@ app.MapPost("/api/v1/models/evaluation-jobs/{id}/cancel", (string id,
     }
 });
 
-app.MapGet("/api/v1/models/license", async (string repoId, ModelDownloadService models, CancellationToken ct) =>
-    Results.Ok(await models.GetLicenseAsync(repoId, ct)));
+app.MapGet("/api/v1/models/license", (string repoId, ModelDownloadService models,
+    InternetSettingsService internet, HttpContext context, CancellationToken ct) =>
+    ModelHubMetadataAdmission.RunAsync(context, internet, ct, token => models.GetLicenseAsync(repoId, token)));
 
 app.MapGet("/api/v1/models/details", (string repoId, ModelDownloadService models,
     InternetSettingsService internet, HttpContext context, CancellationToken ct) =>
@@ -3678,11 +3679,11 @@ app.MapPost("/api/v1/models/downloads/verified-gguf", async (ModelDownloadReques
 
 // Split (multi-part) GGUF sets: the plan is read-only; the start refuses an incomplete set and never
 // accepts a client-supplied URL, because the server re-plans the set from the repository itself.
-app.MapGet("/api/v1/models/download-plan", async (string repoId, string? quantization, string? setName, string? directory, int? partCount, ModelDownloadService models, CancellationToken ct) =>
-{
-    try { return Results.Ok(await models.PlanModelDownloadAsync(repoId, quantization, ct, setName, directory, partCount)); }
-    catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
-});
+app.MapGet("/api/v1/models/download-plan", (string repoId, string? quantization, string? setName, string? directory,
+    int? partCount, ModelDownloadService models, InternetSettingsService internet, HttpContext context, CancellationToken ct) =>
+    ModelHubMetadataAdmission.RunAsync(context, internet, ct,
+        token => models.PlanModelDownloadAsync(repoId, quantization, token, setName, directory, partCount),
+        reportInvalidDataAsBadRequest: true));
 
 // The explicit verified alias lets newer Desktop clients refuse older Core versions
 // instead of accidentally falling back to their checksum-optional plan start.

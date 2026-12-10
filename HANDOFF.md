@@ -1,3 +1,18 @@
+## 2026-12-10 -- Preserve Internet consent for model licence and plan previews
+
+- This commit (base `ab185535`) brings the existing
+  live licence and download-plan GET routes under the original
+  Internet permission check used by model search. Revoking or
+  re-enabling Internet cannot release a prior result. The enabled
+  invalid-plan response remains 400. Local inventory, download
+  start, bundle behavior, and the separately approved Corporate
+  lane are unchanged.
+- 29 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. TestServer ran exact production
+  routes with a fake publisher, including successful licence and
+  complete pinned plan shapes. Real provider I/O and native
+  Desktop acceptance remain NOT RUN.
+
 ## 2026-12-10 -- Preserve an exact saved storyboard render until resume or discard
 
 - This commit (base `a1450825`) prevents supported

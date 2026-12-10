@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Http.Json;
+using PaRuX.Contracts;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,7 +11,14 @@ namespace PaRuX.Server.Tests;
 
 public sealed class ModelHubMetadataAdmissionTests
 {
+    private const string LicenseRoute = "/api/v1/models/license?repoId=fixture%2Fmodel";
+    private const string PlanRoute = "/api/v1/models/download-plan?repoId=fixture%2Fmodel&quantization=Q4_K_M";
+    private const string Revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private const string ArtifactDigest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
     [Theory]
+    [InlineData(LicenseRoute)]
+    [InlineData(PlanRoute)]
     [InlineData("/api/v1/models/search?query=fixture&limit=1")]
     [InlineData("/api/v1/models/details?repoId=fixture%2Fmodel")]
     public async Task Disabled_and_replaced_Internet_periods_cannot_release_model_metadata(string route)
@@ -58,6 +67,30 @@ public sealed class ModelHubMetadataAdmissionTests
             Assert.True(fresh.Headers.CacheControl?.NoStore);
             Assert.Contains("fixture/model", await fresh.Content.ReadAsStringAsync());
             Assert.True(provider.Calls > 1);
+            if (route == LicenseRoute)
+            {
+                ModelRepoDetails license = Assert.IsType<ModelRepoDetails>(await fresh.Content.ReadFromJsonAsync<ModelRepoDetails>());
+                Assert.Equal("mit", license.License);
+                Assert.Equal(Revision, license.Revision);
+            }
+            if (route == PlanRoute)
+            {
+                ModelDownloadPlan plan = Assert.IsType<ModelDownloadPlan>(await fresh.Content.ReadFromJsonAsync<ModelDownloadPlan>());
+                Assert.True(plan.Complete);
+                Assert.Equal(Revision, plan.Revision);
+                ModelDownloadPlanFile part = Assert.Single(plan.Parts);
+                Assert.Equal("fixture-Q4_K_M.gguf", part.RepoFilePath);
+                Assert.Equal(1048576L, part.SizeBytes);
+                Assert.Equal(ArtifactDigest, part.Sha256);
+                Assert.Equal($"https://huggingface.co/fixture/model/resolve/{Revision}/fixture-Q4_K_M.gguf", part.DownloadUrl);
+
+                int admittedCalls = provider.Calls;
+                using HttpResponseMessage invalid = await client.GetAsync("/api/v1/models/download-plan?repoId=fixture");
+                Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+                Assert.True(invalid.Headers.CacheControl?.NoStore);
+                Assert.Contains("repoId must be", await invalid.Content.ReadAsStringAsync());
+                Assert.Equal(admittedCalls, provider.Calls);
+            }
         }
         finally
         {
@@ -150,7 +183,11 @@ public sealed class ModelHubMetadataAdmissionTests
             string json = uri.AbsolutePath switch
             {
                 "/api/models" => """[{"id":"fixture/model","siblings":[{"rfilename":"fixture-Q4_K_M.gguf","size":1048576}]}]""",
-                "/api/models/fixture/model" => """{"id":"fixture/model"}""",
+                "/api/models/fixture/model" => $$$"""
+                    {"id":"fixture/model","sha":"{{{Revision}}}","cardData":{"license":"mit"},
+                     "siblings":[{"rfilename":"fixture-Q4_K_M.gguf","size":1048576,
+                                  "lfs":{"size":1048576,"sha256":"{{{ArtifactDigest}}}"}}]}
+                    """,
                 _ => "Fixture README"
             };
             return new HttpResponseMessage(HttpStatusCode.OK)
