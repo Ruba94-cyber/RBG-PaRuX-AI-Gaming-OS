@@ -76,10 +76,8 @@ public static class PlayniteEndpoints
 
         app.MapPut(root + "/settings", (PlayniteSettingsDto request, PlayniteSettingsStore settings) =>
         {
-            // "Skipped" has its own endpoints so a settings save can never silently skip or un-skip the component.
-            PlayniteSettingsDto current = settings.Get();
+            // The store preserves Skip/Unskip atomically with the settings save.
             if (request is null) return Results.BadRequest(new { error = "No settings were sent." });
-            request.Skipped = current.Skipped;
             (PlayniteSettingsDto? saved, string? error) = settings.Save(request);
             return saved is null ? Results.BadRequest(new { error }) : Results.Ok(saved);
         }).RequireDesktopOwner();

@@ -55,7 +55,11 @@ public sealed class PlayniteSettingsStore
         if (input.TargetDisplayId is { Length: > 256 }) return (null, "The display id is too long.");
         lock (_gate)
         {
-            var next = new Persisted { Settings = Copy(input), LocatedFolder = _state.LocatedFolder };
+            // Only the dedicated Skip/Unskip operation changes this owner decision.
+            // Read it under the same lock as publication, not from a stale settings request.
+            PlayniteSettingsDto current = Copy(input);
+            current.Skipped = _state.Settings.Skipped;
+            var next = new Persisted { Settings = current, LocatedFolder = _state.LocatedFolder };
             return Persist(next) ? (Copy(next.Settings), null) : (null, "The Playnite settings could not be saved.");
         }
     }

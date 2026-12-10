@@ -1,3 +1,13 @@
+## 2026-12-10 -- Preserve the owner's current Playnite opt-out on preference save
+
+- This commit (base `36246d2`) samples the current dedicated
+  Skip or Unskip state inside the same lock as ordinary preference
+  publication. Older settings can no longer undo either direction
+  of the owner's choice, while the unrelated preferences still save.
+- Five explicitly named settings-store cases and seven plan contracts
+  passed. The baseline failed both stale-update directions. Live
+  endpoint, Playnite and native Windows: NOT RUN.
+
 ## 2026-12-10 -- Swap exact storyboard scene positions in normal Chat
 
 - This commit (base `a676b3c`) exchanges two exact positions

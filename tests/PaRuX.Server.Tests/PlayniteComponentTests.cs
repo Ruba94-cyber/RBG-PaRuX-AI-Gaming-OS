@@ -743,6 +743,32 @@ public sealed class PlayniteSettingsStoreTests : IDisposable
         Assert.Equal(PlayniteModes.Console, again.StartMode);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Saving_stale_preferences_cannot_reverse_a_newer_owner_skip_decision(bool skipped)
+    {
+        var store = new PlayniteSettingsStore(_path);
+        Assert.True(store.SetSkipped(!skipped));
+        PlayniteSettingsDto earlier = store.Get();
+        earlier.StartMode = PlayniteModes.Console;
+        earlier.ReturnToPaRuXOnClose = false;
+        Assert.True(store.SetSkipped(skipped));
+
+        var (saved, error) = store.Save(earlier);
+
+        Assert.Null(error);
+        Assert.NotNull(saved);
+        Assert.Equal(skipped, saved!.Skipped);
+        Assert.Equal(!skipped, earlier.Skipped);
+        Assert.Equal(PlayniteModes.Console, saved.StartMode);
+        Assert.False(saved.ReturnToPaRuXOnClose);
+        var reloaded = new PlayniteSettingsStore(_path).Get();
+        Assert.Equal(skipped, reloaded.Skipped);
+        Assert.Equal(PlayniteModes.Console, reloaded.StartMode);
+        Assert.False(reloaded.ReturnToPaRuXOnClose);
+    }
+
     [Fact]
     public void A_damaged_file_means_defaults_and_is_not_overwritten_by_reading()
     {
