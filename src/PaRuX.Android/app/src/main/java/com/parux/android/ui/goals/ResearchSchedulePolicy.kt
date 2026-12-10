@@ -54,6 +54,38 @@ internal fun MobileResearchDetailsDto.sharedDraft() = lastDraft?.takeIf { draft 
     }
 }
 
+internal data class SharedSocialFields(val hook: String, val body: String, val callToAction: String)
+
+/** Project only the exact existing shared wire text. Legacy or mixed rows keep the original display. */
+internal fun MobileResearchDetailsDto.sharedSocialFields(): List<SharedSocialFields>? {
+    val draft = sharedDraft() ?: return null
+    if (draft.outcome != "ready" || !draft.socialDraftOnly) return null
+    return draft.ideas.orEmpty().map { row ->
+        if (row.idea.length !in 5..357) return null
+        // The server disallows line breaks in each field and joins them with exactly two LFs.
+        val fields = row.idea.split('\n', limit = 4)
+        if (fields.size != 3 || !fields[0].isSocialField(65) || !fields[1].isSocialField(230) ||
+            !fields[2].isSocialField(60)) return null
+        SharedSocialFields(fields[0], fields[1], fields[2])
+    }
+}
+
+private fun String.isSocialField(max: Int): Boolean {
+    if (length !in 1..max || isBlank() || contains("://") || contains("www.", ignoreCase = true) || contains('@'))
+        return false
+    var i = 0
+    while (i < length) {
+        val point = Character.codePointAt(this, i)
+        // Reject malformed UTF-16, hidden formatting and alternate line separators.
+        when (Character.getType(point)) {
+            Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
+            Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt() -> return false
+        }
+        i += Character.charCount(point)
+    }
+    return true
+}
+
 internal data class ResearchProposalForm(
     val privateGoal: String = "",
     val publicQuery: String = "",

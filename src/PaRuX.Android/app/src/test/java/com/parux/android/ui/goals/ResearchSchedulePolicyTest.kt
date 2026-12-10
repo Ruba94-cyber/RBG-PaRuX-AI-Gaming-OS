@@ -100,7 +100,7 @@ class ResearchSchedulePolicyTest {
         assertTrue(Json.decodeFromString<ResearchSavedDraftDto>(current).socialDraftOnly)
     }
 
-    @Test fun sharedDraftRequiresPermissionAndExactSavedSourceReceipt() {
+    private fun sharedDetailsFixture(): MobileResearchDetailsDto {
         val payload = """
             {
               "overview": {
@@ -124,7 +124,11 @@ class ResearchSchedulePolicyTest {
                 "synthesisRoute":{"requestedRole":"reasoning","resolvedRole":"standard","runtimeBackend":"text-cuda"}}
             }
         """.trimIndent()
-        val detail = Json.decodeFromString<MobileResearchDetailsDto>(payload)
+        return Json.decodeFromString<MobileResearchDetailsDto>(payload)
+    }
+
+    @Test fun sharedDraftRequiresPermissionAndExactSavedSourceReceipt() {
+        val detail = sharedDetailsFixture()
         assertFalse(detail.overview.canChangeSchedule)
         val draft = detail.sharedDraft()!!
         assertEquals("Try a lightweight mount.", draft.ideas!!.single().idea)
@@ -150,6 +154,45 @@ class ResearchSchedulePolicyTest {
         assertEquals(null, detail.copy(lastDraft = draft.copy(
             ideas = listOf(ResearchDraftIdeaDto("An idea", "Unclear", listOf(2)))
         )).sharedDraft())
+    }
+
+    @Test fun socialFieldsKeepTheExactSharedTextAndRespectTheOriginalReadGate() {
+        val hook = " A useful idea  "
+        val body = "Test it on a spare part. 🚀"
+        val cta = "Save it for later."
+        val idea = "$hook\n$body\n$cta"
+        val fixture = sharedDetailsFixture()
+        val draft = fixture.lastDraft!!.let { original ->
+            original.copy(socialDraftOnly = true, ideas = original.ideas!!.map { it.copy(idea = idea) })
+        }
+        val shared = fixture.copy(lastDraft = draft)
+        assertEquals(listOf(SharedSocialFields(hook, body, cta)), shared.sharedSocialFields())
+        assertEquals(idea, shared.sharedDraft()!!.ideas!!.single().idea)
+        assertEquals(null, shared.copy(lastCollection = null).sharedSocialFields())
+        assertEquals(null, shared.copy(overview = shared.overview.copy(canReadDraft = false)).sharedSocialFields())
+        assertEquals(null, shared.copy(lastDraft = draft.copy(runId = "other run")).sharedSocialFields())
+        assertEquals(null, shared.copy(lastDraft = draft.copy(socialDraftOnly = false)).sharedSocialFields())
+    }
+
+    @Test fun malformedOrMixedSocialRowsKeepTheUnchangedPlainDraft() {
+        val fixture = sharedDetailsFixture()
+        val row = fixture.lastDraft!!.ideas!!.single()
+        val valid = row.copy(idea = "${"h".repeat(65)}\n${"b".repeat(230)}\n${"c".repeat(60)}")
+        val draft = fixture.lastDraft.copy(socialDraftOnly = true, ideas = listOf(valid))
+        assertEquals(1, fixture.copy(lastDraft = draft).sharedSocialFields()!!.size)
+
+        for (invalid in listOf(
+            "legacy plain text", "one\ntwo", "one\ntwo\nthree\n", "one\r\ntwo\nthree",
+            "one\n \nthree", "one\ntw\to\nthree", "one\ntw\u200Do\nthree",
+            "one\ntw\u2028o\nthree", "one\ntw\uD800o\nthree",
+            "one\nhttps://example.test\nthree", "one\nWWW.example.test\nthree",
+            "one\ntwo\n@three", "${"h".repeat(66)}\nbody\ncta",
+            "hook\n${"b".repeat(231)}\ncta", "hook\nbody\n${"c".repeat(61)}"
+        )) {
+            val mixed = fixture.copy(lastDraft = draft.copy(ideas = listOf(valid, row.copy(idea = invalid))))
+            assertEquals(null, mixed.sharedSocialFields())
+            assertEquals(invalid, mixed.sharedDraft()!!.ideas!!.last().idea)
+        }
     }
 
     @Test fun writeContractCannotCarryNewQueryHostsOrCadence() {

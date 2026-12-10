@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -17,6 +18,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -126,7 +128,11 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                         outcome?.let { Text(stringResource(it)) }
                         if (schedule.localDraft && !details.overview.canReadDraft)
                             Text(stringResource(R.string.research_schedule_draft_not_shared))
-                        details.sharedDraft()?.let { SharedDraft(it) }
+                        details.sharedDraft()?.let { draft ->
+                            key(state.pcNonce, state.reviewNonce, draft.runId) {
+                                SharedDraft(draft, details.sharedSocialFields())
+                            }
+                        }
                         details.lastCollection?.let { collection ->
                             Text(stringResource(R.string.research_schedule_sources, localTime(collection.savedUtc)))
                             for ((index, page) in collection.result.pages.withIndex()) {
@@ -242,7 +248,7 @@ private fun draftRouteText(route: ResearchStageRouteDto?): String {
 }
 
 @Composable
-private fun SharedDraft(draft: ResearchSavedDraftDto) {
+private fun SharedDraft(draft: ResearchSavedDraftDto, socialFields: List<SharedSocialFields>?) {
     val label = when (draft.outcome) {
         "ready" -> R.string.research_schedule_draft_review
         "no_evidence" -> R.string.research_schedule_draft_no_evidence
@@ -265,7 +271,16 @@ private fun SharedDraft(draft: ResearchSavedDraftDto) {
     }
     val evidence = draft.evidence.orEmpty()
     draft.ideas.orEmpty().forEachIndexed { index, idea ->
-        Text("${index + 1}. ${idea.idea}", style = MaterialTheme.typography.titleSmall)
+        val fields = socialFields?.getOrNull(index)
+        if (fields == null) {
+            Text("${index + 1}. ${idea.idea}", style = MaterialTheme.typography.titleSmall)
+        } else {
+            Text(stringResource(R.string.research_schedule_social_post, index + 1),
+                style = MaterialTheme.typography.titleSmall)
+            SelectableSocialField(R.string.research_schedule_social_hook, fields.hook)
+            SelectableSocialField(R.string.research_schedule_social_body, fields.body)
+            SelectableSocialField(R.string.research_schedule_social_cta, fields.callToAction)
+        }
         Text(stringResource(R.string.research_schedule_draft_uncertainty, idea.uncertainty))
         idea.citedHostCount?.takeIf { it in 1..4 }?.let { count ->
             Text(if (count == 1) stringResource(R.string.research_schedule_one_cited_site)
@@ -286,6 +301,12 @@ private fun SharedDraft(draft: ResearchSavedDraftDto) {
             }
         }
     }
+}
+
+@Composable
+private fun SelectableSocialField(label: Int, value: String) {
+    Text(stringResource(label), style = MaterialTheme.typography.labelMedium)
+    SelectionContainer { Text(value) }
 }
 
 @Composable

@@ -1,3 +1,17 @@
+## 2026-12-10 -- Select fields from an already shared social draft on Android
+
+- This commit (base `b91d5d51`) renders the hook, body
+  and call to action of an exact existing three-line shared draft
+  as separately selectable text. Mixed and legacy content keep
+  the original view. Selection is scoped to the paired PC, review
+  and run. The wire payload, sharing permissions and no-publish
+  behavior are unchanged. There is no automatic clipboard action.
+- Nine focused Kotlin/JUnit tests passed; the exact Compose
+  source compiled in isolation and English/Italian resource keys
+  resolved. 41 managed server regression tests passed, zero
+  failed or skipped, including seven plan contracts. Full Android
+  packaging, physical pairing and touch selection remain NOT RUN.
+
 ## 2026-12-10 -- Keep exact controller ownership after an unconfirmed Stop
 
 - This commit (base `255d23b9`) does not report cleanup
