@@ -1742,7 +1742,7 @@ public sealed class RepoIndexService
             .Select(item => item.Path)
             .ToList();
 
-        List<string> symbols = _graph.ListRepoSearchRows(EntityTypeSymbol, prefix,
+        var selectedSymbols = _graph.ListRepoSearchRows(EntityTypeSymbol, prefix,
                 goalEmbedding is null ? LexicalHits : null)
             .Select(entity => (Entity: entity, Score: ScoreSymbol(entity, goalTokens, goalEmbedding)))
             .Where(item => item.Score > 0)
@@ -1753,10 +1753,21 @@ public sealed class RepoIndexService
             .ThenBy(item => item.Entity.Source, StringComparer.Ordinal)
             .ThenBy(item => item.Entity.MetadataJson, StringComparer.Ordinal)
             .Take(maxSymbols)
-            .Select(item => DescribeSymbol(item.Entity))
-            .ToList();
+            .Select(item => item.Entity);
+        var symbols = new List<string>(maxSymbols);
+        var locations = new List<RepoSymbolLocation>();
+        foreach (ContextGraphStore.RepoSearchRow symbol in selectedSymbols)
+        {
+            var (path, signature, line) = ReadSymbolMetadata(symbol.MetadataJson);
+            if (path != null && line is int number
+                && symbol.Source.StartsWith(prefix, StringComparison.Ordinal)
+                && symbol.Source.AsSpan(prefix.Length).SequenceEqual(path.AsSpan())
+                && IsSafeIndexedLocation(path))
+                locations.Add(new RepoSymbolLocation(symbols.Count, path, number));
+            symbols.Add(string.IsNullOrEmpty(path) ? symbol.Name : path + ": " + (signature ?? symbol.Name));
+        }
 
-        return new RepoContextPack { RelevantFiles = files, RelevantSymbols = symbols };
+        return new RepoContextPack { RelevantFiles = files, RelevantSymbols = symbols, SymbolLocations = locations };
     }
 
     private double ScoreSymbol(ContextGraphStore.RepoSearchRow entity, HashSet<string> goalTokens, float[]? goalEmbedding)
@@ -1803,27 +1814,59 @@ public sealed class RepoIndexService
         catch (JsonException) { return (0, 0); }
     }
 
-    private static string DescribeSymbol(ContextGraphStore.RepoSearchRow entity)
+    private static bool IsSafeIndexedLocation(string path)
     {
-        (string? relativePath, string? signature) = ParsePathAndSignature(entity.MetadataJson);
-        return string.IsNullOrEmpty(relativePath) ? entity.Name : relativePath + ": " + (signature ?? entity.Name);
+        if (path.Length == 0 || path.Contains('\\') || path.Contains(':')
+            || path.Split('/').Any(part => part.Length == 0 || part is "." or ".."))
+            return false;
+
+        ReadOnlySpan<char> remaining = path;
+        while (!remaining.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(remaining, out Rune rune, out int consumed) != System.Buffers.OperationStatus.Done
+                || Rune.GetUnicodeCategory(rune) is System.Globalization.UnicodeCategory.Control
+                    or System.Globalization.UnicodeCategory.Format)
+                return false;
+            remaining = remaining[consumed..];
+        }
+        return true;
     }
 
     private static (string? RelativePath, string? Signature) ParsePathAndSignature(string? metadataJson)
     {
-        if (string.IsNullOrEmpty(metadataJson)) return (null, null);
+        var (path, signature, _) = ReadSymbolMetadata(metadataJson, includeLocation: false);
+        return (path, signature);
+    }
+
+    private static (string? RelativePath, string? Signature, int? LineNumber) ReadSymbolMetadata(
+        string? metadataJson, bool includeLocation = true)
+    {
+        if (string.IsNullOrEmpty(metadataJson)) return (null, null, null);
         try
         {
             using JsonDocument document = JsonDocument.Parse(metadataJson);
             JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return (null, null);
+            if (root.ValueKind != JsonValueKind.Object) return (null, null, null);
             string? path = root.TryGetProperty("relativePath", out JsonElement p)
                 && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
             string? signature = root.TryGetProperty("signature", out JsonElement s)
                 && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
-            return (path, signature);
+            if (!includeLocation) return (path, signature, null);
+            int? line = null;
+            bool ambiguous = false;
+            // Do not elevate ambiguous legacy metadata to a structured location.
+            int pathFields = 0, lineFields = 0;
+            foreach (JsonProperty property in root.EnumerateObject())
+            {
+                if (property.NameEquals("relativePath")) ambiguous |= ++pathFields > 1;
+                if (!property.NameEquals("line")) continue;
+                ambiguous |= ++lineFields > 1;
+                if (property.Value.ValueKind == JsonValueKind.Number &&
+                    property.Value.TryGetInt32(out int value) && value > 0 && value <= MaximumIndexedFileBytes) line = value;
+            }
+            return (path, signature, ambiguous ? null : line);
         }
-        catch (JsonException) { return (null, null); }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return (null, null, null); }
     }
 
     private static float[]? ExtractEmbeddingFromMetadata(string metadataJson)

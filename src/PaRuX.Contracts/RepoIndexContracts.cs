@@ -35,6 +35,10 @@ public sealed class RepoContextSearchRequest
     public int MaxSymbols { get; set; } = 15;
 }
 
+/// <summary>One indexed declaration location, tied to the zero-based rank in RelevantSymbols.
+/// This is an index hint, not a live-file or language-server result.</summary>
+public sealed record RepoSymbolLocation(int Rank, string RelativePath, int LineNumber);
+
 /// <summary>A bounded context pack: the small, ranked slice of a repository judged most relevant
 /// to a task goal. Repository-history evidence may reorder already relevant candidates but never
 /// bypass relevance filtering.</summary>
@@ -42,4 +46,5 @@ public sealed class RepoContextPack
 {
     public required List<string> RelevantFiles { get; set; }
     public required List<string> RelevantSymbols { get; set; }
+    public List<RepoSymbolLocation> SymbolLocations { get; set; } = new();
 }

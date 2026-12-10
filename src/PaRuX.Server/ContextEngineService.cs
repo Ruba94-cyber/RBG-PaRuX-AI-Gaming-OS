@@ -335,9 +335,16 @@ public sealed class ContextEngineService
         List<ContextCandidate> files = pack.RelevantFiles.Select(path => new ContextCandidate(
             "repository_file", "repository:file:" + path, path,
             "Potentially relevant indexed repository file: " + path + ". Verify its current contents before editing.", path)).ToList();
-        List<ContextCandidate> symbols = pack.RelevantSymbols.Select(symbol => new ContextCandidate(
-            "repository_symbol", "repository:symbol:" + symbol, symbol,
-            "Potentially relevant indexed repository symbol: " + symbol + ". Verify the signature before relying on it.", symbol)).ToList();
+        var locations = pack.SymbolLocations.ToDictionary(location => location.Rank);
+        List<ContextCandidate> symbols = pack.RelevantSymbols.Select((symbol, rank) =>
+        {
+            string hint = locations.TryGetValue(rank, out RepoSymbolLocation? location)
+                ? " Indexed line " + location.LineNumber.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + " in " + location.RelativePath + "." : string.Empty;
+            return new ContextCandidate("repository_symbol", "repository:symbol:" + symbol, symbol,
+                "Potentially relevant indexed repository symbol: " + symbol + "." + hint
+                    + " Verify the live file before relying on it.", symbol);
+        }).ToList();
         return new List<List<ContextCandidate>> { files, symbols };
     }
 

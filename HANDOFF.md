@@ -1,3 +1,16 @@
+## 2026-12-10 -- Expose bounded indexed declaration locations in coding context
+
+- This commit (base `3303977`) retains the exact indexed line and
+  relative file for eligible ranked symbols. Only matched source
+  scope, non-ambiguous metadata and safe Unicode paths can add a
+  structured location. The existing strings and ranking are retained.
+  Coding context identifies the location as an index hint, not a
+  live-file or language-server result.
+- Four explicitly named SQLite/search cases and seven plan contracts
+  passed, including an incremental declaration moving from line 3
+  to 5. Native WinUI, LSP and HTTP acceptance: NOT RUN.
+  Changes remain local while the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Verify the fixed music checkpoint offline before runtime setup
 
 - This commit (base `f7b9234`) puts the existing offline SHA check

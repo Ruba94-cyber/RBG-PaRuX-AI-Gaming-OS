@@ -64,6 +64,61 @@ public sealed class RepoIndexSearchProjectionTests
     }
 
     [Fact]
+    public async Task Repository_search_exposes_ranked_indexed_lines_without_relabeling_legacy_rows()
+    {
+        var temp = Directory.CreateTempSubdirectory("parux-symbol-locations-");
+        try
+        {
+            string root = temp.CreateSubdirectory(".parux-agents").CreateSubdirectory("repo").FullName;
+            Assert.False(AgentWorktreeGitTrust.IsTrustedGitWorkingDirectory(root, out _));
+            const string actual = "Actual.cs";
+            File.WriteAllText(Path.Combine(root, actual), "public class Fixture\n{\n    public void Marker() {}\n}");
+            var graph = new ContextGraphStore(Path.Combine(temp.FullName, "db"));
+            var index = new RepoIndexService(graph);
+            index.IndexRepository(root);
+            string prefix = RepoIndexService.RepoScope(root);
+            Add("MarkerAmbiguous", "Ambiguous.cs", """{"relativePath":"Ambiguous.cs","line":2,"line":9}""");
+            Add("MarkerOther", "Old.cs", """{"relativePath":"Different.cs","line":2}""");
+            Add("MarkerLegacy", "Legacy.cs", """{"relativePath":"Legacy.cs","line":"3"}""");
+            Add("MarkerTraversal", "../Snippet.cs", """{"relativePath":"../Snippet.cs","line":3}""");
+            Add("MarkerImpossible", "Impossible.cs", """{"relativePath":"Impossible.cs","line":999999999}""");
+            // U+E0001 is a supplementary Format character. The legacy row
+            // remains listed, but the path must not become a source location.
+            const string invisiblePath = "Supp\U000E0001lement.cs";
+            Add("MarkerSupplementaryFormat", invisiblePath,
+                System.Text.Json.JsonSerializer.Serialize(new { relativePath = invisiblePath, line = 3 }));
+            var result = index.SearchContext(root, "marker");
+            Assert.Equal(7, result.RelevantSymbols.Count);
+            var location = Assert.Single(result.SymbolLocations);
+            Assert.Equal(new RepoSymbolLocation(0, actual, 3), location);
+            Assert.StartsWith(actual + ": ", result.RelevantSymbols[location.Rank]);
+            await File.WriteAllTextAsync(Path.Combine(root, actual), "\n\npublic class Fixture\n{\n    public void Marker() {}\n}");
+            index.ReindexFile(root, actual);
+            Assert.Equal(5, Assert.Single(index.SearchContext(root, "marker").SymbolLocations).LineNumber);
+
+            // Exercise the existing application context pack without any other source.
+            var context = new ContextEngineService(null!, null!, graph, null!, null!, null!, null!, null!, index,
+                new VirtualContextLedgerStore(Path.Combine(temp.FullName, "ledger")));
+            ContextPackDto pack = await context.BuildAsync(new ContextBuildRequest
+            {
+                Query = "marker", RepositoryPath = root, IncludeRepository = true,
+                IncludeMemory = false, IncludeRag = false, IncludeGraph = false,
+                IncludeArtifacts = false, IncludeWeb = false, IncludeConversationHistory = false
+            }, CancellationToken.None);
+            Assert.Single(pack.Items, row => row.Kind == "repository_symbol"
+                && row.Content.Contains("Indexed line 5 in Actual.cs. Verify the live file", StringComparison.Ordinal));
+            Assert.DoesNotContain(pack.Items, row => row.Content.Contains("Indexed line 3", StringComparison.Ordinal));
+
+            void Add(string name, string indexedPath, string metadata) => graph.CreateEntity(
+                new CreateContextEntityRequest
+                {
+                    EntityType = "symbol", Name = name, Source = prefix + indexedPath, MetadataJson = metadata
+                });
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Fact]
     public void Slim_rows_match_the_legacy_source_scope_and_order_without_cross_project_results()
     {
         DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-query-projection-");
