@@ -345,6 +345,17 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
         IProgress<string>? progress,
         CancellationToken ct)
     {
+        RagReindexReportDto report = await IndexSourceWithReportAsync(sourceId, folderPath, progress, ct)
+            .ConfigureAwait(false);
+        return (report.DocumentCount, report.ChunkCount);
+    }
+
+    internal async Task<RagReindexReportDto> IndexSourceWithReportAsync(
+        string sourceId,
+        string folderPath,
+        IProgress<string>? progress,
+        CancellationToken ct)
+    {
         if (_managedProviderResolver != null)
             return await IndexSourceWithManagedProviderAsync(sourceId, folderPath, progress, ct).ConfigureAwait(false);
 
@@ -355,6 +366,7 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
         RemoveDeletedFiles(sourceId, diskFileSet);
 
         int processed = 0;
+        int deferred = 0;
         foreach (string file in diskFiles)
         {
             ct.ThrowIfCancellationRequested();
@@ -363,24 +375,36 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
 
             string checksum;
             try { checksum = ComputeChecksum(file); }
-            catch { continue; }
+            catch { deferred++; continue; }
             if (!HasChanged(sourceId, file, checksum)) continue;
 
             string text;
             try { text = await DocumentTextExtractor.ExtractAsync(file, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { throw; }
-            catch { continue; }
+            catch { deferred++; continue; }
 
             List<string> chunks = Chunk(text);
             IReadOnlyList<float[]?> embeddings = EmbedBatchSafe(chunks);
             ct.ThrowIfCancellationRequested();
             bool sourceStillMatches = SourceChecksumStillMatches(file, checksum);
             ct.ThrowIfCancellationRequested();
-            if (!sourceStillMatches) continue;
+            if (!sourceStillMatches) { deferred++; continue; }
             ReplaceDocument(sourceId, file, checksum, chunks, embeddings);
         }
 
-        return GetStats(sourceId);
+        ct.ThrowIfCancellationRequested();
+        return CreateReindexReport(sourceId, deferred);
+    }
+
+    private RagReindexReportDto CreateReindexReport(string sourceId, int deferred)
+    {
+        var (documents, chunks) = GetStats(sourceId);
+        return new RagReindexReportDto
+        {
+            DocumentCount = documents,
+            ChunkCount = chunks,
+            DeferredDocumentCount = deferred
+        };
     }
 
     private IReadOnlyList<float[]?> EmbedBatchSafe(IReadOnlyList<string> chunks)

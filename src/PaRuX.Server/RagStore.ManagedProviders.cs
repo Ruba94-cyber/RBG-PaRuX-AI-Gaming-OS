@@ -134,7 +134,7 @@ public sealed partial class RagStore
         catch { return candidates.Take(maxResults).ToList(); }
     }
 
-    private async Task<(int documents, int chunks)> IndexSourceWithManagedProviderAsync(
+    private async Task<PaRuX.Contracts.RagReindexReportDto> IndexSourceWithManagedProviderAsync(
         string sourceId,
         string folderPath,
         IProgress<string>? progress,
@@ -153,6 +153,7 @@ public sealed partial class RagStore
         RemoveDeletedFiles(sourceId, diskFileSet);
 
         int processed = 0;
+        int deferred = 0;
         foreach (string file in diskFiles)
         {
             RequireManagedIndexingIdle(cancellationToken, GamingActive);
@@ -162,14 +163,14 @@ public sealed partial class RagStore
             RequireManagedIndexingIdle(cancellationToken, GamingActive);
             string checksum;
             try { checksum = ComputeChecksum(file); }
-            catch { continue; }
+            catch { deferred++; continue; }
             if (!HasChangedForProvider(sourceId, file, checksum, provider)) continue;
 
             RequireManagedIndexingIdle(cancellationToken, GamingActive);
             string text;
             try { text = await DocumentTextExtractor.ExtractAsync(file, cancellationToken).ConfigureAwait(false); }
             catch (OperationCanceledException) { throw; }
-            catch { continue; }
+            catch { deferred++; continue; }
             RequireManagedIndexingIdle(cancellationToken, GamingActive);
             List<string> chunks = Chunk(text);
 
@@ -189,7 +190,7 @@ public sealed partial class RagStore
             RequireManagedIndexingIdle(cancellationToken, GamingActive);
             bool sourceStillMatches = SourceChecksumStillMatches(file, checksum);
             RequireManagedIndexingIdle(cancellationToken, GamingActive);
-            if (!sourceStillMatches) continue;
+            if (!sourceStillMatches) { deferred++; continue; }
             ReplaceDocumentForProvider(
                 sourceId,
                 file,
@@ -200,7 +201,7 @@ public sealed partial class RagStore
                 baselineEmbeddings);
         }
         RequireManagedIndexingIdle(cancellationToken, GamingActive);
-        return GetStats(sourceId);
+        return CreateReindexReport(sourceId, deferred);
     }
 
     private bool HasChangedForProvider(

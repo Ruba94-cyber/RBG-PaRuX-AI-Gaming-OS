@@ -911,18 +911,27 @@ namespace PaRuX.Views
                         "… archivi tecnici molto grandi possono richiedere tempo. Segui l'avanzamento qui sotto.");
             try
             {
-                (int documents, int chunks, bool runningInBackground) =
-                    await RagClient.Current.ReindexAsync(source.Id, CancellationToken.None);
+                RagReindexReportDto report = await RagClient.Current.ReindexAsync(source.Id, CancellationToken.None);
+                int documents = report.DocumentCount;
+                int chunks = report.ChunkCount;
+                string totals = documents + KT(" documents, ", " documenti, ")
+                    + chunks + KT(" passages.", " passaggi.");
                 if (RagIndexStatus != null)
-                    RagIndexStatus.Text = runningInBackground
+                    RagIndexStatus.Text = report.BackgroundIndexing
                         ? KT("Corporate indexing started. Already searchable: ",
                              "Indicizzazione Corporate avviata. Già ricercabili: ") + documents
                             + KT(" document(s), ", " documenti, ") + chunks
                             + KT(" passages. Open Document Settings to view PDF pages, pause or resume.",
                                 " passaggi. Apri le impostazioni documenti per vedere le pagine PDF, mettere in pausa o riprendere.")
-                        : KT("Finished indexing ", "Indicizzazione completata: ") + source.FolderPath
-                            + ": " + documents + KT(" documents, ", " documenti, ")
-                            + chunks + KT(" passages.", " passaggi.");
+                        : report.DeferredDocumentCount switch
+                        {
+                            > 0 => KT("Indexing needs a retry. Files deferred: ", "L’indicizzazione va riprovata. File rinviati: ")
+                                + report.DeferredDocumentCount + KT(". Previous searchable content was kept where available. Indexed totals: ",
+                                    ". Il contenuto già ricercabile è stato conservato dove presente. Totale indicizzato: ") + totals,
+                            0 => KT("Finished indexing. ", "Indicizzazione completata. ") + totals,
+                            _ => KT("Indexed totals; this Core did not report deferred files. ",
+                                "Totale indicizzato; questo Core non ha indicato i file rinviati. ") + totals
+                        };
             }
             catch (Exception ex)
             {

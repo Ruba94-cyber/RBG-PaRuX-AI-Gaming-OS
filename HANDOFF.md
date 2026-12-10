@@ -1,3 +1,16 @@
+## 2026-12-10 -- Report deferred files in standard document indexing
+
+- This commit (base `1a3f864`) adds a per-run deferred file
+  count to standard reindex without changing indexed
+  totals. Desktop points to a retry without exposing
+  paths and distinguishes older Core replies that lack
+  the count. The Corporate background route is unchanged.
+- 17 compiled SQLite and JSON contract checks and seven
+  plan contracts passed. Both indexing paths exercised
+  three deferred-input cases and a stable retry.
+  Seven sources parsed cleanly. The hosted route,
+  WinUI and native Windows were NOT RUN.
+
 ## 2026-12-10 -- Retire stale Device Access role reviews
 
 - This commit (base `2367304`) keeps only the newest

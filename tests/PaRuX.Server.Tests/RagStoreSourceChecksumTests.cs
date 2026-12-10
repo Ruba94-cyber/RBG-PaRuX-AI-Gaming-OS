@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -41,14 +42,29 @@ public sealed class RagStoreSourceChecksumTests
                 File.SetLastWriteTimeUtc(file, stamp);
                 edits++;
             };
-            await rag.IndexSourceAsync(source.Id, directory.FullName, null, default);
+            string unreadableInput = Path.Combine(directory.FullName, "invalid-fixture.docx");
+            await File.WriteAllTextAsync(unreadableInput, "Synthetic invalid word document.");
+            string disappearingInput = Path.Combine(directory.FullName, "checksum-fixture.txt");
+            await File.WriteAllTextAsync(disappearingInput, "Synthetic disappearing input.");
+            var disappearOnRead = new InlineProgress(message =>
+            {
+                if (message.EndsWith("checksum-fixture.txt", StringComparison.Ordinal)) File.Delete(disappearingInput);
+            });
+            RagReindexReportDto partial = await rag.IndexSourceWithReportAsync(source.Id, directory.FullName, disappearOnRead, default);
+            Assert.Equal(1, partial.DocumentCount);
+            Assert.Equal(1, partial.ChunkCount);
+            Assert.Equal(3, partial.DeferredDocumentCount);
             fake.OnBatch = null;
             Assert.Equal(1, edits);
             Assert.Equal(final, await File.ReadAllTextAsync(file));
             Assert.Contains(rag.Retrieve("orchard", 4), match => match.Content == "previous orchard text");
             Assert.Empty(rag.Retrieve("nectarine", 4));
 
-            Assert.Equal(1, (await rag.IndexSourceAsync(source.Id, directory.FullName, null, default)).documents);
+            File.Delete(unreadableInput);
+            RagReindexReportDto retried = await rag.IndexSourceWithReportAsync(source.Id, directory.FullName, null, default);
+            Assert.Equal(1, retried.DocumentCount);
+            Assert.Equal(1, retried.ChunkCount);
+            Assert.Equal(0, retried.DeferredDocumentCount);
             Assert.Contains(rag.Retrieve("blueberry", 4), match => match.Content == final);
             Assert.Empty(rag.Retrieve("orchard", 4));
         }
@@ -57,6 +73,30 @@ public sealed class RagStoreSourceChecksumTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             temp.Delete(recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(false, 0)]
+    [InlineData(false, 3)]
+    public void Reindex_response_distinguishes_old_core_corporate_and_explicit_deferred_counts(bool corporate, int? deferred)
+    {
+        var payload = new Dictionary<string, object> { ["documentCount"] = 4, ["chunkCount"] = 9 };
+        if (corporate) payload.Add("backgroundIndexing", true);
+        if (deferred.HasValue) payload.Add("deferredDocumentCount", deferred.Value);
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var report = System.Text.Json.JsonSerializer.Deserialize<RagReindexReportDto>(
+            System.Text.Json.JsonSerializer.Serialize(payload, options), options)!;
+        Assert.Equal(4, report.DocumentCount);
+        Assert.Equal(9, report.ChunkCount);
+        Assert.Equal(corporate, report.BackgroundIndexing);
+        Assert.Equal(deferred, report.DeferredDocumentCount);
+    }
+
+    private sealed class InlineProgress(Action<string> onProgress) : IProgress<string>
+    {
+        public void Report(string value) => onProgress(value);
     }
 
     private sealed class InertRagEmbedding : IRetrievalEmbeddingProvider

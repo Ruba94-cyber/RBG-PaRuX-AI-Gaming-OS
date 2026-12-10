@@ -1430,8 +1430,12 @@ app.MapPost("/api/v1/rag/sources/{id}/reindex", async (string id, RagStore rag, 
             });
         }
         knowledge.Start(id);
-        (int documents, int chunks) = await rag.IndexSourceAsync(id, source.FolderPath, null, ct);
-        return Results.Ok(new { documentCount = documents, chunkCount = chunks });
+        RagReindexReportDto report = await rag.IndexSourceWithReportAsync(id, source.FolderPath, null, ct);
+        return Results.Ok(new
+        {
+            documentCount = report.DocumentCount, chunkCount = report.ChunkCount,
+            deferredDocumentCount = report.DeferredDocumentCount
+        });
     }
     catch (UnavailableDuringGamingException gaming) { return GamingHardOff.Conflict(gaming); }
     catch (Exception exception)
