@@ -123,8 +123,8 @@ namespace PaRuX.Views
             gpuRow.Children.Add(Caption(T("GPU strategy", "Strategia GPU")));
             gpuRow.Children.Add(_multiGpuStrategy);
             gpuSection.Children.Add(gpuRow);
-            gpuSection.Children.Add(_gpuInventoryHint);
             gpuSection.Children.Add(_gpuSelectionPanel);
+            gpuSection.Children.Add(_gpuInventoryHint);
             panel.Children.Add(gpuSection);
 
             var preference = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -290,8 +290,8 @@ namespace PaRuX.Views
             });
             _multiGpuStrategy.SelectedIndex = 0;
             _gpuInventoryHint.Text = T(
-                "Checking detected GPUs…",
-                "Verifica delle GPU rilevate in corso…");
+                "Checking the Windows DXGI inventory…",
+                "Verifica dell’inventario DXGI di Windows in corso…");
         }
 
         private string SelectedMultiGpuStrategy() =>
@@ -325,24 +325,25 @@ namespace PaRuX.Views
             try
             {
                 RuntimeManagerHardwareStatus status = await RuntimeManagerClient.Current.GetStatusAsync(ct);
-                PopulateTrainingGpuInventory(status.GpuAdapters);
+                PopulateTrainingGpuInventory(status.GpuAdapters, status.GpuInventoryAvailable);
             }
             catch
             {
-                _gpuInventoryHint.Text = T(
-                    "GPU inventory unavailable; single-GPU mode is used by default.",
-                    "Inventario GPU non disponibile; per impostazione predefinita viene usata la modalità singola GPU.");
+                _gpuInventoryHint.Text = TrainingGpuSelectionPresentation.InventoryUnavailable(UiText.IsItalian);
             }
         }
 
-        private void PopulateTrainingGpuInventory(IReadOnlyList<GpuAdapterStatus>? adapters)
+        private void PopulateTrainingGpuInventory(IReadOnlyList<GpuAdapterStatus>? adapters, bool inventoryAvailable)
         {
             const uint NvidiaVendorId = 0x10DE;
             List<GpuAdapterStatus> discrete = (adapters ?? Array.Empty<GpuAdapterStatus>())
                 .Where(a => !a.IsSoftware && a.DedicatedVideoMemoryBytes > 0)
                 .ToList();
             List<GpuAdapterStatus> nvidia = discrete.Where(a => a.VendorId == NvidiaVendorId).ToList();
-            List<GpuAdapterStatus> chosen = nvidia.Count > 0 ? nvidia : discrete;
+            // Preserve the legacy number of choices. DXGI does not tell us which physical card
+            // any of these CUDA ordinals will request.
+            int ordinalCount = nvidia.Count > 0 ? nvidia.Count : discrete.Count;
+            bool italian = UiText.IsItalian;
 
             HashSet<int> previouslyChecked = _gpuCheckBoxes
                 .Where(entry => entry.Box.IsChecked == true)
@@ -352,12 +353,17 @@ namespace PaRuX.Views
             _gpuCheckBoxes.Clear();
             _gpuSelectionPanel.Children.Clear();
 
-            for (int i = 0; i < chosen.Count; i++)
+            _gpuSelectionPanel.Children.Add(new TextBlock
             {
-                double gib = chosen[i].DedicatedVideoMemoryBytes / (1024.0 * 1024.0 * 1024.0);
+                Text = TrainingGpuSelectionPresentation.OrdinalExplanation(italian),
+                FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = 0.72
+            });
+
+            for (int i = 0; i < ordinalCount; i++)
+            {
                 var box = new CheckBox
                 {
-                    Content = T($"GPU {i} · {chosen[i].Name} ({gib:0.#} GB)", $"GPU {i} · {chosen[i].Name} ({gib:0.#} GB)"),
+                    Content = TrainingGpuSelectionPresentation.OrdinalLabel(i, italian),
                     IsChecked = previouslyChecked.Count > 0 ? previouslyChecked.Contains(i) : true
                 };
                 Id(box, "LifecycleLab_GpuDevice_" + i + "_CheckBox");
@@ -367,26 +373,7 @@ namespace PaRuX.Views
                 _gpuSelectionPanel.Children.Add(box);
             }
 
-            if (chosen.Count == 0)
-            {
-                _gpuInventoryHint.Text = T(
-                    "No discrete GPU detected on this PC — multi-GPU training requires 2 or more GPUs.",
-                    "Nessuna GPU dedicata rilevata su questo PC — il training multi-GPU richiede almeno 2 GPU.");
-            }
-            else if (chosen.Count == 1)
-            {
-                double gib = chosen[0].DedicatedVideoMemoryBytes / (1024.0 * 1024.0 * 1024.0);
-                _gpuInventoryHint.Text = T(
-                    $"1 GPU detected on this PC ({chosen[0].Name}, {gib:0.#} GB VRAM) — multi-GPU training requires 2 or more GPUs.",
-                    $"1 GPU rilevata su questo PC ({chosen[0].Name}, {gib:0.#} GB VRAM) — il training multi-GPU richiede almeno 2 GPU.");
-            }
-            else
-            {
-                double totalGib = chosen.Sum(a => a.DedicatedVideoMemoryBytes) / (1024.0 * 1024.0 * 1024.0);
-                _gpuInventoryHint.Text = T(
-                    $"{chosen.Count} GPUs detected ({totalGib:0.#} GB total VRAM). Auto Split shards large models across GPUs; Data Parallel (DDP) replicates the model for faster batching.",
-                    $"{chosen.Count} GPU rilevate ({totalGib:0.#} GB di VRAM totale). Suddivisione automatica divide modelli grandi tra le GPU; Data Parallel (DDP) replica il modello per batch più rapidi.");
-            }
+            _gpuInventoryHint.Text = TrainingGpuSelectionPresentation.Inventory(inventoryAvailable, adapters, italian);
 
             UpdateGpuSelectionEnabledState();
             SyncInteractiveDraft();

@@ -1,3 +1,15 @@
+## 2026-12-10 -- Separate GPU inventory from unverified training ordinals
+
+- This commit (base `f8bfd350`) displays physical DXGI
+  inventory independently of unverified numeric CUDA choices
+  in Training Wizard. It does not associate an adapter name
+  with a chosen ordinal. Existing IDs, defaults, saved
+  selection and request behavior are unchanged.
+- 228 combined Release managed tests passed, zero failed
+  or skipped, including seven plan contracts. Five isolated
+  presentation cases passed separately. Native WinUI, physical
+  CUDA mapping and actual training are NOT RUN.
+
 ## 2026-12-10 -- Stop an unconfirmed multi-GPU training launch
 
 - This commit (base `63b53ea7`) requires the trainer's
