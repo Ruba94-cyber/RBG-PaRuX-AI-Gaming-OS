@@ -367,6 +367,57 @@ public sealed class StreamingModeServiceTests : IDisposable
         Assert.Equal("b", Assert.Single(journal.Pending()).Id);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Journal_recovery_keeps_earlier_changes_pending_when_newer_restore_is_unconfirmed(bool throws)
+    {
+        const string owner = StreamingModeService.JournalOwner;
+        var journal = new DisplayChangeJournal(JournalPath);
+        var older = new DisplayJournalEntry("older", DisplayChangeKind.Hdr, "D1", "off", "on", DateTime.UnixEpoch, owner, "tv-A");
+        var foreign = older with { Id = "foreign", Owner = "other" };
+        var interrupted = older with { Id = "interrupted", PreviousValue = "on", AppliedValue = "off" };
+        var latest = older with { Id = "latest" };
+        foreach (var receipt in new[] { older, foreign, interrupted, latest }) journal.Begin(receipt);
+        var restorer = new RecoveryBarrierRestorer(throws);
+
+        DisplayRecoveryReport first = journal.RecoverAfterCrash(restorer, owner);
+        Assert.Equal(1, first.Restored);
+        Assert.Equal(1, first.Failed);
+        Assert.False(first.Clean);
+        Assert.Equal(new[] { "latest", "interrupted" }, restorer.Calls);
+        Assert.Equal(new[] { older, foreign, interrupted }, journal.Pending());
+
+        byte[] pending = File.ReadAllBytes(JournalPath);
+        restorer.Calls.Clear();
+        DisplayRecoveryReport stillBlocked = journal.RecoverAfterCrash(restorer, owner);
+        Assert.Equal(0, stillBlocked.Restored);
+        Assert.Equal(1, stillBlocked.Failed);
+        Assert.Equal(new[] { "interrupted" }, restorer.Calls);
+        Assert.Equal(pending, File.ReadAllBytes(JournalPath));
+
+        restorer.Blocked = false;
+        restorer.Calls.Clear();
+        DisplayRecoveryReport retried = journal.RecoverAfterCrash(restorer, owner);
+        Assert.True(retried.Clean);
+        Assert.Equal(2, retried.Restored);
+        Assert.Equal(new[] { "interrupted", "older" }, restorer.Calls);
+        Assert.Equal(foreign, Assert.Single(journal.Pending()));
+    }
+
+    private sealed class RecoveryBarrierRestorer(bool throws) : IDisplayChangeRestorer
+    {
+        public bool Blocked = true;
+        public List<string> Calls { get; } = new();
+        public RestoreOutcome Restore(DisplayJournalEntry entry)
+        {
+            Calls.Add(entry.Id);
+            if (!Blocked || entry.Id != "interrupted") return RestoreOutcome.Restored;
+            if (throws) throw new IOException("fixture restore interrupted");
+            return RestoreOutcome.Failed;
+        }
+    }
+
     private sealed class Recorder : IDisplayChangeRestorer
     {
         private readonly List<string> _log;

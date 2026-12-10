@@ -68,7 +68,7 @@ internal sealed class DisplayChangeJournal
             return Load(out _).Where(e => owner is null || e.Owner == owner).ToArray();
     }
 
-    /// <summary>Startup recovery: restores newest-first. Failed entries stay on disk for the next attempt.</summary>
+    /// <summary>Startup recovery restores newest-first. An unconfirmed entry and all earlier entries stay on disk.</summary>
     public DisplayRecoveryReport RecoverAfterCrash(IDisplayChangeRestorer restorer, string? owner = null)
     {
         lock (_gate)
@@ -81,14 +81,18 @@ internal sealed class DisplayChangeJournal
                 try { outcome = restorer.Restore(e); }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException
                     or System.ComponentModel.Win32Exception) { outcome = RestoreOutcome.Failed; }
-                switch (outcome)
+                if (outcome is not (RestoreOutcome.Restored or RestoreOutcome.NotApplicable))
                 {
-                    case RestoreOutcome.Restored: restored++; list.Remove(e); break;
-                    case RestoreOutcome.NotApplicable: discarded++; list.Remove(e); break;
-                    default: failed++; break;
+                    // Older states may be prerequisites of the value still owned by
+                    // this receipt. Do not write past an unresolved newer restore.
+                    failed++;
+                    break;
                 }
+                if (outcome == RestoreOutcome.Restored) restored++;
+                else discarded++;
+                list.Remove(e);
             }
-            if (!corrupt && !TrySave(list)) failed++;
+            if (!corrupt && (restored > 0 || discarded > 0) && !TrySave(list)) failed++;
             return new DisplayRecoveryReport(restored, discarded, failed, corrupt);
         }
     }

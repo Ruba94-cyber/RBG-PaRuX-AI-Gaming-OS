@@ -1,3 +1,14 @@
+## 2026-12-10 -- Stop startup display recovery at the first unresolved restore
+
+- This commit (base `39203e0`) restores newest-first within the
+  selected journal scope and stops at the first unconfirmed result.
+  The failed and older records stay pending in order; an unrelated
+  owner's records are not touched. A later retry can continue after
+  the newer state becomes recoverable.
+- Eleven explicitly named inert adapter/journal cases and seven plan
+  contracts passed. Native display, HDR/VRR and actual OS recovery:
+  NOT RUN. Changes remain local while the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Limit paired draft-ready status to the exact shared run
 
 - This commit (base `344fc3d`) uses the same coarse authorized
