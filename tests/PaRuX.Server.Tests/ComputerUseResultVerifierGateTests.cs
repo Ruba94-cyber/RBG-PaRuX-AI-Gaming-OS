@@ -64,6 +64,19 @@ public sealed class ComputerUseResultVerifierGateTests
     }
 
     [Fact]
+    public void Gui_ready_receipt_needs_at_least_one_successful_final_readback()
+    {
+        string failed = Alter(Fixture(), "finalReadbackFailures", 1);
+        var rejected = ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, failed);
+        Assert.False(rejected.Allowed);
+        Assert.Contains("fresh exact-control verification", rejected.Reason);
+
+        string recovered = Alter(failed, "finalReadbackChecks", 2);
+        var admitted = ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, recovered);
+        Assert.True(admitted.Allowed, admitted.Reason);
+    }
+
+    [Fact]
     public void Ordinary_task_without_gui_assertions_is_unaffected()
     {
         var verdict = ComputerUseResultVerifierGate.Evaluate(

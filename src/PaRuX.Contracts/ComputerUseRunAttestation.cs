@@ -255,6 +255,9 @@ internal static class ComputerUseRunAttestation
                     && ComputerUseActionDeliveryPolicy.IsConsistent(mask, r.ActionsAttempted, r.ActionsDelivered)))
             && Count(r.UiAssertionsPassed) && Count(r.UiAssertionsFailed)
             && Count(r.FinalReadbackChecks) && Count(r.FinalReadbackFailures) && r.FinalReadbackFailures <= r.FinalReadbackChecks
+            // A ready GUI summary cannot attest a successful final readback
+            // when every observed final readback failed.
+            && (!r.ReadyForIndependentVerifier || !r.GuiTestRequired || r.FinalReadbackFailures < r.FinalReadbackChecks)
             && r.FinalDistinctControlsVerified is >= 0 and <= 8 && r.FinalDistinctWindowsVerified is >= 0 and <= 8
             && r.FinalDistinctWindowsVerified <= r.FinalDistinctControlsVerified && r.StepsTaken is >= 0 and <= 15;
     }

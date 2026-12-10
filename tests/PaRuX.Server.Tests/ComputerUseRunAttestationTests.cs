@@ -73,6 +73,26 @@ public sealed class ComputerUseRunAttestationTests
     }
 
     [Fact]
+    public void Gui_ready_summary_cannot_be_signed_without_a_successful_final_readback()
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ComputerUseGuiRunReceipt Ready(int checks) => new()
+        {
+            SchemaVersion = 1, Outcome = "ready_for_independent_verifier", ReasonCode = "handoff_only",
+            Assurance = "executor-reported-not-independently-attested",
+            GuiTestRequired = true, GoalReported = true, ReadyForIndependentVerifier = true,
+            ActionsAttempted = 3, ActionsDelivered = 3, ActionDeliveryOrdinalMask = 7, StepsTaken = 3,
+            UiAssertionsPassed = 1, FinalReadbackChecks = checks, FinalReadbackFailures = 1,
+            FinalDistinctWindowsVerified = 1, FinalDistinctControlsVerified = 1,
+            FinalControlReadbackVerified = true
+        };
+
+        Assert.Null(ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, Ready(1)));
+        string recovered = Envelope(signer, Ready(2));
+        Assert.True(ComputerUseRunAttestation.Verify(signer, TaskId, recovered, Stamp, out _, RunId));
+    }
+
+    [Fact]
     public void Action_signatures_cover_all_ordinals_with_distinct_dispatch_outcomes()
     {
         using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);

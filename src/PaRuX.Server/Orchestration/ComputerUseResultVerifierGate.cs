@@ -102,7 +102,7 @@ internal static class ComputerUseResultVerifierGate
                 return Reject("Computer Use receipt counters or native readback flags disagree.");
 
             if (required && (!workerSatisfied || !workerReadback
-                || passed == 0 || checks == 0))
+                || passed == 0 || checks == failures))
                 return Reject("GUI test has no consistent fresh exact-control verification.");
             if (!required && (workerSatisfied || workerReadback))
                 return Reject("Ordinary Computer Use result falsely claims GUI test evidence.");

@@ -1,3 +1,16 @@
+## 2026-12-10 -- Refuse all-failed GUI-ready attestations
+
+- This commit (base `071a69f`) refuses a GUI-ready
+  summary with no successful final readback in Core
+  and in the signature adapter. A recovered readback
+  and non-GUI or ordinary dispatch evidence retain
+  their distinct meanings. No new authority is granted.
+- Seven explicitly allowlisted inert shape and managed
+  cryptography checks and seven plan contracts passed.
+  Both new failures reproduced on baseline. Four sources
+  parsed cleanly. Native key provenance, WinUI and
+  independent effects were NOT RUN.
+
 ## 2026-12-10 -- Review one local checkpoint from Model Hub
 
 - This commit (base `2f1611f`) adds an explicit inventory,
