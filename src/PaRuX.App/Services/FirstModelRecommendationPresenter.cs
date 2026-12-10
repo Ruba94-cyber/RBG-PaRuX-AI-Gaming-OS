@@ -144,19 +144,40 @@ namespace PaRuX.Services
                 : "No Standard Chat option passed all recommendation checks. In Model Hub, you can review fit, storage, licences and available files.";
         }
 
+        /// <summary>A historical catalogue observation, never evidence of a current
+        /// recommendation, a live refresh, or the identity of an installed model.</summary>
+        public static string? SavedDiscoveryDate(FirstModelAdvice? advice, bool italian, DateTime utcNow)
+        {
+            if (utcNow.Kind != DateTimeKind.Utc
+                || advice is not { DiscoveryFirst: true, DiscoveryLastSuccessUtc: { Kind: DateTimeKind.Utc } observed }
+                || advice.CatalogFreshness is not ("live" or "cached" or "stale")
+                || observed == default || observed > utcNow)
+                return null;
+
+            return (italian ? "Ricerca modelli salvata, aggiornata il " : "Saved model discovery updated on ")
+                + observed.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture) + ".";
+        }
+
+        public static string OfflineDiscoveryDate(FirstModelAdvice advice, bool italian, DateTime utcNow) =>
+            SavedDiscoveryDate(advice, italian, utcNow) ?? (italian
+                ? "Nessuna data verificata per una ricerca modelli salvata."
+                : "No verified date is available for saved model discovery.");
+
         /// <summary>Calm explanation under the empty-chat headline (no error wording).</summary>
-        public static string NoModelDescription(FirstModelAdvice? advice, bool italian)
+        public static string NoModelDescription(FirstModelAdvice? advice, bool italian, DateTime? utcNow = null)
         {
             FirstModelCandidate? pick = PickRecommended(advice);
             string basis = italian
                 ? "PaRuX ha bisogno di un modello IA sul tuo PC per rispondere."
                 : "PaRuX needs an AI model on your PC to reply.";
-            if (pick != null) return basis + " " + Reason(pick, advice!, italian);
-            if (NoRecommendationReason(advice, italian) is { } explanation)
-                return basis + " " + explanation;
-            return basis + (italian
-                ? " Nessun modello di partenza consigliato per la chat generale. Puoi confrontare le opzioni nel Model Hub."
-                : " No general-chat starter is recommended. You can compare options in Model Hub.");
+            string guidance = pick != null ? Reason(pick, advice!, italian)
+                : NoRecommendationReason(advice, italian) ?? (italian
+                    ? "Nessun modello di partenza consigliato per la chat generale. Puoi confrontare le opzioni nel Model Hub."
+                    : "No general-chat starter is recommended. You can compare options in Model Hub.");
+            if (advice is { DiscoveryFirst: true, OfflineMode: true }
+                && string.IsNullOrWhiteSpace(advice.BundledPortableStarterModel))
+                guidance += " " + OfflineDiscoveryDate(advice, italian, utcNow ?? DateTime.UtcNow);
+            return basis + " " + guidance;
         }
 
         private static string Gb(long bytes) =>

@@ -1,3 +1,12 @@
+## 2026-12-10 -- Show verified saved discovery dates without claiming freshness
+
+- This commit (base `4469b8a`) shows the same historical UTC
+  discovery observation in Simple offline Chat, onboarding and
+  Model Hub, or an explicit unavailable status when unverified.
+- Twenty-one named direct Roslyn cases and seven plan contracts
+  passed. The desktop sources parsed. Native language layouts,
+  real offline use and actual catalogue refresh: NOT RUN.
+
 ## 2026-12-10 -- Reopen the last closed storyboard in the same character chat
 
 - This commit (base `bff534a`) adds an explicit bilingual local Chat

@@ -247,10 +247,11 @@ namespace PaRuX.Views
             if (StartItalian) line = line.Replace("This PC:", "Il tuo PC:", StringComparison.Ordinal).Replace(" dedicated (", " dedicati (", StringComparison.Ordinal);
             if (_storageBudget?.DestinationFreeBytes is long free && free > 0)
                 line += (StartItalian ? " · spazio libero per i modelli " : " · free space for models ") + ModelHubStartPresenter.FormatSize(free);
-            if (_firstAdvice?.DiscoveryLastSuccessUtc is { } updated)
-                line += T(" · model discovery last updated: ", " · ricerca modelli aggiornata il ") + updated.ToLocalTime().ToString("g");
-            else if (_firstAdvice?.OfflineMode == true && _startRecommended.Count > 0)
-                line += T(" · offline examples only", " · solo esempi offline");
+            DateTime utcNow = DateTime.UtcNow;
+            string? discovery = _firstAdvice is { OfflineMode: true } offlineAdvice
+                ? T("Offline. ", "Offline. ") + FirstModelRecommendationPresenter.OfflineDiscoveryDate(offlineAdvice, StartItalian, utcNow)
+                : FirstModelRecommendationPresenter.SavedDiscoveryDate(_firstAdvice, StartItalian, utcNow);
+            if (discovery is not null) line += " · " + discovery;
             _startHardware.Text = line;
         }
 

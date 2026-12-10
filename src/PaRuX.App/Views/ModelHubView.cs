@@ -4905,17 +4905,14 @@ namespace PaRuX.Views
         {
             _lastRecommendedModels = models;
             _recommended.Children.Clear();
-            if (_firstAdvice?.DiscoveryLastSuccessUtc is { } updated)
+            DateTime utcNow = DateTime.UtcNow;
+            string? discovery = _firstAdvice is { OfflineMode: true } offlineAdvice
+                ? T("Offline. ", "Offline. ") + FirstModelRecommendationPresenter.OfflineDiscoveryDate(offlineAdvice, StartItalian, utcNow)
+                : FirstModelRecommendationPresenter.SavedDiscoveryDate(_firstAdvice, StartItalian, utcNow);
+            if (discovery is not null)
                 _recommended.Children.Add(new TextBlock
                 {
-                    Text = T("Model discovery last updated: ", "Ultimo aggiornamento della ricerca modelli: ") + updated.ToLocalTime().ToString("g"),
-                    TextWrapping = TextWrapping.Wrap, Opacity = 0.78
-                });
-            else if (_firstAdvice?.OfflineMode == true && models.Count > 0)
-                _recommended.Children.Add(new TextBlock
-                {
-                    Text = T("Offline examples only; no saved discovery.", "Solo esempi offline: nessuna ricerca salvata."),
-                    TextWrapping = TextWrapping.Wrap, Opacity = 0.78
+                    Text = discovery, TextWrapping = TextWrapping.Wrap, Opacity = 0.78
                 });
             // Simple mode speaks in badges; the numbers (parameters, quantization) stay behind Advanced.
             var fitByModel = models

@@ -8,6 +8,82 @@ public sealed class FirstModelRecommendationPresenterTests
 {
     private const long Gb = 1024L * 1024 * 1024;
 
+    private static readonly DateTime DiscoveryClock = new(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+
+    [Theory]
+    [InlineData("cached")]
+    [InlineData("stale")]
+    public void Offline_chat_keeps_the_exact_saved_utc_date_even_after_the_freshness_window(string freshness)
+    {
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, OfflineMode = true, CatalogFreshness = freshness,
+            DiscoveryLastSuccessUtc = new DateTime(2026, 10, 8, 6, 13, 51, DateTimeKind.Utc)
+        };
+
+        string english = FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false, DiscoveryClock);
+        string italian = FirstModelRecommendationPresenter.NoModelDescription(advice, italian: true, DiscoveryClock);
+        Assert.Contains("Saved model discovery updated on 2026-10-08 06:13:51 UTC.", english);
+        Assert.Contains("Ricerca modelli salvata, aggiornata il 2026-10-08 06:13:51 UTC.", italian);
+        Assert.DoesNotContain("fresh", english, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(FirstModelRecommendationPresenter.PickRecommended(advice));
+    }
+
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("future")]
+    [InlineData("local")]
+    [InlineData("unspecified")]
+    [InlineData("default")]
+    [InlineData("unknown freshness")]
+    [InlineData("curated")]
+    [InlineData("bad clock")]
+    public void Offline_chat_never_invents_a_date_for_incompatible_discovery_evidence(string problem)
+    {
+        DateTime clock = problem == "bad clock" ? DateTime.SpecifyKind(DiscoveryClock, DateTimeKind.Unspecified) : DiscoveryClock;
+        DateTime? timestamp = problem switch
+        {
+            "absent" => null,
+            "future" => DiscoveryClock.AddTicks(1),
+            "local" => DateTime.SpecifyKind(DiscoveryClock, DateTimeKind.Local),
+            "unspecified" => DateTime.SpecifyKind(DiscoveryClock, DateTimeKind.Unspecified),
+            "default" => DateTime.SpecifyKind(default, DateTimeKind.Utc),
+            _ => DiscoveryClock
+        };
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, OfflineMode = true, DiscoveryLastSuccessUtc = timestamp,
+            CatalogFreshness = problem switch
+            {
+                "unknown freshness" => "unknown",
+                "curated" => "curated_only",
+                _ => "cached"
+            }
+        };
+        Assert.Null(FirstModelRecommendationPresenter.SavedDiscoveryDate(advice, italian: false, clock));
+        string displayed = FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false, clock);
+        Assert.Contains("No verified date is available", displayed);
+        Assert.DoesNotContain("UTC", displayed);
+    }
+
+    [Fact]
+    public void Discovery_date_equal_to_observation_clock_is_historical_and_legacy_advice_is_neutral()
+    {
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = DiscoveryClock
+        };
+        Assert.Equal("Saved model discovery updated on 2026-12-10 00:00:00 UTC.",
+            FirstModelRecommendationPresenter.SavedDiscoveryDate(advice, italian: false, DiscoveryClock));
+        Assert.DoesNotContain("updated on", FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false, DiscoveryClock));
+
+        advice.DiscoveryFirst = false;
+        advice.OfflineMode = true;
+        Assert.Null(FirstModelRecommendationPresenter.SavedDiscoveryDate(advice, italian: false, DiscoveryClock));
+        Assert.DoesNotContain("No verified date", FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false, DiscoveryClock));
+    }
+
+
     [Theory]
     [InlineData(true, "live", "already on this PC", "già presenti sul PC")]
     [InlineData(false, "stale", "no recent discovery", "ricerca recente")]

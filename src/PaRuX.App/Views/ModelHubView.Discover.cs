@@ -409,12 +409,11 @@ namespace PaRuX.Views
                     ? T("Already installed: ", "Già installato: ") + pick.Title
                     : T("No current chat recommendation. You can compare models below.",
                         "Nessun consiglio aggiornato per la chat. Puoi confrontare i modelli qui sotto.");
-                if (pick is null && _firstAdvice?.DiscoveryLastSuccessUtc is { Kind: DateTimeKind.Utc } updated
-                    && updated <= DateTime.UtcNow)
-                {
-                    message += " " + T("Last catalogue update: ", "Ultimo aggiornamento del catalogo: ")
-                        + updated.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture) + ".";
-                }
+                DateTime utcNow = DateTime.UtcNow;
+                string? discovery = _firstAdvice is { OfflineMode: true } offlineAdvice
+                    ? T("Offline. ", "Offline. ") + FirstModelRecommendationPresenter.OfflineDiscoveryDate(offlineAdvice, StartItalian, utcNow)
+                    : pick is null ? FirstModelRecommendationPresenter.SavedDiscoveryDate(_firstAdvice, StartItalian, utcNow) : null;
+                if (discovery is not null) message += " " + discovery;
                 _discoverHero.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
                 return;
             }

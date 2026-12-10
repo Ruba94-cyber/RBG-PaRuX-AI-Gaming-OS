@@ -362,14 +362,15 @@ namespace PaRuX.Views
             finally { _localChatAssignmentOpen = false; }
         }
 
-        private static string DiscoverySummary(FirstModelAdvice advice) =>
-            advice.DiscoveryLastSuccessUtc is { } updated
-                ? (advice.OfflineMode ? T("Offline. ", "Offline. ") : string.Empty)
-                    + T("Model discovery last updated: ", "Ultimo aggiornamento della ricerca modelli: ") + updated.ToLocalTime().ToString("g")
-                : advice.OfflineMode
-                    ? T("Offline. No model discovery has been saved.", "Offline. Nessuna ricerca modelli salvata.")
-                    : T("No completed discovery yet. Refresh to check public model metadata; it does not download weights.",
-                        "Nessuna ricerca completata. Aggiorna per consultare i metadati pubblici dei modelli, senza scaricarne i pesi.");
+        private static string DiscoverySummary(FirstModelAdvice advice)
+        {
+            DateTime utcNow = DateTime.UtcNow;
+            return advice.OfflineMode
+                ? T("Offline. ", "Offline. ") + FirstModelRecommendationPresenter.OfflineDiscoveryDate(advice, UiText.IsItalian, utcNow)
+                : FirstModelRecommendationPresenter.SavedDiscoveryDate(advice, UiText.IsItalian, utcNow)
+                    ?? T("No verified discovery date. Refresh to check public model metadata; it does not download weights.",
+                        "Nessuna data verificata per la ricerca. Aggiorna per consultare i metadati pubblici senza scaricare i pesi.");
+        }
 
         private async void FirstModelDiscovery_Click(object sender, RoutedEventArgs e)
         {
