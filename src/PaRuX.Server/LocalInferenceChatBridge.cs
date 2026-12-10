@@ -177,7 +177,7 @@ public sealed class LocalInferenceChatBridge
                 {
                     await _engines.ReportServingSuccessAsync(selection, CancellationToken.None).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (selection.Engine.Descriptor.Id == LocalInferenceEngineRegistry.WindowsMlGenAiId
+                    if (selection.Engine.Descriptor.Id is (LocalInferenceEngineRegistry.WindowsMlGenAiId or LocalInferenceEngineRegistry.ExLlamaV3Id)
                         && chunk.OwnedUsage is { } usage)
                     {
                         // A failed wire write may already have exposed a partial usage frame.

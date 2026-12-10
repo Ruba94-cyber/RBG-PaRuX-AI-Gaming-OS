@@ -1,3 +1,18 @@
+## 2026-12-10 -- Use explicit request-bound EXL3 counts in direct Chat
+
+- This commit (base `f082b8ca`) forwards optional worker
+  usage only from the same logical generation job's explicit
+  EOS terminal and matching owned Chat request. Malformed,
+  ambiguous or out-of-budget evidence stays unknown without
+  substituting legacy counters. Explicit reported zero remains
+  distinct from missing evidence. External, MCP and standalone
+  benchmark behavior is unchanged.
+- 106 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Five production-extracted
+  Python tests passed without loading any runtime/model.
+  Native Windows EXL3 and independent EOS/token parity are
+  NOT RUN; these are worker-reported, not retokenized counts.
+
 ## 2026-12-10 -- Distinguish observed browser responses from network confinement
 
 - This commit (base `04dee464`) labels bounded

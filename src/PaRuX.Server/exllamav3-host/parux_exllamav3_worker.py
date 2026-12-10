@@ -153,21 +153,29 @@ def _generate(generator, tokenizer, config, command):
         sampler=_sampler(command.get("temperature", 0.7)),
         token_healing=False,
     )
-    generator.enqueue(job)
+    serial = generator.enqueue(job)
     final_result = None
+    own_terminal_count = 0
+    exact_job_stream = type(serial) is int and serial >= 0
     splitter = _ThinkingSplitter(enable_thinking, request_id)
     while generator.num_remaining_jobs():
         for result in generator.iterate():
             final_result = result
+            result_serial = result.get("serial")
+            own_result = type(result_serial) is int and result_serial == serial
+            exact_job_stream = exact_job_stream and own_result
+            if own_result and result.get("eos") is True:
+                own_terminal_count += 1
             splitter.feed(result.get("text", ""))
             if result.get("eos"):
                 break
     splitter.flush()
 
-    generated_tokens = int(getattr(job, "new_tokens", 0) or 0)
+    # Legacy numeric telemetry is not proof. Optional bad counters must not fail the text turn.
+    generated_tokens = _legacy_count(getattr(job, "new_tokens", 0), 0)
     if final_result is not None:
-        generated_tokens = int(final_result.get("new_tokens", generated_tokens) or generated_tokens)
-    _emit({
+        generated_tokens = _legacy_count(final_result.get("new_tokens"), generated_tokens)
+    done = {
         "apiVersion": API_VERSION,
         "id": request_id,
         "type": "done",
@@ -177,7 +185,22 @@ def _generate(generator, tokenizer, config, command):
         "timeGenerate": float(getattr(job, "time_generate", 0.0) or 0.0),
         "timeFirstToken": float(getattr(job, "time_first_token", 0.0) or 0.0),
         "timeLastToken": float(getattr(job, "time_last_token", 0.0) or 0.0),
-    })
+    }
+    raw_prompt = input_ids.shape[-1]
+    if exact_job_stream and own_terminal_count == 1 and final_result is not None and final_result.get("eos") is True:
+        explicit_count = final_result.get("new_tokens")
+        if (type(raw_prompt) is int and 0 < raw_prompt <= 2_147_483_647
+                and type(explicit_count) is int and 0 <= explicit_count <= max_new_tokens):
+            done["completionUsage"] = {"promptTokens": raw_prompt, "completionTokens": explicit_count}
+    _emit(done)
+
+
+def _legacy_count(value, default):
+    try:
+        count = int(value or default)
+        return count if -2_147_483_648 <= count <= 2_147_483_647 else default
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def main():

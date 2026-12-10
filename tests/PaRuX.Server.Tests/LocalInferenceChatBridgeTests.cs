@@ -73,13 +73,19 @@ public sealed class LocalInferenceChatBridgeTests
     [InlineData("duplicate", false)]
     [InlineData("error", false)]
     [InlineData("wrong-engine", false)]
+    [InlineData("exl3-exact", true)]
+    [InlineData("exl3-legacy", false)]
     [InlineData("cancelled", false)]
-    public async Task Managed_bridge_only_emits_exact_windows_ml_usage_before_done(string mode, bool emitsUsage)
+    public async Task Managed_bridge_only_emits_exact_owned_worker_usage_before_done(string mode, bool emitsUsage)
     {
         using var cancellation = new CancellationTokenSource();
         var variant = new ManagedModelVariantIdentity("fixture", "rev", "onnx", ManagedModelFormat.Onnx, "test", "fixture.onnx");
-        string engineId = mode == "wrong-engine"
-            ? LocalInferenceEngineRegistry.ExLlamaV3Id : LocalInferenceEngineRegistry.WindowsMlGenAiId;
+        string engineId = mode switch
+        {
+            "wrong-engine" => "unrelated-fixture",
+            "exl3-exact" or "exl3-legacy" => LocalInferenceEngineRegistry.ExLlamaV3Id,
+            _ => LocalInferenceEngineRegistry.WindowsMlGenAiId
+        };
         var engine = new FixtureEngine(engineId, variant.StableKey, mode, cancellation);
         var process = new LocalAiProcessManager(0);
         await using var coordinator = new LocalInferenceEngineCoordinator(new ModelDownloadService(),
@@ -158,11 +164,17 @@ public sealed class LocalInferenceChatBridgeTests
             var evt = WindowsMlGenAiProtocol.ParseWorkerEvent(
                 "{\"apiVersion\":4,\"id\":\"fixture\",\"type\":\"done\"" + fields + "}",
                 allowOptionalCompletionUsage: true);
+            OwnedChatTokenUsage? usage = mode.StartsWith("exl3-", StringComparison.Ordinal)
+                ? ExLlamaV3LocalInferenceEngine.ParseWorkerEvent(
+                    "{\"apiVersion\":2,\"id\":\"fixture\",\"type\":\"done\",\"promptTokens\":41,\"generatedTokens\":3"
+                    + (mode == "exl3-exact" ? ""","completionUsage":{"promptTokens":41,"completionTokens":3}""" : "")
+                    + "}").GetCompletionUsage("fixture", request.MaxOutputTokens)
+                : evt.GetCompletionUsage("fixture", request.MaxOutputTokens);
             if (mode == "cancelled") cancellation.Cancel();
             yield return new LocalInferenceChunk(null, null, Completed: true,
                 Error: mode == "error" ? "The fixture failed." : null)
             {
-                OwnedUsage = evt.GetCompletionUsage("fixture", request.MaxOutputTokens)
+                OwnedUsage = usage
             };
         }
     }

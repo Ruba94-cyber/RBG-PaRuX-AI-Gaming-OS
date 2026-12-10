@@ -14,6 +14,12 @@ internal sealed class ExLlamaWorkerEvent
     public string? Error { get; set; }
     public int PromptTokens { get; set; }
     public int GeneratedTokens { get; set; }
+    internal OwnedChatTokenUsage? CompletionUsage { get; set; }
+
+    internal OwnedChatTokenUsage? GetCompletionUsage(string requestId, int maximumOutputTokens) =>
+        Type == "done" && string.Equals(Id, requestId, StringComparison.Ordinal)
+        && Id.Length > 0 && Error is null && CompletionUsage is { } usage
+        && usage.Completion <= maximumOutputTokens ? usage : null;
 }
 
 /// <summary>
@@ -190,8 +196,12 @@ public sealed class ExLlamaV3LocalInferenceEngine : ILocalInferenceEngine, ILoca
                             yield return new LocalInferenceChunk(null, evt.Content, Completed: false);
                         break;
                     case "done":
+                        cancellationToken.ThrowIfCancellationRequested();
                         completedCleanly = true;
-                        yield return new LocalInferenceChunk(null, null, Completed: true);
+                        yield return new LocalInferenceChunk(null, null, Completed: true)
+                        {
+                            OwnedUsage = evt.GetCompletionUsage(requestId, request.MaxOutputTokens)
+                        };
                         yield break;
                     case "error":
                         _lastError = string.IsNullOrWhiteSpace(evt.Error)
@@ -441,7 +451,42 @@ public sealed class ExLlamaV3LocalInferenceEngine : ILocalInferenceEngine, ILoca
             throw new InvalidDataException("ExLlamaV3 worker event has no type.");
         if ((evt.Type == "delta" || evt.Type == "reasoning") && evt.Content == null)
             throw new InvalidDataException("ExLlamaV3 streaming event is missing content.");
+        if (evt.Type == "done" && line.Length <= 4096)
+        {
+            using JsonDocument document = JsonDocument.Parse(line);
+            evt.CompletionUsage = ReadCompletionUsage(document.RootElement);
+        }
         return evt;
+    }
+
+    private static OwnedChatTokenUsage? ReadCompletionUsage(JsonElement root)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            if (!seen.Add(property.Name)) return null;
+        }
+        if (!root.TryGetProperty("apiVersion", out JsonElement version)
+            || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int api) || api != WorkerApiVersion
+            || !root.TryGetProperty("id", out JsonElement id) || id.ValueKind != JsonValueKind.String
+            || !root.TryGetProperty("type", out JsonElement type) || type.ValueKind != JsonValueKind.String || type.GetString() != "done"
+            || seen.Contains("error")
+            || !root.TryGetProperty("completionUsage", out JsonElement evidence) || evidence.ValueKind != JsonValueKind.Object)
+            return null;
+
+        int? prompt = null, completion = null;
+        foreach (JsonProperty property in evidence.EnumerateObject())
+        {
+            if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out int count))
+                return null;
+            if (property.NameEquals("promptTokens") && prompt is null && count > 0)
+                prompt = count;
+            else if (property.NameEquals("completionTokens") && completion is null && count is >= 0 and <= MaximumOutputTokens)
+                completion = count;
+            else
+                return null;
+        }
+        return prompt is int p && completion is int c ? new OwnedChatTokenUsage(p, c) : null;
     }
 
     private static void ValidateRequest(LocalInferenceRequest request)
