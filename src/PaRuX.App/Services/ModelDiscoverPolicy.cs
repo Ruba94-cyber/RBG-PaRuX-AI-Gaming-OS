@@ -66,6 +66,15 @@ public sealed record DiscoverLocalFile(string FileName, string FilePath, long Si
 public sealed record DiscoverSpeedTarget(string CandidateKey, DiscoverLocalFile LocalFile, string RepoId,
     string Revision, string RepoFilePath, string PinnedUrl, string Sha256);
 
+/// <summary>Desktop's reviewed local inventory and stored licence, not a byte lease or evaluation authority.</summary>
+internal sealed record GeneralChatCandidateReview(DiscoverSpeedTarget File, DateTime CandidateObservedUtc,
+    string? DeclaredLicense, string LicenseStatus, string? StoredLicense, DateTime? LicenseObservedUtc,
+    bool ReviewRequired, bool ReviewAcknowledged, DateTime? ReviewAcknowledgedUtc)
+{
+    internal static bool Matches(GeneralChatCandidateReview? reviewed, GeneralChatCandidateReview? current) =>
+        reviewed is not null && reviewed == current;
+}
+
 public sealed record DiscoverSpeedObservation(string CandidateKey, double DecodeTokensPerSecond,
     DateTime RecordedUtc, string WorkloadId, int WorkloadVersion)
 {
@@ -317,6 +326,22 @@ public static class ModelDiscoverPolicy
             return null;
         return new(candidate.Key, new(local.FileName, local.FilePath, local.SizeBytes, local.LastWriteTimeUtc),
             candidate.RepoId, candidate.Revision, candidate.RepoFilePath, candidate.PinnedUrl, candidate.DeclaredSha256!);
+    }
+
+    internal static GeneralChatCandidateReview? BindGeneralChatReview(string candidateKey, string managedFileName,
+        IEnumerable<ModelDiscoveryCandidate> candidates, IReadOnlyList<ManagedModelInfo> inventory)
+    {
+        ModelDiscoveryCandidate[] matches = candidates.Where(candidate => candidate.Key == candidateKey).Take(2).ToArray();
+        if (matches.Length != 1 || string.IsNullOrEmpty(matches[0].RepoFilePath)
+            || ModelRevisionIdentity.Normalize(matches[0].Revision) != matches[0].Revision
+            || BindShortlistChallenger(matches[0], managedFileName, inventory) is not { } target)
+            return null;
+
+        var provenance = inventory.First(file => file.FileName == managedFileName).Provenance!;
+        var candidate = matches[0];
+        return new(target, candidate.LastSeenUtc, candidate.DeclaredLicense, provenance.LicenseMetadataStatus,
+            provenance.PublisherDeclaredLicense, provenance.MetadataObservedUtc,
+            provenance.ReviewRequired, provenance.ReviewAcknowledged, provenance.ReviewAcknowledgedUtc);
     }
 
     public static string MeasuredShortlistText(CandidateMeasuredShortlistRead response, string challengerKey,

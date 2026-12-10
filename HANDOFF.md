@@ -1,3 +1,13 @@
+## 2026-12-10 -- Confirm exact reviewed model evidence before General Chat evaluation
+
+- This commit (base `ff41fd7`) presents recorded publisher evidence
+  for the one exact managed file, and checks that evidence and
+  view/notice ownership again after the consent dialog. Smoke
+  and policy tools retain their current behavior.
+- Twelve named local/source checks and seven plan contracts
+  passed. Actual Core launch, native evaluation and WinUI:
+  NOT RUN.
+
 ## 2026-12-10 -- Explain Playnite hot-plug readiness separately from TV startup
 
 - This commit (base `8184b00`) distinguishes the two intended

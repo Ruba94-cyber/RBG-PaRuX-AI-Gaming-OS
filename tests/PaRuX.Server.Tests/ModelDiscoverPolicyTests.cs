@@ -187,6 +187,50 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Null(ModelDiscoverPolicy.BindShortlistChallenger(candidate, model.FileName, [model]));
     }
 
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("changed-digest", false)]
+    [InlineData("changed-length", false)]
+    [InlineData("changed-path", false)]
+    [InlineData("changed-observed-time", false)]
+    [InlineData("changed-license", false)]
+    [InlineData("changed-local-ack", false)]
+    [InlineData("ambiguous-catalog", false)]
+    [InlineData("ambiguous-inventory", false)]
+    [InlineData("old-wire-missing-pin", false)]
+    public void General_chat_review_requires_the_same_unique_exact_inventory_and_license(
+        string change, bool accepted)
+    {
+        var (_, model, candidate) = SpeedFixture();
+        bool changed = false;
+        GeneralChatCandidateReview? Capture() => ModelDiscoverPolicy.BindGeneralChatReview(
+            candidate.Key, model.FileName,
+            change == "ambiguous-catalog" && changed ? [candidate, candidate] : [candidate],
+            change == "ambiguous-inventory" && changed ? [model, model] : [model]);
+
+        var reviewed = Assert.IsType<GeneralChatCandidateReview>(Capture());
+        Assert.Equal(model.FileName, reviewed.File.LocalFile.FileName);
+        Assert.Equal(candidate.DeclaredSha256, reviewed.File.Sha256);
+        changed = true;
+        var provenance = model.Provenance!;
+        switch (change)
+        {
+            case "changed-digest":
+                candidate.DeclaredSha256 = provenance.ExpectedSha256 = provenance.ComputedSha256 = new string('d', 64);
+                break;
+            case "changed-length":
+                candidate.DeclaredSizeBytes = provenance.SizeBytes = model.SizeBytes = 2 * model.SizeBytes;
+                break;
+            case "changed-path": model.FilePath += ".replacement"; break;
+            case "changed-observed-time": candidate.LastSeenUtc = candidate.LastSeenUtc.AddSeconds(1); break;
+            case "changed-license": candidate.DeclaredLicense = "a-different-license"; break;
+            case "changed-local-ack": provenance.ReviewAcknowledged = !provenance.ReviewAcknowledged; break;
+            case "old-wire-missing-pin": provenance.ExpectedSha256 = null; break;
+        }
+        Assert.Equal(accepted, GeneralChatCandidateReview.Matches(reviewed, Capture()));
+        Assert.False(GeneralChatCandidateReview.Matches(null, null));
+    }
+
     private const long GiB = 1024L * 1024 * 1024;
 
     private static DiscoverEntry E(string id, DiscoverTask task = DiscoverTask.Chat, DiscoverFit fit = DiscoverFit.FitsGpu,

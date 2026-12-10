@@ -3624,6 +3624,18 @@ namespace PaRuX.Views
             }
         }
 
+        private GeneralChatCandidateReview? CurrentGeneralChatCandidateReview(string candidateKey, string managedFileName)
+        {
+            if (_catalogStale || _discoveryCatalog is null
+                || _candidateDownloadInFlight.Contains(candidateKey) || _candidateDownloadUnknown.Contains(candidateKey)
+                || _downloadJobs.Any(job => IsActive(job)
+                    && string.Equals(job.FileName, managedFileName, StringComparison.OrdinalIgnoreCase)))
+                return null;
+
+            return ModelDiscoverPolicy.BindGeneralChatReview(candidateKey, managedFileName,
+                _discoveryCatalog.Candidates, _managedModels);
+        }
+
         private async Task StartCandidateEvaluationAsync(
             ModelDiscoveryCandidate candidate, string managedFileName, bool acknowledgeNoticeOnStart = false)
         {
@@ -3673,10 +3685,29 @@ namespace PaRuX.Views
             }
 #endif
 
+            long reviewScope = _candidateUtilityStateVersion;
+            XamlRoot? reviewRoot = XamlRoot;
+            GeneralChatCandidateReview? reviewed = CurrentGeneralChatCandidateReview(candidate.Key, managedFileName);
             string? qualityProfileId = rejectCandidateEvaluationForLicenseEvidence
                 ? CandidateEvaluationScope.ChatInstructionFollowingQualityProfileId
-                : await ChooseCandidateQualityProfileAsync(forPolicyConfiguration: false);
+                : await ChooseCandidateQualityProfileAsync(forPolicyConfiguration: false, reviewed: reviewed);
             if (qualityProfileId is null) return;
+
+            if (qualityProfileId == CandidateEvaluationScope.GeneralChatQualityProfileId
+                && (!IsLoaded || Visibility != Visibility.Visible || reviewRoot is null || !ReferenceEquals(XamlRoot, reviewRoot)
+                    || reviewScope != _candidateUtilityStateVersion || _candidateEvaluationStartInFlight
+                    || _candidateUtilityCompareInFlight.Count > 0 || _candidateIgnoreInFlight.Count > 0
+                    || _candidateJobStatuses.Any(pair => IsCandidateJobActive(pair.Value)
+                        && !IsCandidateEvaluationFixtureKey(pair.Key))
+                    || (acknowledgeNoticeOnStart && _discoveryCatalog?.Candidates.Any(item =>
+                        item.Key == candidate.Key && IsCandidateNoticePending(item, DateTime.UtcNow)) != true)
+                    || !GeneralChatCandidateReview.Matches(reviewed, CurrentGeneralChatCandidateReview(candidate.Key, managedFileName))))
+            {
+                _status.Text = StartItalian
+                    ? "Il file o il contesto della valutazione è cambiato. Riapri la verifica della chat generale. Nessuna valutazione avviata."
+                    : "The file or evaluation context changed. Reopen General Chat review. No evaluation was started.";
+                return;
+            }
 
             InvalidateCandidateUtilityComparisons();
             _candidateEvaluationStartInFlight = true;
@@ -3780,7 +3811,8 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task<string?> ChooseCandidateQualityProfileAsync(bool forPolicyConfiguration)
+        private async Task<string?> ChooseCandidateQualityProfileAsync(bool forPolicyConfiguration,
+            GeneralChatCandidateReview? reviewed = null)
         {
             var content = new StackPanel { Spacing = 10 };
             content.Children.Add(new TextBlock
@@ -3804,6 +3836,22 @@ namespace PaRuX.Views
                     TextWrapping = TextWrapping.Wrap
                 });
             }
+            else
+            {
+                content.Children.Add(new TextBlock
+                {
+                    Text = reviewed is null
+                        ? (StartItalian
+                            ? "Per la chat generale serve un singolo file locale con dimensione e SHA-256 del publisher corrispondenti. Aggiorna il catalogo locale o verifica il file."
+                            : "General Chat requires one local file matching its recorded publisher size and SHA-256. Refresh the local catalogue or verify the file.")
+                        : (StartItalian ? "File verificato registrato: " : "Recorded verified file: ")
+                            + reviewed.File.LocalFile.FileName + " · " + FormatObservedBytes(reviewed.File.LocalFile.SizeBytes)
+                            + "\n" + (StartItalian ? "Revisione: " : "Revision: ") + reviewed.File.Revision
+                            + "\nSHA-256: " + reviewed.File.Sha256,
+                    IsTextSelectionEnabled = reviewed is not null,
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
             var dialog = new ContentDialog
             {
                 Title = forPolicyConfiguration
@@ -3811,6 +3859,7 @@ namespace PaRuX.Views
                     : (StartItalian ? "Scegli l'ambito di valutazione del candidato" : "Choose Candidate evaluation scope"),
                 Content = content,
                 PrimaryButtonText = StartItalian ? "Qualificazione chat generale (30 casi)" : "General chat qualification (30 cases)",
+                IsPrimaryButtonEnabled = forPolicyConfiguration || reviewed is not null,
                 SecondaryButtonText = StartItalian ? "Controlli rapidi (smoke test di 4 casi)" : "Quick checks (4-case smoke)",
                 CloseButtonText = StartItalian ? "Annulla" : "Cancel",
                 DefaultButton = ContentDialogButton.Close,
