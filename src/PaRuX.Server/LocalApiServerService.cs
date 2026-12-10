@@ -791,7 +791,12 @@ public sealed class LocalApiServerService
         {
             cancellationToken.ThrowIfCancellationRequested();
             ThrowIfProviderErrorEvent(line);
-            (string rewritten, bool terminal) = RewriteSseDataLine(line, requestedModel);
+            // The Ollama adapter writes the requested model itself. Keep its private
+            // input unchanged so malformed optional reason evidence can be omitted
+            // instead of materializing duplicate properties in the raw proxy rewriter.
+            (string rewritten, bool terminal) = stopAtDoneMarker
+                ? (line, IsOllamaTerminalData(line))
+                : RewriteSseDataLine(line, requestedModel);
             bool doneEvent = false;
             if (stopAtDoneMarker)
             {
@@ -859,6 +864,51 @@ public sealed class LocalApiServerService
     {
         // Provider-owned text need not be safe to repeat in the client error response.
         if (chunk["error"] is not null) throw new IOException(ProviderStreamError);
+    }
+
+    private static bool IsOllamaTerminalData(string line)
+    {
+        if (!line.StartsWith("data:", StringComparison.Ordinal)) return false;
+        ReadOnlySpan<char> data = line.AsSpan(5).Trim();
+        if (data.SequenceEqual("[DONE]")) return true;
+        if (data.IsEmpty) return false;
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(data.ToString());
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            EnsureUniqueOllamaProperties(root, allowAmbiguousReason: false);
+            if (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
+                throw new IOException(ProviderStreamError);
+            if (!root.TryGetProperty("choices", out JsonElement choices)
+                || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0
+                || choices[0].ValueKind != JsonValueKind.Object) return false;
+
+            JsonElement choice = choices[0];
+            EnsureUniqueOllamaProperties(choice, allowAmbiguousReason: true);
+            return OllamaStreamTranslator.ReadFinishReason(choice).Value is not null;
+        }
+        catch (JsonException)
+        {
+            return false; // Non-JSON SSE lines remain nonterminal.
+        }
+        catch (InvalidOperationException)
+        {
+            throw new IOException(ProviderStreamError);
+        }
+    }
+
+    private static void EnsureUniqueOllamaProperties(JsonElement value, bool allowAmbiguousReason)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty property in value.EnumerateObject())
+        {
+            string name = property.Name;
+            if (allowAmbiguousReason && string.Equals(name, "finish_reason", StringComparison.OrdinalIgnoreCase))
+                continue; // Only the optional finish claim may be ignored as ambiguous.
+            if (!seen.Add(name)) throw new IOException(ProviderStreamError);
+        }
     }
 
     // Caller must have observed a physical line delimiter. Never turn an EOF

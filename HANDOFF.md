@@ -1,3 +1,16 @@
+## 2026-12-10 -- Use only dispatched unambiguous Ollama finish reasons
+
+- This commit (base `8674e32`) aligns the Ollama-only
+  stream pump and translator on valid terminal evidence.
+  Ambiguous optional reasons do not certify completion;
+  a genuine later terminal event can still preserve text
+  and independent usage. Raw OpenAI and strict opt-in
+  logprob validation are unchanged.
+- Forty-four explicitly named local stream/extracted pump
+  checks and seven plan contracts passed. Seventeen cases
+  failed on baseline. Four sources parsed. Actual hosted
+  provider and native Ollama client were NOT RUN.
+
 ## 2026-12-10 -- Preserve other files when streamed WAV publication fails
 
 - This commit (base `81a1436`) checks existing quota

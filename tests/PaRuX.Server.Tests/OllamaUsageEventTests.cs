@@ -93,6 +93,92 @@ public sealed class OllamaUsageEventTests
         AssertTerminal(frames, haveUsage);
     }
 
+    private const string DifferentFinish = """data: {"choices":[{"finish_reason":"length"}]}""";
+
+    [Theory]
+    [InlineData(DifferentFinish + "\n")]
+    [InlineData("event: unrelated\n" + DifferentFinish + "\n\n")]
+    [InlineData(DifferentFinish + "\nevent: unrelated\n\n")]
+    [InlineData(DifferentFinish + "\ndata: {}\n\n")]
+    public async Task Undispatched_or_nonmessage_finish_cannot_overwrite_the_reported_reason(string tail)
+    {
+        var frames = await TranslateAsync(Answer + "\n\n" + Finish + "\n\n" + Usage + "\n\n" + tail);
+        Assert.Equal("first", frames[0].GetProperty("message").GetProperty("content").GetString());
+        AssertTerminal(frames, haveUsage: true);
+    }
+
+    [Fact]
+    public async Task Done_only_completion_does_not_inherit_the_reason_from_a_custom_event()
+    {
+        var frames = await TranslateAsync(Answer + "\n\n" + "event: unrelated\n" + Finish + "\n\n"
+            + Usage + "\n\n" + "data: [DONE]\n\n");
+        Assert.True(frames[^1].GetProperty("done").GetBoolean());
+        Assert.False(frames[^1].TryGetProperty("done_reason", out _));
+        Assert.Equal(2, frames[^1].GetProperty("eval_count").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(Finish, true)]
+    [InlineData(DifferentFinish, false)]
+    public async Task Dispatched_finish_evidence_must_agree_without_losing_visible_output_or_counts(string second, bool agree)
+    {
+        var frames = await TranslateAsync(Answer + "\n\n" + Finish + "\n\n" + second + "\n\n" + Usage + "\n\n");
+        Assert.Equal("first", frames[0].GetProperty("message").GetProperty("content").GetString());
+        JsonElement terminal = frames[^1];
+        Assert.True(terminal.GetProperty("done").GetBoolean());
+        Assert.Equal(agree, terminal.TryGetProperty("done_reason", out JsonElement reason));
+        if (agree) Assert.Equal("stop", reason.GetString());
+        Assert.Equal(9, terminal.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(2, terminal.GetProperty("eval_count").GetInt32());
+    }
+
+    [Fact]
+    public async Task Held_finish_event_publishes_no_frame_until_completion_and_retains_its_reason_after_dispatch()
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "example-model", generate: true);
+        await translator.WriteAsync(Encoding.UTF8.GetBytes(Answer + "\n\n"));
+        long afterContent = output.Length;
+        await translator.WriteAsync(Encoding.UTF8.GetBytes(Finish + "\r\n"));
+        Assert.Equal(afterContent, output.Length);
+        await translator.WriteAsync(Encoding.UTF8.GetBytes("\r\n" + Usage + "\r\n\r\n"));
+        Assert.Equal(afterContent, output.Length);
+        await translator.WriteDoneAsync(CancellationToken.None);
+
+        var frames = ReadFrames(output);
+        Assert.Equal(2, frames.Length);
+        Assert.Equal("first", frames[0].GetProperty("response").GetString());
+        AssertTerminal(frames, haveUsage: true);
+    }
+
+    [Theory]
+    [InlineData("\"finish_reason\":\"stop\",\"finish_reason\":\"length\"")]
+    [InlineData("\"finish_reason\":\"stop\",\"Finish_Reason\":\"length\"")]
+    [InlineData("\"Finish_Reason\":\"length\"")]
+    [InlineData("\"finish_reason\":\"\\uD800\"")]
+    [InlineData("\"finish_reason\":\" stop \"")]
+    [InlineData("\"finish_reason\":\"stop\\u0000\"")]
+    [InlineData("\"finish_reason\":7")]
+    public async Task Invalid_dispatched_reason_is_omitted_without_losing_text_or_exact_usage(string field)
+    {
+        string frame = "data: {\"choices\":[{\"delta\":{\"content\":\"second\"}," + field + "}]}";
+        var frames = await TranslateAsync(Answer + "\n\n" + Finish + "\n\n" + frame + "\n\n" + Usage + "\n\n");
+        Assert.Equal("second", frames[1].GetProperty("message").GetProperty("content").GetString());
+        Assert.False(frames[^1].TryGetProperty("done_reason", out _));
+        Assert.Equal(9, frames[^1].GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(2, frames[^1].GetProperty("eval_count").GetInt32());
+    }
+
+    [Fact]
+    public async Task Exact_custom_finish_from_the_same_event_as_final_output_is_preserved()
+    {
+        const string frame = """data: {"choices":[{"delta":{"content":"second"},"finish_reason":"provider-limited"}]}""";
+        var frames = await TranslateAsync(Answer + "\n\n" + frame + "\n\n" + Usage + "\n\n");
+        Assert.Equal("second", frames[1].GetProperty("message").GetProperty("content").GetString());
+        Assert.Equal("provider-limited", frames[^1].GetProperty("done_reason").GetString());
+        Assert.Equal(2, frames[^1].GetProperty("eval_count").GetInt32());
+    }
+
     private static async Task<JsonElement[]> TranslateAsync(string input)
     {
         using var output = new MemoryStream();

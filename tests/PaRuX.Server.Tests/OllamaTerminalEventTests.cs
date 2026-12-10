@@ -55,6 +55,53 @@ public sealed class OllamaTerminalEventTests
         Assert.Equal(Partial + Finish + "\n", Encoding.UTF8.GetString(output.ToArray()));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ambiguous_ollama_reason_preserves_text_but_only_real_done_certifies_completion(bool addDone)
+    {
+        const string data = """data: {"model":"provider-name","choices":[{"delta":{"content":"visible"},"finish_reason":"stop","finish_reason":"length"}]}""";
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "local-default", generate: false);
+        string stream = data + "\n\n" + Usage + "\n\n" + (addDone ? "data: [DONE]\n\n" : string.Empty);
+        if (addDone)
+        {
+            await FeedAsync(stream, translator, ollama: true);
+            await translator.WriteDoneAsync(CancellationToken.None);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<IOException>(() => FeedAsync(stream, translator, ollama: true));
+            Assert.Contains("before the model finished", failure.Message);
+        }
+
+        string[] lines = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(addDone ? 2 : 1, lines.Length);
+        using var content = JsonDocument.Parse(lines[0]);
+        Assert.Equal("local-default", content.RootElement.GetProperty("model").GetString());
+        Assert.Equal("visible", content.RootElement.GetProperty("message").GetProperty("content").GetString());
+        if (addDone)
+        {
+            using var terminal = JsonDocument.Parse(lines[1]);
+            Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+            Assert.False(terminal.RootElement.TryGetProperty("done_reason", out _));
+            Assert.Equal(2, terminal.RootElement.GetProperty("eval_count").GetInt32());
+        }
+    }
+
+    [Theory]
+    [InlineData("data: {\"choices\":[],\"choices\":[{\"finish_reason\":\"stop\"}]}")]
+    [InlineData("data: {\"choices\":[{\"delta\":{},\"delta\":{},\"finish_reason\":\"stop\"}]}")]
+    [InlineData("data: {\"error\":\"private provider detail\",\"choices\":[{\"finish_reason\":\"stop\"}]}")]
+    public async Task Unrelated_duplicate_or_error_frames_still_fail_without_forwarding_provider_data(string data)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "local-default", generate: false);
+        var failure = await Assert.ThrowsAsync<IOException>(() => FeedAsync(data + "\n\n", translator, ollama: true));
+        Assert.Equal("the model reported a streaming error", failure.Message);
+        Assert.Equal(0, output.Length);
+    }
+
     private static async Task FeedAsync(string data, Stream output, bool ollama)
     {
         using var body = new StringContent(data, Encoding.UTF8, "text/event-stream");

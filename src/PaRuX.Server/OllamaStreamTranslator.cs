@@ -27,6 +27,9 @@ internal sealed class OllamaStreamTranslator : Stream
     private int _logprobTokens;
     private readonly StringBuilder _pending = new();
     private string? _doneReason;
+    private string? _eventDoneReason;
+    private bool _doneReasonConflict;
+    private bool _eventDoneReasonInvalid;
     private OllamaReportedTokenUsage _usage;
     private OllamaReportedTokenUsage _eventUsage;
     private int _eventDataLines;
@@ -88,9 +91,8 @@ internal sealed class OllamaStreamTranslator : Stream
             _pending.Append(text[(newline + 1)..]);
 
             StreamEvent? parsed = ExtractEvent(line, _includeLogprobs, _requestedTopLogprobs);
-            ObserveUsageFrame(line, parsed);
+            ObserveMessageFrame(line, parsed);
             if (parsed == null) continue;
-            if (!string.IsNullOrWhiteSpace(parsed.DoneReason)) _doneReason = parsed.DoneReason;
 
             if (_includeLogprobs && parsed.Content is { Length: > 0 } && parsed.Logprobs is not { Count: > 0 })
                 throw new IOException(OllamaLogprobs.Unavailable);
@@ -116,16 +118,27 @@ internal sealed class OllamaStreamTranslator : Stream
 
     // The local API pump sends physically delimited lines. As with its
     // terminal gate, only one data field in a dispatched message certifies
-    // usage. A custom event or an unfinished EOF fragment cannot do so.
-    private void ObserveUsageFrame(string line, StreamEvent? parsed)
+    // usage or a finish reason. A custom event or an unfinished EOF fragment cannot do so.
+    private void ObserveMessageFrame(string line, StreamEvent? parsed)
     {
         if (line.Length == 0)
         {
             if (_eventDataLines == 1 && _eventIsMessage)
+            {
                 _usage = _usage.Merge(_eventUsage);
+                _doneReasonConflict |= _eventDoneReasonInvalid;
+                if (!string.IsNullOrWhiteSpace(_eventDoneReason))
+                {
+                    if (_doneReason is null) _doneReason = _eventDoneReason;
+                    else if (!string.Equals(_doneReason, _eventDoneReason, StringComparison.Ordinal))
+                        _doneReasonConflict = true;
+                }
+            }
             _eventDataLines = 0;
             _eventIsMessage = true;
             _eventUsage = default;
+            _eventDoneReason = null;
+            _eventDoneReasonInvalid = false;
         }
         else if (line == "data" || line.StartsWith("data:", StringComparison.Ordinal))
         {
@@ -133,6 +146,8 @@ internal sealed class OllamaStreamTranslator : Stream
             {
                 _eventDataLines = 1;
                 _eventUsage = parsed?.Usage ?? default;
+                _eventDoneReason = parsed?.DoneReason;
+                _eventDoneReasonInvalid = parsed?.DoneReasonInvalid == true;
             }
             else _eventDataLines = 2;
 
@@ -198,7 +213,7 @@ internal sealed class OllamaStreamTranslator : Stream
 
         if (done)
         {
-            if (!string.IsNullOrWhiteSpace(_doneReason)) payload["done_reason"] = _doneReason;
+            if (!_doneReasonConflict && _doneReason is not null) payload["done_reason"] = _doneReason;
             if (!_usagePredatesContent && !_usage.Conflict)
             {
                 if (_usage.Prompt is int prompt) payload["prompt_eval_count"] = prompt;
@@ -238,6 +253,7 @@ internal sealed class OllamaStreamTranslator : Stream
             string? content = null;
             string? thinking = null;
             string? doneReason = null;
+            bool doneReasonInvalid = false;
             JsonArray? logprobs = null;
             if (root.TryGetProperty("choices", out JsonElement choices)
                 && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
@@ -245,9 +261,7 @@ internal sealed class OllamaStreamTranslator : Stream
             {
                 JsonElement choice = choices[0];
                 if (includeLogprobs) logprobs = OllamaLogprobs.Read(choice, requestedTopLogprobs);
-                if (choice.TryGetProperty("finish_reason", out JsonElement finish)
-                    && finish.ValueKind == JsonValueKind.String)
-                    doneReason = finish.GetString();
+                (doneReason, doneReasonInvalid) = ReadFinishReason(choice);
 
                 if (choice.TryGetProperty("delta", out JsonElement delta) && delta.ValueKind == JsonValueKind.Object)
                 {
@@ -268,16 +282,38 @@ internal sealed class OllamaStreamTranslator : Stream
             }
 
             if (content == null && thinking == null && doneReason == null
-                && !usage.HasEvidence && logprobs is not { Count: > 0 })
+                && !doneReasonInvalid && !usage.HasEvidence && logprobs is not { Count: > 0 })
                 return null;
 
-            return new StreamEvent(content, thinking, doneReason, usage, logprobs);
+            return new StreamEvent(content, thinking, doneReason, usage, logprobs, doneReasonInvalid);
         }
         catch (JsonException) when (includeLogprobs) { throw new IOException(OllamaLogprobs.Unavailable); }
         catch (JsonException) { return null; }
     }
 
-    internal sealed record StreamEvent(string? Content, string? Thinking, string? DoneReason, OllamaReportedTokenUsage Usage, JsonArray? Logprobs);
+    internal static (string? Value, bool Invalid) ReadFinishReason(JsonElement choice)
+    {
+        JsonElement finish = default;
+        foreach (JsonProperty property in choice.EnumerateObject())
+        {
+            string name;
+            try { name = property.Name; }
+            catch (InvalidOperationException) { return (null, true); } // Invalid escaped Unicode.
+            if (!string.Equals(name, "finish_reason", StringComparison.OrdinalIgnoreCase)) continue;
+            if (name != "finish_reason" || finish.ValueKind != JsonValueKind.Undefined) return (null, true);
+            finish = property.Value;
+        }
+        if (finish.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) return (null, false);
+        if (finish.ValueKind != JsonValueKind.String) return (null, true);
+
+        string? value;
+        try { value = finish.GetString(); }
+        catch (InvalidOperationException) { return (null, true); }
+        return value is { Length: > 0 } && value.AsSpan().Trim().Length == value.Length && !value.Any(char.IsControl)
+            ? (value, false) : (null, true);
+    }
+
+    internal sealed record StreamEvent(string? Content, string? Thinking, string? DoneReason, OllamaReportedTokenUsage Usage, JsonArray? Logprobs, bool DoneReasonInvalid = false);
 }
 
 /// <summary>Validated OpenAI chat content token probabilities, never inferred from answer text.</summary>
