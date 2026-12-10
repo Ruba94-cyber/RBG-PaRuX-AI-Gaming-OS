@@ -12,7 +12,7 @@ internal static class ChatImageQuarterTurn
 
     internal static (byte[] Pixels, int Width, int Height) CopyBgra(
         byte[] source, int width, int height, int clockwiseTurns, CancellationToken ct = default,
-        bool mirrorHorizontally = false, bool mirrorVertically = false)
+        bool mirrorHorizontally = false, bool mirrorVertically = false, bool grayscale = false)
     {
         ct.ThrowIfCancellationRequested();
         if (!ChatImageCropGeometry.IsSupportedSize(width, height)
@@ -40,6 +40,21 @@ internal static class ChatImageQuarterTurn
                     _ => rotatedY * width + rotatedX
                 };
                 output[offset + x] = input[from];
+            }
+        }
+        if (grayscale)
+        {
+            // Apply sRGB luma to the premultiplied B, G and R bytes of the owned copy.
+            // The nonnegative coefficients sum to 256, keeping color at or below alpha.
+            int rowBytes = destinationWidth * 4;
+            for (int begin = 0; begin < rotated.Length; begin += rowBytes)
+            {
+                ct.ThrowIfCancellationRequested();
+                for (int i = begin, end = begin + rowBytes; i < end; i += 4)
+                {
+                    byte y = (byte)((19 * rotated[i] + 183 * rotated[i + 1] + 54 * rotated[i + 2] + 128) >> 8);
+                    rotated[i] = rotated[i + 1] = rotated[i + 2] = y;
+                }
             }
         }
         ct.ThrowIfCancellationRequested();

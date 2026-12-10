@@ -79,6 +79,34 @@ public sealed class ChatImageQuarterTurnTests
             ChatImageQuarterTurn.CopyBgra(new byte[16], 2, 2, 1, new CancellationToken(canceled: true), mirrorHorizontally: true));
     }
 
+    [Fact]
+    public void Grayscale_preserves_exact_alpha_and_does_not_change_original_bgra()
+    {
+        byte[] source = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 100, 40, 20, 120, 0, 0, 0, 0];
+        byte[] original = source.ToArray();
+        var result = ChatImageQuarterTurn.CopyBgra(source, 5, 1, 0, grayscale: true);
+        Assert.Equal((5, 1), (result.Width, result.Height));
+        Assert.Equal(new byte[] { 19, 19, 19, 255, 182, 182, 182, 255, 54, 54, 54, 255, 40, 40, 40, 120, 0, 0, 0, 0 }, result.Pixels);
+        Assert.Equal(original, source);
+        Assert.NotSame(source, result.Pixels);
+    }
+
+    [Fact]
+    public void Grayscale_composes_with_the_exact_rotated_and_mirrored_pixel_order()
+    {
+        byte[] source = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 120, 120, 120, 120];
+        var result = ChatImageQuarterTurn.CopyBgra(source, 2, 2, 1, mirrorVertically: true, grayscale: true);
+        Assert.Equal((2, 2), (result.Width, result.Height));
+        Assert.Equal(new byte[] { 120, 120, 120, 120, 182, 182, 182, 255, 54, 54, 54, 255, 19, 19, 19, 255 }, result.Pixels);
+    }
+
+    [Fact]
+    public void A_precancelled_grayscale_edit_does_not_publish_pixels()
+    {
+        Assert.ThrowsAny<OperationCanceledException>(() => ChatImageQuarterTurn.CopyBgra(new byte[16],
+            2, 2, 0, new CancellationToken(canceled: true), grayscale: true));
+    }
+
     private static byte[] Pixels(string order) => order.SelectMany(s =>
         new byte[] { (byte)s, (byte)(s + 11), (byte)(s + 22), (byte)(s + 33) }).ToArray();
 }

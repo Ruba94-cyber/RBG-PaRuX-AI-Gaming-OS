@@ -13,7 +13,10 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.True(capture >= 0 && decode > capture);
         Assert.Contains("CancellationToken ct = scope.Token;", source);
         Assert.Contains("ContentDialogResult choice = await scope.ShowAsync(dialog)", source);
-        Assert.Contains("result.Width, result.Height, acceptedTurns != 0, acceptedMirror, ct) && StillAllowed()", source);
+        Assert.Contains("bool acceptedGrayscale = grayscale.IsChecked == true;", source);
+        Assert.Contains("!acceptedGeometry && !acceptedGrayscale", source);
+        Assert.Contains("acceptedTurns, ct, acceptedMirror, acceptedVerticalMirror, acceptedGrayscale", source);
+        Assert.Contains("acceptedGeometry && (acceptedMirror || acceptedVerticalMirror), acceptedGrayscale, ct) && StillAllowed()", source);
         Assert.Contains("session.ConversationChanged += Revoke;", source);
         Assert.Contains("view.Unloaded += OnUnloaded;", source);
         Assert.Contains("_gaming.StateChanged += OnGamingChanged;", source);

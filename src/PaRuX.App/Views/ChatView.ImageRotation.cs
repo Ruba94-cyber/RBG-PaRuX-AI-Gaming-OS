@@ -34,7 +34,7 @@ public sealed partial class ChatView
             if (path.StartsWith(@"\\", StringComparison.Ordinal)
                 || new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)
                 || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException("Redirected or network images cannot be rotated or mirrored here.");
+                throw new InvalidDataException("Redirected or network images cannot be edited here.");
             for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
                 if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
                     throw new InvalidDataException("The selected image directory is redirected.");
@@ -83,15 +83,18 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(mirror, "Chat_ImageRotation_MirrorHorizontal");
             var verticalMirror = new CheckBox { Content = T("Mirror top to bottom", "Specchia dall’alto in basso") };
             AutomationProperties.SetAutomationId(verticalMirror, "Chat_ImageRotation_MirrorVertical");
+            var grayscale = new CheckBox { Content = T("Convert to grayscale", "Converti in scala di grigi") };
+            AutomationProperties.SetAutomationId(grayscale, "Chat_ImageRotation_Grayscale");
             var content = new StackPanel { Spacing = 8, MaxWidth = 440 };
             content.Children.Add(image);
             content.Children.Add(ArrangeImageViewerCommands(2, left, right));
             content.Children.Add(mirror);
             content.Children.Add(verticalMirror);
+            content.Children.Add(grayscale);
             content.Children.Add(details);
             var dialog = new ContentDialog
             {
-                Title = T("Rotate or mirror an image copy", "Ruota o specchia una copia dell’immagine"),
+                Title = T("Edit an image copy", "Modifica una copia dell’immagine"),
                 XamlRoot = root,
                 Content = new ScrollViewer { Content = content, MaxHeight = 450 },
                 PrimaryButtonText = T("Save image copy", "Salva copia dell’immagine"),
@@ -105,17 +108,21 @@ public sealed partial class ChatView
             mirror.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
             verticalMirror.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
             verticalMirror.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
+            grayscale.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
+            grayscale.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
             Refresh();
             if (!StillAllowed()) return;
             ContentDialogResult choice = await scope.ShowAsync(dialog);
             int acceptedTurns = turns;
             bool acceptedMirror = mirror.IsChecked == true, acceptedVerticalMirror = verticalMirror.IsChecked == true;
+            bool acceptedGrayscale = grayscale.IsChecked == true;
+            bool acceptedGeometry = !ChatImageQuarterTurn.IsIdentity(acceptedTurns, acceptedMirror, acceptedVerticalMirror);
             if (choice != ContentDialogResult.Primary
-                || ChatImageQuarterTurn.IsIdentity(acceptedTurns, acceptedMirror, acceptedVerticalMirror)
+                || (!acceptedGeometry && !acceptedGrayscale)
                 || !StillAllowed()) return;
 
             var result = await Task.Run(() => ChatImageQuarterTurn.CopyBgra(original, width, height,
-                acceptedTurns, ct, acceptedMirror, acceptedVerticalMirror), ct);
+                acceptedTurns, ct, acceptedMirror, acceptedVerticalMirror, acceptedGrayscale), ct);
             if (!StillAllowed()) return;
             using var output = new MemoryStream();
             using (var outputStream = output.AsRandomAccessStream())
@@ -133,7 +140,8 @@ public sealed partial class ChatView
             }
             if (!StillAllowed()) return;
             if (!await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),
-                result.Width, result.Height, acceptedTurns != 0, acceptedMirror || acceptedVerticalMirror, ct) && StillAllowed())
+                result.Width, result.Height, acceptedGeometry && acceptedTurns != 0,
+                acceptedGeometry && (acceptedMirror || acceptedVerticalMirror), acceptedGrayscale, ct) && StillAllowed())
                 ShowTransientStatus(T("The image copy was not added to this chat.", "La copia dell’immagine non è stata aggiunta alla chat."));
 
             void Step(int delta)
@@ -146,11 +154,12 @@ public sealed partial class ChatView
             void Refresh()
             {
                 bool mirrored = mirror.IsChecked == true, mirroredVertically = verticalMirror.IsChecked == true;
-                bool identity = ChatImageQuarterTurn.IsIdentity(turns, mirrored, mirroredVertically);
+                bool gray = grayscale.IsChecked == true;
+                bool identity = !gray && ChatImageQuarterTurn.IsIdentity(turns, mirrored, mirroredVertically);
                 var preview = identity
                     ? (Pixels: thumbnail, Width: previewWidth, Height: previewHeight)
                     : ChatImageQuarterTurn.CopyBgra(thumbnail, previewWidth, previewHeight, turns,
-                        mirrorHorizontally: mirrored, mirrorVertically: mirroredVertically);
+                        mirrorHorizontally: mirrored, mirrorVertically: mirroredVertically, grayscale: gray);
                 var bitmap = new WriteableBitmap(preview.Width, preview.Height);
                 using (Stream pixels = bitmap.PixelBuffer.AsStream())
                     pixels.Write(preview.Pixels, 0, preview.Pixels.Length);
@@ -160,6 +169,7 @@ public sealed partial class ChatView
                 int outputHeight = (turns & 1) == 0 ? height : width;
                 details.Text = T($"{turns * 90}° clockwise · {outputWidth} × {outputHeight} px. The original is unchanged.",
                     $"{turns * 90}° in senso orario · {outputWidth} × {outputHeight} px. L’originale non cambia.");
+                if (gray) details.Text += T(" Grayscale.", " Scala di grigi.");
                 if (identity && turns != 0)
                     details.Text = T("These edits cancel each other. No copy is needed.",
                         "Queste modifiche si annullano a vicenda. Non serve salvare una copia.");
@@ -171,7 +181,7 @@ public sealed partial class ChatView
             or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             if (StillAllowed())
-                ShowTransientStatus(T("This image could not be rotated or mirrored locally.", "Non è stato possibile ruotare o specchiare l’immagine in locale."));
+                ShowTransientStatus(T("This image could not be edited locally.", "Non è stato possibile modificare l’immagine in locale."));
         }
     }
 

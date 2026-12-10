@@ -1889,7 +1889,7 @@ namespace PaRuX.Views
             var crop = new Button { Content = T("Crop copy…", "Ritaglia copia…") };
             AutomationProperties.SetAutomationId(crop, "Chat_ImageViewer_CropCopy");
             toolbar.Children.Add(ArrangeImageViewerCommands(layout.NavigationColumns, previous, next, fit, actual));
-            var rotate = new Button { Content = T("Rotate or mirror…", "Ruota o specchia…") };
+            var rotate = new Button { Content = T("Edit image copy…", "Modifica copia dell’immagine…") };
             AutomationProperties.SetAutomationId(rotate, "Chat_ImageViewer_RotateCopy");
             toolbar.Children.Add(ArrangeImageViewerCommands(layout.FileColumns, save, external, folder, pinCharacter, crop, rotate));
 

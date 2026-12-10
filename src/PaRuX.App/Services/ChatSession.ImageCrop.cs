@@ -25,16 +25,19 @@ public sealed partial class ChatSession
             regionEdit, CancellationToken.None);
 
     internal Task<bool> SaveTransformedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
-        byte[] png, int width, int height, bool rotated, bool mirrored, CancellationToken ct)
+        byte[] png, int width, int height, bool rotated, bool mirrored, bool grayscale, CancellationToken ct)
     {
-        if (!rotated && !mirrored) return Task.FromResult(false);
+        if (!rotated && !mirrored && !grayscale) return Task.FromResult(false);
         string kind = (rotated, mirrored) switch
         {
             (true, true) => T("Rotated and mirrored copy", "Copia ruotata e specchiata"),
             (false, true) => T("Mirrored copy", "Copia specchiata"),
-            _ => T("Rotated copy", "Copia ruotata")
+            (true, false) => T("Rotated copy", "Copia ruotata"),
+            _ => T("Grayscale copy", "Copia in scala di grigi")
         };
-        return SaveChatImageCopyAsync(owner, source, selectedPath, png, mirrored ? "mirror-" : "rotate-",
+        if (grayscale && (rotated || mirrored)) kind += T(" in grayscale", " in scala di grigi");
+        string prefix = grayscale ? "grayscale-" : mirrored ? "mirror-" : "rotate-";
+        return SaveChatImageCopyAsync(owner, source, selectedPath, png, prefix,
             T($"{kind}: {width} × {height} px. The original is unchanged.",
                 $"{kind}: {width} × {height} px. L’originale è invariato."),
             requireGamingIdle: true, ct: ct);

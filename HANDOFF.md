@@ -1,3 +1,13 @@
+## 2026-12-10 -- Add direct grayscale editing to the local Chat image viewer
+
+- This commit (base `51cd645`) adds a grayscale option to the
+  existing oriented image preview, with exact alpha preservation
+  and an explicit separate PNG save. No model, upload, or original
+  file change is requested.
+- Nineteen named managed pixel and local source-scope cases and
+  seven plan contracts passed; changed C# UI syntax parsed. Native
+  Windows WIC conversion, WinUI and filesystem acceptance: NOT RUN.
+
 ## 2026-12-10 -- Undo one exact workflow step move without losing draft edits
 
 - This commit (base `21008d8`) adds an explicit undo for the
