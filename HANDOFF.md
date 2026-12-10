@@ -1,3 +1,16 @@
+## 2026-12-10 -- Bind guided Speech and 3D permission at installer admission
+
+- This commit (base `8f94dd50`) carries the original
+  guided acquisition epoch into the actual Speech and 3D
+  installer admission, separate from the linked work token.
+  A stale, absent-sentinel or mismatched guided epoch refuses
+  before package discovery. Direct entry and existing downstream
+  admission remain unchanged.
+- 61 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. Twenty linked
+  tests passed and five C# sources parsed. No actual package,
+  process, network request or Windows runtime was exercised.
+
 ## 2026-12-10 -- Review and submit the exact CUDA rollback toolkit
 
 - This commit (base `94070da9`) enumerates managed CUDA

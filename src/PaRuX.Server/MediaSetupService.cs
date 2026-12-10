@@ -467,8 +467,8 @@ public sealed class MediaSetupService
                     else if (step.Id == MediaSetupPlanner.CutoutRuntimeStepId) await InstallCutoutRuntimeAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CutoutModelStepId) await InstallCutoutModelAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.MusicStepId) await InstallMusicModelAsync(step, stepTimeout.Token);
-                    else if (step.Id == MediaSetupPlanner.ThreedStepId) await InstallThreedAsync(step, stepTimeout.Token);
-                    else if (step.Id == MediaSetupPlanner.SpeechStepId) await InstallSpeechAsync(step, stepTimeout.Token);
+                    else if (step.Id == MediaSetupPlanner.ThreedStepId) await InstallThreedAsync(step, stepTimeout.Token, requiresInternet ? request.InternetEpoch : null);
+                    else if (step.Id == MediaSetupPlanner.SpeechStepId) await InstallSpeechAsync(step, stepTimeout.Token, requiresInternet ? request.InternetEpoch : null);
                     else if (step.Id == MediaSetupPlanner.ComfyStepId) await InstallComfyAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.AssistantStepId) await DownloadAssistantAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CheckpointStepIdFor(type)) await DownloadCheckpointAsync(step, type, stepTimeout.Token);
@@ -665,11 +665,11 @@ public sealed class MediaSetupService
         if (!verified) throw new MediaSetupException(step.Id, ThreedService.DepthCacheUnavailableMessage);
     }
 
-    private async Task InstallThreedAsync(MediaSetupStep step, CancellationToken ct)
+    private async Task InstallThreedAsync(MediaSetupStep step, CancellationToken ct, CancellationToken? expectedEpoch)
     {
         if (_threed is null) throw new MediaSetupException(step.Id, "The 3D engine is not available in this build.");
         Update(step.Id, "Installing the image-to-3D engine (PyTorch and mesh tools); this takes several minutes.", 0, 0);
-        try { await _threed.InstallEngineAsync(ct); }
+        try { await _threed.InstallEngineAsync(ct, expectedEpoch); }
         catch (InvalidOperationException ex) { throw new MediaSetupException(step.Id, "The 3D engine could not be installed: " + ex.Message); }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or TimeoutException)
         {
@@ -677,11 +677,11 @@ public sealed class MediaSetupService
         }
     }
 
-    private async Task InstallSpeechAsync(MediaSetupStep step, CancellationToken ct)
+    private async Task InstallSpeechAsync(MediaSetupStep step, CancellationToken ct, CancellationToken? expectedEpoch)
     {
         if (_speech is null) throw new MediaSetupException(step.Id, "The speech engine is not available in this build.");
         Update(step.Id, "Installing the speech engine (PyTorch and speech packages); this takes several minutes.", 0, 0);
-        try { await _speech.InstallEngineAsync(ct); }
+        try { await _speech.InstallEngineAsync(ct, expectedEpoch); }
         catch (InvalidOperationException ex) { throw new MediaSetupException(step.Id, "The speech engine could not be installed: " + ex.Message); }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or TimeoutException)
         {

@@ -97,11 +97,18 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         "transformers", "soundfile", "numpy", "librosa", "kokoro", "misaki[en]", SpacyModelRequirement
     };
 
-    public async Task<string> InstallEngineAsync(CancellationToken ct)
+    internal Func<CancellationToken, Task<TorchHardwareProfile>> DetectInstallHardware { get; init; } =
+        TorchInstallHardwareDetector.DetectAsync;
+
+    public Task<string> InstallEngineAsync(CancellationToken ct) => InstallEngineAsync(ct, expectedEpoch: null);
+
+    internal async Task<string> InstallEngineAsync(CancellationToken ct, CancellationToken? expectedEpoch)
     {
-        RuntimeDependencyInternetAdmission? admission = RuntimeDependencyInternetAdmission.Capture(_internet);
+        RuntimeDependencyInternetAdmission? admission = RuntimeDependencyInternetAdmission.Capture(_internet, expectedEpoch);
         if (admission == null)
-            throw new InvalidOperationException("Speech runtime setup needs explicitly enabled Internet access. The existing offline runtime is unchanged.");
+            throw new InvalidOperationException(expectedEpoch is not null
+                ? "Internet permission changed. Review the current media setup before retrying; the previous setup will not resume automatically."
+                : "Speech runtime setup needs explicitly enabled Internet access. The existing offline runtime is unchanged.");
         using var installation = CancellationTokenSource.CreateLinkedTokenSource(ct, admission.Epoch);
         ct.ThrowIfCancellationRequested();
         if (!admission.IsCurrent)
@@ -124,7 +131,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         ct.ThrowIfCancellationRequested();
         Directory.CreateDirectory(RuntimeRoot);
         var log = new System.Text.StringBuilder();
-        TorchHardwareProfile torchHardware = await TorchInstallHardwareDetector.DetectAsync(ct).ConfigureAwait(false);
+        TorchHardwareProfile torchHardware = await DetectInstallHardware(ct).ConfigureAwait(false);
         TorchInstallChannelPlan torchPlan = TorchInstallChannelPolicy.Select(torchHardware);
         if (!torchPlan.CanInstall) throw new InvalidOperationException(torchPlan.Reason);
 

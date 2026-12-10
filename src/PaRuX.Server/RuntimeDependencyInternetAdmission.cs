@@ -16,11 +16,16 @@ internal sealed class RuntimeDependencyInternetAdmission
     internal bool IsCurrent =>
         !ModelNetworkPolicy.IsOffline() && !Epoch.IsCancellationRequested && _internet.SwitchOffToken == Epoch;
 
-    internal static RuntimeDependencyInternetAdmission? Capture(InternetSettingsService internet)
+    internal static RuntimeDependencyInternetAdmission? Capture(InternetSettingsService internet,
+        CancellationToken? expectedEpoch = null)
     {
         if (ModelNetworkPolicy.IsOffline()) return null;
         CancellationToken epoch = internet.SwitchOffToken;
-        return epoch.IsCancellationRequested ? null : new(internet, epoch);
+        if (!epoch.CanBeCanceled || epoch.IsCancellationRequested) return null;
+        if (expectedEpoch is { } expected &&
+            (!expected.CanBeCanceled || expected.IsCancellationRequested || expected != epoch))
+            return null;
+        return new(internet, epoch);
     }
 
     internal T Start<T>(Func<T> launch)
