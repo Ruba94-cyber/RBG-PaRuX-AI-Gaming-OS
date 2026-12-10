@@ -1,3 +1,18 @@
+## 2026-12-10 -- Translate an exact reviewed GLB from normal Chat
+
+- This commit (base `f2d75811`) adds bounded model-space offsets
+  in metres after scale, rotation and grounding. The centered
+  wireframe is labeled and exact parsed world bounds show the
+  actual displacement. The original source is re-observed, not
+  locked; the separate verified copy retains topology and binary
+  content. The original conversation, card and window stay pinned
+  through picker, hash check, staged write and publication.
+- 100 exact Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. 62 linked tests and four exact
+  syntax parses also passed. The initial no-build run exercised
+  an old compiled assertion; the exact test assembly was rebuilt.
+  Native WinUI, file picker, and real round trip are NOT RUN.
+
 ## 2026-12-10 -- Bind model comparison and manual promotion to reviewed bytes
 
 - This commit (base `5bcd9b7d`) requires the clicked catalogue

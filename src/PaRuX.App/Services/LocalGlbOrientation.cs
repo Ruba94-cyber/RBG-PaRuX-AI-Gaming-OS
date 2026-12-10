@@ -20,6 +20,57 @@ internal readonly record struct LocalGlbScalePercent(int X, int Y, int Z)
         value is >= LocalGlbOrientation.MinimumScalePercent and <= LocalGlbOrientation.MaximumScalePercent;
 }
 
+/// <summary>Whole millimetres, entered as signed metres with up to three decimal places.</summary>
+internal readonly record struct LocalGlbOffset(int X, int Y, int Z)
+{
+    internal const int LimitMm = 1_000_000;
+    internal bool IsIdentity => this == default;
+    internal bool IsSupported => InRange(X) && InRange(Y) && InRange(Z);
+    internal Vector3 Metres => new(X / 1000f, Y / 1000f, Z / 1000f);
+
+    private static bool InRange(int value) => value is >= -LimitMm and <= LimitMm;
+
+    internal static bool TryParse(string x, string y, string z, out LocalGlbOffset offset)
+    {
+        if (TryAxis(x, out int a) && TryAxis(y, out int b) && TryAxis(z, out int c))
+        {
+            offset = new(a, b, c);
+            return true;
+        }
+        offset = default;
+        return false;
+    }
+
+    private static bool TryAxis(string text, out int millimetres)
+    {
+        millimetres = 0;
+        if (text.Length is < 1 or > 9) return false;
+        int i = text[0] is '-' or '+' ? 1 : 0;
+        int start = i, whole = 0;
+        for (; i < text.Length && char.IsAsciiDigit(text[i]); i++)
+            whole = whole * 10 + text[i] - '0';
+        if (i - start is < 1 or > 4) return false;
+        int fraction = 0;
+        if (i < text.Length)
+        {
+            if (text[i++] is not ('.' or ',')) return false;
+            int fractionStart = i;
+            for (; i < text.Length && char.IsAsciiDigit(text[i]); i++)
+                fraction = fraction * 10 + text[i] - '0';
+            int digits = i - fractionStart;
+            if (i != text.Length || digits is < 1 or > 3) return false;
+            if (digits == 1) fraction *= 100;
+            else if (digits == 2) fraction *= 10;
+        }
+        int magnitude = whole * 1000 + fraction;
+        if (magnitude > LimitMm) return false;
+        millimetres = text[0] == '-' ? -magnitude : magnitude;
+        return true;
+    }
+}
+
+internal readonly record struct LocalGlbPlacement(Vector3 BeforeMin, Vector3 BeforeMax, Vector3 AfterMin, Vector3 AfterMax);
+
 /// <summary>Builds a separate, transformed copy of a simple self-contained GLB scene.</summary>
 internal static class LocalGlbOrientation
 {
@@ -37,12 +88,20 @@ internal static class LocalGlbOrientation
             rollDegrees, cancellationToken, groundModel);
 
     internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees, LocalGlbScalePercent scalePercent,
-        int rollDegrees = 0, CancellationToken cancellationToken = default, bool groundModel = false)
+        int rollDegrees = 0, CancellationToken cancellationToken = default, bool groundModel = false) =>
+        TransformCopy(source, yawDegrees, pitchDegrees, scalePercent, rollDegrees, cancellationToken, groundModel,
+            default, out _);
+
+    internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees,
+        LocalGlbScalePercent scalePercent, int rollDegrees, CancellationToken cancellationToken, bool groundModel,
+        LocalGlbOffset offset, out LocalGlbPlacement placement)
     {
+        placement = default;
         cancellationToken.ThrowIfCancellationRequested();
         if (source.Length > MaximumSourceBytes || yawDegrees is < -180 or > 180 || rollDegrees is < -180 or > 180
-            || pitchDegrees is < -90 or > 90 || !scalePercent.IsSupported
-            || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0 && scalePercent.IsIdentity && !groundModel))
+            || pitchDegrees is < -90 or > 90 || !scalePercent.IsSupported || !offset.IsSupported
+            || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0
+                && scalePercent.IsIdentity && !groundModel && offset.IsIdentity))
             throw Invalid();
 
         // Establish the exact same self-contained boundary as interactive inspection.
@@ -66,9 +125,11 @@ internal static class LocalGlbOrientation
         const float radians = MathF.PI / 180;
         Quaternion rotation = Quaternion.CreateFromYawPitchRoll(yawDegrees * radians, pitchDegrees * radians, rollDegrees * radians);
         Vector3 scale = scalePercent.Factors;
-        Vector3 translation = groundModel
+        Vector3 grounding = groundModel
             ? GroundingTranslation(original.Positions, rotation, scale, cancellationToken)
             : Vector3.Zero;
+        Vector3 translation = grounding + offset.Metres;
+        if (!Finite(translation)) throw Invalid();
         int parentIndex = nodes.Count;
         var parent = new JsonObject
         {
@@ -76,7 +137,7 @@ internal static class LocalGlbOrientation
             ["children"] = roots.DeepClone()
         };
         if (!scalePercent.IsIdentity) parent["scale"] = new JsonArray(scale.X, scale.Y, scale.Z);
-        if (groundModel) parent["translation"] = new JsonArray(translation.X, translation.Y, translation.Z);
+        if (groundModel || !offset.IsIdentity) parent["translation"] = new JsonArray(translation.X, translation.Y, translation.Z);
         nodes.Add(parent);
         scene["nodes"] = new JsonArray(parentIndex);
 
@@ -95,6 +156,8 @@ internal static class LocalGlbOrientation
         if (revised.VertexCount != original.VertexCount || !revised.TriangleIndices.SequenceEqual(original.TriangleIndices))
             throw Invalid();
         bool changed = false;
+        Vector3 beforeMin = original.Positions[0], beforeMax = beforeMin;
+        Vector3 afterMin = revised.Positions[0], afterMax = afterMin;
         for (int i = 0; i < original.VertexCount; i++)
         {
             if ((i & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
@@ -104,13 +167,28 @@ internal static class LocalGlbOrientation
             double toleranceSquared = Math.Max(1e-12,
                 Math.Max(DistanceSquared(from, Vector3.Zero), DistanceSquared(expected, Vector3.Zero)) * 4e-12);
             if (DistanceSquared(expected, to) > toleranceSquared) throw Invalid();
-            if (DistanceSquared(from, to) > toleranceSquared) changed = true;
+            if (!offset.IsIdentity)
+            {
+                // Very large imported coordinates can round small moves away in glTF floats.
+                // Verify each requested axis separately against the unshifted model.
+                Vector3 unshifted = Vector3.Transform(from * scale, rotation) + grounding;
+                if (!PreservesDisplacement(unshifted.X, to.X, offset.X) ||
+                    !PreservesDisplacement(unshifted.Y, to.Y, offset.Y) ||
+                    !PreservesDisplacement(unshifted.Z, to.Z, offset.Z))
+                    throw Invalid();
+            }
+            if (DistanceSquared(from, to) > toleranceSquared || (!offset.IsIdentity && from != to)) changed = true;
+            beforeMin = Vector3.Min(beforeMin, from); beforeMax = Vector3.Max(beforeMax, from);
+            afterMin = Vector3.Min(afterMin, to); afterMax = Vector3.Max(afterMax, to);
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (!changed) throw Invalid();
+        placement = new(beforeMin, beforeMax, afterMin, afterMax);
         return output;
-
     }
+
+    private static bool PreservesDisplacement(float before, float after, int millimetres) =>
+        millimetres == 0 || Math.Abs((double)after - before - millimetres / 1000d) <= 0.00025d;
 
     private static Vector3 GroundingTranslation(Vector3[] positions, Quaternion rotation, Vector3 scale, CancellationToken ct)
     {

@@ -234,7 +234,27 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Contains("Chat_GLB_Orientation_Roll", view, StringComparison.Ordinal);
         Assert.Contains("roll.ValueChanged += (_, _) => Invalidate();", view, StringComparison.Ordinal);
         Assert.Contains("(int)roll.Value != r", view, StringComparison.Ordinal);
-        Assert.Contains("TransformCopy(source, y, p, percent, r, editToken, groundRequested)", view, StringComparison.Ordinal);
+        Assert.Contains("TransformCopy(source, y, p, percent, r, editToken, groundRequested,", view, StringComparison.Ordinal);
+        Assert.Contains("Chat_GLB_ModelOffset_", view, StringComparison.Ordinal);
+        Assert.Contains("axis.TextChanged += (_, _) => Invalidate();", view, StringComparison.Ordinal);
+        Assert.Contains("currentOffset != offset", view, StringComparison.Ordinal);
+        Assert.Contains("matchesReview?.Invoke() != true", view, StringComparison.Ordinal);
+        Assert.Contains("The view centers each model; check the coordinates to review position.", view, StringComparison.Ordinal);
+        Assert.Contains("session.CanEditChatMedia(owner, sourceCard, selectedPath)", view, StringComparison.Ordinal);
+        Assert.Contains("ComputeGlbDigest(ReadLocalGlb(path, ct), ct).AsSpan().SequenceEqual(originalDigest)", view, StringComparison.Ordinal);
+        Assert.Contains("IncrementalHash.CreateHash(HashAlgorithmName.SHA256)", view, StringComparison.Ordinal);
+        Assert.Contains("!ct.IsCancellationRequested && ReferenceEquals(XamlRoot, root)", view, StringComparison.Ordinal);
+        Assert.Contains("session.ConversationChanged += Invalidate;", view, StringComparison.Ordinal);
+        Assert.Contains("session.ConversationChanged -= Invalidate;", view, StringComparison.Ordinal);
+        Assert.Contains("Unloaded += OnUnloaded;", view, StringComparison.Ordinal);
+        Assert.Contains("Unloaded -= OnUnloaded;", view, StringComparison.Ordinal);
+        Assert.True(view.IndexOf("session.ConversationChanged += Invalidate;", StringComparison.Ordinal)
+            < view.IndexOf("await picker.PickSingleFileAsync();", StringComparison.Ordinal));
+        Assert.Contains("if (selected == null || !StillHere()) return;", view, StringComparison.Ordinal);
+        Assert.Contains("if (StillHere()) ShowGlbError();", view, StringComparison.Ordinal);
+        Assert.Contains("CancellationTokenSource.CreateLinkedTokenSource(ct)", view, StringComparison.Ordinal);
+        Assert.Contains("if (!matchesOriginal)", view, StringComparison.Ordinal);
+        Assert.Contains("SaveTransformedGlbCopyAsync(owner, reviewed, StillHere, ct)", view, StringComparison.Ordinal);
         Assert.Contains("ground.Checked += (_, _) => Invalidate();", view, StringComparison.Ordinal);
         Assert.Contains("(ground.IsChecked == true) != groundRequested", view, StringComparison.Ordinal);
         Assert.Contains("editLifetime.Cancel();", view, StringComparison.Ordinal);
@@ -243,6 +263,12 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Contains("ReadScale() != percent", view, StringComparison.Ordinal);
         Assert.Contains("!ReadScale().IsIdentity", view, StringComparison.Ordinal);
         Assert.Contains("LocalGlbPreview.ModelBoundsMetres(scene)", view, StringComparison.Ordinal);
+        string save = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ChatSession.Glb.cs"));
+        Assert.Contains("!ct.IsCancellationRequested && CanSaveGlbCopy(owner) && (sourceStillOwned?.Invoke() ?? true)", save, StringComparison.Ordinal);
+        Assert.Contains("stream.WriteAsync(verifiedBytes.AsMemory(), ct)", save, StringComparison.Ordinal);
+        Assert.Contains("if (owned && !retained)", save, StringComparison.Ordinal);
+        Assert.Contains("if (!StillOwned()) return false;", save, StringComparison.Ordinal);
+        Assert.Contains("StillOwned);", save, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -263,6 +289,92 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.InRange(Math.Abs(after.Positions.Min(p => p.Z) + after.Positions.Max(p => p.Z)), 0f, 0.00001f);
 
         static byte[] Binary(byte[] glb) => glb[(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12)))..];
+    }
+
+    [Theory]
+    [InlineData("-0.001", "+2,75", "1000", -1, 2750, 1000000)]
+    [InlineData("-1000,000", "0", "1.25", -1000000, 0, 1250)]
+    [InlineData("-0", "0.00", "0,000", 0, 0, 0)]
+    public void Offset_fields_have_culture_independent_signed_millimetre_precision(
+        string x, string y, string z, int expectedX, int expectedY, int expectedZ)
+    {
+        Assert.True(LocalGlbOffset.TryParse(x, y, z, out var offset));
+        Assert.Equal(new LocalGlbOffset(expectedX, expectedY, expectedZ), offset);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" 1")]
+    [InlineData("1 ")]
+    [InlineData("1,234.5")]
+    [InlineData("1.2345")]
+    [InlineData("1e2")]
+    [InlineData("1000.001")]
+    [InlineData("-1001")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("١")]
+    [InlineData(".5")]
+    [InlineData("1,")]
+    [InlineData("-")]
+    [InlineData("1234567890")]
+    public void Ambiguous_or_out_of_range_offset_fields_refuse_the_whole_edit(string invalid)
+    {
+        Assert.False(LocalGlbOffset.TryParse("0", invalid, "0.125", out var offset));
+        Assert.Equal(default, offset);
+    }
+
+    [Theory]
+    [InlineData(false, 0, 100)]
+    [InlineData(false, -90, 150)]
+    [InlineData(true, -90, 150)]
+    public void Model_translation_happens_last_and_reports_real_world_coordinates(bool ground, int roll, int scale)
+    {
+        byte[] source = BuildCubeGlb(), original = source.ToArray();
+        var offset = new LocalGlbOffset(-1234, 2000, 375);
+        var factors = LocalGlbScalePercent.Uniform(scale);
+        var baseline = scale == 100 && roll == 0 && !ground
+            ? LocalGlbPreview.ReadMesh(source)
+            : LocalGlbPreview.ReadMesh(LocalGlbOrientation.TransformCopy(source, 0, 0, factors, roll, groundModel: ground));
+        byte[] output = LocalGlbOrientation.TransformCopy(source, 0, 0, factors, roll, default, ground, offset, out var bounds);
+        var actual = LocalGlbPreview.ReadMesh(output);
+        Assert.Equal(System.Security.Cryptography.SHA256.HashData(original), System.Security.Cryptography.SHA256.HashData(source));
+        Assert.Equal(Binary(source), Binary(output));
+        Assert.Equal(baseline.TriangleIndices, actual.TriangleIndices);
+        for (int i = 0; i < actual.Positions.Length; i++)
+            Assert.InRange(Vector3.Distance(baseline.Positions[i] + offset.Metres, actual.Positions[i]), 0, 0.00001f);
+        Assert.Equal(Vector3.Zero, bounds.BeforeMin);
+        Assert.Equal(Vector3.One, bounds.BeforeMax);
+        Assert.Equal(new Vector3(actual.Positions.Min(p => p.X), actual.Positions.Min(p => p.Y), actual.Positions.Min(p => p.Z)),
+            bounds.AfterMin);
+        Assert.Equal(new Vector3(actual.Positions.Max(p => p.X), actual.Positions.Max(p => p.Y), actual.Positions.Max(p => p.Z)),
+            bounds.AfterMax);
+        if (ground) Assert.InRange(Math.Abs(bounds.AfterMin.Y - 2f), 0, 0.00001f);
+
+        static byte[] Binary(byte[] glb) => glb[(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12)))..];
+    }
+
+    [Fact]
+    public void Translation_refuses_no_op_impossible_precision_and_cancellation()
+    {
+        byte[] source = BuildCubeGlb();
+        var identity = LocalGlbScalePercent.Uniform(100);
+        Assert.Throws<InvalidDataException>(() =>
+            LocalGlbOrientation.TransformCopy(source, 0, 0, identity, 0, default, false, default, out _));
+        Assert.Throws<InvalidDataException>(() =>
+            LocalGlbOrientation.TransformCopy(source, 0, 0, identity, 0, default, false, new(1_000_001, 0, 0), out _));
+
+        byte[] farFromOrigin = BuildMinimalGlb(
+            [new(1_000_000, 0, 0), new(1_000_001, 0, 0), new(1_000_000, 1, 1)], [0, 1, 2]);
+        byte[] exact = farFromOrigin.ToArray();
+        Assert.Throws<InvalidDataException>(() =>
+            LocalGlbOrientation.TransformCopy(farFromOrigin, 0, 0, identity, 0, default, false, new(1, 0, 0), out _));
+        Assert.Equal(exact, farFromOrigin);
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.Throws<OperationCanceledException>(() =>
+            LocalGlbOrientation.TransformCopy(source, 0, 0, identity, 0, cancelled.Token, false, new(1, 0, 0), out _));
     }
 
     [Fact]

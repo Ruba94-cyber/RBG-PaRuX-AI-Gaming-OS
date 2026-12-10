@@ -1,6 +1,9 @@
 using System;
 using System.IO;
+using System.Numerics;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -12,47 +15,93 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
-    private async void PreviewLocalGlb_Click(object sender, RoutedEventArgs args)
-    {
-        if (XamlRoot == null || GamingManager.Current.IsActive || App.MainWin == null) return;
-        Conversation owner = ChatSession.Current.Conversation;
-        try
-        {
-            var picker = new Windows.Storage.Pickers.FileOpenPicker();
-            picker.FileTypeFilter.Add(".glb");
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
-            Windows.Storage.StorageFile? selected = await picker.PickSingleFileAsync();
-            if (selected != null)
-                await PreviewAndOrientGlbAsync(owner, selected.Path);
-        }
-        catch (Exception ex) when (GlbError(ex)) { ShowGlbError(); }
-    }
+    private async void PreviewLocalGlb_Click(object sender, RoutedEventArgs args) =>
+        await OpenLocalGlbAsync();
 
-    private async Task PreviewSavedLocalGlbAsync(ChatAttachment attachment)
+    private Task PreviewSavedLocalGlbAsync(ChatAttachment attachment) => OpenLocalGlbAsync(attachment);
+
+    private async Task OpenLocalGlbAsync(ChatAttachment? sourceCard = null)
     {
+        if (XamlRoot is not { } root || GamingManager.Current.IsActive) return;
         ChatSession session = ChatSession.Current;
         Conversation owner = session.Conversation;
-        if (!session.CanEditChatMedia(owner, attachment)) return;
+        string? selectedPath = sourceCard?.LocalPath;
+        var gaming = GamingManager.Current;
+        var dispatcher = DispatcherQueue;
+        using var lifetime = new CancellationTokenSource();
+        CancellationToken ct = lifetime.Token;
+        ContentDialog? showing = null;
+        bool StillHere() => !ct.IsCancellationRequested && ReferenceEquals(XamlRoot, root) && !gaming.IsActive
+            && ReferenceEquals(owner, session.Conversation)
+            && (sourceCard == null || session.CanEditChatMedia(owner, sourceCard, selectedPath));
+        void Invalidate()
+        {
+            try { lifetime.Cancel(); }
+            catch (ObjectDisposedException) { return; }
+            dispatcher.TryEnqueue(() =>
+            {
+                try { showing?.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            });
+        }
+        void OnUnloaded(object sender, RoutedEventArgs args) => Invalidate();
+        void OnGamingChanged(object? sender, EventArgs args)
+        {
+            if (gaming.IsActive) Invalidate();
+        }
+
+        // Register before the picker or any background work. Returning to the original chat
+        // or reloading this view cannot renew an invalidated operation.
+        session.ConversationChanged += Invalidate;
+        Unloaded += OnUnloaded;
+        gaming.StateChanged += OnGamingChanged;
         try
         {
-            string path = Path.GetFullPath(attachment.LocalPath);
-            string expected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.GeneratedModelsDir));
-            if (!string.Equals(Path.GetDirectoryName(path), expected, StringComparison.OrdinalIgnoreCase)) return;
-            await PreviewAndOrientGlbAsync(owner, path);
+            if (!StillHere()) return;
+            string path;
+            if (sourceCard == null)
+            {
+                if (App.MainWin is not { } window) return;
+                var picker = new Windows.Storage.Pickers.FileOpenPicker();
+                picker.FileTypeFilter.Add(".glb");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(window));
+                Windows.Storage.StorageFile? selected = await picker.PickSingleFileAsync();
+                if (selected == null || !StillHere()) return;
+                path = selected.Path;
+            }
+            else
+            {
+                if (selectedPath == null) return;
+                path = Path.GetFullPath(selectedPath);
+                string expected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.GeneratedModelsDir));
+                if (!string.Equals(Path.GetDirectoryName(path), expected, StringComparison.OrdinalIgnoreCase)) return;
+            }
+            await PreviewAndOrientGlbAsync(session, owner, root, path, StillHere, dialog => showing = dialog, ct);
         }
-        catch (Exception ex) when (GlbError(ex)) { ShowGlbError(); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (GlbError(ex))
+        {
+            if (StillHere()) ShowGlbError();
+        }
+        finally
+        {
+            showing = null;
+            gaming.StateChanged -= OnGamingChanged;
+            Unloaded -= OnUnloaded;
+            session.ConversationChanged -= Invalidate;
+        }
     }
 
-    private async Task PreviewAndOrientGlbAsync(Conversation owner, string path)
+    private async Task PreviewAndOrientGlbAsync(ChatSession session, Conversation owner, XamlRoot root, string path,
+        Func<bool> StillHere, Action<ContentDialog?> setShowing, CancellationToken ct)
     {
-        ChatSession session = ChatSession.Current;
-        bool StillHere() => XamlRoot != null && !GamingManager.Current.IsActive && ReferenceEquals(owner, session.Conversation);
         if (!StillHere()) return;
-        (byte[] source, PrintableStlViewport original) = await Task.Run(() =>
+        (byte[] source, PrintableStlViewport original, byte[] originalDigest) = await Task.Run(() =>
         {
-            byte[] bytes = ReadLocalGlb(path);
-            return (bytes, LocalGlbPreview.Read(bytes));
-        });
+            byte[] bytes = ReadLocalGlb(path, ct);
+            var view = LocalGlbPreview.Read(bytes);
+            return (bytes, view, ComputeGlbDigest(bytes, ct));
+        }, ct);
         if (!StillHere()) return;
 
         var viewportHolder = new StackPanel();
@@ -63,14 +112,20 @@ public sealed partial class ChatView
         bool editAvailable = source.Length <= LocalGlbOrientation.MaximumSourceBytes && session.CanSaveGlbCopy(owner);
         var dialog = new ContentDialog
         {
-            XamlRoot = XamlRoot, Title = T("Inspect GLB", "Esamina GLB"),
+            XamlRoot = root, Title = T("Inspect GLB", "Esamina GLB"),
             Content = new ScrollViewer { Content = content, MaxHeight = 520 },
             PrimaryButtonText = editAvailable ? T("Save transformed copy", "Salva copia modificata") : "",
             IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
             DefaultButton = ContentDialogButton.Close
         };
         byte[]? revised = null;
-        using var editLifetime = new System.Threading.CancellationTokenSource();
+        Func<bool>? matchesReview = null;
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            if (revised == null || !StillHere() || !session.CanSaveGlbCopy(owner) || matchesReview?.Invoke() != true)
+                args.Cancel = true;
+        };
+        using var editLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var editToken = editLifetime.Token;
         bool closed = false, busy = false;
         if (editAvailable)
@@ -90,17 +145,28 @@ public sealed partial class ChatView
             bool axesInitialized = false;
             var ground = new CheckBox { Content = T("Center on the ground plane (Y = 0)", "Centra sul piano di appoggio (Y = 0)") };
             AutomationProperties.SetAutomationId(ground, "Chat_GLB_GroundModel");
+            var displacement = new StackPanel { Spacing = 4 };
+            displacement.Children.Add(new TextBlock
+            {
+                Text = T("Move the model after scaling, rotation and ground centering. Use metres from −1000 to 1000 per axis; enter up to three decimals with a point or comma, without grouping.",
+                    "Sposta il modello dopo scala, rotazione e centratura a terra. Usa metri da −1000 a 1000 per asse, con fino a tre decimali separati da punto o virgola, senza separatori delle migliaia."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            TextBox xOffset = AxisOffset("X"), yOffset = AxisOffset("Y"), zOffset = AxisOffset("Z");
+            displacement.Children.Add(xOffset); displacement.Children.Add(yOffset); displacement.Children.Add(zOffset);
             var review = new Button { Content = T("Preview model change", "Anteprima modifica modello"), IsEnabled = false };
             AutomationProperties.SetAutomationId(yaw, "Chat_GLB_Orientation_Yaw");
             AutomationProperties.SetAutomationId(pitch, "Chat_GLB_Orientation_Pitch");
             AutomationProperties.SetAutomationId(roll, "Chat_GLB_Orientation_Roll");
             AutomationProperties.SetAutomationId(review, "Chat_GLB_Orientation_Preview");
-            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = T("View controls do not edit the file. Set the model angles or size below, preview the change, then save a separate copy.",
-                "I comandi della vista non modificano il file. Imposta orientamento o dimensione del modello, verifica l’anteprima e salva una copia separata.") };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = T("View controls do not edit the file. Set the model angles, size or position below, preview the change, then save a separate copy.",
+                "I comandi della vista non modificano il file. Imposta orientamento, dimensione o posizione del modello, verifica l’anteprima e salva una copia separata.") };
             content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch);
             content.Children.Add(roll); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
-            content.Children.Add(ground); content.Children.Add(review);
+            content.Children.Add(ground); content.Children.Add(displacement); content.Children.Add(review);
+            foreach (TextBox axis in new[] { xOffset, yOffset, zOffset })
+                axis.TextChanged += (_, _) => Invalidate();
             separateAxes.Checked += (_, _) => ScaleModeChanged();
             separateAxes.Unchecked += (_, _) => ScaleModeChanged();
             foreach ((string axis, Slider slider) in new[] { ("X", xScale), ("Y", yScale), ("Z", zScale) })
@@ -127,24 +193,29 @@ public sealed partial class ChatView
                 int y = (int)yaw.Value, p = (int)pitch.Value, r = (int)roll.Value;
                 LocalGlbScalePercent percent = ReadScale();
                 bool groundRequested = ground.IsChecked == true;
-                if (!HasChanges()) return;
+                if (!TryOffset(out LocalGlbOffset offset) || !HasChanges()) return;
+                bool InputsStillMatch() =>
+                    !((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r
+                        || ReadScale() != percent || (ground.IsChecked == true) != groundRequested
+                        || !TryOffset(out LocalGlbOffset currentOffset) || currentOffset != offset);
                 busy = true;
                 review.IsEnabled = false;
                 SetEditControlsEnabled(false);
                 revised = null;
+                matchesReview = null;
                 dialog.IsPrimaryButtonEnabled = false;
                 status.Text = T("Verifying the model change…", "Verifica della modifica del modello…");
                 try
                 {
-                    (byte[] newBytes, PrintableStlViewport scene) = await Task.Run(() =>
+                    (byte[] newBytes, PrintableStlViewport scene, LocalGlbPlacement placement) = await Task.Run(() =>
                     {
-                        byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent, r, editToken, groundRequested);
+                        byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent, r, editToken, groundRequested,
+                            offset, out LocalGlbPlacement bounds);
                         editToken.ThrowIfCancellationRequested();
-                        return (result, LocalGlbPreview.Read(result));
+                        return (result, LocalGlbPreview.Read(result), bounds);
                     }, editToken);
                     if (closed || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
-                    if ((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r
-                        || ReadScale() != percent || (ground.IsChecked == true) != groundRequested)
+                    if (!InputsStillMatch())
                     {
                         Invalidate();
                         return;
@@ -152,23 +223,31 @@ public sealed partial class ChatView
                     viewportHolder.Children.Clear();
                     viewportHolder.Children.Add(LocalGlbPreviewPanel.Create(scene, T, "Chat_GLB_Local", comparisonOriginal: original));
                     revised = newBytes;
+                    matchesReview = InputsStillMatch;
                     dialog.IsPrimaryButtonEnabled = true;
                     var before = LocalGlbPreview.ModelBoundsMetres(original);
                     var after = LocalGlbPreview.ModelBoundsMetres(scene);
                     string dimensions = $"{before.X:G4} × {before.Y:G4} × {before.Z:G4} → {after.X:G4} × {after.Y:G4} × {after.Z:G4} m";
                     status.Text = T("Verified bounds (X × Y × Z): ", "Ingombro verificato (X × Y × Z): ")
-                        + dimensions + "\n" + T("Save a new copy in this chat.", "Salva una nuova copia in questa chat.");
+                        + dimensions + "\n";
+                    status.Text += T("Model coordinates (X, Y, Z in metres), original → copy:",
+                            "Coordinate del modello (X, Y, Z in metri), originale → copia:")
+                        + "\n" + T("Minimum: ", "Minimo: ") + Coordinates(placement.BeforeMin) + " → " + Coordinates(placement.AfterMin)
+                        + "\n" + T("Maximum: ", "Massimo: ") + Coordinates(placement.BeforeMax) + " → " + Coordinates(placement.AfterMax)
+                        + "\n" + T("The view centers each model; check the coordinates to review position.",
+                            "La vista centra ogni modello; controlla le coordinate per verificare la posizione.")
+                        + "\n" + T("Save a new copy in this chat.", "Salva una nuova copia in questa chat.");
                 }
                 catch (OperationCanceledException) when (editToken.IsCancellationRequested) { }
                 catch (Exception ex) when (GlbError(ex))
                 {
-                    if (!closed) status.Text = T("This model change cannot be verified. No file was changed.",
+                    if (!closed && StillHere()) status.Text = T("This model change cannot be verified. No file was changed.",
                         "Non è stato possibile verificare la modifica. Nessun file è stato modificato.");
                 }
                 finally
                 {
                     busy = false;
-                    if (!closed)
+                    if (!closed && StillHere())
                     {
                         SetEditControlsEnabled(true);
                         review.IsEnabled = revised == null && HasChanges();
@@ -183,6 +262,20 @@ public sealed partial class ChatView
                 AutomationProperties.SetAutomationId(slider, "Chat_GLB_ModelScale_" + axis);
                 return slider;
             }
+
+            static string Coordinates(Vector3 value) =>
+                FormattableString.Invariant($"({value.X:G9}, {value.Y:G9}, {value.Z:G9})");
+
+            TextBox AxisOffset(string axis)
+            {
+                var field = new TextBox { Header = T($"Model offset {axis} (m)", $"Spostamento modello {axis} (m)"),
+                    Text = "0", MaxLength = 10 };
+                AutomationProperties.SetAutomationId(field, "Chat_GLB_ModelOffset_" + axis);
+                return field;
+            }
+
+            bool TryOffset(out LocalGlbOffset value) =>
+                LocalGlbOffset.TryParse(xOffset.Text, yOffset.Text, zOffset.Text, out value);
 
             LocalGlbScalePercent ReadScale() => separateAxes.IsChecked == true
                 ? new((int)xScale.Value, (int)yScale.Value, (int)zScale.Value)
@@ -203,10 +296,12 @@ public sealed partial class ChatView
 
             void SetEditControlsEnabled(bool enabled) =>
                 yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = scale.IsEnabled = ground.IsEnabled =
-                separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled = enabled;
+                separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled =
+                xOffset.IsEnabled = yOffset.IsEnabled = zOffset.IsEnabled = enabled;
 
-            bool HasChanges() => (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
-                || !ReadScale().IsIdentity || ground.IsChecked == true;
+            bool HasChanges() => TryOffset(out LocalGlbOffset offset)
+                && ((int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
+                    || !ReadScale().IsIdentity || ground.IsChecked == true || !offset.IsIdentity);
             void Invalidate()
             {
                 if (revised != null)
@@ -215,27 +310,53 @@ public sealed partial class ChatView
                     viewportHolder.Children.Add(originalPanel);
                 }
                 revised = null;
+                matchesReview = null;
                 dialog.IsPrimaryButtonEnabled = false;
                 review.IsEnabled = !busy && HasChanges();
-                status.Text = HasChanges()
-                    ? T("Preview the model change before saving.", "Visualizza la modifica del modello prima di salvare.")
-                    : T("The original is unchanged.", "L’originale non è stato modificato.");
+                status.Text = !TryOffset(out _)
+                    ? T("Enter a valid offset for all three axes before previewing.",
+                        "Inserisci uno spostamento valido per tutti e tre gli assi prima di visualizzare l’anteprima.")
+                    : HasChanges()
+                        ? T("Preview the model change before saving.", "Visualizza la modifica del modello prima di salvare.")
+                        : T("The original is unchanged.", "L’originale non è stato modificato.");
             }
         }
+        if (!StillHere()) return;
         ContentDialogResult choice;
+        setShowing(dialog);
         try { choice = await dialog.ShowAsync(); }
         finally
         {
+            setShowing(null);
             closed = true;
             editLifetime.Cancel();
         }
-        if (choice == ContentDialogResult.Primary && revised != null && StillHere())
-            if (!await session.SaveTransformedGlbCopyAsync(owner, revised))
-                ShowTransientStatus(T("The copy was not added to this chat.", "La copia non è stata aggiunta a questa chat."));
+        byte[]? reviewed = revised;
+        if (choice != ContentDialogResult.Primary || reviewed == null || !StillHere() || !session.CanSaveGlbCopy(owner))
+            return;
+
+        // This is a new bounded observation, not a lock held after confirmation.
+        bool matchesOriginal = await Task.Run(() =>
+        {
+            try { return ComputeGlbDigest(ReadLocalGlb(path, ct), ct).AsSpan().SequenceEqual(originalDigest); }
+            catch (Exception ex) when (GlbError(ex)) { return false; }
+        }, ct);
+        if (!StillHere() || !session.CanSaveGlbCopy(owner)) return;
+        if (!matchesOriginal)
+        {
+            ShowTransientStatus(T("The original changed or cannot be reopened. No copy was saved.",
+                "L’originale è cambiato o non può essere riaperto. Nessuna copia è stata salvata."));
+            return;
+        }
+        if (!await session.SaveTransformedGlbCopyAsync(owner, reviewed, StillHere, ct) && StillHere())
+            ShowTransientStatus(T("The copy was not added to this chat.", "La copia non è stata aggiunta a questa chat."));
     }
 
-    private static byte[] ReadLocalGlb(string path)
+    private const int LocalGlbReadBlockBytes = 64 * 1024;
+
+    private static byte[] ReadLocalGlb(string path, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (!Path.IsPathFullyQualified(path)) throw new InvalidDataException("A local GLB is required.");
         path = Path.GetFullPath(path);
         if (path.Length < 4 || path[1] != ':' || path.IndexOf(':', 2) >= 0
@@ -251,8 +372,30 @@ public sealed partial class ChatView
         if (stream.Length is < 32 or > LocalGlbPreview.MaximumBytes)
             throw new InvalidDataException("The selected file is outside the preview size limit.");
         var bytes = new byte[(int)stream.Length];
-        stream.ReadExactly(bytes);
+        for (int offset = 0; offset < bytes.Length;)
+        {
+            ct.ThrowIfCancellationRequested();
+            int length = Math.Min(bytes.Length - offset, LocalGlbReadBlockBytes);
+            stream.ReadExactly(bytes.AsSpan(offset, length));
+            offset += length;
+        }
+        ct.ThrowIfCancellationRequested();
+        if (stream.ReadByte() != -1) throw new InvalidDataException("The selected GLB changed while reading.");
         return bytes;
+    }
+
+    private static byte[] ComputeGlbDigest(byte[] bytes, CancellationToken ct)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        for (int offset = 0; offset < bytes.Length;)
+        {
+            ct.ThrowIfCancellationRequested();
+            int length = Math.Min(bytes.Length - offset, LocalGlbReadBlockBytes);
+            hash.AppendData(bytes.AsSpan(offset, length));
+            offset += length;
+        }
+        ct.ThrowIfCancellationRequested();
+        return hash.GetHashAndReset();
     }
 
     private void ShowGlbError() => ShowTransientStatus(T("Choose an ordinary local GLB with embedded geometry and supported size.",
