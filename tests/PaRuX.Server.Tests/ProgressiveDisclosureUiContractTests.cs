@@ -118,6 +118,30 @@ public sealed class ProgressiveDisclosureUiContractTests
     }
 
     [Fact]
+    public void Model_Hub_variant_review_exposes_a_named_picker_and_exact_selection_in_a_scrollable_body()
+    {
+        string view = ReadSource("ModelHubView.Compact.cs");
+        int start = view.IndexOf("private async Task ReviewSearchVariantsAsync(", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string review = view[start..];
+
+        Assert.Contains("AutomationProperties.SetName(picker, T(", review, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.SetName(item, label)", review, StringComparison.Ordinal);
+        Assert.Contains("var selectedVariant = new TextBlock { TextWrapping = TextWrapping.Wrap", review, StringComparison.Ordinal);
+        Assert.Contains("body.Children.Add(selectedVariant)", review, StringComparison.Ordinal);
+        Assert.Contains("string? label = item?.Content as string", review, StringComparison.Ordinal);
+        Assert.Contains("var reviewScroll = new ScrollViewer", review, StringComparison.Ordinal);
+        Assert.Contains("HorizontalScrollMode = ScrollMode.Disabled", review, StringComparison.Ordinal);
+        Assert.Contains("VerticalScrollBarVisibility = ScrollBarVisibility.Auto", review, StringComparison.Ordinal);
+        Assert.Contains("Content = reviewScroll", review, StringComparison.Ordinal);
+        Assert.Contains("picker.SelectionChanged += (_, _) => UpdateSelectionReview()", review, StringComparison.Ordinal);
+        Assert.Contains("dialog.Opened += (_, _) => picker.Focus(FocusState.Programmatic)", review, StringComparison.Ordinal);
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = selected?.Complete == true", review, StringComparison.Ordinal);
+        int confirmed = review.IndexOf("if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;", StringComparison.Ordinal);
+        Assert.True(confirmed >= 0 && confirmed < review.IndexOf("await ChooseQuantChoiceAsync(repo.RepoId, selectedChoice)", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Settings_search_finds_ui_labels_without_duplicating_settings_or_refreshing_all_categories()
     {
         string xamlPath = Path.Combine(FindRepositoryRoot(), "src", "PaRuX.App", "Views", "SettingsView.xaml");

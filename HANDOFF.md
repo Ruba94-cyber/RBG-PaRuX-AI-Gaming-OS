@@ -1,3 +1,13 @@
+## 2026-12-10 -- Make Model Hub quantization review reachable in a narrow dialog
+
+- This commit (base `3d52cd3`) provides a constrained, scrollable
+  quantization review with explicit labels and the full selected
+  variant displayed separately. Download review still requires
+  the usual explicit action.
+- Two named source contracts and seven plan contracts passed;
+  WinUI source parsed. Native keyboard focus, screen reader,
+  narrow-size/DPI layouts and actual download review: NOT RUN.
+
 ## 2026-12-10 -- Index exact C# record parameter locations incrementally
 
 - This commit (base `4a09391`) adds a bounded C# record parameter

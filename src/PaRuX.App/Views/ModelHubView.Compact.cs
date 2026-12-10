@@ -80,17 +80,20 @@ namespace PaRuX.Views
                 PlaceholderText = T("Select a complete quantization", "Seleziona una quantizzazione completa")
             };
             AutomationProperties.SetAutomationId(picker, "ModelHub_VariantPicker_ComboBox");
+            AutomationProperties.SetName(picker, T("Complete quantization variants", "Varianti di quantizzazione complete"));
             foreach (ModelHubSplitSetPresentation.QuantChoiceOption option in choices)
-                picker.Items.Add(new ComboBoxItem
-                {
-                    Content = option.Label
-                        + (option.Choice.SizeBytes > 0
-                            ? " · ~" + FormatBytes(option.Choice.SizeBytes)
-                            : T(" · size not published", " · dimensione non pubblicata")),
-                    Tag = option.Choice,
-                    IsEnabled = option.CanDownload
-                });
+            {
+                string label = option.Label + (option.Choice.SizeBytes > 0
+                    ? " · ~" + FormatBytes(option.Choice.SizeBytes)
+                    : T(" · size not published", " · dimensione non pubblicata"));
+                var item = new ComboBoxItem { Content = label, Tag = option.Choice, IsEnabled = option.CanDownload };
+                AutomationProperties.SetName(item, label);
+                ToolTipService.SetToolTip(item, label);
+                picker.Items.Add(item);
+            }
 
+            var selectedVariant = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(selectedVariant, "ModelHub_SelectedVariant_Text");
             var hardwareText = new TextBlock
             {
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.78
@@ -107,11 +110,20 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.78
             });
             body.Children.Add(picker);
+            body.Children.Add(selectedVariant);
             body.Children.Add(hardwareText);
+            var reviewScroll = new ScrollViewer
+            {
+                Content = body, MaxHeight = 440,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            AutomationProperties.SetAutomationId(reviewScroll, "ModelHub_QuantizationReview_Scroll");
             var dialog = new ContentDialog
             {
                 Title = T("Quantization options", "Opzioni di quantizzazione"),
-                Content = body,
+                Content = reviewScroll,
                 PrimaryButtonText = T("Review download", "Controlla il download"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Primary,
@@ -120,10 +132,15 @@ namespace PaRuX.Views
             };
             dialog.Resources["ContentDialogMaxWidth"] = 720d;
             AutomationProperties.SetAutomationId(dialog, "ModelHub_QuantizationDialog");
-            picker.SelectionChanged += (_, _) =>
+            void UpdateSelectionReview()
             {
-                ModelQuantChoice? selected = (picker.SelectedItem as ComboBoxItem)?.Tag as ModelQuantChoice;
+                var item = picker.SelectedItem as ComboBoxItem;
+                ModelQuantChoice? selected = item?.Tag as ModelQuantChoice;
                 dialog.IsPrimaryButtonEnabled = selected?.Complete == true;
+                string? label = item?.Content as string;
+                selectedVariant.Visibility = label != null ? Visibility.Visible : Visibility.Collapsed;
+                selectedVariant.Text = label != null
+                    ? T("Selected variant: ", "Variante selezionata: ") + label : string.Empty;
                 if (selected == null) { hardwareText.Text = T("No complete variant selected.", "Nessuna variante completa selezionata."); return; }
                 if (selected.SizeBytes <= 0)
                 {
@@ -132,10 +149,12 @@ namespace PaRuX.Views
                 }
                 ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(selected.SizeBytes, _hardware);
                 hardwareText.Text = T("On this PC: ", "Su questo PC: ") + ModelHubRowPresentation.HardwareFit(fit.Verdict, fit.Summary);
-            };
+            }
             if (preferredIndex >= 0 && preferredIndex < picker.Items.Count)
                 picker.SelectedIndex = preferredIndex;
-            dialog.IsPrimaryButtonEnabled = picker.SelectedItem is ComboBoxItem { Tag: ModelQuantChoice choice } && choice.Complete;
+            picker.SelectionChanged += (_, _) => UpdateSelectionReview();
+            UpdateSelectionReview();
+            dialog.Opened += (_, _) => picker.Focus(FocusState.Programmatic);
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             if (picker.SelectedItem is not ComboBoxItem { Tag: ModelQuantChoice selectedChoice } || !selectedChoice.Complete) return;
             // The owner explicitly chose this exact set. Keep the choice only
