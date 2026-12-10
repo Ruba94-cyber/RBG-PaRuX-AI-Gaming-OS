@@ -1,3 +1,17 @@
+## 2026-12-10 -- Store recoverable workflow queue receipts
+
+- This commit (base `f24641a`) adds distinct owner-only
+  Core routes for opt-in queue receipts and read-only
+  receipt checks. The request nonce, immutable workflow
+  ID and exact input digest bind the same ordered task
+  IDs atomically. Legacy creation is unchanged; nothing
+  retries by itself, and an absent receipt is unconfirmed.
+- Eight allowlisted inert SQLite checks and seven plan
+  contracts passed. Four sources parsed cleanly.
+  Desktop integration, hosted HTTP and native scheduling
+  were NOT RUN. Recovery is scoped to the current
+  persisted database, not replacement or backup rollback.
+
 ## 2026-12-10 -- Queue saved workflow steps atomically
 
 - This commit (base `56853bd`) commits all workflow task

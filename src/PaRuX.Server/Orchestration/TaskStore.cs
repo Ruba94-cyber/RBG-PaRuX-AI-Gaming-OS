@@ -54,7 +54,7 @@ public sealed partial class TaskStore
         lock (Gate)
         {
             if (_initialized && SqliteSchemaGuard.HasAllTables(connection,
-                "agent_tasks", "agent_task_edges", "agent_task_logs")) return;
+                "agent_tasks", "agent_task_edges", "agent_task_logs", "workflow_queue_receipts")) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
 PRAGMA journal_mode=WAL;
@@ -86,7 +86,13 @@ CREATE TABLE IF NOT EXISTS agent_task_logs (
     timestamp_utc TEXT NOT NULL,
     message TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_agent_task_logs_task ON agent_task_logs(task_id, timestamp_utc);";
+CREATE INDEX IF NOT EXISTS ix_agent_task_logs_task ON agent_task_logs(task_id, timestamp_utc);
+CREATE TABLE IF NOT EXISTS workflow_queue_receipts (
+    nonce TEXT PRIMARY KEY NOT NULL,
+    workflow_id TEXT NOT NULL,
+    input_sha256 TEXT NOT NULL,
+    task_ids_json TEXT NOT NULL
+);";
             command.ExecuteNonQuery();
 
             foreach (string alterSql in new[]
@@ -293,16 +299,29 @@ VALUES ($id, $parent, $goal, $role, $status, $stage, 0, NULL, NULL, NULL, NULL, 
 
     internal sealed record WorkflowQueueStep(string Goal, string? Role, IReadOnlyList<int> Dependencies);
 
-    /// <summary>Commit all root workflow tasks and their local edges before any can be scheduled.</summary>
-    internal IReadOnlyList<string> CreateWorkflowTasks(IReadOnlyList<WorkflowQueueStep> steps)
-    {
-        if (steps.Count is < 1 or > PaRuX.Server.Workflow.WorkflowService.MaximumSteps)
-            throw new InvalidDataException("A workflow must contain a supported number of steps.");
+    internal sealed record WorkflowQueueIdentity(string Nonce, string WorkflowId, string InputSha256);
 
+    /// <summary>Commit all root workflow tasks and their local edges before any can be scheduled.</summary>
+    internal IReadOnlyList<string> CreateWorkflowTasks(IReadOnlyList<WorkflowQueueStep> steps,
+        WorkflowQueueIdentity? identity = null)
+    {
         lock (Gate)
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+            if (identity is not null && ReadWorkflowQueueReceipt(connection, transaction, identity) is { } receipt)
+                return receipt;
+
+            if (identity is not null)
+            {
+                using var capacity = connection.CreateCommand();
+                capacity.Transaction = transaction;
+                capacity.CommandText = "SELECT EXISTS(SELECT 1 FROM workflow_queue_receipts LIMIT 1 OFFSET 9999);";
+                if ((long)capacity.ExecuteScalar()! != 0L)
+                    throw new InvalidDataException("The private workflow receipt store is full; no tasks were queued.");
+            }
+            if (steps.Count is < 1 or > PaRuX.Server.Workflow.WorkflowService.MaximumSteps)
+                throw new InvalidDataException("A workflow must contain a supported number of steps.");
             var ids = new string[steps.Count];
             for (int i = 0; i < steps.Count; i++)
             {
@@ -320,9 +339,55 @@ VALUES ($id, $parent, $goal, $role, $status, $stage, 0, NULL, NULL, NULL, NULL, 
                 InsertCreatedTask(connection, transaction, dto, requireCompleteWrites: true);
                 ids[i] = dto.Id;
             }
+            if (identity is not null)
+            {
+                using var insert = connection.CreateCommand();
+                insert.Transaction = transaction;
+                insert.CommandText = @"INSERT INTO workflow_queue_receipts
+(nonce, workflow_id, input_sha256, task_ids_json) VALUES ($nonce, $workflow, $input, $ids);";
+                insert.Parameters.AddWithValue("$nonce", identity.Nonce);
+                insert.Parameters.AddWithValue("$workflow", identity.WorkflowId);
+                insert.Parameters.AddWithValue("$input", identity.InputSha256);
+                insert.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids, JsonOptions));
+                if (insert.ExecuteNonQuery() != 1)
+                    throw new InvalidDataException("The workflow queue receipt could not be inserted.");
+            }
             transaction.Commit();
             return Array.AsReadOnly(ids);
         }
+    }
+
+    internal IReadOnlyList<string>? GetWorkflowQueueReceipt(WorkflowQueueIdentity identity)
+    {
+        lock (Gate)
+        {
+            using SqliteConnection connection = Open();
+            return ReadWorkflowQueueReceipt(connection, null, identity);
+        }
+    }
+
+    private static IReadOnlyList<string>? ReadWorkflowQueueReceipt(
+        SqliteConnection connection, SqliteTransaction? transaction, WorkflowQueueIdentity identity)
+    {
+        using var select = connection.CreateCommand();
+        select.Transaction = transaction;
+        select.CommandText = @"SELECT workflow_id, input_sha256, task_ids_json
+FROM workflow_queue_receipts WHERE nonce = $nonce;";
+        select.Parameters.AddWithValue("$nonce", identity.Nonce);
+        using var reader = select.ExecuteReader();
+        if (!reader.Read()) return null;
+        if (!string.Equals(reader.GetString(0), identity.WorkflowId, StringComparison.Ordinal)
+            || !string.Equals(reader.GetString(1), identity.InputSha256, StringComparison.Ordinal))
+            throw new InvalidDataException("The workflow run nonce is already bound to another request.");
+
+        string[]? ids;
+        try { ids = JsonSerializer.Deserialize<string[]>(reader.GetString(2), JsonOptions); }
+        catch (JsonException ex) { throw new InvalidDataException("The saved queue receipt is invalid.", ex); }
+        if (ids is not { Length: > 0 and <= PaRuX.Server.Workflow.WorkflowService.MaximumSteps }
+            || ids.Any(id => !Guid.TryParseExact(id, "N", out _))
+            || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
+            throw new InvalidDataException("The saved queue receipt is invalid.");
+        return Array.AsReadOnly(ids);
     }
 
     public DelegateAgentTaskResponse DelegateSubtask(DelegateAgentTaskRequest request) =>

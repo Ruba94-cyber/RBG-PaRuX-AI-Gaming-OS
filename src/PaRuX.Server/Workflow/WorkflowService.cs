@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration;
 
@@ -70,15 +72,54 @@ public sealed class WorkflowService
     public WorkflowRunResult Run(string workflowId, RunWorkflowRequest request)
     {
         WorkflowDto workflow = _store.Get(workflowId) ?? throw new InvalidDataException("Workflow not found.");
-        string input = request.Input ?? string.Empty;
+        var prepared = PrepareRun(workflow, ValidateRunInput(request.Input));
+        return new WorkflowRunResult { WorkflowId = workflowId, CreatedTaskIds = _tasks.CreateWorkflowTasks(prepared).ToList() };
+    }
+
+    public sealed record RecoverableRunRequest(string? Nonce, string? Input);
+    public sealed record QueueReceipt(string Nonce, string WorkflowId, IReadOnlyList<string> CreatedTaskIds);
+
+    public QueueReceipt RunRecoverable(string workflowId, RecoverableRunRequest request)
+    {
+        string input = ValidateRunInput(request.Input);
+        var identity = CreateIdentity(workflowId, request.Nonce, input);
+        // Preserve the receipt even if the user later removes this leaf template.
+        var existing = _tasks.GetWorkflowQueueReceipt(identity);
+        if (existing is not null) return new QueueReceipt(identity.Nonce, workflowId, existing);
+        WorkflowDto workflow = _store.Get(workflowId) ?? throw new InvalidDataException("Workflow not found.");
+        // The atomic writer rechecks the nonce before admitting any task.
+        return new QueueReceipt(identity.Nonce, workflowId, _tasks.CreateWorkflowTasks(PrepareRun(workflow, input), identity));
+    }
+
+    /// <summary>Confirm a queue commit only. A missing receipt never authorizes replay.</summary>
+    public QueueReceipt? CheckQueueReceipt(string workflowId, RecoverableRunRequest request)
+    {
+        var identity = CreateIdentity(workflowId, request.Nonce, ValidateRunInput(request.Input));
+        var ids = _tasks.GetWorkflowQueueReceipt(identity);
+        return ids is null ? null : new QueueReceipt(identity.Nonce, workflowId, ids);
+    }
+
+    private static TaskStore.WorkflowQueueIdentity CreateIdentity(string workflowId, string? nonce, string input)
+    {
+        if (nonce is not { Length: 32 } || !Guid.TryParseExact(nonce, "N", out Guid parsed)
+            || parsed == Guid.Empty || !string.Equals(nonce, parsed.ToString("N"), StringComparison.Ordinal))
+            throw new InvalidDataException("A canonical non-zero workflow run nonce is required.");
+        if (workflowId is not { Length: 32 } || !Guid.TryParseExact(workflowId, "N", out Guid workflow)
+            || !string.Equals(workflowId, workflow.ToString("N"), StringComparison.Ordinal))
+            throw new InvalidDataException("A canonical saved workflow revision ID is required.");
+        // Throw on invalid UTF-16 rather than allow a lossy input encoding to share a receipt.
+        byte[] bytes;
+        try { bytes = new UTF8Encoding(false, true).GetBytes(input); }
+        catch (EncoderFallbackException ex) { throw new InvalidDataException("Workflow input is not valid Unicode.", ex); }
+        return new TaskStore.WorkflowQueueIdentity(nonce, workflowId, Convert.ToHexString(SHA256.HashData(bytes)));
+    }
+
+    private static string ValidateRunInput(string? input)
+    {
+        input ??= string.Empty;
         if (input.Length > MaximumInputCharacters)
             throw new InvalidDataException($"Workflow input exceeds the {MaximumInputCharacters}-character limit.");
-
-        // A later expansion or invalid dependency must never leave earlier
-        // steps runnable. Validate every stored step before calling TaskStore.
-        var prepared = PrepareRun(workflow, input);
-        var createdIds = _tasks.CreateWorkflowTasks(prepared);
-        return new WorkflowRunResult { WorkflowId = workflowId, CreatedTaskIds = createdIds.ToList() };
+        return input;
     }
 
     private static TaskStore.WorkflowQueueStep[] PrepareRun(WorkflowDto workflow, string input)
