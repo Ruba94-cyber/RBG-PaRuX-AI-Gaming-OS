@@ -1,3 +1,12 @@
+## 2026-12-10 -- Refresh published coding findings without resetting the task card
+
+- This commit (base `43a7b3e`) detects a changed published review
+  without retaining duplicate raw content. It updates only the current
+  review region when the same displayed task still owns it.
+- Twelve named local policy/source checks and seven plan contracts
+  passed. Native WinUI, FlaUI and actual workspace interaction:
+  NOT RUN. No new editor launch or apply authority.
+
 ## 2026-12-10 -- Make both ends of Documents reachable without tabbing through folders
 
 - This commit (base `6aad4db`) adds explicit focus-only

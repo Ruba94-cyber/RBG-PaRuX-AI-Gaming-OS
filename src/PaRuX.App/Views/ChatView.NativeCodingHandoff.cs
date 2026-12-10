@@ -894,7 +894,25 @@ namespace PaRuX.Views
                 panel.Children.Add(runButtons);
             }
 
-            AppendCodingReviewStatusUi(panel, message, task);
+            if (task is null) return;
+            var reviewState = new CodingPublishedReviewRegion(task.Id);
+            var reviewRegion = new StackPanel { Spacing = 8, Tag = reviewState };
+            UpdateCodingPublishedReviewRegion(reviewRegion, reviewState, message, task);
+            panel.Children.Add(reviewRegion);
+        }
+
+        private sealed class CodingPublishedReviewRegion(string taskId)
+        {
+            internal string TaskId { get; } = taskId;
+            internal int FindingsPage { get; set; }
+        }
+
+        private void UpdateCodingPublishedReviewRegion(StackPanel panel, CodingPublishedReviewRegion region,
+            ChatMessage message, AgentTaskDto task)
+        {
+            panel.Children.Clear();
+            AppendCodingReviewStatusUi(panel, region, message, task);
+            panel.Visibility = panel.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
 
         /// <summary>
@@ -903,7 +921,7 @@ namespace PaRuX.Views
         /// task has published none of them. Revert is requested through the desktop-owner API and executed by
         /// the desktop worker on exactly the files the agent wrote.
         /// </summary>
-        private void AppendCodingReviewStatusUi(StackPanel panel, ChatMessage message, AgentTaskDto task)
+        private void AppendCodingReviewStatusUi(StackPanel panel, CodingPublishedReviewRegion region, ChatMessage message, AgentTaskDto task)
         {
             if (string.IsNullOrWhiteSpace(task.ReviewStatusJson)) return;
             AgentTaskReviewStatusDto? status;
@@ -927,7 +945,7 @@ namespace PaRuX.Views
                 });
                 var rows = new StackPanel { Spacing = 2 };
                 findingsStack.Children.Add(rows);
-                int page = 0;
+                int page = pages.ClampPage(region.FindingsPage);
                 var range = AutoId(new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap },
                     "CodingTask_Findings_Range");
                 AutomationProperties.SetLiveSetting(range, AutomationLiveSetting.Polite);
@@ -938,6 +956,7 @@ namespace PaRuX.Views
 
                 void RenderFindingPage()
                 {
+                    region.FindingsPage = page;
                     IReadOnlyList<AgentReviewFindingStatusDto> visible = pages.GetPage(page);
                     rows.Children.Clear();
                     foreach (AgentReviewFindingStatusDto finding in visible)
@@ -1214,7 +1233,7 @@ namespace PaRuX.Views
             {
                 string? cachedDiff = null;
                 string? cachedDiffWorkspace = null;
-                string? lastUiSignature = null;
+                CodingReviewCardObservation? lastObservation = null;
                 while (!cts.IsCancellationRequested)
                 {
                     try
@@ -1260,13 +1279,30 @@ namespace PaRuX.Views
                             question?.PendingQuestion?.Id ?? string.Empty,
                             cachedDiff ?? string.Empty,
                             cachedDiffWorkspace ?? string.Empty);
-                        if (!string.Equals(uiSignature, lastUiSignature, StringComparison.Ordinal))
+                        var observation = CodingReviewCardObservation.Capture(uiSignature, task.ReviewStatusJson);
+                        CodingReviewRefreshKind change = observation.ChangeFrom(lastObservation);
+                        if (change != CodingReviewRefreshKind.Unchanged)
                         {
-                            lastUiSignature = uiSignature;
                             string? displayed = cachedDiff;
                             string? displayedWorkspace = cachedDiffWorkspace;
-                            _dispatcher.TryEnqueue(() => RefreshCodingTaskCardUi(
-                                message, card, task, logs, question, displayed, displayedWorkspace));
+                            if (_dispatcher.TryEnqueue(() =>
+                            {
+                                if (cts.IsCancellationRequested || !string.Equals(task.Id, taskId, StringComparison.Ordinal)
+                                    || !string.Equals(message.CodeTaskId, taskId, StringComparison.Ordinal)
+                                    || !_codingTaskCards.TryGetValue(message, out Border? currentCard)
+                                    || !ReferenceEquals(card, currentCard)
+                                    || !ChatSession.Current.Conversation.Messages.Any(item => ReferenceEquals(item, message)))
+                                    return;
+
+                                if (change == CodingReviewRefreshKind.ReviewOnly && card.Child is StackPanel owner
+                                    && owner.Children.LastOrDefault() is StackPanel review
+                                    && review.Tag is CodingPublishedReviewRegion region
+                                    && string.Equals(region.TaskId, taskId, StringComparison.Ordinal))
+                                    UpdateCodingPublishedReviewRegion(review, region, message, task);
+                                else
+                                    RefreshCodingTaskCardUi(message, card, task, logs, question, displayed, displayedWorkspace);
+                            }))
+                                lastObservation = observation;
                         }
 
                         if (AgentTaskStatus.Terminal.Contains(task.Status))

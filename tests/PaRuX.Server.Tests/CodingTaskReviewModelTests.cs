@@ -43,6 +43,37 @@ namespace PaRuX.Server.Tests
             Assert.Equal(0, pages.OpenCount);
         }
 
+        [Fact]
+        public void Review_only_publish_or_clear_refreshes_without_replacing_the_whole_card()
+        {
+            var empty = CodingReviewCardObservation.Capture("running|agent", null);
+            var first = CodingReviewCardObservation.Capture("running|agent", """{"findings":[{"state":"open"}]}""");
+            var changed = CodingReviewCardObservation.Capture("running|agent", """{"findings":[{"state":"fixed"}]}""");
+            Assert.Equal(CodingReviewRefreshKind.WholeCard, empty.ChangeFrom(null));
+            Assert.Equal(CodingReviewRefreshKind.ReviewOnly, first.ChangeFrom(empty));
+            Assert.Equal(CodingReviewRefreshKind.ReviewOnly, changed.ChangeFrom(first));
+            Assert.Equal(CodingReviewRefreshKind.ReviewOnly, empty.ChangeFrom(changed));
+            Assert.Equal(CodingReviewRefreshKind.Unchanged, first.ChangeFrom(
+                CodingReviewCardObservation.Capture("running|agent", """{"findings":[{"state":"open"}]}""")));
+            Assert.Equal(CodingReviewRefreshKind.Unchanged, empty.ChangeFrom(
+                CodingReviewCardObservation.Capture("running|agent", "  ")));
+            Assert.Equal(CodingReviewRefreshKind.WholeCard,
+                (changed with { CardSignature = "completed|verified" }).ChangeFrom(first));
+            Assert.Equal(64, first.ReviewStatusDigest!.Length);
+        }
+
+        [Theory]
+        [InlineData(70, 2, 2)]
+        [InlineData(31, 2, 1)]
+        [InlineData(0, 3, 0)]
+        [InlineData(31, -1, 0)]
+        public void Review_only_refresh_keeps_the_page_or_clamps_when_findings_disappear(
+            int count, int previousPage, int currentPage)
+        {
+            var pages = new CodingReviewFindingPages(Enumerable.Range(0, count).Select(i => Finding(i, "open")));
+            Assert.Equal(currentPage, pages.ClampPage(previousPage));
+        }
+
         private static PaRuX.Contracts.AgentReviewFindingStatusDto Finding(int id, string state) =>
             new() { Id = id.ToString(System.Globalization.CultureInfo.InvariantCulture), State = state };
 

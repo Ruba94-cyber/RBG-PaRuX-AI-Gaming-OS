@@ -1,10 +1,30 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
+    internal enum CodingReviewRefreshKind { Unchanged, ReviewOnly, WholeCard }
+
+    internal sealed record CodingReviewCardObservation(string CardSignature, string? ReviewStatusDigest)
+    {
+        // Keep only a fixed-size marker across polls. Neither reserialize the published
+        // document nor allocate an encoded copy of it just to detect review changes.
+        internal static CodingReviewCardObservation Capture(string cardSignature, string? reviewStatusJson) =>
+            new(cardSignature, string.IsNullOrWhiteSpace(reviewStatusJson) ? null
+                : Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(reviewStatusJson.AsSpan()))));
+
+        internal CodingReviewRefreshKind ChangeFrom(CodingReviewCardObservation? prior) =>
+            prior is null || !string.Equals(CardSignature, prior.CardSignature, StringComparison.Ordinal)
+                ? CodingReviewRefreshKind.WholeCard
+                : string.Equals(ReviewStatusDigest, prior.ReviewStatusDigest, StringComparison.Ordinal)
+                    ? CodingReviewRefreshKind.Unchanged
+                    : CodingReviewRefreshKind.ReviewOnly;
+    }
+
     /// <summary>A bounded, read-only view over the findings already published for the task.</summary>
     internal sealed class CodingReviewFindingPages
     {
@@ -22,6 +42,8 @@ namespace PaRuX.Services
 
         // Stable ordering within a state preserves the original review timeline.
         private static int Priority(string? state) => state switch { "open" => 0, "accepted" => 1, _ => 2 };
+
+        internal int ClampPage(int page) => Math.Clamp(page, 0, PageCount - 1);
 
         internal IReadOnlyList<AgentReviewFindingStatusDto> GetPage(int page)
         {
