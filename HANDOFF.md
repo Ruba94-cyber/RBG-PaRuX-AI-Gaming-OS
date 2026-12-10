@@ -1,3 +1,8 @@
+## 2026-12-10 -- Keep Corporate acceptance requests on the canonical local endpoint
+
+- This commit (base `5a9a65d`) validates the exact canonical IPv4 loopback bootstrap for every synthetic Corporate run and uses one request boundary for ordinary and streaming requests. Redirects, proxies, ambient credentials and cookies are disabled. This does not claim process or OS network isolation.
+- Forty-four inert PowerShell assertions and the existing grounded-acceptance evaluator passed, plus seven plan contracts. Native Windows package, HTTP transport and packet capture: NOT RUN.
+
 ## 2026-12-10 -- Expose dedicated VRAM observations when the text engine is idle
 
 - This commit (base `ff0c060`) carries the existing dedicated VRAM sample independently of the text process, without adding GPU reads or changing model routing. The presenter identifies the measurement source and whole-adapter scope, including a real reported zero, and suppresses conflicting or untrusted values.

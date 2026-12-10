@@ -484,16 +484,75 @@ function Fmt-Stats($s) { if (-not $s.Count) { return "(no samples)" }; ($s.GetEn
 # ---------------------------------------------------------------------------------------------------------------------------
 # HTTP helpers
 # ---------------------------------------------------------------------------------------------------------------------------
-$http = [System.Net.Http.HttpClient]::new(); $http.Timeout = [TimeSpan]::FromSeconds(120)
+# Corporate's synthetic client may authenticate only to the exact IPv4
+# loopback authority emitted by ServerState. This is a client boundary,
+# not process ownership, a packet capture, or OS-level isolation.
+function Get-CorporateHarnessEndpoint([string]$Endpoint) {
+    $matched = [regex]::Match($Endpoint, '\Ahttp://127\.0\.0\.1:(?<port>[1-9][0-9]{0,4})\z')
+    if (-not $matched.Success -or [int]$matched.Groups['port'].Value -gt 65535) {
+        throw 'Corporate automation requires the canonical local Core endpoint with an explicit valid port.'
+    }
+    return $Endpoint
+}
+
+function Set-CorporateHarnessBootstrap($Bootstrap) {
+    if ($null -eq $Bootstrap -or $Bootstrap.endpoint -isnot [string] -or
+        $Bootstrap.token -isnot [string] -or $Bootstrap.token -cnotmatch '\A[0-9a-fA-F]{64}\z') {
+        throw 'Corporate automation could not verify local Core bootstrap fields.'
+    }
+    $verified = Get-CorporateHarnessEndpoint $Bootstrap.endpoint
+    $script:endpoint = $verified
+    $script:token = $Bootstrap.token
+}
+
+function New-CorporateHarnessHttpHandler {
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseProxy = $false
+    $handler.UseDefaultCredentials = $false
+    $handler.UseCookies = $false
+    return $handler
+}
+
+function New-CorporateHarnessHttpClient([int]$TimeoutSeconds) {
+    $client = [System.Net.Http.HttpClient]::new((New-CorporateHarnessHttpHandler))
+    $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+    return $client
+}
+
+function New-CorporateHarnessRequest([string]$Endpoint, [string]$Token, [string]$Method, [string]$Path) {
+    $authority = Get-CorporateHarnessEndpoint $Endpoint
+    # Only the harness's root-relative API shape, no absolute URI, network-path
+    # reference, dot segments, fragment, encoded path separator or raw control.
+    if ($Method -cnotin @('GET', 'POST', 'PUT', 'DELETE') -or
+        $Path -cnotmatch '\A/(?:api/v1|v1)/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*(?:\?[A-Za-z][A-Za-z0-9_-]*=[A-Za-z0-9_.~%+\-]*(?:&[A-Za-z][A-Za-z0-9_-]*=[A-Za-z0-9_.~%+\-]*)*)?\z' -or
+        $Path -cmatch '%(?![0-9a-fA-F]{2})' -or
+        $Token -cnotmatch '\A[0-9a-fA-F]{64}\z') {
+        throw 'Corporate automation rejected an invalid local API request.'
+    }
+    $uri = [Uri]::new($authority + $Path, [UriKind]::Absolute)
+    $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method), $uri)
+    $request.Headers.Add('X-PaRuX-Token', $Token)
+    return $request
+}
+
+$http = New-CorporateHarnessHttpClient 120
 function Api([string]$method, [string]$path, $body = $null, [int]$timeoutSec = 60) {
-    $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($method), $script:endpoint + $path)
-    $req.Headers.Add("X-PaRuX-Token", $script:token)
-    if ($null -ne $body) { $req.Content = [System.Net.Http.StringContent]::new(($body | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8, "application/json") }
-    $cts = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($timeoutSec))
-    $resp = $http.SendAsync($req, $cts.Token).GetAwaiter().GetResult()
-    $text = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-    $json = $null; if ($text) { try { $json = $text | ConvertFrom-Json } catch {} }
-    [pscustomobject]@{ Status = [int]$resp.StatusCode; Json = $json; Text = $text }
+    $req = New-CorporateHarnessRequest $script:endpoint $script:token $method $path
+    $cts = $null
+    $resp = $null
+    try {
+        if ($null -ne $body) { $req.Content = [System.Net.Http.StringContent]::new(($body | ConvertTo-Json -Depth 8 -Compress), [Text.Encoding]::UTF8, "application/json") }
+        $cts = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($timeoutSec))
+        $resp = $http.SendAsync($req, $cts.Token).GetAwaiter().GetResult()
+        $text = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        $json = $null; if ($text) { try { $json = $text | ConvertFrom-Json } catch {} }
+        [pscustomobject]@{ Status = [int]$resp.StatusCode; Json = $json; Text = $text }
+    } finally {
+        if ($null -ne $resp) { $resp.Dispose() }
+        if ($null -ne $cts) { $cts.Dispose() }
+        $req.Dispose()
+    }
 }
 function Percentile($vals, $p) { $s = @($vals | Sort-Object); if (-not $s.Count) { return $null }; $s[[math]::Min($s.Count - 1, [math]::Ceiling($p / 100 * $s.Count) - 1)] }
 function Measure-Search($queries, $mode, [scriptblock]$check = $null) {
@@ -599,7 +658,7 @@ function Invoke-PortableStage([string]$label, [string]$stageRoot, [bool]$readOnl
         if ($readOnlyData) { $stage.documented_exit_code = "none found in repo (observed only)" }
         if ($stage.core_bootstrap -and -not $stageProc.HasExited) {
             $b = Get-Content $boot -Raw | ConvertFrom-Json
-            $script:endpoint = $b.endpoint.TrimEnd('/'); $script:token = $b.token
+            Set-CorporateHarnessBootstrap $b
             $stage.search_http_status = (Api GET "/api/v1/knowledge/search?q=ping").Status
         }
     } catch { $stage.error = $_.Exception.Message }
@@ -699,7 +758,7 @@ function Invoke-KillRecoveryStage([string]$stageRoot) {
             $stage["round${round}_fresh_bootstrap"] = $freshBootstrap
             if (-not $freshBootstrap -or $proc.HasExited) { throw "Recovery round ${round}: no fresh bootstrap from a running package." }
             $b = Get-Content -LiteralPath $boot -Raw | ConvertFrom-Json
-            $script:endpoint = $b.endpoint.TrimEnd('/'); $script:token = $b.token
+            Set-CorporateHarnessBootstrap $b
             $ok = $false
             for ($i = 0; $i -lt 120 -and -not $ok -and -not $proc.HasExited; $i++) {
                 try { $ok = ((Api GET "/api/v1/knowledge/search?q=ping").Status -eq 200) } catch {}
@@ -757,7 +816,7 @@ function Invoke-LowMemoryFallbackStage([string]$stageRoot) {
         $dl = (Get-Date).AddSeconds($StartTimeoutSeconds)
         while ((Get-Date) -lt $dl -and -not (Test-Path $boot) -and -not $proc.HasExited) { Start-Sleep -Milliseconds 300 }
         $b = Get-Content $boot -Raw | ConvertFrom-Json
-        $script:endpoint = $b.endpoint.TrimEnd('/'); $script:token = $b.token
+        Set-CorporateHarnessBootstrap $b
         for ($i = 0; $i -lt 120; $i++) { try { if ((Api GET "/api/v1/knowledge/search?q=ping").Status -eq 200) { break } } catch {}; Start-Sleep -Milliseconds 500 }
 
         $totalBytes = [int64](Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize * 1024
@@ -873,7 +932,7 @@ try {
     $deadline = (Get-Date).AddSeconds($StartTimeoutSeconds)
     while ((Get-Date) -lt $deadline -and -not (Test-Path $boot)) { if ($appProc.HasExited) { throw "App exited early (code $($appProc.ExitCode))." }; Start-Sleep -Milliseconds 300 }
     if (-not (Test-Path $boot)) { throw "Core did not start." }
-    $b = Get-Content $boot -Raw | ConvertFrom-Json; $script:endpoint = $b.endpoint.TrimEnd('/'); $script:token = $b.token
+    $b = Get-Content $boot -Raw | ConvertFrom-Json; Set-CorporateHarnessBootstrap $b
     # wait for the Core to answer
     for ($i = 0; $i -lt 120; $i++) { try { if ((Api GET "/api/v1/knowledge/search?q=ping").Status -eq 200) { break } } catch {}; Start-Sleep -Milliseconds 500 }
     $R.cold_start_to_core_s = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
@@ -1086,13 +1145,14 @@ try {
     # not the grounded path this gate certifies.
     function Ask-Chat([string]$question) {
         $o = [ordered]@{ question = $question }
-        $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, $script:endpoint + "/api/v1/chat/completions")
-        $req.Headers.Add("X-PaRuX-Token", $script:token)
+        $req = New-CorporateHarnessRequest $script:endpoint $script:token POST "/api/v1/chat/completions"
         $req.Content = [System.Net.Http.StringContent]::new((@{ model = "local-default"; stream = $true; max_tokens = 200; messages = @(@{ role = "user"; content = $question }); documents = @{ enabled = $true; sourceIds = @($srcId) } } | ConvertTo-Json -Depth 5 -Compress), [Text.Encoding]::UTF8, "application/json")
-        $client = [System.Net.Http.HttpClient]::new(); $client.Timeout = [TimeSpan]::FromSeconds($ChatTimeoutSeconds)
+        $client = New-CorporateHarnessHttpClient $ChatTimeoutSeconds
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $ttft = $null; $deltas = 0; $tLast = $null; $text = New-Object Text.StringBuilder; $raw = New-Object Text.StringBuilder
         $files = New-Object System.Collections.Generic.List[string]
+        $resp = $null
+        $sr = $null
         try {
             $resp = $client.SendAsync($req, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
             $o.http_status = [int]$resp.StatusCode
@@ -1109,7 +1169,12 @@ try {
             }
             $o.total_s = [math]::Round($sw.Elapsed.TotalSeconds, 1)
         } catch { $o.error = $_.Exception.Message }
-        finally { $client.Dispose() }
+        finally {
+            if ($null -ne $sr) { $sr.Dispose() }
+            if ($null -ne $resp) { $resp.Dispose() }
+            $req.Dispose()
+            $client.Dispose()
+        }
         $o.ttft_s = if ($ttft) { [math]::Round($ttft, 1) } else { $null }
         $o.stream_chunks = $deltas
         if ($deltas -gt 1 -and $tLast -gt $ttft) { $o.tokens_per_s_by_chunks = [math]::Round(($deltas - 1) / ($tLast - $ttft), 1) }
@@ -1332,6 +1397,7 @@ finally {
     }
 
     if ($null -ne $packageStream) { $packageStream.Dispose() }
+    $http.Dispose()
 
     # ---- write the results file ----
     $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N')
