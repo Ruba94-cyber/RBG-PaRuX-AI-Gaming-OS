@@ -98,6 +98,8 @@ internal sealed class GamingDevicesPanel : StackPanel
     private readonly HyperlinkButton _driverLink = new() { Visibility = Visibility.Collapsed };
     private readonly HyperlinkButton _hidHideLink = new() { Visibility = Visibility.Collapsed };
     private Button? _startForwarding, _stopForwarding, _rearmForwarding;
+    private enum GuidedControl { Start, Stop, Rearm }
+    private readonly HashSet<GuidedControl> _guidedControlsInFlight = new();
     private readonly DispatcherTimer _guidedTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
     private (NumberBox Box, ushort Bit)[] ButtonBoxes => new[]
@@ -1206,9 +1208,12 @@ internal sealed class GamingDevicesPanel : StackPanel
         Children.Add(_noHideWarning);
 
         // 4. Start / stop / re-arm.
-        _startForwarding = MakeButton(T("4. Start forwarding", "4. Avvia inoltro"), "GameDevices_Guided_Start_Button", StartForwardingAsync);
-        _stopForwarding = MakeButton(T("Stop forwarding", "Ferma inoltro"), "GameDevices_Guided_Stop_Button", StopForwardingAsync);
-        _rearmForwarding = MakeButton(T("Re-arm after reconnect", "Riarma dopo la riconnessione"), "GameDevices_Guided_Rearm_Button", RearmForwardingAsync);
+        _startForwarding = MakeGuidedButton(T("4. Start forwarding", "4. Avvia inoltro"), "GameDevices_Guided_Start_Button",
+            GuidedControl.Start, StartForwardingAsync);
+        _stopForwarding = MakeGuidedButton(T("Stop forwarding", "Ferma inoltro"), "GameDevices_Guided_Stop_Button",
+            GuidedControl.Stop, StopForwardingAsync);
+        _rearmForwarding = MakeGuidedButton(T("Re-arm after reconnect", "Riarma dopo la riconnessione"), "GameDevices_Guided_Rearm_Button",
+            GuidedControl.Rearm, RearmForwardingAsync);
         _stopForwarding.IsEnabled = false;
         _rearmForwarding.Visibility = Visibility.Collapsed;
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -1225,6 +1230,64 @@ internal sealed class GamingDevicesPanel : StackPanel
         AutomationProperties.SetLiveSetting(_guidedStatus, AutomationLiveSetting.Polite);
         _guidedStatus.Text = T("Not active.", "Non attivo.");
         Children.Add(_guidedStatus);
+    }
+
+    private Button MakeGuidedButton(string text, string id, GuidedControl control, Func<Task> action)
+    {
+        var button = new Button { Content = text, MinHeight = 36 };
+        AutomationProperties.SetAutomationId(button, id);
+        button.Click += async (_, _) => await RunGuidedControlAsync(control, action);
+        return button;
+    }
+
+    private async Task RunGuidedControlAsync(GuidedControl control, Func<Task> action)
+    {
+        VirtualPadServiceStatus status = VirtualPadActivationController.Current.Service.Status;
+        if (!GuidedControlAvailable(control, status))
+        {
+            UpdateGuidedControls(status);
+            return;
+        }
+        _guidedControlsInFlight.Add(control);
+        try
+        {
+            RefreshGuidedControls();
+            await action();
+        }
+        finally
+        {
+            _guidedControlsInFlight.Remove(control);
+            // Do not unconditionally enable a button: its action or an
+            // intervening reconnect can have changed the forwarding phase.
+            RefreshGuidedControls();
+        }
+    }
+
+    private void RefreshGuidedControls() => UpdateGuidedControls(VirtualPadActivationController.Current.Service.Status);
+
+    private bool GuidedControlAvailable(GuidedControl control, VirtualPadServiceStatus status)
+    {
+        if (_guidedControlsInFlight.Contains(control)) return false;
+        return control switch
+        {
+            GuidedControl.Start => status.Phase is not (VirtualPadPhase.Running or VirtualPadPhase.Starting),
+            GuidedControl.Stop => status.Phase is VirtualPadPhase.Running or VirtualPadPhase.Starting or VirtualPadPhase.PausedRemoved,
+            GuidedControl.Rearm => status.CanRearm,
+            _ => false
+        };
+    }
+
+    private void UpdateGuidedControls(VirtualPadServiceStatus status)
+    {
+        if (_startForwarding is not null)
+            _startForwarding.IsEnabled = GuidedControlAvailable(GuidedControl.Start, status);
+        if (_stopForwarding is not null)
+            _stopForwarding.IsEnabled = GuidedControlAvailable(GuidedControl.Stop, status);
+        if (_rearmForwarding is not null)
+        {
+            _rearmForwarding.Visibility = status.CanRearm ? Visibility.Visible : Visibility.Collapsed;
+            _rearmForwarding.IsEnabled = GuidedControlAvailable(GuidedControl.Rearm, status);
+        }
     }
 
     private void AddGuidedRow(Button button, TextBlock text, string textId)
@@ -1352,12 +1415,7 @@ internal sealed class GamingDevicesPanel : StackPanel
             " " + T("The physical pad is NOT hidden: some games may see both the physical and the virtual pad. Turning hiding on is recommended.",
                     "Il pad fisico NON è nascosto: alcuni giochi potrebbero vedere sia il pad fisico sia quello virtuale. Si consiglia di attivare il nascondimento."), StringComparison.Ordinal);
         _guidedStatus.Text = $"{phase}: {message}";
-        if (_startForwarding is not null)
-            _startForwarding.IsEnabled = status.Phase is not (VirtualPadPhase.Running or VirtualPadPhase.Starting);
-        if (_stopForwarding is not null)
-            _stopForwarding.IsEnabled = status.Phase is VirtualPadPhase.Running or VirtualPadPhase.Starting or VirtualPadPhase.PausedRemoved;
-        if (_rearmForwarding is not null)
-            _rearmForwarding.Visibility = status.CanRearm ? Visibility.Visible : Visibility.Collapsed;
+        UpdateGuidedControls(status);
         // The only periodic work: notice a worker that ended by itself (unplugged pad, lost isolation).
         if (status.Phase is VirtualPadPhase.Running or VirtualPadPhase.Starting) _guidedTimer.Start();
         else _guidedTimer.Stop();

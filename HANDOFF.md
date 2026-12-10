@@ -1,3 +1,13 @@
+## 2026-12-10 -- Preserve guided controller button availability after actions
+
+- This commit (base `b5781b5`) binds the guided Start, Stop and Re-arm
+  buttons to the current forwarding phase before dispatch and again when
+  their action settles. An in-flight action does not suppress a separately
+  permitted Stop during startup. No service, hardware or launch authority changed.
+- Four explicitly named extracted-method checks and seven plan contracts
+  passed; the previous Stop timer-off state reproduced the invalid enabled
+  button. Native WinUI, Playnite and controller checks: NOT RUN.
+
 ## 2026-12-10 -- Use the matching response grammar for private social drafts
 
 - This commit (base `65033da`) fixes the live local request contract:
