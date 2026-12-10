@@ -142,6 +142,13 @@ internal static class ChatVideoRangePolicy
         return Resolve(duration, from, from + span);
     }
 
+    internal static ChatVideoRange? ResolveFromEndAndLength(TimeSpan duration, string? end, string? length)
+    {
+        if (ParseMark(end) is not { } to || ParseMark(length) is not { } span) return null;
+        // A clip that starts before zero is refused without shifting the reviewed end.
+        return Resolve(duration, to - span, to);
+    }
+
     internal static ChatVideoRange? MoveSelectionToPlayhead(TimeSpan duration, ChatVideoRange? selected,
         TimeSpan playhead)
     {

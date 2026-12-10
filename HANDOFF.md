@@ -1,3 +1,12 @@
+## 2026-12-10 -- Set the video clip start from a fixed end and duration
+
+- This commit (base `f1e916e`) adds the reverse duration control in
+  the local Chat video preview. A value before time zero is refused
+  rather than shortening the clip, and export limits are separate.
+- Thirty-six named checks, including ten new and twenty-six
+  adjacent video regressions, and seven plan contracts passed.
+  Desktop source parsed. Native WinUI, playback and export: NOT RUN.
+
 ## 2026-12-10 -- Recheck the exact two Wan sound-to-video inputs before validation
 
 - This commit (base `f474362`) adds the offline validation CLI mode
