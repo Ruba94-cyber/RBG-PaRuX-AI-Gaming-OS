@@ -195,12 +195,72 @@ public sealed class StreamingDisplayFallbackTests : IDisposable
     }
 
     [Fact]
-    public void ChooseTarget_RequestedStableId_MatchesByName_WhenTopologyHasNoIdentities()
+    public void ChooseTarget_RequestedStableId_RefusesReusedNameAndBareFallback_WhenTopologyHasNoIdentities()
     {
-        var connected = new[] { new StreamingDisplayCandidate("DISPLAY1") };
+        var connected = new[] { C("DISPLAY1"), C("DISPLAY2") };
         StreamingTargetDecision d = StreamingModeService.ChooseTarget(connected,
-            new StreamingDisplayCandidate("DISPLAY1", "tvA"), Array.Empty<StreamingDisplayCandidate>());
-        Assert.Equal(StreamingTargetOutcome.Requested, d.Outcome);
+            C("DISPLAY1", "tvA"), new[] { C("DISPLAY2") });
+        Assert.Equal(StreamingTargetOutcome.NotConnected, d.Outcome);
+        Assert.Null(d.Chosen);
+    }
+
+    [Fact]
+    public void ChooseTarget_DuplicateStableId_IsNotAnIdentifiedMonitor()
+    {
+        var connected = new[] { C("DISPLAY1", "tvA"), C("DISPLAY2", "tvA") };
+        StreamingTargetDecision d = StreamingModeService.ChooseTarget(connected,
+            C("DISPLAY1", "tvA"), Array.Empty<StreamingDisplayCandidate>());
+        Assert.Equal(StreamingTargetOutcome.NotConnected, d.Outcome);
+    }
+
+    [Fact]
+    public void FromTopology_PartialSnapshotCannotAuthorizeKnownDisplay()
+    {
+        var snap = new GamingDisplaySnapshotDto(true, "partial", new[]
+        {
+            new GamingDisplayModeDto("DISPLAY1", true, 0, 0, 1920, 1080, 60) { StableId = "tvA" }
+        }) { InventoryIncomplete = true };
+        Assert.Empty(StreamingModeService.FromTopology(snap));
+    }
+
+    [Theory]
+    [InlineData(true, "Resolution", "3840x2160", "1920x1080")]
+    [InlineData(false, "Resolution", "3840x2160", "1920x1080")]
+    [InlineData(true, "RefreshRate", "120", "60")]
+    [InlineData(false, "RefreshRate", "120", "60")]
+    public async Task Start_DoesNotChangeReusedAliasWhenOwnerChoseStableTv(
+        bool nameOnlySnapshot, string kindName, string target, string current)
+    {
+        DisplayChangeKind kind = Enum.Parse<DisplayChangeKind>(kindName);
+        Func<IReadOnlyList<StreamingDisplayCandidate>>? probe =
+            nameOnlySnapshot ? () => new[] { C("DISPLAY1") } : null;
+        var (svc, host, disp, journal) = Make(probe);
+        string key = "DISPLAY1|" + kind;
+        disp.Values[key] = current;
+
+        StreamingStatus status = await svc.StartAsync(Req(new("DISPLAY1", kind, target, "tvA"),
+            new[] { C("DISPLAY2") }), default);
+
+        Assert.Equal(StreamingState.Failed, status.State);
+        Assert.Empty(host.Log);
+        Assert.Empty(journal.Pending());
+        Assert.Equal(current, disp.Values[key]);
+    }
+
+    [Fact]
+    public async Task Start_ExplicitNameOnlyResolutionStillUsesThatAliasAndRestoresIt()
+    {
+        var (svc, _, disp, journal) = Make(null);
+        StreamingStatus status = await svc.StartAsync(Req(new("DISPLAY1", DisplayChangeKind.Resolution, "3840x2160")), default);
+        Assert.Equal(StreamingState.Active, status.State);
+        DisplayJournalEntry entry = Assert.Single(journal.Pending());
+        Assert.Equal("DISPLAY1", entry.DisplayId);
+        Assert.Null(entry.StableId);
+        Assert.Equal("3840x2160", disp.Values["DISPLAY1|Resolution"]);
+
+        Assert.Equal(StreamingState.Idle, (await svc.StopAsync()).State);
+        Assert.Empty(journal.Pending());
+        Assert.Equal("1920x1080", disp.Values["DISPLAY1|Resolution"]);
     }
 
     [Fact]

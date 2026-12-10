@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve the owner's stable TV identity in Streaming Mode
+
+- This commit (base `4cfba5a`) prevents a request for a stable monitor
+  from inheriting a reused Windows alias or a bare-name fallback.
+  A partial topology cannot prove a stable target. Explicit name-only
+  resolution/refresh still work within existing policy, and a verified
+  owner-known fallback remains available for those modes, not HDR.
+- Nineteen explicitly named inert service and journal cases and seven
+  plan contracts passed. The baseline reached Active and changed a
+  fake monitor reusing the alias. Native display, HDR/VRR, Sunshine,
+  Playnite and controller checks: NOT RUN. No new OS write authority.
+
 ## 2026-12-10 -- Refuse future-dated evidence in an exact model promotion proof
 
 - This commit (base `9387416`) checks the exact matching quality and

@@ -71,9 +71,8 @@ internal sealed class StreamingModeService
     private readonly Func<IReadOnlyList<StreamingDisplayCandidate>>? _connectedProbe;
 
     /// <param name="connectedProbe">
-    /// Optional identity-verified view of connected monitors (see <see cref="FromTopology"/>). Without it, only the requested
-    /// Windows display name is checked (via the display seam) and known-display fallback is not possible, because a name alone
-    /// cannot prove which monitor is which.
+    /// Optional identity-verified view of connected monitors (see <see cref="FromTopology"/>). Without it, only explicitly
+    /// name-only requests can use the display seam; a Windows alias cannot substitute for a requested stable monitor.
     /// </param>
     public StreamingModeService(IStreamingHost host, IStreamingDisplayController display, DisplayChangeJournal journal, TimeSpan stepTimeout,
         Func<IReadOnlyList<StreamingDisplayCandidate>>? connectedProbe = null)
@@ -94,10 +93,11 @@ internal sealed class StreamingModeService
         StreamingDisplayCandidate? hit = MatchConnected(connected, requested);
         if (hit is not null)
             return new(StreamingTargetOutcome.Requested, hit, "Chosen display is connected.");
-        bool verified = connected.Any(c => !string.IsNullOrWhiteSpace(c.StableId));
+        bool requireStableFallback = !string.IsNullOrWhiteSpace(requested.StableId) ||
+            connected.Any(c => !string.IsNullOrWhiteSpace(c.StableId));
         foreach (StreamingDisplayCandidate k in known)
         {
-            if (verified && string.IsNullOrWhiteSpace(k.StableId)) continue; // a bare name could be a different monitor
+            if (requireStableFallback && string.IsNullOrWhiteSpace(k.StableId)) continue;
             StreamingDisplayCandidate? m = MatchConnected(connected, k);
             if (m is not null)
                 return new(StreamingTargetOutcome.Fallback, m, $"Chosen display is not connected; using known display '{m.DisplayId}' instead.");
@@ -107,13 +107,11 @@ internal sealed class StreamingModeService
 
     private static StreamingDisplayCandidate? MatchConnected(IReadOnlyList<StreamingDisplayCandidate> connected, StreamingDisplayCandidate wanted)
     {
-        bool verifiedTopology = connected.Any(c => !string.IsNullOrWhiteSpace(c.StableId));
         if (!string.IsNullOrWhiteSpace(wanted.StableId))
         {
-            if (verifiedTopology)
-                return connected.FirstOrDefault(c => string.Equals(c.StableId, wanted.StableId, StringComparison.OrdinalIgnoreCase));
-            // Name-only view (topology unsupported): no identity can be checked, so the Windows name is all there is.
-            return connected.FirstOrDefault(c => string.Equals(c.DisplayId, wanted.DisplayId, StringComparison.OrdinalIgnoreCase));
+            var matches = connected.Where(c => string.Equals(c.StableId, wanted.StableId, StringComparison.OrdinalIgnoreCase))
+                .Take(2).ToArray();
+            return matches is [var exact] ? exact : null;
         }
         // An entry without a StableId cannot be told apart from a monitor that reused its Windows name: on a verified topology it
         // is never used as a fallback (the requested display itself still matches by name, as the owner chose it explicitly).
@@ -122,7 +120,7 @@ internal sealed class StreamingModeService
 
     /// <summary>Identity-verified connected monitors from the Windows topology snapshot (empty when topology is unsupported).</summary>
     internal static IReadOnlyList<StreamingDisplayCandidate> FromTopology(GamingDisplaySnapshotDto snapshot) =>
-        !snapshot.Supported ? Array.Empty<StreamingDisplayCandidate>()
+        !snapshot.Supported || snapshot.InventoryIncomplete ? Array.Empty<StreamingDisplayCandidate>()
             : snapshot.Displays.Select(d => new StreamingDisplayCandidate(d.DisplayId, d.StableId)).ToArray();
 
     private IReadOnlyList<StreamingDisplayCandidate> ConnectedNow(StreamingDisplayTarget requested)
@@ -132,10 +130,11 @@ internal sealed class StreamingModeService
             IReadOnlyList<StreamingDisplayCandidate> verified = Array.Empty<StreamingDisplayCandidate>();
             try { verified = _connectedProbe(); }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) { }
-            // An unsupported or failed topology read proves nothing: fall back to the name-only check below instead of refusing.
             if (verified.Count > 0) return verified;
         }
-        // Name-only check: the requested Windows name is connected if the display seam can read it. No identity is claimed.
+        // A missing topology cannot prove the identity of a chosen TV, even if its old alias is readable.
+        if (!string.IsNullOrWhiteSpace(requested.StableId)) return Array.Empty<StreamingDisplayCandidate>();
+        // Name-only check for an explicitly name-only request. No identity is claimed.
         return _display.Read(requested.DisplayId, requested.Kind) is null
             ? Array.Empty<StreamingDisplayCandidate>()
             : new[] { new StreamingDisplayCandidate(requested.DisplayId) };
