@@ -85,25 +85,11 @@ public static class OllamaCompatibilityEndpoints
             await AnswerAsync(body, response, localApi, generate: true, ct);
         });
 
-        app.MapGet("/api/ps", () =>
+        app.MapGet("/api/ps", async (LocalAiProcessManager process, CancellationToken ct) =>
         {
-            var models = new List<object>();
-            if (HotModelPoolCatalog.IsActive)
-            {
-                foreach (HotModelPoolCatalog.Entry entry in HotModelPoolCatalog.GetActiveEntries())
-                {
-                    models.Add(DescribeRunningModel(entry.Alias, entry.ModelPath));
-                }
-            }
-            else
-            {
-                string activePath = string.Empty;
-                try { if (File.Exists(LocalAiPaths.ActiveModelPathFile)) activePath = File.ReadAllText(LocalAiPaths.ActiveModelPathFile).Trim(); } catch { }
-                if (!string.IsNullOrWhiteSpace(activePath) && File.Exists(activePath))
-                {
-                    models.Add(DescribeRunningModel("local-default", activePath));
-                }
-            }
+            string? resident = await OllamaOwnedTextResidency.ReadAsync(process, ct).ConfigureAwait(false);
+            IReadOnlyDictionary<string, object>[] models = resident is null
+                ? [] : [DescribeRunningModel("local-default", resident)];
             return Results.Ok(new { models });
         });
 

@@ -1,3 +1,8 @@
+## 2026-12-10 -- Report an Ollama model only with owned awake residency evidence
+
+- This commit (base `e342404`) replaces `/api/ps` marker guesses with a bounded non-waking observation of the exact owned single runtime. It does not start a runtime, send unkeyed requests or assert model-pool residency. Another binding, sleeping runtime and unavailable evidence are omitted.
+- Twenty named in-memory cases, two source contracts and seven plan contracts passed. Actual HTTP, native listener ownership and real Ollama client and hot-pool behavior: NOT RUN.
+
 ## 2026-12-10 -- Prepare and verify speech video inputs without reading model assets
 
 - This commit (base `3821aa9`) adds a separate input-only speech/video graph preflight and verifier for exact input bytes. It neither reads model assets nor starts a render. An input-only receipt cannot stand in for the original verification and production remains disabled.
