@@ -10,7 +10,7 @@ internal sealed record PowerProfileApplyApiRequest(string? PlanId, bool? AllowPo
 internal sealed record PowerPlanDto(string Id, string Name);
 
 internal sealed record PowerProfileStatusDto(bool Applied, string? PreviousPlanId, string? AppliedPlanId, string? ActivePlanId,
-    string Message, IReadOnlyList<PowerPlanDto> Available);
+    string Message, IReadOnlyList<PowerPlanDto> Available, bool RestorePending, bool RestorePointReadable);
 
 /// <summary>Opt-in Console power plan API: desktop owner only, explicit consent in the apply request, restore is always allowed.</summary>
 internal static class PowerProfileEndpoints
@@ -44,7 +44,7 @@ internal static class PowerProfileEndpoints
 
     internal static PowerProfileStatusDto ToDto(PowerProfileStatus s, string? message = null) => new(
         s.Applied, s.PreviousPlanId, s.AppliedPlanId, s.ActivePlanId, message ?? s.Message,
-        s.Available.Select(p => new PowerPlanDto(p.Id, p.Name)).ToArray());
+        s.Available.Select(p => new PowerPlanDto(p.Id, p.Name)).ToArray(), s.RestorePending, s.RestorePointReadable);
 }
 
 /// <summary>Restores a power plan a crashed or force-stopped Console session left behind. Never throws, never blocks startup.</summary>

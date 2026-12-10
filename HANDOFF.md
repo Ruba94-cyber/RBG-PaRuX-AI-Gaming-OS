@@ -1,3 +1,14 @@
+## 2026-12-10 -- Preserve an unreadable Windows power restore point
+
+- This commit (base `0dd5693`) reads the bounded current restore
+  record without moving it. Status distinguishes pending unreadable
+  evidence from absence, and Apply refuses before any OS write.
+  Restore still uses valid evidence; a malformed or replaced path
+  is left in place rather than quarantined by name.
+- Fourteen named fake power/DTO cases, one exact extracted Settings
+  check and seven plan contracts passed. No Windows power change,
+  native WinUI or actual recovery was performed.
+
 ## 2026-12-10 -- Mirror an image vertically inside normal Chat
 
 - This commit (base `195ff5a`) adds independent top-to-bottom mirroring

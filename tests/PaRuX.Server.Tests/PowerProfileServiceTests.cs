@@ -369,27 +369,83 @@ public sealed class PowerProfileServiceTests : IDisposable
         Assert.Equal(Balanced, api.Active);
     }
 
-    [Fact]
-    public void A_corrupt_or_oversized_journal_is_set_aside_and_never_trusted()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Reviewing_an_unreadable_restore_point_preserves_it_and_blocks_another_apply(bool oversized)
     {
         var (svc, api) = Make();
-        File.WriteAllText(JournalPath, "{ not json");
-        var r = svc.Restore();
-        Assert.Equal(PowerProfileOutcome.Ok, r.Outcome);
-        Assert.Empty(api.Sets);
-        Assert.Single(Directory.GetFiles(_dir, "*.corrupt-*"));
+        byte[] receipt = System.Text.Encoding.UTF8.GetBytes(oversized
+            ? new string('x', (int)PowerProfileService.MaxJournalBytes + 1)
+            : "{ fixture: malformed");
+        File.WriteAllBytes(JournalPath, receipt);
 
-        File.WriteAllText(JournalPath, new string('x', (int)PowerProfileService.MaxJournalBytes + 1));
-        Assert.Equal(PowerProfileOutcome.Ok, svc.Restore().Outcome);
+        var status = svc.Status();
+        Assert.False(status.Applied);
+        Assert.True(status.RestorePending);
+        Assert.False(status.RestorePointReadable);
+        Assert.Contains("could not be read", status.Message);
+        var dto = PowerProfileEndpoints.ToDto(status);
+        Assert.True(dto.RestorePending);
+        Assert.False(dto.RestorePointReadable);
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Apply(High, true).Outcome);
+        Assert.Equal(receipt, File.ReadAllBytes(JournalPath));
+        Assert.Empty(Directory.GetFiles(_dir, "*.corrupt-*"));
+        Assert.Empty(api.Sets);
+        Assert.Equal(PowerProfileOutcome.Failed, svc.RecoverAfterCrash().Outcome);
+        Assert.Equal(receipt, File.ReadAllBytes(JournalPath));
+        Assert.Empty(Directory.GetFiles(_dir, "*.corrupt-*"));
+        Assert.Empty(api.Sets);
+
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Restore().Outcome);
+        Assert.Equal(receipt, File.ReadAllBytes(JournalPath));
+        Assert.Empty(Directory.GetFiles(_dir, "*.corrupt-*"));
+        Assert.Empty(api.Sets);
+        Assert.True(svc.Status().RestorePending);
+    }
+
+    [Fact]
+    public void A_nonreadable_restore_path_is_not_absent_or_malformed_and_is_not_moved()
+    {
+        var (svc, api) = Make();
+        Directory.CreateDirectory(JournalPath);
+        Assert.True(svc.Status().RestorePending);
+        Assert.False(svc.Status().RestorePointReadable);
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Apply(High, true).Outcome);
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Restore().Outcome);
+        Assert.True(Directory.Exists(JournalPath));
+        Assert.Empty(Directory.GetFiles(_dir, "*.corrupt-*"));
         Assert.Empty(api.Sets);
     }
 
     [Fact]
-    public void A_journal_with_an_invalid_plan_id_is_rejected()
+    public void A_replacement_malformed_receipt_is_not_moved_when_the_owner_retries_restore()
     {
         var (svc, api) = Make();
-        File.WriteAllText(JournalPath, "{\"PreviousPlanId\":\"x\",\"AppliedPlanId\":\"y\",\"AppliedUtc\":\"2026-01-01T00:00:00Z\"}");
-        Assert.Equal(PowerProfileOutcome.Ok, svc.Restore().Outcome);
+        File.WriteAllText(JournalPath, "{ fixture: earlier receipt");
+        Assert.False(svc.Status().RestorePointReadable);
+        string previous = JournalPath + ".fixture";
+        File.Move(JournalPath, previous);
+        const string replacement = "{ fixture: replacement receipt";
+        File.WriteAllText(JournalPath, replacement);
+
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Restore().Outcome);
+        Assert.Equal(replacement, File.ReadAllText(JournalPath));
+        Assert.Equal("{ fixture: earlier receipt", File.ReadAllText(previous));
+        Assert.Empty(Directory.GetFiles(_dir, "*.corrupt-*"));
+        Assert.Empty(api.Sets);
+    }
+
+    [Fact]
+    public void A_journal_with_an_invalid_plan_id_is_rejected_without_moving_it()
+    {
+        var (svc, api) = Make();
+        const string receipt = """
+            {"PreviousPlanId":"x","AppliedPlanId":"y","AppliedUtc":"2026-01-01T00:00:00Z"}
+            """;
+        File.WriteAllText(JournalPath, receipt);
+        Assert.Equal(PowerProfileOutcome.Failed, svc.Restore().Outcome);
+        Assert.Equal(receipt, File.ReadAllText(JournalPath));
         Assert.Empty(api.Sets);
     }
 

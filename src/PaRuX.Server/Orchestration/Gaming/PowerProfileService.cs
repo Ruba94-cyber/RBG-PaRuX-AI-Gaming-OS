@@ -18,7 +18,7 @@ internal interface IPowerPlanApi
 internal sealed record PowerProfileJournalEntry(string PreviousPlanId, string AppliedPlanId, DateTime AppliedUtc);
 
 internal sealed record PowerProfileStatus(bool Applied, string? PreviousPlanId, string? AppliedPlanId, string? ActivePlanId,
-    bool RestorePending, string Message, IReadOnlyList<PowerPlanInfo> Available);
+    bool RestorePending, bool RestorePointReadable, string Message, IReadOnlyList<PowerPlanInfo> Available);
 
 internal enum PowerProfileOutcome { Ok, Refused, Failed }
 
@@ -35,6 +35,7 @@ internal sealed class PowerProfileService
     /// <summary>Windows "Balanced": the only fallback used when the plan active before no longer exists.</summary>
     internal const string BalancedPlanId = "381b4222-f694-41f0-9685-ff5bb260df2e";
     internal const long MaxJournalBytes = 4096;
+    private enum RestorePointState { Absent, Readable, Malformed, Unavailable }
 
     private readonly IPowerPlanApi _api;
     private readonly string _journalPath;
@@ -54,16 +55,18 @@ internal sealed class PowerProfileService
     {
         lock (_gate)
         {
-            PowerProfileJournalEntry? entry = Load(out _);
+            PowerProfileJournalEntry? entry = ReadRestorePoint(out RestorePointState state);
             string? active = TryNormalizeId(Safe(_api.GetActive), out string observed) ? observed : null;
             IReadOnlyList<PowerPlanInfo> plans = SafeList();
             bool applied = entry is not null && active == entry.AppliedPlanId;
-            string message = entry is null ? "No PaRuX power plan restore point is recorded."
+            bool readable = state is RestorePointState.Absent or RestorePointState.Readable;
+            string message = !readable ? "The power plan restore point could not be read. No restore was attempted."
+                : entry is null ? "No PaRuX power plan restore point is recorded."
                 : applied ? "The Console power plan is active; its restore point is recorded."
                 : active is null ? "The active power plan is unknown. The restore point is kept."
                 : "A different power plan is active. The restore point is kept until reviewed.";
             return new PowerProfileStatus(applied, entry?.PreviousPlanId, entry?.AppliedPlanId,
-                active, entry is not null, message, plans);
+                active, state != RestorePointState.Absent, readable, message, plans);
         }
     }
 
@@ -74,7 +77,9 @@ internal sealed class PowerProfileService
             return new(PowerProfileOutcome.Refused, "planId must be a power plan GUID.");
         lock (_gate)
         {
-            PowerProfileJournalEntry? existing = Load(out _);
+            PowerProfileJournalEntry? existing = ReadRestorePoint(out RestorePointState state);
+            if (state is RestorePointState.Malformed or RestorePointState.Unavailable)
+                return new(PowerProfileOutcome.Failed, "The existing power plan restore point could not be read; review it before applying another plan.");
             if (existing is not null)
             {
                 if (existing.AppliedPlanId != wanted)
@@ -115,9 +120,14 @@ internal sealed class PowerProfileService
     {
         lock (_gate)
         {
-            PowerProfileJournalEntry? entry = Load(out bool corrupt);
+            PowerProfileJournalEntry? entry = ReadRestorePoint(out RestorePointState state);
             if (entry is null)
-                return new(PowerProfileOutcome.Ok, corrupt ? "A damaged power plan restore point was set aside." : "Nothing to restore.");
+            {
+                if (state == RestorePointState.Absent) return new(PowerProfileOutcome.Ok, "Nothing to restore.");
+                // A malformed snapshot does not confer authority to move the
+                // pathname: it could now refer to a replacement receipt.
+                return new(PowerProfileOutcome.Failed, "The power plan restore point could not be read and was left in place for review. No power plan was changed.");
+            }
             if (!TryNormalizeId(Safe(_api.GetActive), out string active))
                 return new(PowerProfileOutcome.Failed, "The active power plan could not be verified; nothing was changed and the restore point is kept.");
             if (active != entry.AppliedPlanId) return LeaveObservedPlanAlone();
@@ -150,7 +160,7 @@ internal sealed class PowerProfileService
         }
     }
 
-    /// <summary>Startup/shutdown recovery: the same restore, for a session a crash or a forced stop left behind.</summary>
+    /// <summary>Restore a valid interrupted session at startup, leaving malformed evidence in place for review.</summary>
     public PowerProfileResult RecoverAfterCrash() => Restore();
 
     private static string? Safe(Func<string?> f)
@@ -171,21 +181,35 @@ internal sealed class PowerProfileService
 
     private IReadOnlyList<PowerPlanInfo> SafeList() => TryReadCompleteList() ?? Array.Empty<PowerPlanInfo>();
 
-    private PowerProfileJournalEntry? Load(out bool corrupt)
+    private PowerProfileJournalEntry? ReadRestorePoint(out RestorePointState state)
     {
-        corrupt = false;
         try
         {
-            if (!File.Exists(_journalPath)) return null;
-            if (new FileInfo(_journalPath).Length > MaxJournalBytes) throw new JsonException("journal too large");
-            var e = JsonSerializer.Deserialize<PowerProfileJournalEntry>(File.ReadAllText(_journalPath)) ?? throw new JsonException("null");
-            if (!TryNormalizeId(e.PreviousPlanId, out string p) || !TryNormalizeId(e.AppliedPlanId, out string a)) throw new JsonException("bad id");
-            return e with { PreviousPlanId = p, AppliedPlanId = a };
+            using var source = new FileStream(_journalPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var buffer = new byte[MaxJournalBytes + 1];
+            int length = source.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+            if (length > MaxJournalBytes) throw new JsonException("journal too large");
+            using var bytes = new MemoryStream(buffer, 0, length, writable: false);
+            using var reader = new StreamReader(bytes, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var entry = JsonSerializer.Deserialize<PowerProfileJournalEntry>(reader.ReadToEnd()) ?? throw new JsonException("null");
+            if (!TryNormalizeId(entry.PreviousPlanId, out string previous) || !TryNormalizeId(entry.AppliedPlanId, out string applied))
+                throw new JsonException("bad id");
+            state = RestorePointState.Readable;
+            return entry with { PreviousPlanId = previous, AppliedPlanId = applied };
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            corrupt = true;
-            try { File.Move(_journalPath, _journalPath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff"), overwrite: true); } catch { }
+            state = RestorePointState.Absent;
+            return null;
+        }
+        catch (JsonException)
+        {
+            state = RestorePointState.Malformed;
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            state = RestorePointState.Unavailable;
             return null;
         }
     }

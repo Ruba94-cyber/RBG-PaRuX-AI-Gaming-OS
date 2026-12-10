@@ -160,8 +160,13 @@ public sealed partial class SettingsView
             // shared suppression flag is only for synchronous control updates.
             var reply = await PlayniteClient.Current.GetPowerProfileAsync();
             if (version != _consolePowerRefreshVersion || !reply.Succeeded
-                || reply.Value.ValueKind != System.Text.Json.JsonValueKind.Object
-                || !reply.Value.TryGetProperty("available", out var plans) || plans.ValueKind != System.Text.Json.JsonValueKind.Array) return;
+                || reply.Value.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+            if (reply.Value.TryGetProperty("restorePointReadable", out var readable) &&
+                readable.ValueKind == System.Text.Json.JsonValueKind.False)
+                ConsolePowerExplanation.Text += "\n\n" + TvT(
+                    "PaRuX could not read the previous power plan restore point. New plan changes are blocked until that restore point is reviewed.",
+                    "PaRuX non ha potuto leggere il punto di ripristino del piano di alimentazione. Le nuove modifiche sono bloccate finché il punto di ripristino non viene verificato.");
+            if (!reply.Value.TryGetProperty("available", out var plans) || plans.ValueKind != System.Text.Json.JsonValueKind.Array) return;
             var items = new List<ComboBoxItem>();
             foreach (var plan in plans.EnumerateArray())
             {
