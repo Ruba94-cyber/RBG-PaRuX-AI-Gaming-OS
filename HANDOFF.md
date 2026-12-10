@@ -1,3 +1,8 @@
+## 2026-12-10 -- Track creation and revision of illustrated stories in normal Chat
+
+This commit (base `a8d0792`) records the requested full comic-story experience in the single canonical Windows plan, including natural-language creation with an exact panel count, read-only discussion, exact text or panel revision and same-chat continuation. Existing character/video storyboards are useful primitives, not proof this workflow is delivered.
+This is a plan change, not an implementation or native result. Seven plan contracts passed; new workflow acceptance: NOT RUN.
+
 ## 2026-12-10 -- Check retained Trending evidence without running the provider or Core
 
 This commit (base `99084f8`) adds a read-only opt-in checker for two owner-supplied saved catalog copies and one successful explicit-refresh response. It checks the original broad epoch and capacity, retained exact public pin, and a distinct later unrelated candidate and matching receipt. Without opt-in and inputs it reports NOT RUN. No lookup is issued and native evidence is not inferred.
