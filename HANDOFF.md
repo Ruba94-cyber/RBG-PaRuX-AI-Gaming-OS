@@ -1,3 +1,15 @@
+## 2026-12-10 -- Retire image transforms with their original chat review
+
+- This commit (base `300c78c`) retires local
+  rotation and mirror reviews on unload, conversation
+  change or Gaming. The same non-renewable token
+  reaches copy persistence and guards error notices.
+  The source file and native encoder are unchanged.
+- 25 compiled inert lifecycle checks, two source
+  contracts and seven plan contracts passed. The old
+  lifetime wiring failed on baseline. Native WinUI,
+  image codecs and filesystem behavior were NOT RUN.
+
 ## 2026-12-10 -- Distinguish per-game profile removal refusal
 
 - This commit (base `8d2c0ef`) distinguishes missing,

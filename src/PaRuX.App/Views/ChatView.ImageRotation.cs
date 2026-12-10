@@ -23,22 +23,9 @@ public sealed partial class ChatView
         if (XamlRoot is not { } root || !IsChatCropSource(source) || GamingManager.Current.IsActive
             || !session.CanEditChatMedia(owner, source, selectedPath)) return;
 
-        using var cancellation = new CancellationTokenSource();
-        CancellationToken ct = cancellation.Token;
-        ContentDialog? showing = null;
-        EventHandler gaming = (_, _) =>
-        {
-            if (!GamingManager.Current.IsActive) return;
-            try { cancellation.Cancel(); } catch (ObjectDisposedException) { }
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                try { showing?.Hide(); }
-                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
-            });
-        };
-        GamingManager.Current.StateChanged += gaming;
-        bool StillAllowed() => !ct.IsCancellationRequested && !GamingManager.Current.IsActive
-            && ReferenceEquals(XamlRoot, root) && session.CanEditChatMedia(owner, source, selectedPath);
+        using var scope = new ImageTransformScope(this, root, session, owner, source, selectedPath);
+        CancellationToken ct = scope.Token;
+        bool StillAllowed() => scope.IsCurrent();
         try
         {
             if (!StillAllowed()) return;
@@ -115,9 +102,7 @@ public sealed partial class ChatView
             mirror.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
             Refresh();
             if (!StillAllowed()) return;
-            showing = dialog;
-            ContentDialogResult choice = await dialog.ShowAsync();
-            showing = null;
+            ContentDialogResult choice = await scope.ShowAsync(dialog);
             int acceptedTurns = turns;
             bool acceptedMirror = mirror.IsChecked == true;
             if (choice != ContentDialogResult.Primary || (acceptedTurns == 0 && !acceptedMirror) || !StillAllowed()) return;
@@ -140,7 +125,7 @@ public sealed partial class ChatView
             }
             if (!StillAllowed()) return;
             if (!await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),
-                result.Width, result.Height, acceptedTurns != 0, acceptedMirror, ct))
+                result.Width, result.Height, acceptedTurns != 0, acceptedMirror, ct) && StillAllowed())
                 ShowTransientStatus(T("The image copy was not added to this chat.", "La copia dell’immagine non è stata aggiunta alla chat."));
 
             void Step(int delta)
@@ -172,12 +157,86 @@ public sealed partial class ChatView
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
             or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            ShowTransientStatus(T("This image could not be rotated or mirrored locally.", "Non è stato possibile ruotare o specchiare l’immagine in locale."));
+            if (StillAllowed())
+                ShowTransientStatus(T("This image could not be rotated or mirrored locally.", "Non è stato possibile ruotare o specchiare l’immagine in locale."));
         }
-        finally
+    }
+
+    /// <summary>The review and copy share the original view, chat and attachment lifetime.</summary>
+    private sealed class ImageTransformScope : IDisposable
+    {
+        private readonly ChatView _view;
+        private readonly XamlRoot _root;
+        private readonly ChatSession _session;
+        private readonly Conversation _owner;
+        private readonly ChatAttachment _source;
+        private readonly string _selectedPath;
+        private readonly GamingManager _gaming;
+        private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
+        private readonly CancellationTokenSource _lifetime = new();
+        private ContentDialog? _showing;
+
+        internal CancellationToken Token { get; }
+
+        internal ImageTransformScope(ChatView view, XamlRoot root, ChatSession session, Conversation owner,
+            ChatAttachment source, string selectedPath)
         {
-            showing = null;
-            GamingManager.Current.StateChanged -= gaming;
+            _view = view;
+            _root = root;
+            _session = session;
+            _owner = owner;
+            _source = source;
+            _selectedPath = selectedPath;
+            _gaming = GamingManager.Current;
+            _dispatcher = view.DispatcherQueue;
+            Token = _lifetime.Token;
+
+            // Register before decoding or showing the dialog. Reloading the same
+            // XamlRoot or coming back to this chat does not renew the review.
+            session.ConversationChanged += Revoke;
+            view.Unloaded += OnUnloaded;
+            _gaming.StateChanged += OnGamingChanged;
+        }
+
+        internal bool IsCurrent()
+        {
+            if (Token.IsCancellationRequested) return false;
+            if (!_gaming.IsActive && ReferenceEquals(_view.XamlRoot, _root)
+                && _session.CanEditChatMedia(_owner, _source, _selectedPath)) return true;
+            Revoke();
+            return false;
+        }
+
+        internal async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
+        {
+            if (!IsCurrent()) return ContentDialogResult.None;
+            dialog.PrimaryButtonClick += (_, args) => { if (!IsCurrent()) args.Cancel = true; };
+            _showing = dialog;
+            try { return await dialog.ShowAsync(); }
+            finally { _showing = null; }
+        }
+
+        private void Revoke()
+        {
+            try { _lifetime.Cancel(); }
+            catch (ObjectDisposedException) { return; }
+            _dispatcher.TryEnqueue(() =>
+            {
+                try { _showing?.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            });
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs args) => Revoke();
+        private void OnGamingChanged(object? sender, EventArgs args) { if (_gaming.IsActive) Revoke(); }
+
+        public void Dispose()
+        {
+            _showing = null;
+            _session.ConversationChanged -= Revoke;
+            _view.Unloaded -= OnUnloaded;
+            _gaming.StateChanged -= OnGamingChanged;
+            _lifetime.Dispose();
         }
     }
 }
