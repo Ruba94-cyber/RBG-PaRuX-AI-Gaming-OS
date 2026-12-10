@@ -1,3 +1,8 @@
+## 2026-12-10 -- Confirm the reviewed GGUF file set against the immutable publisher tree
+
+- This commit (base `8836994`) validates the entire exact reviewed file set on a bounded immutable publisher tree before acquiring a guided download slot. A full page without a continuation, an empty continuation, or a changed digest does not start a transfer. Existing mainline metadata is still only a stale-review guard; manual and AUTO behavior are unchanged.
+- Eighteen named parser/planner fixtures and seven plan contracts passed. The old full-page guard failed the new missing-Link fixture as expected. Full service integration, live publisher API and native Windows/WinUI: NOT RUN.
+
 ## 2026-12-10 -- Bind in-flight Streaming display recovery to the exact receipt
 
 - This commit (base `31c301c`) checks the newest exact same-owner Streaming receipt before starting a restore and before retirement. If a replacement appears while a Windows call is unresolved, its result cannot retire the new receipt or authorize another concurrent call. This is not a cross-process lease.

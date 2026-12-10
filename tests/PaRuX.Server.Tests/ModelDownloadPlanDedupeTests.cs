@@ -363,8 +363,10 @@ public sealed class ModelDownloadPlanDedupeTests
         Assert.Empty(Directory.GetFiles(library.Root));
     }
 
-    [Fact]
-    public async Task Publisher_pinned_start_queues_the_validated_provider_plan_without_replanning()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Publisher_pinned_start_requires_complete_tree_before_any_preflight(bool completeTree)
     {
         using var library = new IsolatedLibrary();
         const string firstName = "split-Q4_K_M-00001-of-00002.gguf";
@@ -375,18 +377,35 @@ public sealed class ModelDownloadPlanDedupeTests
         byte[] second = [4, 5, 6];
         var handler = new PlanTransferHandler(Listing(new[] { (firstPath, first), (secondPath, second) }),
             new Dictionary<string, byte[]> { [firstName] = first, [secondName] = second },
-            Task.CompletedTask, expectedListings: 1);
+            Task.CompletedTask, expectedListings: 1)
+        {
+            TreeJson = completeTree ? Tree([(firstPath, first), (secondPath, second)]) : Tree([(firstPath, first)])
+        };
         using var client = new HttpClient(handler);
         var service = new ModelDownloadService(client, client);
 
-        IReadOnlyList<ModelDownloadStatus> jobs = await service.StartModelDownloadPlanAsync(
+        Task<IReadOnlyList<ModelDownloadStatus>> start = service.StartModelDownloadPlanAsync(
             "acme/split", "Q4_K_M", null, CancellationToken.None, expectedRevision: Revision,
             expectedPublisherFiles: [PublisherPin(secondPath, second), PublisherPin(firstPath, first)]);
+        if (!completeTree)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => start);
+            Assert.Equal(0, handler.HeadCount);
+            Assert.Equal(0, handler.TransferCount(firstName));
+            Assert.Equal(0, handler.TransferCount(secondName));
+            Assert.Equal(0, service.PlanStartSlotCountForTests);
+            Assert.Empty(service.List());
+            Assert.Empty(Directory.GetFiles(library.Root));
+            Assert.Equal(1, handler.TreeCount);
+            return;
+        }
+        IReadOnlyList<ModelDownloadStatus> jobs = await start;
 
         Assert.Equal(2, jobs.Count);
         foreach (ModelDownloadStatus job in jobs)
             Assert.Equal("completed", (await WaitForTerminalAsync(service, job.Id)).Status);
         Assert.Equal(1, handler.ListingCount);
+        Assert.Equal(1, handler.TreeCount);
         Assert.Equal(first, File.ReadAllBytes(Path.Combine(library.Root, firstName)));
         Assert.Equal(second, File.ReadAllBytes(Path.Combine(library.Root, secondName)));
     }
@@ -444,6 +463,13 @@ public sealed class ModelDownloadPlanDedupeTests
             })
         });
 
+    private static string Tree(IEnumerable<(string Path, byte[] Body)> files) =>
+        JsonSerializer.Serialize(files.Select(file => new
+        {
+            type = "file", path = file.Path, size = file.Body.Length,
+            lfs = new { size = file.Body.Length, oid = Convert.ToHexString(SHA256.HashData(file.Body)).ToLowerInvariant() }
+        }));
+
     private sealed class PlanTransferHandler(
         string listing,
         IReadOnlyDictionary<string, byte[]> bodies,
@@ -456,9 +482,12 @@ public sealed class ModelDownloadPlanDedupeTests
         private readonly int _expectedListings = expectedListings;
         private int _listingCount;
         private int _headCount;
+        private int _treeCount;
 
         public int ListingCount => Volatile.Read(ref _listingCount);
         public int HeadCount => Volatile.Read(ref _headCount);
+        public int TreeCount => Volatile.Read(ref _treeCount);
+        public string? TreeJson { get; set; }
 
         public Task FirstTransferPerPartStarted => _firstTransferPerPart.Task;
         public string? HeadMismatchFile { get; set; }
@@ -471,6 +500,14 @@ public sealed class ModelDownloadPlanDedupeTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             string path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/models/acme/split/tree/" + Revision)
+            {
+                Interlocked.Increment(ref _treeCount);
+                return TreeJson is { } tree
+                    ? new HttpResponseMessage(HttpStatusCode.OK)
+                        { Content = new StringContent(tree, Encoding.UTF8, "application/json") }
+                    : new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
             if (path.StartsWith("/api/models/", StringComparison.Ordinal))
             {
                 if (Interlocked.Increment(ref _listingCount) >= _expectedListings) _bothListings.TrySetResult();

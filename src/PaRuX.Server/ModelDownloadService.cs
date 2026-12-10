@@ -1035,6 +1035,12 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 || !string.Equals(ModelDiscoveryIdentity.NormalizeSha256(file.Sha256), pin.Sha256, StringComparison.Ordinal))))
             throw new InvalidDataException("The publisher file set changed after review. Refresh the plan and review it again. Nothing was downloaded.");
 
+        // A guided download requires a complete immutable publisher tree, not
+        // just the matching prefix from repository details. Legacy/manual starts
+        // without reviewed publisher pins keep their existing behavior.
+        if (expectedPins != null)
+            await GuidedGgufPublisherTree.VerifyAsync(_metadataProbe, plan, ct).ConfigureAwait(false);
+
         string planKey = CreatePlanDownloadKey(plan, files) + ":verified";
         PlanStartSlot startSlot = AcquirePlanStartSlot(planKey);
         try
