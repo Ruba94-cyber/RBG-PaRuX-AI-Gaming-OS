@@ -121,4 +121,71 @@ public sealed class ChatNarratedExportSelectionTests
         Assert.Contains("CheckExportSelection();", view[encoder..attach]);
         Assert.DoesNotContain("File.Delete", view[encoder..attach]);
     }
+    [Theory]
+    [InlineData("Export the storyboard with narration except scene 2.")]
+    [InlineData("Esporta lo storyboard con narrazione tranne la scena 2")]
+    [InlineData("/character story assemble-narrated-except 2")]
+    public void Explicit_export_can_address_one_exact_omitted_scene(string input)
+    {
+        var request = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, hasPin: true);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(request.Prompt);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, request.Action);
+        Assert.Equal(("assemble-narrated-except", 2), (command.Operation, command.Number));
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand("assemble-narrated-except 2 3").Operation);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand("assemble-narrated-except 13").Operation);
+    }
+
+    [Fact]
+    public void Omission_keeps_exact_clip_order_and_skips_only_the_chosen_track_receipt()
+    {
+        var (chat, board) = Story();
+        var first = Set(chat, board, 0, Receipt());
+        var second = Set(chat, board, 1, Receipt());
+        var frozen = ChatCharacterReferencePolicy.CaptureNarrationExport(chat, board)!;
+        var omit = ChatCharacterReferencePolicy.SelectNarrationOmission(frozen, 2);
+        Assert.Equal(frozen[1].Target, omit);
+        var selected = frozen.Select(entry => (entry.Target.RevisionId, Receipt: ChatCharacterReferencePolicy.NarrationForExport(entry, omit))).ToArray();
+        Assert.Equal(board.Scenes.Select(scene => scene.RevisionId), selected.Select(entry => entry.RevisionId));
+        Assert.Same(first.CharacterStoryNarration, selected[0].Receipt);
+        Assert.Null(selected[1].Receipt);
+        Assert.Same(second.CharacterStoryNarration, frozen[1].Receipt);
+        Assert.Same(second, ChatCharacterReferencePolicy.ActiveNarration(chat, omit!));
+        Assert.True(ChatCharacterReferencePolicy.MatchesNarrationExport(chat, board, frozen));
+        Set(chat, board, 1, Receipt());
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarrationExport(chat, board, frozen));
+    }
+
+    [Fact]
+    public void A_missing_invalid_or_last_track_cannot_turn_the_request_into_silent_or_full_export()
+    {
+        var (chat, board) = Story();
+        Set(chat, board, 1, Receipt());
+        var frozen = ChatCharacterReferencePolicy.CaptureNarrationExport(chat, board)!;
+        Assert.Null(ChatCharacterReferencePolicy.SelectNarrationOmission(frozen, 1));
+        Assert.Null(ChatCharacterReferencePolicy.SelectNarrationOmission(frozen, 2));
+        Assert.Null(ChatCharacterReferencePolicy.SelectNarrationOmission(frozen, 3));
+        Set(chat, board, 0, null);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationExport(chat, board));
+    }
+
+    [Fact]
+    public void Only_remaining_tracks_enter_byte_verification_and_existing_assembly()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        var services = Path.Combine(root.FullName, "src", "PaRuX.App", "Services");
+        string session = File.ReadAllText(Path.Combine(services, "ChatSession.cs"));
+        Assert.Contains("SelectNarrationOmission(reviewedNarration, omittedNarrationScene)", session);
+        Assert.Contains("omittedNarrationScene != 0 && omitted is null", session);
+        Assert.Contains("ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, cts.Token, omitted)", session);
+        string reading = File.ReadAllText(Path.Combine(services, "ChatSession.StoryNarration.cs"))
+            .Split("private async Task<StoryNarratedExportRequest> ReadNarratedStoryExportAsync")[1]
+            .Split("private async Task RestoreStoryNarrationAsync")[0];
+        int select = reading.IndexOf("NarrationForExport(entry, omitted) is not { } receipt) continue;", StringComparison.Ordinal);
+        int bytes = reading.IndexOf("await ReadStoryNarrationAsync(marker, ct)", StringComparison.Ordinal);
+        Assert.True(select >= 0 && bytes > select);
+        Assert.Contains("omissions != (omitted is null ? 0 : 1)", reading);
+    }
+
 }

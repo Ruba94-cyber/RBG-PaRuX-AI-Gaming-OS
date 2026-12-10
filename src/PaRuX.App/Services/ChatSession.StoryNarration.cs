@@ -200,12 +200,13 @@ public sealed partial class ChatSession
 
     private async Task<StoryNarratedExportRequest> ReadNarratedStoryExportAsync(Conversation owner,
         StoryClipCheckRequest selection, IReadOnlyList<ChatCharacterReferencePolicy.NarrationExportEntry> frozen,
-        CancellationToken ct)
+        CancellationToken ct, ChatCharacterReferencePolicy.NarrationTarget? omitted = null)
     {
         if (owner.IsIncognito || !ReferenceEquals(owner, Conversation) || frozen.Count != selection.Clips.Count)
             throw new StoryMediaException("invalid_story_narration");
         var parts = new List<StoryNarrationClipInput>();
         long total = 0;
+        int omissions = 0;
         for (int i = 0; i < selection.Clips.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -214,7 +215,8 @@ public sealed partial class ChatSession
             var target = entry.Target;
             if (target.ScopeId != selection.ScopeId || target.RevisionId != selection.Clips[i].RevisionId)
                 throw new StoryMediaException("invalid_story_narration");
-            if (entry.Receipt is not { } receipt) continue;
+            if (target == omitted) omissions++;
+            if (ChatCharacterReferencePolicy.NarrationForExport(entry, omitted) is not { } receipt) continue;
             if (entry.Marker is not { } marker || !ReferenceEquals(receipt, marker.CharacterStoryNarration)
                 || receipt.SizeBytes > StoryNarratedExportRequest.MaximumNarrationBytes - total)
                 throw new StoryMediaException("invalid_story_narration");
@@ -231,7 +233,8 @@ public sealed partial class ChatSession
             }
         }
         var board = ChatCharacterReferencePolicy.ReadStoryboard(owner);
-        if (parts.Count == 0 || !ReferenceEquals(owner, Conversation) || board == null || board.ScopeId != selection.ScopeId
+        if (omissions != (omitted is null ? 0 : 1)
+            || parts.Count == 0 || !ReferenceEquals(owner, Conversation) || board == null || board.ScopeId != selection.ScopeId
             || !board.Scenes.Select(scene => scene.RevisionId).SequenceEqual(selection.Clips.Select(clip => clip.RevisionId)))
             throw new StoryMediaException("invalid_story_narration");
         return new(selection, parts);

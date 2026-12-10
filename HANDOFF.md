@@ -1,3 +1,8 @@
+## 2026-12-10 -- Allow a one-export narration omission in the exact current storyboard
+
+This commit (base `994f5ee`) adds a bilingual command to omit only one exact attached narration track from the current narrated export. The exact original board and full narration selection still fence I/O and attach; every included WAV follows existing owner and digest checks. No persistent track detach, clip order change, new encoder or silent fallback.
+Six named omission cases, five existing narration selection regressions and seven plan contracts passed. Native WinUI, WAV reads and actual Windows encoder output: NOT RUN.
+
 ## 2026-12-10 -- Separate requested criteria from confirmed paired Goal Mode evidence
 
 This commit (base `c024e40`) removes premature checkmarks and shows the original criterion with its exactly matched outcome and evidence. Absent serialized booleans, incomplete or duplicated records and mismatched versions or hashes produce an unavailable review. No task status, permissions, read access or dispatch changes.

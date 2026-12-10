@@ -194,10 +194,18 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:detach narration from storyboard scene (?<number>-?[0-9]+)|scollega la narrazione dalla scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex OmitNarrationExportFollowUp = new(
+        @"\A(?:export the storyboard with narration except scene (?<scene>[0-9]{1,2})|esporta lo storyboard con narrazione tranne la scena (?<scene>[0-9]{1,2}))\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static string? TryStoryboardMediaFollowUp(string text)
     {
         if (text.Length > 96) return null;
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        Match omitNarration = OmitNarrationExportFollowUp.Match(text);
+        if (omitNarration.Success)
+            return TrySceneNumber(omitNarration.Groups["scene"].Value, out int omitted)
+                ? FormattableString.Invariant($"assemble-narrated-except {omitted}") : "invalid";
         Match show = ShowSceneFollowUp.Match(text);
         if (show.Success)
             return TrySceneNumber(show.Groups["number"].Value, out int sceneToShow)
@@ -842,7 +850,7 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, narration[1].Trim(), scene);
             return new("invalid", string.Empty);
         }
-        if ((command is "show-scene" or "check-scene") && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
+        if ((command is "show-scene" or "check-scene" or "assemble-narrated-except") && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
             return new(command, string.Empty, sceneToShow);
         if ((command is "image" or "video" or "narration" or "narration-clear" or "narration-restore" or "remove") && TrySceneNumber(value, out int number))
             return new(command, string.Empty, number);
@@ -1300,6 +1308,18 @@ internal static class ChatCharacterReferencePolicy
                 return false;
         return true;
     }
+
+    /// <summary>One existing exact track omitted from this output only, not detached or reclassified as missing.</summary>
+    internal static NarrationTarget? SelectNarrationOmission(IReadOnlyList<NarrationExportEntry> frozen, int sceneNumber)
+    {
+        if (sceneNumber < 1 || sceneNumber > frozen.Count || frozen[sceneNumber - 1].Receipt is null) return null;
+        if (!frozen.Where((entry, index) => index != sceneNumber - 1 && entry.Receipt is not null).Any())
+            return null;
+        return frozen[sceneNumber - 1].Target;
+    }
+
+    internal static StoryNarrationReceipt? NarrationForExport(NarrationExportEntry entry, NarrationTarget? omitted) =>
+        entry.Target == omitted ? null : entry.Receipt;
 
     internal static NarrationTarget? TargetForNarrationMessage(Conversation chat, ChatMessage message)
     {
