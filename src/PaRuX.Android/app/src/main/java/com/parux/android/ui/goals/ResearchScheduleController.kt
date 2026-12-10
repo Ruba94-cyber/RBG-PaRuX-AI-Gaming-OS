@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,11 +48,14 @@ internal class ResearchScheduleController(
     private var current: PaRuXHttpClient.AuthenticatedClient? = null
     private var session: ResearchScheduleSession? = null
     private var active: Job? = null
+    private var stopObservation: Job? = null
 
     init {
         scope.launch {
             clients.collect { client ->
                 if (current !== client) {
+                    stopObservation?.cancel()
+                    stopObservation = null
                     active?.cancel()
                     active = null
                     current = client
@@ -96,7 +100,9 @@ internal class ResearchScheduleController(
         val schedule = reviewed.overview.schedule
         val runId = schedule.activeRunId ?: return
         val revision = schedule.approval.revision
-        start(mutation = true, detailsCall = true) { client ->
+        start(mutation = true, detailsCall = true, afterSuccess = { client ->
+            observeExactStop(client, revision, runId)
+        }) { client ->
             val receipt = client.api.stopResearchRun(revision, StopMobileResearchRunDto(runId))
             check(receipt.runId == runId && receipt.status == "requested")
             val pending = reviewed.overview.copy(schedule = schedule.copy(stopRequested = true))
@@ -105,6 +111,64 @@ internal class ResearchScheduleController(
                 details = reviewed.copy(overview = pending),
                 message = getString(R.string.research_schedule_stop_requested)
             )
+        }
+    }
+
+    /** A 202 admits an exact Stop request; it does not certify that the run ended. */
+    private fun observeExactStop(client: PaRuXHttpClient.AuthenticatedClient, revision: String, runId: String) {
+        val owner = session ?: return
+        val review = _state.value.reviewNonce
+        val pending = _state.value.details ?: return
+        fun sameReview(): Boolean = session === owner && owner.isCurrent(clients.value) &&
+            _state.value.reviewNonce === review && _state.value.details === pending && !_state.value.busy
+        fun mayObserve(): Boolean {
+            if (!sameReview()) return false
+            if (ownsPersistedClient(client)) return true
+            _state.value = ResearchScheduleUiState()
+            return false
+        }
+        fun loseAccess() {
+            if (mayObserve()) _state.value = _state.value.copy(loaded = false, entries = emptyList(),
+                details = null, message = getString(R.string.research_schedule_access))
+        }
+
+        stopObservation = scope.launch {
+            repeat(3) {
+                delay(750)
+                if (!mayObserve()) return@launch
+                val latest = try {
+                    withTimeoutOrNull(1_500) { client.api.getResearchSchedule(revision) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: HttpException) {
+                    if (e.code() == 401 || e.code() == 403 || e.code() == 404) loseAccess()
+                    else mayObserve()
+                    return@launch
+                } catch (_: Exception) {
+                    // Unknown observation outcome: keep pending only for a still-current owner.
+                    mayObserve()
+                    return@launch
+                }
+                currentCoroutineContext().ensureActive()
+                if (!mayObserve()) return@launch
+                if (latest == null) return@repeat
+                val status = latest.overview.schedule
+                if (status.approval.revision != revision) return@launch
+                if (latest.overview.canChangeSchedule != pending.overview.canChangeSchedule ||
+                    latest.overview.canReadDraft != pending.overview.canReadDraft) {
+                    loseAccess()
+                    return@launch
+                }
+                if (!status.running && status.activeRunId == null && status.lastSettledRunId == runId) {
+                    _state.value = _state.value.copy(
+                        entries = _state.value.entries.map { if (it.schedule.approval.revision == revision) latest.overview else it },
+                        details = latest, message = null, reviewNonce = Any()
+                    )
+                    return@launch
+                }
+                // A different claim (or unbound idle response) is not evidence that this run settled.
+                if (!status.running || status.activeRunId != runId) return@launch
+            }
         }
     }
 
@@ -122,13 +186,17 @@ internal class ResearchScheduleController(
     }
 
     fun closeDetails() {
-        if (!_state.value.busy) _state.value = _state.value.copy(details = null, message = null)
+        if (_state.value.busy) return
+        stopObservation?.cancel()
+        stopObservation = null
+        _state.value = _state.value.copy(details = null, message = null)
     }
 
     private fun start(
         mutation: Boolean,
         detailsCall: Boolean,
         proposalCall: Boolean = false,
+        afterSuccess: ((PaRuXHttpClient.AuthenticatedClient) -> Unit)? = null,
         block: suspend (PaRuXHttpClient.AuthenticatedClient) -> ResearchScheduleUiState
     ) {
         val client = current ?: return
@@ -146,6 +214,8 @@ internal class ResearchScheduleController(
             return
         }
         if (_state.value.busy) return
+        stopObservation?.cancel()
+        stopObservation = null
         _state.value = _state.value.copy(
             busy = true, message = null,
             pendingProposal = if (proposalCall) null else _state.value.pendingProposal,
@@ -160,8 +230,10 @@ internal class ResearchScheduleController(
                 }
                 val result = block(client)
                 currentCoroutineContext().ensureActive()
-                if (stillCurrent()) _state.value = result.copy(busy = false)
-                else retireOldState()
+                if (stillCurrent()) {
+                    _state.value = result.copy(busy = false)
+                    afterSuccess?.invoke(client)
+                } else retireOldState()
             } catch (e: CancellationException) {
                 if (stillCurrent()) _state.value = _state.value.copy(busy = false, details = null)
                 else retireOldState()

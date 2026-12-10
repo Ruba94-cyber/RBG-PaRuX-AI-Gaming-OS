@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -196,6 +197,175 @@ class ResearchScheduleControllerTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun exactStopUsesOnlyReadChecksAndAcceptsOnlyTheExactTerminalReceipt() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val active = running()
+            val terminal = active.copy(overview = active.overview.copy(schedule = active.overview.schedule.copy(
+                running = false, activeRunId = null, stopRequested = false, lastSettledRunId = "run-one"
+            )))
+            var reads = 0
+            var stops = 0
+            val pc = client("pc-a", active, stop = {
+                stops++
+                StopMobileResearchRunReceiptDto("run-one", "requested")
+            }, read = { args ->
+                assertEquals("revision-a", args[0])
+                if (++reads == 3) terminal else active
+            }) { error("Stop must not alter scheduling") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === active }
+            state.stopActiveRun(active)
+            await { state.state.value.details?.overview?.schedule?.stopRequested == true }
+            assertFalse(state.state.value.busy)
+            await { state.state.value.details === terminal }
+            assertEquals(terminal.overview, state.state.value.entries.single())
+            assertNull(state.state.value.message)
+            assertEquals(1, stops)
+            assertEquals(3, reads)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun unrelatedTerminalDoesNotReplaceThePendingReviewOrReplayStop() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val active = running()
+            val other = active.copy(overview = active.overview.copy(schedule = active.overview.schedule.copy(
+                running = false, activeRunId = null, lastSettledRunId = "unrelated-run"
+            )))
+            var reads = 0
+            var stops = 0
+            val pc = client("pc-a", active, stop = {
+                stops++
+                StopMobileResearchRunReceiptDto("run-one", "requested")
+            }, read = { if (++reads == 1) active else other }) { error("Must not change schedule") }
+            val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc), { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === active }
+            state.stopActiveRun(active)
+            await { reads == 2 }
+            delay(850)
+            assertEquals("run-one", state.state.value.details?.overview?.schedule?.activeRunId)
+            assertTrue(state.state.value.details!!.overview.schedule.stopRequested)
+            assertEquals(2, reads)
+            assertEquals(1, stops)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun closingTheReviewCancelsFollowUpReadWithoutReplayingStop() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val active = running()
+            var reads = 0
+            var stops = 0
+            val pc = client("pc-a", active, stop = {
+                stops++
+                StopMobileResearchRunReceiptDto("run-one", "requested")
+            }, read = { reads++; active }) { error("Must not change schedule") }
+            val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc), { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === active }
+            state.stopActiveRun(active)
+            await { state.state.value.details?.overview?.schedule?.stopRequested == true }
+            state.closeDetails()
+            delay(850)
+            assertNull(state.state.value.details)
+            assertEquals(1, reads)
+            assertEquals(1, stops)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun persistedPairingRevocationDuringObservationDiscardsItsLateResult() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val active = running()
+            var reads = 0
+            var stops = 0
+            var late: Continuation<MobileResearchDetailsDto>? = null
+            val pc = client("pc-a", active, stop = {
+                stops++
+                StopMobileResearchRunReceiptDto("run-one", "requested")
+            }, read = { args ->
+                if (++reads == 1) active else {
+                    @Suppress("UNCHECKED_CAST")
+                    late = args.last() as Continuation<MobileResearchDetailsDto>
+                    COROUTINE_SUSPENDED
+                }
+            }) { error("Must not change schedule") }
+            var persisted: PaRuXHttpClient.AuthenticatedClient? = pc
+            val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc), { it.toString() }, CoroutineScope(coroutineContext + scope)) {
+                it === persisted
+            }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === active }
+            state.stopActiveRun(active)
+            await { late != null }
+            persisted = null
+            late!!.resume(active)
+            await { !state.state.value.paired }
+            assertNull(state.state.value.details)
+            assertTrue(state.state.value.entries.isEmpty())
+            assertEquals(2, reads)
+            assertEquals(1, stops)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun observationBudgetKeepsTheSamePendingRunWithoutMoreMutations() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val active = running()
+            var reads = 0
+            var stops = 0
+            val pc = client("pc-a", active, stop = {
+                stops++
+                StopMobileResearchRunReceiptDto("run-one", "requested")
+            }, read = { reads++; active }) { error("Must not change schedule") }
+            val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc),
+                { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === active }
+            state.stopActiveRun(active)
+            await { reads == 4 } // One explicit review, then three reads while the exact run is still active.
+            delay(850)
+            assertEquals(4, reads)
+            assertEquals(1, stops)
+            assertTrue(state.state.value.details!!.overview.schedule.stopRequested)
+            assertFalse(state.state.value.busy)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun changedReadRightsClearThePendingPrivateReview() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val run = running()
+            val active = run.copy(overview = run.overview.copy(canReadDraft = true))
+            var reads = 0
+            val pc = client("pc-a", active, stop = {
+                StopMobileResearchRunReceiptDto("run-one", "requested")
+            }, read = {
+                if (++reads == 1) active else run
+            }) { error("Must not change schedule") }
+            val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc),
+                { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+            await { state.state.value.loaded }
+            state.open("revision-a")
+            await { state.state.value.details === active }
+            state.stopActiveRun(active)
+            await { !state.state.value.loaded }
+            assertEquals(2, reads)
+            assertTrue(state.state.value.paired)
+            assertTrue(state.state.value.entries.isEmpty())
+            assertNull(state.state.value.details)
+        } finally { scope.cancel() }
+    }
+
     @Test fun aPrivateProposalCannotBeRewrittenFromPinnedLanToInternetTunnel() {
         val lan = "https://192.168.1.7:7420"
         val tunnel = "https://named.example.org"
@@ -299,14 +469,22 @@ class ResearchScheduleControllerTest {
         ), true)
     )
 
+    private fun running(): MobileResearchDetailsDto {
+        val initial = details("revision-a", true)
+        return initial.copy(overview = initial.overview.copy(schedule = initial.overview.schedule.copy(
+            running = true, activeRunId = "run-one"
+        )))
+    }
+
     private fun client(name: String, detail: MobileResearchDetailsDto,
         stop: (Array<out Any?>) -> Any? = { error("Unexpected Stop request") },
         proposal: (Array<out Any?>) -> Any? = { error("Unexpected proposal request") },
+        read: (Array<out Any?>) -> Any? = { detail },
         update: (Array<out Any?>) -> Any?): PaRuXHttpClient.AuthenticatedClient {
         val api = Proxy.newProxyInstance(PaRuXApi::class.java.classLoader, arrayOf(PaRuXApi::class.java)) { _, method, args ->
             when (method.name) {
                 "listResearchSchedules" -> listOf(detail.overview)
-                "getResearchSchedule" -> detail
+                "getResearchSchedule" -> read(args)
                 "updateResearchSchedule" -> update(args)
                 "stopResearchRun" -> stop(args)
                 "submitResearchProposal" -> proposal(args)

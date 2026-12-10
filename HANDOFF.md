@@ -1,3 +1,17 @@
+## 2026-12-10 -- Confirm an accepted Android Stop with bounded read-only checks
+
+- This commit (base `623f71e5`) leaves a requested Stop
+  pending until the same reviewed run returns a matching settled
+  receipt. It makes at most three short read-only checks through
+  the paired schedule API. It never resends Stop, cannot accept an
+  unrelated receipt, and stops on a new review, pairing or grant
+  change. Manual Check Run remains available.
+- 15 Kotlin/JUnit tests passed with the exact controller and
+  DTOs, including wrong run, changed pairing, permission loss
+  and attempt cap. 41 managed server regression tests passed,
+  zero failed or skipped; seven plan contracts included. Native
+  Android packaging, live pairing and timing remain NOT RUN.
+
 ## 2026-12-10 -- Select fields from an already shared social draft on Android
 
 - This commit (base `b91d5d51`) renders the hook, body
