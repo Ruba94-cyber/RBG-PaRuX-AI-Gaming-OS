@@ -1,3 +1,15 @@
+## 2026-12-10 -- Support measured STL shortening above its original height
+
+- This commit (base `2b3a89a`) adds explicit English and
+  Italian relative height reductions for a previously raised
+  reference cable clip or phone stand. The serialized height
+  must match the requested direction and measurement; the
+  original geometry floor and ownership/copy fences remain.
+- Five explicitly named managed geometry and parser checks
+  and seven plan contracts passed. Three feature cases
+  reproduced on baseline. Five sources parsed. Native Chat,
+  the preview control and physical print were NOT RUN.
+
 ## 2026-12-10 -- Do not return retired managed reranker results
 
 - This commit (base `23adad3`) checks caller cancellation

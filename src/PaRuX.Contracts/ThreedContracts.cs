@@ -138,7 +138,7 @@ public static partial class PrintableHeightRevision
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"^(?:make (?:it|this) (?<mm>[+-]?[0-9]+(?:[.,][0-9]+)?) mm taller|(?:alzalo|aumenta (?:l['’])?altezza) di (?<mm>[+-]?[0-9]+(?:[.,][0-9]+)?) mm)$",
+        @"^(?:make (?:it|this) (?<mm>[+-]?[0-9]+(?:[.,][0-9]+)?) mm (?:taller|(?<decrease>shorter))|(?:alzalo|aumenta (?:l['’])?altezza|(?<decrease>abbassalo|riduci (?:l['’])?altezza)) di (?<mm>[+-]?[0-9]+(?:[.,][0-9]+)?) mm)$",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
     private static partial System.Text.RegularExpressions.Regex RelativeHeightInstruction();
 
@@ -148,6 +148,14 @@ public static partial class PrintableHeightRevision
         && RelativeHeightInstruction().IsMatch(instruction.Trim().TrimEnd('.', '!').Trim());
 
     public static bool TryRelativeHeightIncrease(string? instruction, out double millimetres)
+    {
+        if (TryRelativeHeightDelta(instruction, out millimetres) && millimetres > 0) return true;
+        millimetres = 0;
+        return false;
+    }
+
+    /// <summary>Returns a signed delta from an explicit direction and a positive amount.</summary>
+    public static bool TryRelativeHeightDelta(string? instruction, out double millimetres)
     {
         millimetres = 0;
         if (instruction is null || instruction.Length > 80 || instruction.Any(char.IsControl)) return false;
@@ -159,12 +167,12 @@ public static partial class PrintableHeightRevision
             || !double.TryParse(amount, System.Globalization.NumberStyles.AllowDecimalPoint,
                 System.Globalization.CultureInfo.InvariantCulture, out double delta) || delta is < 0.01 or > 200)
             return false;
-        millimetres = delta;
+        millimetres = match.Groups["decrease"].Success ? -delta : delta;
         return true;
     }
 
     public static bool IsSupported(string? instruction) =>
-        IsHeightIncrease(instruction) || TryExactHeight(instruction, out _) || TryRelativeHeightIncrease(instruction, out _);
+        IsHeightIncrease(instruction) || TryExactHeight(instruction, out _) || TryRelativeHeightDelta(instruction, out _);
 }
 
 /// <summary>A vertical bore in model-relative millimetres. X and Y are measured from the displayed mesh center.</summary>

@@ -102,7 +102,7 @@ public sealed partial class ChatView
             Title = T("Inspect and edit this STL", "Esamina e modifica questo STL"),
             Content = content,
             PrimaryButtonText = T("Add a hole…", "Aggiungi un foro…"),
-            SecondaryButtonText = T("Make taller…", "Aumenta l’altezza…"),
+            SecondaryButtonText = T("Change height…", "Modifica altezza…"),
             CloseButtonText = T("Done", "Fine"),
             DefaultButton = ContentDialogButton.Close
         };

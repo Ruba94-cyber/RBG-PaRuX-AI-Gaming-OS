@@ -28,7 +28,7 @@ public sealed partial class ChatView
                 ? Visibility.Visible : Visibility.Collapsed;
         };
         viewport.Click += async (_, _) => await ShowPrintableViewportAsync(message);
-        AddOption("Chat_Printable_MakeTaller_Item", T("Make this STL taller…", "Fai questo STL più alto…"), hole: false);
+        AddOption("Chat_Printable_MakeTaller_Item", T("Change STL height…", "Modifica altezza STL…"), hole: false);
         AddOption("Chat_Printable_CenteredHole_Item", T("Add a through hole…", "Aggiungi un foro passante…"), hole: true);
 
         void AddOption(string automationId, string label, bool hole)
@@ -71,8 +71,8 @@ public sealed partial class ChatView
             Text = hole
                 ? T("Choose a vertical hole of 4–20 mm. For an offset from the STL bounding box center, try: Add a 5 mm through hole at X=-6 Y=3 mm. The cut is refused if clearance cannot be proved.",
                     "Scegli un foro verticale da 4 a 20 mm. Per spostarlo rispetto al centro dell’ingombro dello STL, prova: Aggiungi un foro passante da 5 mm a X=-6 Y=3 mm. Il foro viene rifiutato se non c’è spazio verificabile.")
-                : T("‘Make it taller’ adds 10%. For a target, try ‘Set height to 42 mm’. Width, depth and the original stay unchanged.",
-                    "«Fallo più alto» aggiunge il 10%. Per una misura precisa, prova «Imposta l’altezza a 42 mm». Larghezza, profondità e originale non cambiano."),
+                : T("‘Make it taller’ adds 10%. For a target, try ‘Set height to 42 mm’. For a previously enlarged reference cable clip or phone stand, try ‘Make it 2 mm shorter’. It cannot go below its original design height. Width, depth and the original stay unchanged.",
+                    "«Fallo più alto» aggiunge il 10%. Per una misura precisa, prova «Imposta l’altezza a 42 mm». Per una clip per cavi o un supporto per telefono di riferimento già alzati, prova «Abbassalo di 2 mm». Non puoi scendere sotto l’altezza iniziale. Larghezza, profondità e originale non cambiano."),
             TextWrapping = TextWrapping.Wrap
         });
         content.Children.Add(input);
@@ -100,7 +100,7 @@ public sealed partial class ChatView
             ShowTransientStatus(hole
                 ? T("Specify a centered through hole or an exact X/Y offset, with a diameter of 4–20 mm.",
                     "Specifica un foro passante centrato oppure coordinate X/Y esatte, con diametro da 4 a 20 mm.")
-                : T("Use ‘Make it taller’ or set an exact height in millimetres.", "Usa «Fallo più alto» oppure imposta un’altezza esatta in millimetri."));
+                : T("Use ‘Make it taller’, ‘Make it 2 mm shorter’, or set an exact height in millimetres.", "Usa «Fallo più alto», «Abbassalo di 2 mm» oppure imposta un’altezza esatta in millimetri."));
             return;
         }
         if (!scope.IsCurrent()) return;

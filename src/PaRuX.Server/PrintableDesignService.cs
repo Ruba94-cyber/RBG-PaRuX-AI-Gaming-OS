@@ -50,7 +50,7 @@ public sealed class PrintableDesignService
         string text = (request ?? string.Empty).Trim();
         if (text.Length is 0 or > 4000) return Fail("invalid_request", "Describe the object in up to 4,000 characters.");
         if (PrintableHeightRevision.LooksLikeRelativeHeightEdit(text))
-            return Fail("revision_target_required", "Select the original reference cable clip or phone stand to increase its height.");
+            return Fail("revision_target_required", "Select the original reference cable clip or phone stand to change its height.");
 
         if (PrintableReferenceTemplates.TryInterpret(text, out PrintableRecipe? template, out string? templateError))
         {
@@ -130,7 +130,7 @@ public sealed class PrintableDesignService
     {
         ct.ThrowIfCancellationRequested();
         bool exact = PrintableHeightRevision.TryExactHeight(instruction, out double requestedHeight);
-        bool relative = PrintableHeightRevision.TryRelativeHeightIncrease(instruction, out double increase);
+        bool relative = PrintableHeightRevision.TryRelativeHeightDelta(instruction, out double delta);
         if (!exact && !relative && !PrintableHeightRevision.IsHeightIncrease(instruction))
             return Fail("unsupported_revision", "Specify a vertical 4–20 mm through hole, ask to make the STL taller, or set an exact height in millimetres.");
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
@@ -145,16 +145,18 @@ public sealed class PrintableDesignService
             if (relative)
             {
                 if (!IsReferenceGeometry(recipe))
-                    return Fail("unsupported_revision", "A numeric height increase supports only the reference cable clip or phone stand.");
+                    return Fail("unsupported_revision", "A relative height change supports only the reference cable clip or phone stand.");
                 var (current, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
                 if (current is null)
                     return Fail("not_printable", "The earlier geometry did not pass revalidation.");
                 // Displayed dimensions are rounded. Use the actual binary STL extent instead.
                 previousExtent = SerializedHeight(current, ct);
-                requestedHeight = previousExtent + increase;
-                if (previousExtent <= 0 || requestedHeight > PrintableStlBuilder.MaximumSizeMm)
+                requestedHeight = previousExtent + delta;
+                if (previousExtent <= 0 || requestedHeight <= 0 || requestedHeight > PrintableStlBuilder.MaximumSizeMm)
                     return Fail("not_printable", "The requested height exceeds the supported geometry bounds. The original was not changed.");
                 scale = recipe.HeightScale * requestedHeight / previousExtent;
+                if (scale < 1)
+                    return Fail("not_printable", "The requested height would compress the original geometry. The STL was not changed.");
             }
             else if (exact)
             {
@@ -188,9 +190,10 @@ public sealed class PrintableDesignService
             if (relative)
             {
                 double actual = SerializedHeight(mesh, ct);
-                if (actual <= previousExtent || actual > PrintableStlBuilder.MaximumSizeMm
+                if (!double.IsFinite(actual) || (delta > 0 ? actual <= previousExtent : actual >= previousExtent)
+                    || actual > PrintableStlBuilder.MaximumSizeMm
                     || Math.Abs(actual - requestedHeight) > relativeTolerance)
-                    return Fail("not_printable", "The requested STL height increase could not be verified. The original was not changed.");
+                    return Fail("not_printable", "The requested STL height change could not be verified. The original was not changed.");
             }
             ct.ThrowIfCancellationRequested();
             return Complete(revised, mesh, string.Empty, ct, "deterministic_revision");
