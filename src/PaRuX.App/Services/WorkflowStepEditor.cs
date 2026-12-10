@@ -60,6 +60,33 @@ internal static class WorkflowStepEditor
         return text.ToString();
     }
 
+    // A parseable success response is not enough to confirm the submitted revision.
+    internal static bool ConfirmsSavedVersion(CreateWorkflowRequest submitted, WorkflowDto? previous, WorkflowDto? receipt)
+    {
+        if (receipt is null || !Guid.TryParseExact(receipt.Id, "N", out var id) || id == Guid.Empty
+            || previous is { VersionNumber: < 1 or int.MaxValue } || (previous is not null && string.IsNullOrWhiteSpace(previous.Id))
+            || string.Equals(receipt.Id, previous?.Id, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(submitted.PreviousVersionId, previous?.Id, StringComparison.Ordinal)
+            || !string.Equals(receipt.PreviousVersionId, submitted.PreviousVersionId, StringComparison.Ordinal)
+            || receipt.VersionNumber != (previous is null ? 1 : previous.VersionNumber + 1)
+            || !string.Equals(receipt.Name, submitted.Name, StringComparison.Ordinal)
+            || !string.Equals(receipt.Description, submitted.Description, StringComparison.Ordinal)
+            || submitted.Steps is not { Count: > 0 and <= MaximumSteps } input
+            || receipt.Steps is not { } output || output.Count != input.Count)
+            return false;
+        for (int i = 0; i < input.Count; i++)
+        {
+            if (input[i] is not { DependsOnStepIndexes: { } original } step
+                || output[i] is not { DependsOnStepIndexes: { } saved } version
+                || !string.Equals(step.Name, version.Name, StringComparison.Ordinal)
+                || !string.Equals(step.Goal, version.Goal, StringComparison.Ordinal)
+                || !string.Equals(step.Role, version.Role, StringComparison.Ordinal)
+                || !original.Distinct().SequenceEqual(saved))
+                return false;
+        }
+        return true;
+    }
+
     internal static IReadOnlyList<int> DirectDependentIndexes(IReadOnlyList<WorkflowStepTemplate> steps, int index)
     {
         if (index < 0 || index >= steps.Count) return Array.Empty<int>();

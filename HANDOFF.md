@@ -1,3 +1,16 @@
+## 2026-12-10 -- Verify the Workflow Builder save receipt
+
+- This commit (base `0d37253`) confirms a new workflow
+  version only when lineage and submitted content
+  agree, with the existing ordered dependency
+  normalization. An unconfirmed save leaves a
+  selectable submitted snapshot and a persistent
+  warning in the editor. No automatic retry occurs.
+- 13 targeted compiled policy/wiring checks and seven
+  plan contracts passed. The baseline UI wiring failed;
+  three sources parsed cleanly. Native WinUI and a
+  real local dialog save were NOT RUN.
+
 ## 2026-12-10 -- Retire image transforms with their original chat review
 
 - This commit (base `300c78c`) retires local

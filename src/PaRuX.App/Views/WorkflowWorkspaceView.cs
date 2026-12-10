@@ -1420,10 +1420,27 @@ namespace PaRuX.Views
             {
                 Content = panel, MaxHeight = 410, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
             };
+            // The unconfirmed attempt lives outside the editable-card validation text.
+            // Editing a card cannot erase this warning or replace the submitted snapshot.
+            var saveStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(saveStatus, "Workflows_SaveStatus_Text");
+            AutomationProperties.SetLiveSetting(saveStatus, AutomationLiveSetting.Polite);
+            var submittedCopy = new TextBox
+            {
+                IsReadOnly = true, AcceptsReturn = true, MaxHeight = 150, TextWrapping = TextWrapping.Wrap
+            };
+            ScrollViewer.SetVerticalScrollBarVisibility(submittedCopy, ScrollBarVisibility.Auto);
+            AutomationProperties.SetAutomationId(submittedCopy, "Workflows_SubmittedDraft_Text");
+            AutomationProperties.SetName(submittedCopy, T("Submitted draft (read-only)", "Bozza inviata (sola lettura)"));
+            var recovery = new Expander
+            {
+                Header = T("Review or select submitted draft text", "Rivedi o seleziona il testo della bozza inviata"),
+                Content = submittedCopy, Visibility = Visibility.Collapsed
+            };
             var dialog = new ContentDialog
             {
                 Title = previous == null ? T("Create workflow", "Crea il workflow") : T("Revise workflow · current v", "Rivedi il workflow · attuale v") + previous.VersionNumber,
-                Content = new StackPanel { Spacing = 10, Children = { scroll, error } },
+                Content = new StackPanel { Spacing = 10, Children = { scroll, error, saveStatus, recovery } },
                 PrimaryButtonText = previous == null ? T("Create", "Crea") : T("Save new version", "Salva la nuova versione"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close,
@@ -1463,14 +1480,21 @@ namespace PaRuX.Views
                 {
                     error.Text = T("Saving…", "Salvataggio…");
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                    created = await WorkflowClient.Current.CreateAsync(request, timeout.Token);
+                    WorkflowDto receipt = await WorkflowClient.Current.CreateAsync(request, timeout.Token);
+                    if (!WorkflowStepEditor.ConfirmsSavedVersion(request, previous, receipt))
+                        throw new InvalidOperationException("The saved workflow receipt did not match the submission.");
+                    created = receipt;
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                     refreshRequired = true;
-                    error.Text = T("Workflow save rejected or unconfirmed. Close to reload the workflow list before trying again: ",
-                        "Salvataggio del workflow rifiutato o non confermato. Chiudi per ricaricare l’elenco prima di riprovare: ") + ex.Message;
                     args.Cancel = true;
+                    error.Text = string.Empty;
+                    saveStatus.Text = T("The save could not be confirmed. No retry was sent. You can review or select the submitted text below before closing to check saved history.",
+                        "Non è stato possibile confermare il salvataggio. Non è stato inviato un nuovo tentativo. Puoi rivedere o selezionare il testo inviato qui sotto prima di chiudere per controllare la cronologia.");
+                    saveStatus.Visibility = Visibility.Visible;
+                    submittedCopy.Text = JsonSerializer.Serialize(request, JsonOptions);
+                    recovery.Visibility = Visibility.Visible;
                 }
                 finally
                 {
