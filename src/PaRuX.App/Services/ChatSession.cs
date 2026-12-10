@@ -1234,6 +1234,7 @@ namespace PaRuX.Services
         private async Task CheckCharacterStoryAsync(bool assemble, bool narrated)
         {
             Conversation owner = Conversation;
+            var reviewedBoard = assemble ? ChatCharacterReferencePolicy.ReadStoryboard(owner) : null;
             using var cts = new CancellationTokenSource();
             _cts = cts;
             IsBusy = true;
@@ -1248,25 +1249,35 @@ namespace PaRuX.Services
                 if (!ReferenceEquals(owner, Conversation)) return;
                 if (assemble)
                 {
-                    var board = ChatCharacterReferencePolicy.ReadStoryboard(owner);
-                    if (!Guid.TryParseExact(board?.ScopeId, "N", out _))
+                    if (reviewedBoard is null || !Guid.TryParseExact(reviewedBoard.ScopeId, "N", out _))
                         throw new StoryMediaException("missing_clip_receipt");
-                    var selection = new PaRuX.Contracts.StoryClipCheckRequest(board!.ScopeId!, manifest.Clips.Select(clip =>
+                    void CheckExportSelection()
+                    {
+                        cts.Token.ThrowIfCancellationRequested();
+                        if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(cts.Token);
+                        if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
+                        if (!ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit))
+                            throw new StoryMediaException("story_export_selection_changed");
+                    }
+
+                    CheckExportSelection();
+                    var selection = new PaRuX.Contracts.StoryClipCheckRequest(reviewedBoard.ScopeId!, manifest.Clips.Select(clip =>
                         new PaRuX.Contracts.StoryClipCheckItem(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256)).ToList());
                     await PaRuXServerController.Current.EnsureRunningAsync(null, cts.Token);
                     ChatAttachment movie;
                     if (narrated)
                     {
                         var input = await ReadNarratedStoryExportAsync(owner, selection, cts.Token);
+                        CheckExportSelection();
                         movie = await StoryMediaClient.AssembleNarratedAsync(input, cts.Token);
                     }
-                    else movie = await StoryMediaClient.AssembleAsync(selection, cts.Token);
-                    if (!ReferenceEquals(owner, Conversation) || cts.IsCancellationRequested)
+                    else
                     {
-                        try { File.Delete(movie.LocalPath); } catch { }
-                        cts.Token.ThrowIfCancellationRequested();
-                        return;
+                        CheckExportSelection();
+                        movie = await StoryMediaClient.AssembleAsync(selection, cts.Token);
                     }
+                    // A retired result is not attached. Do not unlink by path after losing the reviewed scope.
+                    CheckExportSelection();
                     AddCharacterMessage("assistant", ChatCharacterReferencePolicy.StorySummary,
                         narrated
                             ? T("Story assembled locally with the attached narration. Scenes with no narration are silent.",
@@ -1326,6 +1337,8 @@ namespace PaRuX.Services
                 {
                     "story_runtime_unavailable" => T("Set up the offline story encoder with /character story runtime in the main desktop chat.",
                         "Configura il codificatore offline con /character story runtime nella chat desktop principale."),
+                    "story_export_selection_changed" => T("The storyboard or its clips changed. No result was attached. Review the current storyboard before exporting again.",
+                        "Lo storyboard o le sue clip sono cambiati. Non è stato allegato alcun risultato. Controlla lo storyboard corrente prima di esportare di nuovo."),
                     "missing_clip_receipt" => T("Core could not verify the exact scene clips. Generate the current clips again, then retry.",
                         "Core non ha verificato le clip esatte delle scene. Genera di nuovo le clip correnti e riprova."),
                     "gaming_active" => T("End Gaming Mode before assembling the story.", "Esci dalla modalità Gaming prima di montare la storia."),

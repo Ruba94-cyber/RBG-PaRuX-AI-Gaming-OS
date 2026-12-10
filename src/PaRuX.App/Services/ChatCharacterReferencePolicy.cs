@@ -946,8 +946,15 @@ internal static class ChatCharacterReferencePolicy
 
     internal sealed record SceneClipReceipt(int Order, string SceneId, string RevisionId, string JobId,
         string MediaType, long SizeBytes, string Sha256, string StartImageSha256);
-    internal sealed record StoryClipManifest(int SchemaVersion, string Kind, string Assembly, IReadOnlyList<SceneClipReceipt> Clips);
-    private sealed record SceneClipInput(SceneClipReceipt Receipt, string Path);
+    internal sealed record StoryClipManifest(int SchemaVersion, string Kind, string Assembly, IReadOnlyList<SceneClipReceipt> Clips)
+    {
+        // Desktop rechecks these local references before admitting and attaching an export.
+        // They are not included in the exported verification report or the Core request.
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal IReadOnlyList<SceneClipInput> LocalSelection { get; init; } = Array.Empty<SceneClipInput>();
+    }
+
+    internal sealed record SceneClipInput(SceneClipReceipt Receipt, string Path, string AttachmentId, string RecordedPath);
     internal sealed class StoryClipCheckException(string code, int order) : IOException(code)
     {
         internal string Code { get; } = code;
@@ -970,27 +977,19 @@ internal static class ChatCharacterReferencePolicy
             ct.ThrowIfCancellationRequested();
             Scene scene = board.Scenes[i];
             if (revisionId != null && scene.RevisionId != revisionId) continue;
-            var (still, stillDigest) = ChooseVideoStill(chat, imageLimit, scene.RevisionId);
-            ChatMessage? render = FindSceneClip(chat, scene.RevisionId, still, stillDigest);
-            if (render == null || render.IsError || render.IsStreaming || render.MediaJobKind != "video"
-                || render.MediaChainVideoPending || render.MediaJobState != ChatMediaJobReconciler.Completed
-                || !Guid.TryParseExact(render.MediaJobId, "N", out _) || !IsDigest(render.CharacterReferenceDigest))
-                throw new StoryClipCheckException("missing", i + 1);
-            ChatAttachment? clip = ExactVideoAttachment(render);
-            if (clip == null || !IsManagedSource(clip, managedVideoRoot, managedVideoRoot))
+            var (receipt, clip) = ReadRecordedSceneClip(chat, imageLimit, scene, i + 1);
+            if (!IsManagedSource(clip, managedVideoRoot, managedVideoRoot))
                 throw new StoryClipCheckException("path", i + 1);
-            string mediaType = clip.MediaType.ToLowerInvariant();
-            string expectedExtension = mediaType == "video/mp4" ? ".mp4" : ".webm";
+            string expectedExtension = receipt.MediaType == "video/mp4" ? ".mp4" : ".webm";
             if (!string.Equals(Path.GetExtension(clip.LocalPath), expectedExtension, StringComparison.OrdinalIgnoreCase))
                 throw new StoryClipCheckException("format", i + 1);
             string path = Path.GetFullPath(clip.LocalPath);
-            if (!paths.Add(path) || !jobs.Add(render.MediaJobId!))
+            if (!paths.Add(path) || !jobs.Add(receipt.JobId))
                 throw new StoryClipCheckException("duplicate", i + 1);
-            if (clip.SizeBytes < 12 || clip.SizeBytes > MaximumStoryClipBytes - total)
+            if (receipt.SizeBytes < 12 || receipt.SizeBytes > MaximumStoryClipBytes - total)
                 throw new StoryClipCheckException("size", i + 1);
-            total += clip.SizeBytes;
-            inputs.Add(new SceneClipInput(new SceneClipReceipt(i + 1, scene.Id, scene.RevisionId, render.MediaJobId!,
-                mediaType, clip.SizeBytes, render.CharacterReferenceDigest!.ToUpperInvariant(), stillDigest!.ToUpperInvariant()), path));
+            total += receipt.SizeBytes;
+            inputs.Add(new SceneClipInput(receipt, path, clip.Id, clip.LocalPath));
         }
 
         if (inputs.Count == 0) throw new StoryClipCheckException("empty", 0);
@@ -1008,7 +1007,44 @@ internal static class ChatCharacterReferencePolicy
             }
         }
         return new StoryClipManifest(1, "verified-ordered-local-clips", "not-run",
-            inputs.ConvertAll(item => item.Receipt).AsReadOnly());
+            inputs.ConvertAll(item => item.Receipt).AsReadOnly()) { LocalSelection = inputs.AsReadOnly() };
+    }
+
+    private static (SceneClipReceipt Receipt, ChatAttachment Attachment) ReadRecordedSceneClip(
+        Conversation chat, long imageLimit, Scene scene, int order)
+    {
+        var (still, stillDigest) = ChooseVideoStill(chat, imageLimit, scene.RevisionId);
+        ChatMessage? render = FindSceneClip(chat, scene.RevisionId, still, stillDigest);
+        if (render == null || render.IsError || render.IsStreaming || render.MediaJobKind != "video"
+            || render.MediaChainVideoPending || render.MediaJobState != ChatMediaJobReconciler.Completed
+            || !Guid.TryParseExact(render.MediaJobId, "N", out _) || !IsDigest(render.CharacterReferenceDigest))
+            throw new StoryClipCheckException("missing", order);
+        ChatAttachment? clip = ExactVideoAttachment(render);
+        if (clip == null) throw new StoryClipCheckException("path", order);
+        return (new SceneClipReceipt(order, scene.Id, scene.RevisionId, render.MediaJobId!, clip.MediaType.ToLowerInvariant(),
+            clip.SizeBytes, render.CharacterReferenceDigest!.ToUpperInvariant(), stillDigest!.ToUpperInvariant()), clip);
+    }
+
+    // Recheck the selected records without opening a second time or claiming current-byte proof.
+    // The local preflight and Core each independently verify the bytes they actually read.
+    internal static bool MatchesStoryExportSelection(Conversation chat, Storyboard before, StoryClipManifest manifest, long imageLimit)
+    {
+        if (before.Scenes.Count == 0 || !MatchesRenderStoryboard(chat, before)
+            || manifest.LocalSelection.Count != before.Scenes.Count || manifest.Clips.Count != before.Scenes.Count)
+            return false;
+        for (int i = 0; i < before.Scenes.Count; i++)
+        {
+            SceneClipInput expected = manifest.LocalSelection[i];
+            try
+            {
+                var (receipt, clip) = ReadRecordedSceneClip(chat, imageLimit, before.Scenes[i], i + 1);
+                if (receipt != expected.Receipt || manifest.Clips[i] != receipt || clip.Id != expected.AttachmentId
+                    || !string.Equals(clip.LocalPath, expected.RecordedPath, StringComparison.Ordinal))
+                    return false;
+            }
+            catch (StoryClipCheckException) { return false; }
+        }
+        return true;
     }
 
     private static async Task VerifyClipAsync(SceneClipInput clip, string managedVideoRoot, CancellationToken ct)

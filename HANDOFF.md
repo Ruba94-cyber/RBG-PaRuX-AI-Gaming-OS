@@ -1,3 +1,15 @@
+## 2026-12-10 -- Keep storyboard export bound to its original clips
+
+- This commit (base `67c6266`) retains the original
+  board and verifies the exact ordered clip provenance
+  before both encoder paths and before adding an
+  output. A superseded result stays unattached; this
+  does not unlink files or rehash completed source media.
+- Five compiled allowlisted inert checks and seven
+  plan contracts passed. The baseline dispatch wiring
+  failed. Three sources parsed cleanly. Windows UI,
+  codecs and encoder timing were NOT RUN.
+
 ## 2026-12-10 -- Align selective review ranges with the previewed result
 
 - This commit (base `1f2e55d`) computes result line
