@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve an Aniki theme when Playnite selection is unknown
+
+- This commit (base `e854b96`) offers owned theme rollback only
+  while the readable Fullscreen configuration selects a different
+  theme. The same profile is sampled again just before moving any
+  files. Unknown or newly active selection leaves the theme,
+  configuration and journal unchanged.
+- Six explicitly named synthetic selection cases, seven existing
+  rollback cases and seven plan contracts passed. One pre-existing
+  fixture nullability warning remains. Playnite, Aniky and native
+  Windows: NOT RUN. The last read is not an atomic native lease.
+
 ## 2026-12-10 -- Require explicit current Core backup restore evidence
 
 - This commit (base `e88f0c4`) treats an empty, partial or

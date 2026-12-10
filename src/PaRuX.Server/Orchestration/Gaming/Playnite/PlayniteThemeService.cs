@@ -286,7 +286,8 @@ internal sealed class PlayniteThemeService
         c.CanRestoreSelection = SameDataFolder(data, st.SelectionDataFolder) &&
             st.SelectedByPaRuX is not null && st.PreviousTheme is not null &&
             string.Equals(selected, st.SelectedByPaRuX, StringComparison.OrdinalIgnoreCase);
-        c.CanRollback = c.Ownership == ComponentOwnership.PARUX_MANAGED && c.Detected && !c.Selected;
+        c.CanRollback = c.Ownership == ComponentOwnership.PARUX_MANAGED && c.Detected
+            && readable && !string.IsNullOrWhiteSpace(selected) && !c.Selected;
 
         var actions = new List<string>();
         if (!c.Detected) { actions.Add("install"); actions.Add("locate"); actions.Add("skip"); }
@@ -662,6 +663,8 @@ internal sealed class PlayniteThemeService
             PlayniteThemeComponentDto c = Detect();
             if (!c.Detected || c.Ownership != ComponentOwnership.PARUX_MANAGED || c.ThemeFolder is null || c.ThemeFolderName is null)
                 return Refused("PaRuX did not install this theme, so PaRuX will not change it.");
+            if (!c.ConfigReadable || string.IsNullOrWhiteSpace(c.SelectedTheme))
+                return Refused("Playnite's active Fullscreen theme could not be verified. Select another theme in Playnite, close Playnite, then retry.");
             if (c.Selected) return Refused("The theme is selected in Playnite. Restore the previous theme first.");
 
             PlayniteThemeStore.State st = _store.Get();
@@ -683,6 +686,11 @@ internal sealed class PlayniteThemeService
             }
             if (PlayniteRunning())
                 return Refused("Playnite was started during rollback preparation; close it and retry.");
+            // A fresh sample reduces the read-to-move gap but is not a lease on Playnite's config.
+            var (readable, selected) = PlayniteThemeConfig.Read(PlayniteThemeConfig.FilePath(c.PlayniteDataFolder!));
+            if (!readable || string.IsNullOrWhiteSpace(selected)
+                || string.Equals(selected, c.ThemeFolderName, StringComparison.OrdinalIgnoreCase))
+                return Refused("Playnite's Fullscreen selection changed or could not be verified; nothing was removed.");
             bool movedManaged = false;
             bool restoredOriginal = false;
             try

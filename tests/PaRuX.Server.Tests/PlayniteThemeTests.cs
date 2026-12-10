@@ -505,6 +505,7 @@ public sealed class PlayniteThemeServiceTests : IDisposable
     [Fact]
     public async Task Replacing_with_consent_keeps_a_backup_and_rollback_puts_the_original_back()
     {
+        WriteConfig("OtherTheme");
         MakeUserTheme();
         byte[] pkg = MakeTheme();
         var (svc, _) = Make(pkg);
@@ -526,6 +527,7 @@ public sealed class PlayniteThemeServiceTests : IDisposable
     [Fact]
     public async Task Reinstalling_a_parux_managed_theme_keeps_the_original_user_backup_for_rollback()
     {
+        WriteConfig("OtherTheme");
         MakeUserTheme("the-original-user-theme");
         byte[] package = MakeTheme();
         var (svc, _) = Make(package);
@@ -567,6 +569,7 @@ public sealed class PlayniteThemeServiceTests : IDisposable
     [Fact]
     public async Task Rollback_refuses_when_the_original_backup_is_missing_instead_of_deleting_the_replacement()
     {
+        WriteConfig("OtherTheme");
         MakeUserTheme("irreplaceable-user-data");
         byte[] package = MakeTheme();
         var (svc, _) = Make(package);
@@ -591,6 +594,7 @@ public sealed class PlayniteThemeServiceTests : IDisposable
     [Fact]
     public async Task Rollback_never_removes_a_theme_when_backup_journal_points_outside_its_profile()
     {
+        WriteConfig("OtherTheme");
         MakeUserTheme("owner-file");
         byte[] package = MakeTheme();
         var (svc, _) = Make(package);
@@ -610,6 +614,7 @@ public sealed class PlayniteThemeServiceTests : IDisposable
     [InlineData(true)]
     public async Task Rollback_failed_ownership_journal_restores_the_files_and_preserves_existing_backups(bool replaceExisting)
     {
+        WriteConfig("OtherTheme");
         if (replaceExisting) MakeUserTheme("original-user-content");
         byte[] package = MakeTheme();
         var (svc, _) = Make(package);
@@ -663,6 +668,7 @@ public sealed class PlayniteThemeServiceTests : IDisposable
     [Fact]
     public async Task Rollback_of_a_fresh_install_removes_only_what_parux_installed_and_never_a_user_theme()
     {
+        WriteConfig("OtherTheme");
         byte[] pkg = MakeTheme();
         var (svc, _) = Make(pkg);
         Assert.Equal("completed", (await Install(svc, Req(pkg))).Stage);
