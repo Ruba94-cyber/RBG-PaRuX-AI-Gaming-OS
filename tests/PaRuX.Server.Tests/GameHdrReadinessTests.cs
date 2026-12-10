@@ -121,6 +121,25 @@ public sealed class GameHdrReadinessTests
         Assert.Null(preferred.Refusal);
     }
 
+    [Theory]
+    [InlineData("require", "tv", false)]
+    [InlineData("prefer", "tv", true)]
+    [InlineData("prefer", null, true)]
+    public void Incomplete_inventory_cannot_confirm_HDR_for_a_remaining_row(string mode, string? display, bool canLaunch)
+    {
+        var complete = Screens(D("tv", "hdr", true, true, primary: true));
+        Assert.Equal("hdr-ready", GameHdrReadinessPolicy.Check(mode, display, complete).Status);
+        var partial = complete with { InventoryIncomplete = true };
+
+        var verdict = GameHdrReadinessPolicy.Check(mode, display, partial);
+
+        Assert.Equal(canLaunch, verdict.MayLaunch);
+        Assert.Equal(canLaunch ? "hdr-preference-not-ready" : "hdr-not-ready", verdict.Status);
+        if (canLaunch) Assert.Null(verdict.Refusal);
+        else Assert.Contains("inventory is incomplete", verdict.Refusal);
+        Assert.Equal("", GameHdrReadinessPolicy.Check("system", display, partial).Status);
+    }
+
     [Fact]
     public void Duplicated_mirrored_target_never_authorizes_a_required_HDR_game()
     {

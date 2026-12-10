@@ -1,3 +1,12 @@
+## 2026-12-10 -- Require complete HDR inventory for per-game readiness
+
+- This commit (base `6cbb94c`) refuses an unverified per-game HDR
+  requirement rather than treating a partial display inventory as
+  ready. Prefer stays advisory and System needs no inventory.
+- Nine named policy checks and seven plan contracts passed. The
+  incomplete-inventory Require case failed on the previous source.
+  Native HDR probe, display changes and actual game launch: NOT RUN.
+
 ## 2026-12-10 -- Audit Corporate runtime lifecycle requests
 
 - This commit (base `8519d8f`) covers eleven exact existing lifecycle

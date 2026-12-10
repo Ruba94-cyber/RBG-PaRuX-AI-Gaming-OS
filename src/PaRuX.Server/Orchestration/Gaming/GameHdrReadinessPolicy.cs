@@ -29,7 +29,9 @@ internal static class GameHdrReadinessPolicy
                 "Choose an exact connected display before requiring HDR for this game.");
 
         GamingDisplayModeDto? selected = null;
-        if (topology?.Supported == true)
+        // A read-only topology can show a normalized row even when aliases
+        // collided or another monitor could not be enumerated.
+        if (topology is { Supported: true, InventoryIncomplete: false })
         {
             if (ConsoleDisplaySelectionPolicy.ValidDisplayId(displayId))
             {
@@ -52,6 +54,8 @@ internal static class GameHdrReadinessPolicy
 
         string reason = selected switch
         {
+            null when topology?.InventoryIncomplete == true =>
+                "The Windows display inventory is incomplete; the selected HDR display could not be verified.",
             null => "The selected HDR display is disconnected or its identity could not be verified.",
             { HdrSupported: false } => "Windows reports that the selected display does not support HDR.",
             { ColorMode: "wcg" } => "The selected display is using WCG, not HDR.",
