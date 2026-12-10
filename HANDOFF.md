@@ -1,3 +1,17 @@
+## 2026-12-10 -- Qualify idle-release VRAM from the observed busy window
+
+- This commit (base `2eb64789`) qualifies total adapter
+  VRAM only when a read from the same NVIDIA adapter is
+  bracketed by the same observed busy UTC stamp. Pre-job,
+  idle-window, terminal and ambiguous samples cannot satisfy
+  the required rise. This is a passive single-job diagnostic,
+  not attribution to the assistant process.
+- Seventeen offline PowerShell fixture checks and seven
+  Release plan contracts passed. The Linux entry point returned
+  NOT RUN with exit 2 before hardware access. No hardware was
+  queried. Native NVIDIA, Windows and actual idle-release
+  measurements remain NOT RUN.
+
 ## 2026-12-10 -- Discard a malformed storyboard selection only by its exact identity
 
 - This commit (base `126875a9`) allows the explicit

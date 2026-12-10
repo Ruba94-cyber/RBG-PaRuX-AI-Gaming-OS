@@ -18,6 +18,30 @@ function Complete-Observation([string]$state, [string]$reason, [int]$code, [hash
     exit $code
 }
 
+function Test-ExactBusyStamp($expected, $observed) {
+    if ($expected -is [datetime]) {
+        return ($observed -is [datetime] -and $expected.Kind -eq [DateTimeKind]::Utc -and
+            $observed.Kind -eq $expected.Kind -and $observed.Ticks -eq $expected.Ticks)
+    }
+    # PowerShell versions that keep ISO timestamps as strings must compare the exact text.
+    if ($expected -isnot [string] -or $observed -isnot [string] -or
+        $expected -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[.]\d{1,7})?Z$') { return $false }
+    $parsed = [datetime]::MinValue
+    return ($observed -ceq $expected -and [datetime]::TryParse(
+        $expected, [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed))
+}
+
+function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $after) {
+    # Total adapter VRAM, not memory attributed to the assistant or a specific process.
+    if ($null -ne $before -and $before.state -ceq 'busy' -and
+        $null -ne $after -and $after.state -ceq 'busy' -and
+        (Test-ExactBusyStamp $busyStamp $before.atUtc) -and (Test-ExactBusyStamp $busyStamp $after.atUtc)) {
+        return [Math]::Max($peak, $used)
+    }
+    return $peak
+}
+
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     Complete-Observation 'NOT RUN' 'native-windows-required' 2
 }
@@ -145,6 +169,7 @@ try {
     Write-Information 'ARMED. Start one local image job through PaRuX now, then leave PaRuX and the GPU idle.' -InformationAction Continue
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $busyAt = $null
+    $busyStamp = $null
     $armedAt = $null
     $armedStamp = $null
     while ($clock.Elapsed.TotalSeconds -lt 1250) {
@@ -154,10 +179,20 @@ try {
         if ($gpu.identity -cne $device -or $gpu.total -ne $total) {
             Complete-Observation 'NOT RUN' 'adapter-changed' 2
         }
-        $peak = [Math]::Max($peak, $gpu.used)
         if ($state.state -ceq 'busy') {
             if ($null -ne $armedAt) { Complete-Observation 'NOT RUN' 'another-media-job-started' 2 }
-            if ($null -eq $busyAt) { $busyAt = $seconds }
+            if ($null -eq $busyAt) {
+                $busyAt = $seconds
+                $busyStamp = $state.atUtc
+            }
+            if (-not (Test-ExactBusyStamp $busyStamp $state.atUtc)) {
+                Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
+            }
+            $afterGpu = Read-IdleStatus
+            if ($afterGpu.state -ceq 'busy' -and -not (Test-ExactBusyStamp $busyStamp $afterGpu.atUtc)) {
+                Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
+            }
+            $peak = Get-ObservedBusyPeak $peak $gpu.used $busyStamp $state $afterGpu
         } elseif ($state.state -ceq 'armed' -and $null -ne $busyAt) {
             if ($null -eq $armedAt) {
                 $armedAt = $seconds
