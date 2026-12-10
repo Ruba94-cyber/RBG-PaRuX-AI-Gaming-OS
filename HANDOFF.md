@@ -1,3 +1,8 @@
+## 2026-12-10 -- Prepare and verify speech video inputs without reading model assets
+
+- This commit (base `3821aa9`) adds a separate input-only speech/video graph preflight and verifier for exact input bytes. It neither reads model assets nor starts a render. An input-only receipt cannot stand in for the original verification and production remains disabled.
+- Seven named input/graph/cross-mode tests and seven plan contracts passed. The helper compiled and its non-Windows no-input guard refused as expected. Actual Windows leases, ComfyUI, inference, speech alignment and GPU headroom: NOT RUN.
+
 ## 2026-12-10 -- Give coding context exact C# use locations from Roslyn
 
 - This commit (base `fe174e5`) adds bounded physical C# use coordinates for exact resolved internal calls and references in the already analyzed snapshot. It does not open files, broaden repository access, start a language server or change existing graph ranking.

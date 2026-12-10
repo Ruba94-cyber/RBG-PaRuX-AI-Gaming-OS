@@ -103,10 +103,22 @@ internal static class Wan14BSpeechValidationGraph
     }
 
     /// <summary>A path-free observation of the exact graph and staged input bytes, not runtime proof.</summary>
-    internal static string InputReceipt(ObservedInputs inputs, ReadOnlySpan<byte> graph)
+    internal static string InputReceipt(ObservedInputs inputs, ReadOnlySpan<byte> graph, bool inputsOnly = false)
     {
         if (graph.Length is < 1 or > 64 * 1024)
             throw new InvalidDataException("A bounded serialized validation graph is required.");
+        if (inputsOnly)
+            return JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                scope = "Isolated sound-to-video input-only preflight",
+                nativeExecution = "NOT RUN",
+                modelAssetVerification = "NOT RUN",
+                graph = Identify(graph),
+                image = inputs.Image,
+                speechWav = inputs.Speech
+            }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
         return JsonSerializer.Serialize(new
         {
             schemaVersion = 1,
@@ -122,7 +134,7 @@ internal static class Wan14BSpeechValidationGraph
     /// observations and only the exact serialized graph from this validation builder.
     /// No runtime, asset pins, signature, or later submission is attested.</summary>
     internal static void VerifyInputReceipt(ObservedInputs inputs, string validationId, string image, string audio,
-        Stream observedGraph, Stream savedReceipt)
+        Stream observedGraph, Stream savedReceipt, bool inputsOnly = false)
     {
         byte[] actual = ReadExactBounded(observedGraph, 1, 64 * 1024);
         byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(PrepareValidationRun(validationId, image, audio),
@@ -138,7 +150,7 @@ internal static class Wan14BSpeechValidationGraph
                 MaxDepth = 4,
                 AllowDuplicateProperties = false
             });
-            using JsonDocument observed = JsonDocument.Parse(InputReceipt(inputs, actual));
+            using JsonDocument observed = JsonDocument.Parse(InputReceipt(inputs, actual, inputsOnly));
             if (!JsonElement.DeepEquals(reported.RootElement, observed.RootElement))
                 throw new InvalidDataException("The saved validation receipt does not match the current graph and input bytes.");
         }

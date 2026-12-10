@@ -9,15 +9,18 @@ if (!NativeWindowsAmd64.IsSupported())
     return 2;
 }
 
-bool verifySpeech = args.Length > 0 && args[0] == "--verify-speech";
+string? mode = args.Length == 0 ? null : args[0];
+bool speechInputsOnly = mode is "--speech-inputs" or "--verify-speech-inputs";
+bool verifySpeech = mode is "--verify-speech" or "--verify-speech-inputs";
 bool customImage = args.Length > 0 && args[0] == "--image-profile";
-bool speech = verifySpeech || (args.Length > 0 && args[0] == "--speech");
+bool speech = verifySpeech || mode is "--speech" or "--speech-inputs";
 if (args.Length != (verifySpeech ? 7 : speech ? 6 : customImage ? 8 : 4))
 {
     Console.Error.WriteLine("Usage: <ComfyUI directory> <existing input image basename> <validation id> <new output JSON path>");
     Console.Error.WriteLine("  or: --speech <ComfyUI directory> <existing input image basename> <existing input WAV basename> <validation id> <new output JSON path>");
     Console.Error.WriteLine("  or: --verify-speech <ComfyUI directory> <start image basename> <input WAV basename> <validation id> <existing graph JSON> <saved receipt JSON>");
     Console.Error.WriteLine("  or: --image-profile <ComfyUI directory> <start image basename> <validation id> <new output JSON path> <width> <height> <frames>");
+    Console.Error.WriteLine("  or: use --speech-inputs / --verify-speech-inputs for input-only preparation / review (no model asset approval).");
     return 2;
 }
 
@@ -64,8 +67,10 @@ try
         files.Add(graph);
         FileStream receipt = OpenLeased(OrdinaryLocalPath(args[6], directory: false));
         files.Add(receipt);
-        Wan14BSpeechValidationGraph.VerifyInputReceipt(speechInputs!, args[4], imageName, args[3], graph, receipt);
-        Console.WriteLine("PASS: saved receipt matches the exact validation graph and staged image and speech bytes. No render was started.");
+        Wan14BSpeechValidationGraph.VerifyInputReceipt(speechInputs!, args[4], imageName, args[3], graph, receipt, inputsOnly: speechInputsOnly);
+        Console.WriteLine(speechInputsOnly
+            ? "PASS: exact input-only receipt and graph match. No model assets or rendering were checked."
+            : "PASS: saved receipt matches the exact validation graph and staged image and speech bytes. No render was started.");
         return 0;
     }
 
@@ -79,7 +84,7 @@ try
 
     // The alternate profile is input/graph preflight only; it is useful before
     // acquiring any model assets and supplies no asset-admission evidence.
-    if (!customImage)
+    if (!customImage && !speechInputsOnly)
     {
         var expectedAssets = speech ? Wan14BSpeechValidationGraph.ExpectedAssets : Wan14BImageValidationGraph.ExpectedAssets;
         foreach (var asset in expectedAssets)
@@ -94,7 +99,7 @@ try
     }
 
     string? inputReceipt = speechInputs is null
-        ? imageReceipt : Wan14BSpeechValidationGraph.InputReceipt(speechInputs, exactGraph!);
+        ? imageReceipt : Wan14BSpeechValidationGraph.InputReceipt(speechInputs, exactGraph!, inputsOnly: speechInputsOnly);
 
     temporary = Path.Combine(parent, (speech ? ".parux-s2v-validation-" : ".parux-i2v-validation-")
         + Guid.NewGuid().ToString("N") + ".json");
@@ -109,7 +114,9 @@ try
     temporary = null;
     Console.WriteLine(customImage
         ? "PASS: prepared a bounded image profile. Model assets and native execution were not checked."
-        : "PASS: verified inputs and generated a bounded validation graph. No render was started.");
+        : speechInputsOnly
+            ? "PASS: prepared exact sound-to-video inputs and graph only. Model assets and native execution were not checked."
+            : "PASS: verified inputs and generated a bounded validation graph. No render was started.");
     if (inputReceipt is not null) Console.WriteLine(inputReceipt);
     return 0;
 }
@@ -118,6 +125,8 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or I
     // Do not echo paths or arbitrary exception content into a release-validation report.
     Console.Error.WriteLine(verifySpeech
         ? "BLOCKED: the saved receipt could not be verified against the exact local graph and media inputs."
+        : speechInputsOnly
+            ? "BLOCKED: the input-only speech graph was not written. Check both local inputs and the new output path."
         : customImage
             ? "BLOCKED: the image profile was not written. Check dimensions, the local image and the new output path."
             : "BLOCKED: the validation graph was not written. Check exact local asset pins, media inputs and the new output path.");
