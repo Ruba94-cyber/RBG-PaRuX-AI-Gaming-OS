@@ -689,6 +689,7 @@ internal sealed class StreamingMcpToolLoop
         private readonly ExplicitUsageSnapshot _terminalUsage = new();
         private readonly ExplicitUsageSnapshot _mixedUsage = new();
         private ChatTokenUsage? _reportedTimings;
+        private int? _timingCache;
         private bool _cacheTimingConflict;
         private bool _invalidAccounting;
 
@@ -704,23 +705,55 @@ internal sealed class StreamingMcpToolLoop
                 var phase = frame["choices"] is JsonArray { Count: > 0 } ? _mixedUsage : _terminalUsage;
                 phase.Capture(usage);
             }
-            if (frame["timings"] is JsonObject timings &&
-                ChatTokenUsageParser.TryParse(new JsonObject { ["timings"] = timings.DeepClone() }.ToJsonString()) is { } rates)
+            if (frame["timings"] is JsonObject timings)
             {
-                if (_reportedTimings?.CachedPromptTokens is int priorCache &&
-                    rates.CachedPromptTokens is int newCache && priorCache != newCache)
-                    _cacheTimingConflict = true;
-                _reportedTimings = ChatTokenUsageParser.Merge(_reportedTimings, rates);
+                // A malformed cache field is not equivalent to an absent one.
+                var timingEvidence = (JsonObject)timings.DeepClone();
+                if (timings.TryGetPropertyValue("cache_n", out JsonNode? cacheNode))
+                {
+                    if (cacheNode is not JsonValue value || !value.TryGetValue(out int cache) || cache < 0)
+                    {
+                        _cacheTimingConflict = true;
+                        timingEvidence.Remove("cache_n");
+                        // Without a trustworthy cached prefix, prompt_n alone
+                        // does not measure the total prompt.
+                        timingEvidence.Remove("prompt_n");
+                    }
+                    else if (_timingCache is int prior && prior != cache)
+                        _cacheTimingConflict = true;
+                    else
+                        _timingCache = cache;
+                }
+
+                // The shared parser emits rates and directional counts; a
+                // standalone cache count can still constrain this round.
+                if (ChatTokenUsageParser.TryParse(new JsonObject { ["timings"] = timingEvidence }.ToJsonString()) is { } rates)
+                    _reportedTimings = ChatTokenUsageParser.Merge(_reportedTimings, rates);
             }
+            else if (frame["timings"] is not null)
+                _cacheTimingConflict = true;
         }
 
         public ChatTokenUsage? GetUsage()
         {
-            ChatTokenUsage? usage = (_terminalUsage.Observed ? _terminalUsage : _mixedUsage).ApplyTo(_reportedTimings);
+            var snapshot = _terminalUsage.Observed ? _terminalUsage : _mixedUsage;
+            ChatTokenUsage? usage = snapshot.ApplyTo(_reportedTimings);
             if (usage == null) return null;
             if (_invalidAccounting)
                 return usage with { PromptTokens = null, CompletionTokens = null, CachedPromptTokens = null };
-            return _cacheTimingConflict ? usage with { CachedPromptTokens = null } : usage;
+
+            // Validate each round before summing: another round's larger
+            // prompt cannot make an out-of-range count look plausible.
+            int? timingCache = _timingCache;
+            int? explicitCache = snapshot.Cache;
+            int? cache = explicitCache ?? timingCache;
+            if (_cacheTimingConflict || _terminalUsage.CacheInvalid || snapshot.CacheInvalid
+                || (_terminalUsage.Observed && (_mixedUsage.CacheInvalid
+                    || (_mixedUsage.Cache is int mixed && cache is int selected && mixed != selected)))
+                || (explicitCache is int stated && timingCache is int measured && stated != measured)
+                || usage.PromptTokens is not int prompt || cache > prompt)
+                cache = null;
+            return usage with { CachedPromptTokens = cache };
         }
 
         private sealed class ExplicitUsageSnapshot
@@ -730,6 +763,9 @@ internal sealed class StreamingMcpToolLoop
             private bool _invalid;
 
             public bool Observed => _invalid || _reportedUsage is not null || _reportedTotal.HasValue;
+            public int? Cache { get; private set; }
+            public bool CacheInvalid => _invalid || _cacheInvalid;
+            private bool _cacheInvalid;
 
             public void Capture(JsonNode node)
             {
@@ -747,6 +783,8 @@ internal sealed class StreamingMcpToolLoop
                         _invalid = true;
                         return;
                     }
+
+                    CaptureCache(usage, prompt);
 
                     prompt ??= _reportedUsage?.PromptTokens;
                     completion ??= _reportedUsage?.CompletionTokens;
@@ -766,6 +804,18 @@ internal sealed class StreamingMcpToolLoop
                 {
                     _invalid = true;
                 }
+            }
+
+            private void CaptureCache(JsonObject usage, int? sameFramePrompt)
+            {
+                if (_cacheInvalid || !usage.TryGetPropertyValue("prompt_tokens_details", out JsonNode? node))
+                    return;
+                if (node is not JsonObject details || !TryReadCount(details, "cached_tokens", out int? cache)
+                    || (cache is int count && (sameFramePrompt is not int prompt || count > prompt
+                        || Conflicts(Cache, count))))
+                    _cacheInvalid = true;
+                else if (cache.HasValue)
+                    Cache = cache;
             }
 
             private static bool Conflicts(int? first, int? second) => first.HasValue && second.HasValue && first != second;

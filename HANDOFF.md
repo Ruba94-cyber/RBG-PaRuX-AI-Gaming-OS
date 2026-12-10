@@ -1,3 +1,17 @@
+## 2026-12-10 -- Verify MCP prompt-cache counts before aggregation
+
+- This commit (base `698ae808`) accepts an explicit
+  prompt-cache count only with a valid prompt count in the same
+  provider frame. Standalone timing-cache evidence is tracked
+  separately, including explicit zero. A missing, conflicting or
+  impossible cache count in one required round cannot become a
+  valid aggregate. Independent counts and rates are retained.
+  Tool execution, transport and provider routing are unchanged.
+- 118 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. A source-linked synthetic
+  loopback MCP suite passed 66 cases. No real provider or tool
+  was used, and native Windows/provider parity remains NOT RUN.
+
 ## 2026-12-10 -- Avoid an unused README request during licence preview
 
 - This commit (base `1a41b7d9`) reads publisher metadata

@@ -392,6 +392,156 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
         Assert.Single(h.Frames, f => f.Text.Trim() == "data: [DONE]");
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    public async Task Explicit_cache_bound_to_same_frame_prompt_uses_existing_cache_field(int cached)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, UsageWithCache(10, cached)),
+            new Step(0, "data: {\"choices\":[],\"timings\":{\"predicted_per_second\":20}}"),
+            new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(10, frame["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(3, frame["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(cached, frame["timings"]!["cache_n"]!.GetValue<int>());
+        Assert.Equal(20.0, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(h.ToolInvocations);
+    }
+
+    [Theory]
+    [InlineData("""{"prompt_tokens_details":{"cached_tokens":4}}""", 4)]
+    [InlineData("""{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":-1}}""", 4)]
+    [InlineData("""{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":null}}""", 4)]
+    [InlineData("""{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":1.5}}""", 4)]
+    [InlineData("""{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":"4"}}""", 4)]
+    [InlineData("""{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":15}}""", 4)]
+    [InlineData("""{"prompt_tokens":10,"prompt_tokens_details":[]}""", 4)]
+    [InlineData("""{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":4}}""", 3)]
+    public async Task Unbound_malformed_or_conflicting_explicit_cache_does_not_replace_valid_metrics(
+        string extraUsage, int timingCache)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, Usage(10, 3)),
+            new Step(0, "data: {\"choices\":[],\"usage\":" + extraUsage + "}"),
+            new Step(0, Timings(10 - timingCache, timingCache, 3)),
+            new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(13, frame["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Null(frame["timings"]!["cache_n"]);
+        Assert.Equal(20.0, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(h.ToolInvocations);
+    }
+
+    [Theory]
+    [InlineData(null, false, 0, 0)]
+    [InlineData(null, false, 4, 4)]
+    [InlineData(null, false, 11, null)]
+    [InlineData(4, false, 4, 4)]
+    [InlineData(4, false, 3, null)]
+    [InlineData(4, true, 3, null)]
+    public async Task Standalone_timing_cache_contributes_or_conflicts_without_other_timing_fields(
+        int? firstCache, bool firstIsTiming, int standaloneCache, int? expected)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, firstCache is int count && !firstIsTiming ? UsageWithCache(10, count) : Usage(10, 3)),
+            new Step(0, firstCache is int measured && firstIsTiming ? Timings(10 - measured, measured, 3)
+                : "data: {\"choices\":[],\"timings\":{\"predicted_per_second\":20}}"),
+            new Step(0, "data: {\"choices\":[],\"timings\":{\"cache_n\":" + standaloneCache + "}}"),
+            new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(13, frame["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Equal(expected, frame["timings"]!["cache_n"]?.GetValue<int>());
+        Assert.Equal(20.0, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(h.ToolInvocations);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("-1")]
+    [InlineData("1.5")]
+    public async Task Malformed_timing_cache_does_not_fall_back_to_explicit_cache(string timingCache)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, UsageWithCache(10, 4)),
+            new Step(0, "data: {\"choices\":[],\"timings\":{\"cache_n\":" + timingCache
+                + ",\"predicted_per_second\":20}}"),
+            new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(13, frame["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Null(frame["timings"]!["cache_n"]);
+        Assert.Equal(20.0, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(h.ToolInvocations);
+    }
+
+    [Theory]
+    [InlineData(4, false, 5)]
+    [InlineData(0, false, 1)]
+    [InlineData(null, false, null)]
+    [InlineData(15, false, null)]
+    [InlineData(15, true, null)]
+    public async Task Cumulative_cache_requires_exact_evidence_bounded_to_each_round(
+        int? firstCache, bool firstIsTiming, int? expected)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, ToolDelta(0, "a", "lookup", "{}")), new Step(0, Finish("tool_calls")),
+            new Step(0, firstCache is int count && !firstIsTiming ? UsageWithCache(10, count) : Usage(10, 3)),
+            new Step(0, firstIsTiming && firstCache is int measured ? Timings(0, measured, 3) : Usage(10, 3)),
+            new Step(0, "data: [DONE]")
+        });
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, UsageWithCache(100, 1)), new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(110, frame["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(6, frame["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(116, frame["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Equal(expected, frame["timings"]?["cache_n"]?.GetValue<int>());
+        Assert.Null(frame["timings"]?["predicted_per_second"]);
+        Assert.Single(h.ToolInvocations); // In-memory fake, not a real tool.
+    }
+
+    private static string UsageWithCache(int prompt, int cached) =>
+        "data: " + new JsonObject
+        {
+            ["choices"] = new JsonArray(),
+            ["usage"] = new JsonObject
+            {
+                ["prompt_tokens"] = prompt, ["completion_tokens"] = 3,
+                ["prompt_tokens_details"] = new JsonObject { ["cached_tokens"] = cached }
+            }
+        }.ToJsonString();
+
     [Fact]
     public async Task Cached_count_larger_than_explicit_prompt_is_not_shown_as_cache_usage()
     {
