@@ -37,6 +37,8 @@ namespace PaRuX.Services
         private const int MaximumReviewHunks = 500;
         private const int MaximumPreviewCharacters = 32_000;
 
+        internal const string NoFinalNewline = @"\ No newline at end of file";
+
         public static IReadOnlyList<CodingReviewHunk> Parse(string? unifiedDiff)
         {
             if (string.IsNullOrWhiteSpace(unifiedDiff)) return Array.Empty<CodingReviewHunk>();
@@ -141,16 +143,18 @@ namespace PaRuX.Services
                 while (i + 1 < lines.Length)
                 {
                     string next = lines[i + 1];
+                    if (next == NoFinalNewline)
+                    {
+                        if (body.Count == 0 || body[^1] == NoFinalNewline)
+                            throw new FormatException("A final-newline marker must follow its exact diff line.");
+                        body.Add(next);
+                        i++;
+                        continue;
+                    }
                     // A deleted line can start "--- " and an added line can start "+++ ".
                     // Treat them as body until the declared counts are satisfied.
                     if (oldLines == oldCount && newLines == newCount)
                     {
-                        if (next.StartsWith("\\ No newline at end of file", StringComparison.Ordinal))
-                        {
-                            body.Add(next);
-                            i++;
-                            continue;
-                        }
                         if (next.Length == 0 || next.StartsWith("@@ ", StringComparison.Ordinal)
                             || next.StartsWith("diff --git ", StringComparison.Ordinal)
                             || next.StartsWith("--- ", StringComparison.Ordinal)
@@ -234,14 +238,22 @@ namespace PaRuX.Services
                     $"#{index + 1}  @@ -{hunk.OldStart},{hunk.OldCount} +{resultStart},{hunk.NewCount} @@");
                 acceptedDelta += (long)hunk.NewCount - hunk.OldCount;
                 bool hasChange = false;
+                bool previousWasChanged = false;
                 ReadOnlySpan<char> remaining = hunk.Text.AsSpan();
                 while (!remaining.IsEmpty)
                 {
                     int newline = remaining.IndexOf('\n');
                     ReadOnlySpan<char> line = newline < 0 ? remaining : remaining[..newline];
                     remaining = newline < 0 ? default : remaining[(newline + 1)..];
+                    if (line.SequenceEqual(NoFinalNewline))
+                    {
+                        if (previousWasChanged) body.Append('\n').Append(NoFinalNewline);
+                        previousWasChanged = false;
+                        continue;
+                    }
                     if (line.IsEmpty || line[0] is not (' ' or '+' or '-')) return null;
-                    if (line[0] == ' ') continue;
+                    previousWasChanged = line[0] is '+' or '-';
+                    if (!previousWasChanged) continue;
                     body.Append('\n');
                     if (!TryAppendVisibleLine(body, line, leadingMarkers: 1)) return null;
                     hasChange = true;
@@ -274,6 +286,12 @@ namespace PaRuX.Services
                     int newline = remaining.IndexOf('\n');
                     ReadOnlySpan<char> line = newline < 0 ? remaining : remaining[..newline];
                     remaining = newline < 0 ? default : remaining[(newline + 1)..];
+                    if (line.SequenceEqual(NoFinalNewline))
+                    {
+                        display.Append(NoFinalNewline);
+                        if (newline >= 0) display.Append('\n');
+                        continue;
+                    }
                     if (line.IsEmpty || line[0] is not (' ' or '+' or '-')
                         || !TryAppendVisibleLine(display, line, leadingMarkers: 1))
                         return null;

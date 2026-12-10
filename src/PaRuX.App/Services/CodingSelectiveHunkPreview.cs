@@ -65,56 +65,84 @@ namespace PaRuX.Services
 
             bool trailingNewline = originalText.EndsWith("\n", StringComparison.Ordinal);
             string normalized = originalText.Replace("\r\n", "\n", StringComparison.Ordinal);
-            var originalLines = normalized.Length == 0
-                ? new List<string>() : normalized.Split('\n').ToList();
-            if (trailingNewline) originalLines.RemoveAt(originalLines.Count - 1);
+            string[] contents = normalized.Length == 0 ? [] : normalized.Split('\n');
+            int originalCount = trailingNewline ? contents.Length - 1 : contents.Length;
+            var originalLines = new Line[originalCount];
+            for (int j = 0; j < originalCount; j++)
+                originalLines[j] = new(contents[j], j < originalCount - 1 || trailingNewline);
 
-            var output = new List<string>();
+            var output = new List<Line>();
             var accepted = new HashSet<string>(plan.Accepted.Select(h => h.Id), StringComparer.Ordinal);
             int cursor = 0;
-            foreach (CodingReviewHunk hunk in hunks)
+            for (int hunkIndex = 0; hunkIndex < hunks.Count; hunkIndex++)
             {
-                if (hunk.OldStart < 0 || hunk.OldCount < 0 || hunk.NewCount < 0
-                    || hunk.Text.Contains("\\ No newline at end of file", StringComparison.Ordinal))
-                    return Refuse("Unsupported hunk or missing final-newline marker.");
-                var expected = new List<string>();
-                var replacement = new List<string>();
+                CodingReviewHunk hunk = hunks[hunkIndex];
+                if (hunk.OldStart < 0 || hunk.OldCount < 0 || hunk.NewCount < 0)
+                    return Refuse("Unsupported hunk range.");
+                int start = hunk.OldCount == 0 ? hunk.OldStart : hunk.OldStart - 1;
+                if (start < cursor || start > originalCount || hunk.OldCount > originalCount - start)
+                    return Refuse("Overlapping or out-of-range hunks.");
+
+                var expected = new List<Line>();
+                var replacement = new List<Line>();
+                char previous = '\0';
                 foreach (string line in hunk.Text.Split('\n'))
                 {
+                    if (line == CodingHunkReviewPlanner.NoFinalNewline)
+                    {
+                        if (previous == '\0') return Refuse("Detached final-newline marker.");
+                        if ((previous is ' ' or '-' ? expected[^1] : replacement[^1]).Text.Length == 0)
+                            return Refuse("An empty unterminated line cannot be represented.");
+                        if (previous is ' ' or '-') expected[^1] = expected[^1] with { Terminated = false };
+                        if (previous is ' ' or '+') replacement[^1] = replacement[^1] with { Terminated = false };
+                        previous = '\0';
+                        continue;
+                    }
                     if (line.Length == 0) return Refuse("Malformed hunk body.");
-                    string text = line.Substring(1);
+                    Line entry = new(line.Substring(1), true);
                     switch (line[0])
                     {
-                        case ' ': expected.Add(text); replacement.Add(text); break;
-                        case '-': expected.Add(text); break;
-                        case '+': replacement.Add(text); break;
+                        case ' ': expected.Add(entry); replacement.Add(entry); break;
+                        case '-': expected.Add(entry); break;
+                        case '+': replacement.Add(entry); break;
                         default: return Refuse("Unsupported diff operation.");
                     }
+                    previous = line[0];
                 }
                 if (expected.Count != hunk.OldCount || replacement.Count != hunk.NewCount)
                     return Refuse("Hunk line counts are inconsistent.");
-                int start = hunk.OldCount == 0 ? hunk.OldStart : hunk.OldStart - 1;
-                if (start < cursor || start > originalLines.Count
-                    || hunk.OldCount > originalLines.Count - start)
-                    return Refuse("Overlapping or out-of-range hunks.");
                 for (int j = 0; j < expected.Count; j++)
-                    if (!string.Equals(originalLines[start + j], expected[j], StringComparison.Ordinal))
+                    if (originalLines[start + j] != expected[j])
                         return Refuse("File changed since the diff was prepared; refresh the review.");
+
+                int end = start + hunk.OldCount;
+                for (int j = 0; j < replacement.Count; j++)
+                    if (!replacement[j].Terminated &&
+                        (j != replacement.Count - 1 || end != originalCount || hunkIndex != hunks.Count - 1))
+                        return Refuse("A missing final newline cannot precede other result lines.");
 
                 output.AddRange(originalLines.Skip(cursor).Take(start - cursor));
                 output.AddRange(accepted.Contains(hunk.Id) ? replacement : expected);
-                cursor = start + hunk.OldCount;
+                cursor = end;
             }
             output.AddRange(originalLines.Skip(cursor));
+            var candidateText = new StringBuilder();
+            for (int j = 0; j < output.Count; j++)
+            {
+                if (!output[j].Terminated && j != output.Count - 1)
+                    return Refuse("A missing final newline cannot precede other result lines.");
+                candidateText.Append(output[j].Text);
+                if (output[j].Terminated) candidateText.Append(newline);
+            }
 
-            string candidate = output.Count == 0
-                ? string.Empty
-                : string.Join(newline, output) + (trailingNewline ? newline : string.Empty);
+            string candidate = candidateText.ToString();
             if (candidate.Length > MaximumSourceCharacters * 2)
                 return Refuse("Result exceeds the preview size limit.");
             return new(true, candidate, preimage, Hash(candidate),
                 "Preview only. Re-check the source hash and approval before a transactional write.");
         }
+
+        private readonly record struct Line(string Text, bool Terminated);
 
         // A reconstruction uses one delimiter. Do not normalize untouched
         // lines of a mixed file as a side effect of accepting a single hunk.

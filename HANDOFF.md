@@ -1,3 +1,17 @@
+## 2026-12-10 -- Support exact terminal newline changes in selective review
+
+- This commit (base `b02111c`) recognizes Git's exact
+  terminal newline markers and reconstructs text with
+  explicit line termination. The picker and final review
+  show changed-line markers. Rejecting that hunk preserves
+  original bytes. Mixed line endings and invalid markers
+  still refuse. Write authority and the multi-repo gate
+  are unchanged.
+- Thirteen explicitly named managed checks and seven
+  plan contracts passed. The baseline refused a normal
+  newline-only diff. Four sources parsed. Native WinUI,
+  apply and recovery were NOT RUN.
+
 ## 2026-12-10 -- Preserve exact external provider cache counts
 
 - This commit (base `2f241e2`) forwards only a verified

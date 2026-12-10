@@ -400,7 +400,7 @@ public sealed class CodingHunkReviewPlannerTests
     }
 
     [Fact]
-    public void Preview_fails_closed_for_stale_source_unreviewed_hunks_and_no_newline_markers()
+    public void Preview_fails_closed_for_stale_source_unreviewed_hunks_and_missing_preimage_eof_marker()
     {
         var hunks = CodingHunkReviewPlanner.Parse(Diff);
         Assert.False(CodingSelectiveHunkPreview.Create("src/demo.cs",
