@@ -260,16 +260,11 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
             await input.WriteLineAsync(command.AsMemory(), cancellationToken).ConfigureAwait(false);
             await input.FlushAsync(cancellationToken).ConfigureAwait(false);
 
-            WindowsMlGenAiWorkerEvent evt = await events.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-            if (evt.Type == "error")
+            return await ReadFlushedPromptCountAsync(requestId, events.Reader, warmCancellation =>
             {
                 protocolSynchronized = true;
-                throw new InvalidOperationException(evt.Error ?? "Windows ML prompt counting failed.");
-            }
-            if (evt.Type != "prompt_count" || evt.PromptTokens <= 0)
-                throw new InvalidDataException("Windows ML worker did not return a valid prompt_count terminal.");
-            protocolSynchronized = true;
-            return evt.PromptTokens;
+                if (warmCancellation) Interlocked.Increment(ref _warmCancellations);
+            }, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -285,6 +280,57 @@ public sealed class WindowsMlGenAiLocalInferenceEngine : ILocalInferenceEngine, 
             finally { _generationGate.Release(); }
         }
     }
+
+    // Only enter after the count command was written and flushed. Counting is synchronous
+    // in the worker: do not send a cancel command which could outlive its response.
+    internal static async Task<int> ReadFlushedPromptCountAsync(
+        string requestId,
+        ChannelReader<WindowsMlGenAiWorkerEvent> events,
+        Action<bool> markSynchronized,
+        CancellationToken cancellationToken,
+        TimeSpan? drainTimeout = null)
+    {
+        WindowsMlGenAiWorkerEvent? evt = null;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            evt = await events.ReadAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // A ready read may already have consumed the event despite caller cancellation.
+            // Only drain if it did not, and never skip a contradictory first frame.
+            using var drain = new CancellationTokenSource(drainTimeout ?? CancellationDrainTimeout);
+            if (evt is null)
+            {
+                try { evt = await events.ReadAsync(drain.Token).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException or ChannelClosedException)
+                {
+                    // The owner will reset the worker if synchronization was not recovered.
+                }
+            }
+
+            if (IsExactPromptCountTerminal(evt, requestId))
+                markSynchronized(true);
+            throw;
+        }
+
+        if (!IsExactPromptCountTerminal(evt, requestId))
+            throw new InvalidDataException("Windows ML worker did not return a valid prompt_count terminal.");
+
+        markSynchronized(false);
+        if (evt.Type == "error")
+            throw new InvalidOperationException(evt.Error ?? "Windows ML prompt counting failed.");
+        return evt.PromptTokens;
+    }
+
+    private static bool IsExactPromptCountTerminal(
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] WindowsMlGenAiWorkerEvent? evt,
+        string requestId) =>
+        evt is not null
+        && string.Equals(evt.Id, requestId, StringComparison.Ordinal)
+        && (evt.Type == "error" || (evt.Type == "prompt_count" && evt.PromptTokens > 0));
 
     /// <summary>True when the resident model's chat template exposes a verified thinking toggle.
     /// Models without one are still served, but only for requests that do not demand thinking=false.</summary>

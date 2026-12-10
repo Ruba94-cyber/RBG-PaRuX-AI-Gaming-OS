@@ -1,3 +1,16 @@
+## 2026-12-10 -- Preserve a synchronized Windows ML count worker on cancellation
+
+- This commit (base `011e13f5`) passively observes at most
+  one exact terminal after a fully flushed token-count command,
+  under a separate bounded drain. The cancelled caller receives
+  no count. Ambiguity still closes the worker, and no generation
+  cancel command is sent for synchronous counting.
+- 78 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts and inert worker
+  integration. Eighteen linked channel tests and two C# syntax
+  parses passed. Real Windows ML, NPU and Gaming interaction
+  remain NOT RUN.
+
 ## 2026-12-10 -- Retain quarantined archive ingress until the exact read settles
 
 - This commit (base `4ebe3a4e`) defers disposal of the
