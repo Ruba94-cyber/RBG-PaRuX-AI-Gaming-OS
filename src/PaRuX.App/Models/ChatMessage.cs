@@ -74,6 +74,7 @@ namespace PaRuX.Models
 
         /// <summary>Exact local move event targeted by an undo, not shown in the chat bubble.</summary>
         public string? CharacterStoryMoveId { get; set; }
+        public StorySceneSwapReceipt? CharacterStorySwap { get; set; }
 
         /// <summary>Exact previous full revision explicitly retaining its still lineage after a motion-only edit.</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -263,4 +264,6 @@ namespace PaRuX.Models
             }
         }
     }
+    public sealed record StorySceneSwapReceipt(int FirstPosition, int SecondPosition,
+        string FirstRevision, string SecondSceneId, string SecondRevision);
 }

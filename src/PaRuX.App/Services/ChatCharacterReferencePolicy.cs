@@ -100,6 +100,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
         if (TryStoryboardDuplicateFollowUp(trimmed) is { } duplicate) return (Story, duplicate);
         if (TryStoryboardSceneTitleFollowUp(trimmed) is { } sceneTitle) return (Story, sceneTitle);
+        if (TrySceneSwapFollowUp(trimmed) is { } swap) return (Story, swap);
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
@@ -270,6 +271,21 @@ internal static class ChatCharacterReferencePolicy
     private static readonly Regex MoveSceneFollowUp = new(
         @"^(?:move storyboard scene (?<source>[0-9]{1,2}) to position (?<destination>[0-9]{1,2})|sposta la scena (?<source>[0-9]{1,2}) dello storyboard in posizione (?<destination>[0-9]{1,2}))$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SwapScenesFollowUp = new(
+        @"^(?:swap storyboard scenes (?<a>[0-9]{1,2}) and (?<b>[0-9]{1,2})|scambia le scene (?<a>[0-9]{1,2}) e (?<b>[0-9]{1,2}) dello storyboard)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? TrySceneSwapFollowUp(string text)
+    {
+        if (text.Length > 96 || text.Any(char.IsControl)) return null;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        Match swap = SwapScenesFollowUp.Match(text);
+        if (!swap.Success) return null;
+        return TrySceneNumber(swap.Groups["a"].Value, out int a)
+            && TrySceneNumber(swap.Groups["b"].Value, out int b) && a != b
+            ? FormattableString.Invariant($"swap {a} {b}") : "invalid";
+    }
 
     private static readonly Regex EditSceneFollowUp = new(
         @"^(?:edit storyboard scene (?<number>[0-9]{1,2})|modifica la scena (?<number>[0-9]{1,2}) dello storyboard):(?<fields>.+)$",
@@ -633,7 +649,7 @@ internal static class ChatCharacterReferencePolicy
         return default;
     }
     internal sealed record RemovedScene(Scene Scene, int Index, string RemovalId);
-    internal sealed record MovedScene(Scene Scene, int PreviousIndex, int NewIndex, string MoveId);
+    internal sealed record MovedScene(Scene Scene, int PreviousIndex, int NewIndex, string MoveId, Scene? SwapPartner = null);
     internal sealed record Storyboard(string Title, string? ScopeId, IReadOnlyList<Scene> Scenes)
     {
         internal RemovedScene? UndoRemoval { get; init; }
@@ -657,7 +673,7 @@ internal static class ChatCharacterReferencePolicy
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command == "duplicate" && !input.Any(char.IsControl) && TrySceneNumber(value, out int duplicate))
             return new(command, string.Empty, duplicate);
-        if (command is "edit" or "move" or "rename-scene" or "edit-still" or "edit-motion" or "narration-copy")
+        if (command is "edit" or "move" or "rename-scene" or "edit-still" or "edit-motion" or "narration-copy" or "swap")
         {
             string[] args = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
             if (args.Length != 2 || !TrySceneNumber(args[0], out int source))
@@ -670,7 +686,7 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, args[1], source);
             if (command == "move" && TrySceneNumber(args[1].Trim(), out int destination))
                 return new("move", string.Empty, source, destination);
-            if (command == "narration-copy" && !input.Any(char.IsControl)
+            if ((command is "narration-copy" or "swap") && !input.Any(char.IsControl)
                 && TrySceneNumber(args[1], out int other) && source != other)
                 return new(command, string.Empty, source, other);
             return new("invalid", string.Empty);
@@ -790,10 +806,16 @@ internal static class ChatCharacterReferencePolicy
                     && message.CharacterStoryScopeId == scopeId && message.CharacterStoryMoveId == moved.MoveId
                     && message.CharacterStorySceneId == moved.Scene.Id && moved.NewIndex < scenes.Count
                     && moved.PreviousIndex < scenes.Count && scenes[moved.NewIndex] == moved.Scene
+                    && (moved.SwapPartner is null || scenes[moved.PreviousIndex] == moved.SwapPartner)
                     && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId) && ids.Add(message.MessageId!))
                 {
-                    scenes.RemoveAt(moved.NewIndex);
-                    scenes.Insert(moved.PreviousIndex, moved.Scene);
+                    if (moved.SwapPartner is { } partner)
+                        (scenes[moved.PreviousIndex], scenes[moved.NewIndex]) = (moved.Scene, partner);
+                    else
+                    {
+                        scenes.RemoveAt(moved.NewIndex);
+                        scenes.Insert(moved.PreviousIndex, moved.Scene);
+                    }
                     moved = null;
                 }
                 continue;
@@ -816,6 +838,19 @@ internal static class ChatCharacterReferencePolicy
             }
 
             Scene current = scenes[index];
+            if (message.CharacterReferenceAction == StoryMove && message.CharacterStorySwap is { } swap)
+            {
+                if (LocalStoryboardRenderArchive.IsCanonicalId(scopeId) && message.CharacterStoryScopeId == scopeId
+                    && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId)
+                    && TryMatchSceneSwap(swap, scenes, index, current, out int other) && ids.Add(message.MessageId!))
+                {
+                    Scene partner = scenes[other];
+                    (scenes[index], scenes[other]) = (partner, current);
+                    removed = null;
+                    moved = new MovedScene(current, index, other, message.MessageId!, partner);
+                }
+                continue;
+            }
             // Legacy move records did not store their scope. New moves must match the current board.
             if (message.CharacterReferenceAction == StoryMove
                 && (message.CharacterStoryScopeId == null || (scopeId != null && message.CharacterStoryScopeId == scopeId))
@@ -861,6 +896,39 @@ internal static class ChatCharacterReferencePolicy
             }
         }
         return title == null ? null : new Storyboard(title, scopeId, scenes) { UndoRemoval = removed, UndoMove = moved };
+    }
+
+    // A single history marker binds both reviewed positions, identities and revisions.
+    // Replayed or reordered histories cannot silently substitute a different scene.
+    internal static (StoryboardChangeAdmission Admission, StorySceneSwapReceipt? Receipt) PrepareSceneSwap(
+        Conversation chat, Storyboard board, int first, int second, ChatAttachment? pin, string? digest,
+        StoryRenderResumeTicket? resume)
+    {
+        var admission = AdmitIdleStoryboardChange(chat, board, pin, digest, resume);
+        return (admission, admission == StoryboardChangeAdmission.Allowed ? MakeSceneSwapReceipt(board, first, second) : null);
+    }
+
+    private static StorySceneSwapReceipt? MakeSceneSwapReceipt(Storyboard board, int first, int second)
+    {
+        if (first == second || NumberedScene(board, first) is not { } a || NumberedScene(board, second) is not { } b
+            || !LocalStoryboardRenderArchive.IsCanonicalId(a.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(a.RevisionId)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(b.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(b.RevisionId))
+            return null;
+        return new(first, second, a.RevisionId, b.Id, b.RevisionId);
+    }
+
+    private static bool TryMatchSceneSwap(StorySceneSwapReceipt swap, List<Scene> scenes, int index, Scene first, out int other)
+    {
+        other = -1;
+        int a = swap.FirstPosition, b = swap.SecondPosition;
+        if (!LocalStoryboardRenderArchive.IsCanonicalId(first.Id)
+            || a != index + 1 || b == a || b < 1 || b > scenes.Count
+            || !LocalStoryboardRenderArchive.IsCanonicalId(swap.FirstRevision) || swap.FirstRevision != first.RevisionId
+            || !LocalStoryboardRenderArchive.IsCanonicalId(swap.SecondSceneId) || swap.SecondSceneId != scenes[b - 1].Id
+            || !LocalStoryboardRenderArchive.IsCanonicalId(swap.SecondRevision) || swap.SecondRevision != scenes[b - 1].RevisionId)
+            return false;
+        other = b - 1;
+        return true;
     }
 
     internal sealed record NarrationTarget(string ConversationId, string ScopeId, string SceneId, string RevisionId);

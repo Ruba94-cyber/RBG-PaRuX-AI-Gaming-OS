@@ -1,3 +1,14 @@
+## 2026-12-10 -- Swap exact storyboard scene positions in normal Chat
+
+- This commit (base `a676b3c`) exchanges two exact positions
+  in the same storyboard without moving intervening scenes or
+  changing scene revisions and media. Both original identities
+  are stored in the owned move receipt, so exact undo survives
+  reopening and stale or foreign markers cannot substitute.
+- Seven explicitly named local route, receipt, reopen, undo and
+  saved-render guards and seven plan contracts passed. Native
+  WinUI, playback and rendering: NOT RUN.
+
 ## 2026-12-10 -- Preserve an Aniki theme when Playnite selection is unknown
 
 - This commit (base `e854b96`) offers owned theme rollback only
