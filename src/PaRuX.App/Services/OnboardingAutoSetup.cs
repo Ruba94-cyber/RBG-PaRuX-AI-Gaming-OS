@@ -825,8 +825,13 @@ namespace PaRuX.Services
                 Move(AutoSetupPhase.NoModelFits, ex.Message);
                 return;
             }
+            // An acknowledged admission may have started jobs. Do not clear the
+            // pending marker if Core did not give us unambiguous receipts to track.
+            List<string>? admitted = ids?.ToList();
+            if (admitted != null && !TryReadDistinctDownloadIds(admitted, out _))
+                throw new InvalidOperationException("Core returned ambiguous download receipts. Check Model Hub > Downloads before retrying.");
             _state.DownloadAdmissionUnconfirmed = false;
-            if (ids == null)
+            if (admitted == null)
             {
                 _state.Phase = AutoSetupPhase.Cancelled;
                 _state.Message = "Licence review was declined, so nothing was downloaded.";
@@ -834,18 +839,29 @@ namespace PaRuX.Services
                 return;
             }
 
-            if (ids.Count == 0)
+            if (admitted.Count == 0)
             {
                 _state.DownloadIds.Clear();
                 Move(AutoSetupPhase.AssigningRoles, "The existing model set was verified. Assigning roles...");
                 return;
             }
-            _state.DownloadIds = ids.ToList();
+            _state.DownloadIds = admitted;
             Move(AutoSetupPhase.Downloading, "Downloading " + candidate.Model.Title + "...");
+        }
+
+        private static bool TryReadDistinctDownloadIds(IEnumerable<string> ids, out HashSet<string> distinct)
+        {
+            distinct = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string id in ids)
+                if (string.IsNullOrWhiteSpace(id) || !distinct.Add(id)) return false;
+            return true;
         }
 
         private async Task DownloadAsync(CancellationToken ct)
         {
+            if (!TryReadDistinctDownloadIds(_state.DownloadIds, out HashSet<string> expected)
+                || expected.Count == 0)
+                throw new InvalidOperationException("The saved download receipts are ambiguous. Check Model Hub > Downloads before retrying.");
             int pollFailures = 0;
             long lastBytes = -1;
             DateTimeOffset lastProgressAt = _now();
@@ -866,7 +882,9 @@ namespace PaRuX.Services
                     continue;
                 }
 
-                var mine = all.Where(s => _state.DownloadIds.Contains(s.Id)).ToList();
+                var mine = all.Where(s => expected.Contains(s.Id)).ToList();
+                if (!TryReadDistinctDownloadIds(mine.Select(s => s.Id), out _))
+                    throw new InvalidOperationException("Core reported ambiguous download progress. Check Model Hub > Downloads before retrying.");
                 if (mine.Count == 0)
                 {
                     // Core restarted and forgot the job. Re-plan; an already complete file is detected there
@@ -888,7 +906,7 @@ namespace PaRuX.Services
                 if (unverified != null)
                     throw new InvalidOperationException("The downloaded file has no confirmed publisher checksum and cannot be used in setup.");
 
-                if (mine.Count >= _state.DownloadIds.Count && mine.All(s => s.Status == "completed"))
+                if (mine.Count == expected.Count && mine.All(s => s.Status == "completed"))
                 {
                     _state.DownloadIds.Clear();
                     Move(AutoSetupPhase.AssigningRoles, "Download complete. Assigning model roles...");

@@ -1,3 +1,12 @@
+## 2026-12-10 -- Require one verified result per Simple setup job
+
+- This commit (base `59f574e`) confirms unique expected job IDs before
+  recording admission and requires one verified result per exact ID
+  before assigning roles. Unrelated jobs do not affect the decision.
+- Ten named direct Roslyn checks and seven plan contracts passed.
+  The duplicate-shard fixture failed on the previous source. Native
+  WinUI, live Core transport, downloads and model loading: NOT RUN.
+
 ## 2026-12-10 -- Keep a chosen storyboard narration interval
 
 - This commit (base `0f5cd2a`) adds a bounded start-to-end trim in normal Chat.

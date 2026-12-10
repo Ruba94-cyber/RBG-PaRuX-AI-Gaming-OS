@@ -28,6 +28,7 @@ namespace PaRuX.Server.Tests
             };
             public Func<long, AutoSetupFit> Fit = bytes => bytes <= 6 * Gb ? AutoSetupFit.Fits : AutoSetupFit.TooBig;
             public bool VerifiedAlreadyInstalled;
+            public IReadOnlyList<string>? AdmissionIds;
             public bool BundledStarter;
             public bool FailQuantLookup;
             public int QuantLookupCalls, AdmissionCalls, AdviceCalls, ManualPreferenceReads;
@@ -94,7 +95,7 @@ namespace PaRuX.Server.Tests
                 ensureAdmission();
                 AdmissionCalls++;
                 AdmittedPublisherFiles = expectedPublisherFiles;
-                return VerifiedAlreadyInstalled ? Array.Empty<string>() : new[] { "dl-1" };
+                return VerifiedAlreadyInstalled ? Array.Empty<string>() : AdmissionIds ?? new[] { "dl-1" };
             }
             public async Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct)
             {
@@ -951,6 +952,85 @@ namespace PaRuX.Server.Tests
             Assert.Equal(0, host2.PlanCalls);
             Assert.Equal(0, host2.LicenceCalls);   // already reviewed and started before the restart
             Assert.Equal(1, host2.AssignCalls);
+        }
+
+        [Theory]
+        [InlineData("dl-1")]
+        [InlineData(" ")]
+        public async Task Ambiguous_admission_receipts_keep_unconfirmed_state_and_do_not_assign(string otherId)
+        {
+            var host = new FakeHost { AdmissionIds = ["dl-1", otherId] };
+            var store = new InMemoryAutoSetupStateStore();
+
+            AutoSetupState outcome = await Make(host, store).RunAsync(CancellationToken.None);
+
+            Assert.Equal(AutoSetupPhase.Failed, outcome.Phase);
+            Assert.Equal(AutoSetupPhase.SelectingModel, outcome.FailedPhase);
+            Assert.Contains("ambiguous download receipts", outcome.Message);
+            Assert.True(outcome.DownloadAdmissionUnconfirmed);
+            Assert.True(Make(host, store).State.DownloadAdmissionUnconfirmed);
+            Assert.Empty(outcome.DownloadIds);
+            Assert.Equal(1, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Polling_requires_exact_distinct_completed_receipts_before_assigning(bool duplicateInsteadOfSecond)
+        {
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Downloading, DownloadIds = ["dl-1", "dl-2"], TotalBytes = 4 * Gb
+            });
+            var host = new FakeHost();
+            ModelDownloadStatus first = Dl("completed", 2 * Gb, 2 * Gb);
+            ModelDownloadStatus second = Dl("completed", 2 * Gb, 2 * Gb);
+            second.Id = duplicateInsteadOfSecond ? "dl-1" : "dl-2";
+            ModelDownloadStatus unrelated = Dl("failed", 0, Gb);
+            unrelated.Id = "unrelated";
+            host.Polls.Enqueue([second, unrelated, first]);
+
+            AutoSetupState outcome = await Make(host, store).RunAsync(CancellationToken.None);
+
+            if (duplicateInsteadOfSecond)
+            {
+                Assert.Equal(AutoSetupPhase.Failed, outcome.Phase);
+                Assert.Equal(AutoSetupPhase.Downloading, outcome.FailedPhase);
+                Assert.Contains("ambiguous download progress", outcome.Message);
+                Assert.Equal(new[] { "dl-1", "dl-2" }, outcome.DownloadIds);
+                Assert.Equal(0, host.AssignCalls);
+                Assert.Equal(0, host.VerifyCalls);
+            }
+            else
+            {
+                Assert.Equal(AutoSetupPhase.Ready, outcome.Phase);
+                Assert.Empty(outcome.DownloadIds);
+                Assert.Equal(1, host.AssignCalls);
+                Assert.Equal(1, host.VerifyCalls);
+            }
+            Assert.Equal(0, host.AdmissionCalls);
+        }
+
+        [Fact]
+        public async Task Ambiguous_saved_receipts_stop_before_polling_or_replanning()
+        {
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Downloading, DownloadIds = ["dl-1", "dl-1"]
+            });
+            var host = new FakeHost { OnPoll = _ => throw new InvalidOperationException("Must not poll invalid saved IDs.") };
+
+            AutoSetupState outcome = await Make(host, store).RunAsync(CancellationToken.None);
+
+            Assert.Equal(AutoSetupPhase.Failed, outcome.Phase);
+            Assert.Contains("saved download receipts are ambiguous", outcome.Message);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
         }
 
         [Fact]
