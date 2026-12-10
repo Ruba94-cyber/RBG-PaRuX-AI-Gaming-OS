@@ -1,3 +1,19 @@
+## 2026-12-10 -- Refresh start-image advice for requested video dimensions
+
+- This commit (base `99c6f23`) keeps only the selected
+  file's header dimensions for local advice, updates that
+  advice when requested width or height changes, and
+  discards stale completions after same-path reselection.
+  Picker cancellation leaves the prior selection intact.
+  Core still validates uploaded bytes for the exact
+  fitted graph; selection, model limits and routing do not expand.
+- 25 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Three separate
+  inert entry flows also passed, and the new UI wiring
+  check failed on baseline. Four C# sources parsed cleanly.
+  Native WinUI/Windows codecs, actual graph acceptance
+  and live generation remain NOT RUN.
+
 ## 2026-12-10 -- Hide contradictory GUI-ready receipt summaries
 
 - This commit (base `2b6f16a2`) suppresses the shared

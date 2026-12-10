@@ -47,6 +47,9 @@ namespace PaRuX.Views
         private readonly NumberBox _videoSteps = new NumberBox { Minimum = 1, Maximum = 100, Value = 30, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
         // Optional start image (image-to-video): becomes the first frame of clip one. Empty means text-to-video.
         private string? _videoStartImagePath;
+        private long _videoStartPickerRequest;
+        private long _videoStartImageRevision;
+        private (int Width, int Height)? _videoStartImageHeader;
         private readonly TextBlock _videoStartLabel = new TextBlock { Text = T("No start image: text-to-video", "Nessuna immagine iniziale: da testo a video"), FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
         private readonly TextBlock _videoStartCheck = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
 
@@ -102,6 +105,7 @@ namespace PaRuX.Views
             Unloaded += (_, _) =>
             {
                 _createLoaded = false;
+                ++_videoStartPickerRequest;
                 ObserveModelInventory();
                 GamingManager.Current.StateChanged -= OnCreateGamingStateChanged;
                 ReleaseInlineVideoPreview();
@@ -369,20 +373,24 @@ namespace PaRuX.Views
             var chooseStart = GuidanceUi.Help(new Button { Content = T("Choose start image…", "Scegli l'immagine iniziale…") }, ControlHelpIds.MediaStartImage);
             chooseStart.Click += async (_, _) =>
             {
-                _videoStartImagePath = await PickFileAsync(new[] { ".png", ".jpg", ".jpeg", ".webp" });
-                await RefreshVideoStartImageCheckAsync();
+                long picker = ++_videoStartPickerRequest;
+                string? picked = await PickFileAsync(new[] { ".png", ".jpg", ".jpeg", ".webp" });
+                if (picker == _videoStartPickerRequest && !string.IsNullOrEmpty(picked))
+                    await SetVideoStartImageAsync(picked);
             };
             var clearStart = new Button { Content = T("Clear start image", "Cancella l'immagine iniziale") };
             clearStart.Click += async (_, _) =>
             {
-                _videoStartImagePath = null;
-                await RefreshVideoStartImageCheckAsync();
+                ++_videoStartPickerRequest;
+                await SetVideoStartImageAsync(null);
             };
             startRow.Children.Add(chooseStart);
             startRow.Children.Add(clearStart);
             panel.Children.Add(startRow);
             panel.Children.Add(_videoStartLabel);
             panel.Children.Add(_videoStartCheck);
+            _videoWidth.ValueChanged += (_, _) => RenderVideoStartImageAspect();
+            _videoHeight.ValueChanged += (_, _) => RenderVideoStartImageAspect();
             var run = new Button { Content = T("Generate video", "Genera il video") };
             run.Click += async (_, _) => await GenerateMediaAsync("video");
             _runButtons.Add(run);
@@ -390,45 +398,57 @@ namespace PaRuX.Views
             return panel;
         }
 
-        // Reads the picked image's header size (no full decode) and reports whether it matches the video's aspect ratio.
-        // The server checks format, size and aspect again before queueing, so this is guidance, not the gate.
-        private async Task RefreshVideoStartImageCheckAsync()
+        // A preview reads metadata once for each explicit selection. Core still validates
+        // the uploaded bytes against the exact fitted graph before queue admission.
+        private async Task SetVideoStartImageAsync(string? path)
         {
-            string? path = _videoStartImagePath;
+            long selection = ++_videoStartImageRevision;
+            _videoStartImagePath = path;
+            _videoStartImageHeader = null;
+            _videoStartCheck.Text = string.Empty;
             if (string.IsNullOrEmpty(path))
             {
                 _videoStartLabel.Text = T("No start image: text-to-video", "Nessuna immagine iniziale: da testo a video");
-                _videoStartCheck.Text = string.Empty;
                 return;
             }
+
             _videoStartLabel.Text = Path.GetFileName(path);
-            _videoStartCheck.Text = string.Empty;
+            _videoStartCheck.Text = T("Reading image dimensions…", "Lettura delle dimensioni dell’immagine…");
             try
             {
                 Windows.Storage.StorageFile file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+                if (selection != _videoStartImageRevision) return;
                 using Windows.Storage.Streams.IRandomAccessStream stream = await file.OpenAsync(Windows.Storage.FileAccessMode.Read);
-                if (!string.Equals(path, _videoStartImagePath, StringComparison.Ordinal)) return;
+                if (selection != _videoStartImageRevision) return;
                 if (stream.Size == 0 || stream.Size > (ulong)VideoStartImageUpload.MaximumBytes)
                 {
                     _videoStartCheck.Text = T("Choose an image no larger than 25 MiB.", "Scegli un’immagine di massimo 25 MiB.");
                     return;
                 }
                 Windows.Graphics.Imaging.BitmapDecoder decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
-                if (!string.Equals(path, _videoStartImagePath, StringComparison.Ordinal)) return;
-                int width = (int)decoder.PixelWidth;
-                int height = (int)decoder.PixelHeight;
-                int videoWidth = IntValue(_videoWidth, 1280);
-                int videoHeight = IntValue(_videoHeight, 720);
-                double ratioDifference = Math.Abs(((double)width / height) / ((double)videoWidth / videoHeight) - 1.0);
-                _videoStartCheck.Text = ratioDifference <= 0.02
-                    ? T($"Start image {width}×{height} matches the {videoWidth}×{videoHeight} aspect ratio.", $"L'immagine iniziale {width}×{height} corrisponde alle proporzioni {videoWidth}×{videoHeight}.")
-                    : T($"Start image {width}×{height} does not match the {videoWidth}×{videoHeight} aspect ratio. Choose an image with the same proportions; PaRuX does not stretch or crop it.", $"L'immagine iniziale {width}×{height} non corrisponde alle proporzioni {videoWidth}×{videoHeight}. Scegli un'immagine con le stesse proporzioni; PaRuX non la stira né la ritaglia.");
+                if (selection != _videoStartImageRevision) return;
+                _videoStartImageHeader = (checked((int)decoder.PixelWidth), checked((int)decoder.PixelHeight));
+                RenderVideoStartImageAspect();
             }
             catch (Exception)
             {
-                if (string.Equals(path, _videoStartImagePath, StringComparison.Ordinal))
+                if (selection == _videoStartImageRevision)
                     _videoStartCheck.Text = T("This file could not be read as an image.", "Impossibile leggere questo file come immagine.");
             }
+        }
+
+        private void RenderVideoStartImageAspect()
+        {
+            if (_videoStartImageHeader is not { } image) return;
+            int width = IntValue(_videoWidth, 1280);
+            int height = IntValue(_videoHeight, 720);
+            _videoStartCheck.Text = (VideoStartImageUpload.MatchesAspectRatio(image.Width, image.Height, width, height)
+                ? T($"Start image {image.Width}×{image.Height} matches the requested {width}×{height} proportions.",
+                    $"L’immagine iniziale {image.Width}×{image.Height} corrisponde alle proporzioni richieste per {width}×{height}.")
+                : T($"Start image {image.Width}×{image.Height} does not match the requested {width}×{height} proportions.",
+                    $"L’immagine iniziale {image.Width}×{image.Height} non corrisponde alle proporzioni richieste per {width}×{height}."))
+                + " " + T("The selected video workflow checks its actual output size before generation.",
+                    "Il flusso video selezionato verifica le dimensioni effettive prima della generazione.");
         }
 
         private UIElement BuildEditPanel()
@@ -675,6 +695,7 @@ namespace PaRuX.Views
             {
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
                 string? selectedStartImage = type == "video" ? _videoStartImagePath : null;
+                long selectedStartImageRevision = _videoStartImageRevision;
                 if (type == "image")
                 {
                     request.Prompt = RequireText(_imagePrompt.Text, T("An image prompt is required.", "Serve una descrizione dell'immagine."));
@@ -708,7 +729,7 @@ namespace PaRuX.Views
                 if (ticket == null) return;
                 if (type == "video")
                 {
-                    if (!string.Equals(selectedStartImage, _videoStartImagePath, StringComparison.Ordinal))
+                    if (selectedStartImageRevision != _videoStartImageRevision)
                         throw new InvalidOperationException(T("The selected start image changed. Review it and try again.",
                             "L’immagine iniziale selezionata è cambiata. Controllala e riprova."));
                     if (!string.IsNullOrEmpty(selectedStartImage))
@@ -720,7 +741,7 @@ namespace PaRuX.Views
                             throw new InvalidOperationException(T("Choose a readable PNG, JPEG or WebP no larger than 25 MiB.",
                                 "Scegli un file PNG, JPEG o WebP leggibile di massimo 25 MiB."));
                         }
-                        if (!string.Equals(selectedStartImage, _videoStartImagePath, StringComparison.Ordinal))
+                        if (selectedStartImageRevision != _videoStartImageRevision)
                             throw new InvalidOperationException(T("The selected start image changed. Review it and try again.",
                                 "L’immagine iniziale selezionata è cambiata. Controllala e riprova."));
                         request.SourceImageBase64 = Convert.ToBase64String(start);

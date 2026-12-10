@@ -7,6 +7,11 @@ public static class VideoStartImageUpload
 
     public static bool IsAllowedSize(long length) => length is > 0 and <= MaximumBytes;
 
+    /// <summary>Compare image proportions to an output size without claiming the chosen graph supports it.</summary>
+    public static bool MatchesAspectRatio(int imageWidth, int imageHeight, int outputWidth, int outputHeight) =>
+        imageWidth > 0 && imageHeight > 0 && outputWidth > 0 && outputHeight > 0
+        && Math.Abs(((double)imageWidth / imageHeight) / ((double)outputWidth / outputHeight) - 1.0) <= 0.02;
+
     /// <summary>Open once, bound the allocation before reading and reject growth or truncation.</summary>
     public static async Task<byte[]> ReadPickedFileAsync(string path, CancellationToken ct)
     {

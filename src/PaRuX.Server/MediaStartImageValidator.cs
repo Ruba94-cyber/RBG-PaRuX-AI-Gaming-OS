@@ -14,9 +14,6 @@ internal static class MediaStartImageValidator
     internal const int MinimumSide = 64;
     internal const int MaximumSide = 8192;
 
-    /// <summary>The reference must match the requested video's aspect ratio. PaRuX does not stretch or crop it.</summary>
-    internal const double MaximumAspectDeviation = 0.02;
-
     // Base64 turns every 3 bytes into 4 characters. The limit is checked on the encoded text before decoding.
     private const long MaximumBase64Characters = (MaximumBytes + 2) / 3 * 4;
 
@@ -75,9 +72,7 @@ internal static class MediaStartImageValidator
         if (videoWidth <= 0 || videoHeight <= 0)
             throw new InvalidDataException("The video size must be positive to check the start image.");
         ImageInfo info = Inspect(image);
-        double imageAspect = (double)info.Width / info.Height;
-        double videoAspect = (double)videoWidth / videoHeight;
-        if (Math.Abs(imageAspect / videoAspect - 1.0) > MaximumAspectDeviation)
+        if (!PaRuX.Contracts.VideoStartImageUpload.MatchesAspectRatio(info.Width, info.Height, videoWidth, videoHeight))
             throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture,
                 "The start image is {0}x{1}, which does not match the {2}x{3} video aspect ratio. "
                 + "Use an image with the same proportions; PaRuX does not stretch or crop it.",
