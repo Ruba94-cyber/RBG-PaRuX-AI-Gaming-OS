@@ -73,6 +73,7 @@ public sealed class ResourceHardwareSnapshotMapperTests
         Assert.True(state.GpuAvailable);
         Assert.Equal(false, state.GpuBackendEligible);
         Assert.Equal(16 * 1024, state.VramTotalMb);
+        Assert.True(state.GpuUsageMeasured);
         Assert.Contains("CPU fallback", ResourceHardwareSnapshotMapper.DescribeGpu(state));
         Assert.Equal(ModelFit.CpuRamOnly, ModelFitClassifier.Classify(Model(), state));
     }
@@ -103,6 +104,50 @@ public sealed class ResourceHardwareSnapshotMapperTests
         Assert.Equal(0, state.VramUsedMb);
         Assert.Equal(0, state.GpuUtilizationPercent);
         Assert.NotEqual(ModelFit.ExcellentFit, ModelFitClassifier.Classify(Model(10), state));
+    }
+
+    [Theory]
+    [InlineData("amd", "AMD selected", 0L)]
+    [InlineData("intel", "Intel selected", MiB - 1)]
+    [InlineData("intel", null, 0L)]
+    [InlineData("nvidia", "NVIDIA sampled", 0L)]
+    public void Selected_gpu_with_unknown_capacity_clears_an_earlier_capacity_sample(
+        string vendor, string? name, long dedicatedBytes)
+    {
+        var state = new ResourceSnapshot
+        {
+            GpuAvailable = true, GpuName = "NVIDIA sampled",
+            VramTotalMb = 16 * 1024, VramUsedMb = 12 * 1024,
+            GpuUsageMeasured = true, GpuUtilizationPercent = 99,
+            RamAvailable = true, RamTotalMb = 32 * 1024
+        };
+        var hardware = new RuntimeManagerHardwareStatus
+        {
+            GpuInventoryAvailable = true,
+            AcceleratorProfile = new()
+            {
+                GpuPresent = true, AcceleratorEligible = true,
+                Vendor = vendor, AdapterName = name!,
+                SharedSystemMemoryLimitBytes = GiB,
+                DedicatedVideoMemoryBytes = dedicatedBytes
+            }
+        };
+
+        ResourceHardwareSnapshotMapper.Apply(state, hardware);
+
+        Assert.True(state.GpuAvailable);
+        Assert.Equal(name ?? string.Empty, state.GpuName);
+        Assert.False(state.GpuMemoryIsShared);
+        Assert.Equal(0, state.SharedGpuMemoryLimitMb);
+        Assert.Equal(0, state.VramTotalMb);
+        Assert.False(state.GpuUsageMeasured);
+        Assert.Equal(0, state.VramUsedMb);
+        Assert.Equal(0, state.GpuUtilizationPercent);
+        Assert.Equal(32 * 1024, state.RamTotalMb);
+        Assert.Same(hardware, state.CoreHardware);
+        Assert.Equal(dedicatedBytes, hardware.AcceleratorProfile.DedicatedVideoMemoryBytes);
+        Assert.Equal((name ?? "GPU") + " · GPU memory capacity unknown",
+            ResourceHardwareSnapshotMapper.DescribeGpu(state));
     }
 
     [Fact]

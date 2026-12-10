@@ -1,3 +1,15 @@
+## 2026-12-10 -- Keep Desktop VRAM on the selected Core adapter
+
+- This commit (base `00ae70d2`) uses the selected Core
+  adapter's name and dedicated capacity, including unknown,
+  instead of leaving an unrelated NVIDIA sample in Desktop
+  diagnostics. No-profile fallback and UMA behavior remain
+  intact. Exact same-name physical identity is not established.
+- 35 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. Eleven linked
+  mapper fixtures and two C# syntax parses passed. Native
+  DXGI, PDH and AMD/Intel device measurements are NOT RUN.
+
 ## 2026-12-10 -- Restrict the Windows smoke report to exact test evidence
 
 - This commit (base `bc27ae6f`) gives local UI smoke a closed

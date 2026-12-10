@@ -41,8 +41,9 @@ namespace PaRuX.Services
                 string name = profile.AdapterName ?? string.Empty;
                 bool sameAdapter = !string.IsNullOrWhiteSpace(name)
                     && string.Equals(name, snapshot.GpuName, StringComparison.OrdinalIgnoreCase);
-                if (!string.IsNullOrWhiteSpace(name))
-                    snapshot.GpuName = name;
+                // A selected Core profile owns the display identity, even
+                // if inventory cannot name the selected adapter.
+                snapshot.GpuName = string.IsNullOrWhiteSpace(name) ? string.Empty : name;
 
                 if (profile.SharedMemoryPrimary)
                 {
@@ -56,8 +57,9 @@ namespace PaRuX.Services
                 else
                 {
                     long dedicated = Math.Max(0, profile.DedicatedVideoMemoryBytes) / MiB;
-                    if (dedicated > 0)
-                        snapshot.VramTotalMb = dedicated;
+                    // Unknown capacity for the selected adapter must not
+                    // inherit an earlier sample's dedicated memory total.
+                    snapshot.VramTotalMb = dedicated;
                     // A telemetry sample from another adapter is not this device's
                     // utilisation. Keep usage only when names identify the same GPU.
                     if (!sameAdapter || dedicated <= 0)
