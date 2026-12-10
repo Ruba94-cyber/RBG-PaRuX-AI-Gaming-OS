@@ -142,6 +142,21 @@ internal static class ChatVideoRangePolicy
         return Resolve(duration, from, from + span);
     }
 
+    internal static ChatVideoRange? MoveSelectionToPlayhead(TimeSpan duration, ChatVideoRange? selected,
+        TimeSpan playhead)
+    {
+        if (selected is not { } range || Resolve(duration, range.Start, range.End) is null
+            || playhead < TimeSpan.Zero || playhead >= duration
+            || range.Start.Ticks % TimeSpan.TicksPerMillisecond != 0
+            || range.End.Ticks % TimeSpan.TicksPerMillisecond != 0)
+            return null;
+
+        // Match the existing Set start button's displayed millisecond precision.
+        var start = TimeSpan.FromTicks(playhead.Ticks - playhead.Ticks % TimeSpan.TicksPerMillisecond);
+        // Keep the entire selection, or leave both marks unchanged.
+        return Resolve(duration, start, start + range.Length);
+    }
+
     internal static ChatVideoRange? ResolveEdits(TimeSpan duration, string? from, string? to) =>
         Resolve(duration, ParseMark(from), ParseMark(to));
 

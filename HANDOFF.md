@@ -1,3 +1,14 @@
+## 2026-12-10 -- Move a Chat video selection without changing its duration
+
+- This commit (base `d1b16b9`) adds a normal Chat video editor
+  action to move both marks together to the current playhead.
+  It preserves the exact displayed millisecond length and leaves
+  both marks untouched if the full selection does not fit.
+  This edit does not seek, save or change the source.
+- Twenty-six explicitly named local range, duration and existing
+  frame/export cases and seven plan contracts passed. WinUI,
+  native media decoding/encoding and two-range editing: NOT RUN.
+
 ## 2026-12-10 -- Do not use another GPU node for primary AMD/Intel headroom
 
 - This commit (base `2519c76`) keeps the existing node-zero
