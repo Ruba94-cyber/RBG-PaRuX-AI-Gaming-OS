@@ -1,3 +1,13 @@
+## 2026-12-10 -- Keep workflow library actions reachable at narrow widths
+
+- This commit (base `74829ea`) measures all three localized
+  workflow family controls using actual available DIPs. If they
+  do not fit on one row, their original controls stack and wrap
+  without changing order, authority, focus or handlers.
+- Eleven named layout/source checks and seven plan contracts
+  passed; C# UI syntax parsed. WinUI, keyboard/controller and
+  native DPI across 100, 125 and 150 percent: NOT RUN.
+
 ## 2026-12-10 -- Show a reviewed saved citation address with its source excerpt
 
 - This commit (base `a19d9e9`) adds local selectable HTTPS source

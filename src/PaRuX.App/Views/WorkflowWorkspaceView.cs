@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 using PaRuX.Services;
+using Windows.Foundation;
 
 namespace PaRuX.Views
 {
@@ -48,7 +49,12 @@ namespace PaRuX.Views
 
         private UIElement BuildUi()
         {
-            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
             var body = new StackPanel
             {
                 Spacing = 16,
@@ -1106,16 +1112,16 @@ namespace PaRuX.Views
                 Opacity = 0.66
             });
 
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            var run = new Button { Content = T("Run current…", "Esegui la versione attuale…") };
+            var actions = new WorkflowFamilyActionPanel();
+            var run = FamilyActionButton(T("Run current…", "Esegui la versione attuale…"));
             AutomationProperties.SetAutomationId(run, "Workflows_RunCurrent_Button");
             run.Click += async (_, _) => await RunAsync(latest);
             actions.Children.Add(run);
-            var revise = new Button { Content = T("Revise as v", "Rivedi come v") + (latest.VersionNumber + 1) + "…" };
+            var revise = FamilyActionButton(T("Revise as v", "Rivedi come v") + (latest.VersionNumber + 1) + "…");
             AutomationProperties.SetAutomationId(revise, "Workflows_Revise_Button");
             revise.Click += async (_, _) => await CreateOrReviseAsync(latest);
             actions.Children.Add(revise);
-            var delete = new Button { Content = T("Delete current leaf", "Elimina l'ultima versione attuale") };
+            var delete = FamilyActionButton(T("Delete current leaf", "Elimina l'ultima versione attuale"));
             AutomationProperties.SetAutomationId(delete, "Workflows_DeleteLeaf_Button");
             delete.Click += async (_, _) => await DeleteLeafAsync(latest);
             actions.Children.Add(delete);
@@ -1134,6 +1140,59 @@ namespace PaRuX.Views
             history.Content = versions;
             body.Children.Add(history);
             return card;
+        }
+
+        private static Button FamilyActionButton(string title)
+        {
+            var button = new Button { Content = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap } };
+            AutomationProperties.SetName(button, title);
+            return button;
+        }
+
+        // The actions remain the same logical children during layout. No reparenting or
+        // focus action is needed when changing the window width or system text size.
+        private sealed class WorkflowFamilyActionPanel : Panel
+        {
+            private bool _oneRow;
+
+            protected override Size MeasureOverride(Size availableSize)
+            {
+                Span<double> naturalWidths = Children.Count <= 4 ? stackalloc double[Children.Count] : new double[Children.Count];
+                for (int i = 0; i < Children.Count; i++)
+                {
+                    Children[i].Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    naturalWidths[i] = Children[i].DesiredSize.Width;
+                }
+
+                _oneRow = WorkflowActionLayout.FitsOneRow(availableSize.Width, naturalWidths);
+                double height = 0, width = 0;
+                foreach (UIElement child in Children)
+                {
+                    if (!_oneRow)
+                        child.Measure(new Size(availableSize.Width, double.PositiveInfinity));
+                    Size desired = child.DesiredSize;
+                    width = _oneRow ? width + desired.Width : Math.Max(width, desired.Width);
+                    height = _oneRow ? Math.Max(height, desired.Height) : height + desired.Height;
+                }
+
+                double gaps = Math.Max(0, Children.Count - 1) * WorkflowActionLayout.Spacing;
+                return new Size(Math.Min(availableSize.Width, width + (_oneRow ? gaps : 0)),
+                    height + (_oneRow ? 0 : gaps));
+            }
+
+            protected override Size ArrangeOverride(Size finalSize)
+            {
+                double offset = 0;
+                foreach (UIElement child in Children)
+                {
+                    Size desired = child.DesiredSize;
+                    double widthLeft = Math.Max(0, finalSize.Width - (_oneRow ? offset : 0));
+                    child.Arrange(new Rect(_oneRow ? offset : 0, _oneRow ? 0 : offset,
+                        Math.Min(widthLeft, desired.Width), desired.Height));
+                    offset += (_oneRow ? desired.Width : desired.Height) + WorkflowActionLayout.Spacing;
+                }
+                return finalSize;
+            }
         }
 
         private UIElement BuildVersionRow(WorkflowDto workflow, WorkflowDto? previous, bool current)
