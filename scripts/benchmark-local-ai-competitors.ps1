@@ -27,6 +27,10 @@
     Optional provider=modelId overrides. Every override must be advertised by that provider.
     Use this to select the same model alias where the runtimes expose one.
 
+.PARAMETER EmbeddingModels
+    Optional provider=modelId overrides for exact, case-sensitive advertised IDs, including
+    aliases that do not contain "embed". A missing override is not replaced by a heuristic.
+
 .PARAMETER ChatModelIdentity
     Caller-supplied identity label shared by the chat comparison. The default explicitly leaves
     underlying weight parity unverified; use a verified artifact hash only after checking each runtime.
@@ -51,7 +55,8 @@ param(
     [string[]]$ChatModels = @(),
     [string]$ChatModelIdentity = 'provider-advertised-api-ids; underlying-weight-parity-unverified',
     [string]$ChatParityManifestPath = '',
-    [ValidateRange(2,20)][int]$Repetitions = 3
+    [ValidateRange(2,20)][int]$Repetitions = 3,
+    [string[]]$EmbeddingModels = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -426,6 +431,22 @@ foreach ($overrideName in $chatModelOverrides.Keys) {
     if (-not $providerNames.ContainsKey($overrideName)) { throw "ChatModels references unknown provider '$overrideName'." }
 }
 
+$embeddingModelOverrides = @{}
+foreach ($mapping in $EmbeddingModels) {
+    $separator = $mapping.IndexOf('=')
+    if ($separator -le 0 -or $separator -ge ($mapping.Length - 1)) {
+        throw 'Invalid EmbeddingModels entry. Expected provider=modelId.'
+    }
+    $overrideName = $mapping.Substring(0, $separator).Trim()
+    $overrideModel = $mapping.Substring($separator + 1)
+    if ([string]::IsNullOrWhiteSpace($overrideModel) -or $overrideModel -match '[\p{Cc}]') {
+        throw 'Invalid EmbeddingModels model ID.'
+    }
+    if (-not $providerNames.ContainsKey($overrideName)) { throw 'EmbeddingModels references an unknown provider.' }
+    if ($embeddingModelOverrides.ContainsKey($overrideName)) { throw 'EmbeddingModels contains a duplicate provider.' }
+    $embeddingModelOverrides[$overrideName] = $overrideModel
+}
+
 $paruxEndpoint = $providerEndpoints | Where-Object { $_.Name -ieq 'parux' } | Select-Object -First 1
 $token = if ($null -ne $paruxEndpoint) {
     Resolve-BenchmarkPaRuXToken -BaseUrl $paruxEndpoint.BaseUrl -Provided $ParuxToken
@@ -482,18 +503,34 @@ foreach ($endpoint in $providerEndpoints) {
             chat = (New-CapabilityCell 'NOT RUN' 'model discovery failed') }
         continue
     }
+    $hasEmbeddingOverride = $embeddingModelOverrides.ContainsKey($name)
     if ($models.Count -eq 0) {
+        $embeddingReason = if ($hasEmbeddingOverride) {
+            'requested embedding model is not advertised by this provider'
+        } else { 'no model advertised' }
         $report.providers[$name] = [ordered]@{ reachable = $true; discoveryState = 'DIAGNOSTIC'; models = @()
-            embedding = (New-CapabilityCell 'NOT RUN' 'no model advertised')
+            embedding = (New-CapabilityCell 'NOT RUN' $embeddingReason)
             chat = (New-CapabilityCell 'NOT RUN' 'no model advertised') }
         continue
     }
 
     $ids = @($models | ForEach-Object { $_.id })
-    $embeddingModel = @($ids | Where-Object { $_ -match 'embed' }) | Select-Object -First 1
+    $embeddingModel = if ($hasEmbeddingOverride) {
+        $embeddingModelOverrides[$name]
+    } else {
+        @($ids | Where-Object { $_ -match 'embed' }) | Select-Object -First 1
+    }
+    # PowerShell comparison operators are culture-sensitive; string equality via
+    # Array.IndexOf preserves the provider's exact model ID.
+    $embeddingOverrideMissing = $hasEmbeddingOverride -and [Array]::IndexOf($ids, $embeddingModel) -lt 0
+    $embeddingResult = if ($embeddingOverrideMissing) {
+        New-CapabilityCell 'NOT RUN' 'requested embedding model is not advertised by this provider'
+    } else {
+        Measure-EmbeddingQuality -Name $name -BaseUrl $baseUrl -Headers $headers -Model $embeddingModel
+    }
     $advertisedChatModel = @($ids | Where-Object { $_ -notmatch 'embed' }) | Select-Object -First 1
     $chatModel = if ($chatModelOverrides.ContainsKey($name)) { [string]$chatModelOverrides[$name] } else { [string]$advertisedChatModel }
-    Write-Host "  embedding model: $(if ($embeddingModel) { $embeddingModel } else { '(none)' })"
+    Write-Host "  embedding model: $(if ($embeddingOverrideMissing) { '(requested alias not advertised)' } elseif ($embeddingModel) { $embeddingModel } else { '(none)' })"
     Write-Host "  chat model:      $(if ($chatModel) { $chatModel } else { '(none)' })"
 
     $chatResult = New-CapabilityCell 'NOT RUN' $null
@@ -510,7 +547,7 @@ foreach ($endpoint in $providerEndpoints) {
         reachable = $true
         discoveryState = 'DIAGNOSTIC'
         models = $ids
-        embedding = (Measure-EmbeddingQuality -Name $name -BaseUrl $baseUrl -Headers $headers -Model $embeddingModel)
+        embedding = $embeddingResult
         chat = $chatResult
     }
 }

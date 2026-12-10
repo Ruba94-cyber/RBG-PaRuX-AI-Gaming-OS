@@ -16,6 +16,8 @@ POWERSHELL = os.environ.get("PARUX_BENCHMARK_TEST_SHELL", "pwsh")
 
 class Fixture(BaseHTTPRequestHandler):
     partial_requests = 0
+    model_list_requests = []
+    embedding_requests = []
 
     def log_message(self, *_):
         pass
@@ -30,12 +32,15 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         provider = self.path.split("/")[1]
+        type(self).model_list_requests.append(provider)
         if provider == "missing":
             self.send(503, {})
             return
         ids = [] if provider == "empty" else ["fixture-embed"]
         if provider in ("chat", "partial"):
             ids = ["fixture-chat"]
+        if provider in ("selected", "wrong", "case", "unicode"):
+            ids = ["fixture-chat", "fixture-embed", "vector-v1"]
         self.send(200, {"data": [{"id": name} for name in ids]})
 
     def do_POST(self):
@@ -62,6 +67,7 @@ class Fixture(BaseHTTPRequestHandler):
                 time.sleep(0.03)
             self.wfile.write(b"data: [DONE]\n\n")
             return
+        type(self).embedding_requests.append((provider, request["model"]))
         status = {"refused": 405, "unauthorized": 401, "unknown": 404}.get(provider)
         if status:
             self.send(status, {"error": "fixture"})
@@ -77,6 +83,72 @@ class Fixture(BaseHTTPRequestHandler):
 
 
 class MatrixTest(unittest.TestCase):
+    def run_embedding_override_fixture(self, providers, overrides, output):
+        target = Path(output) / "reports"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        Fixture.model_list_requests.clear()
+        Fixture.embedding_requests.clear()
+        try:
+            def ps_string(value):
+                return "'" + str(value).replace("'", "''") + "'"
+
+            providers_arg = ",".join(
+                ps_string(f"{name}=http://127.0.0.1:{server.server_port}/{name}") for name in providers
+            )
+            overrides_arg = ",".join(map(ps_string, overrides))
+            script = ps_string(ROOT / "scripts" / "benchmark-local-ai-competitors.ps1")
+            result = subprocess.run(
+                [POWERSHELL, "-NoProfile", "-Command",
+                 f"& {script} -Providers @({providers_arg}) -EmbeddingModels @({overrides_arg}) "
+                 f"-OutputDirectory {ps_string(target)} -Repetitions 2"],
+                capture_output=True, text=True, timeout=30, check=False,
+                env={**os.environ, "LOCALAPPDATA": output, "NO_PROXY": "127.0.0.1"},
+            )
+            return result, target
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_exact_embedding_override_never_falls_back_to_another_model(self):
+        with tempfile.TemporaryDirectory() as output:
+            result, target = self.run_embedding_override_fixture(
+                ("selected", "wrong", "case", "unicode", "empty", "default"),
+                ("SELECTED=vector-v1", "wrong=not-advertised", "case=VECTOR-V1",
+                 "unicode=vector\u00ad-v1", "empty=vector-v1"), output,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads((target / "competitor-benchmark.json").read_text(encoding="utf-8-sig"))
+            results = report["providers"]
+            self.assertEqual(results["selected"]["embedding"]["model"], "vector-v1")
+            self.assertEqual(results["default"]["embedding"]["model"], "fixture-embed")
+            self.assertEqual(Fixture.embedding_requests,
+                             [("selected", "vector-v1")] * 26 + [("default", "fixture-embed")] * 26)
+            for name in ("wrong", "case", "unicode", "empty"):
+                with self.subTest(name=name):
+                    self.assertEqual(results[name]["embedding"]["state"], "NOT RUN")
+                    self.assertIn("not advertised", results[name]["embedding"]["reason"])
+                    self.assertNotIn("recallAt5", results[name]["embedding"])
+            self.assertEqual(results["selected"]["chat"]["model"], "fixture-chat")
+
+    def test_invalid_embedding_overrides_reject_before_network_or_output(self):
+        for overrides, reason in (
+            (("selected",), "Expected provider=modelId"),
+            (("selected=   ",), "Invalid EmbeddingModels model ID"),
+            (("selected=vector-v1", "SELECTED=another"), "duplicate provider"),
+            (("unknown=vector-v1",), "unknown provider"),
+        ):
+            with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as output:
+                result, target = self.run_embedding_override_fixture(("selected",), overrides, output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertFalse(target.exists())
+                self.assertEqual(Fixture.model_list_requests, [])
+                self.assertEqual(Fixture.embedding_requests, [])
+
+
     def test_non_loopback_parux_is_refused_before_any_output(self):
         configurations = (
             ("benchmark-local-ai-competitors.ps1", "-Providers", "PaRuX=https://example.invalid"),

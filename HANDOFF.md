@@ -1,3 +1,14 @@
+## 2026-12-10 -- Select an advertised embedding model explicitly in the matrix
+
+- This commit (base `1e5b37ff`) makes an exact, optional
+  embedding selector available per requested provider. An
+  advertised alias does not need an embedding-like name.
+  Missing or differently spelled explicit IDs never dispatch
+  that probe or fall back; the default heuristic is unchanged.
+- Six capability fixtures, 39 adjacent synthetic reference
+  cases and all seven local plan contracts passed. No actual
+  provider, account or native Windows run was used.
+
 ## 2026-12-10 -- Keep incomplete provider campaigns non-comparable
 
 - This commit (base `c15fa93f`) separates exact diagnostic
