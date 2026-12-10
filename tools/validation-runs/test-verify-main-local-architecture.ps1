@@ -1,4 +1,4 @@
-# Tests the architecture classification only, not a native Windows result.
+# Tests architecture and smoke admission without running any native acceptance.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $helper = Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1'
@@ -42,6 +42,63 @@ if (-not $wrapper.Contains("'run-server-tests-throttled.ps1') -Configuration Rel
     -not $wrapper.Contains('Read-PaRuXCompletedThrottleSummary') -or $wrapper.Contains('server-full.trx')) {
     throw 'The combined runner no longer delegates full server work to the checked Release/x64 throttle.'
 }
+
+# The filtered UI lane is a closed set of exact, positively reviewed Facts.
+# Inspect but do not execute the native runner, its restore, or its tests.
+$uiAst = [System.Management.Automation.Language.Parser]::ParseFile($invocations[0].Path, [ref]$null, [ref]$null)
+$uiFactList = $uiAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $node.Left.Extent.Text -ceq '$uiSmokeFacts'
+}, $true)
+if (-not $uiFactList) { throw 'The smoke runner is missing its closed Fact list.' }
+$uiFacts = @($uiFactList.Right.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+}, $true) | ForEach-Object { $_.Value })
+$allowedUiClasses = @('SmokeTests', 'KeyboardTraversalCoverageTests', 'LocalOnlyAndGamingHonestyCoverageTests',
+    'WorkspaceNavigationCoverageTests', 'SettingsCategoriesCoverageTests', 'SignInAppListUiTests')
+$signInFact = 'PaRuX.UITests.Tests.SignInAppListUiTests.Disabled_sign_in_list_adds_edits_and_removes_an_inert_fixture'
+if ($uiFacts.Count -lt $allowedUiClasses.Count -or $uiFacts -cnotcontains $signInFact) {
+    throw 'The smoke lane must retain smoke classes and the inert sign-in Fact.'
+}
+$seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$seenClasses = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach ($fact in $uiFacts) {
+    if ($fact -cnotmatch '^PaRuX\.UITests\.Tests\.(\w+)\.(\w+)$' -or
+        $allowedUiClasses -cnotcontains $Matches[1] -or -not $seen.Add($fact)) {
+        throw "Unreviewed, non-exact or duplicate UI smoke selection: $fact"
+    }
+    $className = $Matches[1]
+    $method = [regex]::Escape($Matches[2])
+    [void]$seenClasses.Add($className)
+    $source = [IO.File]::ReadAllText((Join-Path $repo "tests/PaRuX.UITests/Tests/$className.cs"))
+    $marker = if ($fact -ceq $signInFact) { '' } else { '[^\r\n]*Trait\("Category", "Smoke"\)' }
+    if ($source -cnotmatch "(?m)^\s*\[Fact${marker}[^\r\n]*\]\s*public (?:async )?(?:void|Task) $method\(") {
+        throw "The reviewed UI smoke selection must still be an eligible Fact: $fact"
+    }
+}
+if (-not $seenClasses.SetEquals([string[]]$allowedUiClasses)) { throw 'A required UI smoke class lost coverage.' }
+$uiRun = @($uiAst.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.CommandAst] -and
+        $node.GetCommandName() -ceq 'Invoke-VerifiedSuite' -and
+        $node.Extent.Text.Contains("'ui-smoke.trx'")
+}, $true))
+if ($uiRun.Count -ne 1 -or -not $uiRun[0].Extent.Text.Contains("'--filter', " + '$uiSmokeFilter') -or
+    -not $uiRun[0].Extent.Text.Contains('-RequireAllExecuted -RequiredTests $uiSmokeFacts') -or
+    -not $wrapper.Contains('$uiSmokeFilter = ($uiSmokeFacts | ForEach-Object { "FullyQualifiedName=$_" }) -join ''|''')) {
+    throw 'UI smoke execution and exact TRX evidence must use the same closed Fact list.'
+}
+$dpiEntries = @($uiAst.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.HashtableAst]
+}, $true) | ForEach-Object { $_.KeyValuePairs } | Where-Object { $_.Item1.Extent.Text -ceq 'nativeDpiMatrix' })
+if ($dpiEntries.Count -ne 1 -or $dpiEntries[0].Item2.Extent.Text -cne "'NOT RUN'" -or
+    [regex]::Matches($wrapper, '\bnativeDpiMatrix\b').Count -ne 1) {
+    throw 'A smoke run cannot certify the separate native DPI matrix.'
+}
+Write-Host "Verified $($uiFacts.Count) exact UI smoke Facts and separate DPI NOT RUN evidence."
 
 $amd64 = 0x8664
 $arm64 = 0xaa64

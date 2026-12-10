@@ -48,8 +48,9 @@ $results = [ordered]@{
     suites = [ordered]@{ focused = 'NOT RUN'; sandbox = 'NOT RUN'; serverFull = 'NOT RUN'; ui = 'NOT RUN' }
     # A mandatory physical acceptance result, not one of this runner's requested build/test suites.
     gamingReturnToAiNative = 'NOT RUN'
+    nativeDpiMatrix = 'NOT RUN' # Separate verifier: verify-native-dpi-evidence.ps1.
     notCovered = @('physical controller', 'real Playnite/game', 'HDR/eGPU', 'Gaming Return to AI native acceptance', 'native installer lifecycle',
-        'Corporate clean PC', 'Android physical device', 'signing')
+        'Corporate clean PC', 'Android physical device', 'native DPI matrix', 'signing')
 }
 
 $serverTests = Join-Path $root 'tests\PaRuX.Server.Tests\PaRuX.Server.Tests.csproj'
@@ -202,9 +203,51 @@ try {
         if (-not (Test-Path $uiTests)) { throw 'WinUI UI test project is missing.' }
         Write-Host '[PaRuX local validation] FlaUI tests require an interactive Windows desktop and may launch the application.'
         Invoke-Checked 'Restore WinUI UI tests' @('restore', $uiTests, '-p:Platform=x64', '--nologo')
+        # This closed list admits only reviewed smoke Facts and the inert
+        # sign-in fixture. Whole classes may also contain unrelated regression
+        # tests; traits and inherited real-test opt-ins do not widen this lane.
+        $uiSmokeFacts = @(
+            'PaRuX.UITests.Tests.SmokeTests.Starts_with_the_real_main_window',
+            'PaRuX.UITests.Tests.SmokeTests.Chat_composer_accepts_a_prompt',
+            'PaRuX.UITests.Tests.SmokeTests.Chat_model_routing_explanation_is_reachable_and_has_an_accessible_empty_state',
+            'PaRuX.UITests.Tests.SmokeTests.Quick_model_compare_is_advanced_only_and_accessible',
+            'PaRuX.UITests.Tests.SmokeTests.Simple_chat_code_folder_picker_opens',
+            'PaRuX.UITests.Tests.SmokeTests.New_chat_resets_the_composer',
+            'PaRuX.UITests.Tests.SmokeTests.Settings_is_reachable',
+            'PaRuX.UITests.Tests.SmokeTests.Projects_is_reachable',
+            'PaRuX.UITests.Tests.SmokeTests.Model_hub_is_reachable',
+            'PaRuX.UITests.Tests.SmokeTests.Advanced_tools_navigation_routes_to_the_tools_page_when_invoked',
+            'PaRuX.UITests.Tests.SmokeTests.Settings_controls_have_stable_automation_ids',
+            'PaRuX.UITests.Tests.SmokeTests.Integrations_page_shows_gateway_state_and_every_supported_client',
+            'PaRuX.UITests.Tests.SmokeTests.Chat_header_offers_Return_to_AI_while_paused_by_Gaming_and_clicking_it_lifts_the_pause',
+            'PaRuX.UITests.Tests.SmokeTests.Gaming_settings_status_control_is_reachable',
+            'PaRuX.UITests.Tests.KeyboardTraversalCoverageTests.Arrow_keys_navigate_between_workspace_navigation_items_with_focus_and_on_screen_bounds',
+            'PaRuX.UITests.Tests.KeyboardTraversalCoverageTests.Space_key_activates_focused_navigation_item_and_focused_settings_category_button',
+            'PaRuX.UITests.Tests.KeyboardTraversalCoverageTests.Enter_key_activates_focused_settings_category_button_restoring_general_category',
+            'PaRuX.UITests.Tests.KeyboardTraversalCoverageTests.Tab_from_navigation_into_chat_reaches_first_interactive_control_and_shift_tab_returns',
+            'PaRuX.UITests.Tests.KeyboardTraversalCoverageTests.Tab_from_navigation_into_settings_reaches_first_interactive_control_and_shift_tab_returns',
+            'PaRuX.UITests.Tests.KeyboardTraversalCoverageTests.Tab_from_navigation_into_model_hub_reaches_first_interactive_control_and_shift_tab_returns',
+            'PaRuX.UITests.Tests.KeyboardTraversalCoverageTests.Escape_key_closes_open_in_app_help_dialog_and_restores_focus_to_invoking_control',
+            'PaRuX.UITests.Tests.LocalOnlyAndGamingHonestyCoverageTests.Gaming_status_in_privacy_settings_is_reachable_and_shows_ready_state_word',
+            'PaRuX.UITests.Tests.LocalOnlyAndGamingHonestyCoverageTests.Gaming_orchestrator_status_control_in_settings_is_reachable_and_shows_state_word',
+            'PaRuX.UITests.Tests.LocalOnlyAndGamingHonestyCoverageTests.Provider_credential_check_is_optional_off_by_default_and_does_not_enable_cloud_chat',
+            'PaRuX.UITests.Tests.LocalOnlyAndGamingHonestyCoverageTests.Provider_check_requires_explicit_save_and_can_be_turned_off_without_contacting_a_provider',
+            'PaRuX.UITests.Tests.LocalOnlyAndGamingHonestyCoverageTests.Chat_header_paused_state_wording_is_consistent_with_settings_gaming_active_state',
+            'PaRuX.UITests.Tests.LocalOnlyAndGamingHonestyCoverageTests.Chat_header_and_settings_revert_to_ready_when_gaming_mode_cleared',
+            'PaRuX.UITests.Tests.LocalOnlyAndGamingHonestyCoverageTests.No_visible_text_in_chat_or_model_hub_claims_ai_runs_in_cloud_by_default',
+            'PaRuX.UITests.Tests.LocalOnlyAndGamingHonestyCoverageTests.Settings_privacy_and_agent_sections_reinforce_local_only_honesty',
+            'PaRuX.UITests.Tests.WorkspaceNavigationCoverageTests.Simple_mode_navigation_opens_every_workspace_with_landmark_and_selection',
+            'PaRuX.UITests.Tests.WorkspaceNavigationCoverageTests.Advanced_mode_navigation_opens_every_advanced_workspace_with_landmark_and_selection',
+            'PaRuX.UITests.Tests.SettingsCategoriesCoverageTests.Default_category_is_General_with_its_sections_visible_and_other_categories_hidden',
+            'PaRuX.UITests.Tests.SettingsCategoriesCoverageTests.Category_rail_contains_every_category_button_defined_in_SettingsCategories',
+            'PaRuX.UITests.Tests.SettingsCategoriesCoverageTests.Switching_to_each_category_shows_its_section_and_hides_other_categories',
+            'PaRuX.UITests.Tests.SettingsCategoriesCoverageTests.Switching_categories_back_and_forth_keeps_selected_category_consistent',
+            'PaRuX.UITests.Tests.SignInAppListUiTests.Disabled_sign_in_list_adds_edits_and_removes_an_inert_fixture'
+        )
+        $uiSmokeFilter = ($uiSmokeFacts | ForEach-Object { "FullyQualifiedName=$_" }) -join '|'
         Invoke-VerifiedSuite 'WinUI UI smoke tests (interactive desktop only)' 'ui' 'ui-smoke.trx' @(
-            'test', $uiTests, '-c', 'Release', '-p:Platform=x64', '--no-restore'
-        ) -RequiredClasses @('SignInAppListUiTests')
+            'test', $uiTests, '-c', 'Release', '-p:Platform=x64', '--no-restore', '--filter', $uiSmokeFilter
+        ) -RequireAllExecuted -RequiredTests $uiSmokeFacts
     }
 
     if ($results.sourceCommit) {
@@ -224,6 +267,7 @@ try {
     Write-Host "[PaRuX local validation] Requested builds/tests completed: $($results.status). Results: $ResultsDirectory" -ForegroundColor Green
     Write-Host '[PaRuX local validation] NOT COVERED: physical gamepad, actual Playnite/game processes, HDR/eGPU and package signing.'
     Write-Host '[PaRuX local validation] Gaming Return to AI native acceptance: NOT RUN. See GAMING-RETURN-TO-AI-ACCEPTANCE.md.'
+    Write-Host '[PaRuX local validation] Native DPI matrix: NOT RUN. See verify-native-dpi-evidence.ps1.'
 } catch {
     $results.status = 'FAIL'
     throw

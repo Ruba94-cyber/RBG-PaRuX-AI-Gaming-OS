@@ -1,3 +1,16 @@
+## 2026-12-10 -- Restrict the Windows smoke report to exact test evidence
+
+- This commit (base `bc27ae6f`) gives local UI smoke a closed
+  list of 36 named cases with strict complete TRX evidence.
+  Extra, missing, duplicated or skipped cases cannot certify
+  the smoke result. Inherited real-workspace/provider flags
+  do not widen the list. The native DPI matrix stays separately
+  NOT RUN and uses its existing verifier.
+- Portable PowerShell architecture and TRX evidence suites
+  passed, as did seven Release plan contracts, zero failed or
+  skipped. Windows WinUI/DPI, real workspaces and model
+  runs were not executed.
+
 ## 2026-12-10 -- Suppress direct provider totals that precede more output
 
 - This commit (base `503ca7f8`) preserves direct
