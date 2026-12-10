@@ -83,16 +83,48 @@ public static class ExplicitApiResponseReader
     {
         promptTokens = 0;
         completionTokens = 0;
-        return root.ValueKind == JsonValueKind.Object &&
-               root.TryGetProperty("usage", out JsonElement usage) &&
-               usage.ValueKind == JsonValueKind.Object &&
-               usage.TryGetProperty("prompt_tokens", out JsonElement prompt) &&
-               prompt.ValueKind == JsonValueKind.Number &&
-               prompt.TryGetInt64(out promptTokens) &&
-               promptTokens >= 0 &&
-               usage.TryGetProperty("completion_tokens", out JsonElement completion) &&
-               completion.ValueKind == JsonValueKind.Number &&
-               completion.TryGetInt64(out completionTokens) &&
-               completionTokens >= 0;
+        bool sawUsage = false;
+        JsonElement usage = default;
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            if (!property.NameEquals("usage")) continue;
+            if (sawUsage) return false;
+            sawUsage = true;
+            usage = property.Value;
+        }
+
+        if (!sawUsage || usage.ValueKind != JsonValueKind.Object) return false;
+
+        bool sawPrompt = false, sawCompletion = false, sawTotal = false;
+        long total = 0;
+        foreach (JsonProperty property in usage.EnumerateObject())
+        {
+            if (property.NameEquals("prompt_tokens"))
+            {
+                if (sawPrompt || !ReadCount(property.Value, out promptTokens)) return false;
+                sawPrompt = true;
+            }
+            else if (property.NameEquals("completion_tokens"))
+            {
+                if (sawCompletion || !ReadCount(property.Value, out completionTokens)) return false;
+                sawCompletion = true;
+            }
+            else if (property.NameEquals("total_tokens"))
+            {
+                if (sawTotal || !ReadCount(property.Value, out total)) return false;
+                sawTotal = true;
+            }
+        }
+
+        // Some compatible providers omit total. If present, it must agree;
+        // subtraction avoids overflow when comparing separately reported counts.
+        return sawPrompt && sawCompletion &&
+               (!sawTotal || (total >= promptTokens && total - promptTokens == completionTokens));
+
+        static bool ReadCount(JsonElement element, out long count)
+        {
+            count = 0;
+            return element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out count) && count >= 0;
+        }
     }
 }

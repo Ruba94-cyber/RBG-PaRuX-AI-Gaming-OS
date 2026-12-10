@@ -106,6 +106,30 @@ public sealed class ExplicitApiUsageCostTests
         Assert.NotEqual(0m, result.AuditRecord.WorstCaseEstimate);
     }
 
+    [Theory]
+    [InlineData("""{"prompt_tokens":12,"completion_tokens":8,"total_tokens":19}""")]
+    [InlineData("""{"prompt_tokens":12,"prompt_tokens":12,"completion_tokens":8}""")]
+    public async Task AmbiguousProviderCountsDoNotBecomeActualCost(string usageJson)
+    {
+        const decimal pricePerToken = 0.01m;
+        const int maxOutputTokens = 128;
+        var fixture = CreateTask(
+            """{"choices":[{"message":{"content":"done"}}],"usage":""" + usageJson + "}",
+            pricePerToken, maxOutputTokens);
+        using var client = fixture.Client;
+
+        ExplicitApiTaskResult result = await CompleteAsync(fixture);
+
+        Assert.Equal("done", result.Text);
+        Assert.Equal("usage_unreported", result.AuditRecord.UsageStatus);
+        Assert.Null(result.AuditRecord.PromptTokens);
+        Assert.Null(result.AuditRecord.CompletionTokens);
+        Assert.Null(result.AuditRecord.ActualCost);
+        Assert.Equal((Encoding.UTF8.GetByteCount(fixture.Messages.GetRawText()) + maxOutputTokens) * pricePerToken,
+            result.AuditRecord.WorstCaseEstimate);
+        Assert.Equal(1, fixture.Handler.Calls);
+    }
+
     [Fact]
     public async Task ActualCostAboveEstimateIsFlaggedWithoutAutomaticRetry()
     {

@@ -1,3 +1,18 @@
+## 2026-12-10 -- Withhold ambiguous explicit remote token costs
+
+- This commit (base `1d23d90a`) rejects duplicate
+  nonstreaming remote usage fields, and malformed or
+  inconsistent optional totals. A valid reply is kept
+  without reported counts or actual cost; the preflight
+  estimate remains separate. Providers that omit the total
+  can still report exact, nonnegative individual counts.
+- 31 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Eleven new
+  fixture rows failed on the baseline, including two
+  through the actual audit entry point with inert HTTP
+  handlers. No live provider, broad coverage or native
+  Windows tests were run.
+
 ## 2026-12-10 -- Inspect exact saved workflow versions without running them
 
 - This commit (base `1cb32ea2`) adds a read-only Inspect

@@ -20,6 +20,43 @@ public sealed class ExplicitApiResponseReaderTests
             response, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}")]
+    [InlineData("\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6}")]
+    [InlineData("\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6,\"details\":{\"prompt_tokens\":9}}")]
+    public async Task ExactReportKeepsTextAndCounts(string usageMember)
+    {
+        var completion = await ParseCompletionAsync(usageMember);
+        Assert.Equal("retained", completion.Text);
+        Assert.Equal(new ExplicitApiResponseReader.Usage(4, 2), completion.Usage);
+    }
+
+    [Theory]
+    [InlineData("\"usage\":null,\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}")]
+    [InlineData("\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2},\"\\u0075sage\":{\"prompt_tokens\":4,\"completion_tokens\":2}")]
+    [InlineData("\"usage\":{\"prompt_tokens\":4,\"prompt_tokens\":4,\"completion_tokens\":2}")]
+    [InlineData("\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":1,\"completion_tokens\":2}")]
+    [InlineData("\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6,\"total_tokens\":6}")]
+    [InlineData("\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":5}")]
+    [InlineData("\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":null}")]
+    [InlineData("\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6.0}")]
+    [InlineData("\"usage\":{\"prompt_tokens\":9223372036854775807,\"completion_tokens\":1,\"total_tokens\":9223372036854775807}")]
+    public async Task AmbiguousReportKeepsTextButWithholdsCounts(string usageMember)
+    {
+        var completion = await ParseCompletionAsync(usageMember);
+        Assert.Equal("retained", completion.Text);
+        Assert.Null(completion.Usage);
+    }
+
+    private static async Task<ExplicitApiResponseReader.Completion> ParseCompletionAsync(string usageMember)
+    {
+        using var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"choices\":[{\"message\":{\"content\":\"retained\"}}]," + usageMember + "}")
+        };
+        return await ExplicitApiResponseReader.ReadCompletionAsync(response, CancellationToken.None);
+    }
+
     [Fact]
     public async Task RejectsMissingTextCompletion()
     {
