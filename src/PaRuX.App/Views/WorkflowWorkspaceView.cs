@@ -528,7 +528,7 @@ namespace PaRuX.Views
                         if (savedSources.SavedTime is { } savedTime) Add(savedTime);
                     }
                     if (details.OwnerDraft?.LastDraft is { } savedDraft && savedDraft.RunId == collection.RunId)
-                        AddDraftResult(savedDraft, Add);
+                        AddDraftResult(savedDraft, collection, Add);
                     int sourceNumber = 0;
                     foreach (var page in collection.Result.Pages)
                         Add($"{++sourceNumber}. " + page.Title + "\n" + page.Url + "\n" + T("Retrieved ", "Consultata il ")
@@ -731,17 +731,23 @@ namespace PaRuX.Views
             && string.Equals(observed.Scope.SearchPhrase, reviewed.Scope.SearchPhrase, StringComparison.Ordinal)
             && observed.Scope.ApprovedHosts.SequenceEqual(reviewed.Scope.ApprovedHosts, StringComparer.Ordinal);
 
-        private void AddDraftResult(GoalResearchSavedDraft draft, Action<string> add)
+        private void AddDraftResult(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection, Action<string> add)
         {
             add(draft.Outcome switch
             {
                 "ready" => T("Saved draft: ideas for review, not verified claims.", "Bozza salvata: proposte da valutare, non fatti accertati."),
-                "no_evidence" => T("Not enough usable evidence for a draft.", "Riscontri insufficienti per preparare una bozza."),
+                "no_evidence" => T("Not enough eligible saved source evidence for a draft. This does not show that no relevant sources exist.",
+                    "Riscontri salvati idonei insufficienti per una bozza. Questo non dimostra che non esistano fonti pertinenti."),
                 "model_unavailable" => T("The local model did not return a usable result.", "Il modello locale non ha restituito un risultato utilizzabile."),
                 _ => T("Draft rejected: the model output did not match the evidence format.",
                     "Bozza scartata: la risposta del modello non rispettava il formato delle fonti.")
             });
-            if (draft.Outcome != "ready" || draft.Ideas is not { } ideas || draft.Evidence is not { } evidence) return;
+            if (draft.Outcome != "ready") return;
+            if (draft.Ideas is not { Count: > 0 } ideas || draft.Evidence is not { Count: > 0 })
+            {
+                add(T("Saved draft evidence is unavailable or incomplete.", "I riscontri della bozza salvata non sono disponibili o sono incompleti."));
+                return;
+            }
             bool italian = T("en", "it") == "it";
             add(T("Saved extraction model name: ", "Nome salvato del modello di estrazione: ")
                 + GoalResearchSavedCollectionPresenter.PresentDraftRoute(GoalResearchSavedCollectionPresenter.DraftStage.Extraction,
@@ -779,12 +785,11 @@ namespace PaRuX.Views
                     add(T("Saved design model name: ", "Nome salvato del modello per il progetto: ")
                         + GoalResearchSavedCollectionPresenter.PresentDraftRoute(GoalResearchSavedCollectionPresenter.DraftStage.Design,
                             observed.ModelFile, observed.Route, observed.UsedStandardFallback, italian));
-                foreach (int id in idea.EvidenceIds)
-                    if (id > 0 && id <= evidence.Count)
-                    {
-                        var citation = evidence[id - 1];
-                        add(T($"Source {citation.SourceIndex}: ", $"Fonte {citation.SourceIndex}: ") + citation.Quote);
-                    }
+                if (idea.EvidenceIds is not { Count: > 0 and <= 4 } evidenceIds)
+                    add(T("Saved citation references are unavailable.", "Riferimenti alle citazioni salvate non disponibili."));
+                else
+                    foreach (int id in evidenceIds)
+                        add(GoalResearchSavedCollectionPresenter.PresentSavedCitation(draft, collection, id, italian));
             }
         }
 

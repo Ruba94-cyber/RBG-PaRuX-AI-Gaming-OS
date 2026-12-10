@@ -1,3 +1,17 @@
+## 2026-12-10 -- Show exact saved citation dates without implying freshness
+
+- This commit (base `87eb36c`) joins a saved Goal Mode
+  quote to the exact same-run source excerpt. It shows
+  publisher-declared publication as unverified, separately
+  from retrieval time. Missing or unmatched evidence is
+  explicit, without inferring there are no relevant sources.
+  It does not fetch, rank or publish anything.
+- 26 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. The new Windows
+  source-wiring assertion failed on baseline and three
+  C# files parsed cleanly. Native WinUI and live source
+  acceptance remain NOT RUN.
+
 ## 2026-12-10 -- Index exact CommonJS literal dependencies
 
 - This commit (base `1b39295`) adds a bounded lower-

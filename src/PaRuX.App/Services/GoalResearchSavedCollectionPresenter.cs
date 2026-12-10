@@ -8,6 +8,47 @@ internal static class GoalResearchSavedCollectionPresenter
 {
     internal readonly record struct Lines(string Heading, string? SavedTime);
 
+    internal static string PresentSavedCitation(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection,
+        int evidenceId, bool italian)
+    {
+        string Text(string en, string it) => italian ? it : en;
+        string unmatched = Text("Saved citation could not be matched to this run’s source excerpt.",
+            "Impossibile collegare la citazione salvata all’estratto di questa esecuzione.");
+        if (draft.RunId == Guid.Empty || draft.RunId != collection.RunId || draft.Evidence is not { } evidence
+            || evidenceId < 1 || evidenceId > evidence.Count || evidence[evidenceId - 1] is not { } citation
+            || citation.Quote is not { Length: >= 20 and <= 240 } quote || string.IsNullOrWhiteSpace(quote)
+            || collection.Result?.Pages is not { } pages || citation.SourceIndex < 1 || citation.SourceIndex > pages.Count
+            || pages[citation.SourceIndex - 1] is not { Excerpt: { } excerpt } source
+            || !excerpt.Contains(quote, StringComparison.Ordinal))
+            return unmatched;
+
+        string? declared = SavedCitationPublication(source);
+        string published = declared is null
+            ? Text("Publisher-declared publication date unavailable or ambiguous.",
+                "Data di pubblicazione dichiarata dalla fonte non disponibile o ambigua.")
+            : Text("Publisher-declared publication (unverified): ", "Pubblicazione dichiarata dalla fonte (non verificata): ")
+                + declared;
+        string retrieved = source.RetrievedUtc == default
+            ? Text("Retrieval time unavailable.", "Data di consultazione non disponibile.")
+            : Text("Retrieved (not the publication date): ", "Consultata (non è la data di pubblicazione): ")
+                + source.RetrievedUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
+        return Text("Source ", "Fonte ") + citation.SourceIndex + ": " + quote + "\n" + published + "\n" + retrieved;
+    }
+
+    private static string? SavedCitationPublication(GoalResearchPage source)
+    {
+        if (source.RetrievedUtc == default || source.DeclaredPublication is not { } publication) return null;
+        if (publication.Precision == "date" && DateOnly.TryParseExact(publication.Value, "yyyy-MM-dd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+            && day.Year >= 1900 && day <= DateOnly.FromDateTime(source.RetrievedUtc.UtcDateTime))
+            return day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (publication.Precision == "instant" && DateTime.TryParseExact(publication.Value, "O",
+                CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var stamp)
+            && stamp.Kind == DateTimeKind.Utc && stamp.Year >= 1900 && stamp <= source.RetrievedUtc.UtcDateTime)
+            return stamp.ToString("yyyy-MM-dd HH:mm:ss.fffffff 'UTC'", CultureInfo.InvariantCulture);
+        return null;
+    }
+
     internal readonly record struct PhoneGrantLines(string Pairing, string DraftPreference);
 
     internal static PhoneGrantLines PresentPhoneGrant(GoalResearchPhoneGrant grant, RemoteAccessStatus remote, bool italian)
