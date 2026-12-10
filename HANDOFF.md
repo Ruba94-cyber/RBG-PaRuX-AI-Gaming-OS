@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve exact external provider cache counts
+
+- This commit (base `2f241e2`) forwards only a verified
+  integer cached-prompt subset from the same external
+  terminal usage report. Invalid optional detail is omitted
+  without estimating; existing terminal-scope guards apply.
+- Twelve explicitly allowlisted parser, wire and source
+  contract checks and seven plan contracts passed. The old
+  bridge dropped valid cache details in three cases. Five
+  sources parsed. Live external requests, MCP and native UI
+  were NOT RUN.
+
 ## 2026-12-10 -- Keep TV opt-in live while Console power plans load
 
 - This commit (base `cc0a9b3`) narrows event suppression

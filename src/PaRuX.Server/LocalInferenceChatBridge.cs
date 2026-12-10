@@ -241,7 +241,7 @@ public sealed class LocalInferenceChatBridge
                 if (chunk.Completed)
                 {
                     if (chunk.ExternalUsage is { } usage)
-                        await WriteUsageAsync(downstream, usage.Prompt, usage.Completion, cancellationToken).ConfigureAwait(false);
+                        await downstream.WriteAsync(usage.ToUsageFrame(), cancellationToken).ConfigureAwait(false);
                     await WriteDoneAsync(downstream, cancellationToken).ConfigureAwait(false);
                     return new LocalInferenceChatStreamResult(true, false, null);
                 }

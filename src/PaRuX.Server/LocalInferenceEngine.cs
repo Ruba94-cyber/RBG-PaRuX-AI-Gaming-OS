@@ -85,7 +85,6 @@ public sealed record LocalInferenceChunk(string? Content, string? Reasoning, boo
     internal OwnedChatTokenUsage? OwnedUsage { get; init; }
 }
 
-internal sealed record ExternalChatTokenUsage(int Prompt, int Completion);
 internal sealed record OwnedChatTokenUsage(int Prompt, int Completion);
 
 /// <summary>

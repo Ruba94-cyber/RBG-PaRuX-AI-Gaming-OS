@@ -719,7 +719,7 @@ public sealed class OpenAiCompatibleProviderService
                 {
                     // A usage-only terminal frame is advisory until normal completion.
                     // Ambiguous repeated or malformed reports must not become exact counts.
-                    usage = usageSeen ? null : ReadFinalUsage(data);
+                    usage = usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data);
                     usageSeen = true;
                 }
 
@@ -749,33 +749,6 @@ public sealed class OpenAiCompatibleProviderService
             yield return finished
                 ? new LocalInferenceChunk(null, null, true) { ExternalUsage = streamAccountingConsistent ? usage : null }
                 : new LocalInferenceChunk(null, null, false, target.DisplayName + " ended the answer before finishing it.");
-        }
-    }
-
-    private static ExternalChatTokenUsage? ReadFinalUsage(string data)
-    {
-        if (data.Length > 4096) return null;
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(data, new JsonDocumentOptions
-            { MaxDepth = 12, AllowDuplicateProperties = false });
-            JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("usage", out var usage)
-                || usage.ValueKind != JsonValueKind.Object
-                || !Count(usage, "prompt_tokens", out int prompt) || prompt == 0
-                || !Count(usage, "completion_tokens", out int completion)
-                || !Count(usage, "total_tokens", out int total)
-                || (long)prompt + completion != total) return null;
-
-            return new(prompt, completion);
-        }
-        catch (JsonException) { return null; }
-
-        static bool Count(JsonElement usage, string name, out int value)
-        {
-            value = 0;
-            return usage.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.Number
-                && property.TryGetInt32(out value) && value >= 0;
         }
     }
 
