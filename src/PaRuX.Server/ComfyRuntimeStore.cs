@@ -92,13 +92,24 @@ internal sealed class ComfyRuntimeStore
         return matches[0];
     }
 
+    internal bool CanActivateInstalled(ComfyBuildIdentity identity)
+    {
+        ValidateIdentity(identity);
+        return GetActiveIdentity() == identity || IsStoredExactBuild(identity);
+    }
+
+    private bool IsStoredExactBuild(ComfyBuildIdentity identity)
+    {
+        string stored = StoragePath(identity);
+        return IsPortableRoot(stored) && ReadMarker(stored) == identity;
+    }
+
     public bool TryActivateInstalled(ComfyBuildIdentity identity)
     {
         ValidateIdentity(identity);
         if (GetActiveIdentity() == identity) return true;
-        string stored = StoragePath(identity);
-        if (!IsPortableRoot(stored) || ReadMarker(stored) != identity) return false;
-        SwapIncoming(stored, identity);
+        if (!IsStoredExactBuild(identity)) return false;
+        SwapIncoming(StoragePath(identity), identity);
         return true;
     }
 

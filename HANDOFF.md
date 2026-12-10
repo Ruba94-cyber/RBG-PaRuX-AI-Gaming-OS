@@ -1,3 +1,22 @@
+## 2026-12-10 -- Preserve manual runtime permission and recovery scope
+
+- This commit (base `ee92615`) binds the two explicit
+  Desktop build install/resume routes to the original
+  Internet period. Offline refusal precedes unloading or
+  mutating a cold/previously interrupted attempt; exact
+  installed-build reuse remains possible.
+- A cancelled transfer with an independently ended Internet
+  period becomes resumable under the same ID only after
+  cleanup and the old restore. Its report makes no causal
+  claim about a normalized transport cancellation. An
+  explicit user cancellation wins; distinct faults still fail.
+- 17 targeted compiled checks with inert HTTP and seven
+  plan contracts passed. Baseline attempted an unload and
+  release request offline; an earlier candidate stranded its
+  partial when permission ended. No live traffic, runtime
+  subprocesses or native Windows were run. Guided and
+  automatic stage-only routes are unchanged.
+
 ## 2026-12-10 -- Preserve RAG records after an incomplete scan
 
 - This commit (base `10a559e`) refuses incomplete

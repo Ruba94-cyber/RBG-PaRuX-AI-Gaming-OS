@@ -4328,9 +4328,10 @@ app.MapGet("/api/v1/runtime/builds/installed", (string backend, RuntimeInstallSe
     catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
 });
 
-app.MapPost("/api/v1/runtime/builds/install", (RuntimeInstallRequest request, RuntimeInstallService installer) =>
+app.MapPost("/api/v1/runtime/builds/install", (RuntimeInstallRequest request, RuntimeInstallService installer,
+    InternetSettingsService internet) =>
 {
-    try { return Results.Accepted("/api/v1/runtime/builds/install", installer.CreateInstall(request)); }
+    try { return Results.Accepted("/api/v1/runtime/builds/install", installer.CreateManualInstall(request, internet)); }
     catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
     catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
 }).RequireDesktopOwner();
@@ -4346,11 +4347,12 @@ app.MapGet("/api/v1/runtime/builds/install/{id}", (string id, RuntimeInstallServ
 app.MapPost("/api/v1/runtime/builds/install/{id}/cancel", (string id, RuntimeInstallService installer) =>
     installer.CancelJob(id) ? Results.Ok(new { cancelled = true }) : Results.BadRequest(new { error = "Job not found or already finished" })).RequireDesktopOwner();
 
-app.MapPost("/api/v1/runtime/builds/install/{id}/resume", (string id, RuntimeInstallService installer) =>
+app.MapPost("/api/v1/runtime/builds/install/{id}/resume", (string id, RuntimeInstallService installer,
+    InternetSettingsService internet) =>
 {
     try
     {
-        RuntimeInstallStatus? resumed = installer.ResumeJob(id);
+        RuntimeInstallStatus? resumed = installer.ResumeManualJob(id, internet);
         return resumed == null
             ? Results.NotFound(new { error = "Install job not found" })
             : Results.Accepted("/api/v1/runtime/builds/install/" + id, resumed);

@@ -24,6 +24,7 @@ public sealed class RuntimeInstallService
         public readonly object Gate = new();
         public readonly RuntimeInstallStatus Status;
         public CancellationTokenSource Cancellation;
+        public bool UserCancellationRequested;
         /// <summary>Called after every stage change so the job file records it. Invoked outside the entry lock.</summary>
         public Action? Changed;
         /// <summary>Stage-only installs: the CUDA toolkit folder the build was staged under.</summary>
@@ -470,16 +471,50 @@ public sealed class RuntimeInstallService
         }
     }
 
-    public RuntimeInstallStatus CreateInstall(RuntimeInstallRequest request)
+    // A non-null scope identifies an explicit manual attempt, even if Internet was off.
+    // It is never persisted or reused by a later resume.
+    private sealed record ManualInstallInternet(RuntimeDependencyInternetAdmission? Admission);
+
+    private const string ManualInternetUnavailable =
+        "Current Internet permission is required for a runtime build that is not installed. Enable Internet if needed and retry.";
+    private sealed class ManualInternetRetiredException() : InvalidOperationException(ManualInternetUnavailable);
+
+    private void RequireManualInternetOrInstalled(RuntimeInstallRequest request, ManualInstallInternet? scope)
+    {
+        if (scope is null || scope.Admission?.IsCurrent == true) return;
+        bool installed;
+        if (request.Backend == MediaBackend)
+        {
+            string? variant = request.Variant ?? ComfyBuildCatalog.InferRecommendedVariant(_gpu.GetStatus());
+            installed = variant is not null && _comfyStore.CanActivateInstalled(new ComfyBuildIdentity(request.Tag, variant));
+        }
+        else
+        {
+            installed = LocalAiPaths.ListInstalledRuntimeBuildTags(request.Backend).Contains(request.Tag);
+        }
+        if (!installed) throw new ManualInternetRetiredException();
+    }
+
+    private static RuntimeDependencyInternetAdmission? RequireManualTransport(ManualInstallInternet? scope)
+    {
+        if (scope is null) return null;
+        if (scope.Admission is not { IsCurrent: true } admission)
+            throw new ManualInternetRetiredException();
+        return admission;
+    }
+
+    public RuntimeInstallStatus CreateInstall(RuntimeInstallRequest request) => CreateInstall(request, null);
+
+    internal RuntimeInstallStatus CreateManualInstall(RuntimeInstallRequest request, InternetSettingsService internet) =>
+        CreateInstall(request, new ManualInstallInternet(RuntimeDependencyInternetAdmission.Capture(internet)));
+
+    private RuntimeInstallStatus CreateInstall(RuntimeInstallRequest request, ManualInstallInternet? scope)
     {
         PaRuX.Contracts.StoreEditionPolicy.RequireExecutableDownloads();
         if (string.IsNullOrWhiteSpace(request.Backend) || string.IsNullOrWhiteSpace(request.Tag))
             throw new InvalidDataException("backend and tag are required.");
         ValidateBackend(request.Backend);
         ValidateReleaseTag(request.Tag);
-        // Admission only: the runtime is unloaded after the job is persisted, never before.
-        using (EnsureBackendIdle(request.Backend, request.AutoUnload, unload: false)) { }
-
         string? normalizedVariant = null;
         if (request.Backend == MediaBackend && !string.IsNullOrWhiteSpace(request.Variant))
             normalizedVariant = ComfyBuildCatalog.NormalizeVariant(request.Variant)
@@ -494,6 +529,10 @@ public sealed class RuntimeInstallService
             Variant = normalizedVariant,
             AutoUnload = request.AutoUnload
         };
+        RequireManualInternetOrInstalled(normalizedRequest, scope);
+        // Admission only: the runtime is unloaded after the job is persisted, never before.
+        using (EnsureBackendIdle(normalizedRequest.Backend, request.AutoUnload, unload: false)) { }
+
         var status = new RuntimeInstallStatus
         {
             Id = Guid.NewGuid().ToString("N"),
@@ -529,6 +568,7 @@ public sealed class RuntimeInstallService
         // and the caller gets the same error as before the reorder.
         try
         {
+            RequireManualInternetOrInstalled(normalizedRequest, scope);
             using (EnsureBackendIdle(normalizedRequest.Backend, request.AutoUnload, unload: true, entry: entry)) { }
         }
         catch
@@ -539,7 +579,7 @@ public sealed class RuntimeInstallService
             throw;
         }
 
-        _ = Task.Run(() => RunInstallAsync(entry, normalizedRequest));
+        _ = Task.Run(() => RunInstallAsync(entry, normalizedRequest, scope));
         return Snapshot(entry);
     }
 
@@ -631,18 +671,27 @@ public sealed class RuntimeInstallService
     public bool CancelJob(string id)
     {
         if (!_jobs.TryGetValue(id, out Entry? entry)) return false;
+        CancellationTokenSource attempt;
         lock (entry.Gate)
         {
             // An interrupted job has no running install behind it, so there is nothing for a cancel to stop.
             if (entry.Status.Stage is "completed" or "failed" or "cancelled" or RuntimeInstallJobStore.InterruptedStage) return false;
+            entry.UserCancellationRequested = true;
+            attempt = entry.Cancellation;
         }
-        entry.Cancellation.Cancel();
+        try { attempt.Cancel(); }
+        catch (ObjectDisposedException) { return false; } // The captured attempt retired; never cancel its replacement.
         return true;
     }
 
     /// <summary>Restarts an interrupted job through the regular install pipeline. Keeping its ID preserves the archive's
     /// .partial path, so the download can continue from the verified byte-range boundary.</summary>
-    public RuntimeInstallStatus? ResumeJob(string id)
+    public RuntimeInstallStatus? ResumeJob(string id) => ResumeJob(id, null);
+
+    internal RuntimeInstallStatus? ResumeManualJob(string id, InternetSettingsService internet) =>
+        ResumeJob(id, new ManualInstallInternet(RuntimeDependencyInternetAdmission.Capture(internet)));
+
+    private RuntimeInstallStatus? ResumeJob(string id, ManualInstallInternet? scope)
     {
         PaRuX.Contracts.StoreEditionPolicy.RequireExecutableDownloads();
         if (!_jobs.TryGetValue(id, out Entry? entry)) return null;
@@ -665,15 +714,17 @@ public sealed class RuntimeInstallService
                     ?? throw new InvalidDataException("Unknown ComfyUI portable variant \"" + variant + "\".");
             else if (backend != MediaBackend)
                 RejectTextVariant(variant);
+            request = new RuntimeInstallRequest { Backend = backend, Tag = tag, Variant = variant, AutoUnload = entry.AutoUnload };
+            RequireManualInternetOrInstalled(request, scope);
             // Admission only, with the flag the original job was created with. The unload itself happens in RunInstallAsync,
             // after the queued state is saved, so a failed save cannot leave the model unloaded.
             using (EnsureBackendIdle(backend, entry.AutoUnload, unload: false)) { }
 
             previousStatus = Snapshot(entry);
-            request = new RuntimeInstallRequest { Backend = backend, Tag = tag, Variant = variant, AutoUnload = entry.AutoUnload };
             entry.UnloadedTextModelPath = null;
             replacedCancellation = entry.Cancellation;
             entry.Cancellation = _cancellationTokenSourceFactory();
+            entry.UserCancellationRequested = false;
             entry.Status.Variant = variant;
             entry.Status.Stage = "queued";
             entry.Status.BytesDownloaded = 0;
@@ -706,23 +757,26 @@ public sealed class RuntimeInstallService
         if (!persisted)
             throw new IOException("The interrupted runtime install could not resume because its queued state could not be saved.");
         RuntimeInstallStatus resumed = Snapshot(entry);
-        _ = Task.Run(() => RunInstallAsync(entry, request));
+        _ = Task.Run(() => RunInstallAsync(entry, request, scope));
         return resumed;
     }
 
-    private async Task RunInstallAsync(Entry entry, RuntimeInstallRequest request)
+    private async Task RunInstallAsync(Entry entry, RuntimeInstallRequest request, ManualInstallInternet? scope)
     {
         bool entered = false;
+        bool recoverableInterruption = false;
         try
         {
             await _installGate.WaitAsync(entry.Cancellation.Token);
             entered = true;
+            RequireManualInternetOrInstalled(request, scope);
             using (EnsureBackendIdle(request.Backend, request.AutoUnload, unload: true, entry: entry)) { }
             if (request.Backend == MediaBackend)
-                await RunComfyInstallAsync(entry, request);
+                await RunComfyInstallAsync(entry, request, scope: scope);
             else
-                await RunTextInstallAsync(entry, request);
+                await RunTextInstallAsync(entry, request, scope: scope);
         }
+        catch (ManualInternetRetiredException) { recoverableInterruption = true; }
         catch (OperationCanceledException) { Cancel(entry); }
         catch (Exception ex) { Fail(entry, ex); }
         finally
@@ -730,8 +784,25 @@ public sealed class RuntimeInstallService
             if (entered) _installGate.Release();
         }
 
-        // Runs after the install gate is released and the job has reached its final stage, whatever that stage is.
+        // A paused attempt is not resumable until its own cleanup and restoration are done.
         await RestoreUnloadedTextModelAsync(entry, request.Backend);
+        if (recoverableInterruption) FinishInternetInterruption(entry);
+    }
+
+    private static void FinishInternetInterruption(Entry entry)
+    {
+        lock (entry.Gate)
+        {
+            if (entry.UserCancellationRequested || entry.Cancellation.IsCancellationRequested)
+                entry.Status.Stage = "cancelled";
+            else
+            {
+                entry.Status.Error = "The transfer did not finish. The original Internet permission also ended; resume explicitly if needed.";
+                entry.Status.Stage = RuntimeInstallJobStore.InterruptedStage;
+            }
+            entry.Status.UpdatedUtc = DateTime.UtcNow;
+        }
+        entry.Changed?.Invoke();
     }
 
     /// <summary>Reloads the text model that auto-unload stopped for this job. It runs only when nothing else has started a text
@@ -851,7 +922,7 @@ public sealed class RuntimeInstallService
     }
 
     private async Task RunTextInstallAsync(Entry entry, RuntimeInstallRequest request,
-        bool stageOnly = false, int? cudaMajorOverride = null)
+        bool stageOnly = false, int? cudaMajorOverride = null, ManualInstallInternet? scope = null)
     {
         string originalTag = LocalAiPaths.GetActiveRuntimeBuildTag(request.Backend)
             ?? LocalAiPaths.DefaultRuntimeBuildTag(request.Backend);
@@ -874,6 +945,7 @@ public sealed class RuntimeInstallService
             return;
         }
 
+        RuntimeDependencyInternetAdmission? admission = RequireManualTransport(scope);
         string stagingDir = Path.Combine(LocalAiPaths.RuntimeRoot, ".staging-" + entry.Status.Id);
         string zipPath = stagingDir + ".zip";
         string cudaDependenciesZipPath = stagingDir + ".cudart.zip";
@@ -881,7 +953,7 @@ public sealed class RuntimeInstallService
         {
             SetStage(entry, "downloading");
             RuntimeReleaseInfo release = await GetReleaseByTagAsync(
-                LlamaOwner, LlamaRepo, request.Tag, entry.Cancellation.Token);
+                LlamaOwner, LlamaRepo, request.Tag, entry.Cancellation.Token, admission);
             RuntimeReleaseAsset? asset = RuntimeBuildCatalog.SelectAsset(
                 request.Backend, release.Assets, RuntimeBuildCatalog.CurrentPlatform(),
                 request.Backend == "text-cuda" ? cudaMajorOverride ?? await PreferredCudaMajorAsync(entry.Cancellation.Token) : 12);
@@ -912,13 +984,13 @@ public sealed class RuntimeInstallService
 
             Directory.CreateDirectory(LocalAiPaths.RuntimeRoot);
             long totalDownloadBytes = checked(asset.SizeBytes + (cudaDependencies?.SizeBytes ?? 0));
-            await DownloadAssetAsync(asset, zipPath, entry, entry.Cancellation.Token, totalBytes: totalDownloadBytes);
+            await DownloadAssetAsync(asset, zipPath, entry, entry.Cancellation.Token, admission, totalBytes: totalDownloadBytes);
             VerifyAdvertisedDigest(zipPath, asset, entry);
             if (cudaDependencies != null)
             {
                 SetStage(entry, "downloading");
                 await DownloadAssetAsync(
-                    cudaDependencies, cudaDependenciesZipPath, entry, entry.Cancellation.Token,
+                    cudaDependencies, cudaDependenciesZipPath, entry, entry.Cancellation.Token, admission,
                     bytesOffset: asset.SizeBytes, totalBytes: totalDownloadBytes);
                 VerifyAdvertisedDigest(cudaDependenciesZipPath, cudaDependencies, entry);
             }
@@ -970,6 +1042,7 @@ public sealed class RuntimeInstallService
             ApplyPerformanceDecision(entry, evidence);
             Complete(entry);
         }
+        catch (ManualInternetRetiredException) { throw; }
         catch (OperationCanceledException)
         {
             if (!stageOnly) { try { LocalAiPaths.SetActiveRuntimeBuildTag(request.Backend, originalTag, originalToolkit); } catch { } }
@@ -999,7 +1072,8 @@ public sealed class RuntimeInstallService
         catch { /* metadata only; the folder name already carries tag and toolkit */ }
     }
 
-    private async Task RunComfyInstallAsync(Entry entry, RuntimeInstallRequest request, bool stageOnly = false)
+    private async Task RunComfyInstallAsync(Entry entry, RuntimeInstallRequest request,
+        bool stageOnly = false, ManualInstallInternet? scope = null)
     {
         string? requestedVariant = request.Variant;
         GpuInventoryStatus gpu = _gpu.GetStatus();
@@ -1031,6 +1105,7 @@ public sealed class RuntimeInstallService
             }
         }
 
+        RuntimeDependencyInternetAdmission? admission = RequireManualTransport(scope);
         string parent = Path.GetDirectoryName(_comfyStore.ActiveRoot)
             ?? throw new InvalidOperationException("ComfyUI active runtime path has no parent directory.");
         string stagingDir = Path.Combine(parent, ".comfy-staging-" + entry.Status.Id);
@@ -1040,7 +1115,7 @@ public sealed class RuntimeInstallService
         {
             SetStage(entry, "downloading");
             RuntimeReleaseInfo release = await GetReleaseByTagAsync(
-                ComfyBuildCatalog.Owner, ComfyBuildCatalog.Repo, request.Tag, entry.Cancellation.Token);
+                ComfyBuildCatalog.Owner, ComfyBuildCatalog.Repo, request.Tag, entry.Cancellation.Token, admission);
             ComfyBuildCatalog.Selection selection = ComfyBuildCatalog.SelectForInstall(
                 release.Assets, gpu, requestedVariant);
             RuntimeArtifactSecurityPolicy.ValidateAsset(selection.Asset, ComfyBuildCatalog.Owner, ComfyBuildCatalog.Repo);
@@ -1059,7 +1134,7 @@ public sealed class RuntimeInstallService
             }
 
             Directory.CreateDirectory(parent);
-            await DownloadAssetAsync(selection.Asset, archivePath, entry, entry.Cancellation.Token);
+            await DownloadAssetAsync(selection.Asset, archivePath, entry, entry.Cancellation.Token, admission);
             VerifyAdvertisedDigest(archivePath, selection.Asset, entry);
 
             SetStage(entry, "extracting");
@@ -1083,6 +1158,7 @@ public sealed class RuntimeInstallService
             MarkComfyManagedBestEffort();
             Complete(entry);
         }
+        catch (ManualInternetRetiredException) { throw; }
         catch (OperationCanceledException) { Cancel(entry); }
         catch (Exception ex) { Fail(entry, ex); }
         finally
@@ -1092,12 +1168,18 @@ public sealed class RuntimeInstallService
         }
     }
 
-    private async Task<RuntimeReleaseInfo> GetReleaseByTagAsync(
-        string owner, string repo, string tag, CancellationToken ct)
+    private Task<RuntimeReleaseInfo> GetReleaseByTagAsync(
+        string owner, string repo, string tag, CancellationToken caller, RuntimeDependencyInternetAdmission? admission) =>
+        RunInstallTransferAsync(admission, caller, ct => GetReleaseCoreAsync(owner, repo, tag, ct, admission));
+
+    private async Task<RuntimeReleaseInfo> GetReleaseCoreAsync(string owner, string repo, string tag,
+        CancellationToken ct, RuntimeDependencyInternetAdmission? admission)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get,
             $"https://api.github.com/repos/{owner}/{repo}/releases/tags/{Uri.EscapeDataString(tag)}");
-        using HttpResponseMessage response = await _http.SendAsync(request, ct);
+        using HttpResponseMessage response = await SendInstallRequestAsync(request,
+            HttpCompletionOption.ResponseContentRead, ct, admission);
+        ct.ThrowIfCancellationRequested();
         response.EnsureSuccessStatusCode();
         string json = await response.Content.ReadAsStringAsync(ct);
         RuntimeReleaseInfo release = RuntimeBuildCatalog.ParseReleases("[" + json + "]", includePrereleases: true).FirstOrDefault()
@@ -1114,13 +1196,44 @@ public sealed class RuntimeInstallService
             throw new InvalidDataException("Runtime release asset URL does not match the requested release tag.");
     }
 
-    private async Task DownloadAssetAsync(
-        RuntimeReleaseAsset asset,
-        string targetPath,
-        Entry entry,
-        CancellationToken ct,
-        long bytesOffset = 0,
-        long? totalBytes = null)
+    private Task DownloadAssetAsync(RuntimeReleaseAsset asset, string targetPath, Entry entry,
+        CancellationToken caller, RuntimeDependencyInternetAdmission? admission, long bytesOffset = 0, long? totalBytes = null) =>
+        RunInstallTransferAsync(admission, caller, async ct =>
+        {
+            await DownloadAssetCoreAsync(asset, targetPath, entry, ct, admission, bytesOffset, totalBytes);
+            return true;
+        });
+
+    private static async Task<T> RunInstallTransferAsync<T>(RuntimeDependencyInternetAdmission? admission,
+        CancellationToken caller, Func<CancellationToken, Task<T>> work)
+    {
+        if (admission is null) return await work(caller);
+        using var online = CancellationTokenSource.CreateLinkedTokenSource(caller, admission.Epoch);
+        try
+        {
+            online.Token.ThrowIfCancellationRequested();
+            return await work(online.Token);
+        }
+        // HttpClient can normalize a provider cancellation to the linked token. Treat this as
+        // recoverable when the admission independently retired, without attributing the cause.
+        catch (OperationCanceledException) when (!caller.IsCancellationRequested && admission.Epoch.IsCancellationRequested)
+        {
+            throw new ManualInternetRetiredException();
+        }
+    }
+
+    private Task<HttpResponseMessage> SendInstallRequestAsync(HttpRequestMessage request,
+        HttpCompletionOption completion, CancellationToken ct, RuntimeDependencyInternetAdmission? admission)
+    {
+        if (admission is null) return _http.SendAsync(request, completion, ct);
+        // Keep a handler fault distinct from the synchronous admission refusal.
+        async Task<HttpResponseMessage> SendAsync() => await _http.SendAsync(request, completion, ct);
+        try { return admission.Start(SendAsync); }
+        catch (InvalidOperationException) when (!admission.IsCurrent) { throw new ManualInternetRetiredException(); }
+    }
+
+    private async Task DownloadAssetCoreAsync(RuntimeReleaseAsset asset, string targetPath, Entry entry,
+        CancellationToken ct, RuntimeDependencyInternetAdmission? admission, long bytesOffset, long? totalBytes)
     {
         // The bytes stream into a partial file beside the target, so an interrupted download keeps what it already has. The target only
         // appears once every byte is present, and the digest is checked on it before anything is extracted, resumed or not.
@@ -1131,7 +1244,9 @@ public sealed class RuntimeInstallService
 
         using var request = new HttpRequestMessage(HttpMethod.Get, asset.DownloadUrl);
         if (plan.Resumes) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(plan.RangeFrom, null);
-        using HttpResponseMessage download = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        using HttpResponseMessage download = await SendInstallRequestAsync(request,
+            HttpCompletionOption.ResponseHeadersRead, ct, admission);
+        ct.ThrowIfCancellationRequested();
         download.EnsureSuccessStatusCode();
         // A server that ignores the range answers with the whole file, so the partial file is started again instead of appended to.
         long startAt = download.StatusCode == System.Net.HttpStatusCode.PartialContent ? plan.RangeFrom : 0;
