@@ -495,6 +495,122 @@ public sealed class MediaCheckpointPlacementTests : IDisposable
         Assert.Contains("ct: linked.Token", action, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Single_checkpoint_review_only_copies_the_exact_confirmed_file_once()
+    {
+        InstallComfy();
+        const string selected = "selected.safetensors";
+        const string other = "other.safetensors";
+        byte[] source = SafetensorsHeader(SdxlTensors);
+        string staged = WriteStaged(selected, source);
+        string otherPath = WriteStaged(other, source);
+        string destination = Path.Combine(LocalAiPaths.CheckpointsPath, selected);
+
+        Assert.Null(await MediaCheckpointMigration.PrepareCopyAsync(new("../" + selected, source.Length), default, default));
+        Assert.Null(await MediaCheckpointMigration.PrepareCopyAsync(new(selected.ToUpperInvariant(), source.Length), default, default));
+        Assert.Null(await MediaCheckpointMigration.PrepareCopyAsync(new(selected, source.Length + 1), default, default));
+        var review = Assert.IsType<LegacyCheckpointCopyReview>(
+            await MediaCheckpointMigration.PrepareCopyAsync(new(selected, source.Length), default, default));
+        Assert.Equal(selected, review.FileName);
+        Assert.Equal(source.Length, review.SizeBytes);
+        Assert.Equal("checkpoints", review.DestinationFolder);
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source)).ToLowerInvariant(), review.Sha256);
+        Assert.False(File.Exists(destination));
+
+        var outcome = await MediaCheckpointMigration.ConfirmCopyAsync(new(review.ReviewId), default, default);
+        Assert.Equal("copied", outcome.Status);
+        Assert.Equal(source, File.ReadAllBytes(destination));
+        Assert.Equal(source, File.ReadAllBytes(staged));
+        Assert.Equal(source, File.ReadAllBytes(otherPath));
+        Assert.False(File.Exists(Path.Combine(LocalAiPaths.CheckpointsPath, other)));
+        Assert.Equal("review_unavailable", (await MediaCheckpointMigration.ConfirmCopyAsync(new(review.ReviewId), default, default)).Reason);
+    }
+
+    [Theory]
+    [InlineData("source-bytes", "source_or_destination_changed")]
+    [InlineData("destination-bytes", "destination_not_available")]
+    [InlineData("old-gaming-epoch", "review_expired")]
+    [InlineData("superseded-review", "review_unavailable")]
+    public async Task Single_checkpoint_confirmation_refuses_a_stale_or_conflicting_review(string change, string reason)
+    {
+        InstallComfy();
+        const string selected = "selected.safetensors";
+        byte[] original = SafetensorsHeader(SdxlTensors);
+        string staged = WriteStaged(selected, original);
+        string destination = Path.Combine(LocalAiPaths.CheckpointsPath, selected);
+        using var priorGaming = new CancellationTokenSource();
+        using var nextGaming = new CancellationTokenSource();
+        var review = Assert.IsType<LegacyCheckpointCopyReview>(
+            await MediaCheckpointMigration.PrepareCopyAsync(new(selected, original.Length), priorGaming.Token, default));
+        byte[] changed = original.ToArray();
+        changed[^1] ^= 0x7f;
+        switch (change)
+        {
+            case "source-bytes":
+                DateTime stamp = File.GetLastWriteTimeUtc(staged);
+                File.WriteAllBytes(staged, changed);
+                File.SetLastWriteTimeUtc(staged, stamp);
+                break;
+            case "destination-bytes":
+                Directory.CreateDirectory(LocalAiPaths.CheckpointsPath);
+                File.WriteAllBytes(destination, changed);
+                break;
+            case "old-gaming-epoch": priorGaming.Cancel(); break;
+            case "superseded-review":
+                Assert.NotNull(await MediaCheckpointMigration.PrepareCopyAsync(new(selected, original.Length), priorGaming.Token, default));
+                break;
+        }
+
+        var outcome = await MediaCheckpointMigration.ConfirmCopyAsync(new(review.ReviewId),
+            change == "old-gaming-epoch" ? nextGaming.Token : priorGaming.Token, default);
+        Assert.Equal("refused", outcome.Status);
+        Assert.Equal(reason, outcome.Reason);
+        Assert.Equal(change == "source-bytes" ? changed : original, File.ReadAllBytes(staged));
+        if (change == "destination-bytes") Assert.Equal(changed, File.ReadAllBytes(destination));
+        else Assert.False(File.Exists(destination));
+    }
+
+    [Fact]
+    public async Task Single_checkpoint_review_never_rebinds_to_a_different_comfy_root()
+    {
+        InstallComfy();
+        const string name = "selected.safetensors";
+        byte[] source = SafetensorsHeader(SdxlTensors);
+        string staged = WriteStaged(name, source);
+        string originallyReviewed = Path.Combine(LocalAiPaths.CheckpointsPath, name);
+        var review = Assert.IsType<LegacyCheckpointCopyReview>(
+            await MediaCheckpointMigration.PrepareCopyAsync(new(name, source.Length), default, default));
+
+        using var changedRoot = LocalAiPaths.UseRootForTests(Path.Combine(_dir, "new-root"));
+        InstallComfy();
+        var outcome = await MediaCheckpointMigration.ConfirmCopyAsync(new(review.ReviewId), default, default);
+        Assert.Equal("source_or_destination_changed", outcome.Reason);
+        Assert.False(File.Exists(originallyReviewed));
+        Assert.False(File.Exists(Path.Combine(LocalAiPaths.CheckpointsPath, name)));
+        Assert.Equal(source, File.ReadAllBytes(staged));
+    }
+
+    [Fact]
+    public void Single_checkpoint_routes_are_explicit_desktop_owner_actions_linked_to_gaming()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string program = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.Server", "Program.cs"));
+        foreach (string route in new[] { "copy-review", "copy-reviewed" })
+        {
+            string marker = "app.MapPost(\"/api/v1/media/checkpoints/misplaced/" + route + "\"";
+            int start = program.IndexOf(marker, StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            int end = program.IndexOf("})).RequireDesktopOwner();", start, StringComparison.Ordinal);
+            Assert.True(end >= start);
+            string block = program[start..end];
+            Assert.Contains("RunReviewedCheckpointOwnerActionAsync(runtime, ct", block, StringComparison.Ordinal);
+            Assert.DoesNotContain("IncludeUserManaged", block, StringComparison.Ordinal);
+        }
+        Assert.Contains("CreateLinkedTokenSource(ct, gaming)", program, StringComparison.Ordinal);
+    }
+
     // ---- helpers ----
 
     private void MarkDownloadedByParux(string name, string path)

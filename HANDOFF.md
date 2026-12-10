@@ -1,3 +1,15 @@
+## 2026-12-10 -- Bind owner review to one exact legacy checkpoint
+
+- This commit (base `9af3573`) adds owner-only Core
+  review/confirm paths for one checkpoint. A one-use
+  review binds exact source, bytes, destination and
+  Gaming period. It cannot remove the original or
+  replace occupied storage. No bulk or startup dispatch.
+- 13 explicitly allowlisted inert tests and seven
+  plan contracts passed. Three sources parsed cleanly.
+  Desktop consent is still open; hosted HTTP, native
+  Windows and actual Comfy use were NOT RUN.
+
 ## 2026-12-10 -- Bind corrected bore placement to its original STL
 
 - This commit (base `b106620`) accepts an explicit new

@@ -8,6 +8,12 @@ internal sealed class MigrateMisplacedCheckpointsRequest
     public bool IncludeUserManaged { get; set; }
 }
 
+internal sealed record PrepareLegacyCheckpointCopyRequest(string FileName, long SizeBytes);
+internal sealed record ConfirmLegacyCheckpointCopyRequest(string ReviewId);
+internal sealed record LegacyCheckpointCopyReview(string ReviewId, string FileName, long SizeBytes,
+    string Sha256, string Family, string DestinationFolder);
+internal sealed record LegacyCheckpointCopyOutcome(string Status, string Reason);
+
 /// <summary>One media checkpoint found in the text-model folder, with what was (or would be) done about it.</summary>
 internal sealed record MisplacedMediaCheckpoint(
     string FileName, string FamilyId, string FamilyName, string TargetFolder, long SizeBytes, bool PaRuXManaged, string Status, string Message);
@@ -19,6 +25,113 @@ internal static class MediaCheckpointMigration
     private static readonly SemaphoreSlim CopyGate = new(1, 1);
     private const FileAttributes NotLocal = FileAttributes.ReparsePoint | FileAttributes.Offline
         | (FileAttributes)0x40000 | (FileAttributes)0x400000;
+
+    private const int MaximumReviewDirectoryEntries = 8192;
+    private static readonly TimeSpan ReviewLifetime = TimeSpan.FromMinutes(10);
+    private sealed record PendingReview(LegacyCheckpointCopyReview Review, FoundCheckpoint Source, long CreatedAt,
+        CancellationToken Gaming);
+    private static PendingReview? _latestReview; // Accessed only under CopyGate. No durable capability or local paths leave Core.
+
+    internal static async Task<LegacyCheckpointCopyReview?> PrepareCopyAsync(PrepareLegacyCheckpointCopyRequest request,
+        CancellationToken gaming, CancellationToken ct)
+    {
+        if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(request.FileName)
+            || !request.FileName.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+            || request.SizeBytes is <= 0 or > MediaDiscoveryPolicy.MaxFileBytes) return null;
+        if (!await CopyGate.WaitAsync(0, ct).ConfigureAwait(false)) return null;
+        try
+        {
+            _latestReview = null; // Another explicit review replaces the old UI permit.
+            ct.ThrowIfCancellationRequested();
+            FoundCheckpoint? source = FindExactSource(request.FileName, ct);
+            if (source is null || source.Size != request.SizeBytes || !Directory.Exists(LocalAiPaths.ComfyApp)) return null;
+            string? sha = await ReadLocalDigestAsync(source, ct).ConfigureAwait(false);
+            if (sha is null) return null;
+            ct.ThrowIfCancellationRequested();
+            gaming.ThrowIfCancellationRequested();
+            var review = new LegacyCheckpointCopyReview(Guid.NewGuid().ToString("N"), source.Name, source.Size,
+                sha, source.Family.Id, source.FolderName);
+            _latestReview = new(review, source, System.Diagnostics.Stopwatch.GetTimestamp(), gaming);
+            return review;
+        }
+        finally { CopyGate.Release(); }
+    }
+
+    internal static async Task<LegacyCheckpointCopyOutcome> ConfirmCopyAsync(ConfirmLegacyCheckpointCopyRequest request,
+        CancellationToken gaming, CancellationToken ct)
+    {
+        if (request.ReviewId is not { Length: 32 } || !Guid.TryParseExact(request.ReviewId, "N", out _))
+            return new("refused", "invalid_review");
+        if (!await CopyGate.WaitAsync(0, ct).ConfigureAwait(false)) return new("busy", "copy_in_progress");
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            PendingReview? pending = _latestReview;
+            if (pending is null || pending.Review.ReviewId != request.ReviewId)
+                return new("refused", "review_unavailable");
+            _latestReview = null; // One confirm. A refusal requires fresh review; never rebind it to another file.
+            if (pending.Gaming.IsCancellationRequested || pending.Gaming != gaming
+                || System.Diagnostics.Stopwatch.GetElapsedTime(pending.CreatedAt) >= ReviewLifetime)
+                return new("refused", "review_expired");
+
+            FoundCheckpoint? source = FindExactSource(pending.Review.FileName, ct);
+            if (source is null || source.Path != pending.Source.Path || source.Folder != pending.Source.Folder
+                || source.Family.Id != pending.Review.Family || source.Size != pending.Review.SizeBytes
+                || !Directory.Exists(LocalAiPaths.ComfyApp))
+                return new("refused", "source_or_destination_changed");
+
+            string? currentSha = await ReadLocalDigestAsync(source, ct).ConfigureAwait(false);
+            if (currentSha != pending.Review.Sha256) return new("refused", "source_or_destination_changed");
+            try
+            {
+                if (!DestinationSpellingIsExact(source, ct))
+                    return new("refused", "destination_not_available");
+                bool already = await CopyReviewedBytesAsync(source, currentSha, ct).ConfigureAwait(false);
+                return already ? new("already_installed", "exact_bytes_already_present") : new("copied", "original_preserved");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { return new("refused", "destination_not_available"); }
+        }
+        finally { CopyGate.Release(); }
+    }
+
+    private static bool DestinationSpellingIsExact(FoundCheckpoint source, CancellationToken ct)
+    {
+        if (!Directory.Exists(source.Folder)) return true;
+        if ((File.GetAttributes(source.Folder) & NotLocal) != 0) return false;
+        int scanned = 0;
+        foreach (string path in Directory.EnumerateFiles(source.Folder))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (++scanned > MaximumReviewDirectoryEntries) return false;
+            string fileName = Path.GetFileName(path);
+            if (string.Equals(fileName, source.Name, StringComparison.OrdinalIgnoreCase) && fileName != source.Name)
+                return false;
+        }
+        return true;
+    }
+
+    private static FoundCheckpoint? FindExactSource(string name, CancellationToken ct)
+    {
+        string directory = ModelDownloadService.ModelsDirectory;
+        string? match = null;
+        int scanned = 0;
+        try
+        {
+            if ((File.GetAttributes(directory) & NotLocal) != 0) return null;
+            foreach (string path in Directory.EnumerateFiles(directory))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (++scanned > MaximumReviewDirectoryEntries) return null;
+                string fileName = Path.GetFileName(path);
+                if (!string.Equals(fileName, name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (match is not null || fileName != name) return null; // Refuse ambiguous or substituted spelling.
+                match = path;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        return match is null ? null : Probe(match, directory, includeReceipt: false);
+    }
 
     internal static IReadOnlyList<MisplacedMediaCheckpoint> Find(string? modelsDirectory = null) =>
         Scan(modelsDirectory, CancellationToken.None).Select(entry =>
@@ -66,14 +179,7 @@ internal static class MediaCheckpointMigration
 
                 try
                 {
-                    string destination = Path.Combine(entry.Folder, entry.Name);
-                    if (File.Exists(destination) && (File.GetAttributes(destination) & NotLocal) != 0)
-                        throw new IOException("The installed checkpoint is not a local file.");
-                    bool alreadyInPlace = await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(
-                        destination, entry.Size, currentSha, ct).ConfigureAwait(false);
-                    if (!alreadyInPlace)
-                        await MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(
-                            entry.Path, destination, entry.Size, currentSha, ct).ConfigureAwait(false);
+                    bool alreadyInPlace = await CopyReviewedBytesAsync(entry, currentSha, ct).ConfigureAwait(false);
                     result.Add(Row(entry, managed, alreadyInPlace ? "already_installed" : "copied",
                         alreadyInPlace ? "The verified bytes are already installed. The original was left in place."
                             : "The verified checkpoint was copied into ComfyUI. The original was left in place."));
@@ -86,6 +192,18 @@ internal static class MediaCheckpointMigration
             return result;
         }
         finally { CopyGate.Release(); }
+    }
+
+    private static async Task<bool> CopyReviewedBytesAsync(FoundCheckpoint entry, string sha, CancellationToken ct)
+    {
+        string destination = Path.Combine(entry.Folder, entry.Name);
+        ct.ThrowIfCancellationRequested();
+        if (File.Exists(destination) && (File.GetAttributes(destination) & NotLocal) != 0)
+            throw new IOException("The installed checkpoint is not a local file.");
+        bool already = await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(destination, entry.Size, sha, ct).ConfigureAwait(false);
+        if (!already)
+            await MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(entry.Path, destination, entry.Size, sha, ct).ConfigureAwait(false);
+        return already;
     }
 
     private static MisplacedMediaCheckpoint Offer(FoundCheckpoint entry) =>
@@ -105,7 +223,6 @@ internal static class MediaCheckpointMigration
     {
         string dir = modelsDirectory ?? ModelDownloadService.ModelsDirectory;
         if (!Directory.Exists(dir)) yield break;
-        MediaCompanionRegistry registry = MediaCompanionRegistry.Shipped;
         List<string> files;
         try { files = Directory.EnumerateFiles(dir, "*.safetensors", SearchOption.TopDirectoryOnly).ToList(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { yield break; }
@@ -113,17 +230,22 @@ internal static class MediaCheckpointMigration
         foreach (string path in files.OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
-            string name = Path.GetFileName(path);
-            // Inventory and explicit copy share this access check. Never open a header from
-            // an offline placeholder or reparse leaf just to decide whether it can be listed.
-            if (ReadLocalInventory(path) is not { } inventory) continue;
-            MediaFamilyDetection detection = MediaFamilyDetector.DetectFile(path, registry);
-            RegistryFamily? family = detection.FamilyId is null ? null : registry.FindFamily(detection.FamilyId);
-            if (family is not { IsSupported: true, MainLoader: not null }) continue;
-
-            yield return new FoundCheckpoint(path, name, inventory.Size, family, LocalAiPaths.MainModelFolderPath(family.MainLoader.Folder),
-                ModelDownloadProvenanceManifestStore.Get(dir, name));
+            if (Probe(path, dir, includeReceipt: true) is { } source) yield return source;
         }
+    }
+
+    private static FoundCheckpoint? Probe(string path, string directory, bool includeReceipt)
+    {
+        // Never open a header from an offline placeholder or reparse leaf.
+        if (ReadLocalInventory(path) is not { } inventory) return null;
+        MediaCompanionRegistry registry = MediaCompanionRegistry.Shipped;
+        MediaFamilyDetection detection = MediaFamilyDetector.DetectFile(path, registry);
+        RegistryFamily? family = detection.FamilyId is null ? null : registry.FindFamily(detection.FamilyId);
+        if (family is not { IsSupported: true, MainLoader: not null }) return null;
+
+        string name = Path.GetFileName(path);
+        return new(path, name, inventory.Size, family, LocalAiPaths.MainModelFolderPath(family.MainLoader.Folder),
+            includeReceipt ? ModelDownloadProvenanceManifestStore.Get(directory, name) : null);
     }
 
     private static bool MetadataMatches(FoundCheckpoint entry) =>

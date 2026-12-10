@@ -4742,6 +4742,37 @@ app.MapPost("/api/v1/media/checkpoints/misplaced/migrate", async (MigrateMisplac
     }
 }).RequireDesktopOwner();
 
+app.MapPost("/api/v1/media/checkpoints/misplaced/copy-review", (PrepareLegacyCheckpointCopyRequest request,
+    LocalRuntimeService runtime, CancellationToken ct) => RunReviewedCheckpointOwnerActionAsync(runtime, ct, async (gaming, linked) =>
+{
+    var review = await MediaCheckpointMigration.PrepareCopyAsync(request, gaming, linked);
+    return review is null ? Results.Conflict(new { error = "checkpoint_review_unavailable" }) : Results.Ok(review);
+})).RequireDesktopOwner();
+
+app.MapPost("/api/v1/media/checkpoints/misplaced/copy-reviewed", (ConfirmLegacyCheckpointCopyRequest request,
+    LocalRuntimeService runtime, CancellationToken ct) => RunReviewedCheckpointOwnerActionAsync(runtime, ct, async (gaming, linked) =>
+{
+    var outcome = await MediaCheckpointMigration.ConfirmCopyAsync(request, gaming, linked);
+    return outcome.Status is "copied" or "already_installed" ? Results.Ok(outcome) : Results.Conflict(outcome);
+})).RequireDesktopOwner();
+
+static async Task<IResult> RunReviewedCheckpointOwnerActionAsync(LocalRuntimeService runtime, CancellationToken ct,
+    Func<CancellationToken, CancellationToken, Task<IResult>> work)
+{
+    CancellationToken gaming = runtime.GamingCancellationToken;
+    if (runtime.GamingMode || gaming.IsCancellationRequested)
+        return Results.Conflict(new { error = "checkpoint_migration_paused_for_gaming" });
+    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, gaming);
+    try
+    {
+        return await work(gaming, linked.Token);
+    }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested && gaming.IsCancellationRequested)
+    {
+        return Results.Conflict(new { error = "checkpoint_migration_paused_for_gaming" });
+    }
+}
+
 app.MapGet("/api/v1/media/workflows", ([FromServices] CustomWorkflowService workflows) => Results.Ok(workflows.List()));
 
 app.MapPost("/api/v1/media/workflows", (ImportCustomWorkflowRequest request, [FromServices] CustomWorkflowService workflows) =>
