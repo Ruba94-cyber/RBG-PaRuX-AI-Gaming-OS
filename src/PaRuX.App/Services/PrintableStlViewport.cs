@@ -199,8 +199,23 @@ internal sealed class PrintableStlViewport
     private float Scale(int width, int height, float zoom) =>
         Math.Min(width, height) * 0.67f / _span * Math.Clamp(zoom, 0.65f, 2.5f);
 
+    internal enum AxisView { Front, Side }
+
     internal void RenderInto(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan = default)
         => RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, _span);
+
+    // Exact Z-up elevations: front shows X/Z, side shows Y/Z. Using explicit
+    // basis vectors prevents the hidden depth axis from leaking into height.
+    internal void RenderAxisInto(AxisView axis, byte[] frame, int width, int height, float zoom, Vector2 pan = default)
+    {
+        Matrix4x4 projection = axis switch
+        {
+            AxisView.Front => new(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1),
+            AxisView.Side => new(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1),
+            _ => throw new ArgumentOutOfRangeException(nameof(axis))
+        };
+        RenderWithSpan(frame, width, height, 0, 0, zoom, pan, _span, projection);
+    }
 
     // Keep scale identical whichever version is visible. The diagonal fits both centered
     // models under arbitrary camera rotation with the same zoom and pan.
@@ -208,7 +223,7 @@ internal sealed class PrintableStlViewport
         float yaw, float pitch, float zoom, Vector2 pan = default)
         => RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, Math.Max(SizeMm.Length(), other.SizeMm.Length()));
 
-    private void RenderWithSpan(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan, float fitSpan)
+    private void RenderWithSpan(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan, float fitSpan, Matrix4x4? projection = null)
     {
         if (width is < 32 or > 512 || height is < 32 or > 512)
             throw new ArgumentOutOfRangeException(nameof(width));
@@ -219,8 +234,8 @@ internal sealed class PrintableStlViewport
         pan = ClampPan(width, height, pan);
         float scale = Math.Min(width, height) * 0.67f / fitSpan * Math.Clamp(zoom, 0.65f, 2.5f);
         const float radians = MathF.PI / 180;
-        Matrix4x4 rotation = Matrix4x4.CreateRotationZ(yaw % 360 * radians)
-            * Matrix4x4.CreateRotationX(Math.Clamp(pitch, -89, 89) * radians);
+        Matrix4x4 rotation = projection ?? (Matrix4x4.CreateRotationZ(yaw % 360 * radians)
+            * Matrix4x4.CreateRotationX(Math.Clamp(pitch, -89, 89) * radians));
         const uint bgra = 0xff10151c;
         MemoryMarshal.Cast<byte, uint>(frame.AsSpan()).Fill(
             BitConverter.IsLittleEndian ? bgra : BinaryPrimitives.ReverseEndianness(bgra));

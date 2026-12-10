@@ -56,6 +56,17 @@ public sealed partial class ChatView
         var reset = new Button { Content = T("Reset view", "Reimposta vista") };
         var top = new Button { Content = T("Top view", "Vista dall’alto") };
         AutomationProperties.SetAutomationId(top, "Chat_Printable_TopView");
+        var elevations = new Button { Content = T("Sides", "Lati") };
+        AutomationProperties.SetAutomationId(elevations, "Chat_Printable_ElevationViews");
+        AutomationProperties.SetName(elevations, T("Front and side views", "Viste frontale e laterale"));
+        var elevationMenu = new MenuFlyout();
+        var front = new MenuFlyoutItem { Text = T("Front view (X–Z)", "Vista frontale (X–Z)") };
+        var side = new MenuFlyoutItem { Text = T("Side view (Y–Z)", "Vista laterale (Y–Z)") };
+        AutomationProperties.SetAutomationId(front, "Chat_Printable_FrontView");
+        AutomationProperties.SetAutomationId(side, "Chat_Printable_SideView");
+        elevationMenu.Items.Add(front);
+        elevationMenu.Items.Add(side);
+        elevations.Flyout = elevationMenu;
         bool canPick = PrintableStlViewport.MatchesReceipt(receipt, actualSha);
         var pick = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
         {
@@ -71,6 +82,7 @@ public sealed partial class ChatView
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         toolbar.Children.Add(reset);
         toolbar.Children.Add(top);
+        toolbar.Children.Add(elevations);
         toolbar.Children.Add(move);
 
         var content = new StackPanel { Spacing = 8 };
@@ -102,6 +114,8 @@ public sealed partial class ChatView
         bool pending = false, closed = false;
         uint? pointerId = null;
         Vector2? picked = null;
+        PrintableStlViewport.AxisView? axisView = null;
+        bool IsTopView() => axisView is null && yaw.Value == 0 && pitch.Value == 0;
         Vector2 pan = default;
         bool movingPointer = false;
         bool changingView = false;
@@ -111,6 +125,8 @@ public sealed partial class ChatView
         zoom.ValueChanged += (_, _) => Invalidate();
         reset.Click += (_, _) => SetView(35, 55);
         top.Click += (_, _) => SetView(0, 0);
+        front.Click += (_, _) => SetView(0, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Front);
+        side.Click += (_, _) => SetView(-90, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Side);
         pick.Checked += (_, _) =>
         {
             move.IsChecked = false;
@@ -147,7 +163,7 @@ public sealed partial class ChatView
         image.PointerPressed += (_, e) =>
         {
             if (pointerId.HasValue) return;
-            if (move.IsChecked != true && pick.IsChecked == true && yaw.Value == 0 && pitch.Value == 0)
+            if (move.IsChecked != true && pick.IsChecked == true && IsTopView())
             {
                 var point = e.GetCurrentPoint(image).Position;
                 picked = scene.PickTop(width, height, (float)zoom.Value, point.X, point.Y, pan);
@@ -170,10 +186,12 @@ public sealed partial class ChatView
             if (pointerId != e.Pointer.PointerId) return;
             var point = e.GetCurrentPoint(image).Position;
             if (movingPointer) MoveView(new((float)(point.X - previous.X), (float)(point.Y - previous.Y)));
-            else
+            else if (point.X != previous.X || point.Y != previous.Y)
             {
+                axisView = null;
                 yaw.Value = NormalizeYaw(yaw.Value + (point.X - previous.X) * 0.5);
                 pitch.Value = Math.Clamp(pitch.Value - (point.Y - previous.Y) * 0.5, pitch.Minimum, pitch.Maximum);
+                ApplyOrientation();
             }
             previous = point;
             e.Handled = true;
@@ -210,7 +228,7 @@ public sealed partial class ChatView
             string? instruction = null;
             if (picked is { } point)
             {
-                if (!canPick || !string.Equals(message.PrintableRecipeJson, recipe, StringComparison.Ordinal)
+                if (!canPick || !IsTopView() || pick.IsChecked != true || !string.Equals(message.PrintableRecipeJson, recipe, StringComparison.Ordinal)
                     || !PrintableStlViewport.MatchesReceipt(message.PrintableStlSha256, actualSha)) return;
                 instruction = T(
                     FormattableString.Invariant($"Add a 5 mm through hole at X={point.X:0.#} Y={point.Y:0.#} mm"),
@@ -222,8 +240,11 @@ public sealed partial class ChatView
 
         void Draw()
         {
-            scene.RenderInto(frame, width, height, (float)yaw.Value, (float)pitch.Value, (float)zoom.Value, pan);
-            if (picked is { } position && yaw.Value == 0 && pitch.Value == 0)
+            if (axisView is { } axis)
+                scene.RenderAxisInto(axis, frame, width, height, (float)zoom.Value, pan);
+            else
+                scene.RenderInto(frame, width, height, (float)yaw.Value, (float)pitch.Value, (float)zoom.Value, pan);
+            if (picked is { } position && IsTopView())
             {
                 Vector2 pixel = scene.ProjectTop(width, height, (float)zoom.Value, position, pan);
                 int x = (int)MathF.Round(pixel.X), y = (int)MathF.Round(pixel.Y);
@@ -243,7 +264,14 @@ public sealed partial class ChatView
 
         void RotationChanged()
         {
-            if (!changingView && pick.IsChecked == true && (yaw.Value != 0 || pitch.Value != 0)) pick.IsChecked = false;
+            if (changingView) return;
+            axisView = null;
+            ApplyOrientation();
+        }
+
+        void ApplyOrientation()
+        {
+            if (!IsTopView() && pick.IsChecked == true) pick.IsChecked = false;
             Invalidate();
         }
 
@@ -264,17 +292,19 @@ public sealed partial class ChatView
             Invalidate();
         }
 
-        void SetView(double horizontal, double vertical, bool resetFraming = true)
+        void SetView(double horizontal, double vertical, bool resetFraming = true,
+            PrintableStlViewport.AxisView? axis = null)
         {
             changingView = true;
             try
             {
+                axisView = axis;
                 yaw.Value = horizontal;
                 pitch.Value = vertical;
                 if (resetFraming) { zoom.Value = 1; pan = default; }
             }
             finally { changingView = false; }
-            RotationChanged();
+            ApplyOrientation();
         }
 
         void EndDrag(object sender, PointerRoutedEventArgs e)

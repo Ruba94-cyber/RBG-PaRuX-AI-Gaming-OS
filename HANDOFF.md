@@ -1,3 +1,17 @@
+## 2026-12-10 -- Inspect the front and side of a generated STL
+
+- This commit (base `ae9a8cdd`) adds exact orthographic front
+  and side views to the local Chat STL preview. They keep pan
+  and zoom and do not alter the file. Leaving the top view
+  clears a picked hole center; other views do not authorize a
+  position for a revision.
+- 24 focused and 150 expanded Release managed tests passed
+  with no failures or skips; the latter includes seven exact
+  plan contracts. A source-linked raster harness used an actual
+  asymmetric STL and verified pixel bounds and unchanged
+  source bytes. Native WinUI, small layouts, keyboard and
+  pointer acceptance remain NOT RUN.
+
 ## 2026-12-10 -- Rename the current character storyboard from normal Chat
 
 - This commit (base `d5cf8867`) adds explicit English and

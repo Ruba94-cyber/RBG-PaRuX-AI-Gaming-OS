@@ -46,6 +46,51 @@ public sealed class PrintableStlViewportTests
         Assert.Throws<ArgumentException>(() => scene.RenderInto(orbit, 128, 96, float.NaN, 0, 1));
     }
 
+    [Fact]
+    public void Actual_asymmetric_stl_elevations_show_exact_width_and_height_without_depth_leakage()
+    {
+        const int width = 128, height = 96;
+        PrintableMesh source = Mesh(); // 27 mm X × 21 mm Y × 5 mm Z.
+        byte[] exact = source.Stl.ToArray();
+        PrintableStlViewport scene = PrintableStlViewport.Read(source.Stl);
+        byte[] front = new byte[width * height * 4], side = new byte[front.Length];
+        var pan = new Vector2(13, -9);
+        scene.RenderAxisInto(PrintableStlViewport.AxisView.Front, front, width, height, 1, pan);
+        scene.RenderAxisInto(PrintableStlViewport.AxisView.Side, side, width, height, 1, pan);
+
+        var frontBounds = Bounds(front);
+        var sideBounds = Bounds(side);
+        Assert.True(frontBounds.Right - frontBounds.Left > sideBounds.Right - sideBounds.Left);
+        Assert.Equal((frontBounds.Top, frontBounds.Bottom), (sideBounds.Top, sideBounds.Bottom));
+
+        float scale = height * 0.67f / scene.SizeMm.X;
+        AssertBounds(frontBounds, scene.SizeMm.X);
+        AssertBounds(sideBounds, scene.SizeMm.Y);
+        Assert.Equal(exact, source.Stl);
+
+        void AssertBounds((int Left, int Right, int Top, int Bottom) actual, float horizontalSize)
+        {
+            Near(actual.Left, width / 2f + pan.X - horizontalSize / 2f * scale);
+            Near(actual.Right, width / 2f + pan.X + horizontalSize / 2f * scale);
+            Near(actual.Top, height / 2f + pan.Y - scene.SizeMm.Z / 2f * scale);
+            Near(actual.Bottom, height / 2f + pan.Y + scene.SizeMm.Z / 2f * scale);
+        }
+
+        static void Near(int raster, float expected) => Assert.InRange(MathF.Abs(raster - expected), 0, 0.51f);
+        static (int Left, int Right, int Top, int Bottom) Bounds(byte[] frame)
+        {
+            int left = width, right = -1, top = height, bottom = -1;
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                if (frame[(y * width + x) * 4] == 28) continue;
+                left = Math.Min(left, x); right = Math.Max(right, x);
+                top = Math.Min(top, y); bottom = Math.Max(bottom, y);
+            }
+            return (left, right, top, bottom);
+        }
+    }
+
     [Theory]
     [InlineData(0.65f)]
     [InlineData(1f)]
