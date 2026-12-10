@@ -6,7 +6,11 @@ namespace PaRuX.Models
 {
     public sealed record StoryNarrationReceipt(string AssetId, string Sha256, long SizeBytes, int Frames, int SampleRate, int Channels);
 
-    internal sealed record LocalChatComputerUseOutcome(Guid AttemptId, string ResultJson);
+    internal sealed record LocalChatComputerUseOutcome(Guid AttemptId, string ResultJson)
+    {
+        // This is transient write admission evidence, never a persisted or synchronized field.
+        internal string? CompletedReplyScope { get; init; }
+    }
 
     public class ChatMessage
     {

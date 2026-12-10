@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using Microsoft.Data.Sqlite;
 using PaRuX.Models;
 
@@ -27,22 +28,29 @@ internal static class LocalChatComputerUseArchive
     }
 
     internal static bool TryRecord(SqliteConnection connection, SqliteTransaction? transaction,
-        string conversationId, string messageId, LocalChatComputerUseOutcome outcome)
+        string conversationId, string messageId, string completedReply, LocalChatComputerUseOutcome outcome)
     {
-        if (ChatComputerUseReceipt.BoundTaskId(conversationId, messageId) is null ||
+        if (!ChatComputerUseReceipt.HasExactWriteScope(conversationId, messageId, completedReply, outcome) ||
             outcome.AttemptId == Guid.Empty || outcome.ResultJson is not { Length: > 0 and <= MaximumResultChars })
             return false;
         using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         // A replay cannot create a deleted conversation or replace its prior evidence.
+        // Compare the decoded JSON content as bytes in the same statement that owns
+        // the first-write slot, without text collation or ambiguous duplicate reply rows.
         command.CommandText = """
             INSERT INTO local_chat_computer_use(conversation_id,message_id,attempt_id,result_json)
             SELECT $conversation,$message,$attempt,$result
-            WHERE EXISTS (
-                SELECT 1 FROM conversations AS c, json_each(c.document_json, '$.Messages') AS m
+            WHERE (
+                SELECT count(*) = 1 AND count(CASE WHEN
+                    json_extract(m.value,'$.Role')='assistant'
+                    AND json_type(m.value,'$.IsStreaming')='false'
+                    AND json_type(m.value,'$.Content')='text'
+                    AND CAST(json_extract(m.value,'$.Content') AS BLOB)=$replyBytes
+                    THEN 1 END) = 1
+                FROM conversations AS c, json_each(c.document_json, '$.Messages') AS m
                 WHERE c.id=$conversation AND json_extract(m.value,'$.MessageId')=$message
-                    AND json_extract(m.value,'$.Role')='assistant'
-                    AND json_extract(m.value,'$.IsStreaming')=0
+                    AND coalesce(json_type(c.document_json,'$.IsIncognito'),'false')='false'
             )
             ON CONFLICT(conversation_id,message_id) DO NOTHING;
             """;
@@ -50,6 +58,8 @@ internal static class LocalChatComputerUseArchive
         command.Parameters.AddWithValue("$message", messageId);
         command.Parameters.AddWithValue("$attempt", outcome.AttemptId.ToString("N"));
         command.Parameters.AddWithValue("$result", outcome.ResultJson);
+        // HasExactWriteScope already refused invalid UTF-16 and bounded the text.
+        command.Parameters.Add("$replyBytes", SqliteType.Blob).Value = Encoding.UTF8.GetBytes(completedReply);
         return command.ExecuteNonQuery() == 1;
     }
 

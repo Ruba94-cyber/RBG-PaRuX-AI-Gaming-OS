@@ -10,21 +10,24 @@ namespace PaRuX.Server.Tests;
 
 public sealed class LocalChatComputerUseArchiveTests
 {
+    private const string FixtureText = "synthetic reply";
+
     [Fact]
     public void LocalArchiveUsesTheExactConversationAndMessagePairAndCannotOverwrite()
     {
         using SqliteConnection connection = Open();
         string message = Guid.NewGuid().ToString("N");
         string owner = AddConversation(connection, message), other = AddConversation(connection, message);
-        var first = new LocalChatComputerUseOutcome(Guid.NewGuid(), """{"scope":"synthetic"}""");
-        var duplicate = new LocalChatComputerUseOutcome(Guid.NewGuid(), """{"scope":"other"}""");
-        Assert.True(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, first));
-        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, duplicate));
-        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, Guid.NewGuid().ToString("N"), duplicate));
-        Assert.Equal(first, LocalChatComputerUseArchive.Read(connection, owner, message));
+        var first = Outcome(owner, message, FixtureText, """{"scope":"synthetic"}""");
+        var duplicate = Outcome(owner, message, FixtureText, """{"scope":"other"}""");
+        Assert.True(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, FixtureText, first));
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, FixtureText, duplicate));
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, Guid.NewGuid().ToString("N"), FixtureText, duplicate));
+        Assert.Equal(first with { CompletedReplyScope = null }, LocalChatComputerUseArchive.Read(connection, owner, message));
         Assert.Null(LocalChatComputerUseArchive.Read(connection, other, message));
         Assert.Null(LocalChatComputerUseArchive.Read(connection, owner, Guid.NewGuid().ToString("N")));
-        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, Guid.NewGuid().ToString("N"), message, duplicate));
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, Guid.NewGuid().ToString("N"), message, FixtureText, duplicate));
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, other, message, FixtureText, first));
     }
 
     [Fact]
@@ -33,8 +36,8 @@ public sealed class LocalChatComputerUseArchiveTests
         using SqliteConnection connection = Open();
         string message = Guid.NewGuid().ToString("N");
         string owner = AddConversation(connection, message);
-        var receipt = new LocalChatComputerUseOutcome(Guid.NewGuid(), """{"proof":"local-only"}""");
-        Assert.True(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, receipt));
+        var receipt = Outcome(owner, message, FixtureText, """{"proof":"local-only"}""");
+        Assert.True(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, FixtureText, receipt));
 
         using (SqliteCommand doc = connection.CreateCommand())
         {
@@ -48,7 +51,7 @@ public sealed class LocalChatComputerUseArchiveTests
             LocalChatComputerUseArchive.DeleteConversation(connection, transaction, owner);
             transaction.Rollback();
         }
-        Assert.Equal(receipt, LocalChatComputerUseArchive.Read(connection, owner, message));
+        Assert.Equal(receipt with { CompletedReplyScope = null }, LocalChatComputerUseArchive.Read(connection, owner, message));
 
         using (SqliteTransaction transaction = connection.BeginTransaction())
         {
@@ -69,9 +72,12 @@ public sealed class LocalChatComputerUseArchiveTests
         Assert.Matches("^[a-f0-9]{32}$", scope);
         Assert.NotEqual(scope, ChatComputerUseReceipt.BoundTaskId(message, owner));
         Assert.NotEqual(scope, ChatComputerUseReceipt.BoundTaskId(owner, Guid.NewGuid().ToString("N")));
-        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, new(Guid.Empty, "{}")));
-        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message,
-            new(Guid.NewGuid(), new string('x', LocalChatComputerUseArchive.MaximumResultChars + 1))));
+        var outcome = Outcome(owner, message, FixtureText, "{}");
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, FixtureText, outcome with { AttemptId = Guid.Empty }));
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, FixtureText,
+            outcome with { ResultJson = new string('x', LocalChatComputerUseArchive.MaximumResultChars + 1) }));
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, FixtureText,
+            outcome with { CompletedReplyScope = null }));
         Assert.Null(LocalChatComputerUseArchive.Read(connection, owner, message));
     }
 
@@ -172,17 +178,97 @@ public sealed class LocalChatComputerUseArchiveTests
             _ => throw new InvalidOperationException("Incognito receipt callback ran."), () => false));
     }
 
-    private static string MessageDocument(string messageId) => JsonSerializer.Serialize(new
+    [Theory]
+    [InlineData("same Case", "same case")]
+    [InlineData("same préfixe", "same préfixe")]
+    [InlineData("same\0old suffix", "same\0new suffix")]
+    [InlineData("same\0suffix", "same")]
+    [InlineData("same", "same\0suffix")]
+    public void Stale_exactly_signed_reply_never_occupies_the_current_slot(string oldText, string currentText)
     {
-        Messages = new[] { new { MessageId = messageId, Role = "assistant", IsStreaming = false } }
+        using SqliteConnection connection = Open();
+        string message = Guid.NewGuid().ToString("N"), owner = AddConversation(connection, message, currentText);
+        using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var receipt = ComputerUseGuiRunTrace.LocalLaunchDispatch(returnedHandle: true);
+
+        LocalChatComputerUseOutcome Signed(string text)
+        {
+            string scope = ChatComputerUseReceipt.BoundCompletedReplyId(owner, message, text)!;
+            Guid attempt = Guid.NewGuid();
+            var signed = Assert.IsType<ComputerUseReceiptAttestation>(
+                ComputerUseRunAttestation.Sign(signer, scope, attempt, now, receipt));
+            return new(attempt, ChatComputerUseReceipt.Serialize(receipt, new(signed, null))) { CompletedReplyScope = scope };
+        }
+
+        var stale = Signed(oldText);
+        Assert.True(ComputerUseRunAttestation.Verify(signer, stale.CompletedReplyScope!, stale.ResultJson, now, out _, stale.AttemptId));
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, currentText, stale));
+        // Even an internally self-consistent, old snapshot must match the durable row at INSERT.
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, oldText, stale));
+        Assert.Null(LocalChatComputerUseArchive.Read(connection, owner, message));
+
+        var current = Signed(currentText);
+        Assert.True(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, currentText, current));
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message, currentText, Signed(currentText)));
+        var saved = Assert.IsType<LocalChatComputerUseOutcome>(LocalChatComputerUseArchive.Read(connection, owner, message));
+        Assert.Equal(current.AttemptId, saved.AttemptId);
+        Assert.Null(saved.CompletedReplyScope);
+        Assert.True(ComputerUseRunAttestation.Verify(signer, current.CompletedReplyScope!, saved.ResultJson, now, out _, saved.AttemptId));
+    }
+
+    [Theory]
+    [InlineData("duplicate")]
+    [InlineData("streaming")]
+    [InlineData("incognito")]
+    [InlineData("numeric-content")]
+    public void Ambiguous_or_noncompleted_document_does_not_acquire_the_first_write_slot(string shape)
+    {
+        using SqliteConnection connection = Open();
+        string message = Guid.NewGuid().ToString("N"), owner = AddConversation(connection, message);
+        var candidate = Outcome(owner, message, FixtureText, "{}");
+        var root = JsonNode.Parse(MessageDocument(message))!.AsObject();
+        var messages = root["Messages"]!.AsArray();
+        switch (shape)
+        {
+            case "duplicate":
+                var other = messages[0]!.DeepClone();
+                other["Content"] = "different";
+                messages.Add(other);
+                break;
+            case "streaming": messages[0]!["IsStreaming"] = true; break;
+            case "incognito": root["IsIncognito"] = true; break;
+            case "numeric-content":
+                messages[0]!["Content"] = 1;
+                candidate = Outcome(owner, message, "1", "{}");
+                break;
+        }
+
+        using var replace = connection.CreateCommand();
+        replace.CommandText = "UPDATE conversations SET document_json=$document WHERE id=$id;";
+        replace.Parameters.AddWithValue("$id", owner);
+        replace.Parameters.AddWithValue("$document", root.ToJsonString());
+        replace.ExecuteNonQuery();
+
+        Assert.False(LocalChatComputerUseArchive.TryRecord(connection, null, owner, message,
+            shape == "numeric-content" ? "1" : FixtureText, candidate));
+        Assert.Null(LocalChatComputerUseArchive.Read(connection, owner, message));
+    }
+
+    private static LocalChatComputerUseOutcome Outcome(string owner, string message, string text, string json) =>
+        new(Guid.NewGuid(), json) { CompletedReplyScope = ChatComputerUseReceipt.BoundCompletedReplyId(owner, message, text) };
+
+    private static string MessageDocument(string messageId, string text = FixtureText) => JsonSerializer.Serialize(new
+    {
+        Messages = new[] { new { MessageId = messageId, Role = "assistant", IsStreaming = false, Content = text } }
     });
 
-    private static string AddConversation(SqliteConnection connection, string messageId)
+    private static string AddConversation(SqliteConnection connection, string messageId, string text = FixtureText)
     {
         string id = Guid.NewGuid().ToString("N");
         using var command = connection.CreateCommand();
         command.CommandText = "INSERT INTO conversations VALUES($id,$document);";
-        command.Parameters.AddWithValue("$document", MessageDocument(messageId));
+        command.Parameters.AddWithValue("$document", MessageDocument(messageId, text));
         command.Parameters.AddWithValue("$id", id);
         command.ExecuteNonQuery();
         return id;

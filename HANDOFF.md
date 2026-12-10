@@ -1,3 +1,16 @@
+## 2026-12-10 -- Archive a local Chat receipt only for the exact reply
+
+- This commit (base `8dc7a7b8`) captures the completed reply
+  scope at signing and requires the same exact persisted assistant
+  text in the first-only SQLite insert. A late older receipt cannot
+  take the current slot. History reads/schema, authorization and
+  independent operating-system effects are unchanged.
+- 29 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 22 linked SQLite/P-256
+  fixtures checked stale text, exact Unicode/NUL, duplicate and
+  Incognito refusal. Five C# sources parsed. Native CNG, actual
+  WinUI and Computer Use actions were not run.
+
 ## 2026-12-10 -- Label the provenance of retained Desktop workflow sources
 
 - This commit (base `387fa6ad`) labels saved sources using

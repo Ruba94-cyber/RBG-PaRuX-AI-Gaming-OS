@@ -696,15 +696,20 @@ ON CONFLICT(id) DO UPDATE SET
 
         internal static void TrySaveLocalComputerUseReceipt(Conversation conversation, ChatMessage reply)
         {
-            if (conversation.IsIncognito || reply.IsStreaming || reply.Role != "assistant" ||
-                reply.MessageId is not { } messageId || reply.LocalComputerUseReceipt is not { } receipt)
-                return;
             try
             {
                 lock (Gate)
                 {
+                    if (conversation.IsIncognito || reply.IsStreaming || reply.Role != "assistant" ||
+                        reply.MessageId is not { } messageId || reply.LocalComputerUseReceipt is not { } receipt ||
+                        conversation.Messages?.Any(message => ReferenceEquals(message, reply)) != true)
+                        return;
+                    string conversationId = conversation.Id;
+                    string completedReply = reply.Content;
+                    if (!ChatComputerUseReceipt.HasExactWriteScope(conversationId, messageId, completedReply, receipt))
+                        return;
                     using SqliteConnection connection = Open();
-                    LocalChatComputerUseArchive.TryRecord(connection, null, conversation.Id, messageId, receipt);
+                    LocalChatComputerUseArchive.TryRecord(connection, null, conversationId, messageId, completedReply, receipt);
                 }
             }
             catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)

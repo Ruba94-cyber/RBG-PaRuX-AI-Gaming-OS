@@ -36,6 +36,11 @@ internal static class ChatComputerUseReceipt
         catch (EncoderFallbackException) { return null; }
     }
 
+    internal static bool HasExactWriteScope(string? conversationId, string? messageId, string content,
+        LocalChatComputerUseOutcome outcome) =>
+        BoundCompletedReplyId(conversationId, messageId, content) is { } expected
+        && string.Equals(expected, outcome.CompletedReplyScope, StringComparison.Ordinal);
+
     private static bool TryCanonicalGuid(string? input, out Guid id)
     {
         id = default;
@@ -58,7 +63,8 @@ internal static class ChatComputerUseReceipt
             receipt = build(true);
             attestation = WindowsComputerUseReceiptKey.TrySign(scope, attemptId, receipt);
         }
-        return new LocalChatComputerUseOutcome(attemptId, Serialize(receipt, attestation));
+        return new LocalChatComputerUseOutcome(attemptId, Serialize(receipt, attestation))
+        { CompletedReplyScope = scope };
     }
 
     internal static LocalChatComputerUseOutcome? CaptureDirectLaunch(Conversation owner, ChatMessage reply, bool returnedHandle)
@@ -69,7 +75,8 @@ internal static class ChatComputerUseReceipt
         Guid attemptId = Guid.NewGuid();
         ComputerUseGuiRunReceipt receipt = ComputerUseGuiRunTrace.LocalLaunchDispatch(returnedHandle);
         return new LocalChatComputerUseOutcome(attemptId,
-            Serialize(receipt, WindowsComputerUseReceiptKey.TrySign(scope, attemptId, receipt)));
+            Serialize(receipt, WindowsComputerUseReceiptKey.TrySign(scope, attemptId, receipt)))
+        { CompletedReplyScope = scope };
     }
 
     internal static string Serialize(ComputerUseGuiRunReceipt receipt, ComputerUseReceiptBundle? attestation)
