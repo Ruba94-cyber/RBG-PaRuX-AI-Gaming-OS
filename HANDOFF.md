@@ -1,3 +1,15 @@
+## 2026-12-10 -- Refresh Simple model advice at the point of selection
+
+- This commit (base `8f3211d`) reads current Core
+  advice on selection and retry rather than reusing the
+  hardware-stage response. Unavailable advice cannot fall
+  back to a stale recommendation. Portable verified-local
+  behavior and download consent are unchanged.
+- 31 explicitly allowlisted inert tests and seven
+  plan contracts passed. Four cases failed on baseline.
+  Two sources parsed cleanly. Native Windows setup,
+  actual recommendations and provider calls were NOT RUN.
+
 ## 2026-12-10 -- Retire stale MCP streamed token counts
 
 - This commit (base `56030bf`) retires dedicated

@@ -548,13 +548,11 @@ namespace PaRuX.Services
             public DiscoveryAdmissionException(string message) : base(message) { }
         }
 
-        private FirstModelAdvice? _advice;
-
         private async Task CheckHardwareAsync(CancellationToken ct)
         {
             Move(AutoSetupPhase.CheckingHardware, "Reading this PC's GPU and memory...");
-            _advice = await _host.GetAdviceAsync(ct).ConfigureAwait(false);
-            _state.Message = _advice.HardwareSummary;
+            FirstModelAdvice advice = await _host.GetAdviceAsync(ct).ConfigureAwait(false);
+            _state.Message = advice.HardwareSummary;
             Move(AutoSetupPhase.CheckingRuntime, "Checking the local text runtime...");
         }
 
@@ -616,8 +614,10 @@ namespace PaRuX.Services
                 Move(AutoSetupPhase.VerifyingChat, "Verifying the current local Chat configuration...");
                 return;
             }
-            _advice ??= await _host.GetAdviceAsync(ct).ConfigureAwait(false);
-            FirstModelAdvice advice = _advice;
+            // Runtime setup or a previous selection attempt can outlive a hardware,
+            // Internet or catalogue change even if its old measurements are within their age limit.
+            FirstModelAdvice advice = await _host.GetAdviceAsync(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             if (!advice.DiscoveryFirst && !advice.OfflineMode)
             {
                 Move(AutoSetupPhase.NoModelFits, DiscoveryPinUnsupportedMessage);
@@ -627,10 +627,10 @@ namespace PaRuX.Services
             if (ranked.Count == 0)
             {
                 _state.Phase = AutoSetupPhase.NoModelFits;
-                _state.Message = _advice.OfflineMode
+                _state.Message = advice.OfflineMode
                     ? "Model discovery is offline; no download was attempted. Choose an installed model in Model Hub."
                     : advice.DiscoveryFirst ? DiscoveryEvidenceUnavailableMessage
-                    : _advice.DiscoveryLastSuccessUtc == null && _advice.Candidates.Count == 0
+                    : advice.DiscoveryLastSuccessUtc == null && advice.Candidates.Count == 0
                         ? "No model discovery has completed. Refresh public model metadata or choose an installed model in Model Hub."
                         : "No available recommendation qualifies for this PC. Choose another model in Model Hub.";
                 Persist();

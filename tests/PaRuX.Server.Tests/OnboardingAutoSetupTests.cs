@@ -30,7 +30,9 @@ namespace PaRuX.Server.Tests
             public bool VerifiedAlreadyInstalled;
             public bool BundledStarter;
             public bool FailQuantLookup;
-            public int QuantLookupCalls, AdmissionCalls;
+            public int QuantLookupCalls, AdmissionCalls, AdviceCalls;
+            public Action? OnRuntimeCheck;
+            public bool FailAdviceLookup;
             public bool LicenceAccepted = true;
             public Queue<List<ModelDownloadStatus>> Polls = new();
             public List<ModelDownloadStatus> LastPoll = new();
@@ -42,8 +44,14 @@ namespace PaRuX.Server.Tests
             public Action<ModelDownloadPlan>? AlterPlan;
             public IReadOnlyList<RecommendedModelPublisherFile>? AdmittedPublisherFiles;
 
-            public Task<FirstModelAdvice> GetAdviceAsync(CancellationToken ct) => Task.FromResult(Advice);
-            public Task<AutoSetupRuntimeInfo> GetTextRuntimeAsync(CancellationToken ct) => Task.FromResult(Runtime);
+            public Task<FirstModelAdvice> GetAdviceAsync(CancellationToken ct)
+            {
+                AdviceCalls++;
+                if (FailAdviceLookup) throw new InvalidOperationException("Current advice unavailable.");
+                return Task.FromResult(Advice);
+            }
+            public Task<AutoSetupRuntimeInfo> GetTextRuntimeAsync(CancellationToken ct)
+            { OnRuntimeCheck?.Invoke(); return Task.FromResult(Runtime); }
             public Task<bool> ConfirmRuntimeInstallAsync(AutoSetupRuntimeOffer offer, CancellationToken ct)
             { RuntimeConfirmCalls++; return Task.FromResult(ConfirmRuntime); }
             public Task InstallRuntimeAsync(AutoSetupRuntimeOffer offer, IProgress<InstallProgressPresentation> progress, CancellationToken ct)
@@ -304,6 +312,59 @@ namespace PaRuX.Server.Tests
             Assert.Equal(0, host.QuantLookupCalls);
             Assert.Equal(0, host.PlanCalls);
             Assert.Equal(0, host.LicenceCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Selection_uses_current_advice_after_runtime_checks(bool goesOffline)
+        {
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            host.Advice.OfflineMode = !goesOffline;
+            host.OnRuntimeCheck = () =>
+            {
+                host.Advice = FreshDiscoveryAdvice();
+                host.Advice.OfflineMode = goesOffline;
+            };
+            var service = Make(host);
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+            Assert.Equal(goesOffline ? AutoSetupPhase.NoModelFits : AutoSetupPhase.Ready, outcome.Phase);
+            Assert.Equal(2, host.AdviceCalls);
+            Assert.Equal(goesOffline ? 0 : 1, host.QuantLookupCalls);
+            Assert.Equal(goesOffline ? 0 : 1, host.AdmissionCalls);
+        }
+
+        [Fact]
+        public async Task Selection_retry_does_not_use_superseded_fresh_discovery()
+        {
+            var host = new FakeHost { FailQuantLookup = true, VerifiedAlreadyInstalled = true };
+            var service = Make(host);
+            Assert.Equal(AutoSetupPhase.Failed, (await service.RunAsync(CancellationToken.None)).Phase);
+            host.FailQuantLookup = false;
+            host.Advice = FreshDiscoveryAdvice();
+            host.Advice.Candidates.Clear();
+            host.Advice.RecommendedId = null;
+
+            Assert.True(service.TryPrepareRetry());
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Equal(3, host.AdviceCalls);
+            Assert.Equal(1, host.QuantLookupCalls); // only the original attempt looked anything up.
+            Assert.Equal(0, host.PlanCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+        }
+
+        [Fact]
+        public async Task Selection_does_not_use_old_advice_when_Core_cannot_supply_a_current_snapshot()
+        {
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            host.OnRuntimeCheck = () => host.FailAdviceLookup = true;
+            AutoSetupState outcome = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.Failed, outcome.Phase);
+            Assert.Equal(AutoSetupPhase.SelectingModel, outcome.FailedPhase);
+            Assert.Contains("Current advice unavailable", outcome.Message);
+            Assert.Equal(0, host.QuantLookupCalls);
             Assert.Equal(0, host.AdmissionCalls);
         }
 
