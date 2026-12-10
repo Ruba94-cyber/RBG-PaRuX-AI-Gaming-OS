@@ -1,3 +1,25 @@
+## 2026-12-10 -- Locate an exact existing local Image-to-3D depth pack
+
+- This commit (base `490dd22f`) adds a Desktop folder
+  picker for the existing supported depth snapshot. It
+  checks exact bytes through the opened local files,
+  copies only the three pinned inputs and activates in the
+  managed directory without replacing an occupied target.
+  The selected source is not stored, sent to Core, or edited.
+- Setup samples inventory without hashing the weights.
+  Verify and Generate recheck the managed inputs; generation
+  uses private staged files. A damaged selected pack cannot
+  borrow a different cache; the prior Hugging Face resolver
+  is kept when no managed pack is selected. No download or
+  inference is started by Locate existing.
+- 223 Release managed tests passed, zero failed, including
+  the reviewed Gaming launch inventory. Three Windows
+  filesystem tests were NOT RUN. All seven exact plan
+  contracts passed. A Linux fixture parsed five emitted
+  Python scripts and verified the exact manifest and
+  managed/legacy branch selection without ML imports.
+  Native WinUI, NTFS and offline mesh inference are NOT RUN.
+
 ## 2026-12-10 -- Stop managed calibration and syntax children for Gaming
 
 - This commit (base `ce83e8b8`) fixes the pre-existing

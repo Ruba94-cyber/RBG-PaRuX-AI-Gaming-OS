@@ -47,6 +47,21 @@ public sealed class MediaSetupInventoryCacheTests
         Assert.Equal("later", cache.Read(false, () => "unneeded probe"));
     }
 
+    [Fact]
+    public void A_changed_depth_source_does_not_reuse_the_other_inventory()
+    {
+        var cache = new MediaSetupInventoryCache<(bool Managed, string Stamp)>(new ProbeClock());
+        int reads = 0;
+        string Read(bool managed) => cache.Read(false, () => (managed, (++reads).ToString()),
+            entry => entry.Managed == managed).Stamp;
+
+        Assert.Equal("1", Read(false));
+        Assert.Equal("1", Read(false));
+        Assert.Equal("2", Read(true));
+        Assert.Equal("2", Read(true));
+        Assert.Equal("3", Read(false));
+    }
+
     private sealed class ProbeClock : TimeProvider
     {
         internal long Timestamp;

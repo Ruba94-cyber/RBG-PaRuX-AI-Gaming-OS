@@ -17,6 +17,8 @@ public sealed class ThreedEngineStatus
     // In-process change detector only; never expose local metadata via the API.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? DepthInventoryStamp { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool ManagedDepthPackSelected { get; set; }
     /// <summary>Set when a prior install attempt failed, so the UI can show the real reason
     /// instead of a generic "not installed" - these pipelines are known to be dependency-fragile.</summary>
     public string? LastError { get; set; }

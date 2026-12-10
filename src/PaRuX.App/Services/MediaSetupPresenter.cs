@@ -57,6 +57,28 @@ namespace PaRuX.Services
         public static bool CanRefreshCatalogue(string type, MediaSetupStatus status) =>
             type is "image" or "edit" or "video" or "music" or "cutout" && !status.Ready && status.State is not ("running" or "queued" or "waiting");
 
+        public static bool CanLocateLocalDepthPack(string type, MediaSetupStatus status) =>
+            type == "3d" && status.LocalDepthPackImportAvailable && !status.Ready && !status.InventoryReady
+            // Blocked with the explicit capability is the normal missing-depth state.
+            && status.State is ("idle" or "failed" or "cancelled" or "blocked");
+
+        public static string LocalDepthPackInstructions(bool italian = false) => italian
+            ? "Seleziona la cartella locale con config.json, preprocessor_config.json e model.safetensors del modello supportato Depth Anything V2 Small. PaRuX copia solo i file verificati, senza scaricare nulla o modificare gli originali."
+            : "Select the local folder containing config.json, preprocessor_config.json, and model.safetensors for the supported Depth Anything V2 Small model. PaRuX copies only verified files, without downloading anything or changing the originals.";
+
+        public static string LocalDepthPackImportFeedback(bool copied, bool statusAvailable, bool italian = false)
+        {
+            if (!copied) return italian
+                ? "Importazione non confermata. Controlla che la cartella locale contenga tutti e tre i file attesi e che non sia già presente una copia gestita."
+                : "Import not confirmed. Check that the local folder contains all three expected files and that a managed copy is not already present.";
+            if (!statusAvailable) return italian
+                ? "File copiati e verificati. Lo stato della configurazione non è disponibile; riprova dopo il prossimo aggiornamento."
+                : "Files copied and verified. Setup status is unavailable; check again after the next refresh.";
+            return italian
+                ? "File copiati e verificati. Se compare «Verifica file», usalo per completare il controllo della configurazione. Il modello non è stato avviato."
+                : "Files copied and verified. If Verify files is shown, use it to complete the setup check. The model was not started.";
+        }
+
         public static string DiscoveryCatalogueNote(MediaSetupStatus status, bool italian = false)
         {
             if (status.DiscoveryLastSuccessUtc is not { } last)

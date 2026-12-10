@@ -1,0 +1,454 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace PaRuX.Contracts;
+
+/// <summary>Owner-selected, already-present files for one fixed local depth model. An import does
+/// not change Hugging Face's cache or authorize network access.</summary>
+public static class LocalDepthPackStorage
+{
+    private const int BufferSize = 128 * 1024;
+    private const int MaximumPathCharacters = 1024;
+    private const uint GenericRead = 0x80000000, GenericWrite = 0x40000000, DeleteAccess = 0x00010000;
+    private const uint ListDirectory = 1, ReadAttributes = 0x80, ShareRead = 1;
+    private const uint CreateNew = 1, OpenExisting = 3, DirectoryFlags = 0x02000000;
+    private const uint OpenNoRecall = 0x00100000, OpenReparsePoint = 0x00200000, SequentialScan = 0x08000000;
+    private const uint BlockedAttributes = 0x00441440; // Recall, offline, reparse and device.
+    private const uint DirectoryAttribute = 0x10;
+    private const int FileBasicInfo = 0, FileRenameInfo = 3, FileDispositionInfo = 4;
+    private const int FileAttributeTagInfo = 9, FileIdInfo = 18;
+
+    public static Task ImportAsync(string selectedDirectory, CancellationToken ct) =>
+        Task.Run(() =>
+        {
+            RequireWindows();
+            ct.ThrowIfCancellationRequested();
+            string target = GetManagedDirectory();
+            if (!IsUnoccupiedFixedLocation(target))
+                throw new DepthPackException("The managed depth destination is occupied or unavailable. No existing files were replaced.");
+            Transfer(selectedDirectory, target, createParent: true, ct);
+        }, ct);
+
+    internal static bool CanImportAtManagedLocation()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try { return IsUnoccupiedFixedLocation(GetManagedDirectory()); }
+        catch (Exception ex) when (IsReadFailure(ex)) { return false; }
+    }
+
+    private static bool IsUnoccupiedFixedLocation(string path) =>
+        IsFixedLocation(path) && !IsSelectedPath(path);
+
+    public static Task VerifyAsync(CancellationToken ct) =>
+        Task.Run(() => Transfer(GetManagedDirectory(), null, createParent: false, ct), ct);
+
+    public static Task<string> StageForRunAsync(string privateRunDirectory, CancellationToken ct) =>
+        Task.Run(() =>
+        {
+            RequireWindows();
+            string destination = Path.Combine(NormalizeDirectory(privateRunDirectory), "depth-model");
+            Transfer(GetManagedDirectory(), destination, createParent: false, ct);
+            return destination;
+        }, ct);
+
+    /// <summary>True when the explicit managed location is occupied or cannot safely be
+    /// shown absent. Does not verify payloads or follow a reparse point.</summary>
+    public static bool IsSelected()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try { return IsSelectedPath(GetManagedDirectory()); }
+        catch (Exception ex) when (IsReadFailure(ex)) { return false; }
+    }
+
+    private static string GetManagedDirectory()
+    {
+        RequireWindows();
+        try { return LocalDepthPack.DirectoryPath; }
+        catch (Exception ex) when (IsReadFailure(ex)) { throw InvalidLocation(); }
+    }
+
+    internal static bool IsSelectedPath(string requested)
+    {
+        if (!IsFixedLocation(requested)) return false;
+        string path = NormalizeDirectory(requested);
+        try
+        {
+            string parentPath = Path.GetDirectoryName(path) ?? throw InvalidLocation();
+            using var parent = FolderLease.Open(parentPath, createMissing: false, default);
+            // The parents have passed exact-handle checks. Observe the leaf itself, regardless of type.
+            using SafeFileHandle leaf = CreateFileW(path, ReadAttributes, 7 /* share read/write/delete */,
+                IntPtr.Zero, OpenExisting, DirectoryFlags | OpenNoRecall | OpenReparsePoint, IntPtr.Zero);
+            return !leaf.IsInvalid || !IsMissingError(Marshal.GetLastPInvokeError());
+        }
+        catch (DepthPackException ex) when (IsMissingError(ex.NativeError)) { return false; }
+        catch (Exception ex) when (IsReadFailure(ex)) { return true; }
+    }
+
+    private static bool IsFixedLocation(string requested)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            string path = NormalizeDirectory(requested);
+            string root = Path.GetPathRoot(path) ?? throw InvalidLocation();
+            return new DriveInfo(root).DriveType == DriveType.Fixed;
+        }
+        catch (Exception ex) when (IsReadFailure(ex)) { return false; }
+    }
+
+    private static bool IsMissingError(int error) => error is 2 or 3;
+
+    // Cheap inventory only. A matching stamp never substitutes for the content check on Verify or Generate.
+    public static string? ReadInventoryStamp()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            using var source = FolderLease.Open(GetManagedDirectory(), createMissing: false, default);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            hash.AppendData("parux-local-depth-v1\0"u8);
+            Span<byte> record = stackalloc byte[56];
+            foreach (LocalDepthAsset asset in LocalDepthPack.Assets)
+            {
+                string path = Path.Combine(source.Path, asset.Name);
+                using SafeFileHandle file = OpenExact(path, GenericRead, ShareRead, OpenExisting, directory: false);
+                long length = RandomAccess.GetLength(file);
+                if (length != asset.Length ||
+                    !GetBasicInfo(file, FileBasicInfo, out BasicInfo basic, (uint)Marshal.SizeOf<BasicInfo>()))
+                    return null;
+                Identity id = ReadIdentity(file);
+                BinaryPrimitives.WriteUInt64LittleEndian(record, id.Volume);
+                BinaryPrimitives.WriteUInt64LittleEndian(record[8..], id.Low);
+                BinaryPrimitives.WriteUInt64LittleEndian(record[16..], id.High);
+                BinaryPrimitives.WriteInt64LittleEndian(record[24..], basic.CreationTime);
+                BinaryPrimitives.WriteInt64LittleEndian(record[32..], basic.WriteTime);
+                BinaryPrimitives.WriteInt64LittleEndian(record[40..], basic.ChangeTime);
+                BinaryPrimitives.WriteInt64LittleEndian(record[48..], length);
+                hash.AppendData(record);
+            }
+            return Convert.ToHexStringLower(hash.GetHashAndReset());
+        }
+        catch (Exception ex) when (IsReadFailure(ex)) { return null; }
+    }
+
+    private static void Transfer(string sourceDirectory, string? destination, bool createParent, CancellationToken ct)
+    {
+        RequireWindows();
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            TransferWindows(sourceDirectory, destination, createParent, LocalDepthPack.Assets, ct);
+        }
+        catch (Exception ex) when (IsReadFailure(ex) && ex is not DepthPackException)
+        {
+            // Neither the selected source nor the managed path belongs in user-facing diagnostics.
+            throw new DepthPackException("The selected depth files could not be opened or verified safely.");
+        }
+    }
+
+    internal static void TransferWindows(string sourceDirectory, string? destination, bool createParent,
+        IReadOnlyList<LocalDepthAsset> assets, CancellationToken ct)
+    {
+        RequireWindows();
+        ct.ThrowIfCancellationRequested();
+        using var source = FolderLease.Open(sourceDirectory, createMissing: false, ct);
+        if (destination is null)
+        {
+            foreach (LocalDepthAsset asset in assets)
+            {
+                ct.ThrowIfCancellationRequested();
+                using var input = OpenSource(source, asset);
+                if (!VerifyAndCopy(input, null, asset, ct)) throw InvalidAssets();
+            }
+            ct.ThrowIfCancellationRequested();
+            return;
+        }
+
+        string target = NormalizeDirectory(destination);
+        string parent = Path.GetDirectoryName(target) ?? throw InvalidLocation();
+        using var targetParent = FolderLease.Open(parent, createParent, ct);
+        ct.ThrowIfCancellationRequested();
+
+        // Never reuse an occupied staging name. The exact staging directory handle stays open
+        // through activation and never shares deletion or writes with an external opener.
+        string staging = Path.Combine(targetParent.Path, ".depth-stage-" + Guid.NewGuid().ToString("N"));
+        if (!CreateDirectoryW(staging, IntPtr.Zero))
+            throw new DepthPackException("A private depth staging directory could not be created.");
+        using SafeFileHandle stage = OpenExact(staging, ListDirectory | ReadAttributes | DeleteAccess,
+            ShareRead, OpenExisting, directory: true);
+        var created = new List<(string Path, Identity Identity)>(assets.Count);
+        bool activated = false;
+        try
+        {
+            foreach (LocalDepthAsset asset in assets)
+            {
+                ct.ThrowIfCancellationRequested();
+                using var input = OpenSource(source, asset);
+                string child = Path.Combine(staging, asset.Name);
+                using SafeFileHandle outputHandle = OpenExact(child, GenericWrite | DeleteAccess, 0, CreateNew, directory: false);
+                try { created.Add((child, ReadIdentity(outputHandle))); }
+                catch
+                {
+                    TryMarkForDeletion(outputHandle);
+                    throw;
+                }
+                using var output = new FileStream(outputHandle, FileAccess.Write, BufferSize, isAsync: false);
+                if (!VerifyAndCopy(input, output, asset, ct)) throw InvalidAssets();
+                ct.ThrowIfCancellationRequested();
+                output.Flush(flushToDisk: true);
+            }
+
+            ct.ThrowIfCancellationRequested();
+            if (!RenameWithoutReplacement(stage, target))
+                throw new DepthPackException("The managed depth destination is occupied or unavailable. No existing files were replaced.");
+            activated = true;
+        }
+        finally
+        {
+            if (!activated)
+            {
+                // Refuse to delete a substituted file or walk an unexpected subtree.
+                foreach (var item in created) TryRemoveExactFile(item.Path, item.Identity);
+                TryMarkForDeletion(stage);
+            }
+        }
+    }
+
+    private static FileStream OpenSource(FolderLease source, LocalDepthAsset asset)
+    {
+        SafeFileHandle handle = OpenExact(Path.Combine(source.Path, asset.Name),
+            GenericRead, ShareRead, OpenExisting, directory: false);
+        try { return new FileStream(handle, FileAccess.Read, BufferSize, isAsync: false); }
+        catch { handle.Dispose(); throw; }
+    }
+
+    internal static bool VerifyAndCopy(Stream input, Stream? output, LocalDepthAsset asset, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (input.Length != asset.Length || input.Position != 0) return false;
+        using var hash = IncrementalHash.CreateHash(asset.IsLfs ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA1);
+        if (!asset.IsLfs)
+        {
+            // Git metadata is verified against the pinned Git object identity, not a download authorization.
+            hash.AppendData(Encoding.ASCII.GetBytes(FormattableString.Invariant($"blob {asset.Length}\0")));
+        }
+
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        try
+        {
+            long remaining = asset.Length;
+            while (remaining > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                int count = input.Read(buffer, 0, (int)Math.Min(BufferSize, remaining));
+                if (count == 0) return false;
+                hash.AppendData(buffer.AsSpan(0, count));
+                output?.Write(buffer, 0, count);
+                remaining -= count;
+            }
+            ct.ThrowIfCancellationRequested();
+            return input.ReadByte() == -1 &&
+                Convert.ToHexStringLower(hash.GetHashAndReset()).Equals(asset.Digest, StringComparison.Ordinal);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
+    }
+
+    private sealed class FolderLease : IDisposable
+    {
+        private readonly List<SafeFileHandle> _handles = [];
+        internal string Path { get; }
+
+        private FolderLease(string path) => Path = path;
+
+        internal static FolderLease Open(string requested, bool createMissing, CancellationToken ct)
+        {
+            string path = NormalizeDirectory(requested);
+            string root = System.IO.Path.GetPathRoot(path) ?? throw InvalidLocation();
+            if (new DriveInfo(root).DriveType != DriveType.Fixed) throw InvalidLocation();
+            var lease = new FolderLease(path);
+            try
+            {
+                string current = root;
+                lease._handles.Add(OpenExact(current, ListDirectory | ReadAttributes, ShareRead, OpenExisting, directory: true));
+                foreach (string segment in path[root.Length..].Split('\\'))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    current = System.IO.Path.Combine(current, segment);
+                    // Each preceding component is open and protected against ordinary rename/replacement.
+                    // Do not demand creation rights on existing system profile ancestors.
+                    try
+                    {
+                        lease._handles.Add(OpenExact(current, ListDirectory | ReadAttributes, ShareRead, OpenExisting, directory: true));
+                    }
+                    catch (DepthPackException ex) when (createMissing && IsMissingError(ex.NativeError))
+                    {
+                        if (!CreateDirectoryW(current, IntPtr.Zero)
+                            && Marshal.GetLastPInvokeError() != 183 /* ERROR_ALREADY_EXISTS */)
+                            throw InvalidLocation();
+                        lease._handles.Add(OpenExact(current, ListDirectory | ReadAttributes, ShareRead, OpenExisting, directory: true));
+                    }
+                }
+                return lease;
+            }
+            catch { lease.Dispose(); throw; }
+        }
+
+        public void Dispose()
+        {
+            for (int i = _handles.Count - 1; i >= 0; i--) _handles[i].Dispose();
+        }
+    }
+
+    private static string NormalizeDirectory(string value)
+    {
+        string trimmed = value.TrimEnd('\\');
+        if (!IsOrdinaryDosPath(trimmed) || trimmed.Length == 3) throw InvalidLocation();
+        string full;
+        try { full = Path.GetFullPath(trimmed); }
+        catch (Exception ex) when (IsReadFailure(ex)) { throw InvalidLocation(); }
+        if (!string.Equals(full, trimmed, StringComparison.Ordinal)) throw InvalidLocation();
+        return full;
+    }
+
+    private static bool IsOrdinaryDosPath(string path)
+    {
+        if (path.Length is < 3 or > MaximumPathCharacters || !char.IsAsciiLetter(path[0])
+            || path[1] != ':' || path[2] != '\\' || path.AsSpan(3).IndexOfAny(':', '/', '\0') >= 0)
+            return false;
+        if (path.Length == 3) return true;
+        foreach (string segment in path[3..].Split('\\'))
+            if (segment.Length == 0 || segment[^1] is ' ' or '.'
+                || segment.Any(ch => char.IsControl(ch) || ch is '<' or '>' or '"' or '|' or '?' or '*'))
+                return false;
+        return true;
+    }
+
+    private static SafeFileHandle OpenExact(string path, uint access, uint share, uint disposition, bool directory)
+    {
+        uint flags = OpenNoRecall | OpenReparsePoint | (directory ? DirectoryFlags : SequentialScan);
+        var handle = CreateFileW(path, access, share, IntPtr.Zero, disposition, flags, IntPtr.Zero);
+        try
+        {
+            if (handle.IsInvalid) throw InvalidLocation(Marshal.GetLastPInvokeError());
+            if (GetFileType(handle) != 1 || !GetAttributeTag(handle, FileAttributeTagInfo, out AttributeTagInfo tag, 8)
+                || (tag.Attributes & BlockedAttributes) != 0
+                || ((tag.Attributes & DirectoryAttribute) != 0) != directory)
+                throw InvalidLocation();
+
+            var finalName = new StringBuilder(MaximumPathCharacters + 5);
+            uint count = GetFinalPathNameByHandleW(handle, finalName, (uint)finalName.Capacity, 0);
+            if (count == 0 || count >= finalName.Capacity || count != finalName.Length
+                || !MatchesWindowsFinalPath(path, finalName.ToString()))
+                throw InvalidLocation();
+            return handle;
+        }
+        catch { handle.Dispose(); throw; }
+    }
+
+    internal static bool MatchesWindowsFinalPath(string expected, string actual)
+    {
+        const string prefix = @"\\?\";
+        if (!IsOrdinaryDosPath(expected) || !actual.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+        string reported = actual[prefix.Length..];
+        return IsOrdinaryDosPath(reported)
+            && char.ToUpperInvariant(reported[0]) == char.ToUpperInvariant(expected[0])
+            && reported.AsSpan(1).SequenceEqual(expected.AsSpan(1));
+    }
+
+    private static bool RenameWithoutReplacement(SafeFileHandle stage, string target)
+    {
+        // FILE_RENAME_INFO: the zeroed union is ReplaceIfExists=false, and RootDirectory=NULL.
+        // On x64 the pointer alignment moves RootDirectory to offset 8, not offset 4.
+        byte[] name = Encoding.Unicode.GetBytes(target);
+        int lengthOffset = IntPtr.Size * 2;
+        int nameOffset = lengthOffset + sizeof(uint);
+        byte[] buffer = new byte[nameOffset + name.Length + sizeof(char)];
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(lengthOffset), (uint)name.Length);
+        name.CopyTo(buffer, nameOffset);
+        return SetFileInformationByHandle(stage, FileRenameInfo, buffer, (uint)buffer.Length);
+    }
+
+    private static void TryRemoveExactFile(string path, Identity expected)
+    {
+        try
+        {
+            using var file = OpenExact(path, GenericRead | DeleteAccess, ShareRead, OpenExisting, directory: false);
+            if (ReadIdentity(file).Equals(expected)) TryMarkForDeletion(file);
+        }
+        catch (Exception ex) when (IsReadFailure(ex)) { }
+    }
+
+    private static void TryMarkForDeletion(SafeFileHandle handle) =>
+        _ = SetFileInformationByHandle(handle, FileDispositionInfo, [1], 1);
+
+    private static Identity ReadIdentity(SafeFileHandle handle)
+    {
+        if (!GetIdentity(handle, FileIdInfo, out Identity result, 24)) throw InvalidLocation();
+        return result;
+    }
+
+    private static bool IsReadFailure(Exception error) =>
+        error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
+
+    private static void RequireWindows()
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Local depth import requires Windows.");
+    }
+
+    private static DepthPackException InvalidAssets() =>
+        new("The selected folder does not contain all exact files for the supported depth model.");
+
+    private static DepthPackException InvalidLocation(int nativeError = 0) =>
+        new("The depth files must be ordinary files in a fixed local Windows folder.", nativeError);
+
+    private sealed class DepthPackException(string message, int nativeError = 0) : IOException(message)
+    {
+        internal int NativeError { get; } = nativeError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AttributeTagInfo { public uint Attributes; public uint ReparseTag; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Identity { public ulong Volume, Low, High; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BasicInfo { public long CreationTime, AccessTime, WriteTime, ChangeTime; public uint Attributes; }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, uint sharing,
+        IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateDirectoryW(string path, IntPtr security);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern uint GetFileType(SafeFileHandle handle);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path,
+        uint capacity, uint flags);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetAttributeTag(SafeFileHandle handle, int informationClass, out AttributeTagInfo info, uint size);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetIdentity(SafeFileHandle handle, int informationClass, out Identity info, uint size);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetBasicInfo(SafeFileHandle handle, int informationClass, out BasicInfo info, uint size);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int informationClass,
+        byte[] info, uint size);
+}

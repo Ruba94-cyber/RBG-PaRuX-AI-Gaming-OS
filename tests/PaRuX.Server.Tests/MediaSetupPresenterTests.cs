@@ -30,6 +30,49 @@ public sealed class MediaSetupPresenterTests
         Assert.Equal(expected, MediaSetupPresenter.CanRefreshCatalogue(type, Status(state, ready)));
 
     [Theory]
+    [InlineData("3d", "blocked", true, false, false, true)]
+    [InlineData("3d", "idle", true, false, false, true)]
+    [InlineData("3d", "failed", true, false, false, true)]
+    [InlineData("3d", "cancelled", true, false, false, true)]
+    [InlineData("3d", "blocked", false, false, false, false)]
+    [InlineData("3d", "idle", false, false, false, false)]
+    [InlineData("3d", "idle", true, false, true, false)]
+    [InlineData("3d", "idle", true, true, false, false)]
+    [InlineData("3d", "running", true, false, false, false)]
+    [InlineData("3d", "queued", true, false, false, false)]
+    [InlineData("3d", "waiting", true, false, false, false)]
+    [InlineData("3d", "completed", true, false, false, false)]
+    [InlineData("image", "idle", true, false, false, false)]
+    [InlineData("speech", "idle", true, false, false, false)]
+    public void Local_depth_pack_location_requires_the_explicit_missing_inventory_capability(
+        string type, string state, bool available, bool ready, bool inventory, bool expected)
+    {
+        MediaSetupStatus status = Status(state, ready);
+        status.LocalDepthPackImportAvailable = available;
+        status.InventoryReady = inventory;
+        Assert.Equal(expected, MediaSetupPresenter.CanLocateLocalDepthPack(type, status));
+    }
+
+    [Theory]
+    [InlineData(false, "without downloading", "changing the originals", "Verify files", "not started", "not confirmed", "status is unavailable")]
+    [InlineData(true, "senza scaricare", "modificare gli originali", "Verifica file", "non è stato avviato", "non confermata", "non è disponibile")]
+    public void Local_depth_location_discloses_exact_files_and_separates_copying_from_setup_verification(
+        bool italian, string localOnly, string unchanged, string verify, string noStart, string notConfirmed, string unavailable)
+    {
+        string instructions = MediaSetupPresenter.LocalDepthPackInstructions(italian);
+        Assert.Contains("config.json,", instructions);
+        Assert.Contains("preprocessor_config.json", instructions);
+        Assert.Contains("model.safetensors", instructions);
+        Assert.Contains(localOnly, instructions);
+        Assert.Contains(unchanged, instructions);
+        string success = MediaSetupPresenter.LocalDepthPackImportFeedback(copied: true, statusAvailable: true, italian: italian);
+        Assert.Contains(verify, success);
+        Assert.Contains(noStart, success);
+        Assert.Contains(notConfirmed, MediaSetupPresenter.LocalDepthPackImportFeedback(copied: false, statusAvailable: false, italian: italian));
+        Assert.Contains(unavailable, MediaSetupPresenter.LocalDepthPackImportFeedback(copied: true, statusAvailable: false, italian: italian));
+    }
+
+    [Theory]
     [InlineData("ok", "Catalogue refreshed")]
     [InlineData("cooldown", "recent check")]
     [InlineData("offline_cached", "last known catalogue was kept")]

@@ -61,7 +61,9 @@ public sealed class MediaSetupService
         if (ThreedInventoryOverride is { } observe)
             return _threedStatus.Read(fresh, () => observe(ct).GetAwaiter().GetResult());
         if (_threed is not { } threed) return new ThreedEngineStatus();
-        return _threedStatus.Read(fresh, () => threed.GetStatusAsync(ct).GetAwaiter().GetResult());
+        bool managed = LocalDepthPackStorage.IsSelected();
+        return _threedStatus.Read(fresh, () => threed.GetStatusAsync(managed, ct).GetAwaiter().GetResult(),
+            status => status.ManagedDepthPackSelected == managed);
     }
 
     private (bool Runtime, bool Model, bool Conflict) ReadCutoutFacts(bool fresh = false)
@@ -208,6 +210,8 @@ public sealed class MediaSetupService
         type = NormalizeType(type);
         DateTime observedAtUtc = DateTime.UtcNow;
         MediaSetupPlan plan = PlanFor(type, discover: discover);
+        bool canImportDepth = type == "3d" && _threed is not null && !GamingHardOffWatch.MarkerActive()
+            && LocalDepthPackStorage.CanImportAtManagedLocation();
         lock (_gate)
         {
             // A run belongs to one media type; queued types report "queued", other types report only what is installed.
@@ -259,6 +263,8 @@ public sealed class MediaSetupService
                     : blocked ? plan.Steps.First(s => s.State == MediaSetupStepState.Blocked).Detail
                     : Label(type) + " needs " + string.Join(", ", plan.Steps.Where(s => s.State == MediaSetupStepState.Pending).Select(s => s.Title)) + ".";
             }
+            status.LocalDepthPackImportAvailable = canImportDepth && !status.InventoryReady
+                && status.State is ("idle" or "failed" or "cancelled" or "blocked");
             return status;
         }
     }

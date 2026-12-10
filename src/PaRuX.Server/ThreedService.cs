@@ -26,9 +26,11 @@ public sealed class ThreedService
     internal const string DepthCacheUnavailableMessage =
         "The exact cached depth model is missing, could not be verified, or could not be loaded. Image-to-3D does not download model files automatically.";
 
-    // Presence is cheap; the generation worker stages and verifies exact local
-    // inputs before it imports the ML runtime. No model files are downloaded.
-    private const string DepthCacheProbeCode = """
+    private const string ManagedDepthInvalidMessage =
+        "The imported depth model could not be verified. No cached model was substituted and no files were downloaded.";
+
+    // Build the embedded legacy manifest from the same existing local identity as Desktop import and Core staging.
+    private static readonly string DepthCacheProbeCode = FormattableString.Invariant($$"""
 import hashlib
 import os
 from pathlib import Path
@@ -36,14 +38,13 @@ import shutil
 import stat
 import tempfile
 
-_DEPTH_REVISION = '5426e4f0f36572d16453bbda7a8389317b1bef99'
+_DEPTH_REVISION = '{{LocalDepthPack.Revision}}'
 _DEPTH_REPO_DIRECTORY = 'models--depth-anything--Depth-Anything-V2-Small-hf'
-# Metadata Git blob identities are for bytes already present, never download authorization.
 _DEPTH_ASSETS = {
-    'config.json': (950, '9207d3a304e86517dab21638c559d8b3195d41b6', False),
-    'preprocessor_config.json': (775, 'a7822a90a0e91a14d50d1996953bac8f389a4377', False),
-    'model.safetensors': (99173660, '3152477ce0d8d6978d76b995120de97cb5b928701fd0f817769f59e249a16b70', True),
+{{string.Join(",\n", LocalDepthPack.Assets.Select(asset =>
+    FormattableString.Invariant($"    '{asset.Name}': ({asset.Length}, '{asset.Digest}', {(asset.IsLfs ? "True" : "False")})")))}}
 }
+""") + """
 
 
 def _hex_component(value, length):
@@ -160,11 +161,13 @@ def _stage_depth_snapshot(cache_root, work_root, assets=_DEPTH_ASSETS):
         if not complete:
             shutil.rmtree(staging, ignore_errors=True)
 """;
-    private const string StatusSource = DepthCacheProbeCode + @"
+    private const string RuntimeStatusSource = """
 import torch, transformers, trimesh
-from huggingface_hub.constants import HF_HUB_CACHE
 print('PARUX_STATUS:' + torch.__version__)
 print('PARUX_CUDA:' + str(torch.cuda.is_available()))
+""";
+    private static readonly string LegacyStatusSource = DepthCacheProbeCode + "\n" + RuntimeStatusSource + @"
+from huggingface_hub.constants import HF_HUB_CACHE
 inputs = _depth_inputs(HF_HUB_CACHE)
 print('PARUX_DEPTH_CACHE:' + str(inputs is not None))
 stamp = _depth_inventory_stamp(inputs)
@@ -172,7 +175,7 @@ if stamp is not None:
     print('PARUX_DEPTH_INVENTORY:' + stamp)
 ";
 
-    private const string DepthIntegritySource = DepthCacheProbeCode + @"
+    private static readonly string DepthIntegritySource = DepthCacheProbeCode + @"
 from huggingface_hub.constants import HF_HUB_CACHE
 print('PARUX_DEPTH_VERIFIED:' + str(_verify_depth_snapshot(HF_HUB_CACHE)))
 ";
@@ -181,6 +184,19 @@ print('PARUX_DEPTH_VERIFIED:' + str(_verify_depth_snapshot(HF_HUB_CACHE)))
     {
         ct.ThrowIfCancellationRequested();
         if (!HasManagedRuntime) return false;
+        if (LocalDepthPackStorage.IsSelected())
+        {
+            try
+            {
+                return await RunLocalDepthIoAsync(async token =>
+                {
+                    await LocalDepthPackStorage.VerifyAsync(token).ConfigureAwait(false);
+                    return true;
+                }, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            { return false; }
+        }
         (int exitCode, string stdout, _) = await RunDepthCacheOnlyProcessAsync(VenvPython,
             ["-I", "-X", "utf8", "-c", DepthIntegritySource], ct, TimeSpan.FromSeconds(60)).ConfigureAwait(false);
         return exitCode == 0 && HasVerifiedDepthStatus(stdout);
@@ -194,29 +210,41 @@ print('PARUX_DEPTH_VERIFIED:' + str(_verify_depth_snapshot(HF_HUB_CACHE)))
         return observations.Length == 1 && string.Equals(observations[0], prefix + "True", StringComparison.Ordinal);
     }
 
-    public async Task<ThreedEngineStatus> GetStatusAsync(CancellationToken ct)
+    public Task<ThreedEngineStatus> GetStatusAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return GetStatusAsync(LocalDepthPackStorage.IsSelected(), ct);
+    }
+
+    internal async Task<ThreedEngineStatus> GetStatusAsync(bool managed, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         string? lastError = File.Exists(LastErrorPath) ? await File.ReadAllTextAsync(LastErrorPath, ct) : null;
-        if (!HasManagedRuntime) return new ThreedEngineStatus { Installed = false, LastError = lastError };
+        if (!HasManagedRuntime) return Unavailable(lastError);
         try
         {
             (int exitCode, string stdout, _) = await RunDepthCacheOnlyProcessAsync(VenvPython,
-                ["-I", "-X", "utf8", "-c", StatusSource], ct, TimeSpan.FromSeconds(60));
-            return ParseDependencyProbe(exitCode, stdout, lastError);
+                ["-I", "-X", "utf8", "-c", managed ? RuntimeStatusSource : LegacyStatusSource], ct, TimeSpan.FromSeconds(60));
+            ThreedEngineStatus status = ParseDependencyProbe(exitCode, stdout, lastError);
+            status.ManagedDepthPackSelected = managed;
+            if (managed && status.Installed)
+            {
+                status.DepthInventoryStamp = LocalDepthPackStorage.ReadInventoryStamp();
+                status.DepthCacheDetected = status.DepthInventoryStamp is not null;
+            }
+            return status;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
-        catch (TimeoutException ex)
+        catch (TimeoutException ex) { return Unavailable(ex.Message); }
+        catch { return Unavailable(lastError); }
+
+        ThreedEngineStatus Unavailable(string? error) => new()
         {
-            return new ThreedEngineStatus { Installed = false, LastError = ex.Message };
-        }
-        catch
-        {
-            return new ThreedEngineStatus { Installed = false, LastError = lastError };
-        }
+            ManagedDepthPackSelected = managed, LastError = error
+        };
     }
 
     internal static ThreedEngineStatus ParseDependencyProbe(int exitCode, string stdout, string? lastError)
@@ -305,14 +333,29 @@ print('PARUX_DEPTH_VERIFIED:' + str(_verify_depth_snapshot(HF_HUB_CACHE)))
             string imagePath = Path.Combine(work.FullName, "source" + source.Extension);
             string outputPath = Path.Combine(work.FullName, "result.glb");
             string scriptPath = Path.Combine(work.FullName, "depth_worker.py");
+            bool managed = LocalDepthPackStorage.IsSelected();
+            if (managed)
+            {
+                try
+                {
+                    string staged = await RunLocalDepthIoAsync(
+                        token => LocalDepthPackStorage.StageForRunAsync(work.FullName, token), ct).ConfigureAwait(false);
+                    if (!string.Equals(staged, Path.Combine(work.FullName, "depth-model"), StringComparison.Ordinal))
+                        throw new InvalidDataException();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                { throw new InvalidOperationException(ManagedDepthInvalidMessage); }
+            }
+
             await File.WriteAllBytesAsync(imagePath, source.Bytes, ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(scriptPath, ScriptSource, ct).ConfigureAwait(false);
+            string[] arguments = ["-I", "-X", "utf8", scriptPath, imagePath, outputPath,
+                request.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture)];
+            if (managed) arguments = [..arguments, "--managed"];
             (int exitCode, string stdout, string stderr) = await RunDepthCacheOnlyProcessAsync(VenvPython,
-                ["-I", "-X", "utf8", scriptPath, imagePath, outputPath,
-                    request.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture)],
-                ct, TimeSpan.FromMinutes(4));
+                arguments, ct, TimeSpan.FromMinutes(4));
             if (exitCode == DepthCacheUnavailableExitCode)
-                throw new InvalidOperationException(DepthCacheUnavailableMessage);
+                throw new InvalidOperationException(managed ? ManagedDepthInvalidMessage : DepthCacheUnavailableMessage);
             if (exitCode != 0)
             {
                 string detail = Trim(stderr.Length > 0 ? stderr : stdout);
@@ -335,6 +378,21 @@ print('PARUX_DEPTH_VERIFIED:' + str(_verify_depth_snapshot(HF_HUB_CACHE)))
         {
             try { work.Delete(recursive: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static Task<T> RunLocalDepthIoAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken ct)
+    {
+        return GamingChildGate.Ambient is { } gaming
+            ? gaming.RunAsync(ct, (token, _) => RunAsync(token))
+            : RunAsync(ct);
+
+        async Task<T> RunAsync(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            T result = await operation(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return result;
         }
     }
 
@@ -421,12 +479,18 @@ print('PARUX_DEPTH_VERIFIED:' + str(_verify_depth_snapshot(HF_HUB_CACHE)))
     private static readonly string ScriptSource = FormattableString.Invariant($@"
 import sys, json, time
 {DepthCacheProbeCode}
-from huggingface_hub.constants import HF_HUB_CACHE
 
 image_path = sys.argv[1]
 output_path = sys.argv[2]
 start = time.monotonic()
-snapshot = _stage_depth_snapshot(HF_HUB_CACHE, Path(output_path).parent)
+if len(sys.argv) == 5 and sys.argv[4] == '--managed':
+    # Core verified and copied the exact three inputs into its private run directory.
+    snapshot = Path(output_path).parent / 'depth-model'
+    if not snapshot.is_dir():
+        sys.exit({DepthCacheUnavailableExitCode})
+else:
+    from huggingface_hub.constants import HF_HUB_CACHE
+    snapshot = _stage_depth_snapshot(HF_HUB_CACHE, Path(output_path).parent)
 if snapshot is None:
     sys.exit({DepthCacheUnavailableExitCode})
 

@@ -10,7 +10,7 @@ internal sealed class MediaSetupInventoryCache<T>(TimeProvider? timeProvider = n
     private (long Observed, long Sequence, T Value)? _cached;
     private long _sequence;
 
-    internal T Read(bool fresh, Func<T> observe)
+    internal T Read(bool fresh, Func<T> observe, Func<T, bool>? canReuse = null)
     {
         long started;
         long sequence;
@@ -18,7 +18,8 @@ internal sealed class MediaSetupInventoryCache<T>(TimeProvider? timeProvider = n
         {
             started = _time.GetTimestamp();
             if (!fresh && _cached is { } cached && started >= cached.Observed
-                && _time.GetElapsedTime(cached.Observed, started) < Lifetime)
+                && _time.GetElapsedTime(cached.Observed, started) < Lifetime
+                && (canReuse is null || canReuse(cached.Value)))
                 return cached.Value;
             sequence = ++_sequence;
         }

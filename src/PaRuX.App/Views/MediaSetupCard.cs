@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 using PaRuX.Services;
+using Windows.Storage.Pickers;
 
 namespace PaRuX.Views
 {
@@ -25,9 +26,11 @@ namespace PaRuX.Views
         private readonly ProgressBar _progress = new ProgressBar { Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };
         private readonly Button _button = new Button();
         private readonly Button _refresh = new Button();
+        private readonly Button _locateDepthPack = new Button { Visibility = Visibility.Collapsed };
         private readonly TextBlock _discoveryFeedback = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
         private CancellationTokenSource? _pollCts;
         private CancellationTokenSource? _discoveryCts;
+        private CancellationTokenSource? _locateDepthPackCts;
         private bool _changingSetup;
         private long _presentationVersion;
         private MediaSetupStatus? _status;
@@ -53,18 +56,23 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_progress, id + "_Progress");
             AutomationProperties.SetAutomationId(_button, id + "_Button");
             AutomationProperties.SetAutomationId(_refresh, id + "_RefreshCatalogue");
+            AutomationProperties.SetAutomationId(_locateDepthPack, id + "_LocateDepthPack");
             AutomationProperties.SetAutomationId(_discoveryFeedback, id + "_DiscoveryFeedback");
             AutomationProperties.SetHelpText(_refresh, T("Checks public Hugging Face model listings without downloading a model.",
                 "Controlla gli elenchi pubblici dei modelli su Hugging Face senza scaricare un modello."));
             _refresh.Content = T("Refresh model catalogue", "Aggiorna catalogo modelli");
             _refresh.Visibility = Visibility.Collapsed;
             _refresh.Click += async (_, _) => await RefreshCatalogueAsync();
+            _locateDepthPack.Content = T("Locate existing depth model", "Trova un modello di profondità esistente");
+            AutomationProperties.SetHelpText(_locateDepthPack, MediaSetupPresenter.LocalDepthPackInstructions(UiText.IsItalian));
+            _locateDepthPack.Click += async (_, _) => await LocateDepthPackAsync();
             _button.Click += async (_, _) => await ButtonClickedAsync();
             Children.Add(_headline);
             Children.Add(_detail);
             Children.Add(_progress);
             Children.Add(_button);
             Children.Add(_refresh);
+            Children.Add(_locateDepthPack);
             Children.Add(_discoveryFeedback);
         }
 
@@ -81,6 +89,8 @@ namespace PaRuX.Views
             _pollCts?.Cancel();
             _pollCts = null;
             _discoveryCts?.Cancel();
+            _locateDepthPackCts?.Cancel();
+            _locateDepthPack.IsEnabled = false;
             _discoveryFeedback.Text = string.Empty;
         }
 
@@ -107,6 +117,8 @@ namespace PaRuX.Views
                         _status = null;
                         _button.IsEnabled = false;
                         _refresh.IsEnabled = false;
+                        _locateDepthPack.Visibility = Visibility.Collapsed;
+                        _locateDepthPack.IsEnabled = false;
                     });
                     try { await Task.Delay(5000, ct).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
                 }
@@ -114,7 +126,7 @@ namespace PaRuX.Views
         }
 
         private bool CanApplyPoll(CancellationToken ct, long version) =>
-            !ct.IsCancellationRequested && _discoveryCts is null && !_changingSetup
+            !ct.IsCancellationRequested && _discoveryCts is null && _locateDepthPackCts is null && !_changingSetup
             && version == Interlocked.Read(ref _presentationVersion);
 
         private void Apply(MediaSetupStatus status)
@@ -133,10 +145,16 @@ namespace PaRuX.Views
             if (MediaSetupPresenter.CanRefreshCatalogue(_type, status))
                 _detail.Text += Environment.NewLine + MediaSetupPresenter.DiscoveryCatalogueNote(status, PaRuX.Services.UiText.IsItalian);
             _button.Content = card.ButtonLabel;
-            _button.IsEnabled = card.ButtonEnabled && _discoveryCts is null && !_changingSetup;
+            bool canAct = _discoveryCts is null && _locateDepthPackCts is null && !_changingSetup;
+            _button.IsEnabled = card.ButtonEnabled && canAct;
             bool canRefresh = MediaSetupPresenter.CanRefreshCatalogue(_type, status);
             _refresh.Visibility = canRefresh ? Visibility.Visible : Visibility.Collapsed;
-            _refresh.IsEnabled = canRefresh && _discoveryCts is null && !_changingSetup;
+            _refresh.IsEnabled = canRefresh && canAct;
+            bool canLocate = MediaSetupPresenter.CanLocateLocalDepthPack(_type, status);
+            _locateDepthPack.Visibility = canLocate ? Visibility.Visible : Visibility.Collapsed;
+            _locateDepthPack.IsEnabled = canLocate && canAct && !GamingManager.Current.IsActive;
+            if (canLocate)
+                _detail.Text += Environment.NewLine + MediaSetupPresenter.LocalDepthPackInstructions(UiText.IsItalian);
             _progress.Visibility = card.ShowProgress ? Visibility.Visible : Visibility.Collapsed;
             _progress.IsIndeterminate = card.Indeterminate;
             if (!card.Indeterminate) _progress.Value = card.Progress;
@@ -145,12 +163,12 @@ namespace PaRuX.Views
 
         private async Task RefreshCatalogueAsync()
         {
-            if (_status is null || _discoveryCts is not null || _changingSetup
+            if (_status is null || _discoveryCts is not null || _locateDepthPackCts is not null || _changingSetup
                 || !MediaSetupPresenter.CanRefreshCatalogue(_type, _status)) return;
 
             var cts = _discoveryCts = new CancellationTokenSource();
             Interlocked.Increment(ref _presentationVersion);
-            _button.IsEnabled = _refresh.IsEnabled = false;
+            _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = false;
             _discoveryFeedback.Text = T("Checking public Hugging Face listings. No models are being downloaded.",
                 "Controllo degli elenchi pubblici di Hugging Face. Nessun modello verrà scaricato.");
             MediaSetupStatus? refreshed = null;
@@ -180,13 +198,97 @@ namespace PaRuX.Views
             }
         }
 
+        private async Task LocateDepthPackAsync()
+        {
+            var gaming = GamingManager.Current;
+            if (gaming.IsActive || App.MainWin is not { } mainWindow
+                || _pollCts is not { IsCancellationRequested: false } lifetime || _status is not { } shown
+                || _discoveryCts is not null || _locateDepthPackCts is not null || _changingSetup
+                || !MediaSetupPresenter.CanLocateLocalDepthPack(_type, shown)) return;
+
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            _locateDepthPackCts = cts;
+            long version = Interlocked.Increment(ref _presentationVersion);
+            _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = false;
+            _discoveryFeedback.Text = string.Empty;
+            MediaSetupStatus? latest = shown;
+            bool copied = false;
+            EventHandler stopForGaming = (_, _) =>
+            {
+                if (gaming.IsActive)
+                    try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            };
+            gaming.StateChanged += stopForGaming;
+            try
+            {
+                if (!IsCurrent()) return;
+                var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
+                picker.FileTypeFilter.Add("*");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(mainWindow));
+                Windows.Storage.StorageFolder? folder = await picker.PickSingleFolderAsync();
+                if (folder is null || !IsCurrent()) return;
+
+                // The picker can outlive the displayed status. Ask Core for the current gate
+                // without passing it the selected path or invoking a setup action.
+                latest = null;
+                latest = await MediaSetupClient.Current.GetGuidedAsync(_type, cts.Token);
+                if (!IsCurrent()) return;
+                if (!MediaSetupPresenter.CanLocateLocalDepthPack(_type, latest))
+                {
+                    _discoveryFeedback.Text = T("Setup changed while the folder picker was open. No files were imported.",
+                        "La configurazione è cambiata mentre era aperta la selezione della cartella. Nessun file è stato importato.");
+                    return;
+                }
+
+                _discoveryFeedback.Text = T("Checking and copying the existing files locally…",
+                    "Verifica e copia locale dei file esistenti…");
+                string sourceDirectory = folder.Path;
+                await Task.Run(() => LocalDepthPackStorage.ImportAsync(sourceDirectory, cts.Token), cts.Token);
+                copied = true;
+                if (!IsCurrent()) return;
+
+                latest = null;
+                latest = await MediaSetupClient.Current.GetGuidedAsync(_type, cts.Token);
+                if (IsCurrent())
+                    _discoveryFeedback.Text = MediaSetupPresenter.LocalDepthPackImportFeedback(copied, statusAvailable: true, italian: UiText.IsItalian);
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+            catch (Exception)
+            {
+                if (IsCurrent())
+                    _discoveryFeedback.Text = MediaSetupPresenter.LocalDepthPackImportFeedback(copied, statusAvailable: false, italian: UiText.IsItalian);
+            }
+            finally
+            {
+                gaming.StateChanged -= stopForGaming;
+                bool sameView = IsSameView();
+                _locateDepthPackCts = null;
+                if (sameView)
+                {
+                    Interlocked.Increment(ref _presentationVersion);
+                    if (cts.IsCancellationRequested || gaming.IsActive)
+                    {
+                        _status = null; // Poll will replace any status captured before Gaming.
+                        _discoveryFeedback.Text = T("Gaming Mode interrupted the import. Check the refreshed setup status.",
+                            "La modalità Gaming ha interrotto l’importazione. Controlla lo stato aggiornato della configurazione.");
+                    }
+                    else if (latest is not null) Apply(latest);
+                    else _status = null; // A current status poll will restore the actions.
+                }
+            }
+
+            bool IsSameView() => !lifetime.IsCancellationRequested && ReferenceEquals(lifetime, _pollCts)
+                && version == Interlocked.Read(ref _presentationVersion);
+            bool IsCurrent() => IsSameView() && !cts.IsCancellationRequested && !gaming.IsActive;
+        }
+
         private async Task ButtonClickedAsync()
         {
             MediaSetupStatus? shown = _status;
-            if (shown is null || _discoveryCts is not null || _changingSetup) return;
+            if (shown is null || _discoveryCts is not null || _locateDepthPackCts is not null || _changingSetup) return;
             _changingSetup = true;
             long version = Interlocked.Increment(ref _presentationVersion);
-            _button.IsEnabled = _refresh.IsEnabled = false;
+            _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = false;
             MediaSetupStatus? next = null;
             try
             {

@@ -7,6 +7,9 @@ public sealed class MediaSetupStatus
     public bool Ready { get; set; }
     /// <summary>Local inventory appears complete; this does not prove file integrity.</summary>
     public bool InventoryReady { get; set; }
+    /// <summary>This Core understands the exact Windows local depth pack import. No path or download grant.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LocalDepthPackImportAvailable { get; set; }
     /// <summary>Point-in-time companion check in this Core session, not a continuous integrity guarantee.</summary>
     public DateTime? CompanionsVerifiedUtc { get; set; }
     public string? CurrentStepId { get; set; }
