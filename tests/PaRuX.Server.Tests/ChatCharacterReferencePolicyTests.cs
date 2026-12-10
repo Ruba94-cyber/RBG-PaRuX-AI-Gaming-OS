@@ -961,6 +961,54 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.Equal(reactivated.MessageId, ChatCharacterReferencePolicy.ReadStoryboard(chat)!.ReopenedById);
     }
 
+    [Theory]
+    [InlineData("Show storyboard checklist.")]
+    [InlineData("Mostra la checklist dello storyboard")]
+    [InlineData("/character story checklist")]
+    public void Checklist_is_an_exact_local_read_only_story_command(string phrase)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(phrase, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        Assert.Equal("checklist", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+        Assert.Null(ChatCharacterReferencePolicy.Parse("What is the storyboard checklist?", RouteKind.ChatNormal).Action);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand("checklist and render").Operation);
+    }
+
+    [Fact]
+    public void Checklist_uses_current_order_and_reports_unresolved_attempt_without_changing_history()
+    {
+        var chat = new Conversation();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        var start = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryStart, "Local story");
+        AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "First | Dawn | Run");
+        var second = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Second | Water | Row");
+        var third = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Third | Boat | Zoom");
+        AddStoryRender(chat, pin, digest, second.MessageId!, CreateImage(), "fixture-video-source");
+        chat.Messages[^1].CharacterStoryScopeId = start.MessageId;
+        chat.Messages[^2].CharacterStoryScopeId = start.MessageId;
+        var unresolved = Action(chat, ChatCharacterReferencePolicy.Edit, pin, digest);
+        unresolved.CharacterStoryScopeId = start.MessageId;
+        unresolved.CharacterStorySceneId = third.MessageId;
+        chat.Messages.Add(unresolved);
+        var board = Assert.IsType<ChatCharacterReferencePolicy.Storyboard>(ChatCharacterReferencePolicy.ReadStoryboard(chat));
+        ChatMessage[] before = chat.Messages.ToArray();
+        var rows = ChatCharacterReferencePolicy.ReadStoryboardChecklist(chat, board, Limit);
+        Assert.NotNull(rows);
+        Assert.Equal(new[]
+        {
+            new ChatCharacterReferencePolicy.SceneChecklistItem(1, "First", ChatCharacterReferencePolicy.SceneRenderStage.Image),
+            new ChatCharacterReferencePolicy.SceneChecklistItem(2, "Second", ChatCharacterReferencePolicy.SceneRenderStage.Video),
+            new ChatCharacterReferencePolicy.SceneChecklistItem(3, "Third", ChatCharacterReferencePolicy.SceneRenderStage.Ambiguous)
+        }, rows);
+        Assert.Equal(before, chat.Messages.ToArray());
+
+        var close = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryClose, "close");
+        close.CharacterStoryScopeId = start.MessageId;
+        Assert.Null(ChatCharacterReferencePolicy.ReadStoryboardChecklist(chat, board, Limit));
+    }
+
     [Fact]
     public void Reopening_cannot_reuse_a_render_selection_from_a_prior_activation()
     {

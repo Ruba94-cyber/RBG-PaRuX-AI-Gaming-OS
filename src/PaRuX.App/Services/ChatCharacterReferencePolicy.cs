@@ -106,6 +106,7 @@ internal static class ChatCharacterReferencePolicy
         if (TrySceneSwapFollowUp(trimmed) is { } swap) return (Story, swap);
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
+        if (IsStoryboardChecklistFollowUp(trimmed)) return (Story, "checklist");
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
@@ -449,6 +450,14 @@ internal static class ChatCharacterReferencePolicy
             || text.Equals("riapri lo storyboard del personaggio", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static bool IsStoryboardChecklistFollowUp(string text)
+    {
+        if (text.Length > 96) return false;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        return text.Equals("show storyboard checklist", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("mostra la checklist dello storyboard", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string? TryExplicitStoryFollowUp(string text)
     {
         int startLength = PrefixLength(text, "start a character storyboard:", "inizia uno storyboard del personaggio:");
@@ -729,7 +738,7 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
-        if ((command is "show" or "close" or "reopen" or "check" or "assemble" or "assemble-narrated" or "runtime"
+        if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or "runtime"
             or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or DiscardStoryboardResume or "restore" or "undo-move") && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
@@ -1407,6 +1416,17 @@ internal static class ChatCharacterReferencePolicy
         if (ReferenceEquals(priorVideo, currentClip) && currentClip?.MediaJobState == ChatMediaJobReconciler.Completed)
             return SceneRenderStage.Verify; // Verify preserved exact bytes and Core receipt, never submit a new clip.
         return priorVideo is null ? SceneRenderStage.Video : SceneRenderStage.Ambiguous;
+    }
+
+    internal sealed record SceneChecklistItem(int Number, string Title, SceneRenderStage Next);
+
+    // Saved history only: a clip recorded in history still needs its exact file
+    // and Core receipt checked before any export.
+    internal static IReadOnlyList<SceneChecklistItem>? ReadStoryboardChecklist(Conversation chat, Storyboard board, long imageLimit)
+    {
+        if (!MatchesRenderStoryboard(chat, board) || board.Scenes.Count > MaximumScenes) return null;
+        return board.Scenes.Select((scene, index) =>
+            new SceneChecklistItem(index + 1, scene.Title, NextSceneRenderStage(chat, board, scene, imageLimit))).ToArray();
     }
 
     internal static string? SceneClipState(Conversation chat, string id, ChatAttachment? currentStill, string? currentDigest,

@@ -1,3 +1,12 @@
+## 2026-12-10 -- Show the next step for each same-chat storyboard scene
+
+- This commit (base `a5b973b`) adds an explicit bilingual
+  checklist for current scenes. An unresolved earlier attempt
+  remains unresolved; a recorded clip is not declared verified.
+- Seventeen named local routing, checklist and lifecycle cases
+  and seven plan contracts passed. Native WinUI, actual file
+  verification and media execution: NOT RUN.
+
 ## 2026-12-10 -- Retire saved render selections from a prior storyboard activation
 
 - This commit (base `318a49a`) binds each new saved render
