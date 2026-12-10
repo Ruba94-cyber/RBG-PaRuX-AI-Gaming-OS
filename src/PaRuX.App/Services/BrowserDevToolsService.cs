@@ -585,7 +585,7 @@ namespace PaRuX.Services
                         Interlocked.Exchange(ref _uncontrolledChildTargetDetected, 1);
                         _fetchGuardReady = false;
                         EnqueueBounded(_network,
-                            "[blocked] Uncontrolled child browser target; session terminated.");
+                            BrowserNetworkEvidencePolicy.UncontrolledTarget);
                         foreach (TaskCompletionSource<JsonElement> pending in _pending.Values)
                             pending.TrySetException(new InvalidOperationException(
                                 "Uncontrolled browser child target blocked."));
@@ -594,10 +594,9 @@ namespace PaRuX.Services
                             if (_browser is { HasExited: false })
                                 _browser.Kill(entireProcessTree: true);
                         }
-                        catch (Exception ex)
+                        catch (Exception)
                         {
-                            EnqueueBounded(_network,
-                                "[child target shutdown failed] " + ex.GetType().Name);
+                            EnqueueBounded(_network, BrowserNetworkEvidencePolicy.UncontrolledTargetShutdownUnconfirmed);
                         }
                         break;
                     }

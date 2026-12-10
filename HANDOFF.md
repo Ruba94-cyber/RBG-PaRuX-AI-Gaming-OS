@@ -1,3 +1,14 @@
+## 2026-12-10 -- Distinguish browser policy observation from verified shutdown
+
+- This commit (base `729d2fe`) separates filtered response records from
+  local policy observations. A detected uncontrolled child or cleanup
+  request no longer reports that the process terminated. Capture still
+  cannot establish blocked traffic, no egress or OS confinement.
+  Browser, process and network permissions are unchanged.
+- Five explicitly named synthetic capture checks and seven plan contracts
+  passed. Browser launch, native process exit/children and independent
+  Windows network-confinement acceptance: NOT RUN.
+
 ## 2026-12-10 -- Require a complete fresh Vulkan device report for Corporate offload
 
 - This commit (base `0c0214a`) refuses incomplete, duplicate, inconsistent

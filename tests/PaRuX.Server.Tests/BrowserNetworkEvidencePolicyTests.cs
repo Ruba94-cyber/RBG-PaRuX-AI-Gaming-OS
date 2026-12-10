@@ -71,8 +71,20 @@ public sealed class BrowserNetworkEvidencePolicyTests
     [Fact]
     public void Empty_capture_does_not_imply_that_no_network_traffic_occurred()
     {
-        Assert.Equal("Captured developer-browser responses only. This is not a complete network trace or proof of OS-level egress confinement.\n"
-            + "(no network responses captured)", BrowserNetworkEvidencePolicy.RenderCapture([]));
+        Assert.Equal("Partial developer-browser response and local policy observations. This is not a complete network trace or proof of OS-level egress confinement.\n"
+            + "(no browser responses or policy events captured)", BrowserNetworkEvidencePolicy.RenderCapture([]));
+    }
+
+    [Fact]
+    public void Uncontrolled_target_observation_never_asserts_native_shutdown_or_blocked_traffic()
+    {
+        string capture = BrowserNetworkEvidencePolicy.RenderCapture(
+            [BrowserNetworkEvidencePolicy.UncontrolledTarget, BrowserNetworkEvidencePolicy.UncontrolledTargetShutdownUnconfirmed]);
+        Assert.Contains("response and local policy observations", capture);
+        Assert.Contains("target detected; browser exit not verified", capture);
+        Assert.Contains("shutdown could not be confirmed", capture);
+        Assert.DoesNotContain("terminated", capture, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("traffic blocked", capture, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
