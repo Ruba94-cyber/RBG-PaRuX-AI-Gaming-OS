@@ -1,3 +1,16 @@
+## 2026-12-10 -- Verify bounded exact-dimension Diffusers image outputs
+
+- This commit (base `98558c1`) reads cold and resident
+  Diffusers image output once within the existing byte budget,
+  checks exact EOF and rejects unreasonable PNG structure
+  or different dimensions before returning an artifact.
+  File-read failures are path-free. This does not decode
+  pixels or enable a resident video loader.
+- Nine explicitly named inert managed checks and seven plan
+  contracts passed. Baseline accepted missing or mismatched
+  image metadata by substitution. Four sources parsed.
+  Native Diffusers, runtime, codec and Windows were NOT RUN.
+
 ## 2026-12-10 -- Treat an ambiguous action evidence field as supplied but invalid
 
 - This commit (base `26877de`) rejects case variants of

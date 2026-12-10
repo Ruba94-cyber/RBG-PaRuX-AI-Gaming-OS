@@ -295,25 +295,22 @@ public sealed class ManagedDiffusersImageEngine
                 ct, TimeSpan.FromMinutes(timeoutMinutes)).ConfigureAwait(false);
             progress?.Report(("Diffusers · finalizing", 95, 2));
 
-            if (!File.Exists(outputPath))
-                throw new InvalidOperationException("The managed Diffusers process completed without an output image.");
-            long artifactBytes = new FileInfo(outputPath).Length;
-            if (!MediaGenerationService.FitsArtifactBudget(artifactBytes, maxArtifactBytes))
-                throw new InvalidOperationException(
-                    $"Generated Diffusers media is {artifactBytes:N0} bytes, exceeding the active execution profile artifact budget of {maxArtifactBytes:N0} bytes.");
-
-            byte[] bytes = await File.ReadAllBytesAsync(outputPath, ct).ConfigureAwait(false);
-            (int actualWidth, int actualHeight) = TryReadPngSize(bytes) ?? (width, height);
-            return new MediaAsset
+            byte[] bytes = await ManagedDiffusersImageArtifact.ReadBoundedAsync(outputPath, maxArtifactBytes, ct)
+                .ConfigureAwait(false);
+            ManagedDiffusersImageArtifact.RequireMatchingPng(bytes, width, height, maxArtifactBytes);
+            ct.ThrowIfCancellationRequested();
+            var asset = new MediaAsset
             {
                 FileName = Path.GetFileName(outputPath),
                 MediaType = "image/png",
                 Base64Data = Convert.ToBase64String(bytes),
                 Seed = seed,
-                Width = actualWidth,
-                Height = actualHeight,
+                Width = width,
+                Height = height,
                 Steps = steps
             };
+            ct.ThrowIfCancellationRequested();
+            return asset;
         }
         finally
         {
@@ -370,16 +367,6 @@ public sealed class ManagedDiffusersImageEngine
         if (process.ExitCode != 0)
             throw new InvalidOperationException("PaRuX Diffusers engine failed: " + Trim(error.Length > 0 ? error : output, 1200));
         return Trim(output, 2000);
-    }
-
-    private static (int Width, int Height)? TryReadPngSize(byte[] bytes)
-    {
-        if (bytes.Length < 24) return null;
-        ReadOnlySpan<byte> signature = stackalloc byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
-        if (!bytes.AsSpan(0, 8).SequenceEqual(signature)) return null;
-        int width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
-        int height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
-        return width > 0 && height > 0 ? (width, height) : null;
     }
 
     private static string Trim(string? value, int max)
