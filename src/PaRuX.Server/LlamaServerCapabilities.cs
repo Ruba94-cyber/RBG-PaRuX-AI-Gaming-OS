@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
@@ -50,12 +51,7 @@ public sealed record LlamaServerCapabilities(
     }
 
     /// <summary>"b10549", "llama.cpp-b10549-cuda12.4" or "10549" to 10549; null when no build number is present.</summary>
-    public static int? ParseBuildNumber(string? tag)
-    {
-        if (string.IsNullOrWhiteSpace(tag)) return null;
-        Match match = Regex.Match(tag, @"(?:^|[^0-9A-Za-z])b?(\d{3,6})(?:$|[^0-9])", RegexOptions.CultureInvariant);
-        return match.Success && int.TryParse(match.Groups[1].Value, out int number) ? number : null;
-    }
+    public static int? ParseBuildNumber(string? tag) => BundledCpuRuntimeSelection.ParseBuildNumber(tag);
 
     private static bool HasOption(string help, string option) =>
         Regex.IsMatch(help, @"(?<![A-Za-z0-9-])" + Regex.Escape(option) + @"(?![A-Za-z0-9-])", RegexOptions.CultureInvariant);

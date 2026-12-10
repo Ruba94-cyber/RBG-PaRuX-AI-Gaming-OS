@@ -1,3 +1,15 @@
+## 2026-12-10 -- Use the selected CPU bundle in Corporate preflight
+
+- This commit (base `9949345`) shares the existing file
+  resolver between Core and offline readiness. The
+  same selected bundle is checked for file plausibility;
+  a complete older bundle cannot conceal a partial one.
+  Runtime selection and launch authority are unchanged.
+- Nine explicitly allowlisted file-only checks and seven
+  plan contracts passed. The incomplete bundle case
+  failed on baseline. Five sources parsed cleanly.
+  Native Windows and executable validation were NOT RUN.
+
 ## 2026-12-10 -- Preserve exact media batch offers on reconfirmation
 
 - This commit (base `fa0f3df`) keeps an exact full-refresh

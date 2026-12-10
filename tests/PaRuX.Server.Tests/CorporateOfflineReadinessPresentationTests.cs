@@ -68,6 +68,35 @@ public sealed class CorporateOfflineReadinessPresentationTests
         Assert.DoesNotContain(italian ? "Per la Chat," : "For Chat,", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Readiness_checks_the_same_selected_cpu_bundle_despite_older_complete_files()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-cpu-readiness-");
+        try
+        {
+            string root = Path.Combine(temp.FullName, "LocalAI", "runtime");
+            string older = Directory.CreateDirectory(Path.Combine(root, "llama.cpp-b9000-cpu")).FullName;
+            string newest = Directory.CreateDirectory(Path.Combine(root, "llama.cpp-b10000-cpu")).FullName;
+            _ = Directory.CreateDirectory(Path.Combine(root, "llama.cpp-b11000-cpu"));
+            string nonCpu = Directory.CreateDirectory(Path.Combine(root, "llama.cpp-b12000-vulkan")).FullName;
+            const string executable = "llama-server.exe";
+            string selectedFile = Path.Combine(newest, executable);
+            File.WriteAllBytes(Path.Combine(older, executable), new byte[4096]);
+            File.WriteAllBytes(Path.Combine(nonCpu, executable), new byte[8192]);
+
+            Assert.True(CorporateOfflineReadiness.Inspect(temp.FullName).CpuRuntimePresent);
+            File.WriteAllBytes(selectedFile, new byte[4095]);
+            var incomplete = CorporateOfflineReadiness.Inspect(temp.FullName);
+            Assert.False(incomplete.CpuRuntimePresent);
+            Assert.Contains("CPU engine MISSING", incomplete.ToStatusText(false));
+            Assert.Contains("motore CPU MANCANTE", incomplete.ToStatusText(true));
+
+            File.WriteAllBytes(selectedFile, new byte[4096]);
+            Assert.True(CorporateOfflineReadiness.Inspect(temp.FullName).CpuRuntimePresent);
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
     private static void AssertKeywordGuidance(string text, bool italian)
     {
         Assert.Contains(italian ? "usa Esatta o Parole" : "use Exact or Words", text, StringComparison.Ordinal);

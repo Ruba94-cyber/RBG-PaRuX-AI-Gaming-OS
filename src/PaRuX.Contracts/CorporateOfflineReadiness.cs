@@ -83,9 +83,10 @@ public sealed record CorporateOfflineReadiness(
         try
         {
             string runtimeRoot = Path.Combine(dataRoot, "LocalAI", "runtime");
-            bool cpu = Directory.Exists(runtimeRoot) && Directory
-                .EnumerateDirectories(runtimeRoot, "llama.cpp-*-cpu", SearchOption.TopDirectoryOnly)
-                .Any(dir => Nonempty(Path.Combine(dir, "llama-server.exe"), 4096));
+            const string cpuExecutable = "llama-server.exe";
+            string? selectedCpuRuntime = BundledCpuRuntimeSelection.FindDirectory(runtimeRoot, cpuExecutable);
+            // Judge the selected bundle, never an older build that Core would not pick.
+            bool cpu = selectedCpuRuntime != null && Nonempty(Path.Combine(selectedCpuRuntime, cpuExecutable), 4096);
 
             var (candidate, pinnedUnavailable) = FindChatModelCandidate(Path.Combine(dataRoot, "models"));
             string? selected = Path.GetFileName(candidate);

@@ -166,16 +166,8 @@ public static class LocalAiPaths
     /// Corporate Lite ships a CPU-only llama.cpp in "llama.cpp-{tag}-cpu". Returns the newest such folder that holds llama-server, or
     /// null. Nothing else in the Core resolves CPU builds: the CUDA/Vulkan resolvers only know their own folder names.
     /// </summary>
-    public static string? FindBundledCpuRuntime(string? runtimeRoot = null)
-    {
-        string root = runtimeRoot ?? RuntimeRoot;
-        if (!Directory.Exists(root)) return null;
-        return Directory.EnumerateDirectories(root, "llama.cpp-*-cpu")
-            .Where(d => File.Exists(Path.Combine(d, LlamaServerExecutable)))
-            .OrderByDescending(d => LlamaServerCapabilities.ParseBuildNumber(Path.GetFileName(d)) ?? -1)
-            .ThenByDescending(d => d, StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault();
-    }
+    public static string? FindBundledCpuRuntime(string? runtimeRoot = null) =>
+        BundledCpuRuntimeSelection.FindDirectory(runtimeRoot ?? RuntimeRoot, LlamaServerExecutable);
 
     /// <summary>The Corporate fallback text model, pinned by the package manifest.
     /// Importing another GGUF must never silently change the active fallback just because
