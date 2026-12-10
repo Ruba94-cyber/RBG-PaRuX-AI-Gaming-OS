@@ -259,6 +259,48 @@ public sealed class NearWindowReplanTests
         Assert.Equal("prompt_exceeds_context", body.RootElement.GetProperty("error").GetProperty("code").GetString());
     }
 
+    [Theory]
+    [InlineData(512, true)]
+    [InlineData(513, false)]
+    public async Task Initial_MCP_fitting_uses_same_alias_budget_as_the_outgoing_payload(int exact, bool fits)
+    {
+        ChatCompletionRequest request = Conversation(24);
+        request.MaxTokens = 256;
+        request.MaxCompletionTokens = Window - 512;
+        JsonArray tools = [new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "lookup" } }];
+        static Task<RuntimeTokenCounter.PreparedCounter> Prepare(IEnumerable<string> _, CancellationToken __) =>
+            Task.FromResult(new RuntimeTokenCounter.PreparedCounter(_ => 12, RuntimeTokenCounter.CountBasis.Tokenizer));
+
+        var payload = new JsonObject();
+        ChatSamplingOptions.Apply(payload, request);
+        Assert.Equal(Window - 512, payload["max_tokens"]!.GetValue<int>());
+        int exactCalls = 0;
+        Task<ConversationWindowPlanner.WindowPlan?> Fit() => ChatProxyService.FitConversationWindowCoreAsync(
+            request, tools, null, Window, false, Prepare,
+            _ => { exactCalls++; return Task.FromResult<int?>(exact); }, CancellationToken.None);
+
+        if (fits) Assert.NotNull(await Fit());
+        else await Assert.ThrowsAsync<PromptExceedsContextException>(Fit);
+        Assert.True(exactCalls > 0);
+    }
+
+    [Fact]
+    public async Task Initial_impossible_MCP_reserve_stops_before_tokenization_but_non_MCP_is_unchanged()
+    {
+        ChatCompletionRequest request = Conversation(12);
+        request.MaxTokens = 1;
+        request.MaxCompletionTokens = Window;
+        JsonArray tools = [new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "lookup" } }];
+        static void NotExpected() => throw new InvalidOperationException("No counting expected.");
+        Task<ConversationWindowPlanner.WindowPlan?> Fit(JsonArray schemas) => ChatProxyService.FitConversationWindowCoreAsync(
+            request, schemas, null, Window, false,
+            (_, _) => { NotExpected(); return Task.FromResult(default(RuntimeTokenCounter.PreparedCounter)); },
+            _ => { NotExpected(); return Task.FromResult<int?>(null); }, CancellationToken.None);
+
+        await Assert.ThrowsAsync<PromptExceedsContextException>(() => Fit(tools));
+        Assert.NotNull(await Fit(new JsonArray()));
+    }
+
     private static JsonArray HugeToolSchemas(int approximateTokens)
     {
         var properties = new JsonObject();

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
 
@@ -11,12 +12,14 @@ public sealed class McpRoundPromptBudgetTests
     private const string Excerpt = "The approved maintenance record describes the ordinary inspection of the enclosure and gasket. ";
 
     [Theory]
-    [InlineData(true, null, false, 1)]
-    [InlineData(false, null, true, 2)]
-    [InlineData(true, 950, true, 2)]
-    [InlineData(false, 1025, false, 1)]
+    [InlineData(true, null, false, 1, null)]
+    [InlineData(false, null, true, 2, null)]
+    [InlineData(true, 950, true, 2, null)]
+    [InlineData(false, 1025, false, 1, null)]
+    [InlineData(false, 512, true, 2, 1536)]
+    [InlineData(false, 513, false, 1, 1536)]
     public async Task Final_MCP_round_honors_exact_or_honestly_refuses_an_over_budget_estimate(
-        bool longExcerpt, int? secondExact, bool expectedSuccess, int expectedSends)
+        bool longExcerpt, int? secondExact, bool expectedSuccess, int expectedSends, int? outputCap)
     {
         string toolOutput = longExcerpt ? string.Concat(Enumerable.Repeat(Excerpt, 60)) : Excerpt;
         var payload = new JsonObject
@@ -24,6 +27,7 @@ public sealed class McpRoundPromptBudgetTests
             ["model"] = "local-default",
             ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "Read the maintenance record." })
         };
+        ChatSamplingOptions.Apply(payload, new ChatCompletionRequest { MaxTokens = 256, MaxCompletionTokens = outputCap });
         JsonArray tools = [new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "lookup" } }];
         var frames = new List<string>();
         int sends = 0, counted = 0, calls = 0;
@@ -108,6 +112,66 @@ public sealed class McpRoundPromptBudgetTests
                 routeStillCurrent: () => string.Equals(selected, current, StringComparison.Ordinal)));
         Assert.Contains("chat runtime changed", refusal.Message, StringComparison.Ordinal);
         Assert.Equal(0, sends);
+    }
+
+    [Theory]
+    [InlineData(2048)]
+    [InlineData(2049)]
+    [InlineData(int.MaxValue)]
+    public async Task Impossible_reply_reserve_refuses_before_counting_or_sending(int requested)
+    {
+        var payload = new JsonObject();
+        ChatSamplingOptions.Apply(payload, new ChatCompletionRequest { MaxTokens = 64, MaxCompletionTokens = requested });
+        int counted = 0, sent = 0;
+        var refusal = await Assert.ThrowsAsync<PromptExceedsContextException>(() =>
+            ChatProxyService.OpenMcpRoundWithinBudgetAsync(payload, Context,
+                (_, _) => { counted++; return Task.FromResult<int?>(1); },
+                (_, _) => { sent++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)); }, default));
+
+        Assert.Contains("reply reserve leaves no room for input", refusal.Message, StringComparison.Ordinal);
+        Assert.Equal(0, counted);
+        Assert.Equal(0, sent);
+        Assert.Equal(requested, payload["max_tokens"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task Unverified_count_reserves_the_normalized_alias_and_keeps_the_estimate_label()
+    {
+        var payload = new JsonObject
+        {
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = new string('q', 2200) })
+        };
+        int measuredByEstimate = ChatPromptBudget.EstimateMcpRoundTokens(payload);
+        Assert.True(measuredByEstimate + ChatPromptBudget.UnverifiedSafetyMarginTokens(1024) <= 1024);
+        Assert.True(measuredByEstimate + ChatPromptBudget.UnverifiedSafetyMarginTokens(512) > 512);
+        int sent = 0;
+        Task<HttpResponseMessage> Open() => ChatProxyService.OpenMcpRoundWithinBudgetAsync(payload, Context,
+            (_, _) => Task.FromResult<int?>(null),
+            (_, _) => { sent++; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)); }, default);
+
+        ChatSamplingOptions.Apply(payload, new ChatCompletionRequest { MaxTokens = 256, MaxCompletionTokens = 1536 });
+        var refusal = await Assert.ThrowsAsync<PromptExceedsContextException>(Open);
+        Assert.Contains("not exact", refusal.Message, StringComparison.Ordinal);
+        Assert.Equal(0, sent);
+
+        ChatSamplingOptions.Apply(payload, new ChatCompletionRequest { MaxTokens = 1536, MaxCompletionTokens = 256 });
+        using HttpResponseMessage admitted = await Open();
+        Assert.Equal(1, sent);
+        Assert.Equal(256, payload["max_tokens"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("0")]
+    [InlineData("\"1536\"")]
+    [InlineData("1536.5")]
+    public async Task Nonpositive_or_noninteger_body_caps_do_not_change_the_existing_fallback(string literal)
+    {
+        var payload = new JsonObject { ["max_tokens"] = JsonNode.Parse(literal) };
+        using var response = await ChatProxyService.OpenMcpRoundWithinBudgetAsync(payload, Context,
+            (_, _) => Task.FromResult<int?>(1024),
+            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)), default);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     private const string ToolTurn =

@@ -659,6 +659,14 @@ public sealed class ChatProxyService
     {
         if (request.Messages == null || request.Messages.Count == 0 || contextTokens <= 0) return null;
 
+        bool isMcp = toolSchemas.Count > 0;
+        int replyReserveTokens = isMcp
+            ? McpReplyReserve(ChatSamplingOptions.EffectiveMaxTokens(request))
+            : ReplyReserveTokens;
+        int maximumRenderedPromptTokens = isMcp
+            ? McpPromptLimitOrThrow(contextTokens, replyReserveTokens)
+            : Math.Max(1, contextTokens - replyReserveTokens);
+
         List<ChatCompletionMessage> originalMessages = request.Messages.ToList();
         var turns = originalMessages
             .Select(message => new ConversationWindowPlanner.Turn(message.Role, message.Content))
@@ -676,7 +684,7 @@ public sealed class ChatProxyService
         Func<string, int>? count = null;
         RuntimeTokenCounter.CountBasis countBasis = RuntimeTokenCounter.CountBasis.Estimated;
         if (!directEngine
-            && (fixedPromptFragments.Count > 0 || certainCeiling > contextTokens - ReplyReserveTokens))
+            && (fixedPromptFragments.Count > 0 || certainCeiling > contextTokens - replyReserveTokens))
         {
             RuntimeTokenCounter.PreparedCounter prepared = await prepareCounter(pricingCorpus, cancellationToken)
                 .ConfigureAwait(false);
@@ -690,13 +698,11 @@ public sealed class ChatProxyService
                 fixedPromptFragments,
                 count ?? ConversationWindowPlanner.EstimateTokens);
         int effectiveContextTokens = ChatProxyFailureResponse.GetEffectiveMessageContextTokensOrThrowTypedFailure(
-            contextTokens, fixedPromptTokens, ReplyReserveTokens);
+            contextTokens, fixedPromptTokens, replyReserveTokens);
 
         ConversationWindowPlanner.WindowPlan plan = ConversationWindowPlanner.Fit(
-            turns, effectiveContextTokens, ReplyReserveTokens, count);
+            turns, effectiveContextTokens, replyReserveTokens, count);
         ApplyWindowPlan(request, originalMessages, plan);
-
-        int maximumRenderedPromptTokens = Math.Max(1, contextTokens - ReplyReserveTokens);
 
         // The digest/virtual-memory text was synthesized after the corpus above was tokenized, so
         // the planner priced it with an observed characters-per-token ratio. Tokenize the plan's
@@ -718,11 +724,11 @@ public sealed class ChatProxyService
                 try
                 {
                     effectiveContextTokens = ChatPromptBudget.TightenMessageContextTokens(
-                        effectiveContextTokens, priced, maximumRenderedPromptTokens, ReplyReserveTokens);
+                        effectiveContextTokens, priced, maximumRenderedPromptTokens, replyReserveTokens);
                 }
                 catch (InvalidDataException) { break; } // pricedOverBudget stays true
                 plan = ConversationWindowPlanner.Fit(
-                    turns, effectiveContextTokens, ReplyReserveTokens, count);
+                    turns, effectiveContextTokens, replyReserveTokens, count);
                 ApplyWindowPlan(request, originalMessages, plan);
             }
         }
@@ -740,7 +746,7 @@ public sealed class ChatProxyService
             if (!exactRendered.HasValue)
             {
                 return LabelUnverifiedPlan(request, originalMessages, turns, plan, effectiveContextTokens,
-                    fixedPromptTokens, maximumRenderedPromptTokens, count, countBasis, pricedOverBudget);
+                    fixedPromptTokens, maximumRenderedPromptTokens, replyReserveTokens, count, countBasis, pricedOverBudget);
             }
             if (exactRendered.Value <= maximumRenderedPromptTokens) return plan;
 
@@ -748,7 +754,7 @@ public sealed class ChatProxyService
                 effectiveContextTokens,
                 exactRendered.Value,
                 maximumRenderedPromptTokens,
-                ReplyReserveTokens,
+                replyReserveTokens,
                 plan,
                 fixedPromptTokens,
                 pricedOverBudget);
@@ -767,7 +773,7 @@ public sealed class ChatProxyService
                 }
             }
             plan = ConversationWindowPlanner.Fit(
-                turns, effectiveContextTokens, ReplyReserveTokens, count);
+                turns, effectiveContextTokens, replyReserveTokens, count);
             ApplyWindowPlan(request, originalMessages, plan);
         }
 
@@ -775,7 +781,7 @@ public sealed class ChatProxyService
         if (!finalCount.HasValue)
         {
             return LabelUnverifiedPlan(request, originalMessages, turns, plan, effectiveContextTokens,
-                fixedPromptTokens, maximumRenderedPromptTokens, count, countBasis, pricedOverBudget);
+                fixedPromptTokens, maximumRenderedPromptTokens, replyReserveTokens, count, countBasis, pricedOverBudget);
         }
         PromptExceedsContextException? failure = ChatProxyFailureResponse.CreatePromptExceedsContextFailure(
             plan,
@@ -800,16 +806,17 @@ public sealed class ChatProxyService
         int effectiveContextTokens,
         int fixedPromptTokens,
         int maximumRenderedPromptTokens,
+        int replyReserveTokens,
         Func<string, int>? count,
         RuntimeTokenCounter.CountBasis basis,
         bool pricedOverBudget)
     {
         bool tightened = ChatPromptBudget.TryTightenForUnverifiedCount(
             effectiveContextTokens, plan.EstimatedTokens + fixedPromptTokens,
-            maximumRenderedPromptTokens, ReplyReserveTokens, out int tighterContext);
+            maximumRenderedPromptTokens, replyReserveTokens, out int tighterContext);
         if (tightened)
         {
-            plan = ConversationWindowPlanner.Fit(turns, tighterContext, ReplyReserveTokens, count);
+            plan = ConversationWindowPlanner.Fit(turns, tighterContext, replyReserveTokens, count);
             ApplyWindowPlan(request, originalMessages, plan);
         }
 
@@ -1349,6 +1356,18 @@ public sealed class ChatProxyService
             verifyRoute: route.RequireCurrent);
     }
 
+    private static int McpReplyReserve(int? normalizedOutputCap) =>
+        Math.Max(ReplyReserveTokens, normalizedOutputCap.GetValueOrDefault());
+
+    private static int McpPromptLimitOrThrow(int contextTokens, int replyReserveTokens)
+    {
+        if (replyReserveTokens >= contextTokens)
+            throw new PromptExceedsContextException(
+                "The MCP reply reserve leaves no room for input in the active context window. "
+                + "Reduce the output token limit or choose a larger-context model.");
+        return contextTokens - replyReserveTokens;
+    }
+
     internal static async Task<HttpResponseMessage> OpenMcpRoundWithinBudgetAsync(
         JsonObject body, int contextTokens,
         Func<JsonObject, CancellationToken, Task<int?>> tryCountRendered,
@@ -1359,9 +1378,12 @@ public sealed class ChatProxyService
         ct.ThrowIfCancellationRequested();
         if (contextTokens > 0)
         {
+            // Every round, including a final round whose tools were removed, uses
+            // the canonical output cap actually carried by the normalized body.
+            int? outputCap = body["max_tokens"] is JsonValue cap && cap.TryGetValue(out int max) && max > 0 ? max : null;
+            int maximum = McpPromptLimitOrThrow(contextTokens, McpReplyReserve(outputCap));
             int? exact = await tryCountRendered(body, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            int maximum = Math.Max(0, contextTokens - ReplyReserveTokens);
             int? estimate = exact.HasValue ? null : ChatPromptBudget.EstimateMcpRoundTokens(body);
             PromptExceedsContextException? refusal = ChatProxyFailureResponse.CreateToolLoopGrowthFailure(exact, maximum, estimate);
             if (refusal is not null) throw refusal;

@@ -1,3 +1,16 @@
+## 2026-12-10 -- Reserve the validated output cap before each MCP round
+
+- This commit (base `8dd735e9`) combines the established
+  reserve with the validated outgoing output cap, including
+  its supported alias, for initial MCP fitting and final
+  round admission. A reserve that fills the known context
+  cannot reach token counting or dispatch. Retrieval stays
+  provisional; non-MCP behavior and outgoing caps are unchanged.
+- 41 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. 34 linked fake-
+  provider and route tests plus three C# syntax parses passed.
+  No real provider, model or native tokenizer ran.
+
 ## 2026-12-10 -- Route sidebar arrow navigation only from actual sidebar focus
 
 - This commit (base `de693fe3`) makes Preview and bubbling
