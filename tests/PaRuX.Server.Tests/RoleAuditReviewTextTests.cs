@@ -40,5 +40,19 @@ public sealed class RoleAuditReviewTextTests
         Assert.Null(RoleAuditReviewText.Format(row, checkpointMatched: true, italian: false));
     }
 
+    [Theory]
+    [InlineData(true, 101, 100, false, "Only the most recent entries are shown.")]
+    [InlineData(true, 101, 100, true, "Sono mostrate solo le voci più recenti.")]
+    [InlineData(true, 100, 100, false, null)]
+    [InlineData(false, 101, 100, false, null)]
+    [InlineData(true, 0, 0, false, null)]
+    public void Expanded_review_labels_only_successful_truncated_windows(
+        bool intact, int total, int shown, bool italian, string? expected)
+    {
+        Assert.InRange(ActivityLogReviewWindow.Limit, 16, 500);
+        Assert.Equal(expected, ActivityLogReviewWindow.OmittedEntriesNotice(
+            new AuditVerification { Intact = intact, Entries = total }, shown, italian));
+    }
+
     private static AuditEntry Row(string detail) => new() { Action = "role.set", Subject = "desktop", Detail = detail };
 }

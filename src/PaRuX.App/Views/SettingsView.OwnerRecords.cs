@@ -42,8 +42,8 @@ namespace PaRuX.Views
                 (T("Refresh", "Aggiorna"), () => _ = RefreshInstalledPluginsAsync())));
 
             StackPanel audit = OwnerSection("Privacy & Network", T("ACTIVITY LOG", "REGISTRO ATTIVITÀ"),
-                T("Security-relevant activity is stored on this PC. Standard mode can separately send selected events through webhooks you enable; Corporate does not export them.",
-                  "Le attività rilevanti per la sicurezza sono salvate su questo PC. In modalità Standard, i webhook che attivi possono inviare eventi selezionati; Corporate non li esporta."),
+                T("Security-relevant activity is stored on this PC. Standard mode can separately send selected events through webhooks you enable; Corporate does not export them. Checking the log shows up to 100 recent entries.",
+                  "Le attività rilevanti per la sicurezza sono salvate su questo PC. In modalità Standard, i webhook che attivi possono inviare eventi selezionati; Corporate non li esporta. La verifica del registro mostra fino a 100 voci recenti."),
                 out _auditList, out _auditStatus, "Settings_AuditLog",
                 (T("Refresh", "Aggiorna"), () => _ = RefreshAuditAsync()),
                 (T("Check the log is untouched", "Verifica che il registro sia intatto"), () => _ = VerifyAuditAsync()));
@@ -348,7 +348,7 @@ namespace PaRuX.Views
             _auditStatus.Text = T("Checking the displayed log snapshot…", "Verifica dell’istantanea del registro…");
             try
             {
-                AuditReviewedSnapshot snapshot = await OwnerRecordsClient.Current.ReviewRecentAuditAsync(15, CancellationToken.None);
+                AuditReviewedSnapshot snapshot = await OwnerRecordsClient.Current.ReviewRecentAuditAsync(ActivityLogReviewWindow.Limit, CancellationToken.None);
                 if (revision != Interlocked.Read(ref _auditViewRevision)) return;
                 AuditVerification v = snapshot.Verification;
                 if (v.Intact) ShowAuditRows(snapshot.Recent, checkpointMatched: v.Checkpointed);
@@ -361,6 +361,8 @@ namespace PaRuX.Views
                             ? T("The displayed snapshot matches the local checkpoint.", "L’istantanea mostrata corrisponde al checkpoint locale.")
                             : T("The chain is intact, but the latest checkpoint is missing or outdated.",
                                 "La catena è intatta, ma il checkpoint più recente è mancante o non aggiornato.");
+                if (ActivityLogReviewWindow.OmittedEntriesNotice(v, snapshot.Recent.Count, UiText.IsItalian) is { } notice)
+                    _auditStatus.Text += " " + notice;
                 if (v.ObservedWriteFailures > 0)
                     _auditStatus.Text += T(" Warning: " + v.ObservedWriteFailures + " writes failed during this Core session.",
                         " Attenzione: " + v.ObservedWriteFailures + " scritture non riuscite durante questa sessione di Core.");

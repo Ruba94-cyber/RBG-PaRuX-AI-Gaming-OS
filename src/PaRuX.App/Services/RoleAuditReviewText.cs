@@ -40,3 +40,16 @@ internal static class RoleAuditReviewText
         _ => null
     };
 }
+
+// The short unverified preview stays compact; explicit review makes older rows
+// available from the same authoritative snapshot, not by combining two reads.
+internal static class ActivityLogReviewWindow
+{
+    internal const int Limit = 100;
+
+    internal static string? OmittedEntriesNotice(AuditVerification verification, int displayed, bool italian)
+    {
+        if (!verification.Intact || displayed <= 0 || displayed >= verification.Entries) return null;
+        return italian ? "Sono mostrate solo le voci più recenti." : "Only the most recent entries are shown.";
+    }
+}

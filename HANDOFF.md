@@ -1,3 +1,13 @@
+## 2026-12-10 -- Expand the explicit Corporate Activity Log review window
+
+- This commit (base `f13d0ab`) displays up to 100 recent entries from
+  one integrity-review snapshot and labels older entries left out.
+  The compact ordinary refresh still shows 15. Existing owner scope,
+  checkpoint conditions and export policy are unchanged.
+- Five explicitly named review-window checks and seven plan contracts
+  passed, including English and Italian notices. Native WinUI, FlaUI
+  and independent audit anchoring: NOT RUN.
+
 ## 2026-12-10 -- Preserve the owner's stable TV identity in Streaming Mode
 
 - This commit (base `4cfba5a`) prevents a request for a stable monitor
