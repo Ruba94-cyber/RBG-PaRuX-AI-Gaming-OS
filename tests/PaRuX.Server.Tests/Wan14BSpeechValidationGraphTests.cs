@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using PaRuX.Server;
 using Xunit;
@@ -99,6 +101,76 @@ public sealed class Wan14BSpeechValidationGraphTests
         Assert.False(Wan14BSpeechValidationGraph.IsCanonicalSpeechWav(tailStream));
         Assert.False(Wan14BSpeechValidationGraph.IsCanonicalSpeechWav(positioned));
     }
+
+    [Fact]
+    public void Input_receipt_binds_exact_graph_image_and_pcm_bytes_without_names_or_native_claims()
+    {
+        byte[] image = InertPngHeader();
+        byte[] speech = OneSecondWav();
+        speech[^1] = 0x11;
+        byte[] graph = JsonSerializer.SerializeToUtf8Bytes(
+            Wan14BSpeechValidationGraph.Prepare("synthetic-v1", "reference.png", "sample.wav", "Synthetic", 17),
+            new JsonSerializerOptions { WriteIndented = true });
+        using var visual = new MemoryStream(image, writable: false);
+        using var audio = new MemoryStream(speech, writable: false);
+        var inputs = Wan14BSpeechValidationGraph.ObserveInputs(visual, ".png", audio);
+
+        string json = Wan14BSpeechValidationGraph.InputReceipt(inputs, graph);
+        using var receipt = JsonDocument.Parse(json);
+        Assert.Equal(1, receipt.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("NOT RUN", receipt.RootElement.GetProperty("nativeExecution").GetString());
+        Assert.DoesNotContain("reference.png", json);
+        Assert.DoesNotContain("sample.wav", json);
+        AssertIdentity("image", image);
+        AssertIdentity("speechWav", speech);
+        AssertIdentity("graph", graph);
+
+        void AssertIdentity(string field, byte[] bytes)
+        {
+            var identity = receipt.RootElement.GetProperty(field);
+            Assert.Equal(bytes.Length, identity.GetProperty("sizeBytes").GetInt32());
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(bytes)), identity.GetProperty("sha256").GetString());
+        }
+    }
+
+    [Fact]
+    public void Same_size_input_changes_replace_only_the_changed_digest()
+    {
+        byte[] image = InertPngHeader();
+        byte[] speech = OneSecondWav();
+        var original = Observe(image, speech);
+        image[^1] ^= 0x11;
+        var changedImage = Observe(image, speech);
+        Assert.Equal(original.Image.SizeBytes, changedImage.Image.SizeBytes);
+        Assert.NotEqual(original.Image.Sha256, changedImage.Image.Sha256);
+        Assert.Equal(original.Speech, changedImage.Speech);
+
+        speech[^1] ^= 0x11;
+        var changedSpeech = Observe(image, speech);
+        Assert.Equal(changedImage.Image, changedSpeech.Image);
+        Assert.Equal(original.Speech.SizeBytes, changedSpeech.Speech.SizeBytes);
+        Assert.NotEqual(original.Speech.Sha256, changedSpeech.Speech.Sha256);
+    }
+
+    [Fact]
+    public void Input_receipt_refuses_short_wrong_type_or_noncanonical_bytes()
+    {
+        byte[] speech = OneSecondWav();
+        Assert.Throws<InvalidDataException>(() => Observe(InertPngHeader()[..15], speech));
+        Assert.Throws<InvalidDataException>(() => Observe(new byte[16], speech));
+        Assert.Throws<InvalidDataException>(() => Observe(InertPngHeader(), [.. speech, 0x55]));
+        speech[20] = 2;
+        Assert.Throws<InvalidDataException>(() => Observe(InertPngHeader(), speech));
+    }
+
+    private static Wan14BSpeechValidationGraph.ObservedInputs Observe(byte[] image, byte[] speech)
+    {
+        using var visual = new MemoryStream(image, writable: false);
+        using var audio = new MemoryStream(speech, writable: false);
+        return Wan14BSpeechValidationGraph.ObserveInputs(visual, ".png", audio);
+    }
+
+    private static byte[] InertPngHeader() => [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0, 0, 0, 0, 0];
 
     private static byte[] OneSecondWav()
     {

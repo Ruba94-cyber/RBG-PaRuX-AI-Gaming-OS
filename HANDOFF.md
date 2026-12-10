@@ -1,3 +1,15 @@
+## 2026-12-10 -- Record exact inputs to the isolated sound-to-video preflight
+
+- This commit (base `58e0d2e`) prints a path-free receipt
+  with lengths and SHA-256 for the image, PCM and exact
+  emitted graph. Input validation and hashing share the
+  same bounded observed bytes under existing leases.
+  No S2V production activation, loader or model changed.
+- Seven explicitly named offline media fixture checks and
+  seven plan contracts passed. Four sources parsed. The
+  Windows-gated CLI compiled only. Native staging, render,
+  fit, speech alignment and end-to-end admission were NOT RUN.
+
 ## 2026-12-10 -- Bind Android workflow cards to the exact paired PC inventory
 
 - This commit (base `a820068`) binds the selected row to

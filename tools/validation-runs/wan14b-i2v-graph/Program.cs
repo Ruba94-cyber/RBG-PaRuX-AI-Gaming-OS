@@ -35,17 +35,16 @@ try
     string input = OrdinaryLocalPath(Path.Combine(rootInput, imageName), directory: false);
     FileStream startImage = OpenLeased(input);
     files.Add(startImage);
-    if (startImage.Length is < 16 or > 16 * 1024 * 1024 || !HasSupportedImageHeader(startImage, Path.GetExtension(input)))
-        throw new InvalidDataException("A bounded supported start-image header is required.");
-
+    Wan14BSpeechValidationGraph.ObservedInputs? speechInputs = null;
     if (speech)
     {
         string audio = OrdinaryLocalPath(Path.Combine(rootInput, args[3]), directory: false);
         FileStream wav = OpenLeased(audio);
         files.Add(wav);
-        if (!Wan14BSpeechValidationGraph.IsCanonicalSpeechWav(wav))
-            throw new InvalidDataException("A canonical one-second 16 kHz mono PCM16 WAV is required.");
+        speechInputs = Wan14BSpeechValidationGraph.ObserveInputs(startImage, Path.GetExtension(input), wav);
     }
+    else if (startImage.Length is < 16 or > 16 * 1024 * 1024 || !HasSupportedImageHeader(startImage, Path.GetExtension(input)))
+        throw new InvalidDataException("A bounded supported start-image header is required.");
 
     string output = Path.GetFullPath(outputPath);
     if (!Path.IsPathFullyQualified(outputPath) || !string.Equals(Path.GetExtension(output), ".json", StringComparison.OrdinalIgnoreCase)
@@ -66,17 +65,23 @@ try
             throw new InvalidDataException("An installed model asset did not match its exact published length and SHA-256.");
     }
 
+    var graphOptions = new JsonSerializerOptions { WriteIndented = true };
+    byte[]? speechGraph = speechInputs is null ? null : JsonSerializer.SerializeToUtf8Bytes(request, graphOptions);
+    string? inputReceipt = speechGraph is null ? null : Wan14BSpeechValidationGraph.InputReceipt(speechInputs!, speechGraph);
+
     temporary = Path.Combine(parent, (speech ? ".parux-s2v-validation-" : ".parux-i2v-validation-")
         + Guid.NewGuid().ToString("N") + ".json");
     using (var result = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
     {
         ownsTemporary = true;
-        JsonSerializer.Serialize(result, request, new JsonSerializerOptions { WriteIndented = true });
+        if (speechGraph is null) JsonSerializer.Serialize(result, request, graphOptions);
+        else result.Write(speechGraph);
         result.Flush(flushToDisk: true);
     }
     File.Move(temporary, output, overwrite: false);
     temporary = null;
     Console.WriteLine("PASS: verified inputs and generated a bounded validation graph. No render was started.");
+    if (inputReceipt is not null) Console.WriteLine(inputReceipt);
     return 0;
 }
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
@@ -119,13 +124,7 @@ static bool HasSupportedImageHeader(Stream input, string ext)
 {
     Span<byte> header = stackalloc byte[16];
     input.ReadExactly(header);
-    return ext switch
-    {
-        ".png" => header[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }),
-        ".jpg" or ".jpeg" => header[0] == 255 && header[1] == 216 && header[2] == 255,
-        ".webp" => header[..4].SequenceEqual("RIFF"u8) && header[8..12].SequenceEqual("WEBP"u8),
-        _ => false
-    };
+    return Wan14BImageValidationGraph.HasSupportedImageHeader(header, ext);
 }
 
 

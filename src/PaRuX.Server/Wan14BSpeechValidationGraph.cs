@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace PaRuX.Server;
@@ -79,6 +81,56 @@ internal static class Wan14BSpeechValidationGraph
         };
         return new JsonObject { ["prompt"] = graph };
     }
+
+    internal sealed record ObservedInputs(ByteIdentity Image, ByteIdentity Speech);
+    internal sealed record ByteIdentity(int SizeBytes, string Sha256);
+
+    internal static ObservedInputs ObserveInputs(Stream image, string imageExtension, Stream speech)
+    {
+        // Validate and hash the same bounded byte copies while the caller owns
+        // both read leases. No native image/audio decoding is performed.
+        byte[] imageBytes = ReadExactBounded(image, 16, 16 * 1024 * 1024);
+        if (!Wan14BImageValidationGraph.HasSupportedImageHeader(imageBytes, imageExtension))
+            throw new InvalidDataException("A bounded supported start-image header is required.");
+        byte[] speechBytes = ReadExactBounded(speech, 44 + AudioBytes, 44 + AudioBytes);
+        using var sample = new MemoryStream(speechBytes, writable: false);
+        if (!IsCanonicalSpeechWav(sample))
+            throw new InvalidDataException("A canonical one-second 16 kHz mono PCM16 WAV is required.");
+        return new(Identify(imageBytes), Identify(speechBytes));
+    }
+
+    /// <summary>A path-free observation of the exact graph and staged input bytes, not runtime proof.</summary>
+    internal static string InputReceipt(ObservedInputs inputs, ReadOnlySpan<byte> graph)
+    {
+        if (graph.Length is < 1 or > 64 * 1024)
+            throw new InvalidDataException("A bounded serialized validation graph is required.");
+        return JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            scope = "Isolated sound-to-video validation input bytes only",
+            nativeExecution = "NOT RUN",
+            graph = Identify(graph),
+            image = inputs.Image,
+            speechWav = inputs.Speech
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    }
+
+    private static byte[] ReadExactBounded(Stream stream, int minimum, int maximum)
+    {
+        if (!stream.CanSeek || stream.Position != 0)
+            throw new InvalidDataException("An unread, seekable validation input is required.");
+        long length = stream.Length;
+        if (length < minimum || length > maximum)
+            throw new InvalidDataException("An input exceeded its validation byte bounds.");
+        byte[] bytes = new byte[(int)length];
+        stream.ReadExactly(bytes);
+        if (stream.ReadByte() != -1)
+            throw new InvalidDataException("The validation input changed while it was read.");
+        return bytes;
+    }
+
+    private static ByteIdentity Identify(ReadOnlySpan<byte> bytes) =>
+        new(bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)));
 
     /// <summary>Accept only exactly one second of canonical, local-test mono 16 kHz PCM16.
     /// No liberal chunk traversal, decoder, content interpretation, or network access.</summary>

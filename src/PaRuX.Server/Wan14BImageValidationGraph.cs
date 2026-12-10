@@ -83,6 +83,18 @@ internal static class Wan14BImageValidationGraph
     private static JsonArray Edge(string node, int slot = 0) => new(JsonValue.Create(node), JsonValue.Create(slot));
     internal static bool IsFileStem(char ch) => ch is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_';
 
+    internal static bool HasSupportedImageHeader(ReadOnlySpan<byte> header, string extension)
+    {
+        if (header.Length < 16) return false;
+        return extension switch
+        {
+            ".png" => header[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }),
+            ".jpg" or ".jpeg" => header[0] == 255 && header[1] == 216 && header[2] == 255,
+            ".webp" => header[..4].SequenceEqual("RIFF"u8) && header[8..12].SequenceEqual("WEBP"u8),
+            _ => false
+        };
+    }
+
     internal static bool AdmittedInput(string? name)
     {
         if (name is not { Length: > 4 and <= 128 }) return false;
