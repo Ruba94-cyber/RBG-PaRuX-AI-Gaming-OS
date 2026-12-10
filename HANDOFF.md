@@ -1,3 +1,18 @@
+## 2026-12-10 -- Preview a grouped dataset split without writing files
+
+- This commit (base `827a0ad0`) adds a Desktop-owner-only
+  preview for a bounded complete local JSONL snapshot and
+  an exact group column. Whole groups stay in one set. Results
+  carry counts and hashes, not row/group values or source paths.
+  The UI uses an explicit 80/10/10 preview and reports actual
+  ratios. It does not save splits, run training or fall back to
+  row splitting; the existing row-split operation is unchanged.
+- 103 exact Release managed tests passed, zero failed, three
+  native depth-storage fixtures NOT RUN. Seven plan contracts
+  included. 35 linked checks, four portable UI contracts and
+  13 C# syntax parses passed. Windows no-follow file reads,
+  WinUI picker and native managed pack publication remain NOT RUN.
+
 ## 2026-12-10 -- Bind competitive benchmark evidence to its exact endpoints
 
 - This commit (base `bd42050b`) requires per-provider digests

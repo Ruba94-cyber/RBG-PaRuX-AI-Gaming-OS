@@ -102,6 +102,7 @@ namespace PaRuX.Views
             _evalRole.SelectedIndex = 0;
             AssignAutomationIds();
             Content = BuildUi();
+            InitializeGroupedSplitPreview();
             Loaded += async (_, _) => { if (Visibility == Visibility.Visible) await RefreshAllAsync(); };
             Unloaded += (_, _) =>
             {
@@ -236,6 +237,7 @@ namespace PaRuX.Views
             actions.Children.Add(split);
             content.Children.Add(actions);
             content.Children.Add(_inspectSummary);
+            content.Children.Add(BuildGroupedSplitPreview());
 
             var mappings = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             mappings.Children.Add(_promptColumn);

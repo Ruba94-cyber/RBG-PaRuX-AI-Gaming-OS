@@ -50,6 +50,10 @@ namespace PaRuX.Services
         public Task<DatasetSplitResult> SplitAsync(DatasetSplitRequest request, CancellationToken ct) =>
             SendAsync<DatasetSplitResult>(HttpMethod.Post, "/api/v1/datasets/split", request, ct);
 
+        public Task<GroupedDatasetSplitPreview> PreviewGroupedSplitAsync(
+            GroupedDatasetSplitRequest request, CancellationToken ct) =>
+            SendAsync<GroupedDatasetSplitPreview>(HttpMethod.Post, "/api/v1/datasets/grouped-split/preview", request, ct);
+
         public Task<ImportDatasetAsEvalCasesResult> ImportIntoEvalAsync(
             ImportDatasetAsEvalCasesRequest request, CancellationToken ct) =>
             SendAsync<ImportDatasetAsEvalCasesResult>(HttpMethod.Post, "/api/v1/datasets/import-eval", request, ct);

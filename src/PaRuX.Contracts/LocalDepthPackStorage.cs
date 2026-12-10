@@ -218,6 +218,58 @@ public static class LocalDepthPackStorage
         }
     }
 
+    // Shared exact-read primitive for the preview-only dataset lane. Depth APIs and
+    // their publication paths continue to use their own existing validation.
+    internal static bool IsExactJsonLinesDatasetPath(string? path) =>
+        path is not null && IsOrdinaryDosPath(path) && path.LastIndexOf('\\') > 2
+        && (path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".ndjson", StringComparison.OrdinalIgnoreCase))
+        && !path[3..].Split('\\').Any(IsReservedDatasetPathSegment);
+
+    private static bool IsReservedDatasetPathSegment(string component)
+    {
+        int dot = component.IndexOf('.');
+        string stem = (dot >= 0 ? component[..dot] : component).TrimEnd(' ').ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
+            || (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal))
+                && stem[3] is >= '1' and <= '9' or '¹' or '²' or '³');
+    }
+
+    internal static byte[] ReadExactJsonLinesDataset(string path, int maximumBytes, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Exact local dataset preview requires Windows.");
+        ct.ThrowIfCancellationRequested();
+        if (!IsExactJsonLinesDatasetPath(path) || !string.Equals(Path.GetFullPath(path), path, StringComparison.Ordinal)
+            || Path.GetDirectoryName(path) is not { } parent)
+            throw new InvalidDataException("Choose an ordinary local JSONL or NDJSON file.");
+
+        using var directory = FolderLease.Open(parent, createMissing: false, ct);
+        using SafeFileHandle handle = OpenExact(path, GenericRead, ShareRead, OpenExisting, directory: false);
+        using var stream = new FileStream(handle, FileAccess.Read, BufferSize, isAsync: false);
+        long length = stream.Length;
+        if (length is < 1 || length > maximumBytes
+            || !GetBasicInfo(handle, FileBasicInfo, out BasicInfo before, (uint)Marshal.SizeOf<BasicInfo>()))
+            throw new InvalidDataException("The complete local dataset is unavailable or exceeds the preview limit.");
+
+        var snapshot = new byte[(int)length];
+        for (int index = 0; index < snapshot.Length;)
+        {
+            ct.ThrowIfCancellationRequested();
+            int read = stream.Read(snapshot.AsSpan(index, Math.Min(BufferSize, snapshot.Length - index)));
+            if (read == 0) throw new InvalidDataException("The local dataset changed while it was read.");
+            index += read;
+        }
+        ct.ThrowIfCancellationRequested();
+        if (stream.ReadByte() != -1 || stream.Length != length
+            || !GetBasicInfo(handle, FileBasicInfo, out BasicInfo after, (uint)Marshal.SizeOf<BasicInfo>())
+            || before.CreationTime != after.CreationTime || before.WriteTime != after.WriteTime
+            || before.ChangeTime != after.ChangeTime || before.Attributes != after.Attributes)
+            throw new InvalidDataException("The local dataset changed while it was read.");
+        ct.ThrowIfCancellationRequested();
+        return snapshot;
+    }
+
     private static FileStream OpenSource(FolderLease source, LocalDepthAsset asset)
     {
         SafeFileHandle handle = OpenExact(Path.Combine(source.Path, asset.Name),

@@ -486,6 +486,7 @@ DENY POST /api/v1/cutout/remove
 DENY POST /api/v1/datasets/document-recipe
 DENY POST /api/v1/datasets/downloads
 DENY POST /api/v1/datasets/downloads/{id}/cancel
+DENY POST /api/v1/datasets/grouped-split/preview
 DENY POST /api/v1/datasets/import-eval
 DENY POST /api/v1/datasets/inspect
 DENY POST /api/v1/datasets/split

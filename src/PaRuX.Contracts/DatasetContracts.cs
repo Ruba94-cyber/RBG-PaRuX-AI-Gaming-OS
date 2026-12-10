@@ -205,3 +205,34 @@ public sealed class TrainingDocumentRecipePreview
     public string PreviewSha256 { get; set; } = string.Empty;
     public string Note { get; set; } = string.Empty;
 }
+
+/// <summary>Explicit whole-group split settings. This does not change the legacy ungrouped split.</summary>
+public sealed class GroupedDatasetSplitRequest
+{
+    public string SourcePath { get; set; } = string.Empty;
+    public string GroupColumn { get; set; } = string.Empty;
+    public int TrainBasisPoints { get; set; } = 8000;
+    public int ValidationBasisPoints { get; set; } = 1000;
+    public int Seed { get; set; } = 42;
+}
+
+/// <summary>Read-only group split evidence. It does not return row content, group values or file paths.</summary>
+public sealed class GroupedDatasetSplitPreview
+{
+    public string Algorithm { get; init; } = string.Empty;
+    public string SourceSha256 { get; init; } = string.Empty;
+    public string PreviewSha256 { get; init; } = string.Empty;
+    public int SourceRows { get; init; }
+    public int TotalGroups { get; init; }
+    public GroupedDatasetSplitPartition Train { get; init; } = new();
+    public GroupedDatasetSplitPartition Validation { get; init; } = new();
+    public GroupedDatasetSplitPartition Test { get; init; } = new();
+}
+
+public sealed class GroupedDatasetSplitPartition
+{
+    public int Rows { get; init; }
+    public int Groups { get; init; }
+    public long Bytes { get; init; }
+    public string Sha256 { get; init; } = string.Empty;
+}

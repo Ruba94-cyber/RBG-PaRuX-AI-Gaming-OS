@@ -432,6 +432,7 @@ builder.Services.AddSingleton(_ => new PairedGgufOfferLedger());
 builder.Services.AddSingleton<GoalResearchProposalStore>();
 builder.Services.AddSingleton<DatasetDownloadService>();
 builder.Services.AddSingleton<DatasetCurationService>();
+builder.Services.AddSingleton<GroupedDatasetSplitPreviewService>();
 builder.Services.AddSingleton<AutomationStore>();
 builder.Services.AddSingleton<AutomationEngine>();
 builder.Services.AddSingleton<ContextGraphStore>();
@@ -4511,6 +4512,8 @@ app.MapPost("/api/v1/datasets/training-recipe", async (
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     { return Results.Problem("The local training dataset recipe could not be written."); }
 }).RequireDesktopOwner();
+
+GroupedDatasetSplitPreviewEndpoints.Map(app);
 
 app.MapPost("/api/v1/datasets/split", async (DatasetSplitRequest request, DatasetCurationService curation, CancellationToken ct) =>
 {
