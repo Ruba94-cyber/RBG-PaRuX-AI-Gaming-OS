@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve the legacy graph after a partial listing
+
+- This commit (base `cc54a0e`) collects a complete
+  legacy path inventory before replacing its serving
+  graph. A listing failure returns a fixed conflict;
+  the old symbols and edges remain. Later legacy
+  file reads and writes are not one atomic publication.
+- Two direct allowlisted SQLite tests and seven
+  plan contracts passed. The baseline erased old
+  data on partial success. Three sources parsed cleanly.
+  Native Windows ACL, LSP and hosted HTTP were NOT RUN.
+
 ## 2026-12-10 -- Refuse all-failed GUI-ready attestations
 
 - This commit (base `071a69f`) refuses a GUI-ready

@@ -136,6 +136,13 @@ public sealed class RepoIndexService
     {
         string root = Path.GetFullPath(repoRoot);
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException(root);
+        // Not seeing an entry is removal evidence only after every included directory
+        // has been listed successfully. Do not remove the serving graph during discovery.
+        string[] inventory;
+        try { inventory = EnumerateIndexableFiles(root).ToArray(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { throw new IncompleteLegacyRepoInventoryException(ex); }
+
         MarkUsed(repoRoot, observedDirectory: true);
         SchedulePrune(root);
         RemoveRepositoryIndex(repoRoot);
@@ -145,7 +152,7 @@ public sealed class RepoIndexService
         int symbolsIndexed = 0;
         int filesWithGitHistory = 0;
         var indexedFiles = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
-        foreach (string file in EnumerateIndexableFiles(root))
+        foreach (string file in inventory)
         {
             string relativePath = Path.GetRelativePath(root, file).Replace('\\', '/');
             history.TryGetValue(relativePath, out FileHistoryEvidence? fileHistory);
@@ -511,6 +518,9 @@ public sealed class RepoIndexService
 
     internal sealed class ProtectedRepoProjectionException()
         : IOException("Legacy repository deletion cannot remove a reserved repository projection.");
+
+    internal sealed class IncompleteLegacyRepoInventoryException(Exception cause)
+        : IOException("Repository scan was incomplete. Its previous index was kept.", cause);
 
     private IndexedFile? IndexFileInternal(
         string repoRoot,
@@ -1977,19 +1987,13 @@ public sealed class RepoIndexService
         while (stack.Count > 0)
         {
             string directory = stack.Pop();
-            IEnumerable<string> subdirectories;
-            try { subdirectories = Directory.EnumerateDirectories(directory); }
-            catch { continue; }
-            foreach (string subdirectory in subdirectories)
+            foreach (string subdirectory in Directory.EnumerateDirectories(directory))
             {
                 if (ExcludedDirectoryNames.Contains(Path.GetFileName(subdirectory))) continue;
                 stack.Push(subdirectory);
             }
 
-            IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(directory); }
-            catch { continue; }
-            foreach (string file in files)
+            foreach (string file in Directory.EnumerateFiles(directory))
                 if (IndexableExtensions.Contains(Path.GetExtension(file))) yield return file;
         }
     }

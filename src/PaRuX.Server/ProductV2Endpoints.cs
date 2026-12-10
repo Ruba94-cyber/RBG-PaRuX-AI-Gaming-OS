@@ -402,6 +402,11 @@ public static class ProductV2Endpoints
             code = "repository_index_projection_protected",
             error = "This index is protected. Keep the existing index and retry only after repository recovery is complete."
         }),
+        RepoIndexService.IncompleteLegacyRepoInventoryException => Results.Conflict(new
+        {
+            code = "repository_scan_incomplete",
+            error = "Repository scan was incomplete. Its previous index was kept."
+        }),
         SemanticIndexV2Service.FreshIntentOwnsLegacySyncException => PendingRepositoryPublicationConflict(
             SemanticIndexV2Service.FreshIntentOwnsLegacySyncException.ErrorCode),
         SemanticIndexV2Service.FreshIntentOwnsRegistrationException => PendingRepositoryPublicationConflict(
