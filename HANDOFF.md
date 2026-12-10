@@ -1,3 +1,16 @@
+## 2026-12-10 -- Hide contradictory GUI-ready receipt summaries
+
+- This commit (base `2b6f16a2`) suppresses the shared
+  Chat and task-history GUI-ready receipt line when
+  every final readback failed. Honest failure summaries
+  and a successful retry remain visible. Task state,
+  signatures, permission and execution are unchanged.
+- 40 targeted source-linked managed checks passed, zero
+  failed, including seven plan contracts. Three contradictory
+  cases failed on baseline, and two C# files parsed cleanly.
+  This is presentation consistency, not OS effect evidence.
+  Native WinUI/CNG and independent effects remain NOT RUN.
+
 ## 2026-12-10 -- Anchor GLB wheel zoom to the pointer
 
 - This commit (base `64e85f6`) applies the existing

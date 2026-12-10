@@ -178,6 +178,39 @@ public sealed class ComputerUseGuiReceiptPresenterTests
                 "\"finalControlReadbackVerified\":false")));
     }
 
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(AgentTaskStatus.Verifying, null)]
+    [InlineData(AgentTaskStatus.Completed, "pass")]
+    public void Gui_ready_receipt_with_no_successful_final_readback_is_hidden(
+        string? taskStatus, string? verificationStatus)
+    {
+        string original = Receipt();
+        string contradictory = original.Replace(
+            "\"finalReadbackFailures\":1", "\"finalReadbackFailures\":2");
+        Assert.NotEqual(original, contradictory);
+
+        Assert.Null(ComputerUseGuiReceiptPresenter.BuildLine(
+            "computer-use", contradictory, taskStatus, verificationStatus));
+        Assert.NotNull(ComputerUseGuiReceiptPresenter.BuildLine(
+            "computer-use", original, taskStatus, verificationStatus));
+    }
+
+    [Fact]
+    public void An_unverified_receipt_can_explain_all_final_readbacks_failed()
+    {
+        string receipt = Receipt(outcome: "unverified", ready: false)
+            .Replace("\"finalReadbackFailures\":1", "\"finalReadbackFailures\":2")
+            .Replace("\"finalControlReadbackVerified\":true", "\"finalControlReadbackVerified\":false")
+            .Replace("\"finalDistinctControlsVerified\":2", "\"finalDistinctControlsVerified\":0")
+            .Replace("\"finalDistinctWindowsVerified\":1", "\"finalDistinctWindowsVerified\":0");
+
+        string? line = ComputerUseGuiReceiptPresenter.BuildLine("computer-use", receipt);
+        Assert.NotNull(line);
+        Assert.Contains("GUI result unverified", line);
+        Assert.Contains("final checks 2 (2 failed)", line);
+    }
+
     [Fact]
     public void Unrealistic_action_or_check_counts_are_not_rendered()
     {
