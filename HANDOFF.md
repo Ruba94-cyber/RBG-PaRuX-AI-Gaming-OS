@@ -1,3 +1,17 @@
+## 2026-12-10 -- Preserve only consistent timing-derived MCP directions
+
+- This commit (base `1901958b`) suppresses a contradicted
+  prompt or output timing count independently. Ambiguous cache
+  cannot establish timing-derived prompt arithmetic. Exact
+  explicit counts and independent rates remain available;
+  missing directions are not treated as exact totals.
+- The initial 14 fixture failures used a shared finish frame
+  that also supplied an explicit count, which correctly took
+  precedence. Timing-only fixtures now omit that field; existing
+  fixtures and assertions are unchanged. The same Release subset
+  passed 133 tests, zero failed or skipped, including seven plan
+  contracts. Native Windows and real MCP/provider parity are NOT RUN.
+
 ## 2026-12-10 -- Verify MCP prompt-cache counts before aggregation
 
 - This commit (base `698ae808`) accepts an explicit

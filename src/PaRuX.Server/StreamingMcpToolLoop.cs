@@ -691,6 +691,9 @@ internal sealed class StreamingMcpToolLoop
         private ChatTokenUsage? _reportedTimings;
         private int? _timingCache;
         private bool _cacheTimingConflict;
+        private bool _timingPromptInvalid;
+        private bool _timingCompletionInvalid;
+        private bool _timingPromptWithoutCache;
         private bool _invalidAccounting;
 
         public void InvalidateAccounting() => _invalidAccounting = true;
@@ -725,10 +728,28 @@ internal sealed class StreamingMcpToolLoop
                         _timingCache = cache;
                 }
 
+                // A timing-derived prompt must not infer a zero cached
+                // prefix when another frame reports a positive cache count.
+                if (!TryReadCount(timings, "prompt_n", out int? promptN))
+                    _timingPromptInvalid = true;
+                else if (promptN is int fresh)
+                {
+                    if (!timings.ContainsKey("cache_n"))
+                        _timingPromptWithoutCache = true;
+                    if ((long)fresh + (_timingCache ?? 0) > int.MaxValue)
+                        _timingPromptInvalid = true;
+                }
+                if (!TryReadCount(timings, "predicted_n", out _))
+                    _timingCompletionInvalid = true;
+
                 // The shared parser emits rates and directional counts; a
                 // standalone cache count can still constrain this round.
                 if (ChatTokenUsageParser.TryParse(new JsonObject { ["timings"] = timingEvidence }.ToJsonString()) is { } rates)
+                {
+                    _timingPromptInvalid |= Conflicts(_reportedTimings?.PromptTokens, rates.PromptTokens);
+                    _timingCompletionInvalid |= Conflicts(_reportedTimings?.CompletionTokens, rates.CompletionTokens);
                     _reportedTimings = ChatTokenUsageParser.Merge(_reportedTimings, rates);
+                }
             }
             else if (frame["timings"] is not null)
                 _cacheTimingConflict = true;
@@ -737,7 +758,15 @@ internal sealed class StreamingMcpToolLoop
         public ChatTokenUsage? GetUsage()
         {
             var snapshot = _terminalUsage.Observed ? _terminalUsage : _mixedUsage;
-            ChatTokenUsage? usage = snapshot.ApplyTo(_reportedTimings);
+            ChatTokenUsage? timings = _reportedTimings;
+            if (timings is not null)
+                timings = timings with
+                {
+                    PromptTokens = _timingPromptInvalid || _cacheTimingConflict
+                        || (_timingPromptWithoutCache && _timingCache > 0) ? null : timings.PromptTokens,
+                    CompletionTokens = _timingCompletionInvalid ? null : timings.CompletionTokens
+                };
+            ChatTokenUsage? usage = snapshot.ApplyTo(timings);
             if (usage == null) return null;
             if (_invalidAccounting)
                 return usage with { PromptTokens = null, CompletionTokens = null, CachedPromptTokens = null };
@@ -754,6 +783,17 @@ internal sealed class StreamingMcpToolLoop
                 || usage.PromptTokens is not int prompt || cache > prompt)
                 cache = null;
             return usage with { CachedPromptTokens = cache };
+        }
+
+        private static bool Conflicts(int? first, int? second) => first.HasValue && second.HasValue && first != second;
+
+        private static bool TryReadCount(JsonObject entry, string name, out int? count)
+        {
+            count = null;
+            if (!entry.TryGetPropertyValue(name, out JsonNode? field)) return true;
+            if (field is not JsonValue value || !value.TryGetValue(out int number) || number < 0) return false;
+            count = number;
+            return true;
         }
 
         private sealed class ExplicitUsageSnapshot
@@ -816,17 +856,6 @@ internal sealed class StreamingMcpToolLoop
                     _cacheInvalid = true;
                 else if (cache.HasValue)
                     Cache = cache;
-            }
-
-            private static bool Conflicts(int? first, int? second) => first.HasValue && second.HasValue && first != second;
-
-            private static bool TryReadCount(JsonObject entry, string name, out int? count)
-            {
-                count = null;
-                if (!entry.TryGetPropertyValue(name, out JsonNode? field)) return true;
-                if (field is not JsonValue value || !value.TryGetValue(out int number) || number < 0) return false;
-                count = number;
-                return true;
             }
 
             public ChatTokenUsage? ApplyTo(ChatTokenUsage? timings)

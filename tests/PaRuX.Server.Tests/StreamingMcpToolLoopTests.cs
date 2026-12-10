@@ -70,12 +70,15 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
     private static string Reasoning(string text) =>
         "data: " + new JsonObject { ["choices"] = new JsonArray(new JsonObject { ["delta"] = new JsonObject { ["reasoning_content"] = text } }) }.ToJsonString();
 
-    private static string Finish(string reason) =>
-        "data: " + new JsonObject
+    private static string Finish(string reason, bool includeUsage = true)
+    {
+        var frame = new JsonObject
         {
-            ["choices"] = new JsonArray(new JsonObject { ["delta"] = new JsonObject(), ["finish_reason"] = reason }),
-            ["usage"] = new JsonObject { ["completion_tokens"] = 7 }
-        }.ToJsonString();
+            ["choices"] = new JsonArray(new JsonObject { ["delta"] = new JsonObject(), ["finish_reason"] = reason })
+        };
+        if (includeUsage) frame["usage"] = new JsonObject { ["completion_tokens"] = 7 };
+        return "data: " + frame.ToJsonString();
+    }
 
     private static string ToolDelta(int index, string? id, string? name, string? args)
     {
@@ -541,6 +544,111 @@ public sealed class StreamingMcpToolLoopTests : IAsyncLifetime
                 ["prompt_tokens_details"] = new JsonObject { ["cached_tokens"] = cached }
             }
         }.ToJsonString();
+
+    [Theory]
+    [InlineData(6, 4, 3, 10, 3, 4)]
+    [InlineData(7, 4, 3, null, 3, null)]
+    [InlineData(6, 4, 5, 10, null, 4)]
+    [InlineData(7, 4, 5, null, null, null)]
+    [InlineData(7, 3, 3, null, 3, null)] // Same total, conflicting cache decomposition.
+    public async Task Timing_only_repetitions_preserve_only_exact_directions(
+        int secondFresh, int secondCache, int secondCompletion, int? prompt, int? completion, int? cache)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop", includeUsage: false)),
+            new Step(0, Timings(6, 4, 3)), new Step(0, Timings(secondFresh, secondCache, secondCompletion)),
+            new Step(0, Timings(secondFresh, secondCache, secondCompletion)), new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["timings"] is not null);
+        Assert.Equal(prompt, frame["usage"]?["prompt_tokens"]?.GetValue<int>());
+        Assert.Equal(completion, frame["usage"]?["completion_tokens"]?.GetValue<int>());
+        Assert.Equal(prompt + completion, frame["usage"]?["total_tokens"]?.GetValue<int>());
+        Assert.Equal(cache, frame["timings"]!["cache_n"]?.GetValue<int>());
+        Assert.Equal(20.0, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(h.ToolInvocations);
+    }
+
+    [Theory]
+    [InlineData("""{"cache_n":-1}""", null, 3, null)]
+    [InlineData("""{"cache_n":"4"}""", null, 3, null)]
+    [InlineData("""{"cache_n":0}""", 6, 3, 0)]
+    [InlineData("""{"cache_n":4}""", null, 3, null)]
+    [InlineData("""{"prompt_n":2147483647,"cache_n":1}""", null, 3, null)]
+    [InlineData("""{"prompt_n":-1}""", null, 3, null)]
+    [InlineData("""{"predicted_n":-1}""", 6, null, null)]
+    public async Task Invalid_or_unbound_timing_count_does_not_replace_other_exact_evidence(
+        string secondTimings, int? prompt, int? completion, int? cache)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop", includeUsage: false)),
+            new Step(0, """data: {"choices":[],"timings":{"prompt_n":6,"predicted_n":3,"predicted_per_second":20}}"""),
+            new Step(0, "data: {\"choices\":[],\"timings\":" + secondTimings + "}"),
+            new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["timings"] is not null);
+        Assert.Equal(prompt, frame["usage"]?["prompt_tokens"]?.GetValue<int>());
+        Assert.Equal(completion, frame["usage"]?["completion_tokens"]?.GetValue<int>());
+        Assert.Equal(cache, frame["timings"]!["cache_n"]?.GetValue<int>());
+        Assert.Equal(20.0, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(h.ToolInvocations);
+    }
+
+    [Fact]
+    public async Task Uncertified_timing_counts_do_not_invalidate_exact_explicit_directions()
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop")),
+            new Step(0, UsageWithCache(10, 4)), new Step(0, Timings(6, 4, 3)),
+            new Step(0, Timings(12, 3, 8)), new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(10, frame["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(3, frame["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(13, frame["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Null(frame["timings"]!["cache_n"]);
+        Assert.Equal(20.0, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(h.ToolInvocations);
+    }
+
+    [Theory]
+    [InlineData(7, 3, null, 6)]
+    [InlineData(6, 4, 20, null)]
+    public async Task One_uncertified_timing_direction_is_not_summed_across_tool_rounds(
+        int firstFresh, int firstCompletion, int? prompt, int? completion)
+    {
+        _turns.Add(() => new[]
+        {
+            new Step(0, ToolDelta(0, "a", "lookup", "{}")), new Step(0, Finish("tool_calls", includeUsage: false)),
+            new Step(0, Timings(6, 4, 3)), new Step(0, Timings(firstFresh, 4, firstCompletion)),
+            new Step(0, "data: [DONE]")
+        });
+        _turns.Add(() => new[]
+        {
+            new Step(0, Delta("Result.")), new Step(0, Finish("stop", includeUsage: false)),
+            new Step(0, Timings(6, 4, 3)), new Step(0, "data: [DONE]")
+        });
+        Harness h = NewHarness();
+        await RunAsync(h);
+
+        JsonNode frame = Assert.Single(Payloads(h), p => p["usage"] is not null);
+        Assert.Equal(prompt, frame["usage"]!["prompt_tokens"]?.GetValue<int>());
+        Assert.Equal(completion, frame["usage"]!["completion_tokens"]?.GetValue<int>());
+        Assert.Null(frame["usage"]!["total_tokens"]);
+        Assert.Equal(prompt is not null ? 8 : (int?)null, frame["timings"]?["cache_n"]?.GetValue<int>());
+        Assert.Single(h.ToolInvocations);
+    }
 
     [Fact]
     public async Task Cached_count_larger_than_explicit_prompt_is_not_shown_as_cache_usage()
