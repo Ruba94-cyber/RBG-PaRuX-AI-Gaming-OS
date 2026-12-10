@@ -211,9 +211,38 @@ public sealed partial class SettingsView
     // when it describes the last Settings read.
     private GamingDisplaySnapshotDto? _tvConnectionReadinessSnapshot;
 
+    private MainWindow? _consoleTvObservedWindow;
+
+    private void SubscribeToTvConnectionObservation()
+    {
+        UnsubscribeFromTvConnectionObservation();
+        _consoleTvObservedWindow = App.MainWin;
+        if (_consoleTvObservedWindow is { } window)
+            window.TvConnectionObservationChanged += RenderTvConnectionReadiness;
+    }
+
+    private void UnsubscribeFromTvConnectionObservation()
+    {
+        if (_consoleTvObservedWindow is { } window)
+            window.TvConnectionObservationChanged -= RenderTvConnectionReadiness;
+        _consoleTvObservedWindow = null;
+    }
+
+    private void ConsoleTvConnectionRetry_Click(object sender, RoutedEventArgs e) =>
+        _consoleTvObservedWindow?.RetryPlayniteTvConnectionObserver();
+
     private void RenderTvConnectionReadiness()
     {
         var settings = SettingsStore.Current.Data;
+        bool canRetry = _consoleTvObservedWindow?.CanRetryPlayniteTvConnectionObserver() == true;
+        ConsoleTvConnectionRetry.Visibility = canRetry ? Visibility.Visible : Visibility.Collapsed;
+        if (canRetry)
+        {
+            ConsoleTvConnectionReadinessText.Text = TvT(
+                "Windows TV connection monitoring stopped. Retry restarts monitoring for future connections only; it does not open Playnite.",
+                "Il monitoraggio dei collegamenti TV in Windows si è interrotto. Riprova riattiva solo il monitoraggio dei nuovi collegamenti e non apre Playnite.");
+            return;
+        }
         ConsoleTvConnectionReadinessText.Text = ConsoleModeReadiness.DescribeTvConnectionPrerequisite(
             settings.ConsoleStartOnTvConnection, settings.ConsoleTvs, _tvConnectionReadinessSnapshot, TvT);
     }

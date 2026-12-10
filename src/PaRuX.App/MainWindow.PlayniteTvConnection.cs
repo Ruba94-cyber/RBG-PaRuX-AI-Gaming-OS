@@ -18,6 +18,8 @@ public sealed partial class MainWindow
     private bool _tvInitialEnumerationCompleted;
     private bool _tvAutomaticDispatchActive;
     private string? _tvConnectionSelectionKey;
+    private string? _tvFailedSelectionKey;
+    internal event Action? TvConnectionObservationChanged;
 
     internal void StartPlayniteTvConnectionObserver()
     {
@@ -30,20 +32,42 @@ public sealed partial class MainWindow
     private void OnTvConnectionSettingsChanged(object? sender, EventArgs args) =>
         DispatcherQueue.TryEnqueue(ReconcilePlayniteTvConnectionObserver);
 
-    private void ReconcilePlayniteTvConnectionObserver()
+    private string? EligibleTvConnectionSelectionKey()
     {
         if (!_tvConnectionObserverStarted || App.IsShuttingDown || CorporateMode.IsActive
-            || !SettingsStore.Current.Data.ConsoleStartOnTvConnection)
-        {
-            ReleasePlayniteTvConnectionWatcher();
-            return;
-        }
+            || !SettingsStore.Current.Data.ConsoleStartOnTvConnection) return null;
+
         string[] selected = ConsoleTvRegistry.Sanitize(SettingsStore.Current.Data.ConsoleTvs)
             .Where(t => t.Selected && PlayniteTvConnectionGate.IsStrongDisplayId(t.StableId))
             .Select(t => t.StableId.ToUpperInvariant()).OrderBy(s => s, StringComparer.Ordinal).ToArray();
-        if (selected.Length == 0) { ReleasePlayniteTvConnectionWatcher(); return; }
-        string key = string.Join('|', selected);
+        return selected.Length == 0 ? null : string.Join('|', selected);
+    }
+
+    internal bool CanRetryPlayniteTvConnectionObserver() =>
+        _tvConnectionWatcher is null && _tvFailedSelectionKey is { } failed &&
+        string.Equals(EligibleTvConnectionSelectionKey(), failed, StringComparison.Ordinal);
+
+    internal void RetryPlayniteTvConnectionObserver()
+    {
+        if (!CanRetryPlayniteTvConnectionObserver() || _tvAutomaticDispatchActive) return;
+        _tvFailedSelectionKey = null;
+        ReconcilePlayniteTvConnectionObserver();
+    }
+
+    private void ReconcilePlayniteTvConnectionObserver()
+    {
+        string? key = EligibleTvConnectionSelectionKey();
+        if (key is null)
+        {
+            _tvFailedSelectionKey = null;
+            ReleasePlayniteTvConnectionWatcher();
+            TvConnectionObservationChanged?.Invoke();
+            return;
+        }
+        // Unrelated Settings saves must not make an interrupted watcher retry by itself.
+        if (string.Equals(key, _tvFailedSelectionKey, StringComparison.Ordinal)) return;
         if (_tvConnectionWatcher != null && string.Equals(key, _tvConnectionSelectionKey, StringComparison.Ordinal)) return;
+        _tvFailedSelectionKey = null;
         ReleasePlayniteTvConnectionWatcher();
         try
         {
@@ -54,14 +78,29 @@ public sealed partial class MainWindow
             watcher.Added += OnTvDisplayAdded;
             watcher.Removed += OnTvDisplayRemoved;
             watcher.Updated += OnTvDisplayAdded;
+            watcher.Stopped += OnTvWatcherStopped;
             watcher.Start();
         }
         catch (Exception ex)
         {
             ReleasePlayniteTvConnectionWatcher();
+            _tvFailedSelectionKey = key;
             Log.Write("Playnite TV connection watcher could not start: " + ex.GetType().Name);
         }
+        TvConnectionObservationChanged?.Invoke();
     }
+
+    private void OnTvWatcherStopped(DisplayAreaWatcher sender, object args) =>
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_tvConnectionWatcher != sender) return;
+            string? stoppedKey = _tvConnectionSelectionKey;
+            ReleasePlayniteTvConnectionWatcher(stopNative: false);
+            if (stoppedKey is not null &&
+                string.Equals(EligibleTvConnectionSelectionKey(), stoppedKey, StringComparison.Ordinal))
+                _tvFailedSelectionKey = stoppedKey;
+            TvConnectionObservationChanged?.Invoke();
+        });
 
     private void OnTvInitialEnumerationCompleted(DisplayAreaWatcher sender, object args) =>
         DispatcherQueue.TryEnqueue(() =>
@@ -174,10 +213,11 @@ public sealed partial class MainWindow
         if (_tvConnectionObserverStarted)
             SettingsStore.Current.Changed -= OnTvConnectionSettingsChanged;
         _tvConnectionObserverStarted = false;
+        _tvFailedSelectionKey = null;
         ReleasePlayniteTvConnectionWatcher();
     }
 
-    private void ReleasePlayniteTvConnectionWatcher()
+    private void ReleasePlayniteTvConnectionWatcher(bool stopNative = true)
     {
         _tvConnectionProbe?.Cancel();
         _tvConnectionProbe = null;
@@ -191,6 +231,8 @@ public sealed partial class MainWindow
         watcher.Added -= OnTvDisplayAdded;
         watcher.Removed -= OnTvDisplayRemoved;
         watcher.Updated -= OnTvDisplayAdded;
+        watcher.Stopped -= OnTvWatcherStopped;
+        if (!stopNative) return;
         try { watcher.Stop(); }
         catch (Exception ex) { Log.Write("Playnite TV connection watcher could not stop: " + ex.GetType().Name); }
     }

@@ -81,11 +81,13 @@ namespace PaRuX.Views
 
             Loaded += (s, e) =>
             {
+                SubscribeToTvConnectionObservation();
                 LoadFromSettings();
                 UpdateSettingsLayout(SettingsLayoutGrid.ActualWidth);
             };
             Unloaded += (_, _) =>
             {
+                UnsubscribeFromTvConnectionObservation();
                 ResetVoicePreview();
                 _sttVerification?.Cancel();
                 SttVerificationStatus.Text = string.Empty;

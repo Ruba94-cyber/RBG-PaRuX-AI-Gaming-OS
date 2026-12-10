@@ -1333,6 +1333,10 @@
                         <TextBlock x:Name="ConsoleTvConnectionReadinessText" TextWrapping="Wrap"
                             AutomationProperties.AutomationId="Settings_ConsoleDisplays_TvConnectionReadiness_Text"
                             Style="{StaticResource PaRuXCaptionTextStyle}" />
+                        <Button x:Name="ConsoleTvConnectionRetry"
+                            Content="Retry TV connection monitoring" loc:Loc.ItContent="Riprova il monitoraggio dei collegamenti TV"
+                            AutomationProperties.AutomationId="Settings_ConsoleDisplays_RetryTvObservation_Button"
+                            Visibility="Collapsed" Click="ConsoleTvConnectionRetry_Click" />
                         <ComboBox x:Name="ConsoleStartWithoutTvCombo" MinWidth="320"
                             Header="When PaRuX starts (also at sign-in) and no chosen TV is connected, the window" loc:Loc.ItHeader="Quando PaRuX parte (anche all'accesso) e nessuna TV scelta è collegata, la finestra"
                             AutomationProperties.AutomationId="Settings_ConsoleDisplays_StartWithoutTv_Combo"

@@ -1,3 +1,13 @@
+## 2026-12-10 -- Recover stopped TV notification monitoring for the exact selection
+
+- This commit (base `e5bb2c9`) retires only the stopped current
+  display watcher and lets the owner retry observation for the
+  exact still-enabled saved selection. Retry takes a read-only
+  baseline and changes no Playnite launch or settings authority.
+- Three named offline source checks and seven plan contracts
+  passed; C# and Settings XAML parsed. Windows watcher, WinUI,
+  Playnite and real TV hot-plug: NOT RUN.
+
 ## 2026-12-10 -- Undo the latest verified reference STL through hole locally
 
 - This commit (base `19a4782`) adds an explicit bilingual undo
