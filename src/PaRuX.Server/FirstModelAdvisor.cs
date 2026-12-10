@@ -341,11 +341,13 @@ public static class FirstModelAdvisor
             }
         }
 
+        (string freshness, string? catalogWarning) = ResolveCatalogFreshness(context, utcNow);
+
         bool CanRecommendDownload(FirstModelCandidate candidate) =>
             candidate.Model.SourceKind == "discovered" && candidate.LicenseStatus == "permissive"
             && candidate.BackendAvailability is "ready" or "installable"
             && candidate.DiskStatus is not ("not_enough_space" or "quota_exceeded")
-            && (offline || candidate.Model is { PublicUngatedVerified: true, ProviderObservedUtc: { } observed,
+            && (offline || freshness == "live" && candidate.Model is { PublicUngatedVerified: true, ProviderObservedUtc: { } observed,
                 ProviderRevision: not null, ProviderFiles.Count: > 0 }
                 && observed <= utcNow && utcNow - observed <= ProviderObservationTtl);
 
@@ -366,12 +368,12 @@ public static class FirstModelAdvisor
         FirstModelCandidate? best = ordered.FirstOrDefault(candidate =>
             FirstModelStarterEligibility.CanRecommend(candidate)
             && (!discoveryFirst || candidate.IsInstalled || CanRecommendDownload(candidate)));
-        List<FirstModelCapabilityGroup> groups = BuildCapabilityGroups(ordered, context);
+        List<FirstModelCapabilityGroup> groups = BuildCapabilityGroups(ordered, context,
+            discoveryFirst && !offline ? candidate => candidate.Model.SourceKind != "discovered"
+                || CanRecommendDownload(candidate) : null);
         List<FirstModelTierAlternative> generalAlternatives = groups
             .FirstOrDefault(g => g.CapabilityId == ModelCapabilityIds.GeneralChat && g.ContentProfileId == ModelContentProfileIds.Standard)
             ?.Alternatives ?? new List<FirstModelTierAlternative>();
-
-        (string freshness, string? catalogWarning) = ResolveCatalogFreshness(context, utcNow);
 
         return new FirstModelAdvice
         {
@@ -665,13 +667,17 @@ public static class FirstModelAdvisor
         ModelDiscoveryCatalog cat = context.DiscoveryCatalog;
         if (!string.IsNullOrWhiteSpace(cat.LastErrorCode))
             return ("stale", $"Discovery refresh reported '{cat.LastErrorCode}'; showing curated and last cached candidates.");
-        if (cat.LastSuccessUtc is { } last && utcNow - last > ProviderObservationTtl)
-            return ("stale", "Discovery cache is older than 24 hours; refresh Model Hub when online.");
-        return cat.LastSuccessUtc.HasValue ? ("live", null) : ("curated_only", null);
+        if (cat.LastSuccessUtc is not { } last) return ("curated_only", null);
+        if (last.Kind != DateTimeKind.Utc || last == default || last > utcNow)
+            return ("stale", "Discovery cache time could not be verified; refresh Model Hub when online.");
+        return utcNow - last <= ProviderObservationTtl
+            ? ("live", null)
+            : ("stale", "Discovery cache is older than 24 hours; refresh Model Hub when online.");
     }
 
     private static List<FirstModelCapabilityGroup> BuildCapabilityGroups(
-        List<FirstModelCandidate> candidates, FirstModelAdvisorContext? context)
+        List<FirstModelCandidate> candidates, FirstModelAdvisorContext? context,
+        Func<FirstModelCandidate, bool>? canOfferAlternative)
     {
         var groups = new List<FirstModelCapabilityGroup>();
         foreach (string lane in new[] { ModelContentProfileIds.Standard, ModelContentProfileIds.Uncensored })
@@ -690,7 +696,7 @@ public static class FirstModelAdvisor
                 lane == ModelContentProfileIds.Uncensored
                     ? "Uncensored code-specialist candidates; evaluate on real coding tests."
                     : "Code-specialist candidates require passing the same tests and patch tasks as the incumbent."));
-            groups.Add(BuildDocumentsRagGroup(candidates, context, lane));
+            groups.Add(BuildDocumentsRagGroup(candidates, context, lane, canOfferAlternative));
             groups.Add(BuildTextGroup(ModelCapabilityIds.Vision, "Image understanding (vision)" + suffix, lane,
                 "Vision-language candidates require a paired mmproj projector; visual quality is not measured here."));
             groups.Add(BuildMediaGroup(ModelCapabilityIds.ImageGenerate, "Image generation" + suffix, lane,
@@ -719,7 +725,7 @@ public static class FirstModelAdvisor
                 .ThenByDescending(candidate => candidate.Model.EstimatedSizeBytes)
                 .ToList();
 
-            List<FirstModelTierAlternative> alternatives = BuildAlternatives(groupCandidates, context?.IsStoreEdition ?? false);
+            List<FirstModelTierAlternative> alternatives = BuildAlternatives(groupCandidates, context?.IsStoreEdition ?? false, canOfferAlternative);
             return new FirstModelCapabilityGroup
             {
                 CapabilityId = capabilityId,
@@ -734,7 +740,8 @@ public static class FirstModelAdvisor
     }
 
     private static FirstModelCapabilityGroup BuildDocumentsRagGroup(
-        List<FirstModelCandidate> candidates, FirstModelAdvisorContext? context, string contentProfileId)
+        List<FirstModelCandidate> candidates, FirstModelAdvisorContext? context, string contentProfileId,
+        Func<FirstModelCandidate, bool>? canOfferAlternative)
     {
         List<FirstModelCandidate> ragCandidates = candidates
             .Where(c => c.Model.ContentProfileId == contentProfileId
@@ -743,7 +750,7 @@ public static class FirstModelAdvisor
             .ThenBy(c => c.Model.EstimatedSizeBytes)
             .ToList();
 
-        var alternatives = BuildAlternatives(ragCandidates, context?.IsStoreEdition ?? false);
+        var alternatives = BuildAlternatives(ragCandidates, context?.IsStoreEdition ?? false, canOfferAlternative);
         if (contentProfileId == ModelContentProfileIds.Standard
             && context?.OnnxRetrievalInstalled == true
             && alternatives.All(a => a.Tier != "installed"))
@@ -1012,12 +1019,14 @@ public static class FirstModelAdvisor
     }
 
     private static List<FirstModelTierAlternative> BuildAlternatives(
-        List<FirstModelCandidate> groupCandidates, bool isStoreEdition)
+        List<FirstModelCandidate> groupCandidates, bool isStoreEdition,
+        Func<FirstModelCandidate, bool>? canOfferAlternative)
     {
         var result = new List<FirstModelTierAlternative>();
         if (groupCandidates.Count == 0) return result;
 
-        var runnable = groupCandidates.Where(c => c.Rank > 0 && c.Suitability != nameof(ModelSuitability.TooLarge)).ToList();
+        var runnable = groupCandidates.Where(c => c.Rank > 0 && c.Suitability != nameof(ModelSuitability.TooLarge)
+            && (canOfferAlternative?.Invoke(c) ?? true)).ToList();
         if (runnable.Count == 0) return result;
 
         // 1. Installed alternative (already on disk)

@@ -196,6 +196,60 @@ public sealed class FirstModelAdvisorTests
         Assert.Equal(file.DeclaredSha256, pin.Sha256);
     }
 
+    [Theory]
+    [InlineData("fresh", "live", true)]
+    [InlineData("expiry-edge", "live", true)]
+    [InlineData("failed", "stale", false)]
+    [InlineData("old", "stale", false)]
+    [InlineData("future", "stale", false)]
+    [InlineData("missing", "curated_only", false)]
+    [InlineData("unknown-timezone", "stale", false)]
+    public void Fresh_text_row_does_not_override_an_unavailable_online_catalogue(
+        string scenario, string freshness, bool allowed)
+    {
+        ModelDiscoveryCandidate file = PublishedRow("fixture/llama-8b", 'a');
+        ModelDiscoveryCatalog catalog = PublishedCatalog(file);
+        switch (scenario)
+        {
+            case "expiry-edge": catalog.LastSuccessUtc = file.LastSeenUtc = PublishedDate.AddHours(-24); break;
+            case "failed": catalog.LastErrorCode = "timeout"; break;
+            case "old": catalog.LastSuccessUtc = PublishedDate.AddHours(-24).AddTicks(-1); break;
+            case "future": catalog.LastSuccessUtc = PublishedDate.AddTicks(1); break;
+            case "missing": catalog.LastSuccessUtc = null; break;
+            case "unknown-timezone": catalog.LastSuccessUtc = DateTime.SpecifyKind(PublishedDate, DateTimeKind.Unspecified); break;
+        }
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, catalog);
+        Assert.Equal(freshness, advice.CatalogFreshness);
+        if (scenario is "missing" or "old")
+        {
+            // The existing inventory rule already excludes observations after (or without) a batch.
+            Assert.Empty(advice.Candidates);
+            Assert.Null(advice.RecommendedId);
+            Assert.Empty(advice.Alternatives);
+            return;
+        }
+
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates); // still browsable.
+        Assert.Equal(file.LastSeenUtc, candidate.Model.ProviderObservedUtc);
+        Assert.Equal(allowed ? candidate.Model.Id : null, advice.RecommendedId);
+        Assert.Equal(allowed, advice.Alternatives.Any(row => row.CandidateId == candidate.Model.Id));
+    }
+
+    [Fact]
+    public void Unavailable_online_catalogue_does_not_hide_the_installed_local_fallback()
+    {
+        ModelDiscoveryCatalog catalog = PublishedCatalog(PublishedRow("fixture/llama-8b", 'a'));
+        catalog.LastErrorCode = "timeout";
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, catalog, [new ManagedModelInfo
+        {
+            FileName = "local-4b.gguf", FilePath = "local-4b.gguf", SizeBytes = 2 * Gb
+        }]);
+        FirstModelCandidate installed = Assert.Single(advice.Candidates, c => c.IsInstalled);
+        Assert.Equal(installed.Model.Id, advice.RecommendedId);
+        Assert.All(advice.Alternatives, row => Assert.True(row.IsInstalled));
+    }
+
     [Fact]
     public void A_small_below_floor_file_is_visible_but_never_preselected_for_setup()
     {
@@ -269,9 +323,16 @@ public sealed class FirstModelAdvisorTests
         file.LastSeenUtc = PublishedDate.AddMinutes(-ageMinutes);
         ModelDiscoveryCatalog catalog = PublishedCatalog(file);
         // A refresh of a different repository can move the catalogue clock without refreshing this row.
-        catalog.LastSuccessUtc = PublishedDate.AddMinutes(1);
+        catalog.LastSuccessUtc = PublishedDate;
 
         FirstModelAdvice advice = DiscoveryFirstAdvice(false, catalog);
+
+        if (ageMinutes < 0)
+        {
+            Assert.Empty(advice.Candidates);
+            Assert.Null(advice.RecommendedId);
+            return;
+        }
 
         FirstModelCandidate candidate = Assert.Single(advice.Candidates);
         Assert.Equal(publicProof, candidate.Model.PublicUngatedVerified);
@@ -392,10 +453,12 @@ public sealed class FirstModelAdvisorTests
     private static ModelDiscoveryCatalog PublishedCatalog(params ModelDiscoveryCandidate[] rows) =>
         new() { LastSuccessUtc = PublishedDate, Candidates = rows.ToList() };
 
-    private static FirstModelAdvice DiscoveryFirstAdvice(bool offline, ModelDiscoveryCatalog? catalog) =>
+    private static FirstModelAdvice DiscoveryFirstAdvice(bool offline, ModelDiscoveryCatalog? catalog,
+        IReadOnlyList<ManagedModelInfo>? installed = null) =>
         FirstModelAdvisor.Advise(new FirstModelAdvisorContext
         {
             DiscoveryFirst = true, OfflineMode = offline, DiscoveryCatalog = catalog, Clock = new FixedAdviceClock(),
+            LocalModels = installed,
             Status = new RuntimeManagerStatus { RamTotalBytes = 16 * Gb },
             Inventory = new GpuInventoryStatus { Available = true, Source = "test-no-gpu" },
             Catalog = [new RecommendedModel

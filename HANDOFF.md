@@ -1,3 +1,15 @@
+## 2026-12-10 -- Require a current discovery batch for online advice
+
+- This commit (base `3f6478a`) refuses an online starter
+  or text/retrieval recommendation when the discovery
+  batch is failed, stale, future or lacks verifiable UTC
+  evidence. The individual row still needs exact publisher
+  evidence. Installed and offline paths are unchanged.
+- 21 explicitly allowlisted inert tests and seven
+  plan contracts passed. Four cases failed on baseline.
+  Two sources parsed cleanly. Native Windows setup
+  and live provider acceptance were NOT RUN.
+
 ## 2026-12-10 -- Preserve the semantic graph after a partial listing
 
 - This commit (base `37311db`) refuses incomplete
