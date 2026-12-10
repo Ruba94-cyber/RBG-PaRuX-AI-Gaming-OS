@@ -1,3 +1,15 @@
+## 2026-12-10 -- Keep current task reviews ahead of stale receipts
+
+- This commit (base `7056d5b`) retires older task-list
+  replies and clears old receipt cards if the current
+  review cannot be read. An earlier completed attempt
+  cannot replace a newer running retry. No action
+  or signature authority changed.
+- Three explicitly allowlisted inert behavior tests,
+  two local source contracts and seven plan contracts
+  passed. The baseline could re-show the old receipt.
+  Native WinUI/CNG and independent effects were NOT RUN.
+
 ## 2026-12-10 -- Use exact serialized height for STL edits
 
 - This commit (base `b656dd8`) computes and validates

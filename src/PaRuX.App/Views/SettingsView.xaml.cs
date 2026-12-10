@@ -6023,18 +6023,30 @@ namespace PaRuX.Views
         // AgentOrchestrator/AgentWorkerService/VerifierService, see AgentOrchestratorClient)
         // ------------------------------------------------------------------
 
+        private long _agentTasksViewRevision;
+
         private async Task RefreshAgentTasksAsync()
         {
             if (AgentTasksList == null) return;
+            long revision = Interlocked.Increment(ref _agentTasksViewRevision);
+            if (AgentTasksCountLabel != null)
+                AgentTasksCountLabel.Text = T("Refreshing tasks…", "Aggiornamento delle attività…");
             AgentTaskListResponse response;
             try { response = await AgentOrchestratorClient.Current.ListAsync(CancellationToken.None); }
             catch (Exception ex)
             {
-                Log.Write("RefreshAgentTasksAsync failed: " + ex.Message);
-                if (AgentTasksCountLabel != null) AgentTasksCountLabel.Text = T("Failed to load tasks: ", "Impossibile caricare le attività: ") + ex.Message;
+                if (revision != Interlocked.Read(ref _agentTasksViewRevision)) return;
+                Log.Write("RefreshAgentTasksAsync failed: " + ex.GetType().Name);
+                // Old cards can contain a signed receipt from an attempt that
+                // has resumed since the previous observation.
+                AgentTasksList.Children.Clear();
+                if (AgentTasksCountLabel != null)
+                    AgentTasksCountLabel.Text = T("Could not read the current tasks.", "Impossibile leggere le attività correnti.");
                 return;
             }
 
+            // A late completed attempt must not replace a later retry/running card.
+            if (revision != Interlocked.Read(ref _agentTasksViewRevision)) return;
             if (AgentTasksCountLabel != null) AgentTasksCountLabel.Text = response.Tasks.Count + T(" task(s)", " attività");
             AgentTasksList.Children.Clear();
             foreach (AgentTaskDto task in response.Tasks.OrderByDescending(t => t.CreatedUtc))
