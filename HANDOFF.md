@@ -1,3 +1,13 @@
+## 2026-12-10 -- Offer an explicit Keep blocked action to the desktop owner
+
+- This commit (base `53c09b3`) lets the desktop owner pin an active
+  default Corporate denial without changing the existing role
+  selection. The row disables simultaneous edits during the request
+  and reports a saved block only for one exact persisted Blocked
+  entry. No roles, grants, providers or defaults were broadened.
+- Eight explicitly named in-memory cases and seven plan contracts
+  passed. Native WinUI, device access and FlaUI: NOT RUN.
+
 ## 2026-12-10 -- Recheck exact model promotion intent before dispatch
 
 - This commit (base `6c21785`) rechecks its durable Pending proof,

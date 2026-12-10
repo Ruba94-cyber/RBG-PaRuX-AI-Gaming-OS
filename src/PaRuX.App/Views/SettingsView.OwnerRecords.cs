@@ -145,8 +145,9 @@ namespace PaRuX.Views
                 foreach (PairedDeviceInfo device in remote.Devices)
                 {
                     string principal = "device:" + device.Id;
+                    PrincipalRoleEntry? savedRole = roles.FirstOrDefault(r => r.PrincipalId == principal);
                     string current = policy.StoreHealthy
-                        ? roles.FirstOrDefault(r => r.PrincipalId == principal)?.Role ?? policy.DefaultRole
+                        ? savedRole?.Role ?? policy.DefaultRole
                         : PrincipalRoles.Blocked;
                     var row = new Grid { ColumnSpacing = 8 };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -161,15 +162,47 @@ namespace PaRuX.Views
                     choice.Items.Add(new ComboBoxItem { Content = policy.Corporate ? T("Viewer (status only)", "Viewer (solo stato)") : T("Read only", "Sola lettura"), Tag = PrincipalRoles.Viewer });
                     choice.Items.Add(new ComboBoxItem { Content = T("Blocked", "Bloccato"), Tag = PrincipalRoles.Blocked });
                     choice.SelectedIndex = current switch { PrincipalRoles.Operator => 0, PrincipalRoles.Viewer => 1, _ => 2 };
+                    var controls = new StackPanel { Spacing = 4 };
+                    controls.Children.Add(choice);
+                    Button? pinBlock = null;
+                    if (LocalDeviceBlockPolicy.CanPin(policy, savedRole, device.Expired))
+                    {
+                        var blockButton = new Button { Content = T("Keep blocked", "Mantieni il blocco") };
+                        pinBlock = blockButton;
+                        AutomationProperties.SetAutomationId(blockButton, "Settings_Roles_PinBlock_" + device.Id);
+                        AutomationProperties.SetHelpText(blockButton,
+                            T("Save an explicit block that also applies in Standard mode.",
+                                "Salva un blocco esplicito che vale anche in modalità Standard."));
+                        blockButton.Click += async (_, _) =>
+                        {
+                            if (!IsCurrent() || !choice.IsEnabled || current != PrincipalRoles.Blocked) return;
+                            choice.IsEnabled = blockButton.IsEnabled = false;
+                            bool confirmed;
+                            try
+                            {
+                                List<PrincipalRoleEntry> updated = await OwnerRecordsClient.Current.SetRoleAsync(
+                                    principal, PrincipalRoles.Blocked, PrincipalRoles.Blocked, CancellationToken.None);
+                                confirmed = LocalDeviceBlockPolicy.ConfirmsPin(updated, principal);
+                            }
+                            catch (Exception) { confirmed = false; }
+                            if (!IsCurrent()) return;
+                            await RefreshRolesAsync(confirmed
+                                ? T("Explicit block saved.", "Blocco esplicito salvato.")
+                                : T("Could not confirm the explicit block.", "Impossibile confermare il blocco esplicito."));
+                        };
+                        controls.Children.Add(blockButton);
+                    }
                     choice.SelectionChanged += async (_, _) =>
                     {
-                        if (!IsCurrent() || choice.SelectedItem is not ComboBoxItem { Tag: string role }) return;
+                        if (!IsCurrent() || !choice.IsEnabled || choice.SelectedItem is not ComboBoxItem { Tag: string role }) return;
                         choice.IsEnabled = false;
+                        if (pinBlock != null) pinBlock.IsEnabled = false;
                         try
                         {
                             await OwnerRecordsClient.Current.SetRoleAsync(principal, role, current, CancellationToken.None);
                             if (!IsCurrent()) return;
                             current = role;
+                            if (pinBlock != null) pinBlock.Visibility = Visibility.Collapsed;
                             _rolesStatus!.Text = T("Saved.", "Salvato.");
                             if (inventory is not null)
                             {
@@ -197,8 +230,8 @@ namespace PaRuX.Views
                         }
                         finally { if (IsCurrent()) choice.IsEnabled = policy.StoreHealthy; }
                     };
-                    Grid.SetColumn(choice, 1);
-                    row.Children.Add(choice);
+                    Grid.SetColumn(controls, 1);
+                    row.Children.Add(controls);
                     _rolesList.Children.Add(row);
                 }
             }
