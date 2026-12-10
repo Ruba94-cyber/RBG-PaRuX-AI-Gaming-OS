@@ -1,3 +1,15 @@
+## 2026-12-10 -- Use exact provider-declared prompt cache counts in ordinary Chat
+
+- This commit (base `85eeafd7`) requires an exact bounded
+  cache count and an explicit input count in the same frame.
+  Conflicting or malformed cache evidence is withheld without
+  discarding valid counts or rates. Existing MCP usage contracts
+  are unchanged. Nothing is estimated from rates.
+- 91 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts and neighboring MCP usage
+  tests. An exact-source harness also passed 23 fixture rows.
+  Native WinUI and a real provider's streamed usage are NOT RUN.
+
 ## 2026-12-10 -- Do not attribute older usage to the last completed Chat reply
 
 - This commit (base `c6ababaf`) separates the latest completed

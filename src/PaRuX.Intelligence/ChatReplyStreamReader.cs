@@ -21,6 +21,9 @@ public sealed class ChatReplyStreamReader(TextReader source)
     private ChatTokenUsage? _pendingUsage;
     private ExplicitUsageSnapshot _reportedUsage;
     private int? _reportedCacheCount;
+    private int? _observedTimingCache;
+    private bool _timingCacheConflict;
+    private bool _hasExplicitCache;
     private bool _reportedCacheConflict;
     private bool _usageContradiction;
     private bool _terminated;
@@ -31,7 +34,8 @@ public sealed class ChatReplyStreamReader(TextReader source)
         get
         {
             if (!_terminated || _failed || _usageContradiction || _pendingUsage == null) return null;
-            if (!_reportedUsage.HasCounts) return _pendingUsage;
+            if (!_reportedUsage.HasCounts) return _reportedCacheConflict
+                ? _pendingUsage with { CachedPromptTokens = null } : _pendingUsage;
             // Do not fill missing explicit provider counts with another
             // timing frame and present the combination as a provider total.
             var result = _pendingUsage with
@@ -87,13 +91,17 @@ public sealed class ChatReplyStreamReader(TextReader source)
         _pendingUsage = null;
         _reportedUsage = default;
         _reportedCacheCount = null;
+        _observedTimingCache = null;
+        _timingCacheConflict = false;
+        _hasExplicitCache = false;
         _reportedCacheConflict = false;
         _usageContradiction = false;
     }
 
     private void ObserveUsage(ChatTokenUsage? usage, ExplicitUsageSnapshot reported)
     {
-        if (usage == null && !reported.Invalid && !reported.HasCounts) return;
+        if (usage == null && !reported.Invalid && !reported.HasCounts
+            && !reported.CacheInvalid && !reported.TimingCache.HasValue) return;
         static bool Conflicts(int? old, int? current) => old is int a && current is int b && a != b;
         int? prompt = reported.Prompt ?? _reportedUsage.Prompt;
         int? completion = reported.Completion ?? _reportedUsage.Completion;
@@ -109,6 +117,16 @@ public sealed class ChatReplyStreamReader(TextReader source)
         }
 
         _reportedUsage = new(false, prompt, completion, total);
+        _timingCacheConflict |= Conflicts(_observedTimingCache, reported.TimingCache);
+        _observedTimingCache ??= reported.TimingCache;
+        _hasExplicitCache |= reported.ExplicitCache.HasValue;
+        int? explicitOrBoundCache = reported.ExplicitCache ?? _reportedCacheCount;
+        if (reported.CacheInvalid || (_hasExplicitCache
+            && (_timingCacheConflict || Conflicts(_observedTimingCache, explicitOrBoundCache))))
+        {
+            _reportedCacheCount = null;
+            _reportedCacheConflict = true;
+        }
         if (!_reportedCacheConflict && reported.Prompt is int declaredPrompt && usage?.CachedPromptTokens is int cache)
         {
             if (cache > declaredPrompt || Conflicts(_reportedCacheCount, cache))

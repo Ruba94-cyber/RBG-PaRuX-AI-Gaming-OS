@@ -13,7 +13,7 @@ public sealed record ChatTokenUsage
 {
     public int? PromptTokens { get; init; }
     public int? CompletionTokens { get; init; }
-    /// <summary>Prompt tokens served from the server's prompt cache (llama.cpp timings.cache_n).</summary>
+    /// <summary>Prompt cache tokens explicitly reported by the provider or by llama.cpp timings.</summary>
     public int? CachedPromptTokens { get; init; }
     public double? CompletionTokensPerSecond { get; init; }
     public double? PromptTokensPerSecond { get; init; }
@@ -24,7 +24,7 @@ public sealed record ChatTokenUsage
         || CompletionTokensPerSecond != null || PromptTokensPerSecond != null;
 }
 
-internal readonly record struct ExplicitUsageSnapshot(bool Invalid, int? Prompt, int? Completion, int? Total)
+internal readonly record struct ExplicitUsageSnapshot(bool Invalid, int? Prompt, int? Completion, int? Total, bool CacheInvalid = false, int? ExplicitCache = null, int? TimingCache = null)
 {
     internal bool HasCounts => Prompt.HasValue || Completion.HasValue || Total.HasValue;
 }
@@ -71,7 +71,7 @@ public static class ChatTokenUsageParser
         int? usagePrompt = null, usageCompletion = null;
         if (usage.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
         {
-            if (usage.ValueKind != JsonValueKind.Object || !HasUniqueProperties(usage)
+            if (usage.ValueKind != JsonValueKind.Object || !HasUniqueProperties(usage, except: "prompt_tokens_details")
                 || !TryReportedCount(usage, "prompt_tokens", out usagePrompt)
                 || !TryReportedCount(usage, "completion_tokens", out usageCompletion)
                 || !TryReportedCount(usage, "total_tokens", out int? total)
@@ -85,28 +85,42 @@ public static class ChatTokenUsageParser
             }
             reported = new(false, usagePrompt, usageCompletion, total);
         }
-        if (!TryUniqueProperty(root, "timings", out JsonElement timings)) return null;
+        var (explicitCache, cacheInvalid) = ReadExplicitCache(usage, usagePrompt);
+        bool explicitCacheObserved = explicitCache.HasValue || cacheInvalid;
+        bool timingsUsable = TryUniqueProperty(root, "timings", out JsonElement timings)
+            && (timings.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
+                || (timings.ValueKind == JsonValueKind.Object
+                    && HasUniqueProperties(timings, except: explicitCacheObserved ? "cache_n" : null)));
+        if (!timingsUsable && !explicitCacheObserved) return null;
+        if (!timingsUsable) cacheInvalid = true;
 
         int? timingsPrompt = null, timingsCompletion = null, cached = null;
         double? genSpeed = null, promptSpeed = null;
-        if (timings.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+        if (timingsUsable && timings.ValueKind == JsonValueKind.Object)
         {
-            if (timings.ValueKind != JsonValueKind.Object || !HasUniqueProperties(timings)) return null;
             int? promptN = ReadCount(timings, "prompt_n");
-            cached = ReadCount(timings, "cache_n");
+            if (explicitCacheObserved)
+            {
+                if (!TryUniqueProperty(timings, "cache_n", out _)
+                    || !TryReportedCount(timings, "cache_n", out cached)
+                    || (explicitCache is int stated && cached is int measured && stated != measured))
+                    cacheInvalid = true;
+            }
+            else cached = ReadCount(timings, "cache_n");
             // llama.cpp reports only the freshly evaluated prompt tokens in prompt_n; the cached prefix is separate.
-            if (promptN is int p && (long)p + (cached ?? 0) <= int.MaxValue)
+            if (!cacheInvalid && promptN is int p && (long)p + (cached ?? 0) <= int.MaxValue)
                 timingsPrompt = p + (cached ?? 0);
             timingsCompletion = ReadCount(timings, "predicted_n");
             genSpeed = ReadRate(timings, "predicted_per_second");
             promptSpeed = ReadRate(timings, "prompt_per_second");
         }
 
+        reported = reported with { CacheInvalid = cacheInvalid, ExplicitCache = explicitCache, TimingCache = cached };
         var result = new ChatTokenUsage
         {
             PromptTokens = usagePrompt ?? timingsPrompt,
             CompletionTokens = usageCompletion ?? timingsCompletion,
-            CachedPromptTokens = cached,
+            CachedPromptTokens = cacheInvalid ? null : explicitCache ?? cached,
             CompletionTokensPerSecond = genSpeed,
             PromptTokensPerSecond = promptSpeed
         };
@@ -135,11 +149,22 @@ public static class ChatTokenUsageParser
         return true;
     }
 
-    private static bool HasUniqueProperties(JsonElement obj)
+    private static (int? Count, bool Invalid) ReadExplicitCache(JsonElement usage, int? prompt)
+    {
+        if (usage.ValueKind != JsonValueKind.Object) return (null, false);
+        if (!TryUniqueProperty(usage, "prompt_tokens_details", out JsonElement details)) return (null, true);
+        if (details.ValueKind == JsonValueKind.Undefined) return (null, false);
+        if (details.ValueKind != JsonValueKind.Object || !HasUniqueProperties(details)
+            || !TryReportedCount(details, "cached_tokens", out int? cache)) return (null, true);
+        if (cache is null) return (null, false);
+        return prompt is int input && cache <= input ? (cache, false) : (null, true);
+    }
+
+    private static bool HasUniqueProperties(JsonElement obj, string? except = null)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonProperty property in obj.EnumerateObject())
-            if (!names.Add(property.Name)) return false;
+            if ((except is null || !property.NameEquals(except)) && !names.Add(property.Name)) return false;
         return true;
     }
 
