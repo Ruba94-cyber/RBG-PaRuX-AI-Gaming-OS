@@ -76,6 +76,10 @@ public sealed class RuntimeAcceleratorProfile
     public string InventorySource { get; set; } = "unavailable";
 }
 
+/// <summary>One source-tagged whole-adapter dedicated VRAM observation from Core, in MiB.
+/// It is not shared system RAM, a model allocation or proof of the active inference adapter.</summary>
+public sealed record RuntimeDedicatedVramUsage(int UsedMib, string Source);
+
 /// <summary>Additive JSON shape used by GET /api/v1/runtime/status. All original
 /// RuntimeManagerStatus fields stay at the root with the same names/meaning, while the new GPU
 /// inventory makes mixed/multi-GPU hardware observable without breaking older clients that ignore
@@ -87,6 +91,8 @@ public sealed class RuntimeManagerHardwareStatus
     public bool GpuDetected { get; set; }
     public int VramTotalMib { get; set; }
     public int? VramFreeMib { get; set; }
+    /// <summary>Optional dedicated usage observation even when no text runtime is resident. Null means unconfirmed.</summary>
+    public RuntimeDedicatedVramUsage? DedicatedVramUsage { get; set; }
     public long RamTotalBytes { get; set; }
     public long? RamAvailableBytes { get; set; }
     public double? CorporateSystemRamLimitPercent { get; set; }

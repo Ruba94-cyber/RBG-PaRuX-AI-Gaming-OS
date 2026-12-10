@@ -231,6 +231,10 @@ public sealed class RuntimeManagerService
         try { (result.VramFreeMib, usedMib, usedSource) = await ResolveDedicatedVramAsync(result, result.RamTotalBytes, ct).ConfigureAwait(false); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { result.VramFreeMib = null; } // a failed sample is unknown, never a guess
+        // The same attested sample is useful before model load and after unload;
+        // it is not a property of any text process or fitted model.
+        if (usedMib is >= 0 and int measured && usedSource is not null)
+            result.DedicatedVramUsage = new(measured, usedSource);
         if (textResident)
         {
             try

@@ -835,6 +835,8 @@ public sealed class RuntimeManagerStatus
     /// full card is 0. Consumers must treat null conservatively.
     /// </summary>
     public int? VramFreeMib { get; set; }
+    /// <summary>Optional measured whole-adapter dedicated usage, independent of text process residency.</summary>
+    public RuntimeDedicatedVramUsage? DedicatedVramUsage { get; set; }
     public long RamTotalBytes { get; set; }
     /// <summary>Live Windows available physical RAM. Null means no valid OS measurement.</summary>
     public long? RamAvailableBytes { get; set; }

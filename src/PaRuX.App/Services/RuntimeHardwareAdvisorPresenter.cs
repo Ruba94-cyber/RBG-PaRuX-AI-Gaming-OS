@@ -58,12 +58,20 @@ internal static class RuntimeHardwareAdvisorPresenter
             recommendations.Add(T("Hardware: GPU inventory is unavailable. GPU presence and the active inference backend are not confirmed.",
                 "Hardware: l’inventario GPU non è disponibile. La presenza di una GPU e il backend di inferenza attivo non sono confermati."));
 
-        if (hardware.TextLoad is { VramUsedMib: >= 0 and int used,
-            VramUsedSource: "nvidia-device-telemetry" or "windows-system-dedicated-usage" })
+        // Older Core only provided observed usage inside TextLoad. A present
+        // but untrusted new observation must not borrow the old nested value.
+        RuntimeDedicatedVramUsage? memory = hardware.DedicatedVramUsage;
+        if (memory is null && hardware.TextLoad is { VramUsedMib: int legacy, VramUsedSource: { } legacySource })
+            memory = new(legacy, legacySource);
+        if (!inventoryConflict && accelerator?.SharedMemoryPrimary != true &&
+            memory is { UsedMib: >= 0 and int used, Source: "nvidia-device-telemetry" or "windows-system-dedicated-usage" })
         {
             string amount = used.ToString("N0", culture);
-            recommendations.Add(T($"Memory: the latest sample observed {amount} MiB in use across one graphics adapter. This is not allocation by the text model and does not identify its active adapter.",
-                $"Memoria: l’ultimo campione ha rilevato {amount} MiB in uso su un adattatore grafico. Non è la memoria allocata dal modello di testo e non identifica il suo adattatore attivo."));
+            string source = memory.Source == "windows-system-dedicated-usage"
+                ? T("Windows dedicated-memory counter", "contatore Windows della memoria dedicata")
+                : T("NVIDIA device telemetry", "telemetria NVIDIA del dispositivo");
+            recommendations.Add(T($"Memory: the latest sample ({source}) observed {amount} MiB of dedicated VRAM in use across one graphics adapter. This is not shared RAM or allocation by the text model and does not identify its active adapter.",
+                $"Memoria: l’ultimo campione ({source}) ha rilevato {amount} MiB di VRAM dedicata in uso su un adattatore grafico. Non è RAM condivisa né memoria allocata dal modello di testo e non identifica il suo adattatore attivo."));
         }
 
         bool canRecommendGpuTuning = backend != null && !hardware.GamingActive && !hardware.GamingShutdownPending;

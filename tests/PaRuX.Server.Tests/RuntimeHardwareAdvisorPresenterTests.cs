@@ -146,6 +146,54 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
         Assert.Equal(shown, it.Contains("non identifica il suo adattatore attivo", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("windows-system-dedicated-usage", 0, "Windows dedicated-memory counter", "0 MiB")]
+    [InlineData("windows-system-dedicated-usage", 2480, "Windows dedicated-memory counter", "2,480 MiB")]
+    [InlineData("nvidia-device-telemetry", 1000, "NVIDIA device telemetry", "1,000 MiB")]
+    public void Attested_whole_adapter_usage_is_visible_even_while_text_is_not_resident(
+        string source, int used, string sourceLabel, string amount)
+    {
+        var hardware = NvidiaHardware();
+        hardware.TextLoad = null;
+        hardware.DedicatedVramUsage = new RuntimeDedicatedVramUsage(used, source);
+        string text = RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: false);
+        Assert.Contains(sourceLabel, text);
+        Assert.Contains(amount + " of dedicated VRAM", text);
+        Assert.Contains("not shared RAM or allocation by the text model", text);
+    }
+
+    [Fact]
+    public void Unknown_or_shared_or_inventory_conflicting_usage_cannot_borrow_an_old_measurement()
+    {
+        var hardware = NvidiaHardware();
+        hardware.TextLoad = new RuntimeTextLoadReport { VramUsedMib = 1024, VramUsedSource = "nvidia-device-telemetry" };
+        hardware.DedicatedVramUsage = new RuntimeDedicatedVramUsage(35, "stale-estimate");
+        Assert.DoesNotContain("of dedicated VRAM in use", RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: false));
+        hardware.DedicatedVramUsage = new RuntimeDedicatedVramUsage(0, "windows-system-dedicated-usage");
+        hardware.AcceleratorProfile!.SharedMemoryPrimary = true;
+        Assert.DoesNotContain("of dedicated VRAM in use", RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: false));
+        hardware.AcceleratorProfile.SharedMemoryPrimary = false;
+        hardware.GpuAdapters.Clear();
+        Assert.DoesNotContain("of dedicated VRAM in use", RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: false));
+    }
+
+    [Fact]
+    public void Root_status_carries_the_same_bounded_observation_before_the_residency_branch()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string server = Path.Combine(root.FullName, "src", "PaRuX.Server");
+        string logic = File.ReadAllText(Path.Combine(server, "RuntimeManagerService.cs"));
+        int sample = logic.IndexOf("result.DedicatedVramUsage = new(measured, usedSource);", StringComparison.Ordinal);
+        int resident = logic.IndexOf("if (textResident)", sample, StringComparison.Ordinal);
+        Assert.True(sample >= 0 && resident > sample);
+        Assert.Contains("if (usedMib is >= 0 and int measured && usedSource is not null)", logic);
+        string endpoint = File.ReadAllText(Path.Combine(server, "RuntimeHardwareEndpointExtensions.cs"));
+        Assert.Contains("DedicatedVramUsage = shaped.DedicatedVramUsage", endpoint);
+        Assert.Contains("DedicatedVramUsage = status.DedicatedVramUsage", endpoint);
+    }
+
     [Fact]
     public void Historical_speed_does_not_claim_current_gpu_use_or_a_best_fit()
     {

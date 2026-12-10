@@ -1,3 +1,8 @@
+## 2026-12-10 -- Expose dedicated VRAM observations when the text engine is idle
+
+- This commit (base `ff0c060`) carries the existing dedicated VRAM sample independently of the text process, without adding GPU reads or changing model routing. The presenter identifies the measurement source and whole-adapter scope, including a real reported zero, and suppresses conflicting or untrusted values.
+- Twenty-four named managed checks (five new) and seven plan contracts passed. Core sources parsed. Native AMD/Intel counters, endpoint, app UI and physical load measurements: NOT RUN.
+
 ## 2026-12-10 -- Hide stale Android workflow steps after a failed matching refresh
 
 - This commit (base `f552a59`) makes Android PC Studio distinguish explicit queue confirmation from reading current task statuses. A transient matching failure hides stale steps without requeuing; a definitive denial retires only the exact affected receipt, not a later replacement.
