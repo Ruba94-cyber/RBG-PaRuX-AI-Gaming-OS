@@ -262,6 +262,139 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
     }
 
     [Theory]
+    [InlineData("speech", true, true)]
+    [InlineData("3d", true, true)]
+    [InlineData("speech", true, false)]
+    [InlineData("3d", true, false)]
+    [InlineData("speech", false, true)]
+    [InlineData("3d", false, true)]
+    public async Task Queued_package_setup_keeps_its_original_guided_Internet_epoch(
+        string target, bool guided, bool revokeWhileQueued)
+    {
+        InternetSettingsService internet = new(_dir);
+        internet.SetEnabled(true);
+        var holdImage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int installs = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(), internet: internet)
+        {
+            PlanOverride = (type, _) => type == "image" ? GuidedCheckpointFixture(type)
+                : PackagePlan(type, installed: Volatile.Read(ref installs) != 0),
+            StepOverride = async (step, type, ct) =>
+            {
+                if (type == "image")
+                {
+                    await holdImage.Task.WaitAsync(ct);
+                    return;
+                }
+                Assert.Equal(PackageStep(target), step.Id);
+                Assert.False(ct.IsCancellationRequested);
+                Interlocked.Increment(ref installs);
+            }
+        };
+
+        service.Start("image");
+        try
+        {
+            Assert.Null(service.GetStatus(target, discover: true).CheckpointOffer);
+            Assert.Equal("queued", service.Start(target, discover: guided).State);
+            if (revokeWhileQueued)
+            {
+                internet.SetEnabled(false);
+                internet.SetEnabled(true);
+            }
+        }
+        finally { holdImage.TrySetResult(); }
+        await WaitForSetupDrainAsync(service);
+
+        bool refused = guided && revokeWhileQueued;
+        Assert.Equal(refused ? 0 : 1, Volatile.Read(ref installs));
+        MediaSetupStatus status = service.GetStatus(target, discover: guided);
+        if (refused)
+        {
+            Assert.Equal("failed", status.State);
+            Assert.Contains("Internet permission changed", status.Message);
+        }
+        else Assert.Equal(target == "speech" ? "completed" : "idle", status.State);
+    }
+
+    [Theory]
+    [InlineData("speech")]
+    [InlineData("3d")]
+    public async Task Revoking_Internet_cancels_the_exact_guided_package_step_token(string target)
+    {
+        InternetSettingsService internet = new(_dir);
+        internet.SetEnabled(true);
+        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(), internet: internet)
+        {
+            PlanOverride = (type, _) => PackagePlan(type, installed: false),
+            StepOverride = async (step, _, ct) =>
+            {
+                Assert.Equal(PackageStep(target), step.Id);
+                entered.TrySetResult(ct);
+                await release.Task.WaitAsync(ct);
+            }
+        };
+
+        service.Start(target, discover: true);
+        try
+        {
+            CancellationToken actual = await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            internet.SetEnabled(false);
+            internet.SetEnabled(true);
+            Assert.True(actual.IsCancellationRequested);
+        }
+        finally { release.TrySetResult(); }
+        await WaitForSetupDrainAsync(service);
+        var status = service.GetStatus(target, discover: true);
+        Assert.Equal("failed", status.State);
+        Assert.Contains("Internet permission changed", status.Message);
+    }
+
+    [Fact]
+    public async Task Queued_local_depth_verification_is_independent_of_the_Internet_epoch()
+    {
+        InternetSettingsService internet = new(_dir);
+        internet.SetEnabled(true);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int verified = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(), internet: internet)
+        {
+            PlanOverride = (type, _) => type == "image" ? GuidedCheckpointFixture(type) : PackagePlan(type, installed: true),
+            StepOverride = async (step, type, ct) =>
+            {
+                if (type == "image") await release.Task.WaitAsync(ct);
+                else
+                {
+                    Assert.Equal(MediaSetupPlanner.ThreedDepthStepId, step.Id);
+                    Assert.False(internet.GetEnabled());
+                    Assert.False(ct.IsCancellationRequested);
+                    Interlocked.Increment(ref verified);
+                }
+            }
+        };
+
+        service.Start("image");
+        try
+        {
+            Assert.Equal("queued", service.Start("3d", discover: true, verifyOnly: true).State);
+            internet.SetEnabled(false);
+        }
+        finally { release.TrySetResult(); }
+        await WaitForSetupDrainAsync(service);
+        Assert.Equal(1, Volatile.Read(ref verified));
+        Assert.True(service.GetStatus("3d", discover: true).Ready);
+    }
+
+    private static MediaSetupPlan PackagePlan(string type, bool installed) => type == "speech"
+        ? MediaSetupPlanner.PlanSpeech(installed, installed)
+        : MediaSetupPlanner.PlanThreed(installed, new string('a', 64));
+
+    private static string PackageStep(string type) => type == "speech"
+        ? MediaSetupPlanner.SpeechStepId : MediaSetupPlanner.ThreedStepId;
+
+    [Theory]
     [InlineData("image", false)]
     [InlineData("edit", false)]
     [InlineData("video", false)]

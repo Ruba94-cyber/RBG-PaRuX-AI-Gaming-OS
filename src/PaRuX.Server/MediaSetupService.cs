@@ -302,7 +302,7 @@ public sealed class MediaSetupService
     {
         type = NormalizeType(type);
         // Retain the permission from admission, even when this request waits behind another setup.
-        CancellationToken epoch = discover && !verifyOnly && (SharesComfyUi(type) || type == "cutout")
+        CancellationToken epoch = discover && !verifyOnly && (SharesComfyUi(type) || type is "cutout" or "speech" or "3d")
             ? _internet.SwitchOffToken : CancellationToken.None;
         MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discover) : null;
         var request = new SetupRequest(type, discover, checkpointOffer, verifyOnly, epoch,

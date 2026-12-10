@@ -1,3 +1,15 @@
+## 2026-12-10 -- Keep the original Internet permission for guided Speech and 3D setup
+
+- This commit (base `9fe71e56`) applies the existing
+  queued acquisition epoch checks to guided Speech and 3D.
+  Internet OFF then ON cannot revive the stale guided request.
+  The linked step cancellation, offline local verification,
+  non-guided setup and direct runtime authority are unchanged.
+- 89 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts. Sixteen linked
+  queue fixtures and two C# syntax parses passed. No runtime,
+  package download, model or native media acceptance was run.
+
 ## 2026-12-10 -- Project exact local JavaScript imports and re-exports
 
 - This commit (base `2a3b84a1`) adds bounded AST topology
