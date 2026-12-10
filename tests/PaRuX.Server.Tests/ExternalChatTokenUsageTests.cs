@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using PaRuX.Intelligence;
 using PaRuX.Server;
 using Xunit;
@@ -124,6 +125,54 @@ public sealed class ExternalChatTokenUsageTests
         Assert.Throws<SseLineTooLongException>(() => many.AcceptTerminatedLine("data"));
     }
 
+    [Theory]
+    [InlineData("\"chatcmpl-exact\"", "\"chatcmpl-exact\"", true)]
+    [InlineData("\"chatcmpl-exact\"", "\"chatcmpl-another\"", false)]
+    [InlineData("\"chatcmpl-exact\"", "\"Chatcmpl-exact\"", false)]
+    [InlineData("\"chatcmpl-exact\"", null, false)]
+    [InlineData(null, "\"chatcmpl-exact\"", false)]
+    [InlineData(null, null, true)]
+    [InlineData("17", "17", false)]
+    [InlineData("null", "null", false)]
+    [InlineData("\"\"", "\"\"", false)]
+    [InlineData("\"chatcmpl exact\"", "\"chatcmpl exact\"", false)]
+    [InlineData("\"chatcmpl\\uD800\"", "\"chatcmpl\\uD800\"", false)]
+    public void External_usage_is_bound_to_the_same_optional_completion_id(
+        string? replyId, string? usageId, bool allows)
+    {
+        var identity = new ExternalChatUsageIdentity();
+        var dispatch = new ExternalChatSseDispatch();
+        Observe("""{"choices":[{"delta":{"content":"visible"}}]""", replyId, false);
+        Observe("""{"choices":[{"finish_reason":"stop"}]""", replyId, false);
+        Observe("""{"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":3,"total_tokens":27}""", usageId, true);
+
+        // The SSE sentinel is not a JSON frame and does not need a provider ID.
+        Assert.Null(dispatch.AcceptTerminatedLine("data: [DONE]"));
+        Assert.Equal("[DONE]", dispatch.AcceptTerminatedLine(string.Empty));
+        Assert.Equal(allows, identity.CanPublish);
+
+        void Observe(string partialJson, string? id, bool isUsage)
+        {
+            string complete = partialJson + (id is null ? "" : ",\"id\":" + id) + "}";
+            Assert.Null(dispatch.AcceptTerminatedLine("data: " + complete));
+            string message = Assert.IsType<string>(dispatch.AcceptTerminatedLine(string.Empty));
+            identity.Observe(Assert.IsType<JsonObject>(JsonNode.Parse(message)), isUsage);
+            if (isUsage) Assert.Equal(24, ExternalChatTokenUsage.ReadFinalReport(message)?.Prompt);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"choices":[{"finish_reason":"stop"}],"id":"chatcmpl-other"}""")]
+    [InlineData("""{"choices":[{"finish_reason":"stop"}]}""")]
+    public void A_later_conflicting_or_missing_reply_id_invalidates_usage_even_if_report_matches_the_first(string end)
+    {
+        var identity = new ExternalChatUsageIdentity();
+        identity.Observe(JsonNode.Parse("""{"choices":[{"delta":{"content":"visible"}}],"id":"chatcmpl-exact"}""")!.AsObject(), false);
+        identity.Observe(JsonNode.Parse(end)!.AsObject(), false);
+        identity.Observe(JsonNode.Parse("""{"choices":[],"id":"chatcmpl-exact","usage":{}}""")!.AsObject(), true);
+        Assert.False(identity.CanPublish);
+    }
+
     [Fact]
     public void External_stream_wires_only_its_validated_final_report_to_the_bridge()
     {
@@ -133,7 +182,8 @@ public sealed class ExternalChatTokenUsageTests
         string server = Path.Combine(root.FullName, "src", "PaRuX.Server");
         string provider = File.ReadAllText(Path.Combine(server, "OpenAiCompatibleProviderService.cs"));
         Assert.Contains("dispatch.AcceptTerminatedLine(line)", provider, StringComparison.Ordinal);
-        Assert.Contains("streamAccountingConsistent &= !dispatch.HasPendingMessage", provider, StringComparison.Ordinal);
+        Assert.Contains("streamAccountingConsistent &= !dispatch.HasPendingMessage && usageIdentity.CanPublish", provider, StringComparison.Ordinal);
+        Assert.Contains("streamAccountingConsistent &= usageIdentity.CanPublish", provider, StringComparison.Ordinal);
         Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data)", provider, StringComparison.Ordinal);
         Assert.Contains("ExternalUsage = streamAccountingConsistent ? usage : null", provider, StringComparison.Ordinal);
         string bridge = File.ReadAllText(Path.Combine(server, "LocalInferenceChatBridge.cs"));

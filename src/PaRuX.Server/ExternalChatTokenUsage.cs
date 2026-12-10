@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.Json;
 
 namespace PaRuX.Server;
@@ -50,4 +51,56 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
             usage["prompt_tokens_details"] = new { cached_tokens = count };
         return "data: " + JsonSerializer.Serialize(new { choices = Array.Empty<object>(), usage }) + "\n\n";
     }
+}
+
+/// <summary>Bind an optional provider completion ID within this one dispatched response stream.
+/// Entirely ID-less streams retain their transport-bound accounting; mixed identity cannot certify usage.</summary>
+internal sealed class ExternalChatUsageIdentity
+{
+    private const int MaximumIdCharacters = 256;
+    private string? _replyId;
+    private string? _usageId;
+    private bool _replyFrameWithoutId;
+    private bool _invalidId;
+
+    internal void Observe(JsonObject frame, bool usageReport)
+    {
+        if (_invalidId || (!usageReport && frame["choices"] is not JsonArray { Count: > 0 }))
+            return;
+        if (!frame.TryGetPropertyValue("id", out JsonNode? property))
+        {
+            if (!usageReport) _replyFrameWithoutId = true;
+            return;
+        }
+
+        try
+        {
+            if (property is not JsonValue value || !value.TryGetValue(out string? id)
+                || id is not { Length: > 0 and <= MaximumIdCharacters }
+                || id.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            {
+                _invalidId = true;
+                return;
+            }
+
+            if (usageReport)
+            {
+                if (_usageId is not null && _usageId != id) _invalidId = true;
+                _usageId = id;
+            }
+            else
+            {
+                if (_replyId is not null && _replyId != id) _invalidId = true;
+                _replyId = id;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // An unusable provider ID is accounting failure, not a visible answer failure.
+            _invalidId = true;
+        }
+    }
+
+    internal bool CanPublish => !_invalidId && (_replyId is null && _usageId is null
+        || (!_replyFrameWithoutId && _replyId is not null && _replyId == _usageId));
 }

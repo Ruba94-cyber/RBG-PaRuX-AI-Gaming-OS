@@ -646,6 +646,7 @@ public sealed class OpenAiCompatibleProviderService
             bool usageSeen = false;
             bool streamAccountingConsistent = true;
             ExternalChatTokenUsage? usage = null;
+            var usageIdentity = new ExternalChatUsageIdentity();
             while (true)
             {
                 BoundedSseLineReader.SseLine? frame;
@@ -703,6 +704,7 @@ public sealed class OpenAiCompatibleProviderService
                 if (string.IsNullOrWhiteSpace(data)) continue;
                 if (data == "[DONE]")
                 {
+                    streamAccountingConsistent &= usageIdentity.CanPublish;
                     yield return new LocalInferenceChunk(null, null, true) { ExternalUsage = streamAccountingConsistent ? usage : null };
                     yield break;
                 }
@@ -731,7 +733,9 @@ public sealed class OpenAiCompatibleProviderService
                     yield break;
                 }
 
-                if (chunk["choices"] is JsonArray { Count: 0 } && chunk.ContainsKey("usage"))
+                bool isUsageReport = chunk["choices"] is JsonArray { Count: 0 } && chunk.ContainsKey("usage");
+                usageIdentity.Observe(chunk, isUsageReport);
+                if (isUsageReport)
                 {
                     // A usage-only terminal frame is advisory until normal completion.
                     // Ambiguous repeated or malformed reports must not become exact counts.
@@ -764,7 +768,7 @@ public sealed class OpenAiCompatibleProviderService
             // finish reason was seen; otherwise the answer was cut off and must not be shown as finished.
             // Do not certify a completed reply's accounting if an undispatched
             // message remains: it may have changed output or reported usage.
-            streamAccountingConsistent &= !dispatch.HasPendingMessage;
+            streamAccountingConsistent &= !dispatch.HasPendingMessage && usageIdentity.CanPublish;
             yield return finished
                 ? new LocalInferenceChunk(null, null, true) { ExternalUsage = streamAccountingConsistent ? usage : null }
                 : new LocalInferenceChunk(null, null, false, target.DisplayName + " ended the answer before finishing it.");

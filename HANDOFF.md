@@ -1,3 +1,13 @@
+## 2026-12-10 -- Bind external streamed token usage to the exact reported completion
+
+- This commit (base `9c79dbe`) requires the same optional
+  provider completion ID on the reply frames and final usage
+  report. Unverified accounting is omitted without changing text
+  or completion behavior. Entirely ID-less legacy streams retain
+  the existing checks. This is not independent proof of usage.
+- Fifteen named direct framing and identity cases and seven plan
+  contracts passed. Real provider, Windows and MCP: NOT RUN.
+
 ## 2026-12-10 -- Honor exact no-truncation requests for modern Ollama embeddings
 
 - This commit (base `2eda6c4`) aligns the modern local Ollama
