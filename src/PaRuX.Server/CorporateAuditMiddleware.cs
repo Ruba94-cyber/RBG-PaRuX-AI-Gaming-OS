@@ -46,6 +46,10 @@ internal static class CorporateAuditMiddleware
         ["PUT /api/v2/semantic-index/repositories"] = "semantic_index.repository.register.request",
         ["DELETE /api/v2/semantic-index/repositories/{alias}"] = "semantic_index.repository.unregister.request",
         ["POST /api/v2/semantic-index/sync"] = "semantic_index.sync.request",
+        // Owner-only managed model controls. The audit never receives local filenames or aliases.
+        ["POST /api/v1/models/library/import"] = "model.library.import.request",
+        ["DELETE /api/v1/models/library/{fileName}"] = "model.library.delete.request",
+        ["POST /api/v1/models/library/{fileName}/alias"] = "model.library.alias.request",
         ["POST /api/v1/ai/backends/remote-policy"] = "provider.remote.policy",
         ["POST /api/v1/ai/backends/cloud-fallback"] = "provider.cloud.set",
         ["DELETE /api/v1/ai/backends/cloud-fallback"] = "provider.cloud.delete",

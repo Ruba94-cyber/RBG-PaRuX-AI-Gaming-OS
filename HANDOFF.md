@@ -1,3 +1,18 @@
+## 2026-12-10 -- Audit Corporate model library changes without model identifiers
+
+- This commit (base `7ff81687`) adds the three exact
+  existing desktop-owner routes for managed model import,
+  deletion and alias changes to Corporate's semantic audit.
+  The audit records a fixed action, existing pseudonymous actor
+  and HTTP outcome. It does not record filenames, aliases,
+  local paths or other request/response data. Authorization,
+  operation behavior and audit coverage for reads are unchanged.
+- 86 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Isolated TestServer fixtures
+  exercised synthetic import/alias, refused delete, unauthenticated
+  and read exclusions, and Corporate versus Standard. The native
+  Corporate environment and independent audit anchor are NOT RUN.
+
 ## 2026-12-10 -- Confirm an accepted Android Stop with bounded read-only checks
 
 - This commit (base `623f71e5`) leaves a requested Stop

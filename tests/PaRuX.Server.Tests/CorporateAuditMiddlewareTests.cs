@@ -276,6 +276,112 @@ public sealed class CorporateAuditMiddlewareTests
         }
     }
 
+    [Theory]
+    [InlineData("POST", "/api/v1/models/library/import", "import", 200, "success http=200")]
+    [InlineData("DELETE", "/api/v1/models/library/{fileName}", "delete", 403, "denied http=403")]
+    [InlineData("POST", "/api/v1/models/library/{fileName}/alias", "alias", 404, "rejected http=404")]
+    public async Task Model_library_audit_never_records_identifying_request_data(
+        string method, string route, string action, int status, string outcome)
+    {
+        const string principal = "device:private-fixture";
+        var ctx = Context(method, route, principal);
+        ctx.Request.RouteValues["fileName"] = "private-model.gguf";
+        var entries = new List<(string Action, string Actor, string Detail)>();
+
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return c.Response.WriteAsync("private local alias and source path");
+        }, (a, s, d) => entries.Add((a, s, d)));
+
+        Assert.Equal(("http.model.library." + action + ".request", CorporateAuditMiddleware.Actor(principal), outcome),
+            Assert.Single(entries));
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v1/models/library")]
+    [InlineData("GET", "/api/v1/models/library/split-sets")]
+    [InlineData("POST", "/api/v1/models/downloads")]
+    [InlineData("POST", "/api/v1/models/library/{fileName}/alias/preview")]
+    public void Model_library_reads_and_unreviewed_routes_are_not_audited(string method, string route)
+    {
+        Assert.Null(CorporateAuditMiddleware.ActionFor(method, route));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_corporate_http_pipeline_audits_model_library_controls(bool corporate)
+    {
+        string? originalMode = Environment.GetEnvironmentVariable(CorporateMode.EnvironmentVariable);
+        string root = Directory.CreateTempSubdirectory("parux-audit-model-").FullName;
+        const string library = "/api/v1/models/library";
+        const string managedName = "synthetic-managed.gguf";
+        try
+        {
+            Environment.SetEnvironmentVariable(CorporateMode.EnvironmentVariable, corporate ? "1" : null);
+            string models = Path.Combine(root, "library");
+            string source = Path.Combine(root, "synthetic-source.gguf");
+            byte[] bytes = new byte[64 * 1024];
+            "GGUF"u8.CopyTo(bytes);
+            await File.WriteAllBytesAsync(source, bytes);
+            using var modelScope = ModelDownloadService.UseModelsDirectoryForTests(models);
+            using var factory = new ApiSecurityTests.PaRuXFactory();
+            // The production model-root test seam is AsyncLocal: carry it into the in-process request.
+            factory.Server.PreserveExecutionContext = true;
+            using HttpClient client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add(PaRuXHeaders.Token, factory.Services.GetRequiredService<ServerState>().Token);
+            var audit = new AuditLogService();
+            int previousCount = audit.ReviewRecent().Verification.Entries;
+
+            using var imported = await client.PostAsJsonAsync(library + "/import",
+                new ImportManagedModelRequest { SourcePath = source, FileName = managedName });
+            Assert.Equal(HttpStatusCode.OK, imported.StatusCode);
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(Path.Combine(models, managedName)));
+            using var aliased = await client.PostAsJsonAsync(library + "/" + managedName + "/alias",
+                new SetManagedModelAliasRequest { Alias = "synthetic alias" });
+            Assert.Equal(HttpStatusCode.OK, aliased.StatusCode);
+            using var listed = await client.GetAsync(library);
+            Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+            using var refused = await client.DeleteAsync(library + "/absent-fixture.gguf");
+            Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+            using var anonymous = factory.CreateClient();
+            using var unauthenticated = await anonymous.DeleteAsync(library + "/" + managedName);
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(source));
+            Assert.True(File.Exists(Path.Combine(models, managedName)));
+
+            AuditReviewedSnapshot snapshot = audit.ReviewRecent();
+            Assert.True(snapshot.Verification.Intact);
+            var entries = snapshot.Recent
+                .Where(entry => entry.Sequence > previousCount &&
+                    entry.Action.StartsWith("http.model.library.", StringComparison.Ordinal))
+                .OrderBy(entry => entry.Sequence)
+                .Select(entry => (entry.Action, entry.Subject, entry.Detail))
+                .ToArray();
+
+            if (corporate)
+            {
+                Assert.Equal(new[]
+                {
+                    ("http.model.library.import.request", "desktop", "success http=200"),
+                    ("http.model.library.alias.request", "desktop", "success http=200"),
+                    ("http.model.library.delete.request", "desktop", "rejected http=404"),
+                }, entries);
+            }
+            else
+            {
+                Assert.Empty(entries);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(CorporateMode.EnvironmentVariable, originalMode);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Exception_and_cancellation_are_recorded_without_exception_message()
     {
