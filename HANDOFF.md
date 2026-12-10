@@ -1,3 +1,13 @@
+## 2026-12-10 -- Insert a new scene before an exact storyboard scene in normal Chat
+
+- This commit (base `ce28f0a`) adds explicit bilingual placement
+  within the same active storyboard. It records one local insertion
+  bound to the exact character, board activation and anchor revision,
+  without changing other scene records or opening any media.
+- Fifteen named insertion cases, seventeen adjacent lifecycle and
+  resume checks and seven plan contracts passed; ChatSession syntax
+  parsed. WinUI interactions and native video generation: NOT RUN.
+
 ## 2026-12-10 -- Prepare a separate passive acceptance lane for Playnite with a connected TV
 
 - This commit (base `3a6e5aa`) separates the observational

@@ -79,6 +79,10 @@ namespace PaRuX.Models
         public string? CharacterStoryMoveId { get; set; }
         public StorySceneSwapReceipt? CharacterStorySwap { get; set; }
 
+        /// <summary>The reviewed anchor position and revision for an atomic storyboard insertion.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public StorySceneInsertionReceipt? CharacterStoryInsertion { get; set; }
+
         /// <summary>Exact previous full revision explicitly retaining its still lineage after a motion-only edit.</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? CharacterStoryStillParentRevisionId { get; set; }
@@ -267,6 +271,7 @@ namespace PaRuX.Models
             }
         }
     }
+    public sealed record StorySceneInsertionReceipt(int Position, string AnchorRevision);
     public sealed record StorySceneSwapReceipt(int FirstPosition, int SecondPosition,
         string FirstRevision, string SecondSceneId, string SecondRevision);
 }

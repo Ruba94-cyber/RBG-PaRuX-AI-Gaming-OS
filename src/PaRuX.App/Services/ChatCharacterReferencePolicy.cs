@@ -30,6 +30,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string StoryClose = "story-close";
     internal const string StoryReopen = "story-reopen";
     internal const string StoryRename = "story-rename";
+    internal const string StoryInsert = "story-insert";
     internal const string StoryScene = "story-scene";
     internal const string StoryEdit = "story-edit";
     internal const string StoryMove = "story-move";
@@ -101,6 +102,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryNarrationTrimFollowUp(trimmed) is { } trimNarration) return (Story, trimNarration);
         if (TryNarrationRangeFollowUp(trimmed) is { } rangeNarration) return (Story, rangeNarration);
         if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
+        if (TryStoryboardInsertFollowUp(trimmed) is { } insert) return (Story, insert);
         if (TryStoryboardDuplicateFollowUp(trimmed) is { } duplicate) return (Story, duplicate);
         if (TryStoryboardSceneTitleFollowUp(trimmed) is { } sceneTitle) return (Story, sceneTitle);
         if (TrySceneSwapFollowUp(trimmed) is { } swap) return (Story, swap);
@@ -372,6 +374,21 @@ internal static class ChatCharacterReferencePolicy
         return IsStoryboardRenameTitle(title) ? "rename " + title : "invalid";
     }
 
+    private static readonly Regex SceneInsertFollowUp = new(
+        @"^(?:insert before storyboard scene (?<number>[0-9]{1,2})|inserisci prima della scena (?<number>[0-9]{1,2}) dello storyboard):(?<fields>.*)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+    private static string? TryStoryboardInsertFollowUp(string text)
+    {
+        if (text.Length > 2400) return null;
+        Match match = SceneInsertFollowUp.Match(text);
+        if (!match.Success) return null;
+        string fields = match.Groups["fields"].Value.Trim();
+        return !text.Any(char.IsControl) && TrySceneNumber(match.Groups["number"].Value, out int position)
+            && ParseScene("pending", fields) != null
+            ? FormattableString.Invariant($"insert {position} {fields}") : "invalid";
+    }
+
     private static readonly Regex SceneTitleFollowUp = new(
         @"^(?:rename storyboard scene (?<number>[0-9]{1,2})|rinomina la scena (?<number>[0-9]{1,2}) dello storyboard):(?<title>.*)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
@@ -516,10 +533,10 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or PinSet or UseSetReference or Clear or Edit or Notice or Render or Video or VideoRender
-            or StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
+            or StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
+        message.CharacterReferenceAction is StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear || message.CharacterStorySceneId != null;
 
     internal static bool IsOwnedBy(Conversation chat, ChatMessage message) =>
         !string.IsNullOrEmpty(chat.Id) && string.Equals(chat.Id, message.CharacterReferenceOwnerId, StringComparison.Ordinal);
@@ -744,6 +761,13 @@ internal static class ChatCharacterReferencePolicy
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
         if (command == "rename" && !input.Any(char.IsControl) && IsStoryboardRenameTitle(value))
             return new(command, value);
+        if (command == "insert")
+        {
+            string[] args = value.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            return !input.Any(char.IsControl) && args.Length == 2 && TrySceneNumber(args[0], out int position)
+                && ParseScene("pending", args[1].Trim()) != null
+                ? new("insert", args[1].Trim(), position) : new("invalid", string.Empty);
+        }
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
         if (command == "duplicate" && !input.Any(char.IsControl) && TrySceneNumber(value, out int duplicate))
             return new(command, string.Empty, duplicate);
@@ -911,6 +935,25 @@ internal static class ChatCharacterReferencePolicy
                     removed = null;
                     moved = null;
                 }
+            }
+            if (message.CharacterReferenceAction == StoryInsert)
+            {
+                if (LocalStoryboardRenderArchive.IsCanonicalId(scopeId) && message.CharacterStoryScopeId == scopeId
+                    && message.CharacterStoryLifecycleParentId == (reopenedBy ?? scopeId)
+                    && string.Equals(message.CharacterReferenceDigest, pinDigest, StringComparison.OrdinalIgnoreCase)
+                    && message.CharacterStoryInsertion is { } insertion
+                    && insertion.Position >= 1 && insertion.Position <= scenes.Count && scenes.Count < MaximumScenes
+                    && scenes[insertion.Position - 1] is { } anchor && anchor.Id == message.CharacterStorySceneId
+                    && anchor.RevisionId == insertion.AnchorRevision && LocalStoryboardRenderArchive.IsCanonicalId(anchor.Id)
+                    && LocalStoryboardRenderArchive.IsCanonicalId(anchor.RevisionId)
+                    && LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId) && !lifecycleIds.Contains(message.MessageId!)
+                    && ParseScene(message.MessageId!, message.Content) is { } inserted && ids.Add(message.MessageId!))
+                {
+                    scenes.Insert(insertion.Position - 1, inserted);
+                    removed = null;
+                    moved = null;
+                }
+                continue;
             }
             if (message.CharacterReferenceAction == StoryRestore)
             {
@@ -1235,6 +1278,19 @@ internal static class ChatCharacterReferencePolicy
 
     internal enum SceneDuplicateAdmission { Allowed, ChangedBoard, Busy, HasResume, MissingScene, FullBoard }
 
+    internal static (SceneDuplicateAdmission Admission, Scene? Anchor) PrepareSceneInsertion(Conversation chat,
+        Storyboard board, int position, string fields, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
+    {
+        var admission = AdmitSceneCopyOrTitleChange(chat, board, position, pin, digest, resume);
+        if (admission != SceneDuplicateAdmission.Allowed) return (admission, null);
+        if (board.Scenes.Count >= MaximumScenes) return (SceneDuplicateAdmission.FullBoard, null);
+        Scene anchor = board.Scenes[position - 1];
+        if (!LocalStoryboardRenderArchive.IsCanonicalId(anchor.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(anchor.RevisionId)
+            || !IsDigest(digest) || !string.Equals(LastPin(chat)?.CharacterReferenceDigest, digest, StringComparison.OrdinalIgnoreCase)
+            || ParseScene("pending", fields) is null) return (SceneDuplicateAdmission.ChangedBoard, null);
+        return (SceneDuplicateAdmission.Allowed, anchor);
+    }
+
     internal static (SceneDuplicateAdmission Admission, string? Fields) PrepareSceneDuplicate(Conversation chat,
         Storyboard board, int number, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
     {
@@ -1292,7 +1348,7 @@ internal static class ChatCharacterReferencePolicy
         // Render identity intentionally ignores titles. These commands also require the
         // exact visible board before choosing a numbered scene or preserving its prompts.
         Storyboard? current = ReadStoryboard(chat);
-        if (current is null || current.ScopeId != board.ScopeId || current.Title != board.Title
+        if (current is null || current.ScopeId != board.ScopeId || current.ReopenedById != board.ReopenedById || current.Title != board.Title
             || !current.Scenes.SequenceEqual(board.Scenes))
             return SceneDuplicateAdmission.ChangedBoard;
         return number >= 1 && number <= current.Scenes.Count
