@@ -57,6 +57,19 @@ function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $afte
     return $peak
 }
 
+function Test-PostReleaseVramSample($releaseStamp, [string]$adapterIdentity, [int]$adapterTotal, $before, $gpu, $after) {
+    if ($null -eq $before -or $null -eq $after -or $null -eq $gpu -or
+        $gpu.identity -cne $adapterIdentity -or $gpu.total -ne $adapterTotal) { return $false }
+
+    # A terminal result is not owned by a later transition, even if its memory fits.
+    foreach ($status in @($before, $after)) {
+        if ($status.state -cne 'released' -or -not (Test-ExactIdleStamp $releaseStamp $status.atUtc) -or
+            $status.assistantUnloaded -isnot [bool] -or -not $status.assistantUnloaded -or
+            $status.cachedModelsReleased -isnot [bool] -or -not $status.cachedModelsReleased) { return $false }
+    }
+    return $true
+}
+
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     Complete-Observation 'NOT RUN' 'native-windows-required' 2
 }
@@ -246,9 +259,10 @@ try {
     if ($elapsed -lt 590) { Complete-Observation 'FAIL' 'release-observed-before-shared-timeout' 1 $sample }
     $releasedStamp = $state.atUtc
     $after = @(for ($i = 0; $i -lt 3; $i++) {
-        $state = Read-IdleStatus
+        $stateBefore = Read-IdleStatus
         $gpu = Read-Vram
-        if ($state.state -cne 'released' -or -not (Test-ExactIdleStamp $releasedStamp $state.atUtc) -or $gpu.identity -cne $device -or $gpu.total -ne $total) {
+        $stateAfter = Read-IdleStatus
+        if (-not (Test-PostReleaseVramSample $releasedStamp $device $total $stateBefore $gpu $stateAfter)) {
             Complete-Observation 'NOT RUN' 'post-release-observation-interrupted' 2 $sample
         }
         $gpu.used

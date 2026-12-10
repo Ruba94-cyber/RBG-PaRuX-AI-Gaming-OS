@@ -6,7 +6,7 @@ $tokens = $null; $errors = $null
 $path = Join-Path $PSScriptRoot 'watch-media-assistant-idle.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Watcher syntax error: $errors" }
-foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-ObservedBusyPeak')) {
+foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-ObservedBusyPeak', 'Test-PostReleaseVramSample')) {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -20,6 +20,7 @@ function State([string]$name, $stamp = $null) {
 $count = 0
 function Check([string]$label, [int]$expected, [int]$actual) {
     if ($expected -ne $actual) { throw "${label}: expected $expected; got $actual." }
+    Write-Output "PASS: $label"
     $script:count++
 }
 $stamp = '2026-01-01T10:00:00.1234001Z'
@@ -59,4 +60,23 @@ Check 'future ticks in parsed dates' 1 ([int](Test-IdleStampAfter ($dt.AddTicks(
 Check 'representation switch' 0 ([int](Test-IdleStampAfter $later $dt))
 Check 'malformed identical release stamps' 0 ([int](Test-ExactIdleStamp 'bad' 'bad'))
 Check 'exact repeated valid release' 1 ([int](Test-ExactIdleStamp $later $later))
+$gpu = @{ identity = 'test-adapter'; total = 16000; used = 900 }
+function Release($utc, $cache = $true, $assistant = $true) {
+    @{ state = 'released'; atUtc = $utc; cachedModelsReleased = $cache; assistantUnloaded = $assistant }
+}
+$terminal = Release $later
+function Check-Post([string]$label, [bool]$expected, $before, $sample, $after) {
+    Check $label ([int]$expected) ([int](Test-PostReleaseVramSample $later 'test-adapter' 16000 $before $sample $after))
+}
+Check-Post 'same confirmed release brackets matching adapter memory' $true $terminal $gpu $terminal
+Check-Post 'busy work starts during final memory read' $false $terminal $gpu $busy
+Check-Post 'newer release replaces terminal during memory read' $false $terminal $gpu (Release '2026-01-01T10:00:00.1234003Z')
+Check-Post 'previous release does not establish the current observation' $false (Release $stamp) $gpu $terminal
+Check-Post 'same timestamp is not proof if assistant confirmation is withdrawn' $false $terminal $gpu (Release $later $true $false)
+Check-Post 'same timestamp is not proof if cache confirmation is withdrawn' $false $terminal $gpu (Release $later $false $true)
+Check-Post 'null confirmation does not establish settlement' $false $terminal $gpu (Release $later $true $null)
+Check-Post 'truthy malformed confirmation does not establish settlement' $false (Release $later 'true') $gpu $terminal
+Check-Post 'unavailable final read does not establish settlement' $false $terminal $gpu $null
+Check-Post 'different adapter cannot establish settlement' $false $terminal @{ identity = 'changed'; total = 16000 } $terminal
+Check-Post 'changed capacity cannot establish settlement' $false $terminal @{ identity = 'test-adapter'; total = 8000 } $terminal
 Write-Output "Passed $count offline VRAM phase checks."

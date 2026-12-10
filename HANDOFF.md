@@ -1,3 +1,13 @@
+## 2026-12-10 -- Keep 4B VRAM observations bound to the same terminal release
+
+- This commit (base `c7c7636`) requires the same release receipt
+  on both sides of each post-release VRAM sample. A replace, new
+  job, incomplete flag or adapter change cannot validate the run.
+  It does not change lease, stop, or process ownership behaviour.
+- Thirty-eight named inert PowerShell cases (eleven new) and
+  seven plan contracts passed; watcher AST parsed. Native Windows
+  runtime attribution, assistant idle and VRAM release: NOT RUN.
+
 ## 2026-12-10 -- Show local recovery guidance for a verified Parakeet refusal
 
 - This commit (base `87f3e49`) maps only the exact typed local
