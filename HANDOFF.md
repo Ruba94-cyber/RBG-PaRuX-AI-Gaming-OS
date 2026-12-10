@@ -1,3 +1,15 @@
+## 2026-12-10 -- Use measured Chat content width for composer controls
+
+- This commit (base `0919cc9`) keeps the sidebar from being
+  deducted twice. The composer uses the width already measured
+  inside NavigationView; whole-window sizing still deducts its
+  pane once. Existing tool placement and compact height rules
+  are unchanged.
+- Eight explicitly named policy cases, three extracted handler
+  cases and seven plan contracts passed. The baseline reproduced
+  incorrect sizing at 100 and 125 percent in the same inert layout
+  fixture. Native WinUI, FlaUI and DPI matrix: NOT RUN.
+
 ## 2026-12-10 -- Emit native Ollama text only from dispatched messages
 
 - This commit (base `4257277`) holds native text, thinking and

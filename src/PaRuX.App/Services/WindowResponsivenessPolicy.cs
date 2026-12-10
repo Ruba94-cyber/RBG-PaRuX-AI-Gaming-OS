@@ -114,6 +114,21 @@ namespace PaRuX.Services
             return WindowHeightBreakpoint.Tall;
         }
 
+        public readonly record struct ComposerLayout(bool FooterShouldCompact, double MaxInputHeight,
+            double CodeFolderButtonMaxWidth, double ModelSelectorMinWidth, double SkillSelectorMinWidth);
+
+        /// <summary>Sizes composer controls from the already measured Chat content in DIPs, excluding shell chrome.</summary>
+        public static ComposerLayout EvaluateComposer(double contentWidth, double contentHeight)
+        {
+            bool compact = contentWidth < 640.0;
+            return new ComposerLayout(compact,
+                GetHeightBreakpoint(contentHeight) == WindowHeightBreakpoint.Compact
+                    ? CompactComposerMaxInputHeight : NormalComposerMaxInputHeight,
+                compact ? CompactCodeFolderMaxWidth : NormalCodeFolderMaxWidth,
+                compact ? CompactModelSelectorMinWidth : NormalModelSelectorMinWidth,
+                compact ? CompactSkillSelectorMinWidth : NormalSkillSelectorMinWidth);
+        }
+
         public static WindowResponsivenessProfile Evaluate(double windowWidth, double windowHeight, bool isPaneExplicitlyOpen = true)
         {
             var widthBp = GetWidthBreakpoint(windowWidth);
@@ -141,23 +156,7 @@ namespace PaRuX.Services
             double usableContentWidth = Math.Max(0.0, windowWidth - effectivePaneWidth);
 
             bool headerShouldStack = usableContentWidth < ChatHeaderStackingThreshold;
-            bool footerShouldCompact = usableContentWidth < 640.0;
-
-            double maxInputHeight = heightBp == WindowHeightBreakpoint.Compact
-                ? CompactComposerMaxInputHeight
-                : NormalComposerMaxInputHeight;
-
-            double codeFolderMaxWidth = footerShouldCompact
-                ? CompactCodeFolderMaxWidth
-                : NormalCodeFolderMaxWidth;
-
-            double modelSelectorMinWidth = footerShouldCompact
-                ? CompactModelSelectorMinWidth
-                : NormalModelSelectorMinWidth;
-
-            double skillSelectorMinWidth = footerShouldCompact
-                ? CompactSkillSelectorMinWidth
-                : NormalSkillSelectorMinWidth;
+            ComposerLayout composer = EvaluateComposer(usableContentWidth, windowHeight);
 
             // Mathematical proof of reachability:
             // Composer has Attach(36) + Send/Stop(36 to 76) + Margins(16).
@@ -182,11 +181,11 @@ namespace PaRuX.Services
                 EffectivePaneWidth = effectivePaneWidth,
                 UsableContentWidth = usableContentWidth,
                 ChatHeaderShouldStack = headerShouldStack,
-                ComposerMaxInputHeight = maxInputHeight,
-                ComposerFooterShouldCompact = footerShouldCompact,
-                CodeFolderButtonMaxWidth = codeFolderMaxWidth,
-                ModelSelectorMinWidth = modelSelectorMinWidth,
-                SkillSelectorMinWidth = skillSelectorMinWidth,
+                ComposerMaxInputHeight = composer.MaxInputHeight,
+                ComposerFooterShouldCompact = composer.FooterShouldCompact,
+                CodeFolderButtonMaxWidth = composer.CodeFolderButtonMaxWidth,
+                ModelSelectorMinWidth = composer.ModelSelectorMinWidth,
+                SkillSelectorMinWidth = composer.SkillSelectorMinWidth,
                 SendStopControlsGuaranteedReachable = sendStopReachable,
                 AvailableMessageViewportHeight = availableMessageHeight
             };

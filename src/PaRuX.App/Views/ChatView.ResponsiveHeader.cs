@@ -64,11 +64,12 @@ namespace PaRuX.Views
         internal void ApplyResponsiveLayout(double width, double height)
         {
             if (width <= 0 || height <= 0) return;
-            var profile = WindowResponsivenessPolicy.Evaluate(width, height);
+            // SizeChanged reports ChatView's content width after NavigationView has laid out its pane.
+            var profile = WindowResponsivenessPolicy.EvaluateComposer(width, height);
 
             if (InputBox != null)
             {
-                InputBox.MaxHeight = profile.ComposerMaxInputHeight;
+                InputBox.MaxHeight = profile.MaxInputHeight;
             }
 
             ApplyComposerToolsPlacement(width);
