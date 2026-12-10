@@ -244,6 +244,90 @@ public sealed class StreamingModeServiceTests : IDisposable
         Assert.Equal(1, calls);
     }
 
+    [Theory]
+    [InlineData("owner")]
+    [InlineData("display")]
+    [InlineData("stable-display")]
+    [InlineData("values")]
+    [InlineData("time")]
+    [InlineData("time-kind")]
+    public async Task Pending_restore_cannot_credit_same_id_with_changed_exact_receipt(string change)
+    {
+        var (svc, host, disp, journal) = Make(100);
+        host.Probe = new(true, true);
+        Assert.Equal(StreamingState.Active, (await svc.StartAsync(Req(sun: false), default)).State);
+        DisplayJournalEntry original = Assert.Single(journal.Pending());
+        DisplayJournalEntry replacement = change switch
+        {
+            "owner" => original with { Owner = "other-owner" },
+            "display" => original with { DisplayId = "D2" },
+            "stable-display" => original with { StableId = "another-tv" },
+            "values" => original with { PreviousValue = "different-prior", AppliedValue = "different-applied" },
+            "time" => original with { CreatedUtc = original.CreatedUtc.AddTicks(1) },
+            "time-kind" => original with { CreatedUtc = DateTime.SpecifyKind(original.CreatedUtc, DateTimeKind.Unspecified) },
+            _ => throw new InvalidOperationException()
+        };
+        using var started = new ManualResetEventSlim();
+        using var unblock = new ManualResetEventSlim();
+        int calls = 0;
+        disp.BeforeRestore = () =>
+        {
+            Interlocked.Increment(ref calls);
+            started.Set();
+            unblock.Wait(TimeSpan.FromSeconds(5));
+        };
+        try
+        {
+            Assert.True((await svc.StopAsync()).DisplayRestorePending);
+            Assert.True(started.Wait(TimeSpan.FromSeconds(1)));
+            File.WriteAllText(JournalPath, System.Text.Json.JsonSerializer.Serialize(new[] { replacement }));
+            var whileRunning = await svc.StopAsync();
+            Assert.Equal(StreamingState.Failed, whileRunning.State);
+            Assert.True(whileRunning.DisplayRestorePending);
+            Assert.Equal(replacement, Assert.Single(journal.Pending()));
+            Assert.Equal(1, calls);
+        }
+        finally { unblock.Set(); }
+
+        var settled = await svc.StopAsync();
+        Assert.Equal(StreamingState.Failed, settled.State);
+        Assert.Equal(replacement, Assert.Single(journal.Pending()));
+        Assert.Equal(1, calls);
+        Assert.DoesNotContain(settled.Steps, step => step.Name == "restore" && step.Outcome == StreamingStepOutcome.Done);
+    }
+
+    [Fact]
+    public async Task Receipt_replaced_during_native_restore_is_not_retired_after_the_call_returns()
+    {
+        var (svc, host, disp, journal) = Make();
+        host.Probe = new(true, true);
+        Assert.Equal(StreamingState.Active, (await svc.StartAsync(Req(sun: false), default)).State);
+        var original = Assert.Single(journal.Pending());
+        var replacement = original with { StableId = "different-tv" };
+        disp.BeforeRestore = () => File.WriteAllText(JournalPath, System.Text.Json.JsonSerializer.Serialize(new[] { replacement }));
+        var status = await svc.StopAsync();
+        Assert.Equal(StreamingState.Failed, status.State);
+        Assert.True(status.DisplayRestorePending);
+        Assert.Equal(replacement, Assert.Single(journal.Pending()));
+        Assert.DoesNotContain(status.Steps, step => step.Name == "restore" && step.Outcome == StreamingStepOutcome.Done);
+    }
+
+    [Fact]
+    public void Exact_older_receipt_is_not_retired_over_a_new_same_owner_dependency()
+    {
+        var journal = new DisplayChangeJournal(JournalPath);
+        var older = new DisplayJournalEntry("older", DisplayChangeKind.Hdr, "D1", "off", "on",
+            DateTime.UtcNow, StreamingModeService.JournalOwner, "tv");
+        var newer = older with { Id = "newer", CreatedUtc = older.CreatedUtc.AddTicks(1) };
+        var foreign = newer with { Id = "foreign", Owner = "foreign-owner" };
+        journal.Begin(older);
+        journal.Begin(newer);
+        journal.Begin(foreign);
+        Assert.False(journal.CompleteNewestExact(older));
+        Assert.True(journal.CompleteNewestExact(newer));
+        Assert.Equal(new[] { older, foreign }, journal.Pending());
+    }
+
     [Fact]
     public async Task DisplayApplyRejected_RollsBackSunshine_AndClearsJournal()
     {
@@ -340,7 +424,7 @@ public sealed class StreamingModeServiceTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => journal.Begin(original));
         Assert.Throws<InvalidOperationException>(() => journal.Begin(original with { Id = "two", PreviousValue = new string('x', 513) }));
         Assert.Equal(original, Assert.Single(journal.Pending()));
-        Assert.True(journal.Complete(original.Id));
+        Assert.True(journal.CompleteNewestExact(original));
         Assert.Empty(journal.Pending());
     }
 

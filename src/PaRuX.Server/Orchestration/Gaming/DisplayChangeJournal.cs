@@ -52,15 +52,31 @@ internal sealed class DisplayChangeJournal
         }
     }
 
-    public bool Complete(string id)
+    public bool IsNewestExact(DisplayJournalEntry expected)
+    {
+        lock (_gate)
+        {
+            List<DisplayJournalEntry> list = Load(out bool corrupt);
+            return !corrupt && ReceiptMatches(expected, list.FindLast(entry => entry.Owner == expected.Owner));
+        }
+    }
+
+    /// <summary>Retire only the exact newest receipt for its owner. A replaced, missing or reordered receipt is not confirmation.</summary>
+    public bool CompleteNewestExact(DisplayJournalEntry expected)
     {
         lock (_gate)
         {
             List<DisplayJournalEntry> list = Load(out bool corrupt);
             if (corrupt) return false;
-            return list.RemoveAll(e => e.Id == id) == 0 || TrySave(list);
+            int index = list.FindLastIndex(entry => entry.Owner == expected.Owner);
+            if (index < 0 || !ReceiptMatches(expected, list[index])) return false;
+            list.RemoveAt(index);
+            return TrySave(list);
         }
     }
+
+    internal static bool ReceiptMatches(DisplayJournalEntry expected, DisplayJournalEntry? observed) =>
+        observed == expected && observed.CreatedUtc.Kind == expected.CreatedUtc.Kind;
 
     public IReadOnlyList<DisplayJournalEntry> Pending(string? owner = null)
     {

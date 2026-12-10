@@ -66,7 +66,8 @@ internal sealed class StreamingModeService
     // WaitAsync bounds the caller's wait, not a synchronous native driver call.
     // Retain the task and its write-ahead record until the call really finishes.
     private Task<bool>? _pendingApply;
-    private (string Id, Task<RestoreOutcome> Work)? _pendingRestore;
+    private sealed record PendingDisplayRestore(DisplayJournalEntry Entry, Task<RestoreOutcome> Work);
+    private volatile PendingDisplayRestore? _pendingRestore;
     private bool _recovering;
     private readonly Func<IReadOnlyList<StreamingDisplayCandidate>>? _connectedProbe;
 
@@ -146,7 +147,7 @@ internal sealed class StreamingModeService
         {
             // A timed-out startup call may still hold the journal lock inside a native driver.
             // Status must remain readable and conservatively report pending until recovery exits.
-            bool pending = _recovering || _journal.Pending(JournalOwner).Count > 0;
+            bool pending = _recovering || _pendingRestore is not null || _journal.Pending(JournalOwner).Count > 0;
             return new(_state, _message, _owned is not null, pending, _steps.ToArray());
         }
     }
@@ -278,8 +279,8 @@ internal sealed class StreamingModeService
         lock (_gate)
         {
             _state = clean ? StreamingState.Idle : StreamingState.Failed;
-            _message = clean ? "Streaming mode is off and display settings are restored."
-                : "Streaming mode stopped, but some settings could not be restored yet; they stay recorded and are retried at the next start.";
+            _message = clean ? "Streaming mode is off; no recorded display restoration is pending."
+                : "Streaming mode stopped, but display restoration or session cleanup was not confirmed. Review recovery before retrying.";
         }
         return Status();
     }
@@ -318,35 +319,57 @@ internal sealed class StreamingModeService
             }
         }
         if (_pendingApply == null)
-        foreach (DisplayJournalEntry e in _journal.Pending(JournalOwner).Reverse())
         {
-            RestoreOutcome r;
-            try
+            DisplayJournalEntry[] receipts = _journal.Pending(JournalOwner).Reverse().ToArray();
+            if (_pendingRestore is { } existing && !DisplayChangeJournal.ReceiptMatches(existing.Entry, receipts.FirstOrDefault()))
             {
-                if (_pendingRestore is { } pending && pending.Id != e.Id)
+                clean = false;
+                // A different receipt, even with the same ID, cannot inherit this task's result.
+                // Drain the old task before permitting a separate explicit attempt.
+                try
                 {
-                    clean = false;
-                    break;
+                    await existing.Work.WaitAsync(_stepTimeout).ConfigureAwait(false);
+                    _pendingRestore = null;
                 }
-                _pendingRestore ??= (e.Id, Task.Run(() => _display.Restore(e)));
-                r = await _pendingRestore.Value.Work.WaitAsync(_stepTimeout).ConfigureAwait(false);
-                _pendingRestore = null;
+                catch (TimeoutException) when (!existing.Work.IsCompleted) { /* later Stop can check again */ }
+                catch (Exception ex) when (IsRestoreFailure(ex)) { _pendingRestore = null; }
+                AddStep("restore", StreamingStepOutcome.Failed,
+                    "The recorded display recovery changed during restoration. No different restore point was completed.");
             }
-            catch (TimeoutException)
+            else
             {
-                clean = false;
-                AddStep("restore", StreamingStepOutcome.TimedOut, "Windows is still restoring the display; use Stop again later.");
-                break;
+                foreach (DisplayJournalEntry entry in receipts)
+                {
+                    RestoreOutcome result;
+                    PendingDisplayRestore attempt = _pendingRestore ??= new(entry, Task.Run(() =>
+                        _journal.IsNewestExact(entry) ? _display.Restore(entry) : RestoreOutcome.Failed));
+                    try
+                    {
+                        result = await attempt.Work.WaitAsync(_stepTimeout).ConfigureAwait(false);
+                        _pendingRestore = null;
+                    }
+                    catch (TimeoutException) when (!attempt.Work.IsCompleted)
+                    {
+                        clean = false;
+                        AddStep("restore", StreamingStepOutcome.TimedOut, "Windows is still restoring the display; use Stop again later.");
+                        break;
+                    }
+                    catch (Exception ex) when (IsRestoreFailure(ex))
+                    { _pendingRestore = null; result = RestoreOutcome.Failed; }
+
+                    if (result is not (RestoreOutcome.Restored or RestoreOutcome.NotApplicable) ||
+                        !_journal.CompleteNewestExact(entry))
+                    {
+                        clean = false;
+                        AddStep("restore", StreamingStepOutcome.Failed,
+                            "Could not complete restoration of " + entry.Kind + " on " + entry.DisplayId + ".");
+                        break; // do not undo an older change before its newer dependency
+                    }
+                    AddStep("restore", result == RestoreOutcome.Restored ? StreamingStepOutcome.Done : StreamingStepOutcome.Skipped,
+                        result == RestoreOutcome.Restored ? "Restored " + entry.Kind + " on " + entry.DisplayId + "."
+                            : "Retired the legacy restore point without changing a display.");
+                }
             }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-            { _pendingRestore = null; r = RestoreOutcome.Failed; }
-            if (r == RestoreOutcome.Failed || !_journal.Complete(e.Id))
-            {
-                clean = false;
-                AddStep("restore", StreamingStepOutcome.Failed, "Could not complete restoration of " + e.Kind + " on " + e.DisplayId + ".");
-                break; // do not undo an older change before its newer dependency
-            }
-            AddStep("restore", StreamingStepOutcome.Done, "Restored " + e.Kind + " on " + e.DisplayId + ".");
         }
         OwnedProcessHandle? owned;
         lock (_gate) owned = _owned;
@@ -360,6 +383,9 @@ internal sealed class StreamingModeService
         }
         return clean;
     }
+
+    private static bool IsRestoreFailure(Exception ex) =>
+        ex is TimeoutException or InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception;
 
     private bool IsSameConnectedMonitor(StreamingDisplayTarget target)
     {

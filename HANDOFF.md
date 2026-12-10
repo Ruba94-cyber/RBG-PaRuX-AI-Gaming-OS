@@ -1,3 +1,8 @@
+## 2026-12-10 -- Bind in-flight Streaming display recovery to the exact receipt
+
+- This commit (base `31c301c`) checks the newest exact same-owner Streaming receipt before starting a restore and before retirement. If a replacement appears while a Windows call is unresolved, its result cannot retire the new receipt or authorize another concurrent call. This is not a cross-process lease.
+- Thirty-four named fixture checks including eight new scenarios, plus seven plan contracts. Both changed service sources parsed. Actual Windows display restore, TV, HDR and VRR: NOT RUN.
+
 ## 2026-12-10 -- Refuse truncated local observations of model file inventories
 
 - This commit (base `391bc46`) refuses an oversized repository sibling list rather than qualifying its prefix. A separately valid repository still refreshes; a fully unusable feed keeps existing dated evidence. No selection policy, promotion or AUTO change.
