@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using PaRuX.Contracts;
 using PaRuX.Services;
 
 namespace PaRuX.Views
@@ -31,6 +32,11 @@ namespace PaRuX.Views
         private readonly Button _resultVideoPreviewButton = new Button
         {
             Content = T("Preview video", "Anteprima del video"), Visibility = Visibility.Collapsed
+        };
+        private readonly Button _useResultAsVideoStart = new Button
+        {
+            Content = T("Use as video start image", "Usa come immagine iniziale del video"),
+            Visibility = Visibility.Collapsed
         };
         private readonly System.Collections.Generic.List<Button> _imageOnlyResultButtons = new();
         private string? _resultPath;
@@ -91,13 +97,9 @@ namespace PaRuX.Views
                 if (_resultPath == null || !IsImageFile(_resultPath)) return;
                 await RemoveBackgroundAsync(_resultPath);
             }));
-            _imageOnlyResultButtons.Add(ResultButton("Animate this image", "Create_Result_Animate_Button", (_, _) =>
-            {
-                if (_resultPath == null || !IsImageFile(_resultPath)) return;
-                _videoStartImagePath = _resultPath;
-                _videoStartLabel.Text = T("Start image: ", "Immagine iniziale: ") + Path.GetFileName(_resultPath);
-                _status.Text = T("Result set as the first frame in VIDEO below.", "Risultato impostato come primo fotogramma in VIDEO qui sotto.");
-            }));
+            AutomationProperties.SetAutomationId(_useResultAsVideoStart, "Create_Result_Animate_Button");
+            _useResultAsVideoStart.Click += UseResultAsVideoStart_Click;
+            _imageOnlyResultButtons.Add(_useResultAsVideoStart);
             _imageOnlyResultButtons.Add(ResultButton("Make 3D", "Create_Result_3D_Button", (_, _) =>
             {
                 if (_resultPath == null || !IsImageFile(_resultPath)) return;
@@ -110,6 +112,39 @@ namespace PaRuX.Views
             foreach (Button b in _imageOnlyResultButtons) _resultActions.Children.Add(b);
             panel.Children.Add(_resultActions);
             return panel;
+        }
+
+        private async void UseResultAsVideoStart_Click(object sender, RoutedEventArgs _)
+        {
+            if (!_createLoaded || Visibility != Visibility.Visible || !ReferenceEquals(sender, _useResultAsVideoStart)
+                || _useResultAsVideoStart.Visibility != Visibility.Visible || GamingManager.Current.IsActive
+                || _resultPath is not { } result || !VideoStartImageUpload.IsSupportedGeneratedFileName(result))
+                return;
+
+            // Do not probe a UNC, mapped or device root for a local handoff.
+            try
+            {
+                string? drive = Path.GetPathRoot(result);
+                if (drive is not { Length: 3 } || !char.IsAsciiLetter(drive[0]) || drive[1] != ':' || drive[2] != '\\'
+                    || !Path.IsPathFullyQualified(result)
+                    || new DriveInfo(drive).DriveType is not (DriveType.Fixed or DriveType.Removable)
+                    || !File.Exists(result))
+                    return;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+                or NotSupportedException)
+            {
+                return;
+            }
+
+            long handoff = ++_videoStartPickerRequest;
+            SelectMode("Video");
+            // A re-entrant tab notification must not let a replaced result, new picker,
+            // clear action or detached view adopt the result after losing the handoff.
+            if (handoff != _videoStartPickerRequest || _selectedMode != "Video"
+                || !_createLoaded || Visibility != Visibility.Visible || GamingManager.Current.IsActive
+                || !string.Equals(result, _resultPath, StringComparison.Ordinal)) return;
+            await SetVideoStartImageAsync(result);
         }
 
         private static Button ResultButton(string label, string automationId, RoutedEventHandler click)
@@ -136,6 +171,8 @@ namespace PaRuX.Views
             }
             else _resultAudio.Source = null;
             foreach (Button b in _imageOnlyResultButtons) b.Visibility = IsImageFile(path) ? Visibility.Visible : Visibility.Collapsed;
+            _useResultAsVideoStart.Visibility = VideoStartImageUpload.IsSupportedGeneratedFileName(path)
+                ? Visibility.Visible : Visibility.Collapsed;
             bool image = IsImageFile(path) && File.Exists(path);
             _resultImage.Visibility = image ? Visibility.Visible : Visibility.Collapsed;
             if (!image) { _resultImage.Source = null; return; }

@@ -1,3 +1,8 @@
+## 2026-12-10 -- Reuse the current Create image in the Video workspace
+
+- This commit (base `4c6f959`) passes the exact current Create image to Video using the shared start-image and advisory path. The explicit action opens the Video tab without dispatching a job, downloading or changing a model, and refuses stale handoffs or unsupported image extensions.
+- Ten named handoff checks and four adjacent upload regressions passed, plus seven plan contracts. Both changed sources parsed. Native WinUI, WIC, filesystem behavior and video generation: NOT RUN.
+
 ## 2026-12-10 -- Rehash exact Windows artifacts in the package report collector on request
 
 - This commit (base `585b838`) adds an opt-in second content measurement to the Windows package collector. Dependent lanes lose credit if the exact MSI or ZIP changed, without rehashing Android or re-reading the same MSI within the second pass. Default metadata-only behavior remains explicit.

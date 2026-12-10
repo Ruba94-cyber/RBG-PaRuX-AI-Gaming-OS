@@ -7,6 +7,16 @@ public static class VideoStartImageUpload
 
     public static bool IsAllowedSize(long length) => length is > 0 and <= MaximumBytes;
 
+    /// <summary>Format offer for a saved result; the picker and Core still validate the bytes.</summary>
+    internal static bool IsSupportedGeneratedFileName(string? path)
+    {
+        string? extension = Path.GetExtension(path);
+        return string.Equals(extension, ".png", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".jpg", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".jpeg", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".webp", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Compare image proportions to an output size without claiming the chosen graph supports it.</summary>
     public static bool MatchesAspectRatio(int imageWidth, int imageHeight, int outputWidth, int outputHeight) =>
         imageWidth > 0 && imageHeight > 0 && outputWidth > 0 && outputHeight > 0
