@@ -1,3 +1,16 @@
+## 2026-12-10 -- Audit Corporate semantic-index controls without repository data
+
+- This commit (base `6cf6c51e`) adds only the three
+  existing semantic-index control route patterns. Audit
+  retains a fixed action, pseudonymous actor and HTTP
+  outcome, not aliases, file paths, query strings, bodies
+  or data from read/search routes. Authorization is unchanged.
+- 106 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Isolated TestServer checks
+  read the durable audit for successful and refused controls,
+  and verify Standard mode does not produce those entries.
+  Native Corporate and an independent audit anchor are NOT RUN.
+
 ## 2026-12-10 -- Stop explicit single-GPU training if CUDA visibility disagrees
 
 - This commit (base `ec2d8383`) requires exactly one

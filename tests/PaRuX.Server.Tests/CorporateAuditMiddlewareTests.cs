@@ -1,7 +1,10 @@
+using System.Net;
+using System.Net.Http.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
+using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
 
@@ -165,6 +168,111 @@ public sealed class CorporateAuditMiddlewareTests
             var ctx = Context(method, route);
             await CorporateAuditMiddleware.InvokeAsync(ctx, _ => Task.CompletedTask,
                 (_, _, _) => throw new InvalidOperationException("A read was not part of the reviewed control set."));
+        }
+    }
+
+    [Theory]
+    [InlineData("PUT", "/api/v2/semantic-index/repositories", "repository.register", 200, "success http=200")]
+    [InlineData("DELETE", "/api/v2/semantic-index/repositories/{alias}", "repository.unregister", 204, "success http=204")]
+    [InlineData("DELETE", "/api/v2/semantic-index/repositories/{alias}", "repository.unregister", 403, "denied http=403")]
+    [InlineData("POST", "/api/v2/semantic-index/sync", "sync", 409, "rejected http=409")]
+    public async Task Semantic_index_audit_records_only_the_fixed_control_outcome(
+        string method, string route, string action, int status, string outcome)
+    {
+        const string principal = "device:private-fixture";
+        var ctx = Context(method, route, principal);
+        ctx.Request.RouteValues["alias"] = "private-alias";
+        var entries = new List<(string Action, string Actor, string Detail)>();
+
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return status == 204 ? Task.CompletedTask : c.Response.WriteAsync("private repository root");
+        }, (a, s, d) => entries.Add((a, s, d)));
+
+        Assert.Equal(("http.semantic_index." + action + ".request", CorporateAuditMiddleware.Actor(principal), outcome),
+            Assert.Single(entries));
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v2/semantic-index/repositories")]
+    [InlineData("POST", "/api/v2/semantic-index/search")]
+    [InlineData("DELETE", "/api/v2/semantic-index/repositories/{alias}/index")]
+    [InlineData("POST", "/api/v2/semantic-index/sync/{alias}")]
+    public void Semantic_index_reads_and_unreviewed_routes_are_not_audited(string method, string route)
+    {
+        Assert.Null(CorporateAuditMiddleware.ActionFor(method, route));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_corporate_http_pipeline_audits_semantic_index_controls(bool corporate)
+    {
+        string? originalMode = Environment.GetEnvironmentVariable(CorporateMode.EnvironmentVariable);
+        string root = Directory.CreateTempSubdirectory("parux-audit-semantic-").FullName;
+        string alias = "audit-fixture-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            // The server test assembly serializes collections and isolates every production data root.
+            Environment.SetEnvironmentVariable(CorporateMode.EnvironmentVariable, corporate ? "1" : null);
+            using var factory = new ApiSecurityTests.PaRuXFactory();
+            using HttpClient client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add(PaRuXHeaders.Token, factory.Services.GetRequiredService<ServerState>().Token);
+            var audit = new AuditLogService();
+            int previousCount = audit.ReviewRecent().Verification.Entries;
+            const string repositories = "/api/v2/semantic-index/repositories";
+
+            using var registered = await client.PutAsJsonAsync(repositories,
+                new RegisterSemanticRepositoryRequest { Alias = alias, RepositoryRoot = root });
+            Assert.Equal(HttpStatusCode.OK, registered.StatusCode);
+            try
+            {
+                using var listed = await client.GetAsync(repositories);
+                Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+            }
+            finally
+            {
+                using var deleted = await client.DeleteAsync(repositories + "/" + alias + "?removeIndex=false");
+                Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            }
+
+            // A non-existent alias returns 404 before it can index any repository.
+            using var refused = await client.PostAsJsonAsync("/api/v2/semantic-index/sync",
+                new SemanticIndexSyncRequest { Aliases = [alias] });
+            Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+            using var anonymous = factory.CreateClient();
+            using var unauthenticated = await anonymous.DeleteAsync(repositories + "/" + alias);
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+            AuditReviewedSnapshot snapshot = audit.ReviewRecent();
+            Assert.True(snapshot.Verification.Intact);
+            var entries = snapshot.Recent
+                .Where(entry => entry.Sequence > previousCount &&
+                    entry.Action.StartsWith("http.semantic_index.", StringComparison.Ordinal))
+                .OrderBy(entry => entry.Sequence)
+                .Select(entry => (entry.Action, entry.Subject, entry.Detail))
+                .ToArray();
+
+            if (corporate)
+            {
+                Assert.Equal(new[]
+                {
+                    ("http.semantic_index.repository.register.request", "desktop", "success http=200"),
+                    ("http.semantic_index.repository.unregister.request", "desktop", "success http=204"),
+                    ("http.semantic_index.sync.request", "desktop", "rejected http=404"),
+                }, entries);
+            }
+            else
+            {
+                Assert.Empty(entries);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(CorporateMode.EnvironmentVariable, originalMode);
+            Directory.Delete(root, recursive: true);
         }
     }
 

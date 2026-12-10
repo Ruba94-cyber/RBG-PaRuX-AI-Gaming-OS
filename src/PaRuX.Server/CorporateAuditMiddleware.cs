@@ -42,6 +42,10 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/knowledge/web-sources/{id}/resync"] = "knowledge.web.resync",
         ["DELETE /api/v1/knowledge/web-sources/{id}"] = "knowledge.web.delete",
         ["POST /api/v1/knowledge/sources/{id}/watch"] = "knowledge.watch.policy",
+        // Owner-only Semantic Index V2 controls, not repository reads, search or indexing activity.
+        ["PUT /api/v2/semantic-index/repositories"] = "semantic_index.repository.register.request",
+        ["DELETE /api/v2/semantic-index/repositories/{alias}"] = "semantic_index.repository.unregister.request",
+        ["POST /api/v2/semantic-index/sync"] = "semantic_index.sync.request",
         ["POST /api/v1/ai/backends/remote-policy"] = "provider.remote.policy",
         ["POST /api/v1/ai/backends/cloud-fallback"] = "provider.cloud.set",
         ["DELETE /api/v1/ai/backends/cloud-fallback"] = "provider.cloud.delete",
