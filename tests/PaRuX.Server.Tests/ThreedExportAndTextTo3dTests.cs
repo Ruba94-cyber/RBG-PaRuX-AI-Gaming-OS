@@ -255,7 +255,10 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Contains("CancellationTokenSource.CreateLinkedTokenSource(ct)", view, StringComparison.Ordinal);
         Assert.Contains("if (!matchesOriginal)", view, StringComparison.Ordinal);
         Assert.Contains("SaveTransformedGlbCopyAsync(owner, reviewed, StillHere, ct)", view, StringComparison.Ordinal);
-        Assert.Contains("ground.Checked += (_, _) => Invalidate();", view, StringComparison.Ordinal);
+        Assert.Contains("ground.Checked += (_, _) => GroundModeChanged();", view, StringComparison.Ordinal);
+        Assert.Contains("keepGroundXZ.Checked += (_, _) => Invalidate();", view, StringComparison.Ordinal);
+        Assert.Contains("KeepGroundXZ() != keepXZRequested", view, StringComparison.Ordinal);
+        Assert.Contains("keepGroundXZ: keepXZRequested", view, StringComparison.Ordinal);
         Assert.Contains("(ground.IsChecked == true) != groundRequested", view, StringComparison.Ordinal);
         Assert.Contains("editLifetime.Cancel();", view, StringComparison.Ordinal);
         Assert.Contains("Verified bounds (X × Y × Z)", view, StringComparison.Ordinal);

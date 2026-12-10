@@ -47,6 +47,57 @@ public sealed class GlbFullPitchTests
         Assert.Equal(snapshot, source);
     }
 
+    [Theory]
+    [InlineData(0, 100, 0)]
+    [InlineData(90, 150, 0)]
+    [InlineData(35, 175, 125)]
+    public void Ground_placement_preserves_lateral_coordinates_and_applies_explicit_offsets_last(
+        int yaw, int scale, int offsetMm)
+    {
+        byte[] source = Triangle(), snapshot = source.ToArray();
+        var factors = LocalGlbScalePercent.Uniform(scale);
+        var transformed = LocalGlbPreview.ReadMesh(scale == 100 && yaw == 0 ? source :
+            LocalGlbOrientation.TransformCopy(source, yaw, 0, scale));
+        byte[] output = LocalGlbOrientation.TransformCopy(source, yaw, 0, factors, 0, default, true,
+            new LocalGlbOffset(offsetMm, offsetMm, -offsetMm), out var bounds, keepGroundXZ: true);
+        var placed = LocalGlbPreview.ReadMesh(output);
+        float yMin = transformed.Positions.Min(p => p.Y);
+        float offset = offsetMm / 1000f;
+        Assert.Equal(snapshot, source);
+        Assert.Equal(Binary(source), Binary(output));
+        Assert.Equal(transformed.TriangleIndices, placed.TriangleIndices);
+        Assert.InRange(Math.Abs(bounds.AfterMin.Y - offset), 0f, 0.00001f);
+        for (int i = 0; i < placed.VertexCount; i++)
+        {
+            var p = transformed.Positions[i];
+            var expected = new Vector3(p.X + offset, p.Y - yMin + offset, p.Z - offset);
+            Assert.InRange(Vector3.Distance(expected, placed.Positions[i]), 0f, 0.00001f);
+        }
+    }
+
+    [Fact]
+    public void Legacy_ground_placement_still_centers_both_lateral_axes()
+    {
+        var output = LocalGlbOrientation.TransformCopy(Triangle(), 0, 0, 100, groundModel: true);
+        var p = LocalGlbPreview.ReadMesh(output).Positions;
+        Assert.InRange(Math.Abs(p.Min(v => v.Y)), 0f, 0.00001f);
+        Assert.InRange(Math.Abs(p.Min(v => v.X) + p.Max(v => v.X)), 0f, 0.00001f);
+        Assert.InRange(Math.Abs(p.Min(v => v.Z) + p.Max(v => v.Z)), 0f, 0.00001f);
+    }
+
+    [Fact]
+    public void Keep_ground_coordinates_cannot_add_an_implicit_transform_or_duplicate_a_grounded_model()
+    {
+        var factors = LocalGlbScalePercent.Uniform(100);
+        byte[] source = Triangle();
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(source, 0, 0, factors, 0,
+            default, false, new LocalGlbOffset(100, 0, 0), out _, keepGroundXZ: true));
+        byte[] grounded = LocalGlbOrientation.TransformCopy(source, 0, 0, factors, 0,
+            default, true, default, out _, keepGroundXZ: true);
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(grounded, 0, 0, factors, 0,
+            default, true, default, out _, keepGroundXZ: true));
+    }
+
     private static byte[] Binary(byte[] glb) => glb[(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12)))..];
 
     private static byte[] Triangle()

@@ -147,13 +147,20 @@ public sealed partial class ChatView
             Slider xScale = AxisScale("X"), yScale = AxisScale("Y"), zScale = AxisScale("Z");
             axes.Children.Add(xScale); axes.Children.Add(yScale); axes.Children.Add(zScale);
             bool axesInitialized = false;
-            var ground = new CheckBox { Content = T("Center on the ground plane (Y = 0)", "Centra sul piano di appoggio (Y = 0)") };
+            var ground = new CheckBox { Content = T("Place on the ground plane (Y = 0)", "Appoggia sul piano a terra (Y = 0)") };
             AutomationProperties.SetAutomationId(ground, "Chat_GLB_GroundModel");
+            var keepGroundXZ = new CheckBox
+            {
+                Content = T("Keep X and Z positions instead of centering",
+                    "Mantieni le coordinate X e Z invece di centrare il modello"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(keepGroundXZ, "Chat_GLB_KeepGroundXZ");
             var displacement = new StackPanel { Spacing = 4 };
             displacement.Children.Add(new TextBlock
             {
-                Text = T("Move the model after scaling, rotation and ground centering. Use metres from −1000 to 1000 per axis; enter up to three decimals with a point or comma, without grouping.",
-                    "Sposta il modello dopo scala, rotazione e centratura a terra. Usa metri da −1000 a 1000 per asse, con fino a tre decimali separati da punto o virgola, senza separatori delle migliaia."),
+                Text = T("Move the model after scaling, rotation and ground placement. Use metres from −1000 to 1000 per axis; enter up to three decimals with a point or comma, without grouping.",
+                    "Sposta il modello dopo scala, rotazione e appoggio a terra. Usa metri da −1000 a 1000 per asse, con fino a tre decimali separati da punto o virgola, senza separatori delle migliaia."),
                 TextWrapping = TextWrapping.Wrap
             });
             TextBox xOffset = AxisOffset("X"), yOffset = AxisOffset("Y"), zOffset = AxisOffset("Z");
@@ -168,7 +175,7 @@ public sealed partial class ChatView
             content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch);
             content.Children.Add(halfTurnX); content.Children.Add(roll); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
-            content.Children.Add(ground); content.Children.Add(displacement); content.Children.Add(review);
+            content.Children.Add(ground); content.Children.Add(keepGroundXZ); content.Children.Add(displacement); content.Children.Add(review);
             foreach (TextBox axis in new[] { xOffset, yOffset, zOffset })
                 axis.TextChanged += (_, _) => Invalidate();
             separateAxes.Checked += (_, _) => ScaleModeChanged();
@@ -184,8 +191,10 @@ public sealed partial class ChatView
             yaw.ValueChanged += (_, _) => Invalidate();
             pitch.ValueChanged += (_, _) => Invalidate();
             roll.ValueChanged += (_, _) => Invalidate();
-            ground.Checked += (_, _) => Invalidate();
-            ground.Unchecked += (_, _) => Invalidate();
+            ground.Checked += (_, _) => GroundModeChanged();
+            ground.Unchecked += (_, _) => GroundModeChanged();
+            keepGroundXZ.Checked += (_, _) => Invalidate();
+            keepGroundXZ.Unchecked += (_, _) => Invalidate();
             scale.ValueChanged += (_, _) =>
             {
                 scale.Header = ScaleLabel((int)scale.Value);
@@ -197,10 +206,12 @@ public sealed partial class ChatView
                 int y = (int)yaw.Value, p = (int)pitch.Value, r = (int)roll.Value;
                 LocalGlbScalePercent percent = ReadScale();
                 bool groundRequested = ground.IsChecked == true;
+                bool keepXZRequested = KeepGroundXZ();
                 if (!TryOffset(out LocalGlbOffset offset) || !HasChanges()) return;
                 bool InputsStillMatch() =>
                     !((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r
                         || ReadScale() != percent || (ground.IsChecked == true) != groundRequested
+                        || KeepGroundXZ() != keepXZRequested
                         || !TryOffset(out LocalGlbOffset currentOffset) || currentOffset != offset);
                 busy = true;
                 review.IsEnabled = false;
@@ -214,7 +225,7 @@ public sealed partial class ChatView
                     (byte[] newBytes, PrintableStlViewport scene, LocalGlbPlacement placement) = await Task.Run(() =>
                     {
                         byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent, r, editToken, groundRequested,
-                            offset, out LocalGlbPlacement bounds);
+                            offset, out LocalGlbPlacement bounds, keepGroundXZ: keepXZRequested);
                         editToken.ThrowIfCancellationRequested();
                         return (result, LocalGlbPreview.Read(result), bounds);
                     }, editToken);
@@ -298,10 +309,21 @@ public sealed partial class ChatView
                 Invalidate();
             }
 
-            void SetEditControlsEnabled(bool enabled) =>
+            bool KeepGroundXZ() => ground.IsChecked == true && keepGroundXZ.IsChecked == true;
+
+            void GroundModeChanged()
+            {
+                keepGroundXZ.IsEnabled = !busy && ground.IsChecked == true;
+                Invalidate();
+            }
+
+            void SetEditControlsEnabled(bool enabled)
+            {
+                keepGroundXZ.IsEnabled = enabled && ground.IsChecked == true;
                 yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = halfTurnX.IsEnabled = scale.IsEnabled = ground.IsEnabled =
-                separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled =
-                xOffset.IsEnabled = yOffset.IsEnabled = zOffset.IsEnabled = enabled;
+                    separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled =
+                    xOffset.IsEnabled = yOffset.IsEnabled = zOffset.IsEnabled = enabled;
+            }
 
             bool HasChanges() => TryOffset(out LocalGlbOffset offset)
                 && ((int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0

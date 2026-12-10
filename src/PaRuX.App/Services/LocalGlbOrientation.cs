@@ -96,13 +96,14 @@ internal static class LocalGlbOrientation
 
     internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees,
         LocalGlbScalePercent scalePercent, int rollDegrees, CancellationToken cancellationToken, bool groundModel,
-        LocalGlbOffset offset, out LocalGlbPlacement placement)
+        LocalGlbOffset offset, out LocalGlbPlacement placement, bool keepGroundXZ = false)
     {
         placement = default;
         cancellationToken.ThrowIfCancellationRequested();
         if (source.Length > MaximumSourceBytes || yawDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees
             || rollDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees
             || pitchDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees || !scalePercent.IsSupported || !offset.IsSupported
+            || (!groundModel && keepGroundXZ)
             || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0
                 && scalePercent.IsIdentity && !groundModel && offset.IsIdentity))
             throw Invalid();
@@ -129,7 +130,7 @@ internal static class LocalGlbOrientation
         Quaternion rotation = Quaternion.CreateFromYawPitchRoll(yawDegrees * radians, pitchDegrees * radians, rollDegrees * radians);
         Vector3 scale = scalePercent.Factors;
         Vector3 grounding = groundModel
-            ? GroundingTranslation(original.Positions, rotation, scale, cancellationToken)
+            ? GroundingTranslation(original.Positions, rotation, scale, keepGroundXZ, cancellationToken)
             : Vector3.Zero;
         Vector3 translation = grounding + offset.Metres;
         if (!Finite(translation)) throw Invalid();
@@ -170,6 +171,10 @@ internal static class LocalGlbOrientation
             double toleranceSquared = Math.Max(1e-12,
                 Math.Max(DistanceSquared(from, Vector3.Zero), DistanceSquared(expected, Vector3.Zero)) * 4e-12);
             if (DistanceSquared(expected, to) > toleranceSquared) throw Invalid();
+            // The new placement promises each lateral coordinate independently.
+            // A large vertical coordinate cannot mask a sideways deviation.
+            if (keepGroundXZ && (!SameLateralAxis(expected.X, to.X) || !SameLateralAxis(expected.Z, to.Z)))
+                throw Invalid();
             if (!offset.IsIdentity)
             {
                 // Very large imported coordinates can round small moves away in glTF floats.
@@ -185,7 +190,8 @@ internal static class LocalGlbOrientation
             afterMin = Vector3.Min(afterMin, to); afterMax = Vector3.Max(afterMax, to);
         }
         cancellationToken.ThrowIfCancellationRequested();
-        if (!changed) throw Invalid();
+        if (!changed || (keepGroundXZ && Math.Abs((double)afterMin.Y - offset.Y / 1000d) > 0.00025d))
+            throw Invalid();
         placement = new(beforeMin, beforeMax, afterMin, afterMax);
         return output;
     }
@@ -193,7 +199,11 @@ internal static class LocalGlbOrientation
     private static bool PreservesDisplacement(float before, float after, int millimetres) =>
         millimetres == 0 || Math.Abs((double)after - before - millimetres / 1000d) <= 0.00025d;
 
-    private static Vector3 GroundingTranslation(Vector3[] positions, Quaternion rotation, Vector3 scale, CancellationToken ct)
+    private static bool SameLateralAxis(float expected, float actual) =>
+        Math.Abs((double)actual - expected) <= Math.Max(0.000001d, Math.Abs((double)expected) * 0.000002d);
+
+    private static Vector3 GroundingTranslation(Vector3[] positions, Quaternion rotation, Vector3 scale,
+        bool keepGroundXZ, CancellationToken ct)
     {
         var minimum = new Vector3(float.MaxValue);
         var maximum = new Vector3(float.MinValue);
@@ -207,6 +217,7 @@ internal static class LocalGlbOrientation
         }
         // glTF uses +Y-up and metres. Fit the actual rotated/scaled
         // geometry to the plane without reshaping the source mesh.
+        if (keepGroundXZ) return new(0, -minimum.Y, 0);
         return new(-(float)(((double)minimum.X + maximum.X) / 2), -minimum.Y,
             -(float)(((double)minimum.Z + maximum.Z) / 2));
     }

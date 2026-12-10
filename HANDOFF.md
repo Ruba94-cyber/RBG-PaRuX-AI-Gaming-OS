@@ -1,3 +1,13 @@
+## 2026-12-10 -- Place a Chat GLB on the ground without moving it sideways
+
+- This commit (base `bd756d9`) adds an opt-in ground placement
+  choice that preserves the transformed model lateral coordinates.
+  The legacy centered mode remains, and an exact new preview is
+  required before saving a separate copy. Not a printability check.
+- Eleven named geometry cases, one source/UI contract and seven
+  plan contracts passed. WinUI source parsed; native preview,
+  pointer input and actual UI save: NOT RUN.
+
 ## 2026-12-10 -- Explain Corporate device-policy counts in Device Access
 
 - This commit (base `77c8117`) adds a read-only, identifier-free policy
