@@ -108,11 +108,23 @@ public static class LocalDepthPackStorage
         if (!OperatingSystem.IsWindows()) return null;
         try
         {
-            using var source = FolderLease.Open(GetManagedDirectory(), createMissing: false, default);
+            return ReadWindowsInventoryStamp(GetManagedDirectory(), LocalDepthPack.Assets, "parux-local-depth-v1\0"u8);
+        }
+        catch (Exception ex) when (IsReadFailure(ex)) { return null; }
+    }
+
+    /// <summary>Exact local handle identity and change metadata only. Never reads model bytes.</summary>
+    internal static string? ReadWindowsInventoryStamp(string directory, IReadOnlyList<LocalDepthAsset> assets,
+        ReadOnlySpan<byte> stampDomain)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            using var source = FolderLease.Open(directory, createMissing: false, default);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            hash.AppendData("parux-local-depth-v1\0"u8);
+            hash.AppendData(stampDomain);
             Span<byte> record = stackalloc byte[56];
-            foreach (LocalDepthAsset asset in LocalDepthPack.Assets)
+            foreach (LocalDepthAsset asset in assets)
             {
                 string path = Path.Combine(source.Path, asset.Name);
                 using SafeFileHandle file = OpenExact(path, GenericRead, ShareRead, OpenExisting, directory: false);

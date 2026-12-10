@@ -85,6 +85,26 @@ public sealed class MediaSetupPresenterTests
         Assert.Contains(expected, MediaSetupPresenter.DiscoveryRefreshFeedback(outcome));
 
     [Fact]
+    public void Music_without_a_runtime_exposes_a_separate_offline_file_action_and_receipt()
+    {
+        var music = new MediaSetupStatus { LocalMusicCheckpointVerificationAvailable = true };
+        Assert.True(MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime("music", music));
+        Assert.False(MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime("image", music));
+        Assert.False(MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime("music", new MediaSetupStatus()));
+        Assert.Equal("/api/v1/media/setup/verify?type=music",
+            MediaSetupPresenter.GuidedActionPath("music", "unused-offer", verifyOnly: true));
+        Assert.Null(MediaSetupPresenter.LocalMusicCheckpointNote("music", music));
+
+        music.LocalMusicCheckpointVerifiedUtc = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+        Assert.False(MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime("music", music));
+        Assert.Contains("The engine is not ready yet.", MediaSetupPresenter.LocalMusicCheckpointNote("music", music));
+        Assert.Contains("Il motore non è ancora pronto.", MediaSetupPresenter.LocalMusicCheckpointNote("music", music, italian: true));
+        music.InventoryReady = true;
+        Assert.False(MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime("music", music));
+        Assert.Null(MediaSetupPresenter.LocalMusicCheckpointNote("music", music));
+    }
+
+    [Fact]
     public void Historical_discovery_is_labelled_non_downloadable_and_an_empty_cache_is_not_invented()
     {
         var status = Status("idle");

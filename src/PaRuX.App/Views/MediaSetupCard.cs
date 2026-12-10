@@ -26,6 +26,7 @@ namespace PaRuX.Views
         private readonly ProgressBar _progress = new ProgressBar { Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };
         private readonly Button _button = new Button();
         private readonly Button _refresh = new Button();
+        private readonly Button _verifyMusicCheckpoint = new Button { Visibility = Visibility.Collapsed };
         private readonly Button _locateDepthPack = new Button { Visibility = Visibility.Collapsed };
         private readonly TextBlock _discoveryFeedback = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
         private CancellationTokenSource? _pollCts;
@@ -56,6 +57,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_progress, id + "_Progress");
             AutomationProperties.SetAutomationId(_button, id + "_Button");
             AutomationProperties.SetAutomationId(_refresh, id + "_RefreshCatalogue");
+            AutomationProperties.SetAutomationId(_verifyMusicCheckpoint, id + "_VerifyMusicCheckpoint");
             AutomationProperties.SetAutomationId(_locateDepthPack, id + "_LocateDepthPack");
             AutomationProperties.SetAutomationId(_discoveryFeedback, id + "_DiscoveryFeedback");
             AutomationProperties.SetHelpText(_refresh, T("Checks public Hugging Face model listings without downloading a model.",
@@ -67,12 +69,15 @@ namespace PaRuX.Views
             AutomationProperties.SetHelpText(_locateDepthPack, MediaSetupPresenter.LocalDepthPackInstructions(UiText.IsItalian));
             _locateDepthPack.Click += async (_, _) => await LocateDepthPackAsync();
             _button.Click += async (_, _) => await ButtonClickedAsync();
+            _verifyMusicCheckpoint.Content = T("Verify local music checkpoint", "Verifica checkpoint musica locale");
+            _verifyMusicCheckpoint.Click += async (_, _) => await ButtonClickedAsync(verifyMusicCheckpoint: true);
             Children.Add(_headline);
             Children.Add(_detail);
             Children.Add(_progress);
             Children.Add(_button);
             Children.Add(_refresh);
             Children.Add(_locateDepthPack);
+            Children.Add(_verifyMusicCheckpoint);
             Children.Add(_discoveryFeedback);
         }
 
@@ -91,6 +96,7 @@ namespace PaRuX.Views
             _discoveryCts?.Cancel();
             _locateDepthPackCts?.Cancel();
             _locateDepthPack.IsEnabled = false;
+            _verifyMusicCheckpoint.IsEnabled = false;
             _discoveryFeedback.Text = string.Empty;
         }
 
@@ -117,6 +123,8 @@ namespace PaRuX.Views
                         _status = null;
                         _button.IsEnabled = false;
                         _refresh.IsEnabled = false;
+                        _verifyMusicCheckpoint.Visibility = Visibility.Collapsed;
+                        _verifyMusicCheckpoint.IsEnabled = false;
                         _locateDepthPack.Visibility = Visibility.Collapsed;
                         _locateDepthPack.IsEnabled = false;
                     });
@@ -155,6 +163,11 @@ namespace PaRuX.Views
             _locateDepthPack.IsEnabled = canLocate && canAct && !GamingManager.Current.IsActive;
             if (canLocate)
                 _detail.Text += Environment.NewLine + MediaSetupPresenter.LocalDepthPackInstructions(UiText.IsItalian);
+            bool canVerifyMusic = MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime(_type, status);
+            _verifyMusicCheckpoint.Visibility = canVerifyMusic ? Visibility.Visible : Visibility.Collapsed;
+            _verifyMusicCheckpoint.IsEnabled = canVerifyMusic && canAct && !GamingManager.Current.IsActive;
+            if (MediaSetupPresenter.LocalMusicCheckpointNote(_type, status, UiText.IsItalian) is { } note)
+                _detail.Text += Environment.NewLine + note;
             _progress.Visibility = card.ShowProgress ? Visibility.Visible : Visibility.Collapsed;
             _progress.IsIndeterminate = card.Indeterminate;
             if (!card.Indeterminate) _progress.Value = card.Progress;
@@ -168,7 +181,7 @@ namespace PaRuX.Views
 
             var cts = _discoveryCts = new CancellationTokenSource();
             Interlocked.Increment(ref _presentationVersion);
-            _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = false;
+            _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = _verifyMusicCheckpoint.IsEnabled = false;
             _discoveryFeedback.Text = T("Checking public Hugging Face listings. No models are being downloaded.",
                 "Controllo degli elenchi pubblici di Hugging Face. Nessun modello verrà scaricato.");
             MediaSetupStatus? refreshed = null;
@@ -209,7 +222,7 @@ namespace PaRuX.Views
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             _locateDepthPackCts = cts;
             long version = Interlocked.Increment(ref _presentationVersion);
-            _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = false;
+            _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = _verifyMusicCheckpoint.IsEnabled = false;
             _discoveryFeedback.Text = string.Empty;
             MediaSetupStatus? latest = shown;
             bool copied = false;
@@ -282,19 +295,21 @@ namespace PaRuX.Views
             bool IsCurrent() => IsSameView() && !cts.IsCancellationRequested && !gaming.IsActive;
         }
 
-        private async Task ButtonClickedAsync()
+        private async Task ButtonClickedAsync(bool verifyMusicCheckpoint = false)
         {
             MediaSetupStatus? shown = _status;
             if (shown is null || _discoveryCts is not null || _locateDepthPackCts is not null || _changingSetup) return;
+            if (verifyMusicCheckpoint && (GamingManager.Current.IsActive
+                || !MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime(_type, shown))) return;
             _changingSetup = true;
             long version = Interlocked.Increment(ref _presentationVersion);
-            _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = false;
+            _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = _verifyMusicCheckpoint.IsEnabled = false;
             MediaSetupStatus? next = null;
             try
             {
                 next = shown.State == "running"
                     ? await MediaSetupClient.Current.CancelAsync(_type, CancellationToken.None)
-                    : await MediaSetupClient.Current.StartGuidedAsync(_type, shown.CheckpointOffer, CancellationToken.None, verifyOnly: shown.InventoryReady);
+                    : await MediaSetupClient.Current.StartGuidedAsync(_type, shown.CheckpointOffer, CancellationToken.None, verifyOnly: verifyMusicCheckpoint || shown.InventoryReady);
             }
             catch (Exception ex)
             {

@@ -34,6 +34,7 @@ public sealed class MediaSetupService
     internal Func<string, bool, MediaSetupPlan>? PlanOverride { get; init; }
     internal Func<MediaSetupStep, string, CancellationToken, Task>? StepOverride { get; init; }
     internal Func<string, CancellationToken, Task<string>>? MusicVerifyOverride { get; init; }
+    internal Func<DateTime>? MusicStatusObservationClock { get; init; }
 
     public MediaSetupService(RuntimeInstallService runtime, ModelDownloadService downloads, SpeechService? speech = null,
         ThreedService? threed = null, CutoutService? cutout = null, InternetSettingsService? internet = null)
@@ -214,7 +215,8 @@ public sealed class MediaSetupService
     public MediaSetupStatus GetStatus(string? type = null, bool discover = false)
     {
         type = NormalizeType(type);
-        DateTime observedAtUtc = DateTime.UtcNow;
+        DateTime observedAtUtc = type == "music" && MusicStatusObservationClock is { } observe
+            ? observe() : DateTime.UtcNow;
         MediaSetupPlan plan = PlanFor(type, discover: discover);
         bool canImportDepth = type == "3d" && _threed is not null && !GamingHardOffWatch.MarkerActive()
             && LocalDepthPackStorage.CanImportAtManagedLocation();
@@ -233,17 +235,22 @@ public sealed class MediaSetupService
             // Polling is inventory only. Reuse an in-session, point-in-time receipt
             // only while the same checkpoint is still listed and inventory is complete.
             status.InventoryReady = plan.Ready;
-            if (tracksCompanions && _companionChecks.TryGetValue(type, out var seen)
-                && seen.Utc <= observedAtUtc && (!plan.Ready
+            bool canObserveReceipt = type == "music" ? CanVerifyOnly(plan, type) : plan.Ready;
+            if ((tracksCompanions || type == "music") && _companionChecks.TryGetValue(type, out var seen)
+                && seen.Utc <= observedAtUtc && (!canObserveReceipt
                     || !string.Equals(seen.Checkpoint, CheckpointName(plan, type), StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(seen.Stamp, plan.CompanionInventoryStamp, StringComparison.Ordinal)))
                 _companionChecks.Remove(type);
-            DateTime? verifiedUtc = tracksCompanions && plan.Ready && _companionChecks.TryGetValue(type, out var receipt)
+            DateTime? verifiedUtc = tracksCompanions && canObserveReceipt && _companionChecks.TryGetValue(type, out var receipt)
+                && (type != "music" || observedAtUtc.Kind == DateTimeKind.Utc
+                    && receipt.Utc.Kind == DateTimeKind.Utc && receipt.Utc <= observedAtUtc)
                 && string.Equals(receipt.Checkpoint, CheckpointName(plan, type), StringComparison.OrdinalIgnoreCase)
                 && string.Equals(receipt.Stamp, plan.CompanionInventoryStamp, StringComparison.Ordinal)
                 && status.State is not ("running" or "queued" or "failed" or "cancelled")
                 ? receipt.Utc : null;
             status.CompanionsVerifiedUtc = type is ("3d" or "music") ? null : verifiedUtc;
+            status.LocalMusicCheckpointVerificationAvailable = type == "music" && canObserveReceipt;
+            status.LocalMusicCheckpointVerifiedUtc = type == "music" ? verifiedUtc : null;
             status.Ready = plan.Ready && (!tracksCompanions || verifiedUtc is not null);
             if (discover && status.State is not ("running" or "queued"))
             {
@@ -304,14 +311,15 @@ public sealed class MediaSetupService
         // Retain the permission from admission, even when this request waits behind another setup.
         CancellationToken epoch = discover && !verifyOnly && (SharesComfyUi(type) || type is "cutout" or "speech" or "3d")
             ? _internet.SwitchOffToken : CancellationToken.None;
-        MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discover) : null;
-        var request = new SetupRequest(type, discover, checkpointOffer, verifyOnly, epoch,
+        bool discoverSetup = discover && !(verifyOnly && type == "music");
+        MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discoverSetup) : null;
+        var request = new SetupRequest(type, discoverSetup, checkpointOffer, verifyOnly, epoch,
             verifyOnly && type == "music" ? current?.CompanionInventoryStamp : null);
         if (verifyOnly && !CanVerifyOnly(current!, type)) return InventoryChanged();
         if (current?.Steps.FirstOrDefault(step => RequiresInternetEpoch(request, step)) is not null
             && !IsCurrentInternetEpoch(request))
             return new MediaSetupStatus { State = "failed", Message = InternetRevokedMessage };
-        if (discover && !OfferMatches(current!, request))
+        if (discoverSetup && !OfferMatches(current!, request))
             return StaleOffer();
         lock (_gate)
         {
@@ -329,13 +337,15 @@ public sealed class MediaSetupService
             }
             StartRunLocked(request);
         }
-        return GetStatus(type, discover);
+        return GetStatus(type, discoverSetup);
     }
 
     private void StartRunLocked(SetupRequest request)
     {
         _lastType = request.Type;
-        _companionChecks.Remove(request.Type);
+        // An existing exact music-file receipt is independent of installing
+        // ComfyUI. A new explicit file check supersedes the older confirmation.
+        if (request.Type != "music" || request.VerifyOnly) _companionChecks.Remove(request.Type);
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
         _last = new MediaSetupStatus { State = "running", Message = "Starting media setup." };
@@ -385,8 +395,11 @@ public sealed class MediaSetupService
         plan.Steps.Any(step => step.Id == VerificationStepId(type));
 
     private static bool CanVerifyOnly(MediaSetupPlan plan, string type) =>
-        plan.Ready && HasVerificationStep(plan, type)
-        && (type != "music" || (plan.CompanionInventoryStamp != null && CheckpointName(plan, type) == MusicWorkflow.CheckpointFileName));
+        HasVerificationStep(plan, type) && (type != "music" ? plan.Ready
+            : plan.CompanionInventoryStamp != null && CheckpointName(plan, type) == MusicWorkflow.CheckpointFileName
+              && plan.Steps.Any(step => step.Id == MediaSetupPlanner.MusicVerificationStepId
+                  && step.State == MediaSetupStepState.Done)
+              && plan.Steps.Any(step => step.Id == MediaSetupPlanner.MusicStepId && step.State == MediaSetupStepState.Done));
 
     private static MediaSetupStatus InventoryChanged() => new()
     {
@@ -426,6 +439,11 @@ public sealed class MediaSetupService
                 return;
             }
             ct.ThrowIfCancellationRequested();
+            if (type == "music" && request.VerifyOnly)
+            {
+                await VerifyMusicSetupAsync(request, plan, ct);
+                return;
+            }
             MediaSetupStep? acquisition = plan.Steps.FirstOrDefault(step => RequiresInternetEpoch(request, step));
             if (acquisition is not null) RequireCurrentInternetEpoch(request, acquisition.Id);
             if (request.Discover && !OfferMatches(plan, request))
@@ -441,11 +459,6 @@ public sealed class MediaSetupService
             if (type == "3d" && !request.VerifyOnly && plan.Ready)
             {
                 Finish("idle", "Local depth model files are present. Use Verify files to check the model without downloads.", null, null);
-                return;
-            }
-            if (type == "music" && request.VerifyOnly)
-            {
-                await VerifyMusicSetupAsync(request, plan, ct);
                 return;
             }
             string? verifiedCheckpoint = null;
@@ -530,7 +543,8 @@ public sealed class MediaSetupService
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            Finish("cancelled", "Media setup was cancelled. Downloads resume where they stopped.", null, null);
+            Finish("cancelled", type == "music" && request.VerifyOnly ? "Local music verification was cancelled."
+                : "Media setup was cancelled. Downloads resume where they stopped.", null, null);
         }
         catch (MediaSetupException ex)
         {
@@ -898,6 +912,8 @@ public sealed class MediaSetupService
     private static MediaSetupStatus Clone(MediaSetupStatus s) => new()
     {
         State = s.State, Ready = s.Ready, InventoryReady = s.InventoryReady, CompanionsVerifiedUtc = s.CompanionsVerifiedUtc, CurrentStepId = s.CurrentStepId, Message = s.Message, Error = s.Error,
+        LocalMusicCheckpointVerificationAvailable = s.LocalMusicCheckpointVerificationAvailable,
+        LocalMusicCheckpointVerifiedUtc = s.LocalMusicCheckpointVerifiedUtc,
         BytesDownloaded = s.BytesDownloaded, TotalBytes = s.TotalBytes, Steps = s.Steps.ToList()
     };
 

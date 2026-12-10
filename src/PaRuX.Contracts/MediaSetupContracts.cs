@@ -10,6 +10,12 @@ public sealed class MediaSetupStatus
     /// <summary>This Core understands the exact Windows local depth pack import. No path or download grant.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool LocalDepthPackImportAvailable { get; set; }
+    /// <summary>One pinned local music file is available for an explicit offline check, even before runtime setup.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LocalMusicCheckpointVerificationAvailable { get; set; }
+    /// <summary>Point-in-time check of the music file only; it does not attest runtime installation or successful inference.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? LocalMusicCheckpointVerifiedUtc { get; set; }
     /// <summary>Point-in-time companion check in this Core session, not a continuous integrity guarantee.</summary>
     public DateTime? CompanionsVerifiedUtc { get; set; }
     public string? CurrentStepId { get; set; }

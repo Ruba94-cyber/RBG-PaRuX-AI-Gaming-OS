@@ -62,6 +62,19 @@ namespace PaRuX.Services
             // Blocked with the explicit capability is the normal missing-depth state.
             && status.State is ("idle" or "failed" or "cancelled" or "blocked");
 
+        public static bool CanVerifyMusicCheckpointBeforeRuntime(string type, MediaSetupStatus status) =>
+            type == "music" && status.LocalMusicCheckpointVerificationAvailable && !status.InventoryReady && !status.Ready
+            && status.LocalMusicCheckpointVerifiedUtc is null
+            && status.State is ("idle" or "failed" or "cancelled" or "blocked");
+
+        public static string? LocalMusicCheckpointNote(string type, MediaSetupStatus status, bool italian = false) =>
+            type == "music" && !status.InventoryReady && status.LocalMusicCheckpointVerificationAvailable
+            && status.LocalMusicCheckpointVerifiedUtc is { Kind: DateTimeKind.Utc } checkedAt
+                ? (italian ? "Checksum del checkpoint locale verificato il " : "Local checkpoint checksum verified on ")
+                    + checkedAt.ToLocalTime().ToString("g")
+                    + (italian ? ". Il motore non è ancora pronto." : ". The engine is not ready yet.")
+                : null;
+
         public static string LocalDepthPackInstructions(bool italian = false) => italian
             ? "Seleziona la cartella locale con config.json, preprocessor_config.json e model.safetensors del modello supportato Depth Anything V2 Small. PaRuX copia solo i file verificati, senza scaricare nulla o modificare gli originali."
             : "Select the local folder containing config.json, preprocessor_config.json, and model.safetensors for the supported Depth Anything V2 Small model. PaRuX copies only verified files, without downloading anything or changing the originals.";

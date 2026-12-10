@@ -58,6 +58,15 @@ public sealed class MusicService
                 || (OperatingSystem.IsWindows() && (path.StartsWith(@"\", StringComparison.Ordinal)
                     || new DriveInfo(Path.GetPathRoot(path)!).DriveType != DriveType.Fixed))
                 || InspectCheckpoint(path, expectedBytes) != MusicCheckpointInventory.ExpectedSize) return null;
+            if (OperatingSystem.IsWindows())
+            {
+                if (!string.Equals(Path.GetFileName(path), MusicWorkflow.CheckpointFileName, StringComparison.Ordinal)
+                    || expectedBytes <= 0 || Path.GetDirectoryName(path) is not { } directory)
+                    return null;
+                return LocalDepthPackStorage.ReadWindowsInventoryStamp(directory,
+                    [new(MusicWorkflow.CheckpointFileName, expectedBytes, MusicWorkflow.CheckpointSha256, IsLfs: true)],
+                    "parux-local-music-v1\0"u8);
+            }
             var checkpoint = new FileInfo(path);
             for (DirectoryInfo? directory = checkpoint.Directory; directory != null; directory = directory.Parent)
                 if ((directory.Attributes & NonLocalAttributes) != 0

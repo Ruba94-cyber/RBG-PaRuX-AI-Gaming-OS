@@ -1,3 +1,16 @@
+## 2026-12-10 -- Verify the fixed music checkpoint offline before runtime setup
+
+- This commit (base `f7b9234`) puts the existing offline SHA check
+  behind a separate music-file action while ComfyUI is absent. The
+  file receipt never implies engine readiness or starts installation.
+  Unchanged exact inventory can keep its receipt across setup; a
+  change, unavailable Windows identity or an earlier observation
+  withholds it. Normal status polling uses only bounded metadata.
+- Fourteen explicitly named service, route-delegate, presenter and
+  checksum fixtures and seven plan contracts passed. Native Windows
+  file handles, WinUI, HTTP and actual ComfyUI/music inference:
+  NOT RUN. Changes remain local while the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Review offline workflow template text before creating a local draft
 
 - This commit (base `015712c`) displays a selectable, versioned template

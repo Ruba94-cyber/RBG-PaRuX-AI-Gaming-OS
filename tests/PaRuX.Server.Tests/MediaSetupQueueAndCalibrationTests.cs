@@ -27,6 +27,7 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
     [InlineData("cancelled")]
     public async Task Explicit_music_verification_is_offline_and_receipt_depends_on_its_inventory(string outcome)
     {
+        using IDisposable localState = LocalAiPaths.UseStateDirForTests(Path.Combine(_dir, "state"));
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string stamp = "present";
@@ -78,9 +79,113 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Exact_music_checkpoint_can_be_verified_offline_before_the_runtime_is_installed(bool sameAfterInstall)
+    {
+        using IDisposable localState = LocalAiPaths.UseStateDirForTests(Path.Combine(_dir, "state"));
+        bool installed = false, checkpointPresent = true;
+        int verificationCalls = 0, setupCalls = 0;
+        string? stamp = "original";
+        var internet = new InternetSettingsService(_dir);
+        internet.SetEnabled(false);
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(),
+            internet: internet)
+        {
+            PlanOverride = (_, _) =>
+            {
+                MusicCheckpointInventory checkpoint = checkpointPresent
+                    ? MusicCheckpointInventory.ExpectedSize : MusicCheckpointInventory.Missing;
+                return MediaSetupPlanner.WithMusicVerification(MediaSetupPlanner.PlanMusic(installed, checkpoint), checkpoint, stamp);
+            },
+            MusicVerifyOverride = (expected, _) =>
+            {
+                Interlocked.Increment(ref verificationCalls);
+                Assert.Equal("original", expected);
+                return Task.FromResult(expected);
+            },
+            StepOverride = (step, _, _) =>
+            {
+                Assert.Equal(MediaSetupPlanner.ComfyStepId, step.Id);
+                Interlocked.Increment(ref setupCalls);
+                if (!sameAfterInstall) stamp = "replacement";
+                installed = true; // Fixture observation; no installer is run.
+                return Task.CompletedTask;
+            }
+        };
+
+        MediaSetupStatus before = service.GetStatus("music", discover: true);
+        Assert.Null(before.LocalMusicCheckpointVerifiedUtc);
+        Assert.False(before.InventoryReady);
+        Assert.False(before.Ready);
+
+        service.Start("music", discover: true, verifyOnly: true);
+        await WaitForSetupDrainAsync(service);
+        Assert.Equal(1, verificationCalls);
+        Assert.True(before.LocalMusicCheckpointVerificationAvailable);
+        Assert.Equal(0, setupCalls);
+        MediaSetupStatus checkedFile = service.GetStatus("music");
+        Assert.NotNull(checkedFile.LocalMusicCheckpointVerifiedUtc);
+        Assert.False(checkedFile.InventoryReady);
+        Assert.False(checkedFile.Ready);
+
+        service.Start("music"); // Fixture simulates explicitly installing only ComfyUI afterwards.
+        await WaitForSetupDrainAsync(service);
+        MediaSetupStatus afterInstall = service.GetStatus("music");
+        Assert.Equal(1, setupCalls);
+        Assert.Equal(1, verificationCalls);
+        Assert.True(afterInstall.InventoryReady);
+        Assert.Equal(sameAfterInstall, afterInstall.Ready);
+        Assert.Equal(sameAfterInstall ? checkedFile.LocalMusicCheckpointVerifiedUtc : null,
+            afterInstall.LocalMusicCheckpointVerifiedUtc);
+        if (sameAfterInstall)
+        {
+            checkpointPresent = false;
+            Assert.Null(service.GetStatus("music").LocalMusicCheckpointVerifiedUtc);
+            checkpointPresent = true;
+            Assert.Null(service.GetStatus("music").LocalMusicCheckpointVerifiedUtc);
+            Assert.False(service.GetStatus("music").Ready);
+        }
+    }
+
+    [Fact]
+    public async Task Music_receipt_from_after_the_inventory_observation_is_not_exposed()
+    {
+        using IDisposable localState = LocalAiPaths.UseStateDirForTests(Path.Combine(_dir, "state"));
+        DateTime? observed = null;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (_, _) => ReadyMusicPlan("same-inventory"),
+            MusicVerifyOverride = (expected, _) => Task.FromResult(expected),
+            MusicStatusObservationClock = () => observed ?? DateTime.UtcNow
+        };
+
+        service.Start("music", discover: true, verifyOnly: true);
+        await WaitForSetupDrainAsync(service);
+        MediaSetupStatus checkedFile = service.GetStatus("music", discover: true);
+        DateTime receipt = Assert.IsType<DateTime>(checkedFile.LocalMusicCheckpointVerifiedUtc);
+        Assert.True(checkedFile.Ready);
+
+        // A slow poll started before the receipt, or wall clock moved back.
+        // The same inventory alone cannot reveal evidence from its future.
+        observed = receipt.AddTicks(-1);
+        MediaSetupStatus earlier = service.GetStatus("music", discover: true);
+        Assert.False(earlier.Ready);
+        Assert.True(earlier.InventoryReady);
+        Assert.Null(earlier.LocalMusicCheckpointVerifiedUtc);
+        observed = DateTime.SpecifyKind(receipt, DateTimeKind.Unspecified);
+        Assert.Null(service.GetStatus("music", discover: true).LocalMusicCheckpointVerifiedUtc);
+
+        observed = receipt;
+        Assert.Equal(receipt, service.GetStatus("music", discover: true).LocalMusicCheckpointVerifiedUtc);
+        Assert.True(service.GetStatus("music", discover: true).Ready);
+    }
+
     [Fact]
     public async Task Queued_music_verify_refuses_replaced_inventory_without_hashing_another_file()
     {
+        using IDisposable localState = LocalAiPaths.UseStateDirForTests(Path.Combine(_dir, "state"));
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string stamp = "original";
         int musicChecks = 0;
