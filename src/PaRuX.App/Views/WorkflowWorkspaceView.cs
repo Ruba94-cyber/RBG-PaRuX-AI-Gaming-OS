@@ -1160,11 +1160,17 @@ namespace PaRuX.Views
             AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Polite);
             var add = new Button { Content = T("Add step", "Aggiungi passaggio") };
             AutomationProperties.SetAutomationId(add, "Workflows_AddStep_Button");
+            WorkflowStepEditor.RemovedStep? lastRemoval = null;
+            var undoRemove = new Button { Content = T("Undo step removal", "Annulla rimozione passaggio"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(undoRemove, "Workflows_UndoStepRemoval_Button");
 
             void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false,
                 bool focusGoal = false, int focusDependency = -1)
             {
                 cards.Children.Clear();
+                if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
+                    lastRemoval = null;
+                undoRemove.IsEnabled = lastRemoval is not null;
                 add.IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps;
                 for (int i = 0; i < steps.Count; i++)
                 {
@@ -1382,12 +1388,15 @@ namespace PaRuX.Views
                     {
                         if (index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
                         dependents.Children.Clear();
-                        if (!WorkflowStepEditor.TryRemove(steps, index))
+                        if (WorkflowStepEditor.RemoveWithUndo(steps, index) is not { } removed)
                         {
                             int[] blockedBy = WorkflowStepEditor.DirectDependentIndexes(steps, index)
                                 .Where(consumer => consumer > index).ToArray();
-                            error.Text = T("This step can’t be removed while other steps depend on it. No steps were changed.",
-                                "Questo passaggio non può essere rimosso finché altri passaggi ne dipendono. Nessun passaggio è stato modificato.");
+                            error.Text = blockedBy.Length == 0
+                                ? T("This step could not be removed from the current draft. No steps were changed.",
+                                    "Impossibile rimuovere il passaggio dalla bozza corrente. Nessun passaggio è stato modificato.")
+                                : T("This step can’t be removed while other steps depend on it. No steps were changed.",
+                                    "Questo passaggio non può essere rimosso finché altri passaggi ne dipendono. Nessun passaggio è stato modificato.");
                             foreach (int consumer in blockedBy)
                             {
                                 WorkflowStepTemplate expected = steps[consumer];
@@ -1426,7 +1435,9 @@ namespace PaRuX.Views
                                 first.Focus(FocusState.Programmatic);
                             return;
                         }
-                        error.Text = string.Empty;
+                        lastRemoval = removed;
+                        error.Text = T("Step removed from the draft. You can undo it before the next change to the card order.",
+                            "Passaggio rimosso dalla bozza. Puoi ripristinarlo prima della prossima modifica all’ordine dei passaggi.");
                         RenderSteps();
                     };
                     fields.Children.Add(remove);
@@ -1448,6 +1459,19 @@ namespace PaRuX.Views
             }
 
             add.Click += (_, _) => InsertBlankAt(steps.Count);
+            undoRemove.Click += (_, _) =>
+            {
+                if (lastRemoval is not { } ticket) return;
+                if (!WorkflowStepEditor.TryUndoRemoval(steps, ticket))
+                {
+                    error.Text = T("The draft changed. No step was restored.",
+                        "La bozza è cambiata. Nessun passaggio è stato ripristinato.");
+                    return;
+                }
+                lastRemoval = null;
+                error.Text = T("Step restored to the draft.", "Passaggio ripristinato nella bozza.");
+                RenderSteps(ticket.Position, focusGoal: true);
+            };
 
             var panel = new StackPanel { Spacing = 12 };
             panel.Children.Add(name);
@@ -1479,7 +1503,7 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap
             });
             panel.Children.Add(cards);
-            panel.Children.Add(add);
+            panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, undoRemove } });
             RenderSteps();
 
             var scroll = new ScrollViewer

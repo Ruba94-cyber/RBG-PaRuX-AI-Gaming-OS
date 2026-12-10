@@ -111,6 +111,66 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    internal sealed class RemovedStep
+    {
+        internal RemovedStep(int position, WorkflowStepTemplate card, IReadOnlyList<WorkflowStepTemplate> survivors)
+        {
+            Position = position;
+            Card = card;
+            Survivors = survivors;
+        }
+
+        internal int Position { get; }
+        internal WorkflowStepTemplate Card { get; }
+        internal IReadOnlyList<WorkflowStepTemplate> Survivors { get; }
+    }
+
+    internal static RemovedStep? RemoveWithUndo(List<WorkflowStepTemplate> steps, int index)
+    {
+        if (steps.Count <= 1 || index < 0 || index >= steps.Count
+            || !HasCanonicalEdges(steps) || DirectDependentIndexes(steps, index).Count != 0)
+            return null;
+        var card = Copy(new[] { steps[index] })[0];
+        var survivors = steps.Where((_, position) => position != index).ToArray();
+        var remapped = survivors.Select(step => step.DependsOnStepIndexes
+            .Select(dependency => dependency > index ? dependency - 1 : dependency).ToList()).ToArray();
+        steps.RemoveAt(index);
+        for (int i = 0; i < survivors.Length; i++) survivors[i].DependsOnStepIndexes = remapped[i];
+        return new RemovedStep(index, card, Array.AsReadOnly(survivors));
+    }
+
+    internal static bool MatchesRemovalDraft(IReadOnlyList<WorkflowStepTemplate> steps, RemovedStep removal) =>
+        steps.SequenceEqual(removal.Survivors, ReferenceEqualityComparer.Instance);
+
+    internal static bool TryUndoRemoval(List<WorkflowStepTemplate> steps, RemovedStep removal)
+    {
+        if (!MatchesRemovalDraft(steps, removal) || steps.Count >= MaximumSteps
+            || removal.Position < 0 || removal.Position > steps.Count || !HasCanonicalEdges(steps)
+            || removal.Card.DependsOnStepIndexes.Any(index => index < 0 || index >= removal.Position))
+            return false;
+
+        // Preserve edits to existing cards. Only indexes are remapped, so even new
+        // surviving dependency edges still target the exact cards chosen by the user.
+        var remapped = steps.Select(card => card.DependsOnStepIndexes
+            .Select(index => index >= removal.Position ? index + 1 : index).ToList()).ToArray();
+        var restored = Copy(new[] { removal.Card })[0];
+        for (int i = 0; i < steps.Count; i++) steps[i].DependsOnStepIndexes = remapped[i];
+        steps.Insert(removal.Position, restored);
+        return true;
+    }
+
+    private static bool HasCanonicalEdges(IReadOnlyList<WorkflowStepTemplate> steps)
+    {
+        if (steps.Count is < 1 or > MaximumSteps) return false;
+        var seen = new HashSet<WorkflowStepTemplate>(ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < steps.Count; i++)
+            if (steps[i]?.DependsOnStepIndexes is not { } deps || !seen.Add(steps[i])
+                || deps.Count > i || deps.Distinct().Count() != deps.Count
+                || deps.Any(index => index < 0 || index >= i))
+                return false;
+        return true;
+    }
+
     // A blank card has no implied dependencies, including on the preceding card.
     internal static bool TryInsertBlank(List<WorkflowStepTemplate> steps, int position) =>
         TryInsert(steps, position, duplicatePrevious: false);

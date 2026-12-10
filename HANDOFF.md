@@ -1,3 +1,14 @@
+## 2026-12-10 -- Restore a removed step without losing edits to the workflow draft
+
+- This commit (base `80754e7`) adds a bilingual single-step
+  undo to the unsaved workflow editor. It restores the
+  original card, position and dependency targets and
+  preserves other edits. Structural changes retire it.
+  Nothing is saved, queued or run by the undo action.
+- Four explicitly named managed checks and seven plan
+  contracts passed. Three sources parsed. Native WinUI
+  focus, dialog lifetime and keyboard interaction were NOT RUN.
+
 ## 2026-12-10 -- Connect fixed Speech starter cards to their real setup
 
 - This commit (base `e20b960`) preserves guided navigation
