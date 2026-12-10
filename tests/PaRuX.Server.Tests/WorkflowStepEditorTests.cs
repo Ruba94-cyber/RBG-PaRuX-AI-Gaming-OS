@@ -30,6 +30,37 @@ public sealed class WorkflowStepEditorTests
     }
 
     [Fact]
+    public void Remove_blockers_report_only_exact_direct_consumers_in_draft_order()
+    {
+        var draft = new List<WorkflowStepTemplate>
+        {
+            new() { Name = "Collect" },
+            new() { Name = " Review ", DependsOnStepIndexes = [0] },
+            new() { Name = "Write", DependsOnStepIndexes = [1] },
+            new() { Name = "Review", DependsOnStepIndexes = [2, 0] },
+            new() { Name = "  ", DependsOnStepIndexes = [0] }
+        };
+        var originalEdges = draft.Select(step => step.DependsOnStepIndexes.ToArray()).ToArray();
+
+        int[] blockers = WorkflowStepEditor.DirectDependentIndexes(draft, 0).ToArray();
+        Assert.Equal(new[] { 1, 3, 4 }, blockers);
+        Assert.Equal(new[] { "Step 2: Review", "Step 4: Review", "Step 5" },
+            blockers.Select(i => WorkflowStepEditor.StepLabel(draft[i], i, italian: false)));
+        Assert.Equal(new[] { "Passaggio 2: Review", "Passaggio 4: Review", "Passaggio 5" },
+            blockers.Select(i => WorkflowStepEditor.StepLabel(draft[i], i, italian: true)));
+        Assert.False(WorkflowStepEditor.TryRemove(draft, 0));
+        Assert.Equal(5, draft.Count);
+        for (int i = 0; i < draft.Count; i++)
+            Assert.Equal(originalEdges[i], draft[i].DependsOnStepIndexes);
+        Assert.Empty(WorkflowStepEditor.DirectDependentIndexes(draft, -1));
+        Assert.Empty(WorkflowStepEditor.DirectDependentIndexes(draft, 5));
+
+        // Explicit unchecking replaces a blocker list produced before the edit.
+        draft[1].DependsOnStepIndexes.Clear();
+        Assert.Equal(new[] { 3, 4 }, WorkflowStepEditor.DirectDependentIndexes(draft, 0));
+    }
+
+    [Fact]
     public void Removing_a_step_never_silently_drops_dependencies_and_remaps_retained_edges()
     {
         var draft = new List<WorkflowStepTemplate>

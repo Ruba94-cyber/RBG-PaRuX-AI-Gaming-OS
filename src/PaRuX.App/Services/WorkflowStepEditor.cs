@@ -18,12 +18,29 @@ internal static class WorkflowStepEditor
             DependsOnStepIndexes = new List<int>(step.DependsOnStepIndexes)
         }).ToList();
 
+    internal static string StepLabel(WorkflowStepTemplate step, int index, bool italian)
+    {
+        string number = (italian ? "Passaggio " : "Step ") + (index + 1);
+        string? title = step.Name?.Trim();
+        return string.IsNullOrEmpty(title) ? number : number + ": " + title;
+    }
+
+    internal static IReadOnlyList<int> DirectDependentIndexes(IReadOnlyList<WorkflowStepTemplate> steps, int index)
+    {
+        if (index < 0 || index >= steps.Count) return Array.Empty<int>();
+
+        var dependents = new List<int>();
+        for (int i = 0; i < steps.Count; i++)
+            if (steps[i].DependsOnStepIndexes.Contains(index)) dependents.Add(i);
+        return dependents;
+    }
+
     // Remove only after the user has cleared the edges targeting this step.
     // Later indexes shift, but the dependencies still refer to the same steps.
     internal static bool TryRemove(List<WorkflowStepTemplate> steps, int index)
     {
         if (steps.Count <= 1 || index < 0 || index >= steps.Count ||
-            steps.Any(step => step.DependsOnStepIndexes.Contains(index))) return false;
+            DirectDependentIndexes(steps, index).Count != 0) return false;
         steps.RemoveAt(index);
         foreach (WorkflowStepTemplate step in steps)
             for (int i = 0; i < step.DependsOnStepIndexes.Count; i++)

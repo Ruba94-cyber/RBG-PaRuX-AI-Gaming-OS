@@ -1,3 +1,16 @@
+## 2026-12-10 -- Show what blocks a draft workflow step removal
+
+- This commit (base `97993af4`) reports the direct dependent
+  cards by numbered name. Each explicitly opens and requests
+  focus on that same live checkbox, with source, target and edge
+  rechecked. The jump and refusal preserve dependencies and do
+  not save or run the draft.
+- 84 focused Release managed tests passed, zero failed or
+  skipped, including all seven exact plan contracts. A
+  production-source harness also passed six direct order,
+  localized label and refusal checks. Desktop syntax checked;
+  Windows keyboard, focus and scroll are NOT RUN.
+
 ## 2026-12-10 -- Explain a verified model choice on the exact Chat reply
 
 - This commit (base `cd73ea7c`) adds a bilingual explanation

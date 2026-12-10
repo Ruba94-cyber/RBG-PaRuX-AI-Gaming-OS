@@ -1067,7 +1067,8 @@ namespace PaRuX.Views
             var add = new Button { Content = T("Add step", "Aggiungi passaggio") };
             AutomationProperties.SetAutomationId(add, "Workflows_AddStep_Button");
 
-            void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false, bool focusGoal = false)
+            void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false,
+                bool focusGoal = false, int focusDependency = -1)
             {
                 cards.Children.Clear();
                 add.IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps;
@@ -1127,7 +1128,7 @@ namespace PaRuX.Views
                         {
                             Header = T("Depends on earlier steps", "Dipende da passaggi precedenti")
                         };
-                        dependencyEditor.Expanding += (_, _) =>
+                        void PopulateDependencies()
                         {
                             // A 64-step workflow has more than 2,000 possible edges.
                             // Build only the options a user explicitly opens.
@@ -1142,6 +1143,12 @@ namespace PaRuX.Views
                                     IsChecked = step.DependsOnStepIndexes.Contains(j)
                                 };
                                 AutomationProperties.SetAutomationId(check, "Workflows_StepDependency_" + index + "_" + j);
+                                if (index == focusIndex && j == focusDependency)
+                                    check.Loaded += (_, _) =>
+                                    {
+                                        check.StartBringIntoView();
+                                        check.Focus(FocusState.Programmatic);
+                                    };
                                 check.Checked += (_, _) =>
                                 {
                                     if (!step.DependsOnStepIndexes.Contains(dependency)) step.DependsOnStepIndexes.Add(dependency);
@@ -1150,7 +1157,13 @@ namespace PaRuX.Views
                                 dependencies.Children.Add(check);
                             }
                             dependencyEditor.Content = dependencies;
-                        };
+                        }
+                        dependencyEditor.Expanding += (_, _) => PopulateDependencies();
+                        if (index == focusIndex && focusDependency >= 0)
+                        {
+                            PopulateDependencies();
+                            dependencyEditor.IsExpanded = true;
+                        }
                         fields.Children.Add(dependencyEditor);
                     }
 
@@ -1181,7 +1194,7 @@ namespace PaRuX.Views
                     moveActions.Children.Add(moveUp);
                     moveActions.Children.Add(moveDown);
                     fields.Children.Add(moveActions);
-                    if (index == focusIndex && !focusPosition && !focusGoal)
+                    if (index == focusIndex && !focusPosition && !focusGoal && focusDependency < 0)
                     {
                         Button preferred = focusDirection < 0 ? moveUp : moveDown;
                         Button fallback = focusDirection < 0 ? moveDown : moveUp;
@@ -1270,19 +1283,60 @@ namespace PaRuX.Views
 
                     var remove = new Button { Content = T("Remove step", "Rimuovi passaggio"), IsEnabled = steps.Count > 1 };
                     AutomationProperties.SetAutomationId(remove, "Workflows_RemoveStep_" + i);
+                    var dependents = new StackPanel { Spacing = 4 };
                     remove.Click += (_, _) =>
                     {
                         if (index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        dependents.Children.Clear();
                         if (!WorkflowStepEditor.TryRemove(steps, index))
                         {
-                            error.Text = T("Clear the later steps' dependencies on step ", "Rimuovi dagli altri passaggi le dipendenze dal passaggio ")
-                                + (index + 1) + T(" before removing it.", " prima di rimuoverlo.");
+                            int[] blockedBy = WorkflowStepEditor.DirectDependentIndexes(steps, index)
+                                .Where(consumer => consumer > index).ToArray();
+                            error.Text = T("This step can’t be removed while other steps depend on it. No steps were changed.",
+                                "Questo passaggio non può essere rimosso finché altri passaggi ne dipendono. Nessun passaggio è stato modificato.");
+                            foreach (int consumer in blockedBy)
+                            {
+                                WorkflowStepTemplate expected = steps[consumer];
+                                string editLabel = T("Edit dependency in ", "Modifica la dipendenza in ")
+                                    + T(WorkflowStepEditor.StepLabel(expected, consumer, italian: false),
+                                        WorkflowStepEditor.StepLabel(expected, consumer, italian: true));
+                                var editDependency = new Button
+                                {
+                                    Content = new TextBlock
+                                    {
+                                        Text = editLabel,
+                                        TextWrapping = TextWrapping.Wrap
+                                    }
+                                };
+                                AutomationProperties.SetName(editDependency, editLabel);
+                                AutomationProperties.SetAutomationId(editDependency,
+                                    "Workflows_EditBlockingDependency_" + index + "_" + consumer);
+                                editDependency.Click += (_, _) =>
+                                {
+                                    if (consumer >= steps.Count || !ReferenceEquals(steps[index], step)
+                                        || !ReferenceEquals(steps[consumer], expected)
+                                        || !expected.DependsOnStepIndexes.Contains(index))
+                                    {
+                                        dependents.Children.Remove(editDependency);
+                                        error.Text = T("That dependency has changed. Check the step again.",
+                                            "Quella dipendenza è cambiata. Controlla di nuovo il passaggio.");
+                                        return;
+                                    }
+                                    error.Text = T("Review this dependency before removing the step. No dependency was changed.",
+                                        "Controlla questa dipendenza prima di rimuovere il passaggio. Nessuna dipendenza è stata modificata.");
+                                    RenderSteps(consumer, focusDependency: index);
+                                };
+                                dependents.Children.Add(editDependency);
+                            }
+                            if (dependents.Children.Count > 0 && dependents.Children[0] is Button first)
+                                first.Focus(FocusState.Programmatic);
                             return;
                         }
                         error.Text = string.Empty;
                         RenderSteps();
                     };
                     fields.Children.Add(remove);
+                    fields.Children.Add(dependents);
                     cards.Children.Add(fields);
                 }
             }
