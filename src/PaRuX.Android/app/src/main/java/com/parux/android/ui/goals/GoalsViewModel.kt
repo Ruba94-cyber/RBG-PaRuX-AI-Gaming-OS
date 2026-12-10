@@ -24,6 +24,7 @@ import retrofit2.HttpException
 data class GoalsUiState(
     val latestSpecification: GoalSpecificationVersionDto? = null,
     val latestTask: GoalModeTaskResponseDto? = null,
+    val taskObservation: GoalTaskObservation? = null,
     val verificationRecords: List<GoalVerificationRecordDto> = emptyList(),
     val loading: Boolean = false,
     val message: String? = null,
@@ -113,7 +114,7 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
                     loading = false,
                     message = container.appContext.getString(R.string.goals_created, specification.version)
                 )
-                refreshVerification()
+                refreshVerification(task)
             } catch (e: CancellationException) {
                 throw e
             } catch (error: Exception) {
@@ -127,8 +128,8 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun refreshVerification() {
-        val selected = _state.value.latestTask ?: return
+    fun refreshVerification(selected: GoalModeTaskResponseDto) {
+        if (_state.value.latestTask !== selected) return
         val taskId = selected.task.id
         val owner = pairing.borrow(container.client.value) ?: return
         if (_state.value.loading || !owns(owner)) return
@@ -141,6 +142,9 @@ class GoalsViewModel(private val container: AppContainer) : ViewModel() {
                 currentCoroutineContext().ensureActive()
                 if (!stillCurrent()) return@launch
                 check(GoalReceiptBinding.confirmsDetail(selected, detail))
+                // Status comes from the exact selected task even if its separate verification read is unavailable.
+                _state.value = _state.value.copy(taskObservation = GoalTaskObservation.fromWire(detail.taskStatus))
+                if (!stillCurrent()) return@launch
                 val records = owner.client.api.getGoalVerificationRecords(taskId)
                 currentCoroutineContext().ensureActive()
                 if (!stillCurrent()) return@launch

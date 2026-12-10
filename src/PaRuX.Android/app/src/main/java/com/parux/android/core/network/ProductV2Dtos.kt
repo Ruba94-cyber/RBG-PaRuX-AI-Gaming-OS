@@ -146,7 +146,8 @@ data class GoalModeTaskResponseDto(
 @Serializable
 data class GoalTaskDetailDto(
     val binding: GoalTaskBindingDto = GoalTaskBindingDto(),
-    val specification: GoalSpecificationVersionDto = GoalSpecificationVersionDto()
+    val specification: GoalSpecificationVersionDto = GoalSpecificationVersionDto(),
+    val taskStatus: String? = null
 )
 
 @Serializable

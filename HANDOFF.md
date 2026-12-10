@@ -1,3 +1,16 @@
+## 2026-12-10 -- Show the last checked Goal Mode state on the paired phone
+
+- This commit (base `0013482`) returns one allowlisted lifecycle value
+  on the existing exact goal-detail response, without raw task output
+  or path information. Android distinguishes queued at submission
+  from the last confirmed state for the matching task and pairing.
+  An older Core or unknown state does not imply a fresh queue result.
+- Eight explicitly named Kotlin/JUnit tests passed; the Compose screen
+  compiled with the cached local compiler and inert host/resource shims.
+  Resource XML and the Core endpoint parsed; seven plan contracts passed.
+  Actual APK, native phone, live Core/HTTP and pairing: NOT RUN.
+  Changes remain local while the GitHub ref update is unavailable.
+
 ## 2026-12-10 -- Expose bounded indexed declaration locations in coding context
 
 - This commit (base `3303977`) retains the exact indexed line and

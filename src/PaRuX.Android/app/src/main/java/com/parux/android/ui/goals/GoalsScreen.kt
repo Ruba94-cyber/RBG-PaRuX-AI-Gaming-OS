@@ -150,13 +150,17 @@ fun GoalsScreen(viewModel: GoalsViewModel) {
                         Column(Modifier.padding(14.dp)) {
                             Text(stringResource(R.string.goals_windows_task), style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "${response.task.role ?: "auto"} · ${response.task.status}" +
-                                    (response.task.stage?.let { " · $it" } ?: ""),
+                                if (state.taskObservation == null) stringResource(R.string.goals_task_at_submission)
+                                else stringResource(R.string.goals_task_last_checked,
+                                    stringResource(goalTaskObservationLabel(state.taskObservation))),
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(top = 4.dp)
                             )
+                            response.task.role?.let { role ->
+                                Text(role, style = MaterialTheme.typography.labelSmall)
+                            }
                             Text(stringResource(R.string.goals_task_id, response.task.id.take(10)), style = MaterialTheme.typography.labelSmall)
-                            TextButton(onClick = viewModel::refreshVerification) { Text(stringResource(R.string.goals_refresh_verification)) }
+                            TextButton(onClick = { viewModel.refreshVerification(response) }, enabled = !state.loading) { Text(stringResource(R.string.goals_refresh_verification)) }
                         }
                     }
                 }
@@ -185,4 +189,16 @@ fun GoalsScreen(viewModel: GoalsViewModel) {
             }
         }
     }
+}
+
+private fun goalTaskObservationLabel(value: GoalTaskObservation?): Int = when (value) {
+    GoalTaskObservation.Queued -> R.string.goals_task_status_queued
+    GoalTaskObservation.Waiting -> R.string.goals_task_status_waiting
+    GoalTaskObservation.Running -> R.string.goals_task_status_running
+    GoalTaskObservation.Verifying -> R.string.goals_task_status_verifying
+    GoalTaskObservation.Blocked -> R.string.goals_task_status_blocked
+    GoalTaskObservation.Failed -> R.string.goals_task_status_failed
+    GoalTaskObservation.Completed -> R.string.goals_task_status_completed
+    GoalTaskObservation.Cancelled -> R.string.goals_task_status_cancelled
+    else -> R.string.goals_task_status_unavailable
 }

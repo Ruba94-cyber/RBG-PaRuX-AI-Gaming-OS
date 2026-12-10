@@ -124,14 +124,17 @@ public static class MobileProductV2Endpoints
             { return Results.BadRequest(new { error = ex.Message }); }
         });
 
-        app.MapGet("/api/v2/mobile/goals/tasks/{taskId}", (string taskId) =>
+        app.MapGet("/api/v2/mobile/goals/tasks/{taskId}", (string taskId, TaskStore tasks) =>
         {
             try
             {
                 GoalTaskBindingDto? binding = GoalModeV2Store.Current.GetBinding(taskId);
                 if (binding == null) return Results.NotFound();
                 GoalSpecificationVersionDto specification = GoalModeV2Store.Current.GetBoundSpecification(taskId)!;
-                return Results.Ok(new { binding, specification });
+                // Only a lifecycle value of this exact bound task, never its results or local paths.
+                string? status = tasks.Get(binding.TaskId)?.Status;
+                string? taskStatus = status != null && AgentTaskStatus.All.Contains(status) ? status : null;
+                return Results.Ok(new { binding, specification, taskStatus });
             }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
             { return Results.BadRequest(new { error = ex.Message }); }
