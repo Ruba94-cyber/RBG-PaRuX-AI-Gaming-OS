@@ -443,7 +443,7 @@ public sealed class LocalApiServerService
     // Ollama encodes its terminal NDJSON only when the upstream pump returns. A
     // complete OpenAI terminal marker closes that turn even if the HTTP body stays open.
     internal Task<LocalApiCompletionResult> StreamOllamaAsync(
-        string rawBody, Stream destination, CancellationToken cancellationToken) =>
+        string rawBody, OllamaStreamTranslator destination, CancellationToken cancellationToken) =>
         StreamCoreAsync(rawBody, destination, stopAtDoneMarker: true, cancellationToken);
 
     private async Task<LocalApiCompletionResult> StreamCoreAsync(
@@ -782,72 +782,33 @@ public sealed class LocalApiServerService
         using var reader = new StreamReader(source, Encoding.UTF8);
         var bounded = new BoundedSseLineReader(reader);
         bool completed = false;
-        int eventDataLines = 0;
-        bool eventHasDone = false;
-        bool eventHasFinish = false;
-        bool eventIsMessage = true;
-
-        while (await bounded.ReadFramedLineAsync(cancellationToken) is { IsTerminated: true, Text: var line })
+        if (stopAtDoneMarker)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            ThrowIfProviderErrorEvent(line);
-            // The Ollama adapter writes the requested model itself. Keep its private
-            // input unchanged so malformed optional reason evidence can be omitted
-            // instead of materializing duplicate properties in the raw proxy rewriter.
-            (string rewritten, bool terminal) = stopAtDoneMarker
-                ? (line, IsOllamaTerminalData(line))
-                : RewriteSseDataLine(line, requestedModel);
-            bool doneEvent = false;
-            if (stopAtDoneMarker)
+            if (destination is not OllamaStreamTranslator translator)
+                throw new InvalidOperationException("The native SSE router requires an Ollama translator.");
+            while (await bounded.ReadFramedLineAsync(cancellationToken) is { IsTerminated: true, Text: var line })
             {
-                bool doneLine = terminal && IsDoneMarker(line);
-                // Count even an empty SSE data field, but never let the counter grow.
-                if (line == "data" || line.StartsWith("data:", StringComparison.Ordinal))
-                {
-                    if (eventDataLines < 2) eventDataLines++;
-                    eventHasDone |= doneLine && HasExactDoneData(line.AsSpan(5));
-                    eventHasFinish |= terminal && !doneLine;
-                }
-                else if (line == "event") eventIsMessage = true;
-                else if (line.StartsWith("event:", StringComparison.Ordinal))
-                {
-                    // The last event field names the event. An empty field restores the default.
-                    ReadOnlySpan<char> name = line.AsSpan(6);
-                    if (!name.IsEmpty && name[0] == ' ') name = name[1..];
-                    eventIsMessage = name.IsEmpty || name.SequenceEqual("message");
-                }
-                else if (line.Length == 0)
-                {
-                    bool dispatchedMessage = eventDataLines == 1 && eventIsMessage;
-                    doneEvent = dispatchedMessage && eventHasDone;
-                    // A finish event proves natural EOF is complete, but does not stop
-                    // the reader: providers can still report usage after finish_reason.
-                    completed |= (dispatchedMessage && eventHasFinish) || doneEvent;
-                    eventDataLines = 0;
-                    eventHasDone = false;
-                    eventHasFinish = false;
-                    eventIsMessage = true;
-                }
+                var signal = await translator.WriteSseLineAsync(line, cancellationToken).ConfigureAwait(false);
+                completed |= signal != OllamaStreamTranslator.SseSignal.None;
+                if (line.Length == 0) await translator.FlushAsync(cancellationToken);
+                if (signal == OllamaStreamTranslator.SseSignal.Done) break;
             }
-            else completed |= terminal;
-
-            byte[] bytes = Encoding.UTF8.GetBytes(rewritten + "\n");
-            await destination.WriteAsync(bytes, cancellationToken);
-            if (line.Length == 0) await destination.FlushAsync(cancellationToken);
-            if (doneEvent) break;
         }
-
+        else
+        {
+            while (await bounded.ReadFramedLineAsync(cancellationToken) is { IsTerminated: true, Text: var line })
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ThrowIfProviderErrorEvent(line);
+                (string rewritten, bool terminal) = RewriteSseDataLine(line, requestedModel);
+                completed |= terminal;
+                byte[] bytes = Encoding.UTF8.GetBytes(rewritten + "\n");
+                await destination.WriteAsync(bytes, cancellationToken);
+                if (line.Length == 0) await destination.FlushAsync(cancellationToken);
+            }
+        }
         await destination.FlushAsync(cancellationToken);
         if (!completed) throw new IOException(IncompleteStreamMessage);
-    }
-
-    private static bool IsDoneMarker(string line) =>
-        line.StartsWith("data:", StringComparison.Ordinal) && line.AsSpan(5).Trim().SequenceEqual("[DONE]");
-
-    private static bool HasExactDoneData(ReadOnlySpan<char> data)
-    {
-        if (!data.IsEmpty && data[0] == ' ') data = data[1..];
-        return data.SequenceEqual("[DONE]");
     }
 
     private const string IncompleteStreamMessage = "the stream ended before the model finished its answer";
@@ -864,51 +825,6 @@ public sealed class LocalApiServerService
     {
         // Provider-owned text need not be safe to repeat in the client error response.
         if (chunk["error"] is not null) throw new IOException(ProviderStreamError);
-    }
-
-    private static bool IsOllamaTerminalData(string line)
-    {
-        if (!line.StartsWith("data:", StringComparison.Ordinal)) return false;
-        ReadOnlySpan<char> data = line.AsSpan(5).Trim();
-        if (data.SequenceEqual("[DONE]")) return true;
-        if (data.IsEmpty) return false;
-
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(data.ToString());
-            JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return false;
-            EnsureUniqueOllamaProperties(root, allowAmbiguousReason: false);
-            if (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
-                throw new IOException(ProviderStreamError);
-            if (!root.TryGetProperty("choices", out JsonElement choices)
-                || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0
-                || choices[0].ValueKind != JsonValueKind.Object) return false;
-
-            JsonElement choice = choices[0];
-            EnsureUniqueOllamaProperties(choice, allowAmbiguousReason: true);
-            return OllamaStreamTranslator.ReadFinishReason(choice).Value is not null;
-        }
-        catch (JsonException)
-        {
-            return false; // Non-JSON SSE lines remain nonterminal.
-        }
-        catch (InvalidOperationException)
-        {
-            throw new IOException(ProviderStreamError);
-        }
-    }
-
-    private static void EnsureUniqueOllamaProperties(JsonElement value, bool allowAmbiguousReason)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (JsonProperty property in value.EnumerateObject())
-        {
-            string name = property.Name;
-            if (allowAmbiguousReason && string.Equals(name, "finish_reason", StringComparison.OrdinalIgnoreCase))
-                continue; // Only the optional finish claim may be ignored as ambiguous.
-            if (!seen.Add(name)) throw new IOException(ProviderStreamError);
-        }
     }
 
     // Caller must have observed a physical line delimiter. Never turn an EOF

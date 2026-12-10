@@ -1,3 +1,15 @@
+## 2026-12-10 -- Support bounded multiline SSE in the native Ollama path
+
+- This commit (base `1b018a6`) sends native physically framed
+  lines to one bounded accumulator, which validates a single
+  dispatched JSON payload for both output and terminal evidence.
+  It accepts genuine multiline content, not independent bodies,
+  incomplete frames or custom messages. The raw OpenAI path and
+  endpoint error handling contract remain separate.
+- Thirty-two explicitly named in-memory translator, fragmented
+  transport, terminal and raw parity cases and seven plan contracts
+  passed. Real Ollama clients, live provider and Windows: NOT RUN.
+
 ## 2026-12-10 -- Do not count a republished older passage as fresh draft evidence
 
 - This commit (base `81aaa31`) filters comparison-equivalent

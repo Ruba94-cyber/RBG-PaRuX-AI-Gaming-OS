@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -29,9 +30,18 @@ internal sealed class OllamaStreamTranslator : Stream
     private string? _doneReason;
     private bool _doneReasonConflict;
     private OllamaReportedTokenUsage _usage;
-    private string? _eventDataLine;
-    private int _eventDataLines;
-    private bool _eventIsMessage = true;
+    internal const int MaximumEventDataCharacters = BoundedSseLineReader.MaximumLineCharacters;
+    internal const int MaximumEventDataFields = 256;
+    private const string ProviderStreamError = "the model reported a streaming error";
+
+    internal enum SseSignal { None, Finish, Done }
+
+    private string? _eventFirstData;
+    private StringBuilder? _eventData;
+    private int _eventFields;
+    private bool _eventHasEmptyField;
+    private bool _eventOverflow;
+    private string _eventName = string.Empty;
     private bool _usagePredatesContent;
 
     internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking = false)
@@ -88,66 +98,97 @@ internal sealed class OllamaStreamTranslator : Stream
             _pending.Clear();
             _pending.Append(text[(newline + 1)..]);
 
-            string? message = TakeDispatchedMessage(line);
-            if (message == null) continue;
-
-            StreamEvent? parsed = ExtractEvent(message, _includeLogprobs, _requestedTopLogprobs);
-            if (parsed == null) continue;
-            ObserveDispatchedMessage(parsed);
-
-            if (_includeLogprobs && parsed.Content is { Length: > 0 } && parsed.Logprobs is not { Count: > 0 })
-                throw new IOException(OllamaLogprobs.Unavailable);
-            if (parsed.Logprobs is { Count: > 0 } logprobs)
-            {
-                _logprobTokens += logprobs.Count;
-                if (_logprobTokens > OllamaLogprobs.MaximumTokens)
-                    throw new IOException(OllamaLogprobs.Unavailable);
-            }
-
-            if (parsed.Content is { Length: > 0 } || parsed.Logprobs is { Count: > 0 })
-            {
-                WroteAnyContent = true;
-                await WriteFrameAsync(parsed.Content ?? string.Empty, thinking: null, done: false, cancellationToken, parsed.Logprobs).ConfigureAwait(false);
-            }
-            if (_includeThinking && parsed.Thinking is { Length: > 0 })
-            {
-                WroteAnyContent = true;
-                await WriteFrameAsync(string.Empty, parsed.Thinking, done: false, cancellationToken).ConfigureAwait(false);
-            }
+            await WriteSseLineAsync(line, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    // Keep at most one candidate data line. A complete blank separator
-    // and the final event field determine whether it belongs to the reply.
+    /// <summary>One already physically terminated SSE line from the native stream pump.</summary>
+    internal async ValueTask<SseSignal> WriteSseLineAsync(string line, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        string? message = TakeDispatchedMessage(line);
+        if (message == null) return SseSignal.None;
+        if (message == "[DONE]") return SseSignal.Done;
+
+        StreamEvent? parsed = ExtractDispatchedPayload(message.Trim(), _includeLogprobs, _requestedTopLogprobs);
+        if (parsed == null) return SseSignal.None;
+        ObserveDispatchedMessage(parsed);
+
+        if (_includeLogprobs && parsed.Content is { Length: > 0 } && parsed.Logprobs is not { Count: > 0 })
+            throw new IOException(OllamaLogprobs.Unavailable);
+        if (parsed.Logprobs is { Count: > 0 } logprobs)
+        {
+            _logprobTokens += logprobs.Count;
+            if (_logprobTokens > OllamaLogprobs.MaximumTokens)
+                throw new IOException(OllamaLogprobs.Unavailable);
+        }
+
+        if (parsed.Content is { Length: > 0 } || parsed.Logprobs is { Count: > 0 })
+        {
+            WroteAnyContent = true;
+            await WriteFrameAsync(parsed.Content ?? string.Empty, thinking: null, done: false, cancellationToken, parsed.Logprobs).ConfigureAwait(false);
+        }
+        if (_includeThinking && parsed.Thinking is { Length: > 0 })
+        {
+            WroteAnyContent = true;
+            await WriteFrameAsync(string.Empty, parsed.Thinking, done: false, cancellationToken).ConfigureAwait(false);
+        }
+        return parsed.DoneReason is null ? SseSignal.None : SseSignal.Finish;
+    }
+
+    // The final event field owns the whole message. The JSON reader must see
+    // exactly one complete value across its data fields, never separate packets.
     private string? TakeDispatchedMessage(string line)
     {
         if (line.Length == 0)
         {
-            string? message = _eventDataLines == 1 && _eventIsMessage ? _eventDataLine : null;
-            _eventDataLines = 0;
-            _eventIsMessage = true;
-            _eventDataLine = null;
+            bool isMessage = _eventName.Length == 0 || _eventName == "message";
+            bool error = _eventFields > 0 && _eventName.AsSpan().Trim().SequenceEqual("error");
+            bool overflow = isMessage && _eventOverflow;
+            // Do not turn multiple fields plus empty placeholders into stronger
+            // protocol evidence. Only a genuine JSON continuation is supported.
+            string? message = isMessage && !_eventOverflow && !(_eventFields > 1 && _eventHasEmptyField)
+                ? _eventData?.ToString() ?? _eventFirstData : null;
+            _eventFirstData = null;
+            _eventData = null;
+            _eventFields = 0;
+            _eventHasEmptyField = false;
+            _eventOverflow = false;
+            _eventName = string.Empty;
+            if (error) throw new IOException(ProviderStreamError);
+            if (overflow) throw new IOException("The model emitted an oversized SSE message.");
             return message;
         }
         if (line == "data" || line.StartsWith("data:", StringComparison.Ordinal))
         {
-            if (_eventDataLines == 0)
+            ReadOnlySpan<char> data = line.AsSpan(Math.Min(5, line.Length));
+            if (!data.IsEmpty && data[0] == ' ') data = data[1..];
+            if (_eventOverflow) return null;
+            int currentLength = _eventData?.Length ?? _eventFirstData?.Length ?? 0;
+            int delimiterLength = _eventFields == 0 ? 0 : 1;
+            if (_eventFields == MaximumEventDataFields ||
+                data.Length > MaximumEventDataCharacters - currentLength - delimiterLength)
             {
-                _eventDataLines = 1;
-                _eventDataLine = line;
+                _eventOverflow = true;
+                _eventFirstData = null;
+                _eventData = null;
+                return null;
             }
+
+            _eventHasEmptyField |= data.Trim().IsEmpty;
+            if (_eventFields++ == 0) _eventFirstData = data.ToString();
             else
             {
-                _eventDataLines = 2;
-                _eventDataLine = null;
+                _eventData ??= new StringBuilder(_eventFirstData);
+                _eventData.Append('\n').Append(data);
             }
         }
-        else if (line == "event") _eventIsMessage = true;
+        else if (line == "event") _eventName = string.Empty;
         else if (line.StartsWith("event:", StringComparison.Ordinal))
         {
             ReadOnlySpan<char> name = line.AsSpan(6);
             if (!name.IsEmpty && name[0] == ' ') name = name[1..];
-            _eventIsMessage = name.IsEmpty || name.SequenceEqual("message");
+            _eventName = name.ToString();
         }
         return null;
     }
@@ -237,9 +278,12 @@ internal sealed class OllamaStreamTranslator : Stream
     internal static StreamEvent? ExtractEvent(string line, bool includeLogprobs = false, int? requestedTopLogprobs = null)
     {
         if (!line.StartsWith("data:", StringComparison.Ordinal)) return null;
-        string data = line[5..].Trim();
-        if (data.Length == 0 || data == "[DONE]") return null;
+        return ExtractDispatchedPayload(line[5..].Trim(), includeLogprobs, requestedTopLogprobs);
+    }
 
+    private static StreamEvent? ExtractDispatchedPayload(string data, bool includeLogprobs, int? requestedTopLogprobs)
+    {
+        if (data.Length == 0 || data == "[DONE]") return null;
         try
         {
             using JsonDocument document = JsonDocument.Parse(data,
@@ -250,6 +294,9 @@ internal sealed class OllamaStreamTranslator : Stream
                 if (includeLogprobs) throw new IOException(OllamaLogprobs.Unavailable);
                 return null;
             }
+            EnsureUniqueStructure(root, allowAmbiguousReason: false);
+            if (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
+                throw new IOException(ProviderStreamError);
             OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.Read(root);
 
             string? content = null;
@@ -262,6 +309,7 @@ internal sealed class OllamaStreamTranslator : Stream
                 && choices[0].ValueKind == JsonValueKind.Object)
             {
                 JsonElement choice = choices[0];
+                EnsureUniqueStructure(choice, allowAmbiguousReason: true);
                 if (includeLogprobs) logprobs = OllamaLogprobs.Read(choice, requestedTopLogprobs);
                 (doneReason, doneReasonInvalid) = ReadFinishReason(choice);
 
@@ -291,6 +339,19 @@ internal sealed class OllamaStreamTranslator : Stream
         }
         catch (JsonException) when (includeLogprobs) { throw new IOException(OllamaLogprobs.Unavailable); }
         catch (JsonException) { return null; }
+        catch (InvalidOperationException) { throw new IOException(ProviderStreamError); }
+    }
+
+    private static void EnsureUniqueStructure(JsonElement value, bool allowAmbiguousReason)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty property in value.EnumerateObject())
+        {
+            string name = property.Name;
+            if (allowAmbiguousReason && string.Equals(name, "finish_reason", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!seen.Add(name)) throw new IOException(ProviderStreamError);
+        }
     }
 
     internal static (string? Value, bool Invalid) ReadFinishReason(JsonElement choice)
