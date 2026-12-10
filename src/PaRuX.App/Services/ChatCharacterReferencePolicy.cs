@@ -96,6 +96,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
         if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
+        if (TryStoryboardDuplicateFollowUp(trimmed) is { } duplicate) return (Story, duplicate);
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
@@ -238,6 +239,62 @@ internal static class ChatCharacterReferencePolicy
         if (!IsBoundedLine(text, renameLength + 1 + 96)) return "invalid";
         string title = text[renameLength..].Trim();
         return IsStoryboardRenameTitle(title) ? "rename " + title : "invalid";
+    }
+
+    private static readonly Regex DuplicateSceneFollowUp = new(
+        @"^(?:duplicate storyboard scene (?<number>[0-9]{1,2})|duplica la scena (?<number>[0-9]{1,2}) dello storyboard)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? TryStoryboardDuplicateFollowUp(string text)
+    {
+        const string english = "duplicate storyboard scene";
+        const string italian = "duplica la scena";
+        const string italianSuffix = "dello storyboard";
+        string? argument = DuplicateArgument(text, english);
+        bool englishCommand = argument is not null
+            && (IsDuplicateStub(argument) || StartsLikeDuplicateNumber(argument));
+        argument = DuplicateArgument(text, italian);
+        bool italianCommand = argument is not null
+            && (string.Equals(argument, italianSuffix, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(argument, italianSuffix + ".", StringComparison.OrdinalIgnoreCase)
+                || HasImmediateDuplicateSuffix(argument, italianSuffix));
+        if (!englishCommand && !italianCommand) return null;
+        if (!IsBoundedLine(text, 96)) return "invalid";
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        Match match = DuplicateSceneFollowUp.Match(text);
+        return match.Success && TrySceneNumber(match.Groups["number"].Value, out int scene)
+            ? FormattableString.Invariant($"duplicate {scene}") : "invalid";
+    }
+
+    private static string? DuplicateArgument(string text, string prefix)
+    {
+        if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+        if (text.Length != prefix.Length && !char.IsWhiteSpace(text[prefix.Length]) && text[prefix.Length] != '.')
+            return null;
+        return text[prefix.Length..].TrimStart(' ');
+    }
+
+    private static bool IsDuplicateStub(string text) => text is "" or ".";
+
+    private static bool StartsLikeDuplicateNumber(string text) => text.Length != 0
+        && (char.IsDigit(text[0]) || text[0] is '+' or '-' || char.IsControl(text[0]));
+
+    private static bool HasImmediateDuplicateSuffix(string argument, string suffix)
+    {
+        if (!StartsLikeDuplicateNumber(argument)) return false;
+        int offset = 0;
+        while (offset < argument.Length && (char.IsWhiteSpace(argument[offset]) || char.IsControl(argument[offset])))
+            offset++;
+        int tokenStart = offset;
+        if (offset < argument.Length && argument[offset] is '+' or '-') offset++;
+        while (offset < argument.Length && char.IsDigit(argument[offset])) offset++;
+        if (offset == tokenStart || offset == argument.Length
+            || !(char.IsWhiteSpace(argument[offset]) || char.IsControl(argument[offset])))
+            return false;
+        do { offset++; }
+        while (offset < argument.Length && (char.IsWhiteSpace(argument[offset]) || char.IsControl(argument[offset])));
+        return argument.AsSpan(offset).StartsWith(suffix, StringComparison.OrdinalIgnoreCase)
+            && (offset + suffix.Length == argument.Length || !char.IsLetterOrDigit(argument[offset + suffix.Length]));
     }
 
     private static string? TryExplicitStoryFollowUp(string text)
@@ -404,6 +461,8 @@ internal static class ChatCharacterReferencePolicy
         if (command == "rename" && !input.Any(char.IsControl) && IsStoryboardRenameTitle(value))
             return new(command, value);
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
+        if (command == "duplicate" && !input.Any(char.IsControl) && TrySceneNumber(value, out int duplicate))
+            return new(command, string.Empty, duplicate);
         if (command is "edit" or "move")
         {
             string[] args = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
@@ -669,6 +728,35 @@ internal static class ChatCharacterReferencePolicy
             && MatchesStoryRenderResume(chat, board, pin, digest, resume))
             return StoryboardChangeAdmission.HasResume;
         return StoryboardChangeAdmission.Allowed;
+    }
+
+    internal enum SceneDuplicateAdmission { Allowed, ChangedBoard, Busy, HasResume, MissingScene, FullBoard }
+
+    internal static (SceneDuplicateAdmission Admission, string? Fields) PrepareSceneDuplicate(Conversation chat,
+        Storyboard board, int number, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
+    {
+        var admission = AdmitIdleStoryboardChange(chat, board, pin, digest, resume);
+        if (admission != StoryboardChangeAdmission.Allowed)
+            return (admission switch
+            {
+                StoryboardChangeAdmission.Busy => SceneDuplicateAdmission.Busy,
+                StoryboardChangeAdmission.HasResume => SceneDuplicateAdmission.HasResume,
+                _ => SceneDuplicateAdmission.ChangedBoard
+            }, null);
+
+        // Render identity intentionally ignores titles. A duplicate copies the visible title,
+        // so it must additionally refuse a stale projection before selecting a numbered scene.
+        Storyboard? current = ReadStoryboard(chat);
+        if (current is null || current.ScopeId != board.ScopeId || current.Title != board.Title
+            || !current.Scenes.SequenceEqual(board.Scenes))
+            return (SceneDuplicateAdmission.ChangedBoard, null);
+        if (number < 1 || number > current.Scenes.Count) return (SceneDuplicateAdmission.MissingScene, null);
+        if (current.Scenes.Count >= MaximumScenes) return (SceneDuplicateAdmission.FullBoard, null);
+        Scene source = current.Scenes[number - 1];
+        string fields = string.Join('|', source.Title, source.Still, source.Motion);
+        Scene? roundTrip = ParseScene("pending", fields);
+        return roundTrip is not null && roundTrip.Title == source.Title && roundTrip.Still == source.Still && roundTrip.Motion == source.Motion
+            ? (SceneDuplicateAdmission.Allowed, fields) : (SceneDuplicateAdmission.ChangedBoard, null);
     }
 
     // The existing command stays a small batch. Only the exact whole-board command

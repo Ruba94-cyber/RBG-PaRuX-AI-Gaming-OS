@@ -877,6 +877,140 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.Equal("Fresh scope", ChatCharacterReferencePolicy.ReadStoryboard(reopened)!.Title);
     }
 
+    [Theory]
+    [InlineData("Duplicate storyboard scene 2.", "duplicate", 2)]
+    [InlineData("Duplica la scena 1 dello storyboard", "duplicate", 1)]
+    [InlineData("Duplicate storyboard scene 13", "invalid", 0)]
+    [InlineData("Duplicate storyboard scene", "invalid", 0)]
+    [InlineData("Duplica la scena dello storyboard", "invalid", 0)]
+    [InlineData("Duplica la scena\n2 dello storyboard", "invalid", 0)]
+    [InlineData("Duplicate storyboard scene 1 and render", "invalid", 0)]
+    [InlineData("Duplica la scena -1 dello storyboard", "invalid", 0)]
+    [InlineData("Duplicate storyboard scene\n2", "invalid", 0)]
+    [InlineData("/character story duplicate 2", "duplicate", 2)]
+    public void Explicit_scene_duplicate_is_local_with_or_without_a_pin(string text, string operation, int number)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.Video, hasPin);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+            var parsed = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+            Assert.Equal(operation, parsed.Operation);
+            if (operation == "duplicate") Assert.Equal(number, parsed.Number);
+        }
+        Assert.Null(ChatCharacterReferencePolicy.Parse("What does ‘duplicate storyboard scene 2’ do?",
+            RouteKind.ChatNormal, hasPin: true).Action);
+    }
+
+    [Theory]
+    [InlineData("Duplicate storyboard scene editing is a topic for discussion.")]
+    [InlineData("Duplicate storyboard scenes are an editing concept.")]
+    [InlineData("Duplica la scena di un film, non quella dello storyboard")]
+    [InlineData("Duplica la scena 2 del film")]
+    [InlineData("Duplica la scena 2 del film, non quella dello storyboard")]
+    public void Ordinary_prose_is_not_claimed_by_scene_duplicate(string text)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: true);
+        Assert.Null(route.Action);
+        Assert.Equal(text, route.Prompt);
+    }
+
+    [Fact]
+    public void Scene_duplicate_appends_the_exact_revised_prompts_without_media_receipts()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        var start = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryStart, "The lighthouse");
+        var first = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Pier | Dawn | Run");
+        AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Beach | Noon | Walk");
+        var amended = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryEdit, "Pier at dusk | Deep blue dusk | Walk more slowly");
+        amended.CharacterStoryScopeId = start.MessageId;
+        amended.CharacterStorySceneId = first.MessageId;
+        ChatAttachment still = CreateImage();
+        AddStoryRender(chat, pin, digest, amended.MessageId!, still, "revised-still");
+        var clip = AddStoryClip(chat, amended.MessageId!, still, digest, suffix: 1);
+        var originalTarget = ChatCharacterReferencePolicy.MakeNarrationTarget(chat, 1)!;
+        var narration = AddStoryRecord(chat, "story-narration", "attached", role: "assistant");
+        narration.CharacterStoryScopeId = originalTarget.ScopeId;
+        narration.CharacterStorySceneId = originalTarget.RevisionId;
+        narration.CharacterStoryNarration = new(Guid.NewGuid().ToString("N"), digest, 46, 1, 16_000, 1);
+
+        var before = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        var storedStill = Assert.IsType<ChatAttachment>(
+            ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, amended.MessageId).Still);
+        Assert.Equal(still.Id, storedStill.Id);
+        var (admission, fields) = ChatCharacterReferencePolicy.PrepareSceneDuplicate(chat, before, 1, pin, digest, null);
+        Assert.Equal(ChatCharacterReferencePolicy.SceneDuplicateAdmission.Allowed, admission);
+        Assert.Equal("Pier at dusk|Deep blue dusk|Walk more slowly", fields);
+        var added = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, fields!);
+        added.CharacterStoryScopeId = before.ScopeId;
+        Assert.Empty(added.Attachments);
+
+        var after = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        Assert.Equal(before.ScopeId, after.ScopeId);
+        Assert.Equal(before.Scenes.ToArray(), after.Scenes.Take(2).ToArray());
+        var copy = after.Scenes[2];
+        Assert.Equal(added.MessageId, copy.Id);
+        Assert.Equal(copy.Id, copy.RevisionId);
+        Assert.NotEqual(before.Scenes[0].RevisionId, copy.RevisionId);
+        Assert.Equal(before.Scenes[0] with { Id = copy.Id, RevisionId = copy.RevisionId }, copy);
+        var stillAfter = Assert.IsType<ChatAttachment>(
+            ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, amended.MessageId).Still);
+        static object StillIdentity(ChatAttachment image) =>
+            (image.Id, image.LocalPath, image.FileName, image.MediaType, image.SizeBytes, image.MediaJobId);
+        Assert.Equal(StillIdentity(storedStill), StillIdentity(stillAfter));
+        Assert.Null(ChatCharacterReferencePolicy.ChooseVideoStill(chat, Limit, copy.RevisionId).Still);
+        Assert.NotNull(ChatCharacterReferencePolicy.SceneClipState(chat, amended.MessageId!, still, digest));
+        Assert.Null(ChatCharacterReferencePolicy.SceneClipState(chat, copy.RevisionId, still, digest));
+        Assert.Same(narration, ChatCharacterReferencePolicy.ActiveNarration(chat, originalTarget));
+        Assert.Null(ChatCharacterReferencePolicy.ActiveNarration(chat, ChatCharacterReferencePolicy.MakeNarrationTarget(chat, 3)!));
+        Assert.Contains(clip.Reply, chat.Messages);
+    }
+
+    [Fact]
+    public void Scene_duplicate_refuses_stale_titles_foreign_boards_busy_work_saved_resume_and_full_capacity()
+    {
+        Conversation chat = new();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, digest));
+        var start = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryStart, "The lighthouse");
+        var first = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Pier | Dawn | Run");
+        var before = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        Assert.Equal((ChatCharacterReferencePolicy.SceneDuplicateAdmission.MissingScene, (string?)null),
+            ChatCharacterReferencePolicy.PrepareSceneDuplicate(chat, before, 2, pin, digest, null));
+        Assert.Equal((ChatCharacterReferencePolicy.SceneDuplicateAdmission.ChangedBoard, (string?)null),
+            ChatCharacterReferencePolicy.PrepareSceneDuplicate(ConversationBranching.Duplicate(chat), before, 1, pin, digest, null));
+        var resume = Assert.IsType<StoryRenderResumeTicket>(
+            ChatCharacterReferencePolicy.SelectStoryRenderResume(chat, before, pin, digest, 1, nextOnly: true, Limit));
+        Assert.Equal((ChatCharacterReferencePolicy.SceneDuplicateAdmission.HasResume, (string?)null),
+            ChatCharacterReferencePolicy.PrepareSceneDuplicate(chat, before, 1, pin, digest, resume));
+
+        var running = Action(chat, "render", role: "assistant");
+        running.CharacterStorySceneId = first.MessageId;
+        running.IsStreaming = true;
+        chat.Messages.Add(running);
+        Assert.Equal((ChatCharacterReferencePolicy.SceneDuplicateAdmission.Busy, (string?)null),
+            ChatCharacterReferencePolicy.PrepareSceneDuplicate(chat, before, 1, pin, digest, null));
+        chat.Messages.Remove(running);
+
+        var retitle = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryEdit, "Pier renamed | Dawn | Run");
+        retitle.CharacterStoryScopeId = start.MessageId;
+        retitle.CharacterStorySceneId = first.MessageId;
+        Assert.Equal((ChatCharacterReferencePolicy.SceneDuplicateAdmission.ChangedBoard, (string?)null),
+            ChatCharacterReferencePolicy.PrepareSceneDuplicate(chat, before, 1, pin, digest, null));
+        for (int i = 1; i < ChatCharacterReferencePolicy.MaximumScenes; i++)
+            AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Beach | Noon | Walk").CharacterStoryScopeId = start.MessageId;
+        var full = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        int messageCount = chat.Messages.Count;
+        Assert.Equal((ChatCharacterReferencePolicy.SceneDuplicateAdmission.FullBoard, (string?)null),
+            ChatCharacterReferencePolicy.PrepareSceneDuplicate(chat, full, 1, pin, digest, null));
+        Assert.Equal(messageCount, chat.Messages.Count);
+        Assert.Equal(ChatCharacterReferencePolicy.MaximumScenes, ChatCharacterReferencePolicy.ReadStoryboard(chat)!.Scenes.Count);
+    }
+
     [Fact]
     public void Close_preserves_active_work_and_the_exact_saved_resume()
     {

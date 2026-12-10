@@ -1,3 +1,15 @@
+## 2026-12-10 -- Duplicate a storyboard scene without copying its media
+
+- This commit (base `64de39b9`) appends a separately editable
+  scene from the current title and prompts in normal Chat.
+  The new scope-bound scene identity has no image, clip or
+  narration receipt. Nothing is rendered automatically.
+- 281 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts and the opt-in synthetic
+  Linux FFmpeg case. Fixture assertions compare the still's
+  complete identity rather than discarded object identity.
+  Native WinUI, reopening and new-scene rendering are NOT RUN.
+
 ## 2026-12-10 -- Finish an Ollama stream without waiting for upstream HTTP EOF
 
 - This commit (base `e06a48f7`) stops the simple Ollama
