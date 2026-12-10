@@ -1,3 +1,15 @@
+## 2026-12-10 -- Suppress direct provider totals that precede more output
+
+- This commit (base `503ca7f8`) preserves direct
+  OpenAI-compatible reply and reasoning fragments after a
+  usage-only event, but does not certify those earlier token
+  totals. Both DONE and clean EOF keep their existing completion
+  behavior; harmless metadata does not invalidate valid totals.
+- 106 exact Release managed tests passed, zero failed or
+  skipped, including seven plan contracts and late text/
+  reasoning fixtures. Two exact C# syntax parses passed.
+  No real provider, credentials, runtime or native UI were used.
+
 ## 2026-12-10 -- Validate the exact fitted image-to-video dimensions
 
 - This commit (base `2e1198f7`) binds the decoded reference

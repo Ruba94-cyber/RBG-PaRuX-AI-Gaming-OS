@@ -735,6 +735,8 @@ public sealed class OpenAiCompatibleProviderService
                         yield return new LocalInferenceChunk(null, null, false, target.DisplayName + " produced more output than PaRuX accepts for one answer.");
                         yield break;
                     }
+                    // A usage-only frame cannot certify output that arrived after it.
+                    if (usageSeen) streamAccountingConsistent = false;
                     yield return new LocalInferenceChunk(content, reasoning, false);
                 }
                 if (StringOf(choice?["finish_reason"]) is { Length: > 0 and <= 80 } reason

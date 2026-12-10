@@ -622,6 +622,38 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
         Assert.Equal(counted, run.Sse.Contains("prompt_tokens", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("content", true)]
+    [InlineData("content", false)]
+    [InlineData("reasoning_content", true)]
+    [InlineData("reasoning_content", false)]
+    [InlineData("reasoning", true)]
+    [InlineData("reasoning", false)]
+    public async Task Output_after_usage_is_forwarded_but_cannot_certify_token_counts(string field, bool done)
+    {
+        const string finish = """data: {"choices":[{"finish_reason":"stop"}]}""";
+        var run = await RunChat(ctx => done
+            ? Sse(ctx, Chunk("content", "Answer"), UsageFrame, Chunk(field, "Late"), finish, "data: [DONE]")
+            : Sse(ctx, Chunk("content", "Answer"), UsageFrame, Chunk(field, "Late"), finish));
+
+        Assert.True(run.Result.Completed);
+        Assert.Contains("Answer", run.Sse);
+        Assert.Contains("Late", run.Sse);
+        Assert.DoesNotContain("prompt_tokens", run.Sse);
+    }
+
+    [Fact]
+    public async Task Empty_deltas_and_metadata_after_usage_do_not_invalidate_counts()
+    {
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), UsageFrame,
+            Chunk("content", ""), Chunk("reasoning_content", ""),
+            """data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop"}]}"""));
+
+        Assert.True(run.Result.Completed);
+        Assert.Contains("Answer", run.Sse);
+        Assert.Contains("\"prompt_tokens\":24", run.Sse);
+    }
+
     [Fact]
     public async Task Unterminated_done_does_not_confirm_provider_usage()
     {
