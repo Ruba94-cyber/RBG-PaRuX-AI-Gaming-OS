@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve the semantic graph after a partial listing
+
+- This commit (base `37311db`) refuses incomplete
+  directory/file enumeration before deriving removed
+  paths in semantic v2. Complete scans still reconcile
+  real deletions; prior symbols and edges survive an
+  unreadable subtree. No indexed code is executed.
+- Ten allowlisted scanner checks, one direct SQLite
+  graph regression and seven plan contracts passed.
+  The baseline treated a partial listing as successful.
+  Native Windows ACLs and LSP were NOT RUN.
+
 ## 2026-12-10 -- Offer an exact workflow receipt check in Desktop
 
 - This commit (base `59476bc`) adds a separate opt-in

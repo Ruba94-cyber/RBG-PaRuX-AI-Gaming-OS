@@ -434,7 +434,7 @@ ON CONFLICT(alias) DO UPDATE SET
         // alias cannot shadow a small file or hide a casing-only rename.
         var observedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int added = 0, changed = 0, unchanged = 0;
-        foreach (string file in EnumerateIndexableFiles(root))
+        foreach (string file in EnumerateIndexableFiles(root, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
             string relative = Path.GetRelativePath(root, file).Replace('\\', '/');
@@ -867,24 +867,46 @@ FROM semantic_repositories r ORDER BY r.alias COLLATE NOCASE;";
         return IndexableFileNames.Contains(name) || IndexableExtensions.Contains(Path.GetExtension(name));
     }
 
-    private static IEnumerable<string> EnumerateIndexableFiles(string root)
+    private static IEnumerable<string> EnumerateIndexableFiles(string root, CancellationToken ct)
     {
         var stack = new Stack<string>();
         stack.Push(root);
         while (stack.Count > 0)
         {
+            ct.ThrowIfCancellationRequested();
             string directory = stack.Pop();
-            IEnumerable<string> subdirectories;
-            try { subdirectories = Directory.EnumerateDirectories(directory); }
-            catch { continue; }
-            foreach (string subdirectory in subdirectories)
-                if (!ExcludedDirectoryNames.Contains(Path.GetFileName(subdirectory))) stack.Push(subdirectory);
+            foreach (string child in EnumerateComplete(directory, Directory.EnumerateDirectories, ct))
+                if (!ExcludedDirectoryNames.Contains(Path.GetFileName(child))) stack.Push(child);
 
-            IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(directory); }
-            catch { continue; }
-            foreach (string file in files)
+            foreach (string file in EnumerateComplete(directory, Directory.EnumerateFiles, ct))
                 if (IsIndexableFile(file)) yield return file;
+        }
+    }
+
+    private static IEnumerable<string> EnumerateComplete(string directory, Func<string, IEnumerable<string>> enumerate,
+        CancellationToken ct)
+    {
+        // The manifest diff uses unseen paths as removal evidence. A failed
+        // directory open or lazy enumeration cannot establish that absence.
+        IEnumerator<string> entries;
+        try { entries = enumerate(directory).GetEnumerator(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new IOException("Repository scan was incomplete. Its previous index was kept.", ex); }
+        using (entries)
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                string path;
+                try
+                {
+                    if (!entries.MoveNext()) yield break;
+                    path = entries.Current;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                { throw new IOException("Repository scan was incomplete. Its previous index was kept.", ex); }
+                yield return path;
+            }
         }
     }
 
