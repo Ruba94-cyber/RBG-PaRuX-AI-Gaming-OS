@@ -89,6 +89,17 @@ internal static class MediaSetupPlanner
     });
 
     internal const string MusicStepId = "music-model";
+    internal const string MusicVerificationStepId = "music-verify";
+
+    internal static MediaSetupPlan WithMusicVerification(MediaSetupPlan plan, MusicCheckpointInventory checkpoint, string? stamp)
+    {
+        if (checkpoint != MusicCheckpointInventory.ExpectedSize) return plan;
+        var verify = new MediaSetupStep(MusicVerificationStepId, "Local ACE-Step checkpoint inventory",
+            stamp == null ? MediaSetupStepState.Blocked : MediaSetupStepState.Done, 0,
+            stamp == null ? "The local music checkpoint could not be inspected safely. It was left unchanged."
+                : "Use Verify files to read the installed checkpoint against its pinned SHA-256 without downloading anything.");
+        return plan with { Steps = plan.Steps.Append(verify).ToArray(), CompanionInventoryStamp = stamp };
+    }
 
     /// <summary>Music (ACE-Step 1.5) runs in ComfyUI: the engine plus one pinned all-in-one checkpoint. No prompt assistant is needed.</summary>
     internal static MediaSetupPlan PlanMusic(bool comfyInstalled, MusicCheckpointInventory checkpoint) => new(new[]

@@ -48,6 +48,68 @@ public sealed class MusicService
         { return MusicCheckpointInventory.Unusable; }
     }
 
+    // Metadata only: this is a point-in-time drift detector, not proof of byte identity or
+    // of what a future ComfyUI loader will open.
+    internal static string? ReadCheckpointVerificationStamp(string path, long expectedBytes)
+    {
+        try
+        {
+            if (!Path.IsPathFullyQualified(path)
+                || (OperatingSystem.IsWindows() && (path.StartsWith(@"\", StringComparison.Ordinal)
+                    || new DriveInfo(Path.GetPathRoot(path)!).DriveType != DriveType.Fixed))
+                || InspectCheckpoint(path, expectedBytes) != MusicCheckpointInventory.ExpectedSize) return null;
+            var checkpoint = new FileInfo(path);
+            for (DirectoryInfo? directory = checkpoint.Directory; directory != null; directory = directory.Parent)
+                if ((directory.Attributes & NonLocalAttributes) != 0
+                    || (directory.Attributes & FileAttributes.Directory) == 0) return null;
+            if ((checkpoint.Attributes & (FileAttributes.Directory | NonLocalAttributes)) != 0
+                || checkpoint.Length != expectedBytes) return null;
+            return FormattableString.Invariant($"{checkpoint.Length}:{checkpoint.CreationTimeUtc.Ticks}:{checkpoint.LastWriteTimeUtc.Ticks}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        { return null; }
+    }
+
+    internal static async Task<string> VerifyInstalledCheckpointAsync(string path, long expectedBytes, string sha256,
+        string expectedStamp, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!string.Equals(ReadCheckpointVerificationStamp(path, expectedBytes), expectedStamp, StringComparison.Ordinal))
+            throw new IOException("The local music checkpoint changed before verification. Nothing was changed.");
+        if (OperatingSystem.IsWindows())
+        {
+            // Validate and read the exact fixed-volume file through the existing no-reparse/no-recall
+            // Windows handles. The metadata stamp above does not authorize an ordinary pathname open.
+            if (!string.Equals(Path.GetFileName(path), MusicWorkflow.CheckpointFileName, StringComparison.Ordinal)
+                || expectedBytes <= 0 || !VerifiedDownload.IsValidSha256(sha256))
+                throw new IOException("The music checkpoint does not identify a supported pinned file.");
+            string directory = Path.GetDirectoryName(path)
+                ?? throw new IOException("The music checkpoint directory is not available.");
+            LocalDepthAsset[] exact = [new(MusicWorkflow.CheckpointFileName, expectedBytes, sha256.ToLowerInvariant(), IsLfs: true)];
+            try
+            {
+                await Task.Run(() => LocalDepthPackStorage.TransferWindows(directory, null, createParent: false, exact, ct), ct)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                // Do not surface the generic verifier's depth-specific wording or any local path.
+                throw new IOException("The music checkpoint could not be opened safely or did not match the pinned SHA-256 and size.");
+            }
+        }
+        else
+        {
+            // The managed host fixture checks digest/cancellation; this is not Windows handle evidence.
+            if (!await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(path, expectedBytes, sha256, ct).ConfigureAwait(false))
+                throw new IOException("The local music checkpoint changed during verification. Nothing was changed.");
+        }
+
+        if (!string.Equals(ReadCheckpointVerificationStamp(path, expectedBytes), expectedStamp, StringComparison.Ordinal))
+            throw new IOException("The local music checkpoint changed during verification. Nothing was changed.");
+        ct.ThrowIfCancellationRequested();
+        return expectedStamp;
+    }
+
     public async Task<MediaAsset> GenerateAsync(MusicGenerateRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);

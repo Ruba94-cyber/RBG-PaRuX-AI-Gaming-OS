@@ -21,6 +21,97 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
 
     // ---- C1: MediaSetupService FIFO queue & shared ComfyUI -----------------------------------------------------
 
+    [Theory]
+    [InlineData("stable")]
+    [InlineData("changed")]
+    [InlineData("cancelled")]
+    public async Task Explicit_music_verification_is_offline_and_receipt_depends_on_its_inventory(string outcome)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string stamp = "present";
+        int checks = 0;
+        var internet = new InternetSettingsService(_dir);
+        internet.SetEnabled(false);
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService(), internet: internet)
+        {
+            PlanOverride = (_, _) => ReadyMusicPlan(Volatile.Read(ref stamp)),
+            MusicVerifyOverride = async (expected, ct) =>
+            {
+                Interlocked.Increment(ref checks);
+                entered.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return expected;
+            }
+        };
+
+        Assert.True(service.GetStatus("music", discover: true).InventoryReady);
+        Assert.False(service.GetStatus("music", discover: true).Ready);
+        Assert.Equal(0, Volatile.Read(ref checks));
+        service.Start("music", discover: true); // Install/setup route does not verify an existing model.
+        await WaitForSetupDrainAsync(service);
+        Assert.Equal(0, Volatile.Read(ref checks));
+        Assert.False(service.GetStatus("music", discover: true).Ready);
+
+        service.Start("music", discover: true, verifyOnly: true);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(service.GetStatus("music", discover: true).Ready);
+            if (outcome == "changed") Volatile.Write(ref stamp, "replacement");
+            if (outcome == "cancelled") service.Cancel("music");
+        }
+        finally { release.TrySetResult(); }
+        await WaitForSetupDrainAsync(service);
+
+        Assert.Equal(1, Volatile.Read(ref checks));
+        MediaSetupStatus status = service.GetStatus("music", discover: true);
+        Assert.Equal(outcome switch { "stable" => "completed", "changed" => "failed", _ => "cancelled" }, status.State);
+        Assert.Equal(outcome == "stable", status.Ready);
+        Assert.Equal(outcome == "stable", service.GetStatus("music").Ready);
+        if (outcome == "stable")
+        {
+            Volatile.Write(ref stamp, "later replacement");
+            Assert.False(service.GetStatus("music", discover: true).Ready);
+            Volatile.Write(ref stamp, "present");
+            Assert.False(service.GetStatus("music", discover: true).Ready);
+        }
+    }
+
+    [Fact]
+    public async Task Queued_music_verify_refuses_replaced_inventory_without_hashing_another_file()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string stamp = "original";
+        int musicChecks = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager()), new ModelDownloadService())
+        {
+            PlanOverride = (type, _) => type == "music" ? ReadyMusicPlan(Volatile.Read(ref stamp))
+                : GuidedCheckpointFixture(type),
+            StepOverride = (_, _, ct) => release.Task.WaitAsync(ct),
+            MusicVerifyOverride = (expected, _) =>
+            {
+                Interlocked.Increment(ref musicChecks);
+                return Task.FromResult(expected);
+            }
+        };
+
+        service.Start("image");
+        try
+        {
+            Assert.Equal("queued", service.Start("music", discover: true, verifyOnly: true).State);
+            Volatile.Write(ref stamp, "replacement");
+        }
+        finally { release.TrySetResult(); }
+        await WaitForSetupDrainAsync(service);
+        Assert.Equal("failed", service.GetStatus("music", discover: true).State);
+        Assert.False(service.GetStatus("music", discover: true).Ready);
+        Assert.Equal(0, Volatile.Read(ref musicChecks));
+    }
+
+    private static MediaSetupPlan ReadyMusicPlan(string stamp) => MediaSetupPlanner.WithMusicVerification(
+        MediaSetupPlanner.PlanMusic(true, MusicCheckpointInventory.ExpectedSize), MusicCheckpointInventory.ExpectedSize, stamp);
+
     [Fact]
     public void Polling_installed_speech_packages_does_not_claim_model_verification()
     {

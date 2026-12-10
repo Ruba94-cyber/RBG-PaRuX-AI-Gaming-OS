@@ -1,3 +1,18 @@
+## 2026-12-10 -- Verify the installed ACE-Step checkpoint without starting it
+
+- This commit (base `b7ab8259`) adds explicit local Verify
+  Files for the fixed, pinned ACE-Step music checkpoint. The
+  Windows route uses the existing read-only ordinary fixed-volume
+  handle verifier and compares exact length and SHA-256. A stamp
+  change, cancellation or Gaming refuses the session receipt.
+  An inventory match alone is not Ready. Verify does not download,
+  install or activate anything; Generate behavior is unchanged.
+- 126 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Test fixtures cover same-size
+  wrong bytes, a matching checksum, offline admission, cancellation,
+  and changed inventory before or after queueing. Native Windows
+  handles, the real checkpoint and the Create UI remain NOT RUN.
+
 ## 2026-12-10 -- Use Windows ML's request-bound terminal counts in direct Chat
 
 - This commit (base `ae7f16ff`) forwards explicitly

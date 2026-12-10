@@ -13,6 +13,58 @@ public sealed class MusicWorkflowTests
     private static JsonObject Node(JsonObject workflow, string classType) =>
         Nodes(workflow).Select(p => p.Value!.AsObject()).Single(n => (string?)n["class_type"] == classType);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Music_verification_reads_the_exact_pinned_bytes_without_modifying_them(bool correctDigest)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-music-proof-");
+        try
+        {
+            string path = Path.Combine(temp.FullName, MusicWorkflow.CheckpointFileName);
+            byte[] expected = [1, 2, 3];
+            byte[] installed = correctDigest ? expected : [4, 5, 6];
+            await File.WriteAllBytesAsync(path, installed);
+            string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(expected));
+            string? stamp = MusicService.ReadCheckpointVerificationStamp(path, expected.Length);
+            Assert.NotNull(stamp);
+            if (correctDigest)
+                Assert.Equal(stamp, await MusicService.VerifyInstalledCheckpointAsync(path, expected.Length, sha, stamp, CancellationToken.None));
+            else
+                Assert.Contains("pinned SHA-256", (await Assert.ThrowsAsync<IOException>(() =>
+                    MusicService.VerifyInstalledCheckpointAsync(path, expected.Length, sha, stamp, CancellationToken.None))).Message);
+            Assert.Equal(installed, await File.ReadAllBytesAsync(path));
+            Assert.Single(Directory.GetFiles(temp.FullName));
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task Music_verification_refuses_changed_inventory_and_preserves_a_cancelled_file()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-music-drift-");
+        try
+        {
+            string path = Path.Combine(temp.FullName, MusicWorkflow.CheckpointFileName);
+            byte[] bytes = [1, 2, 3];
+            await File.WriteAllBytesAsync(path, bytes);
+            string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            string? stamp = MusicService.ReadCheckpointVerificationStamp(path, bytes.Length);
+            Assert.NotNull(stamp);
+            File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(-5));
+            Assert.Contains("changed before verification", (await Assert.ThrowsAsync<IOException>(() =>
+                MusicService.VerifyInstalledCheckpointAsync(path, bytes.Length, sha, stamp, CancellationToken.None))).Message);
+            string? current = MusicService.ReadCheckpointVerificationStamp(path, bytes.Length);
+            Assert.NotNull(current);
+            using var stopped = new CancellationTokenSource();
+            stopped.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                MusicService.VerifyInstalledCheckpointAsync(path, bytes.Length, sha, current, stopped.Token));
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
     [Fact]
     public void The_graph_wires_checkpoint_text_encoder_sampler_decoder_and_a_flac_save()
     {

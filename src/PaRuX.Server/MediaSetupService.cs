@@ -20,7 +20,7 @@ public sealed class MediaSetupService
     private readonly MediaSetupInventoryCache<SpeechEngineStatus> _speechStatus = new();
     private readonly MediaSetupInventoryCache<ThreedEngineStatus> _threedStatus = new();
     private readonly object _gate = new();
-    private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly, CancellationToken InternetEpoch);
+    private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly, CancellationToken InternetEpoch, string? VerificationStamp);
     private readonly Queue<SetupRequest> _queuedTypes = new();
     private CancellationTokenSource? _cts;
     // True from the moment a run is started until the drain under _gate finds nothing queued. Decisions read this flag
@@ -33,6 +33,7 @@ public sealed class MediaSetupService
 
     internal Func<string, bool, MediaSetupPlan>? PlanOverride { get; init; }
     internal Func<MediaSetupStep, string, CancellationToken, Task>? StepOverride { get; init; }
+    internal Func<string, CancellationToken, Task<string>>? MusicVerifyOverride { get; init; }
 
     public MediaSetupService(RuntimeInstallService runtime, ModelDownloadService downloads, SpeechService? speech = null,
         ThreedService? threed = null, CutoutService? cutout = null, InternetSettingsService? internet = null)
@@ -106,12 +107,17 @@ public sealed class MediaSetupService
         {
             bool comfy = File.Exists(LocalAiPaths.ComfyMain) && File.Exists(LocalAiPaths.ComfyPython);
             MusicCheckpointInventory checkpoint = MusicService.InspectCheckpoint(MusicService.CheckpointPath, MusicWorkflow.CheckpointBytes);
-            if (!discover) return MediaSetupPlanner.PlanMusic(comfy, checkpoint);
+            string? stamp = checkpoint == MusicCheckpointInventory.ExpectedSize
+                ? MusicService.ReadCheckpointVerificationStamp(MusicService.CheckpointPath, MusicWorkflow.CheckpointBytes) : null;
+            if (!discover)
+                return MediaSetupPlanner.WithMusicVerification(MediaSetupPlanner.PlanMusic(comfy, checkpoint), checkpoint, stamp);
             MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
             bool usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, internetEnabled: _internet.GetEnabled);
             var (hardware, _, _) = MediaCatalogueLive.DetectHardware();
-            return MediaSetupPlanner.PlanGuidedMusic(comfy, checkpoint, hardware, snapshot.ReviewedMusic,
-                snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable);
+            return MediaSetupPlanner.WithMusicVerification(
+                MediaSetupPlanner.PlanGuidedMusic(comfy, checkpoint, hardware, snapshot.ReviewedMusic,
+                    snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable),
+                checkpoint, stamp);
         }
         if (type != "speech") return CurrentPlan(type, discover);
         SpeechEngineStatus engine = ReadSpeechStatus(freshSpeech);
@@ -237,7 +243,7 @@ public sealed class MediaSetupService
                 && string.Equals(receipt.Stamp, plan.CompanionInventoryStamp, StringComparison.Ordinal)
                 && status.State is not ("running" or "queued" or "failed" or "cancelled")
                 ? receipt.Utc : null;
-            status.CompanionsVerifiedUtc = type == "3d" ? null : verifiedUtc;
+            status.CompanionsVerifiedUtc = type is ("3d" or "music") ? null : verifiedUtc;
             status.Ready = plan.Ready && (!tracksCompanions || verifiedUtc is not null);
             if (discover && status.State is not ("running" or "queued"))
             {
@@ -259,6 +265,7 @@ public sealed class MediaSetupService
                 status.Message = plan.Ready
                     ? status.Ready ? SetupCompleteMessage(type) : type == "3d"
                         ? "Local depth model files are present. Verify their checksums without downloading anything."
+                        : type == "music" ? MusicFilesPresentMessage
                         : Label(type) + " files are present. Verify the pinned companions before using this setup."
                     : blocked ? plan.Steps.First(s => s.State == MediaSetupStepState.Blocked).Detail
                     : Label(type) + " needs " + string.Join(", ", plan.Steps.Where(s => s.State == MediaSetupStepState.Pending).Select(s => s.Title)) + ".";
@@ -273,6 +280,7 @@ public sealed class MediaSetupService
     {
         "speech" => MediaSetupPlanner.SpeechPackagesReady,
         "3d" => MediaSetupPlanner.ThreedReady,
+        "music" => MusicVerifiedMessage,
         _ => Label(type) + " is set up."
     };
 
@@ -288,7 +296,7 @@ public sealed class MediaSetupService
     };
 
     private static string? CheckpointName(MediaSetupPlan plan, string type) =>
-        plan.Steps.FirstOrDefault(step => step.Id == MediaSetupPlanner.CheckpointStepIdFor(type))?.FileName;
+        plan.Steps.FirstOrDefault(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type))?.FileName;
 
     public MediaSetupStatus Start(string? type = null, bool discover = false, string? checkpointOffer = null, bool verifyOnly = false)
     {
@@ -296,8 +304,9 @@ public sealed class MediaSetupService
         // Retain the permission from admission, even when this request waits behind another setup.
         CancellationToken epoch = discover && !verifyOnly && (SharesComfyUi(type) || type == "cutout")
             ? _internet.SwitchOffToken : CancellationToken.None;
-        var request = new SetupRequest(type, discover, checkpointOffer, verifyOnly, epoch);
         MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discover) : null;
+        var request = new SetupRequest(type, discover, checkpointOffer, verifyOnly, epoch,
+            verifyOnly && type == "music" ? current?.CompanionInventoryStamp : null);
         if (verifyOnly && !CanVerifyOnly(current!, type)) return InventoryChanged();
         if (current?.Steps.FirstOrDefault(step => RequiresInternetEpoch(request, step)) is not null
             && !IsCurrentInternetEpoch(request))
@@ -365,19 +374,29 @@ public sealed class MediaSetupService
         State = "failed", Message = "The checkpoint offer changed. Review the refreshed setup before retrying."
     };
 
-    private static string VerificationStepId(string type) => type == "3d"
-        ? MediaSetupPlanner.ThreedDepthStepId : MediaSetupPlanner.CompanionsStepIdFor(type);
+    private static string VerificationStepId(string type) => type switch
+    {
+        "3d" => MediaSetupPlanner.ThreedDepthStepId,
+        "music" => MediaSetupPlanner.MusicVerificationStepId,
+        _ => MediaSetupPlanner.CompanionsStepIdFor(type)
+    };
 
     private static bool HasVerificationStep(MediaSetupPlan plan, string type) =>
         plan.Steps.Any(step => step.Id == VerificationStepId(type));
 
     private static bool CanVerifyOnly(MediaSetupPlan plan, string type) =>
-        plan.Ready && HasVerificationStep(plan, type);
+        plan.Ready && HasVerificationStep(plan, type)
+        && (type != "music" || (plan.CompanionInventoryStamp != null && CheckpointName(plan, type) == MusicWorkflow.CheckpointFileName));
 
     private static MediaSetupStatus InventoryChanged() => new()
     {
         State = "failed", Message = "The installed files changed. Review setup again; no download was started."
     };
+
+    private const string MusicVerifiedMessage = "The installed ACE-Step checkpoint matched its pinned size and SHA-256.";
+
+    private const string MusicFilesPresentMessage =
+        "The local ACE-Step checkpoint is present. Use Verify files to check its pinned SHA-256 without downloading anything.";
 
     private const string InternetRevokedMessage =
         "Internet permission changed. Review the current media setup before retrying; the previous setup will not resume automatically.";
@@ -400,7 +419,8 @@ public sealed class MediaSetupService
         try
         {
             MediaSetupPlan plan = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct);
-            if (request.VerifyOnly && !CanVerifyOnly(plan, type))
+            if (request.VerifyOnly && (!CanVerifyOnly(plan, type) || (type == "music"
+                && !string.Equals(request.VerificationStamp, plan.CompanionInventoryStamp, StringComparison.Ordinal))))
             {
                 Finish("failed", InventoryChanged().Message, null, VerificationStepId(type));
                 return;
@@ -423,9 +443,14 @@ public sealed class MediaSetupService
                 Finish("idle", "Local depth model files are present. Use Verify files to check the model without downloads.", null, null);
                 return;
             }
+            if (type == "music" && request.VerifyOnly)
+            {
+                await VerifyMusicSetupAsync(request, plan, ct);
+                return;
+            }
             string? verifiedCheckpoint = null;
             string? verifiedStamp = null;
-            foreach (MediaSetupStep step in plan.Steps.Where(s => s.State == MediaSetupStepState.Pending || s.Id == companionsStepId))
+            foreach (MediaSetupStep step in plan.Steps.Where(s => s.State == MediaSetupStepState.Pending || (type != "music" && s.Id == companionsStepId)))
             {
                 bool verifyOnly = step.Id == companionsStepId && step.State == MediaSetupStepState.Done;
                 bool requiresInternet = RequiresInternetEpoch(request, step);
@@ -485,6 +510,11 @@ public sealed class MediaSetupService
                     Finish("failed", "The Image-to-3D runtime packages are still unavailable.", null, MediaSetupPlanner.ThreedStepId);
                 return;
             }
+            if (type == "music" && after.Ready)
+            {
+                Finish("idle", MusicFilesPresentMessage, null, null);
+                return;
+            }
             bool checkedCompanions = plan.Steps.Any(step => step.Id == companionsStepId);
             bool checkpointMatches = StepOverride is not null
                 || (verifiedStamp != null && string.Equals(verifiedStamp, after.CompanionInventoryStamp, StringComparison.Ordinal)
@@ -519,6 +549,47 @@ public sealed class MediaSetupService
                 if (_queuedTypes.Count > 0) StartRunLocked(_queuedTypes.Dequeue());
                 else _running = false;
             }
+        }
+    }
+
+    private async Task VerifyMusicSetupAsync(SetupRequest request, MediaSetupPlan plan, CancellationToken ct)
+    {
+        const string step = MediaSetupPlanner.MusicVerificationStepId;
+        using var watch = new GamingHardOffWatch(GamingHardOffWatch.MarkerActive, ct);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(watch.Token);
+        budget.CancelAfter(StepTimeout);
+        try
+        {
+            budget.Token.ThrowIfCancellationRequested();
+            Update(step, "Verifying the local ACE-Step checkpoint (no downloads).", 0, 0);
+            string expected = request.VerificationStamp!;
+            string verified = MusicVerifyOverride is { } verify
+                ? await verify(expected, budget.Token)
+                : await MusicService.VerifyInstalledCheckpointAsync(MusicService.CheckpointPath,
+                    MusicWorkflow.CheckpointBytes, MusicWorkflow.CheckpointSha256, expected, budget.Token);
+            budget.Token.ThrowIfCancellationRequested();
+            MediaSetupPlan after = PlanFor("music", freshSpeech: true, discover: request.Discover, ct: budget.Token);
+            lock (_gate)
+            {
+                budget.Token.ThrowIfCancellationRequested();
+                if (GamingHardOffWatch.MarkerActive())
+                    throw new MediaSetupException(step, "Gaming Mode stopped the local music verification.");
+                if (!CanVerifyOnly(after, "music")
+                    || !string.Equals(expected, verified, StringComparison.Ordinal)
+                    || !string.Equals(expected, after.CompanionInventoryStamp, StringComparison.Ordinal))
+                    throw new MediaSetupException(step, "The local music checkpoint changed during verification. Verify it again.");
+                Finish("completed", MusicVerifiedMessage, null, null, true, CheckpointName(plan, "music"), verified);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new MediaSetupException(step, watch.Triggered
+                ? "Gaming Mode stopped the local music verification."
+                : "The local music verification did not finish in time.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new MediaSetupException(step, "The installed ACE-Step checkpoint could not be verified: " + ex.Message);
         }
     }
 
