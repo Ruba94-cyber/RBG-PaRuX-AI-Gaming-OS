@@ -234,7 +234,7 @@ public sealed class LocalAiProcessManager
             ? recorded : null;
     }
 
-    private static TextLaunchBinding? ReadTextLaunchBinding() => Volatile.Read(ref _textLaunchIdentity);
+    internal static TextLaunchBinding? ReadTextLaunchBinding() => Volatile.Read(ref _textLaunchIdentity);
 
     /// <summary>
     /// Whether an executable image lives under PaRuX's own runtime root. On Windows both sides are compared as final

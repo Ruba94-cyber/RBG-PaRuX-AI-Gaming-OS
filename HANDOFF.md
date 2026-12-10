@@ -1,3 +1,15 @@
+## 2026-12-10 -- Reobserve exact managed listener ownership for Windows readiness
+
+- This commit (base `99514fd3`) brackets the existing recorded
+  Windows runtime health observation with the same launch and port
+  and a fresh sole-listener ownership check. No extra HTTP request
+  or inference-path change. This is sampled readiness, not response
+  attestation or operating-system network confinement.
+- 35 exact Release managed tests passed, zero failed, eight
+  Windows listener tests NOT RUN. Seven plan contracts included.
+  Fifteen linked observation fixtures and four syntax parses passed.
+  No live Windows runtime or packet capture was exercised.
+
 ## 2026-12-10 -- Reserve the validated output cap before each MCP round
 
 - This commit (base `8dd735e9`) combines the established

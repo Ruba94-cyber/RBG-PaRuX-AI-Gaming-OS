@@ -199,6 +199,16 @@ public sealed class LocalRuntimeService
             && await coordinator.GetActiveAlternativeStatusAsync(cancellationToken).ConfigureAwait(false) is { Healthy: true })
             return true;
 
+        // Only the recorded Windows managed child has this exact launch record.
+        // Leave alternative engines and compatibility reporting on their existing paths.
+        if (OperatingSystem.IsWindows() && LocalAiProcessManager.ReadTextLaunchBinding() is { } launch)
+        {
+            return await ManagedRuntimeStatusObservation.ObserveAsync(launch, ManagedProviderPort,
+                LocalAiProcessManager.ReadTextLaunchBinding, static () => ManagedProviderPort,
+                static (binding, port) => binding.VerifyStillCurrent(LocalAiProcessManager.ReadTextLaunchBinding)
+                    && ManagedListenerOwnership.IsStrictlyOwnedBy(port, binding.Identity.ProcessId),
+                _process.IsTextHealthyAsync, cancellationToken).ConfigureAwait(false);
+        }
         return await _process.IsTextHealthyAsync(cancellationToken).ConfigureAwait(false);
     }
 
