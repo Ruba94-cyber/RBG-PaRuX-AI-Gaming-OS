@@ -152,22 +152,22 @@ public sealed partial class RagStore
     }
 
     private async Task<PaRuX.Contracts.RagReindexReportDto> IndexSourceWithManagedProviderAsync(
-        string sourceId,
-        string folderPath,
+        IndexingSource registration,
         IProgress<string>? progress,
         CancellationToken cancellationToken)
     {
+        string sourceId = registration.Id;
         bool GamingActive() => _managedProviderResolver!.GamingActive;
         RequireManagedIndexingIdle(cancellationToken, GamingActive);
         ResolvedRetrievalEmbeddingProvider provider = await _managedProviderResolver!
             .ResolveEmbeddingAsync(cancellationToken).ConfigureAwait(false);
         RequireManagedIndexingIdle(cancellationToken, GamingActive);
-        List<string> diskFiles = ScanIndexableFiles(folderPath,
+        List<string> diskFiles = ScanIndexableFiles(registration.FolderPath,
             () => RequireManagedIndexingIdle(cancellationToken, GamingActive));
 
         var diskFileSet = new HashSet<string>(diskFiles, StringComparer.OrdinalIgnoreCase);
         RequireManagedIndexingIdle(cancellationToken, GamingActive);
-        RemoveDeletedFiles(sourceId, diskFileSet);
+        RemoveDeletedFiles(registration, diskFileSet);
 
         int processed = 0;
         int deferred = 0;
@@ -209,7 +209,7 @@ public sealed partial class RagStore
             RequireManagedIndexingIdle(cancellationToken, GamingActive);
             if (!sourceStillMatches) { deferred++; continue; }
             ReplaceDocumentForProvider(
-                sourceId,
+                registration,
                 file,
                 checksum,
                 chunks,
@@ -218,7 +218,7 @@ public sealed partial class RagStore
                 baselineEmbeddings);
         }
         RequireManagedIndexingIdle(cancellationToken, GamingActive);
-        return CreateReindexReport(sourceId, deferred);
+        return CreateReindexReport(registration, deferred);
     }
 
     private bool HasChangedForProvider(
@@ -315,7 +315,7 @@ WHERE c.document_id = $d
     }
 
     private void ReplaceDocumentForProvider(
-        string sourceId,
+        IndexingSource registration,
         string filePath,
         string checksum,
         IReadOnlyList<string> chunks,
@@ -333,6 +333,8 @@ WHERE c.document_id = $d
             using SqliteConnection connection = Open();
             EnsureEmbeddingSideTableSchema(connection);
             using SqliteTransaction tx = connection.BeginTransaction();
+            RequireIndexingSource(connection, registration, tx);
+            string sourceId = registration.Id;
             string documentId;
             string? existingChecksum;
             using (SqliteCommand find = connection.CreateCommand())

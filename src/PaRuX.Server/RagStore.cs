@@ -356,14 +356,19 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
         IProgress<string>? progress,
         CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        if (_managedProviderResolver is { } resolver)
+            RequireManagedIndexingIdle(ct, () => resolver.GamingActive);
+        IndexingSource registration = CaptureIndexingSource(sourceId, folderPath);
+        ct.ThrowIfCancellationRequested();
         if (_managedProviderResolver != null)
-            return await IndexSourceWithManagedProviderAsync(sourceId, folderPath, progress, ct).ConfigureAwait(false);
+            return await IndexSourceWithManagedProviderAsync(registration, progress, ct).ConfigureAwait(false);
 
         List<string> diskFiles = ScanIndexableFiles(folderPath, ct.ThrowIfCancellationRequested);
 
         var diskFileSet = new HashSet<string>(diskFiles, StringComparer.OrdinalIgnoreCase);
         ct.ThrowIfCancellationRequested();
-        RemoveDeletedFiles(sourceId, diskFileSet);
+        RemoveDeletedFiles(registration, diskFileSet);
 
         int processed = 0;
         int deferred = 0;
@@ -389,22 +394,57 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
             bool sourceStillMatches = SourceChecksumStillMatches(file, checksum);
             ct.ThrowIfCancellationRequested();
             if (!sourceStillMatches) { deferred++; continue; }
-            ReplaceDocument(sourceId, file, checksum, chunks, embeddings);
+            ReplaceDocument(registration, file, checksum, chunks, embeddings);
         }
 
         ct.ThrowIfCancellationRequested();
-        return CreateReindexReport(sourceId, deferred);
+        return CreateReindexReport(registration, deferred);
     }
 
-    private RagReindexReportDto CreateReindexReport(string sourceId, int deferred)
+    private sealed record IndexingSource(string Id, string FolderPath, string AddedUtc);
+
+    private IndexingSource CaptureIndexingSource(string sourceId, string folderPath)
     {
-        var (documents, chunks) = GetStats(sourceId);
-        return new RagReindexReportDto
+        lock (Gate)
         {
-            DocumentCount = documents,
-            ChunkCount = chunks,
-            DeferredDocumentCount = deferred
-        };
+            using SqliteConnection connection = Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT added_utc FROM rag_sources WHERE id = $id AND folder_path = $folder LIMIT 1;";
+            command.Parameters.AddWithValue("$id", sourceId);
+            command.Parameters.AddWithValue("$folder", folderPath);
+            return command.ExecuteScalar() is string stamp
+                ? new(sourceId, folderPath, stamp) : throw StaleIndexingSource();
+        }
+    }
+
+    private static void RequireIndexingSource(SqliteConnection connection, IndexingSource source, SqliteTransaction? tx = null)
+    {
+        using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "SELECT 1 FROM rag_sources WHERE id = $id AND folder_path = $folder AND added_utc = $added LIMIT 1;";
+        command.Parameters.AddWithValue("$id", source.Id);
+        command.Parameters.AddWithValue("$folder", source.FolderPath);
+        command.Parameters.AddWithValue("$added", source.AddedUtc);
+        if (command.ExecuteScalar() is null) throw StaleIndexingSource();
+    }
+
+    private static InvalidOperationException StaleIndexingSource() =>
+        new("The document source was removed or changed during indexing. No further files from that run were indexed.");
+
+    private RagReindexReportDto CreateReindexReport(IndexingSource registration, int deferred)
+    {
+        lock (Gate)
+        {
+            using SqliteConnection connection = Open();
+            RequireIndexingSource(connection, registration);
+            var (documents, chunks) = GetStats(registration.Id);
+            return new RagReindexReportDto
+            {
+                DocumentCount = documents,
+                ChunkCount = chunks,
+                DeferredDocumentCount = deferred
+            };
+        }
     }
 
     private IReadOnlyList<float[]?> EmbedBatchSafe(IReadOnlyList<string> chunks)
@@ -447,7 +487,7 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
     }
 
     private void ReplaceDocument(
-        string sourceId,
+        IndexingSource registration,
         string filePath,
         string checksum,
         IReadOnlyList<string> chunks,
@@ -460,6 +500,8 @@ FROM rag_sources s ORDER BY s.added_utc DESC;"
         {
             using SqliteConnection connection = Open();
             using SqliteTransaction tx = connection.BeginTransaction();
+            RequireIndexingSource(connection, registration, tx);
+            string sourceId = registration.Id;
 
             string documentId;
             using (SqliteCommand find = connection.CreateCommand())
@@ -546,12 +588,14 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
         }
     }
 
-    private void RemoveDeletedFiles(string sourceId, HashSet<string> stillOnDisk)
+    private void RemoveDeletedFiles(IndexingSource registration, HashSet<string> stillOnDisk)
     {
         bool changed = false;
         lock (Gate)
         {
             using SqliteConnection connection = Open();
+            RequireIndexingSource(connection, registration);
+            string sourceId = registration.Id;
             var toRemove = new List<string>();
             using (SqliteCommand select = connection.CreateCommand())
             {

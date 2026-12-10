@@ -1,3 +1,16 @@
+## 2026-12-10 -- Stop detached RAG sources from writing late document rows
+
+- This commit (base `27a29c7`) binds each Classic or managed reindex to
+  the stored source ID, folder and registration stamp. Removal or
+  rebinding during embedding stops late rows from committing under
+  that source. Reports also refuse a retired registration. This does
+  not purge pre-existing orphans or change Corporate checkpoint indexing.
+- Six explicitly named real-SQLite/synthetic-input tests and seven
+  plan contracts passed. Four baseline cases produced an actual late
+  document/chunk pair. The source-linked harness emitted CS1701 for
+  cached assemblies built against other framework versions; a native
+  package build, Windows indexing and model inference remain NOT RUN.
+
 ## 2026-12-10 -- Persist the exact Goal Mode binding before queueing
 
 - This commit (base `55ba5a7`) uses the same deferred admission for
