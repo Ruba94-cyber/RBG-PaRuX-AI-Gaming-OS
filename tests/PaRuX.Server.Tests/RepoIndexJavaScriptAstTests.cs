@@ -113,6 +113,12 @@ public sealed class RepoIndexJavaScriptAstTests
             "        ['computed']() {}",
             "        'literal'() {}",
             "        run = () => true;",
+            "        static restoreFrom = function () {};",
+            "        #hiddenField = () => true;",
+            "        [dynamic()] = () => false;",
+            "        'literalField' = () => true;",
+            "        count = 2;",
+            "        callback = factory();",
             "      },",
             "    Anonymous = class { visible() {} };",
             "const Factory = build(class Input { wrapped() {} });",
@@ -121,14 +127,16 @@ public sealed class RepoIndexJavaScriptAstTests
         ]);
         Assert.Equal(new[]
         {
-            ("Old", "class Old", 16),
-            ("callable", "callable field callable", 16),
+            ("Old", "class Old", 22),
+            ("callable", "callable field callable", 22),
             ("Local", "class Local", 2),
-            ("Anonymous", "class Anonymous", 13),
+            ("Anonymous", "class Anonymous", 19),
             ("nestedMethod", "method nestedMethod", 5),
             ("restore", "method restore", 6),
             ("state", "method state", 7),
-            ("visible", "method visible", 13)
+            ("visible", "method visible", 19),
+            ("run", "callable field run", 11),
+            ("restoreFrom", "callable field restoreFrom", 12)
         }, rows);
     }
 
@@ -141,6 +149,17 @@ public sealed class RepoIndexJavaScriptAstTests
         Assert.Equal(1024, rows.Count);
         Assert.Equal(new[] { "Local", "Later" }, rows.TakeLast(2).Select(row => row.Name));
         Assert.DoesNotContain(rows, row => row.Name is "unprojected" or "alsoUnprojected");
+    }
+
+    [Fact]
+    public void Class_expression_fields_do_not_displace_methods_in_later_class_bindings_at_the_budget()
+    {
+        string[] lines = ["const Local = class { field = () => true; first() {} }, Later = class { last() {} };",
+            .. Enumerable.Range(1, 1020).Select(n => $"function existing{n}() {{}}")];
+        var rows = RepoIndexService.ExtractSymbols("src/widget.mjs", lines);
+        Assert.Equal(1024, rows.Count);
+        Assert.Equal(new[] { "Local", "Later", "first", "last" }, rows.TakeLast(4).Select(row => row.Name));
+        Assert.DoesNotContain(rows, row => row.Name == "field");
     }
 
     [Fact]

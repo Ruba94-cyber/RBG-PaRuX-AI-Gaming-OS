@@ -1,3 +1,20 @@
+## 2026-12-10 -- Index callable fields of directly bound JavaScript classes
+
+- This commit (base `48f9f191`) appends public
+  identifier arrow/function fields after the existing class
+  expression methods. Admission caps, existing symbol identity,
+  and private/computed/noncallable fields remain unchanged.
+  Epoch 5 refreshes old declarations without replacing them.
+- 85 Release managed tests passed, zero failed or skipped,
+  with seven plan contracts. Staged/live projection and an
+  unchanged-source incremental refresh now check the new fields.
+- A source-linked Linux diagnostic on 3,000 deterministic
+  .js/.mjs/.cjs texts preserved 16,800 prior tuples in order
+  and added exactly 1,200 expected tuples. Across four warmed
+  alternating passes median parse time was 86.4 vs 86.6 ms
+  (noisy), and allocations were 27,191,216 vs 27,527,040 bytes.
+  Full-workspace, Windows, and mixed-language LSP are NOT RUN.
+
 ## 2026-12-10 -- Bind selective code review to its original Chat surface
 
 - This commit (base `76d064a4`) binds selective hunk

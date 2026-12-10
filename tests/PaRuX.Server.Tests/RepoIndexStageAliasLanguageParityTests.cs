@@ -16,7 +16,7 @@ public sealed class RepoIndexStageAliasLanguageParityTests : IDisposable
         string repo = _temp.CreateSubdirectory("source").FullName;
         Dictionary<string, string> sources = new(StringComparer.Ordinal)
         {
-            ["mjs/measure.mjs"] = "export function MeasureMjs() { return 1; }\nexport class Panel {\n  refresh = () => 2;\n}\nexport const\n  LocalPanel = class InternalPanel {\n    stabilizePanel() {}\n  };\n",
+            ["mjs/measure.mjs"] = "export function MeasureMjs() { return 1; }\nexport class Panel {\n  refresh = () => 2;\n}\nexport const\n  LocalPanel = class InternalPanel {\n    stabilizePanel() {}\n    readPanel = () => true;\n  };\n",
             ["mjs/reader.mjs"] = "import { MeasureMjs } from './measure.mjs';\nexport function ReadMjs() { return MeasureMjs(); }\n",
             ["cjs/measure.cjs"] = "function MeasureCjs() { return 2; }\nmodule.exports = { MeasureCjs };\n",
             ["cjs/reader.cjs"] = "const { MeasureCjs } = require('./measure.cjs');\nfunction ReadCjs() { return MeasureCjs(); }\n",
@@ -91,6 +91,10 @@ public sealed class RepoIndexStageAliasLanguageParityTests : IDisposable
         var boundMethod = Assert.Single(staged.Entities, row => row.Name == "stabilizePanel");
         Assert.Contains("\"signature\":\"method stabilizePanel\"", boundMethod.MetadataJson);
         Assert.Contains("\"line\":7", boundMethod.MetadataJson);
+        Expect(RepoIndexStageEvidence.EdgeKind.Contains, "mjs/measure.mjs", "readPanel");
+        var boundField = Assert.Single(staged.Entities, row => row.Name == "readPanel");
+        Assert.Contains("\"signature\":\"callable field readPanel\"", boundField.MetadataJson);
+        Assert.Contains("\"line\":8", boundField.MetadataJson);
         Assert.DoesNotContain(staged.Entities, row => row.Name == "InternalPanel");
         Expect(RepoIndexStageEvidence.EdgeKind.Contains, "cjs/measure.cjs", "MeasureCjs");
         Expect(RepoIndexStageEvidence.EdgeKind.Contains, "mts/measure.mts", "MeasureMts");

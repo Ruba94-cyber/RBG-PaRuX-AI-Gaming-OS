@@ -137,6 +137,22 @@ internal static class JavaScriptDeclarationIndex
                     if (rows.Count == MaxDeclarations) break;
                 }
             }
+        // Append callable fields only after every previously projected method.
+        // Refreshing unchanged source must not displace any existing declaration.
+        if (indexedClassExpressions is not null)
+            foreach (ClassExpression type in indexedClassExpressions)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) break;
+                foreach (var member in type.Body.Body)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (member is PropertyDefinition { Computed: false, Key: Identifier field,
+                        Value: ArrowFunctionExpression or FunctionExpression })
+                        Add(field, "callable field");
+                    if (rows.Count == MaxDeclarations) break;
+                }
+            }
         cancellationToken.ThrowIfCancellationRequested();
         return rows;
 
