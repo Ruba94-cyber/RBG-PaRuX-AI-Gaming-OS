@@ -23,7 +23,7 @@ public static class CodingModelSelector
     /// <summary>Models whose quality lower bound trails the best by more than this cannot win on speed.</summary>
     public const double QualityTolerance = 0.10;
 
-    public sealed record Candidate(string FileName, string FilePath, bool HardwareCompatible, bool IsAssigned);
+    public sealed record Candidate(string FileName, string FilePath, bool? HardwareCompatible, bool IsAssigned);
 
     public sealed record Outcome(string FileName, bool Verified, bool ProtocolTrouble, double WallSeconds);
 
@@ -48,14 +48,15 @@ public static class CodingModelSelector
             {
                 FileName = candidate.FileName,
                 FilePath = candidate.FilePath,
-                HardwareCompatible = candidate.HardwareCompatible,
+                HardwareCompatible = candidate.HardwareCompatible == true,
                 Attempts = own.Count,
                 Verified = own.Count(o => o.Verified),
                 ProtocolTrouble = own.Count(o => o.ProtocolTrouble),
                 MedianVerifiedSeconds = verifiedSeconds.Count == 0 ? null : Median(verifiedSeconds),
                 Quality = own.Count == 0 ? 0 : WilsonLowerBound(own.Count(o => o.Verified), own.Count),
                 Reliability = own.Count == 0 ? 0 : 1.0 - (double)own.Count(o => o.ProtocolTrouble) / own.Count,
-                Status = !candidate.HardwareCompatible ? "excluded: does not fit this hardware"
+                Status = candidate.HardwareCompatible == null ? "excluded: hardware fit is not confirmed"
+                    : candidate.HardwareCompatible == false ? "excluded: does not fit this hardware"
                     : own.Count < MinimumAttempts ? "insufficient evidence (" + own.Count + "/" + MinimumAttempts + " attempts)"
                     : "ranked"
             });

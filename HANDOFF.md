@@ -1,3 +1,13 @@
+## 2026-12-10 -- Require positive hardware fit for measured Coding challengers
+
+- This commit (base `e884fa5`) keeps unknown fit distinct from
+  known incompatibility. Neither can authorize an exact automatic
+  challenger load; the assigned baseline and historical scores
+  remain. Manual choices and other roles are unchanged.
+- Nine explicitly named inert selector and fake-router cases and
+  seven plan contracts passed. Real hardware, native routing and
+  model loads: NOT RUN. Broader cache freshness is separate.
+
 ## 2026-12-10 -- Preserve an unreadable Game Bar restore point on Apply
 
 - This commit (base `fdc7a21`) refuses a new consented change

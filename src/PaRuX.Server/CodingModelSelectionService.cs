@@ -116,7 +116,7 @@ public sealed class CodingModelSelectionService
         string hardware = CurrentFingerprint();
         List<CandidateEvidenceDto> evidence = await _candidates(ct).ConfigureAwait(false);
         var candidates = evidence.Select(c => new CodingModelSelector.Candidate(
-            c.FileName, c.FilePath, c.HardwareCompatible != false, c.IsCurrentAssignment)).ToList();
+            c.FileName, c.FilePath, c.HardwareCompatible, c.IsCurrentAssignment)).ToList();
         // The selector groups by filename, but evidence may vote only for the
         // unambiguous current address that actually produced it.
         HashSet<string> ambiguousNames = AmbiguousEvidenceNames(candidates.Select(c => (c.FileName, c.FilePath)));

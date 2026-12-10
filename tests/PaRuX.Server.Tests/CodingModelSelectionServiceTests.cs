@@ -310,6 +310,44 @@ public sealed class CodingModelSelectionServiceTests : IDisposable
         Assert.Equal(0, Assert.Single(decision.Candidates, c => c.FileName == "large.gguf").Attempts);
     }
 
+    [Theory]
+    [InlineData(null, "excluded: hardware fit is not confirmed")]
+    [InlineData(false, "excluded: does not fit this hardware")]
+    [InlineData(true, "ranked")]
+    public async Task Measured_coding_challenger_requires_positive_fit(bool? fit, string expectedStatus)
+    {
+        const string assignedPath = "/fixture/small.gguf";
+        const string challengerPath = "/fixture/large.gguf";
+        var service = new CodingModelSelectionService(
+            _store,
+            _ => Task.FromResult(new List<CandidateEvidenceDto>
+            {
+                new() { FileName = "small.gguf", FilePath = assignedPath, IsCurrentAssignment = true, HardwareCompatible = true },
+                new() { FileName = "large.gguf", FilePath = challengerPath, IsCurrentAssignment = false, HardwareCompatible = fit }
+            }),
+            () => _hardware,
+            _root);
+        service.SetMode(CodingModelSelectionMode.Auto);
+        for (int i = 0; i < CodingModelSelector.MinimumAttempts; i++)
+        {
+            AgentTaskDto assigned = RunningCodingTask();
+            service.RecordCodingResolution(assignedPath, null);
+            Finish(assigned, verified: i == 0);
+            AgentTaskDto challenger = RunningCodingTask();
+            service.RecordCodingResolution(challengerPath, null);
+            Finish(challenger, verified: true);
+        }
+
+        CodingModelSelectionDto decision = await service.GetDecisionAsync(CancellationToken.None, refresh: true);
+
+        Assert.Equal(fit == true ? CodingModelSelectionMode.Auto : CodingModelSelectionMode.Assigned, decision.EffectiveSource);
+        Assert.Equal(fit == true ? challengerPath : assignedPath, decision.SelectedFilePath);
+        CodingModelScoreDto score = Assert.Single(decision.Candidates, c => c.FilePath == challengerPath);
+        Assert.Equal(fit == true, score.HardwareCompatible);
+        Assert.Equal(expectedStatus, score.Status);
+        Assert.Equal(CodingModelSelector.MinimumAttempts, score.Verified);
+    }
+
     [Fact]
     public async Task Decision_uses_measured_outcomes_and_mode_is_persisted()
     {
