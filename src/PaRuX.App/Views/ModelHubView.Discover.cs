@@ -741,7 +741,7 @@ namespace PaRuX.Views
             try
             {
                 DiscoverSpeedRead response = await ModelDownloadClient.Current.ReadVerifiedCandidateSpeedAsync(
-                    target.CandidateKey, target.LocalFile.FileName, request.Token);
+                    target, request.Token);
                 if (!OwnsCard()) return;
                 DateTime checkedUtc = DateTime.UtcNow;
                 if (ModelDiscoverPolicy.IsVerifiedSpeedFor(target, response, checkedUtc))

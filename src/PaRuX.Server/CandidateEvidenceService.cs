@@ -119,7 +119,8 @@ internal sealed partial class CandidateEvidenceService
     /// <summary>Read-only comparison against the current exact planned launch for one managed
     /// single-file Candidate. This never launches the runtime or evaluates quality.</summary>
     internal async Task<CandidateDecodeSpeedObservation?> TryReadVerifiedDecodeSpeedAsync(
-        string candidateKey, string managedFileName, ITextPerformanceRuntime runtime, CancellationToken cancellationToken)
+        string candidateKey, string managedFileName, string reviewedPublisherSha256, long reviewedPublisherSizeBytes,
+        ITextPerformanceRuntime runtime, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         cancellationToken.ThrowIfCancellationRequested();
@@ -131,7 +132,11 @@ internal sealed partial class CandidateEvidenceService
         try
         {
             CandidateEvidenceIdentity? expected = TryCaptureProvenanceSnapshot(candidateKey, managedFileName);
-            if (expected is null || !HasVerifiedPublisherPin(expected)) return null;
+            // The revision-derived key does not identify publisher bytes. The exact pin
+            // reviewed by Desktop must still match before hashing or planning this model.
+            if (expected is null || expected.LocalSha256 != reviewedPublisherSha256
+                || expected.SizeBytes != reviewedPublisherSizeBytes || !HasVerifiedPublisherPin(expected))
+                return null;
 
             CandidateEvaluationProfileDefinition profile = CandidateEvaluationProfileCatalog.GeneralChat;
             bool IsCurrentWorkload(CandidatePerformanceEvidence item) => item.RecordVersion == 3

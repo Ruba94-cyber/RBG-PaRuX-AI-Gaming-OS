@@ -172,6 +172,23 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
             Assert.Equal(Now, Assert.IsType<CandidateDecodeSpeedObservation>(result).RecordedUtc);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Refuses_a_different_reviewed_pin_with_the_same_candidate_key_and_file(bool changeDigest)
+    {
+        AddEvidence(Now);
+        string currentHash = _provenance.ExpectedSha256!;
+        string reviewedHash = changeDigest
+            ? new string(currentHash[0] == '0' ? '1' : '0', 64) : currentHash;
+        long reviewedSize = _provenance.SizeBytes + (changeDigest ? 0 : 1);
+
+        Assert.Null(await _service.TryReadVerifiedDecodeSpeedAsync(
+            _candidate.Key, FileName, reviewedHash, reviewedSize, _runtime, CancellationToken.None));
+        Assert.Null(_runtime.ResolvedPath);
+        Assert.NotNull(await Read());
+    }
+
     [Fact]
     public async Task Caller_cancellation_is_propagated_without_returning_a_measurement()
     {
@@ -182,7 +199,7 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
     }
 
     private Task<CandidateDecodeSpeedObservation?> Read(CancellationToken ct = default) =>
-        _service.TryReadVerifiedDecodeSpeedAsync(_candidate.Key, FileName, _runtime, ct);
+        _service.TryReadVerifiedDecodeSpeedAsync(_candidate.Key, FileName, _provenance.ComputedSha256!, _provenance.SizeBytes, _runtime, ct);
 
     private void SaveCandidate() => _catalog.Save(new ModelDiscoveryCatalog { Candidates = new() { _candidate } });
     private void SaveProvenance() => ModelDownloadProvenanceManifestStore.Upsert(Models, FileName, _provenance);

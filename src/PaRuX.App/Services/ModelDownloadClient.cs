@@ -197,14 +197,20 @@ namespace PaRuX.Services
 
         /// <summary>Explicitly revalidates existing speed evidence. It never starts a benchmark or activates a model.</summary>
         public async Task<DiscoverSpeedRead> ReadVerifiedCandidateSpeedAsync(
-            string candidateKey, string managedFileName, CancellationToken ct)
+            DiscoverSpeedTarget target, CancellationToken ct)
         {
             ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct)
                 .ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Post,
                 server.Endpoint.TrimEnd('/') + "/api/v1/models/candidate-utility/verified-speed");
             request.Headers.Add("X-PaRuX-Token", server.Token);
-            request.Content = JsonContent.Create(new { candidateKey, managedFileName });
+            request.Content = JsonContent.Create(new
+            {
+                candidateKey = target.CandidateKey,
+                managedFileName = target.LocalFile.FileName,
+                reviewedPublisherSha256 = target.Sha256,
+                reviewedPublisherSizeBytes = target.LocalFile.SizeBytes
+            });
             using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
             if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
                 return new DiscoverSpeedRead("gaming");

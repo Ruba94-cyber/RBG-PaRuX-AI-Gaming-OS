@@ -1,3 +1,17 @@
+## 2026-12-10 -- Bind single-card speed to the reviewed model bytes
+
+- This commit (base `b213a60`) requires Model Hub's
+  explicit single-card speed request to include the
+  reviewed canonical hash and length. Core refuses a
+  mismatch before planning or hashing, even if the
+  candidate key and filename still match. Measured
+  workload/runtime proof and AUTO behavior are unchanged.
+- 112 compiled source-linked evidence checks and seven
+  plan contracts passed. Both new digest/size cases
+  failed without the guard. Six sources parsed cleanly.
+  Desktop UI, HTTP integration and real benchmarking
+  were NOT RUN; no model was started.
+
 ## 2026-12-10 -- Use dispatched usage for Ollama streaming totals
 
 - This commit (base `e7db5b3`) accepts token evidence

@@ -20,6 +20,8 @@ public sealed class CandidateVerifiedSpeedEndpointTests : IClassFixture<ApiSecur
     private readonly WebApplicationFactory<global::Program> _factory;
     private readonly RuntimeProbe _runtime = new();
     private readonly string _key;
+    private readonly string _digest;
+    private readonly long _size;
     private readonly string _modelPath;
     private readonly DateTime _recordedUtc = DateTime.UtcNow.AddMinutes(-1);
 
@@ -30,7 +32,8 @@ public sealed class CandidateVerifiedSpeedEndpointTests : IClassFixture<ApiSecur
         _modelPath = Path.Combine(models, FileName);
         byte[] content = "synthetic model bytes"u8.ToArray();
         File.WriteAllBytes(_modelPath, content);
-        string digest = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+        string digest = _digest = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+        _size = content.Length;
         const string repository = "fixture/model";
         string revision = new('a', 40);
         _key = ModelDiscoveryIdentity.Key(repository, revision, FileName);
@@ -109,6 +112,9 @@ public sealed class CandidateVerifiedSpeedEndpointTests : IClassFixture<ApiSecur
             valid.Replace(_key, "not-a-candidate"),
             valid.Insert(valid.Length - 1, ",\"sha256\":\"client-supplied\""),
             valid.Insert(valid.Length - 1, ",\"managedFileName\":\"duplicated.gguf\""),
+            JsonSerializer.Serialize(new { candidateKey = _key, managedFileName = FileName }),
+            JsonSerializer.Serialize(new { candidateKey = _key, managedFileName = FileName, reviewedPublisherSha256 = _digest }),
+            valid.Replace(_digest, _digest.ToUpperInvariant()),
             "[]",
         })
         {
@@ -124,6 +130,25 @@ public sealed class CandidateVerifiedSpeedEndpointTests : IClassFixture<ApiSecur
         using var streamedBody = new UnknownLengthJson(valid + new string(' ', 1024));
         using HttpResponseMessage streamedOversized = await desktop.PostAsync(Route, streamedBody);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, streamedOversized.StatusCode);
+        Assert.Equal(0, _runtime.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Refuses_a_stale_reviewed_pin_before_planning(bool changeDigest)
+    {
+        using HttpClient desktop = Desktop();
+        using HttpResponseMessage response = await desktop.PostAsJsonAsync(Route, new
+        {
+            candidateKey = _key, managedFileName = FileName,
+            reviewedPublisherSha256 = changeDigest ? new string(_digest[0] == '0' ? '1' : '0', 64) : _digest,
+            reviewedPublisherSizeBytes = _size + (changeDigest ? 0 : 1)
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("unavailable", payload.RootElement.GetProperty("status").GetString());
+        Assert.False(payload.RootElement.TryGetProperty("observation", out _));
         Assert.Equal(0, _runtime.Calls);
     }
 
@@ -225,7 +250,11 @@ public sealed class CandidateVerifiedSpeedEndpointTests : IClassFixture<ApiSecur
         Assert.Equal(0, _runtime.Calls);
     }
 
-    private object Request() => new { candidateKey = _key, managedFileName = FileName };
+    private object Request() => new
+    {
+        candidateKey = _key, managedFileName = FileName,
+        reviewedPublisherSha256 = _digest, reviewedPublisherSizeBytes = _size
+    };
 
     private HttpClient Desktop()
     {

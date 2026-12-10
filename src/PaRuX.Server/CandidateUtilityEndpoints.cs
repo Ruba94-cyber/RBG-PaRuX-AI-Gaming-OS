@@ -363,7 +363,7 @@ internal static class CandidateUtilityEndpoints
                 {
                     using JsonDocument document = await JsonDocument.ParseAsync(body,
                         new JsonDocumentOptions { MaxDepth = 3 }, inputBudget.Token).ConfigureAwait(false);
-                    if (!TryReadEvidenceSelection(document.RootElement, out selected))
+                    if (!TryReadEvidenceSelection(document.RootElement, out selected, allowPublisherPin: true))
                         return Results.BadRequest(new { error = "invalid_verified_speed_request" });
                 }
                 catch (JsonException)
@@ -382,9 +382,9 @@ internal static class CandidateUtilityEndpoints
             }
 
             string candidateKey = selected.CandidateKey, fileName = selected.ManagedFileName;
-            if (!ModelDiscoveryIdentity.IsSafeKey(candidateKey)
-                || !ModelDownloadProvenanceManifestStore.IsSafeFileName(fileName)
-                || !fileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+            if (selected.ReviewedPublisherSha256 is not { } reviewedSha
+                || selected.ReviewedPublisherSizeBytes is not { } reviewedSize
+                || !CandidateEvidenceService.ValidShortlistSelection([selected]))
                 return Results.BadRequest(new { error = "invalid_verified_speed_request" });
             if (isGamingActive()) return GamingConflict();
 
@@ -395,7 +395,7 @@ internal static class CandidateUtilityEndpoints
             try
             {
                 observation = await evidence.TryReadVerifiedDecodeSpeedAsync(
-                    candidateKey, fileName, runtime, work.Token).ConfigureAwait(false);
+                    candidateKey, fileName, reviewedSha, reviewedSize, runtime, work.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
                 && work.IsCancellationRequested)
