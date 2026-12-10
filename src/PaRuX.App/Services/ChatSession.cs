@@ -2548,6 +2548,7 @@ namespace PaRuX.Services
                         : T("Designing your 3D object locally… this can take a few minutes.",
                             "Progettazione dell'oggetto 3D in corso localmente… può richiedere qualche minuto.");
                     RaiseState();
+                    var holeRetryInputs = ChatPrintableRevisionPolicy.CaptureHoleRetryInputs(turnConversation, request);
                     PaRuX.Contracts.PrintableModelResponse model =
                         await DesignOrRevisePrintableAsync(turnConversation, request, cts.Token).ConfigureAwait(false);
                     if (!string.IsNullOrEmpty(model.ErrorCode))
@@ -2567,6 +2568,11 @@ namespace PaRuX.Services
                             _ => model.Error
                         };
                         reply.IsError = true;
+                        if (!cts.IsCancellationRequested && ReferenceEquals(turnConversation, Conversation)
+                            && ChatPrintableRevisionPolicy.RememberHolePositionRefusal(turnConversation, request, reply, model, holeRetryInputs))
+                            reply.Content += "\n\n" + T(
+                                "To retry the same diameter on the original STL, give both coordinates, for example: X=0 Y=-25 mm.",
+                                "Per riprovare con lo stesso diametro sullo STL originale, indica entrambe le coordinate, ad esempio: X=0 Y=-25 mm.");
                     }
                     else
                     {

@@ -5,6 +5,7 @@ using System.Text;
 namespace PaRuX.Models
 {
     public sealed record StoryNarrationReceipt(string AssetId, string Sha256, long SizeBytes, int Frames, int SampleRate, int Channels);
+    public sealed record PrintableHoleRetryReceipt(string RequestId, string TargetId, string SourceSha256, string InputsSha256);
 
     internal sealed record LocalChatComputerUseOutcome(Guid AttemptId, string ResultJson)
     {
@@ -83,6 +84,8 @@ namespace PaRuX.Models
         public string? PrintableRecipeOwnerId { get; set; }
         /// <summary>Exact earlier assistant message selected for this user revision turn.</summary>
         public string? PrintableRevisionTargetId { get; set; }
+        /// <summary>Exact local request and source evidence for one refused hole placement.</summary>
+        public PrintableHoleRetryReceipt? PrintableHoleRetry { get; set; }
 
         /// <summary>Route label recorded for user turns, e.g. "Fast". Null for assistant turns.</summary>
         public string? Route { get; set; }

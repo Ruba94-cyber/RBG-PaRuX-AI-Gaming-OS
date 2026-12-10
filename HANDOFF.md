@@ -1,3 +1,16 @@
+## 2026-12-10 -- Bind corrected bore placement to its original STL
+
+- This commit (base `b106620`) accepts an explicit new
+  location only for the adjacent same-chat no-output
+  clearance refusal. It binds the exact prior diameter,
+  request, recipe and source proof. Geometry admission
+  is unchanged and the source is preserved.
+- 14 explicitly allowlisted checks and seven plan
+  contracts passed. The managed stand corrected bore
+  succeeded and the clip refused insufficient clearance.
+  Baseline could not bind the stand's corrected location.
+  Native Chat and physical printing were NOT RUN.
+
 ## 2026-12-10 -- Preserve original files during legacy checkpoint placement
 
 - This commit (base `d89858b`) removes automatic startup

@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using PaRuX.Contracts;
 using PaRuX.Models;
@@ -16,14 +18,31 @@ internal static class ChatPrintableRevisionPolicy
         @"^(?:(?:at|a) )?(?<offset>x=[+-]?[0-9]{1,2}(?:[.,][0-9])? y=[+-]?[0-9]{1,2}(?:[.,][0-9])? mm)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    // Implicit references never scan older turns. The only exception is the immediately preceding app
-    // clarification that is explicitly bound to its request and the STL directly before it.
+    // An immediate clarification or an explicit local clearance refusal may bind
+    // a position to its original target. Never guess from earlier conversation text.
     internal static (ChatMessage? Target, bool NeedsPosition, string? ResolvedInstruction) InspectFollowUp(
         Conversation owner, string? text)
     {
         if (text is null || text.Length > 80) return default;
         string answer = Normalize(text);
         ChatMessage? last = owner.Messages.LastOrDefault();
+        if (last is { Role: "assistant", IsStreaming: false, IsError: true, TextInterruption: null,
+                PrintableHoleRetry: { } retry, Attachments.Count: 0 }
+            && owner.Messages.Count >= 3)
+        {
+            ChatMessage request = owner.Messages[^2];
+            ChatMessage? target = EligibleBoreTarget(owner, request);
+            if (target is not null && MatchesBoreRetry(owner, request, target, retry)
+                && PrintableHoleRevision.TryParse(request.Content, out PrintableHolePlacement prior))
+            {
+                string diameter = FormattableString.Invariant($"{prior.DiameterMm:0.#}");
+                string? resolved = ResolvePlacementAnswer(diameter,
+                    request.Content.TrimStart().StartsWith("aggiungi ", StringComparison.OrdinalIgnoreCase), answer);
+                if (PrintableHoleRevision.TryParse(resolved, out PrintableHolePlacement next)
+                    && (prior.XOffsetMm != next.XOffsetMm || prior.YOffsetMm != next.YOffsetMm))
+                    return (target, false, resolved);
+            }
+        }
         if (last is { Role: "assistant", IsStreaming: false, IsError: false, TextInterruption: null }
             && !string.IsNullOrEmpty(last.PrintableRevisionTargetId)
             && string.Equals(last.PrintableRecipeOwnerId, owner.Id, StringComparison.Ordinal)
@@ -58,8 +77,11 @@ internal static class ChatPrintableRevisionPolicy
     private static string? ResolvePlacementAnswer(Match unplaced, string answer)
     {
         if (!unplaced.Success) return null;
-        string diameter = unplaced.Groups["mm"].Value;
-        bool italian = unplaced.Groups["it"].Success;
+        return ResolvePlacementAnswer(unplaced.Groups["mm"].Value, unplaced.Groups["it"].Success, answer);
+    }
+
+    private static string? ResolvePlacementAnswer(string diameter, bool italian, string answer)
+    {
         string? instruction = null;
         if (answer.Equals("al centro", StringComparison.OrdinalIgnoreCase)
             || answer.Equals("in the center", StringComparison.OrdinalIgnoreCase)
@@ -79,12 +101,60 @@ internal static class ChatPrintableRevisionPolicy
         return PrintableHoleRevision.TryParse(instruction, out _) ? instruction : null;
     }
 
+    internal static PrintableHoleRetryReceipt? CaptureHoleRetryInputs(Conversation owner, ChatMessage request)
+    {
+        if (EligibleBoreTarget(owner, request) is not { } target) return null;
+        string requestId = ConversationBranching.EnsureMessageId(request);
+        return IsUniqueMessageId(owner, requestId)
+            ? new(requestId, target.MessageId!, target.PrintableStlSha256!, BoreInputsDigest(request, target))
+            : null;
+    }
+
+    internal static bool RememberHolePositionRefusal(Conversation owner, ChatMessage request, ChatMessage reply,
+        PrintableModelResponse result, PrintableHoleRetryReceipt? captured)
+    {
+        if (captured is null || result.ErrorCode != "hole_position_required" || !string.IsNullOrEmpty(result.StlBase64)
+            || !string.IsNullOrEmpty(result.PreviewPngBase64) || result.RecipeJson is not null
+            || reply is not { Role: "assistant", IsError: true, TextInterruption: null, Attachments.Count: 0 }
+            || owner.Messages.Count < 3 || !ReferenceEquals(owner.Messages[^1], reply)
+            || !ReferenceEquals(owner.Messages[^2], request)
+            || EligibleBoreTarget(owner, request) is not { } target
+            || !MatchesBoreRetry(owner, request, target, captured)) return false;
+
+        reply.PrintableHoleRetry = captured;
+        return true;
+    }
+
+    private static ChatMessage? EligibleBoreTarget(Conversation owner, ChatMessage request)
+    {
+        if (request is not { Role: "user", IsStreaming: false, IsError: false, TextInterruption: null }
+            || !PrintableHoleRevision.TryParse(request.Content, out _)
+            || ResolveTarget(owner, request) is not { } target
+            || !IsUniqueMessageId(owner, target.MessageId)
+            || target.PrintableStlSha256 is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))
+            return null;
+        return target;
+    }
+
+    private static bool MatchesBoreRetry(Conversation owner, ChatMessage request, ChatMessage target, PrintableHoleRetryReceipt retry) =>
+        IsUniqueMessageId(owner, request.MessageId)
+        && string.Equals(retry.RequestId, request.MessageId, StringComparison.Ordinal)
+        && string.Equals(retry.TargetId, target.MessageId, StringComparison.Ordinal)
+        && string.Equals(retry.SourceSha256, target.PrintableStlSha256, StringComparison.Ordinal)
+        && string.Equals(retry.InputsSha256, BoreInputsDigest(request, target), StringComparison.Ordinal);
+
+    private static bool IsUniqueMessageId(Conversation owner, string? id) =>
+        Guid.TryParseExact(id, "N", out _)
+        && owner.Messages.Count(message => string.Equals(message.MessageId, id, StringComparison.Ordinal)) == 1;
+
+    private static string BoreInputsDigest(ChatMessage request, ChatMessage target) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Content + "\n" + target.PrintableRecipeJson)));
+
     private static string Normalize(string text) => text.Trim().TrimEnd('.', '!').Trim();
 
     private static bool IsImmediateRevisionTarget(Conversation owner, ChatMessage target) =>
         IsSelectable(owner, target)
-        && Guid.TryParseExact(target.MessageId, "N", out _)
-        && owner.Messages.Count(m => string.Equals(m.MessageId, target.MessageId, StringComparison.Ordinal)) == 1;
+        && IsUniqueMessageId(owner, target.MessageId);
 
     internal static bool IsSelectable(Conversation owner, ChatMessage target) =>
         target.Role == "assistant" && !target.IsStreaming && !target.IsError && target.TextInterruption == null
