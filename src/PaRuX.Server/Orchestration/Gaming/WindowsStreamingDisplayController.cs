@@ -29,16 +29,16 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
     {
         try
         {
-            if (!InTopology(displayId)) return null;
             if (kind == DisplayChangeKind.Hdr)
             {
-                var snapshot = _topology.Snapshot();
-                var matches = snapshot.Displays.Where(d => string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (!snapshot.Supported || matches.Length != 1 || string.IsNullOrWhiteSpace(matches[0].StableId) ||
-                    !string.Equals(ResolveStableMonitor(matches[0].StableId), displayId, StringComparison.OrdinalIgnoreCase)) return null;
-                return _readHdr(displayId);
+                var snapshot = _topology.SnapshotForMutation();
+                string? stable = snapshot.Displays.FirstOrDefault(d =>
+                    string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase))?.StableId;
+                if (!string.Equals(ResolveStableMonitor(snapshot, stable), displayId, StringComparison.OrdinalIgnoreCase) || stable is null)
+                    return null;
+                return ReadHdrAfterIdentityCheck(displayId, stable);
             }
-            if (kind is not (DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate)) return null;
+            if (kind is not (DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate) || !InTopology(displayId)) return null;
             DisplayModeEntry? current = _api.Current(displayId);
             return current is null ? null : Encode(current);
         }
@@ -85,15 +85,28 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
             !string.Equals(entry.Owner, StreamingModeService.JournalOwner, StringComparison.Ordinal)) return false;
         try
         {
-            string? id = ResolveStableMonitor(entry.StableId);
-            if (id is null || !string.Equals(id, entry.DisplayId, StringComparison.OrdinalIgnoreCase)) return false;
-            if (_readHdr(id) != entry.PreviousValue ||
-                !string.Equals(ResolveStableMonitor(entry.StableId), id, StringComparison.OrdinalIgnoreCase)) return false;
+            if (entry.StableId is not { } stable || ResolveStableMonitor(stable) is not { } id
+                || !string.Equals(id, entry.DisplayId, StringComparison.OrdinalIgnoreCase)
+                || ReadHdrAfterIdentityCheck(id, stable) != entry.PreviousValue) return false;
             return _setHdr(id, entry.PreviousValue, entry.AppliedValue) &&
-                string.Equals(ResolveStableMonitor(entry.StableId), id, StringComparison.OrdinalIgnoreCase) &&
-                _readHdr(id) == entry.AppliedValue;
+                ReadHdrForMonitor(id, stable) == entry.AppliedValue;
         }
         catch (Exception ex) when (IsApiFailure(ex)) { return false; }
+    }
+
+    private string? ReadHdrForMonitor(string displayId, string stableId)
+    {
+        if (!string.Equals(ResolveStableMonitor(stableId), displayId, StringComparison.OrdinalIgnoreCase)) return null;
+        return ReadHdrAfterIdentityCheck(displayId, stableId);
+    }
+
+    // Only call after a complete identity check. The HDR read is another
+    // native observation; topology can change before it returns.
+    private string? ReadHdrAfterIdentityCheck(string displayId, string stableId)
+    {
+        string? value = _readHdr(displayId);
+        return (value is "on" or "off") &&
+            string.Equals(ResolveStableMonitor(stableId), displayId, StringComparison.OrdinalIgnoreCase) ? value : null;
     }
 
     private string? ResolveStableMonitor(string? stableId) => ResolveStableMonitor(_topology.SnapshotForMutation(), stableId);
@@ -114,18 +127,13 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
             return RestoreOutcome.Failed;
         try
         {
-            string? id = ResolveStableMonitor(entry.StableId);
-            if (id is null) return RestoreOutcome.Failed;
-            string? current = _readHdr(id);
-            if (current == entry.PreviousValue)
-                return string.Equals(ResolveStableMonitor(entry.StableId), id, StringComparison.OrdinalIgnoreCase)
-                    ? RestoreOutcome.Restored : RestoreOutcome.Failed;
-            if (current != entry.AppliedValue ||
-                !string.Equals(ResolveStableMonitor(entry.StableId), id, StringComparison.OrdinalIgnoreCase))
+            if (entry.StableId is not { } stable || ResolveStableMonitor(stable) is not { } id)
                 return RestoreOutcome.Failed;
+            string? current = ReadHdrAfterIdentityCheck(id, stable);
+            if (current == entry.PreviousValue) return RestoreOutcome.Restored;
+            if (current != entry.AppliedValue) return RestoreOutcome.Failed;
             return _setHdr(id, current, entry.PreviousValue) &&
-                string.Equals(ResolveStableMonitor(entry.StableId), id, StringComparison.OrdinalIgnoreCase) &&
-                _readHdr(id) == entry.PreviousValue ? RestoreOutcome.Restored : RestoreOutcome.Failed;
+                ReadHdrForMonitor(id, stable) == entry.PreviousValue ? RestoreOutcome.Restored : RestoreOutcome.Failed;
         }
         catch (Exception ex) when (IsApiFailure(ex)) { return RestoreOutcome.Failed; }
     }

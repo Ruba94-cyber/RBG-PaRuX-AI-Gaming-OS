@@ -1,3 +1,15 @@
+## 2026-12-10 -- Retain HDR recovery evidence across monitor changes during readback
+
+- This commit (base `4ee9d65`) checks complete stable monitor identity
+  on both sides of the existing HDR adapter observation. Baseline,
+  apply and restore cannot attest a monitor that changed during the
+  read. A restore receipt survives interruption and can be retried
+  for the same stable monitor under another display alias.
+- Six explicitly named exact-controller/journal fixtures and seven
+  plan contracts passed. The baseline regression prematurely cleared
+  the recovery receipt. Native Windows HDR/VRR and physical display
+  acceptance: NOT RUN. No new setter or device permission was added.
+
 ## 2026-12-10 -- Keep the exact storyboard still for motion-only scene edits
 
 - This commit (base `67aef5d`) saves explicit bounded still lineage on
