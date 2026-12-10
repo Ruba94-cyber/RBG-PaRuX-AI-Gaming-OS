@@ -1,3 +1,8 @@
+## 2026-12-10 -- Refuse truncated local observations of model file inventories
+
+- This commit (base `391bc46`) refuses an oversized repository sibling list rather than qualifying its prefix. A separately valid repository still refreshes; a fully unusable feed keeps existing dated evidence. No selection policy, promotion or AUTO change.
+- Four exact inert fixture runs and seven plan contracts passed. The previous provider failed the new 120/121-boundary fixture as expected. Actual upstream inventory completeness, live discovery and Windows UI: NOT RUN.
+
 ## 2026-12-10 -- Align Corporate CPU launcher admission with offline first-run checks
 
 - This commit (base `2bc2510`) shares exact Corporate CPU package selection and the existing minimum-byte check between Model Hub and Core. Observable replacement during admission refuses the launch. The diagnostics direct the owner to authorized offline repair without disclosing a raw path. Standard Portable selection is unchanged.

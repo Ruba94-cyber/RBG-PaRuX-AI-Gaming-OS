@@ -194,7 +194,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         string? revision = ModelRevisionIdentity.Normalize(ReadString(root, "sha", 64));
         if (revision is null || !root.TryGetProperty("siblings", out JsonElement siblings)
             || siblings.ValueKind != JsonValueKind.Array
-            || required && siblings.GetArrayLength() is < 1 or > MaxFilesPerRepository)
+            || siblings.GetArrayLength() is < 1 or > MaxFilesPerRepository)
         {
             if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
             return;
@@ -236,7 +236,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             throw new ModelDiscoveryFetchException("invalid_repository_details");
         int before = candidates.Count;
         var seenGgufPaths = new HashSet<string>(StringComparer.Ordinal);
-        foreach (JsonElement sibling in siblings.EnumerateArray().Take(MaxFilesPerRepository))
+        // Never publish a prefix: a later sibling could repeat an admitted path
+        // or complete a split model whose observed file set would be incomplete.
+        foreach (JsonElement sibling in siblings.EnumerateArray())
         {
             if (ModelDiscoveryIdentity.RepeatsAnyMember(sibling, ["rfilename"]))
                 throw new ModelDiscoveryFetchException("invalid_feed");

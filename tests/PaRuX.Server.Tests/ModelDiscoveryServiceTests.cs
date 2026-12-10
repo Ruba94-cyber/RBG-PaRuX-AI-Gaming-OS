@@ -441,7 +441,29 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Empty_or_unusable_public_feed_preserves_last_good_catalog()
+    public async Task Broad_discovery_admits_the_sibling_limit_but_never_publishes_an_oversized_prefix()
+    {
+        string revision = new('b', 40);
+        string[] full = new[] { "model.gguf" }.Concat(
+            Enumerable.Range(1, 119).Select(i => $"extra-{i}.txt")).ToArray();
+        var handler = new FakeHandler(request => JsonResponse(request.RequestUri!.AbsolutePath switch
+        {
+            "/api/models" => Feed("org/oversized", "org/at-limit"),
+            "/api/models/org/oversized" => Details("org/oversized", revision, [.. full, "model.gguf"]),
+            "/api/models/org/at-limit" => Details("org/at-limit", revision, full),
+            _ => throw new InvalidOperationException("Unexpected request")
+        }));
+        var service = CreateService(new HuggingFaceModelDiscoveryProvider(new HttpClient(handler)));
+        Assert.Equal("refreshed", (await service.RefreshAsync(CancellationToken.None)).Outcome);
+        ModelDiscoveryCandidate only = Assert.Single(service.GetCatalog().Candidates);
+        Assert.Equal("org/at-limit", only.RepoId);
+        Assert.Equal("model.gguf", only.RepoFilePath);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Empty_or_unusable_public_feed_preserves_last_good_catalog(bool oversizedInventory)
     {
         ModelDiscoveryCandidate previous = Candidate(1);
         previous.FirstSeenUtc = _start.AddDays(-2);
@@ -452,9 +474,12 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
             Candidates = new List<ModelDiscoveryCandidate> { previous },
             LastSuccessUtc = _start.AddDays(-1)
         });
+        string details = oversizedInventory
+            ? Details("org/unusable", new string('b', 40),
+                Enumerable.Range(1, 121).Select(i => $"model-{i}.gguf").ToArray())
+            : Details("org/unusable", "main", "model.gguf");
         var handler = new FakeHandler(request => JsonResponse(request.RequestUri!.AbsolutePath == "/api/models"
-            ? Feed("org/unusable")
-            : Details("org/unusable", "main", "model.gguf")));
+            ? Feed("org/unusable") : details));
         var service = CreateService(new HuggingFaceModelDiscoveryProvider(new HttpClient(handler)));
         ModelDiscoveryRefreshResult result = await service.RefreshAsync(CancellationToken.None);
         Assert.Equal("failed", result.Outcome);
