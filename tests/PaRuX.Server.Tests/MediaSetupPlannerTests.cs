@@ -115,6 +115,7 @@ public sealed class MediaSetupPlannerTests
         var plan = MediaSetupPlanner.Plan(catalogue, Hw(24, 64), Facts(), NoSpeed,
             allowDiscovered: true, discoveryLastSuccessUtc: observed);
         var step = plan.Steps.Single(s => s.Id == "image-checkpoint");
+        Assert.Equal("z-image", step.RegistryFamilyId);
         Assert.True(step.IsDiscovered);
         Assert.Equal("current-image.safetensors", step.FileName);
         Assert.Contains("/resolve/" + step.Revision + "/weights/", step.DownloadUrl);

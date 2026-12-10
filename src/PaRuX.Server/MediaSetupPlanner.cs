@@ -8,7 +8,7 @@ internal enum MediaSetupStepState { Done, Pending, Blocked }
 internal sealed record MediaSetupStep(
     string Id, string Title, MediaSetupStepState State, long SizeBytes, string Detail,
     string? FileName = null, string? RepoId = null, string? DownloadUrl = null, string? Revision = null, string License = "",
-    string? Sha256 = null, bool IsDiscovered = false, string? FamilyId = null);
+    string? Sha256 = null, bool IsDiscovered = false, string? FamilyId = null, string? RegistryFamilyId = null);
 
 internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps, DateTime? DiscoveryLastSuccessUtc = null,
     string? HistoricalCheckpointName = null, DateTime? HistoricalCheckpointObservedUtc = null)
@@ -361,7 +361,7 @@ internal static class MediaSetupPlanner
             : chosen.DownloadUrl;
         return new(checkpointId, title, MediaSetupStepState.Pending, chosen.SizeBytes ?? pick.Fit.WeightBytes,
             chosen.Title + ": " + pick.Fit.Reason, chosen.FileName, chosen.Repository, download,
-            chosen.Revision, chosen.License, chosen.Sha256, chosen.IsDiscovered, pick.Family.Id);
+            chosen.Revision, chosen.License, chosen.Sha256, chosen.IsDiscovered, pick.Family.Id, pick.Family.RegistryFamily);
     }
 
     private static bool IsGuidedDiscoveryOffer(MediaEvaluatedVariant value)
@@ -391,7 +391,7 @@ internal static class MediaSetupPlanner
         MediaSetupStep? step = plan.Steps.FirstOrDefault(s => s.Id == GuidedCheckpointStepId(type) && s.State == MediaSetupStepState.Pending);
         if (step is null) return null;
         byte[] offer = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-            new { type, step.FileName, step.RepoId, step.DownloadUrl, step.Revision, step.SizeBytes, step.Sha256, step.License, step.IsDiscovered, step.FamilyId });
+            new { type, step.FileName, step.RepoId, step.DownloadUrl, step.Revision, step.SizeBytes, step.Sha256, step.License, step.IsDiscovered, step.FamilyId, step.RegistryFamilyId });
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(offer)).ToLowerInvariant();
     }
 }

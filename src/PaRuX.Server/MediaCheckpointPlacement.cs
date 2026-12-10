@@ -6,18 +6,31 @@ namespace PaRuX.Server;
 internal static class MediaCheckpointPlacement
 {
     /// <summary>Returns false only when a file is absent. Existing bytes that do not match the pin are never reused.</summary>
-    internal static async Task<bool> IsVerifiedFilePresentAsync(string path, long expectedSize, string sha256, CancellationToken ct)
+    internal static Task<bool> IsVerifiedFilePresentAsync(string path, long expectedSize, string sha256, CancellationToken ct) =>
+        VerifyCopyAsync(path, expectedSize, sha256, ct, verifyStructure: null);
+
+    // Guided activation keeps the exact verified ordinary read handle open while saving the override.
+    // This is a point-in-time proof; it does not lease the runtime's later open.
+    internal static async Task<FileStream?> OpenVerifiedFileAsync(string path, long expectedSize, string sha256,
+        CancellationToken ct, Action<Stream>? verifyStructure = null)
     {
         if (expectedSize <= 0 || !VerifiedDownload.IsValidSha256(sha256))
             throw new InvalidDataException("A positive pinned size and SHA-256 are required.");
         ct.ThrowIfCancellationRequested();
 
-        FileStream input;
-        try { input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan); }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-        await using (input)
+        FileStream? input = null;
+        try
         {
+            try
+            {
+                if (verifyStructure is not null && !GuidedMediaCheckpointIdentity.IsOrdinaryLocalFile(path))
+                    throw new InvalidDataException("The reviewed checkpoint is not an ordinary local file.");
+                input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan);
+            }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+
             if (input.Length != expectedSize)
                 throw new IOException("An existing checkpoint has a different size and was left unchanged.");
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -25,15 +38,30 @@ internal static class MediaCheckpointPlacement
             if (!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(sha256)))
                 throw new IOException("An existing checkpoint does not match the pinned SHA-256 and was left unchanged.");
             ct.ThrowIfCancellationRequested();
-            return true;
+            if (verifyStructure is not null)
+            {
+                input.Position = 0;
+                verifyStructure(input);
+                ct.ThrowIfCancellationRequested();
+            }
+            FileStream lease = input;
+            input = null;
+            return lease;
+        }
+        finally
+        {
+            if (input is not null) await input.DisposeAsync();
         }
     }
 
     /// <summary>Publishes an exact copy through a unique sibling. Neither a source of unknown ownership nor
     /// any existing destination is replaced or deleted.</summary>
-    internal static async Task CopyVerifiedIntoPlaceAsync(string source, string destination, long expectedSize, string sha256, CancellationToken ct)
+    internal static async Task CopyVerifiedIntoPlaceAsync(string source, string destination, long expectedSize, string sha256,
+        CancellationToken ct, Action<Stream>? verifyStructure = null)
     {
-        if (await IsVerifiedFilePresentAsync(destination, expectedSize, sha256, ct)) return;
+        if (await VerifyCopyAsync(destination, expectedSize, sha256, ct, verifyStructure)) return;
+        if (verifyStructure is not null && !GuidedMediaCheckpointIdentity.IsOrdinaryLocalFile(source))
+            throw new InvalidDataException("The staged checkpoint is not an ordinary local file.");
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         string part = destination + "." + Guid.NewGuid().ToString("N") + ".part";
         bool ownsPart = false;
@@ -48,7 +76,7 @@ internal static class MediaCheckpointPlacement
                 await ReadPinnedBytesAsync(input, output, null, expectedSize, ct);
                 await output.FlushAsync(ct);
             }
-            if (!await IsVerifiedFilePresentAsync(part, expectedSize, sha256, ct))
+            if (!await VerifyCopyAsync(part, expectedSize, sha256, ct, verifyStructure))
                 throw new IOException("The staged checkpoint copy disappeared before placement.");
             ct.ThrowIfCancellationRequested();
             File.Move(part, destination, overwrite: false);
@@ -62,6 +90,13 @@ internal static class MediaCheckpointPlacement
             }
         }
     }
+    private static async Task<bool> VerifyCopyAsync(string path, long expectedSize, string sha256, CancellationToken ct,
+        Action<Stream>? verifyStructure)
+    {
+        await using FileStream? verified = await OpenVerifiedFileAsync(path, expectedSize, sha256, ct, verifyStructure);
+        return verified is not null;
+    }
+
     private static async Task ReadPinnedBytesAsync(Stream input, Stream? output, IncrementalHash? hash, long remaining, CancellationToken ct)
     {
         var buffer = new byte[128 * 1024];

@@ -1,3 +1,17 @@
+## 2026-12-10 -- Activate a guided checkpoint only after its verified loader and companions
+
+- This commit (base `562678a`) binds the reviewed offer to its
+  supported registry family and checks bounded header evidence on
+  the same size/SHA-verified file. The stored observation supplies
+  the companion plan; the exact file and companion inventory are
+  rechecked before a process-gated compare-and-set activates it.
+  Failures preserve the current selection; a verified staged model
+  can remain available without activation.
+- Twenty-two explicitly named inert pin, loader, placement, planner
+  and concurrent-choice checks and seven plan contracts passed.
+  Native setup, real downloads, ComfyUI and generation: NOT RUN.
+  No cross-process/native file or loader lease is claimed.
+
 ## 2026-12-10 -- Preserve requested OCR mode at PDF checkpoint writes
 
 - This commit (base `b4563c5`) checks the same requested OCR

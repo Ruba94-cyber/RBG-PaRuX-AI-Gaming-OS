@@ -21,7 +21,7 @@ public sealed class MediaSetupService
     private readonly MediaSetupInventoryCache<ThreedEngineStatus> _threedStatus = new();
     private readonly object _gate = new();
     private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly, CancellationToken InternetEpoch,
-        string? VerificationStamp, CancellationToken ComfyInternetEpoch);
+        string? VerificationStamp, CancellationToken ComfyInternetEpoch, LocalAiPaths.GuidedMediaOverrideSnapshot? PriorMediaOverride);
     private readonly Queue<SetupRequest> _queuedTypes = new();
     private CancellationTokenSource? _cts;
     // True from the moment a run is started until the drain under _gate finds nothing queued. Decisions read this flag
@@ -315,10 +315,13 @@ public sealed class MediaSetupService
         CancellationToken currentEpoch = supportsComfy || bindOtherSetup ? _internet.SwitchOffToken : CancellationToken.None;
         CancellationToken epoch = bindOtherSetup ? currentEpoch : CancellationToken.None;
         bool discoverSetup = discover && !(verifyOnly && type == "music");
+        LocalAiPaths.GuidedMediaOverrideSnapshot? prior =
+            !verifyOnly && type is ("image" or "edit" or "video") && StepOverride is null
+                ? LocalAiPaths.ReadGuidedMediaOverride(type) : null;
         MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discoverSetup) : null;
         var request = new SetupRequest(type, discoverSetup, checkpointOffer, verifyOnly, epoch,
             verifyOnly && type == "music" ? current?.CompanionInventoryStamp : null,
-            supportsComfy ? currentEpoch : CancellationToken.None);
+            supportsComfy ? currentEpoch : CancellationToken.None, prior);
         if (verifyOnly && !CanVerifyOnly(current!, type)) return InventoryChanged();
         if (current?.Steps.FirstOrDefault(step => RequiresInternetEpoch(request, step)) is not null
             && !IsCurrentInternetEpoch(request))
@@ -467,6 +470,7 @@ public sealed class MediaSetupService
             }
             string? verifiedCheckpoint = null;
             string? verifiedStamp = null;
+            PreparedGuidedCheckpoint? prepared = null;
             foreach (MediaSetupStep step in plan.Steps.Where(s => s.State == MediaSetupStepState.Pending || (type != "music" && s.Id == companionsStepId)))
             {
                 bool verifyOnly = step.Id == companionsStepId && step.State == MediaSetupStepState.Done;
@@ -489,14 +493,20 @@ public sealed class MediaSetupService
                     else if (step.Id == MediaSetupPlanner.ComfyStepId)
                         await InstallComfyAsync(step, request.ComfyInternetEpoch, stepTimeout.Token, ct);
                     else if (step.Id == MediaSetupPlanner.AssistantStepId) await DownloadAssistantAsync(step, stepTimeout.Token);
-                    else if (step.Id == MediaSetupPlanner.CheckpointStepIdFor(type)) await DownloadCheckpointAsync(step, type, stepTimeout.Token);
+                    else if (step.Id == MediaSetupPlanner.CheckpointStepIdFor(type))
+                    {
+                        if (request.PriorMediaOverride is null)
+                            throw new MediaSetupException(step.Id, "The current model selection could not be read. Review setup again.");
+                        prepared = await PrepareCheckpointAsync(step, type, stepTimeout.Token);
+                    }
                     else if (step.Id == companionsStepId && type == "3d")
                     {
                         await VerifyThreedDepthAsync(step, stepTimeout.Token);
                         verifiedStamp = plan.CompanionInventoryStamp;
                     }
                     else if (step.Id == companionsStepId)
-                        (verifiedCheckpoint, verifiedStamp) = await FetchCompanionsAsync(step, type, verifyOnly, CheckpointName(plan, type), stepTimeout.Token);
+                        (verifiedCheckpoint, verifiedStamp) = await FetchCompanionsAsync(step, type, verifyOnly,
+                            CheckpointName(plan, type), prepared, stepTimeout.Token);
                     ct.ThrowIfCancellationRequested();
                     if (requiresInternet) RequireCurrentInternetEpoch(request, step.Id);
                 }
@@ -516,6 +526,19 @@ public sealed class MediaSetupService
             MediaSetupPlan after = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct);
             ct.ThrowIfCancellationRequested();
             if (acquisition is not null) RequireCurrentInternetEpoch(request, acquisition.Id);
+            if (prepared is not null)
+            {
+                if (verifiedStamp is null || verifiedCheckpoint != prepared.Identity.FileName
+                    || after.Steps.Any(step => step.Id != prepared.Step.Id && step.Id != companionsStepId
+                        && step.State != MediaSetupStepState.Done))
+                    throw new MediaSetupException(prepared.Step.Id, "Setup evidence is incomplete. The previous checkpoint was not changed.");
+                await ActivatePreparedCheckpointAsync(request, prepared, verifiedStamp, ct);
+                // After the commit, never turn a later polling failure into a claim that selection was unchanged.
+                Finish("completed", SetupCompleteMessage(type), null, null, true, verifiedCheckpoint, verifiedStamp);
+                if (prepared.Published)
+                    NotifyAfterGuidedCheckpointCommit(() => _downloads.NotifyVerifiedMediaCheckpointInstalled(prepared.Destination));
+                return;
+            }
             if (type == "3d" && !request.VerifyOnly)
             {
                 MediaSetupStep? missingDepth = after.Steps.FirstOrDefault(step => step.Id == companionsStepId
@@ -790,42 +813,108 @@ public sealed class MediaSetupService
         await WaitForDownloadsAsync(step, jobs.Select(j => j.Id).ToList(), ct, ownsJobs: false);
     }
 
-    private async Task DownloadCheckpointAsync(MediaSetupStep step, string type, CancellationToken ct)
+    private sealed record PreparedGuidedCheckpoint(MediaSetupStep Step, GuidedMediaCheckpointIdentity Identity,
+        MediaFamilyDetection VerifiedDetection, string ExpectedFolder, string OtherFolder, string Destination, bool Published);
+
+    private async Task<PreparedGuidedCheckpoint> PrepareCheckpointAsync(MediaSetupStep step, string type, CancellationToken ct)
     {
         if (step.Sha256 is null) throw new MediaSetupException(step.Id, step.Title + " has no pinned checksum, so it is not downloaded.");
-        string source = Path.Combine(ModelDownloadService.ModelsDirectory, step.FileName!);
-        string? publishedPath = null;
         try
         {
-            string installed = LocalAiPaths.MainModelPath(step.FileName!);
-            if (!await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(installed, step.SizeBytes, step.Sha256, ct))
+            GuidedMediaCheckpointIdentity reviewed = GuidedMediaCheckpointIdentity.Require(
+                step.RegistryFamilyId, step.FileName, type, MediaCompanionRegistry.Shipped);
+            string source = Path.Combine(ModelDownloadService.ModelsDirectory, reviewed.FileName);
+            string expectedFolder = LocalAiPaths.MainModelFolderPath(reviewed.Folder);
+            string otherFolder = reviewed.Folder == "checkpoints" ? LocalAiPaths.DiffusionModelsPath : LocalAiPaths.CheckpointsPath;
+            string destination = Path.Combine(expectedFolder, reviewed.FileName);
+            reviewed.RequireUnambiguousLoaderPaths(expectedFolder, otherFolder, requireExisting: false);
+
+            MediaFamilyDetection? verifiedDetection = null;
+            void ObservePinnedHeader(Stream input) => verifiedDetection = reviewed.ReadRequiredHeader(input);
+            await using FileStream? installed = await MediaCheckpointPlacement.OpenVerifiedFileAsync(
+                destination, step.SizeBytes, step.Sha256, ct, ObservePinnedHeader);
+            if (installed is not null) return Prepared(Published: false);
+
+            if (!File.Exists(source))
             {
-                if (!await MediaCheckpointPlacement.IsVerifiedFilePresentAsync(source, step.SizeBytes, step.Sha256, ct))
+                ModelDownloadStatus job = await _downloads.CreateMediaCheckpointDownloadAsync(new ModelDownloadRequest
                 {
-                    ModelDownloadStatus job = await _downloads.CreateMediaCheckpointDownloadAsync(new ModelDownloadRequest
-                    {
-                        RepoId = step.RepoId!, Revision = step.Revision, FileName = step.FileName!, DownloadUrl = step.DownloadUrl!,
-                        SizeBytes = step.SizeBytes, MediaCheckpointType = type
-                    }, step.Sha256, ct);
-                    await WaitForDownloadsAsync(step, new List<string> { job.Id }, ct);
-                }
-                // A single-file checkpoint goes to checkpoints; the other supported families use diffusion_models.
-                string destination = Path.Combine(MediaCheckpointResolution.DestinationFolderFor(source), step.FileName!);
-                await MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(source, destination, step.SizeBytes, step.Sha256, ct);
-                publishedPath = destination;
+                    RepoId = step.RepoId!, Revision = step.Revision, FileName = reviewed.FileName, DownloadUrl = step.DownloadUrl!,
+                    SizeBytes = step.SizeBytes, MediaCheckpointType = type
+                }, step.Sha256, ct);
+                await WaitForDownloadsAsync(step, new List<string> { job.Id }, ct);
             }
+            // Validate the private copy's exact bytes and loader before any final-name publication.
+            reviewed.RequireUnambiguousLoaderPaths(expectedFolder, otherFolder, requireExisting: false);
+            await MediaCheckpointPlacement.CopyVerifiedIntoPlaceAsync(
+                source, destination, step.SizeBytes, step.Sha256, ct, ObservePinnedHeader);
+            return Prepared(Published: true);
+
+            PreparedGuidedCheckpoint Prepared(bool Published) =>
+                new(step, reviewed, verifiedDetection ?? throw new InvalidDataException("No reviewed model header was verified."),
+                    expectedFolder, otherFolder, destination, Published);
         }
-        catch (IOException ex) { throw new MediaSetupException(step.Id, step.Title + " could not be installed: " + ex.Message); }
-        ct.ThrowIfCancellationRequested();
-        LocalAiPaths.SetMediaCheckpointOverride(type, step.FileName!);
-        if (publishedPath is not null) _downloads.NotifyVerifiedMediaCheckpointInstalled(publishedPath);
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        { throw new MediaSetupException(step.Id, step.Title + " could not be installed: " + ex.Message); }
+    }
+
+    private MediaCompanionPlan ReadGuidedCompanionPlan(PreparedGuidedCheckpoint prepared, string type)
+    {
+        prepared.Identity.RequireUnambiguousLoaderPaths(prepared.ExpectedFolder, prepared.OtherFolder, requireExisting: true);
+        MediaCompanionPlan plan = MediaCompanionPlanReader.BuildForDetection(type,
+            prepared.Identity.FileName, prepared.VerifiedDetection);
+        if (plan.FamilyId != prepared.Identity.FamilyId || plan.Support != "supported")
+            throw new MediaSetupException(prepared.Step.Id, "The reviewed checkpoint family changed. The previous checkpoint was not changed.");
+        return plan;
+    }
+
+    private async Task ActivatePreparedCheckpointAsync(SetupRequest request, PreparedGuidedCheckpoint prepared, string verifiedStamp,
+        CancellationToken ct)
+    {
+        MediaSetupStep step = prepared.Step;
+        var reviewed = prepared.Identity;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct,
+            RequiresInternetEpoch(request, step) ? request.InternetEpoch : CancellationToken.None);
+        budget.CancelAfter(StepTimeout);
+        try
+        {
+            await using FileStream? installed = await MediaCheckpointPlacement.OpenVerifiedFileAsync(
+                prepared.Destination, step.SizeBytes, step.Sha256!, budget.Token, reviewed.RequireHeader);
+            if (installed is null || ReadGuidedCompanionPlan(prepared, request.Type) is not { Missing.Count: 0 } observed
+                || !string.Equals(CompanionInventoryStamp(observed), verifiedStamp, StringComparison.Ordinal)
+                || !CandidateLaunchScope.SamePath(LocalAiPaths.MainModelPath(reviewed.FileName), prepared.Destination))
+                throw new MediaSetupException(step.Id, "The reviewed model or companion inventory changed. The previous checkpoint was not changed.");
+            if (RequiresInternetEpoch(request, step)) RequireCurrentInternetEpoch(request, step.Id);
+            if (GamingHardOffWatch.MarkerActive())
+                throw new MediaSetupException(step.Id, "Gaming Mode started before setup completed. The previous checkpoint was not changed.");
+            budget.Token.ThrowIfCancellationRequested();
+            if (!LocalAiPaths.TryCommitGuidedMediaOverride(request.Type, reviewed.FileName, request.PriorMediaOverride!, budget.Token))
+                throw new MediaSetupException(step.Id, "The saved model selection changed or could not be read. Your current checkpoint choice was kept.");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new MediaSetupException(step.Id, RequiresInternetEpoch(request, step) && !IsCurrentInternetEpoch(request)
+                ? InternetRevokedMessage : "Final setup verification expired. The previous checkpoint was not changed.");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            throw new MediaSetupException(step.Id, "The reviewed checkpoint could not be verified and selected.");
+        }
+    }
+
+    internal static void NotifyAfterGuidedCheckpointCommit(Action notify)
+    {
+        // The existing callback may itself handle a failure by calling a Trace listener.
+        // Neither the callback nor diagnostics may retroactively fail the committed selection.
+        try { notify(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
     }
 
     private async Task<(string Checkpoint, string? Stamp)> FetchCompanionsAsync(MediaSetupStep step, string type, bool verifyOnly,
-        string? expectedCheckpoint, CancellationToken ct)
+        string? expectedCheckpoint, PreparedGuidedCheckpoint? prepared, CancellationToken ct)
     {
         var fetcher = new MediaCompanionFetcher(_downloads, Path.Combine(LocalAiPaths.ComfyApp, "models"));
-        MediaCompanionPlan plan = MediaCompanionPlanReader.Build(type);
+        MediaCompanionPlan plan = prepared is null ? MediaCompanionPlanReader.Build(type) : ReadGuidedCompanionPlan(prepared, type);
         if (!MediaSetupFacts.MatchesCheckpoint(plan.MainFileName, expectedCheckpoint))
             throw new MediaSetupException(step.Id, "The active checkpoint changed. Review setup again; no companion download was started.");
         if (plan.Support != "supported")
@@ -860,7 +949,7 @@ public sealed class MediaSetupService
 
         // Existing companions can change while another file downloads. Take a
         // new inventory baseline and recheck all pinned local bytes after transfer.
-        MediaCompanionPlan installed = MediaCompanionPlanReader.Build(type);
+        MediaCompanionPlan installed = prepared is null ? MediaCompanionPlanReader.Build(type) : ReadGuidedCompanionPlan(prepared, type);
         Update(step.Id, "Verifying: " + step.Title, 0, 0);
         return await VerifyCompanionPassAsync(step, fetcher, installed, plan.MainFileName, ct);
     }

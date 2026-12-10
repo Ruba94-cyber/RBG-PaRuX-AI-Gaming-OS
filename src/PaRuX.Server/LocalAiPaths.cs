@@ -1483,6 +1483,68 @@ public static class LocalAiPaths
         MutateOverrides(MediaCheckpointOverridesPath, working => { working[type] = fileName; return true; });
     }
 
+    internal sealed record GuidedMediaOverrideSnapshot(string? Value, object? LocalWriteEpoch);
+
+    internal static GuidedMediaOverrideSnapshot? ReadGuidedMediaOverride(string type)
+    {
+        lock (OverrideWriteGate)
+        {
+            string path = MediaCheckpointOverridesPath;
+            Dictionary<string, string>? current = ReadGuidedMediaOverrides(path, type);
+            if (current is null) return null;
+            // Make an ordinary later cached read inert with respect to the write epoch.
+            object localEpoch = _overrideCaches.GetOrAdd(path, current);
+            return new(current.GetValueOrDefault(type), localEpoch);
+        }
+    }
+
+    /// <summary>Guided setup uses a fresh process-gated compare-and-set, not the cached picker value.
+    /// The caller holds the verified selected file while issuing this final commit.</summary>
+    internal static bool TryCommitGuidedMediaOverride(string type, string fileName,
+        GuidedMediaOverrideSnapshot prior, CancellationToken ct)
+    {
+        lock (OverrideWriteGate)
+        {
+            string path = MediaCheckpointOverridesPath;
+            Dictionary<string, string>? current = ReadGuidedMediaOverrides(path, type);
+            if (current is null || !ReferenceEquals(_overrideCaches.GetValueOrDefault(path), prior.LocalWriteEpoch)
+                || !string.Equals(current.GetValueOrDefault(type), prior.Value, StringComparison.Ordinal))
+                return false;
+            current[type] = fileName;
+            ct.ThrowIfCancellationRequested();
+            SaveOverrides(path, current);
+            return true;
+        }
+    }
+
+    private static Dictionary<string, string>? ReadGuidedMediaOverrides(string path, string type)
+    {
+        const int maxBytes = 64 * 1024;
+        var current = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (input.Length is <= 0 or > maxBytes) return null;
+            byte[] bytes = new byte[(int)input.Length];
+            input.ReadExactly(bytes);
+            if (input.ReadByte() != -1) return null;
+            using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 2 });
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            foreach (JsonProperty property in document.RootElement.EnumerateObject())
+            {
+                if (property.Value.ValueKind != JsonValueKind.String
+                    || property.Name.Equals(type, StringComparison.OrdinalIgnoreCase) && property.Name != type
+                    || !current.TryAdd(property.Name, property.Value.GetString()!))
+                    return null;
+            }
+            return current;
+        }
+        catch (FileNotFoundException) { return current; }
+        catch (DirectoryNotFoundException) { return current; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        { return null; }
+    }
+
     public static void ClearMediaCheckpointOverride(string type)
     {
         MutateOverrides(MediaCheckpointOverridesPath, working => working.Remove(type));
