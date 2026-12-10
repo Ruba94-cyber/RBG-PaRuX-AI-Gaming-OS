@@ -88,6 +88,14 @@ public sealed class MediaExecutionCoordinator
     internal MediaExecutionCoordinator() { }
 
     private long _mediaTransition;
+    private long _lastTrackedMediaTransition;
+
+    private long NextMediaTransition(string owner)
+    {
+        long transition = ++_mediaTransition;
+        if (MediaIdleReleaseService.TracksJob(owner)) _lastTrackedMediaTransition = transition;
+        return transition;
+    }
     /// <summary>Notifies outside the gate; the sequence is assigned under the gate so observers can discard late callbacks.</summary>
     internal event Action<string, bool, long>? MediaLeaseChanged;
 
@@ -130,7 +138,7 @@ public sealed class MediaExecutionCoordinator
                         _activeMediaLease = lease;
                         _activeMediaSinceUtc = DateTime.UtcNow;
                         acquired = true;
-                        transition = ++_mediaTransition;
+                        transition = NextMediaTransition(normalized);
                         SignalStateChangedUnderLock();
                         granted = lease;
                         break;
@@ -178,6 +186,25 @@ public sealed class MediaExecutionCoordinator
             _activeMediaSinceUtc = DateTime.UtcNow;
             SignalStateChangedUnderLock();
             return true;
+        }
+    }
+
+    internal enum IdleReleaseAdmission { Acquired, Busy, Superseded, Quarantined }
+
+    internal (IdleReleaseAdmission Outcome, Lease? Lease) TryAcquireIdleRelease(long endedTransition)
+    {
+        lock (_gate)
+        {
+            // Validate both observations under the same gate as writer admission. A new
+            // job may finish before its asynchronous observers see either transition.
+            if (_mediaQuarantined) return (IdleReleaseAdmission.Quarantined, null);
+            if (endedTransition <= 0 || endedTransition != _lastTrackedMediaTransition)
+                return (IdleReleaseAdmission.Superseded, null);
+
+            // Monitor locks are reentrant; keep the freshness checks and lease admission atomic.
+            return TryAcquireMaintenance("media-idle:release", out Lease? lease)
+                ? (IdleReleaseAdmission.Acquired, lease)
+                : (IdleReleaseAdmission.Busy, null);
         }
     }
 
@@ -325,7 +352,7 @@ public sealed class MediaExecutionCoordinator
                 _activeMediaLease = null;
                 _activeMediaSinceUtc = null;
                 RestoreReader(scope, parked);
-                mediaReleased = ++_mediaTransition;
+                mediaReleased = NextMediaTransition(lease.Name);
             }
             else
             {

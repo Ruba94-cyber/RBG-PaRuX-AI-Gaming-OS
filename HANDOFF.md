@@ -1,3 +1,19 @@
+## 2026-12-10 -- Keep idle media eviction out of the generation queue
+
+- This commit (base `0fd5167e`) lets the ten-minute
+  ComfyUI and 4B assistant timer acquire maintenance only
+  while no generation is admitted or queued. Six short retries
+  do not enqueue a writer. Under the coordinator gate, the
+  lease requires the exact last tracked media transition and no
+  quarantined owner. Superseded or persistently busy work
+  produces no release evidence.
+- 52 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Real coordinator fixtures
+  exercise concurrent text admission, bounded retry,
+  delayed notification, quarantine and Gaming cancellation.
+  Actual native Windows VRAM return-to-baseline and media
+  restart measurements are NOT RUN.
+
 ## 2026-12-10 -- Audit Corporate model library changes without model identifiers
 
 - This commit (base `7ff81687`) adds the three exact

@@ -4,16 +4,21 @@ namespace PaRuX.Server;
 
 /// <summary>
 /// After a completed media job, share one ten-minute idle timer for ComfyUI's cached weights
-/// and the dedicated text assistant. An exclusive lease drains admitted generation before release.
+/// and the dedicated text assistant. A passive maintenance lease is acquired only when admitted work has drained.
 /// ComfyUI can stay warm without its cached weights; the assistant is not replaced until needed.
 /// Gaming already hard-stops local AI. Partial and failed release attempts are reported separately.
 /// </summary>
 public sealed class MediaIdleReleaseService
 {
     internal static readonly TimeSpan IdleExpiry = TimeSpan.FromMinutes(10);
+    internal static readonly TimeSpan BusyRetryDelay = TimeSpan.FromSeconds(5);
+    internal const int BusyRetryCount = 6;
     /// <summary>Owner prefix of the exclusive lease a generation holds; the release lease ("media-idle:release") does not match.</summary>
     internal const string JobOwnerPrefix = "media:";
     internal const string MusicJobOwner = "music-generate";
+
+    internal static bool TracksJob(string owner) =>
+        owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal) || owner == MusicJobOwner;
 
     public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc,
         bool? CachedModelsReleased = null, bool? AssistantUnloaded = null);
@@ -22,7 +27,7 @@ public sealed class MediaIdleReleaseService
         Func<bool> GamingActive,
         Func<CancellationToken, Task<bool>> Free,
         Func<CancellationToken, Task<bool?>> ReleaseAssistant,
-        Func<CancellationToken, ValueTask<MediaExecutionCoordinator.Lease>> AcquireLease,
+        Func<long, (MediaExecutionCoordinator.IdleReleaseAdmission Outcome, MediaExecutionCoordinator.Lease? Lease)> TryAcquireLease,
         Func<TimeSpan, CancellationToken, Task> Delay,
         Func<DateTime> UtcNow,
         TimeSpan IdleExpiry);
@@ -39,7 +44,7 @@ public sealed class MediaIdleReleaseService
             () => runtime.GamingMode,
             process.TryFreeOwnedIdleMediaCacheAsync,
             process.TryReleaseIdleMediaAssistantAsync,
-            ct => MediaExecutionCoordinator.Current.AcquireAsync("media-idle:release", ct),
+            MediaExecutionCoordinator.Current.TryAcquireIdleRelease,
             (delay, ct) => Task.Delay(delay, ct),
             () => DateTime.UtcNow,
             IdleExpiry))
@@ -59,7 +64,7 @@ public sealed class MediaIdleReleaseService
 
     internal void OnLeaseChanged(string owner, bool acquired, long transition)
     {
-        if (!owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal) && owner != MusicJobOwner) return;
+        if (!TracksJob(owner)) return;
         lock (_gate)
         {
             if (transition <= _lastJobTransition) return;
@@ -74,7 +79,7 @@ public sealed class MediaIdleReleaseService
             var timer = new CancellationTokenSource();
             _timer = timer;
             _status = new IdleReleaseStatus("armed", "Cached media models and the media assistant are released after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes.", _hooks.UtcNow());
-            _running = Task.Run(() => RunAsync(timer));
+            _running = Task.Run(() => RunAsync(timer, transition));
         }
     }
 
@@ -102,19 +107,48 @@ public sealed class MediaIdleReleaseService
         Trace.TraceInformation("Media idle release: " + state + " - " + message);
     }
 
-    private async Task RunAsync(CancellationTokenSource timer)
+    private async Task RunAsync(CancellationTokenSource timer, long endedTransition)
     {
         try
         {
             await _hooks.Delay(_hooks.IdleExpiry, timer.Token).ConfigureAwait(false);
-            if (_hooks.GamingActive())
+            // Idle eviction must never join the writer-priority generation queue. Retry only
+            // busy admission, not a release that already ran and returned an unconfirmed result.
+            MediaExecutionCoordinator.Lease? acquired;
+            for (int attempt = 0; ; attempt++)
             {
-                Publish(timer, "skipped", "Gaming Mode is active; local AI is already stopped.");
-                return;
+                timer.Token.ThrowIfCancellationRequested();
+                if (!IsCurrent(timer)) return;
+                if (_hooks.GamingActive())
+                {
+                    Publish(timer, "skipped", "Gaming Mode is active; local AI is already stopped.");
+                    return;
+                }
+
+                var admission = _hooks.TryAcquireLease(endedTransition);
+                acquired = admission.Lease;
+                if (admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Acquired && acquired is not null)
+                    break;
+                if (admission.Outcome is MediaExecutionCoordinator.IdleReleaseAdmission.Superseded
+                    or MediaExecutionCoordinator.IdleReleaseAdmission.Quarantined)
+                {
+                    Publish(timer, "not-released",
+                        admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Superseded
+                            ? "New media work superseded the idle timer; no media release was attempted."
+                            : "A media worker owns quarantined GPU state; no idle release was attempted.");
+                    return;
+                }
+                if (attempt == BusyRetryCount)
+                {
+                    Publish(timer, "not-released", "Other GPU work did not become idle; no media release was attempted.");
+                    return;
+                }
+
+                await _hooks.Delay(BusyRetryDelay, timer.Token).ConfigureAwait(false);
             }
 
-            // Taking the exclusive lease proves no media job and no text generation is mid-flight while the weights are unloaded.
-            await using MediaExecutionCoordinator.Lease lease = await _hooks.AcquireLease(timer.Token).ConfigureAwait(false);
+            await using MediaExecutionCoordinator.Lease lease = acquired;
+            timer.Token.ThrowIfCancellationRequested();
             if (!IsCurrent(timer)) return;
             if (_hooks.GamingActive())
             {
