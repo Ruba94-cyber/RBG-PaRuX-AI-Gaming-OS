@@ -20,7 +20,8 @@ internal static class SpeechPcmWavStreamWriter
         IAsyncEnumerable<SpeechStreamFrame> frames,
         string destinationPath,
         CancellationToken cancellationToken,
-        IProgress<long>? bytesWritten = null)
+        IProgress<long>? bytesWritten = null,
+        Action<long>? ensureCapacity = null)
     {
         ArgumentNullException.ThrowIfNull(frames);
         if (string.IsNullOrWhiteSpace(destinationPath)) throw new ArgumentException("A destination path is required.", nameof(destinationPath));
@@ -31,7 +32,8 @@ internal static class SpeechPcmWavStreamWriter
         Directory.CreateDirectory(directory);
         string partialPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".partial";
 
-        bool completed = false;
+        cancellationToken.ThrowIfCancellationRequested();
+        bool partialOwned = false, completed = false;
         try
         {
             bool sawStart = false;
@@ -50,6 +52,7 @@ internal static class SpeechPcmWavStreamWriter
                 64 * 1024,
                 FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
+                partialOwned = true;
                 await output.WriteAsync(new byte[HeaderLength], cancellationToken).ConfigureAwait(false);
 
                 await foreach (SpeechStreamFrame frame in frames.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -121,13 +124,17 @@ internal static class SpeechPcmWavStreamWriter
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            long fileBytes = checked(dataBytes + HeaderLength);
+            cancellationToken.ThrowIfCancellationRequested();
+            ensureCapacity?.Invoke(fileBytes);
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(partialPath, fullPath, overwrite: false);
             completed = true;
-            return new SpeechPcmWavStreamResult(dataBytes, checked(dataBytes + HeaderLength), durationSeconds);
+            return new SpeechPcmWavStreamResult(dataBytes, fileBytes, durationSeconds);
         }
         finally
         {
-            if (!completed)
+            if (partialOwned && !completed)
             {
                 try { if (File.Exists(partialPath)) File.Delete(partialPath); }
                 catch { /* Preserve the stream/write failure; the orphan is a uniquely named partial file. */ }

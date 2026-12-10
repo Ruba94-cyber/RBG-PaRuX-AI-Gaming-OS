@@ -139,43 +139,32 @@ namespace PaRuX.Services
         {
             AppPaths.EnsureCreated();
             string managedPath = Path.Combine(AppPaths.GeneratedAudioDir, Guid.NewGuid().ToString("N") + ".wav");
-            SpeechPcmWavStreamResult audio;
             long? observedTtfa = null;
-            try
+            async IAsyncEnumerable<SpeechStreamFrame> TrackFrames(
+                IAsyncEnumerable<SpeechStreamFrame> frames,
+                [EnumeratorCancellation] CancellationToken token)
             {
-                async IAsyncEnumerable<SpeechStreamFrame> TrackFrames(
-                    IAsyncEnumerable<SpeechStreamFrame> frames,
-                    [EnumeratorCancellation] CancellationToken token)
+                await foreach (SpeechStreamFrame frame in frames.WithCancellation(token).ConfigureAwait(false))
                 {
-                    await foreach (SpeechStreamFrame frame in frames.WithCancellation(token).ConfigureAwait(false))
+                    if (frame != null)
                     {
-                        if (frame != null)
+                        if (!observedTtfa.HasValue && string.Equals(frame.Type, "audio", StringComparison.Ordinal))
                         {
-                            if (!observedTtfa.HasValue && string.Equals(frame.Type, "audio", StringComparison.Ordinal))
+                            observedTtfa = frame.TtfaMilliseconds;
+                            if (frame.TtfaMilliseconds > 0)
                             {
-                                observedTtfa = frame.TtfaMilliseconds;
-                                if (frame.TtfaMilliseconds > 0)
-                                {
-                                    ttfaProgress?.Report(frame.TtfaMilliseconds);
-                                }
+                                ttfaProgress?.Report(frame.TtfaMilliseconds);
                             }
-                            yield return frame;
                         }
+                        yield return frame;
                     }
                 }
-
-                audio = await SpeechPcmWavStreamWriter.WriteAsync(
-                    TrackFrames(StreamSynthesizeAsync(text, voice, ct), ct),
-                    managedPath,
-                    ct).ConfigureAwait(false);
-
-                StorageQuotaService.EnsureCapacity(audio.FileBytes);
             }
-            catch
-            {
-                try { if (File.Exists(managedPath)) File.Delete(managedPath); } catch { }
-                throw;
-            }
+
+            // The writer checks quota before publishing and cleans only its own staging file.
+            SpeechPcmWavStreamResult audio = await SpeechPcmWavStreamWriter.WriteAsync(
+                TrackFrames(StreamSynthesizeAsync(text, voice, ct), ct), managedPath, ct,
+                ensureCapacity: StorageQuotaService.EnsureCapacity).ConfigureAwait(false);
 
             ArtifactDto? artifact = null;
             try

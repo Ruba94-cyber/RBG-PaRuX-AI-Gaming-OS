@@ -1,3 +1,15 @@
+## 2026-12-10 -- Preserve other files when streamed WAV publication fails
+
+- This commit (base `81a1436`) checks existing quota
+  and cancellation before the no-replace WAV move.
+  Failure removes only a partial this writer opened;
+  the wrapper no longer guesses destination ownership.
+  This is not a transactional quota or cancellation claim.
+- Nine explicitly named local writer checks and seven
+  plan contracts passed. The baseline wrapper deleted a
+  pre-existing synthetic destination after collision.
+  Three sources parsed. Native Speech and WinUI were NOT RUN.
+
 ## 2026-12-10 -- Avoid allocations for up to three lexical matches
 
 - This commit (base `89219a5`) holds the first three

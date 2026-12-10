@@ -161,6 +161,51 @@ public sealed class SpeechPcmWavStreamWriterTests
         finally { DeleteTempDirectory(directory); }
     }
 
+    [Fact]
+    public async Task Quota_refusal_keeps_the_final_name_unpublished_and_removes_only_the_staging_file()
+    {
+        using var root = new OwnedFixture();
+        await Assert.ThrowsAsync<IOException>(() => SpeechPcmWavStreamWriter.WriteAsync(
+            Frames(Start(), Audio([0x01, 0x00], 1), Done(0)), root.Pathname, default,
+            ensureCapacity: bytes =>
+            {
+                Assert.Equal(46, bytes);
+                Assert.False(File.Exists(root.Pathname));
+                throw new IOException("Synthetic quota refusal.");
+            }));
+        Assert.Empty(Directory.GetFiles(root.DirectoryName));
+    }
+
+    [Fact]
+    public async Task Cancellation_during_prepublication_admission_leaves_no_copy()
+    {
+        using var root = new OwnedFixture();
+        using var cancellation = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SpeechPcmWavStreamWriter.WriteAsync(
+            Frames(Start(), Audio([0x01, 0x00], 1), Done(0)), root.Pathname, cancellation.Token,
+            ensureCapacity: _ => cancellation.Cancel()));
+        Assert.Empty(Directory.GetFiles(root.DirectoryName));
+    }
+
+    [Fact]
+    public async Task A_new_destination_collision_preserves_its_contents_and_never_uses_it_as_the_result()
+    {
+        using var root = new OwnedFixture();
+        byte[] other = [0xA1, 0xB2, 0xC3];
+        await Assert.ThrowsAnyAsync<IOException>(() => SpeechPcmWavStreamWriter.WriteAsync(
+            Frames(Start(), Audio([0x01, 0x00], 1), Done(0)), root.Pathname, default,
+            ensureCapacity: _ => File.WriteAllBytes(root.Pathname, other)));
+        Assert.Equal(other, await File.ReadAllBytesAsync(root.Pathname));
+        Assert.Equal(new[] { root.Pathname }, Directory.GetFiles(root.DirectoryName));
+    }
+
+    private sealed class OwnedFixture : IDisposable
+    {
+        public string DirectoryName { get; } = CreateTempDirectory();
+        public string Pathname => Path.Combine(DirectoryName, "speech.wav");
+        public void Dispose() => DeleteTempDirectory(DirectoryName);
+    }
+
     private static SpeechStreamFrame Start() => new() { Type = "start", RequestId = "test", Sequence = 0 };
 
     private static SpeechStreamFrame Audio(byte[] pcm, int samples) => new()
