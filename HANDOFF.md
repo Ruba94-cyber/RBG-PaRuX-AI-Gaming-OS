@@ -1,3 +1,19 @@
+## 2026-12-10 -- Stop video continuation on changed loaders or an unresolved submission
+
+- This commit (base `bc32da8d`) saves the finalized first graph's
+  loader names with the first client receipt before dispatch.
+  Subsequent clips compare their exact primary and optional
+  secondary loader names against it. Recovery can still collect
+  complete output; an absent receipt, changed loader selection,
+  or an unresolved later submission stops new clip dispatch
+  and preserves earlier output.
+- 133 focused Release managed tests passed, zero failed or
+  skipped, including seven exact plan contracts. Loopback
+  fixtures exercised matching recovery, cancellation, mismatch,
+  legacy and unresolved client/prompt IDs. These checks cover
+  posted names, not model bytes. Native ComfyUI, GPU and
+  Windows restart acceptance are NOT RUN.
+
 ## 2026-12-10 -- Insert an independent blank workflow step
 
 - This commit (base `9528a162`) adds an explicit Desktop action

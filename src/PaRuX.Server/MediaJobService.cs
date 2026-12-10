@@ -756,6 +756,7 @@ public sealed class MediaJobService
                 ClientIds = new List<string>(intent.ClientIds),
                 PromptIds = new List<string>(intent.PromptIds),
                 VideoFamilyId = intent.VideoFamilyId,
+                VideoContinuationLoaders = intent.VideoContinuationLoaders,
                 VideoRunId = intent.VideoRunId,
                 VideoPrompt = intent.VideoPrompt,
                 VideoRequestedFrames = intent.VideoRequestedFrames,
@@ -802,6 +803,7 @@ public sealed class MediaJobService
             ClientIds = new List<string>(record.ClientIds),
             PromptIds = new List<string>(record.PromptIds),
             VideoFamilyId = record.VideoFamilyId,
+            VideoContinuationLoaders = record.VideoContinuationLoaders,
             VideoRunId = record.VideoRunId,
             VideoPrompt = record.VideoPrompt,
             VideoRequestedFrames = record.VideoRequestedFrames,
@@ -888,6 +890,7 @@ public sealed class MediaJobService
             entry.Intent.Fps = plan.Fps;
             entry.Intent.DurationSeconds = plan.OutputDurationSeconds;
             entry.Intent.VideoFinalPath = null;
+            entry.Intent.VideoContinuationLoaders = null;
             entry.Intent.VideoClips = frameCounts.Select(count => new MediaVideoClipRecord { FrameCount = count }).ToList();
         }
         PersistNow();
@@ -910,6 +913,19 @@ public sealed class MediaJobService
         PersistNow();
     }
 
+    private void RecordVideoContinuationLoaders(Entry entry, VideoSubmissionModels.Checkpoints loaders)
+    {
+        lock (entry.Gate)
+        {
+            if (entry.Intent.VideoRunId == null || entry.Intent.VideoClips.Count == 0
+                || entry.Intent.VideoClips[0].ClientId is not null)
+                throw new InvalidDataException("A video checkpoint receipt must be recorded before the first submission.");
+            entry.Intent.VideoContinuationLoaders = loaders;
+        }
+        // The immediately following clip submission observer durably writes this
+        // receipt and the clip's client ID together, before the HTTP request.
+    }
+
     private void RecordVideoFinalOutput(Entry entry, string path)
     {
         lock (entry.Gate) entry.Intent.VideoFinalPath = path;
@@ -924,6 +940,7 @@ public sealed class MediaJobService
         ComfyWorkflowRunner.VideoClipPlanObserver.Value = (runId, prompt, plan) =>
             RecordVideoClipPlan(entry, runId, prompt, plan);
         ComfyWorkflowRunner.VideoFamilyObserver.Value = familyId => { lock (entry.Gate) entry.Intent.VideoFamilyId = familyId; };
+        ComfyWorkflowRunner.VideoContinuationLoadersObserver.Value = loaders => RecordVideoContinuationLoaders(entry, loaders);
         ComfyWorkflowRunner.VideoClipObserver.Value = (index, clientId, promptId, outputPath) =>
             RecordVideoClip(entry, index, clientId, promptId, outputPath);
         ComfyWorkflowRunner.VideoFinalOutputObserver.Value = path => RecordVideoFinalOutput(entry, path);
@@ -935,6 +952,7 @@ public sealed class MediaJobService
         ComfyWorkflowRunner.VideoPlanObserver.Value = null;
         ComfyWorkflowRunner.VideoClipPlanObserver.Value = null;
         ComfyWorkflowRunner.VideoFamilyObserver.Value = null;
+        ComfyWorkflowRunner.VideoContinuationLoadersObserver.Value = null;
         ComfyWorkflowRunner.VideoClipObserver.Value = null;
         ComfyWorkflowRunner.VideoFinalOutputObserver.Value = null;
     }
@@ -1084,6 +1102,14 @@ public sealed class MediaJobService
                     Update(entry, "cancelled", "Cancelled", entry.Status.ProgressPercent, null,
                         ex is ComfyCancellationException cancellation ? StopNotice(cancellation.Report) : null);
                 }
+                catch (VideoContinuationAlreadySubmittedException ex)
+                {
+                    FailInterrupted(entry, lastStage, ex.Message, "video_continuation_submission_unresolved");
+                }
+                catch (VideoContinuationLoaderException ex)
+                {
+                    FailInterrupted(entry, lastStage, ex.Message, "video_continuation_checkpoint_changed");
+                }
                 catch (RecoveredImageTooLargeException)
                 {
                     FailInterrupted(entry, lastStage,
@@ -1204,6 +1230,14 @@ public sealed class MediaJobService
             // A stop that ran without the gate says so, so it is not read as held against new starts.
             if (!gateHeld && !stop.Idle) notice = "The media GPU gate stayed busy with another job, so this stop ran without holding it. " + notice;
             Update(entry, "cancelled", "Cancelled", entry.Status.ProgressPercent, null, notice);
+        }
+        catch (VideoContinuationAlreadySubmittedException ex)
+        {
+            Fail(entry, ex.Message, "video_continuation_submission_unresolved");
+        }
+        catch (VideoContinuationLoaderException ex)
+        {
+            Fail(entry, ex.Message, "video_continuation_checkpoint_changed");
         }
         catch (Exception ex)
         {

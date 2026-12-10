@@ -107,12 +107,15 @@ public sealed class VideoFamilyContractTests
         {
             var store = new MediaJobStore(work);
             var captured = new TaskCompletionSource<MediaJobRecord>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var expectedLoaders = new VideoSubmissionModels.Checkpoints("first.safetensors", "second.safetensors");
             VideoRenderPlan plan = VideoFamilyContracts.Wan14B.PlanJob(1280, 720, 1, 24, hasStartImage: false);
             var jobs = new MediaJobService(null!, store, generateOverride: (_, _, _) =>
             {
                 ComfyWorkflowRunner.VideoPlanObserver.Value!.Invoke("sample", new long[] { 1 });
                 ComfyWorkflowRunner.VideoFamilyObserver.Value!.Invoke("wan2.2-14b");
                 ComfyWorkflowRunner.VideoClipPlanObserver.Value!.Invoke(Guid.NewGuid().ToString("N"), "sample", plan);
+                ComfyWorkflowRunner.VideoContinuationLoadersObserver.Value!.Invoke(expectedLoaders);
+                ComfyWorkflowRunner.VideoClipObserver.Value!.Invoke(0, "client-fixture", null, null);
                 captured.SetResult(Assert.Single(store.Load()));
                 return Task.FromResult(new MediaAsset { FileName = "fixture.mp4", MediaType = "video/mp4" });
             });
@@ -122,6 +125,8 @@ public sealed class VideoFamilyContractTests
             Assert.Equal((plan.Width, plan.Height, 16, 16, 1d),
                 (record.Width, record.Height, record.Fps, record.VideoRequestedFrames, record.DurationSeconds));
             Assert.Equal(17, Assert.Single(record.VideoClips).FrameCount);
+            Assert.Equal("client-fixture", Assert.Single(record.VideoClips).ClientId);
+            Assert.Equal(expectedLoaders, record.VideoContinuationLoaders);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             MediaJobRecord settled;
             do

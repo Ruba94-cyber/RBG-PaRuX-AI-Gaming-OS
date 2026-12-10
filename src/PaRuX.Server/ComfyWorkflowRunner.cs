@@ -347,6 +347,7 @@ public sealed class ComfyWorkflowRunner
                 : await UploadImageAsync(startImage, "parux-start-" + Guid.NewGuid().ToString("N") + MediaStartImageValidator.Inspect(startImage).Extension, ct);
             string? previousImageName = null;
             var submittedModels = new VideoSubmissionModels();
+            VideoSubmissionModels.Checkpoints? continuationLoaders = null;
             for (int i = 0; i < clipFrameCounts.Count; i++)
             {
                 int clipIndex = i;
@@ -356,7 +357,18 @@ public sealed class ComfyWorkflowRunner
                 string? conditioningImage = i == 0 ? startImageName : previousImageName;
                 var clipSettings = new VideoClipSettings(videoPrompt, clipSeeds[i], width, height, clipFrameCounts[i], steps, fps, jobId, i, conditioningImage);
                 string clipPath = await RunVideoClipAsync(contract, videoFamily, effective, clipSettings,
-                    ct, clipProgress, clientIds, request => submittedModels.Observe(request, contract)).ConfigureAwait(false);
+                    ct, clipProgress, clientIds, request =>
+                    {
+                        if (clipIndex == 0 && clipFrameCounts.Count > 1)
+                        {
+                            continuationLoaders = VideoSubmissionModels.RequireContinuationReceipt(
+                                VideoSubmissionModels.Read(request, contract), contract);
+                            VideoContinuationLoadersObserver.Value?.Invoke(continuationLoaders);
+                        }
+                        if (clipIndex > 0)
+                            VideoSubmissionModels.RequireSameContinuationLoaders(request, contract, continuationLoaders!);
+                        submittedModels.Observe(request, contract);
+                    }).ConfigureAwait(false);
                 paths.Add(clipPath);
                 VideoClipObserver.Value?.Invoke(i, null, null, clipPath);
 
@@ -446,8 +458,15 @@ public sealed class ComfyWorkflowRunner
             Directory.CreateDirectory(tempDir);
             MediaCheckpointEffective? effective = null;
             RegistryFamily? videoFamily = null;
+            VideoSubmissionModels.Checkpoints? continuationLoaders = null;
             if (paths.Count < intent.VideoClips.Count)
             {
+                // A durable client ID is written before POST; a lost response
+                // leaves it indistinguishable from an accepted submission.
+                // Only recovered output can close that prior attempt.
+                if (intent.VideoClips.Skip(paths.Count).Any(clip => clip.ClientId is not null || clip.PromptId is not null))
+                    throw new VideoContinuationAlreadySubmittedException();
+                continuationLoaders = VideoSubmissionModels.RequireContinuationReceipt(intent.VideoContinuationLoaders, contract);
                 effective = ResolveVideoContinuationCheckpoint(intent.MediaModelId, contract,
                     id => MediaJobModelSelection.Resolve("video", id),
                     () => MediaCheckpointResolution.ResolveForJob("video"));
@@ -467,7 +486,9 @@ public sealed class ComfyWorkflowRunner
                 var clipSettings = new VideoClipSettings(intent.VideoPrompt, ClipSeedFor(intent, i), clipWidth, clipHeight,
                     intent.VideoClips[i].FrameCount, intent.Steps, intent.Fps, intent.VideoRunId!, clipIndex, conditioningImage);
                 string clipPath = await RunVideoClipAsync(contract, videoFamily!, effective!, clipSettings,
-                    ct, clipProgress, clientIds).ConfigureAwait(false);
+                    ct, clipProgress, clientIds,
+                    request => VideoSubmissionModels.RequireSameContinuationLoaders(request, contract, continuationLoaders!))
+                    .ConfigureAwait(false);
                 intent.VideoClips[i].OutputPath = clipPath;
                 paths.Add(clipPath);
                 VideoClipObserver.Value?.Invoke(i, null, null, clipPath);
@@ -963,11 +984,11 @@ public sealed class ComfyWorkflowRunner
         try
         {
             // Recorded before the POST, inside the try, so a submission that cannot be recorded is never sent (and is settled if it was).
+            observeSubmission?.Invoke(request);
             if (videoClipIndex.HasValue)
                 VideoClipObserver.Value?.Invoke(videoClipIndex.Value, clientId, null, null);
             SubmissionObserver.Value?.Invoke(clientId, null, saveNode);
             using var content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
-            observeSubmission?.Invoke(request);
             using HttpResponseMessage queueResponse = await Http.PostAsync(new Uri(CurrentComfyUiBaseAddress, "prompt"), content, ct);
             string queueBody = await queueResponse.Content.ReadAsStringAsync(ct);
             if (!queueResponse.IsSuccessStatusCode)
@@ -1316,6 +1337,7 @@ public sealed class ComfyWorkflowRunner
     internal static readonly AsyncLocal<Action<string, string, VideoRenderPlan>?> VideoClipPlanObserver = new();
     /// <summary>Told which video family the job runs, before the clip plan is saved, so a restart continues with the same graph.</summary>
     internal static readonly AsyncLocal<Action<string>?> VideoFamilyObserver = new();
+    internal static readonly AsyncLocal<Action<VideoSubmissionModels.Checkpoints>?> VideoContinuationLoadersObserver = new();
     internal static readonly AsyncLocal<Action<int, string?, string?, string?>?> VideoClipObserver = new();
     internal static readonly AsyncLocal<Action<string>?> VideoFinalOutputObserver = new();
     // What ComfyUI still holds for a job's prompts after a Core restart (ComfyPromptRecovery).

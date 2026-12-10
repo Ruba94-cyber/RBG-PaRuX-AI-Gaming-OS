@@ -636,8 +636,13 @@ public sealed class MediaJobRecoveryTests : IDisposable
             .Invoke(null, null);
     }
 
-    [Fact]
-    public async Task A_cancel_during_a_video_resume_that_recovery_started_stops_the_new_clip_and_marks_the_job_cancelled()
+    [Theory]
+    [InlineData("matching", true)]
+    [InlineData("changed", false)]
+    [InlineData("legacy", false)]
+    [InlineData("unresolved-client", false)]
+    [InlineData("unresolved-prompt", false)]
+    public async Task Recovery_only_posts_an_unattempted_clip_with_matching_saved_loader_choices(string receipt, bool expectedSubmission)
     {
         using IDisposable localRoot = LocalAiPaths.UseRootForTests(Path.Combine(_root, "localai"));
         await using FakeComfyUi comfy = await FakeComfyUi.StartAsync(startRunning: true, videoOutput: true);
@@ -661,11 +666,31 @@ public sealed class MediaJobRecoveryTests : IDisposable
         record.VideoRunId = runId;
         record.VideoPrompt = "a continuous shot of a lighthouse at dusk";
         record.VideoRequestedFrames = 73;
+        ConfigAssets.EnsureAll();
+        var graph = JsonNode.Parse(ConfigAssets.ReadEmbedded("wan-video-smoke-api.json")!)!.AsObject();
+        var defaultLoaders = Assert.IsType<VideoSubmissionModels.Checkpoints>(
+            VideoSubmissionModels.Read(graph, VideoFamilyContracts.Wan));
+        record.VideoContinuationLoaders = receipt switch
+        {
+            "matching" or "unresolved-client" or "unresolved-prompt" => defaultLoaders,
+            "changed" => defaultLoaders with { Primary = "previous-selection.safetensors" },
+            _ => null
+        };
         record.VideoClips = new List<MediaVideoClipRecord>
         {
             new() { FrameCount = 49, ClientId = firstClientId, PromptId = firstPromptId, OutputPath = firstPath },
             new() { FrameCount = 25 }
         };
+        if (receipt == "unresolved-client")
+        {
+            record.VideoClips[1].ClientId = "parux-missing-acceptance-response";
+            record.ClientIds.Add(record.VideoClips[1].ClientId!);
+        }
+        if (receipt == "unresolved-prompt")
+        {
+            record.VideoClips[1].PromptId = "absent-provider-prompt";
+            record.PromptIds.Add(record.VideoClips[1].PromptId!);
+        }
         var store = new MediaJobStore(StateDir);
         store.Save(() => new[] { record });
 
@@ -681,13 +706,26 @@ public sealed class MediaJobRecoveryTests : IDisposable
 
         // The first clip finished while PaRuX was down, so recovery generates the second clip itself and waits on ComfyUI.
         Task recovery = jobs.RecoverAsync(runner, CancellationToken.None, TimeSpan.FromSeconds(30));
-        await comfy.WaitForPromptAsync(2);
-        Assert.True(jobs.Cancel("job-video-cancel"));
+        if (expectedSubmission)
+        {
+            await comfy.WaitForPromptAsync(2);
+            Assert.True(jobs.Cancel("job-video-cancel"));
+        }
 
         await recovery.WaitAsync(TimeSpan.FromSeconds(20));
         MediaJobStatus status = jobs.Get("job-video-cancel")!;
-        Assert.Equal("cancelled", status.Status);
+        Assert.Equal(expectedSubmission ? "cancelled" : "failed", status.Status);
         Assert.Null(status.Asset);
+        Assert.Equal(expectedSubmission ? 2 : 1, comfy.CountRequests("POST /prompt"));
+        if (!expectedSubmission)
+        {
+            bool unresolved = receipt.StartsWith("unresolved-", StringComparison.Ordinal);
+            Assert.Equal(unresolved ? "video_continuation_submission_unresolved" : "video_continuation_checkpoint_changed",
+                status.ErrorCode);
+            Assert.Equal(Encoding.ASCII.GetBytes("clip-one"), File.ReadAllBytes(firstPath));
+            if (receipt == "legacy" || unresolved)
+                Assert.Equal(0, comfy.CountRequests("POST /upload/image"));
+        }
     }
 
     [Theory]

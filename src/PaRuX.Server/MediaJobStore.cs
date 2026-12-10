@@ -151,6 +151,10 @@ internal sealed class MediaJobRecord
     /// <summary>Registry id of the video family the job runs. Absent on jobs saved before families existed: those were Wan 2.2 5B.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? VideoFamilyId { get; set; }
+    // Literal checkpoint names from the finalized first graph, saved before posting it.
+    // These are not file hashes or a statement about what ComfyUI loaded.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public VideoSubmissionModels.Checkpoints? VideoContinuationLoaders { get; set; }
     public string? VideoRunId { get; set; }
     public string? VideoPrompt { get; set; }
     public int VideoRequestedFrames { get; set; }
