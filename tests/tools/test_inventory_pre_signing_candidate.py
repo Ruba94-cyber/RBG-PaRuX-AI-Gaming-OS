@@ -63,7 +63,7 @@ class PreSigningInventoryTests(unittest.TestCase):
         self.plan["artifacts"] = dict(reversed(list(self.artifacts.items())))
         self.assertEqual(output, self.invoke()[2])
 
-    def inventory_with_late_replacement(self, target):
+    def inventory_with_late_replacement(self, target, *, same_size_and_timestamps=False):
         self.plan_path.write_text(json.dumps(self.plan), encoding="utf-8")
         spec = importlib.util.spec_from_file_location("pre_signing_inventory", SCRIPT)
         module = importlib.util.module_from_spec(spec)
@@ -71,16 +71,41 @@ class PreSigningInventoryTests(unittest.TestCase):
         android_receipt = self.root / self.artifacts["android-apk"]["receipt"]
         measure = module.measure
 
+        changed = False
+
         def measure_and_replace(path, *args, **kwargs):
+            nonlocal changed
             result = measure(path, *args, **kwargs)
-            if path == android_receipt:
-                staged = target.with_name(target.name + ".new")
+            if path == android_receipt and not changed:
+                changed = True
                 raw = target.read_bytes()
-                staged.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
-                staged.replace(target)
+                if same_size_and_timestamps:
+                    stamp = target.stat()
+                    # Keep valid JSON and the same inode, size and mtime.
+                    if target == self.plan_path:
+                        replacement = raw.replace(REVISION.encode(), b"b" * 40, 1)
+                    else:
+                        replacement = raw.replace(b'"sizeBytes"', b'"sizebytes"', 1)
+                    self.assertNotEqual(raw, replacement)
+                    self.assertEqual(len(raw), len(replacement))
+                    target.write_bytes(replacement)
+                    os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                else:
+                    staged = target.with_name(target.name + ".new")
+                    staged.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+                    staged.replace(target)
             return result
 
+        fingerprint = module.fingerprint
+
+        def stable_creation_time(metadata):
+            stamp = fingerprint(metadata)
+            return (*stamp[:-1], 0)  # Model a filesystem without a visible change-time signal.
+
         with patch.object(module, "measure", side_effect=measure_and_replace):
+            if same_size_and_timestamps:
+                with patch.object(module, "fingerprint", side_effect=stable_creation_time):
+                    return module.inventory(self.plan_path)
             return module.inventory(self.plan_path)
 
     def test_replacing_previously_hashed_artifact_revokes_the_match(self):
@@ -107,6 +132,21 @@ class PreSigningInventoryTests(unittest.TestCase):
     def test_replacing_the_plan_after_acceptance_invalidates_the_entire_report(self):
         with self.assertRaisesRegex(ValueError, "input plan changed"):
             self.inventory_with_late_replacement(self.plan_path)
+
+    def test_in_place_receipt_change_without_metadata_drift_is_not_credited(self):
+        target = self.root / self.artifacts["corporate-portable"]["receipt"]
+        result = self.inventory_with_late_replacement(target, same_size_and_timestamps=True)
+        self.assertEqual("BLOCKED", result["inventoryStatus"])
+        msi, corporate, android = result["artifacts"]
+        self.assertEqual("NOT VERIFIED", corporate["receiptBinding"])
+        self.assertEqual(["receipt changed before inventory completed"], corporate["blockers"])
+        self.assertNotIn("receiptSha256", corporate)
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", msi["receiptBinding"])
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", android["receiptBinding"])
+
+    def test_in_place_plan_change_without_metadata_drift_invalidates_report(self):
+        with self.assertRaisesRegex(ValueError, "input plan changed"):
+            self.inventory_with_late_replacement(self.plan_path, same_size_and_timestamps=True)
 
     def test_absent_distributions_receipts_and_files_are_blockers(self):
         del self.artifacts["windows-msi"]

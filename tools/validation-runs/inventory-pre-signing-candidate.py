@@ -143,10 +143,10 @@ def _same_plan_path(requested_path, canonical_path, stamp):
             and requested_path.resolve(strict=True) == canonical_path)
 
 
-def _reobserve_inventory(witness, distributions):
-    """Recheck a private witness after the report reads; this is not an atomic snapshot.
+def _reobserve_inventory(witness, distributions, *, stage="collection", rehash_small_inputs=True):
+    """Recheck a private witness after the other input reads; this is not an atomic snapshot.
 
-    Plan and producer receipt bytes are small and rehashed. Large artifacts are
+    When requested, rehash the bounded plan and producer receipt bytes. Large artifacts are
     reachable regular-file stat observations only; timestamp-preserving in-place
     changes can evade that observation. No witness fields are returned publicly.
     """
@@ -158,7 +158,7 @@ def _reobserve_inventory(witness, distributions):
         try:
             path = relative_file(witness.canonical_plan.parent, observation.name, observation.suffix)
             unchanged = _same_regular_file(path, observation.stamp)
-            if unchanged and observation.receipt_digest is not None:
+            if unchanged and rehash_small_inputs and observation.receipt_digest is not None:
                 _, digest, stamp, _ = measure(path, MAX_JSON)
                 unchanged = stamp == observation.stamp and digest == observation.receipt_digest
         except (OSError, ValueError, RuntimeError):
@@ -168,20 +168,21 @@ def _reobserve_inventory(witness, distributions):
                 "candidate producer receipt" if observation.receipt_digest is not None else "candidate artifact")
 
     require(_same_plan_path(witness.requested_plan, witness.canonical_plan, witness.plan_stamp),
-            "input plan changed before collection completed")
-    _, digest, stamp, _ = measure(witness.canonical_plan, MAX_JSON)
-    require(stamp == witness.plan_stamp and digest == witness.plan_digest
-            and _same_plan_path(witness.requested_plan, witness.canonical_plan, witness.plan_stamp),
-            "input plan changed before collection completed")
+            f"input plan changed before {stage} completed")
+    if rehash_small_inputs:
+        _, digest, stamp, _ = measure(witness.canonical_plan, MAX_JSON)
+        require(stamp == witness.plan_stamp and digest == witness.plan_digest
+                and _same_plan_path(witness.requested_plan, witness.canonical_plan, witness.plan_stamp),
+                f"input plan changed before {stage} completed")
     return changed
 
 
 def inventory(plan_path):
-    result, _ = _inventory_with_observations(plan_path)
+    result, _ = _inventory_with_observations(plan_path, rehash_small_inputs=True)
     return result
 
 
-def _inventory_with_observations(plan_path):
+def _inventory_with_observations(plan_path, *, rehash_small_inputs=False):
     require(not linked(plan_path.lstat()), "linked input plan is not allowed")
     path = plan_path.resolve(strict=True)
     _, plan_digest, plan_stamp, data = measure(path, MAX_JSON, collect=True)
@@ -248,19 +249,16 @@ def _inventory_with_observations(plan_path):
         except (OSError, ValueError, RuntimeError) as error:
             blockers.append(str(error) if isinstance(error, InvalidInput) else "receipt missing, unreadable or malformed")
 
-    # A distribution may take minutes to hash. Recheck earlier observations
-    # after the last receipt has been read, before reporting any match. This
-    # detects observed drift, not an atomic snapshot or permission to sign.
+    # Standalone inventory rehashes the bounded plan and receipts before
+    # returning. Collection does that once after reading its lane reports.
+    witness = _InventoryWitness(plan_path, path, plan_stamp, plan_digest, tuple(observations))
     entries_by_kind = {record["distribution"]: record for record in entries}
-    for observation in observations:
-        try:
-            candidate = relative_file(path.parent, observation.name, observation.suffix)
-            unchanged = _same_regular_file(candidate, observation.stamp)
-        except (OSError, InvalidInput, RuntimeError):
-            unchanged = False
-        if not unchanged:
-            record = entries_by_kind[observation.kind]
-            is_receipt = observation.receipt_digest is not None
+    changed = _reobserve_inventory(witness, entries_by_kind, stage="inventory",
+                                   rehash_small_inputs=rehash_small_inputs)
+    for kind, changes in changed.items():
+        record = entries_by_kind[kind]
+        for change in changes:
+            is_receipt = change == "candidate producer receipt"
             current_input = "receipt" if is_receipt else "artifact"
             record["blockers"].append(current_input + " changed before inventory completed")
             record["receiptBinding"] = UNVERIFIED
@@ -270,13 +268,12 @@ def _inventory_with_observations(plan_path):
                 record.pop("sizeBytes", None)
                 record.pop("sha256", None)
 
-    require(_same_plan_path(plan_path, path, plan_stamp), "input plan changed before inventory completed")
     status = "BLOCKED" if any(item["blockers"] for item in entries) else "RECEIPTS MATCHED"
     report = {"schemaVersion": 1, "sourceCommit": revision, "inventoryStatus": status,
               "scope": "raw checksums and supplied receipt tuple binding only; receipts and source claims are not authenticated",
               "signatures": UNVERIFIED, "artifactFormats": UNVERIFIED, "nativeAcceptance": UNVERIFIED,
               "releaseReadiness": UNVERIFIED, "artifacts": entries}
-    return report, _InventoryWitness(plan_path, path, plan_stamp, plan_digest, tuple(observations))
+    return report, witness
 
 
 def main():

@@ -1,3 +1,16 @@
+## 2026-12-10 -- Reconfirm small pre-signing inventory inputs by digest
+
+- This commit (base `3353993`) rechecks bounded plan and
+  producer receipt bytes before standalone inventory
+  reports a match. A changed plan invalidates the run;
+  a changed receipt affects its own distribution.
+  Large artifacts are still hashed once.
+- Six explicitly named local Python cases and seven plan
+  contracts passed. Two cases reproduced a false match
+  on baseline. This does not establish authentication or
+  an atomic snapshot. Actual packages, signing and Windows
+  install/update were NOT RUN.
+
 ## 2026-12-10 -- Use the selected NVIDIA row in a complete telemetry sample
 
 - This commit (base `1fa6371`) retains the bounded rows
