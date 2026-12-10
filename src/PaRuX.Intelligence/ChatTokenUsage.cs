@@ -206,6 +206,19 @@ public static class ChatTokenUsageFormatter
     public static string BuildReport(ChatUsageSummary summary, ChatTokenUsage? last, bool italian)
     {
         var sb = new StringBuilder();
+        if (summary.Replies == 0)
+            return italian ? "Nessuna risposta completata in questa chat." : "No completed replies in this chat.";
+
+        sb.Append(italian ? "Ultima risposta completata: " : "Last completed reply: ");
+        string? lastLine = FormatLine(last, italian);
+        if (last is { PromptTokens: null, CompletionTokens: null })
+        {
+            sb.Append(italian ? "conteggi dei token non riportati" : "token counts not reported");
+            if (lastLine != null) sb.Append(" · ").Append(lastLine);
+        }
+        else
+            sb.Append(lastLine ?? (italian ? "nessun dato riportato dal server" : "no data reported by the server"));
+        sb.Append('\n');
         if (summary.RepliesWithUsage == 0)
         {
             sb.Append(italian
@@ -213,9 +226,6 @@ public static class ChatTokenUsageFormatter
                 : "No token usage yet: the model server reported none for the replies in this chat (some providers do not send counts).");
             return sb.ToString();
         }
-        string? lastLine = FormatLine(last, italian);
-        if (lastLine != null)
-            sb.Append(italian ? "Ultima risposta: " : "Last reply: ").Append(lastLine).Append('\n');
         // A provider can report only completion counts, or only timings.
         // Never render an absent prompt/completion count as a measured zero.
         sb.Append(italian ? "Questa chat: " : "This chat: ");

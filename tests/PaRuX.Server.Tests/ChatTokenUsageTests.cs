@@ -1,4 +1,6 @@
 using PaRuX.Intelligence;
+using PaRuX.Models;
+using PaRuX.Services;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -180,9 +182,77 @@ public sealed class ChatTokenUsageTests
     {
         ChatUsageSummary none = ChatTokenUsageFormatter.Summarize(new ChatTokenUsage?[] { null, null });
         string text = ChatTokenUsageFormatter.BuildReport(none, null, false);
-        Assert.StartsWith("No token usage yet", text, StringComparison.Ordinal);
+        Assert.StartsWith("Last completed reply: no data reported by the server\n", text, StringComparison.Ordinal);
+        Assert.Contains("No token usage yet", text, StringComparison.Ordinal);
         Assert.DoesNotContain("0 tokens", text, StringComparison.Ordinal);
     }
+    [Fact]
+    public void Latest_completed_reply_without_usage_does_not_borrow_earlier_counts()
+    {
+        var conversation = new Conversation
+        {
+            Messages =
+            [
+                new ChatMessage { Role = "assistant", Usage = new() { PromptTokens = 100, CompletionTokens = 20 } },
+                new ChatMessage { Role = "assistant", Content = "Provider did not report usage" }
+            ]
+        };
+
+        string english = ChatUsageReportPresenter.Build(conversation, italian: false);
+        Assert.StartsWith("Last completed reply: no data reported by the server\n", english, StringComparison.Ordinal);
+        Assert.Contains("100 tokens in (1/2 replies), 20 out (1/2 replies)", english, StringComparison.Ordinal);
+        Assert.StartsWith("Ultima risposta completata: nessun dato riportato dal server\n",
+            ChatUsageReportPresenter.Build(conversation, italian: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Timing_only_latest_completed_reply_reports_its_speed_but_not_earlier_counts()
+    {
+        var conversation = new Conversation
+        {
+            Messages =
+            [
+                new ChatMessage { Role = "assistant", Usage = new() { PromptTokens = 14, CompletionTokens = 8 } },
+                new ChatMessage { Role = "assistant", Usage = new() { CompletionTokensPerSecond = 21.5 } }
+            ]
+        };
+
+        Assert.StartsWith("Last completed reply: token counts not reported · 21.5 tok/s\n",
+            ChatUsageReportPresenter.Build(conversation, italian: false), StringComparison.Ordinal);
+        Assert.StartsWith("Ultima risposta completata: conteggi dei token non riportati · 21.5 tok/s\n",
+            ChatUsageReportPresenter.Build(conversation, italian: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Latest_completed_reply_and_historical_coverage_exclude_the_same_unfinished_and_nonassistant_messages()
+    {
+        var conversation = new Conversation
+        {
+            Messages =
+            [
+                new ChatMessage { Role = "assistant", Usage = new() { PromptTokens = 4, CompletionTokens = 0 } },
+                new ChatMessage { Role = "assistant", IsStreaming = true, Usage = new() { PromptTokens = 99 } },
+                new ChatMessage { Role = "assistant", IsError = true, Usage = new() { PromptTokens = 99 } },
+                new ChatMessage { Role = "assistant", TextInterruption = "cancelled", Usage = new() { PromptTokens = 99 } },
+                new ChatMessage { Role = "user", CharacterReferenceAction = "story-start", Usage = new() { PromptTokens = 99 } },
+                new ChatMessage { Role = "system", Usage = new() { PromptTokens = 99 } }
+            ]
+        };
+
+        string english = ChatUsageReportPresenter.Build(conversation, italian: false);
+        Assert.StartsWith("Last completed reply: 4 in · 0 out\n", english, StringComparison.Ordinal);
+        Assert.Contains("This chat: 4 tokens in, 0 out, over 1 replies with data", english, StringComparison.Ordinal);
+        Assert.DoesNotContain("99", english, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Empty_conversation_distinguishes_no_completed_reply_from_unreported_usage()
+    {
+        Assert.Equal("No completed replies in this chat.", ChatUsageReportPresenter.Build(null, italian: false));
+        Assert.Equal("Nessuna risposta completata in questa chat.",
+            ChatUsageReportPresenter.Build(new Conversation(), italian: true));
+    }
+
 }
 
 /// <summary>Pins the real wiring (server asks for usage, client parses and stores it, /usage is local, indicator is Advanced-only).</summary>

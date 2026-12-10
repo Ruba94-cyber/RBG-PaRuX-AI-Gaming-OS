@@ -1,3 +1,14 @@
+## 2026-12-10 -- Do not attribute older usage to the last completed Chat reply
+
+- This commit (base `c6ababaf`) separates the latest completed
+  reply's actual reported data from historical usage totals.
+  Missing data or timing alone cannot borrow older counts.
+  The denominator and completion filter are unchanged.
+- 63 Release managed tests passed, zero failed or skipped,
+  including seven plan contracts. Six source-linked presenter
+  checks also passed. Native WinUI and live provider usage are
+  NOT RUN.
+
 ## 2026-12-10 -- Duplicate a storyboard scene without copying its media
 
 - This commit (base `64de39b9`) appends a separately editable
