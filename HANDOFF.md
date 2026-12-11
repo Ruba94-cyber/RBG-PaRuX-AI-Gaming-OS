@@ -1,3 +1,8 @@
+## 2026-12-11 -- Cancel the active Model Hub evidence check
+
+The active card offers an owner cancel button for its exact saved-evidence request. It retires the local wait, propagates its transport token, discards late results, and keeps single flight until that transport settles. No cancellation endpoint, model authority, evaluation start, or AUTO change was added; the UI does not claim that Core has stopped hashing.
+36 direct cases passed (including the view with inert controls/transport and regressions). Three syntax checks and seven directly compiled plan contracts passed. Native WinUI, live Core abort propagation and actual large-file hashing: NOT RUN.
+
 ## 2026-12-11 -- Bind Chat document overviews to exact retrieved provenance
 
 Named-file enrichment now obtains only bounded contiguous text from the exact retrieved file ID, path, content hash, previous-version marker and allowed source scope. A same-name sibling cannot supply the overview; ambiguously named returned versions and archived members receive no supplementary overview. Existing hits are retained and exact duplicates are not introduced. This is not a general validation of every generated citation.
