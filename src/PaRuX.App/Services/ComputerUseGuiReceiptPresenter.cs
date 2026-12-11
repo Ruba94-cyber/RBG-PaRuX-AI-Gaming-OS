@@ -1,10 +1,81 @@
 using System;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
+    internal enum CommandCenterDispatchReviewState { Verified, Unverified, Changed, Unavailable, Retired }
+
+    internal sealed record CommandCenterDispatchReviewResult(CommandCenterDispatchReviewState State,
+        ComputerUseRunAttestation.VerifiedActionDispatches? Dispatches = null);
+
+    /// <summary>Bind an explicit read-only signature check to the exact displayed task and current attempt.</summary>
+    internal sealed class CommandCenterDispatchReview
+    {
+        private readonly string _taskId;
+        private readonly string _status;
+        private readonly string? _verificationStatus;
+        private readonly Guid _runId;
+        private readonly string _receipt;
+        private CommandCenterDispatchReview(AgentTaskDto displayed, Guid runId, string receipt)
+        {
+            _taskId = displayed.Id;
+            _status = displayed.Status;
+            _verificationStatus = displayed.VerificationStatus;
+            _runId = runId;
+            _receipt = receipt;
+        }
+
+        internal static CommandCenterDispatchReview? Capture(AgentTaskDto displayed, bool signedSummary, bool hasActionSet)
+        {
+            if (!signedSummary || !hasActionSet || displayed.Role != "computer-use"
+                || displayed.Status is not (AgentTaskStatus.Completed or AgentTaskStatus.Failed or AgentTaskStatus.Cancelled)
+                || string.IsNullOrWhiteSpace(displayed.Id) || displayed.ComputerUseRunId is not Guid run || run == Guid.Empty
+                || displayed.ResultJson is not { Length: > 0 and <= 32_768 } receipt)
+                return null;
+            return new(displayed, run, receipt);
+        }
+
+        private bool Matches(AgentTaskDto? current) =>
+            current is not null && string.Equals(current.Id, _taskId, StringComparison.Ordinal)
+            && current.Role == "computer-use" && string.Equals(current.Status, _status, StringComparison.Ordinal)
+            && string.Equals(current.VerificationStatus, _verificationStatus, StringComparison.Ordinal)
+            && current.ComputerUseRunId == _runId && string.Equals(current.ResultJson, _receipt, StringComparison.Ordinal);
+
+        internal async Task<CommandCenterDispatchReviewResult> CheckAsync(
+            Func<string, Task<AgentTaskDto?>> readTask,
+            Func<string, Guid, string, Task<ComputerUseRunAttestation.VerifiedActionDispatches?>> verify,
+            Func<bool> isCurrent)
+        {
+            if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
+            try
+            {
+                AgentTaskDto? before = await readTask(_taskId);
+                if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
+                if (!Matches(before)) return new(CommandCenterDispatchReviewState.Changed);
+
+                var observed = await verify(_taskId, _runId, _receipt);
+                if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
+
+                // A different client can retry the task while CNG is reading
+                // the signature. A valid older signature is not a current result.
+                AgentTaskDto? after = await readTask(_taskId);
+                if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
+                if (!Matches(after)) return new(CommandCenterDispatchReviewState.Changed);
+                return observed is { Attempted: > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals } set
+                    && (set.Mask >> set.Attempted) == 0
+                    ? new(CommandCenterDispatchReviewState.Verified, set)
+                    : new(CommandCenterDispatchReviewState.Unverified);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return new(isCurrent() ? CommandCenterDispatchReviewState.Unavailable : CommandCenterDispatchReviewState.Retired);
+            }
+        }
+    }
+
     /// <summary>
     /// Human-facing presentation of an executor-reported GUI receipt.
     /// Reads only a fixed, schema-validated numeric/enum subset of task JSON.

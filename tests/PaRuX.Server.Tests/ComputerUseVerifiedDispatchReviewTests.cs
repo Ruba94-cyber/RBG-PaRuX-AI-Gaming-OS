@@ -75,11 +75,13 @@ public sealed class ComputerUseVerifiedDispatchReviewTests
             path = Path.Combine(directory.FullName, "src", "PaRuX.App", "Views", "SettingsView.xaml.cs");
         string source = File.ReadAllText(path);
         int start = source.IndexOf("long actionReviewRevision =", StringComparison.Ordinal);
-        int invoke = source.IndexOf("await Task.Run", start, StringComparison.Ordinal);
-        int render = source.IndexOf("actionEvidence.Text =", start, StringComparison.Ordinal);
-        const string guard = "if (actionReviewRevision != Interlocked.Read(ref _agentTasksViewRevision)) return;";
-        Assert.Contains(guard, source[start..invoke], StringComparison.Ordinal);
-        Assert.Contains(guard, source[invoke..render], StringComparison.Ordinal);
+        int invoke = source.IndexOf("await review.CheckAsync(", start, StringComparison.Ordinal);
+        int render = source.IndexOf("actionEvidence.Text = checkedReview.State switch", invoke, StringComparison.Ordinal);
+        Assert.True(start >= 0 && invoke > start && render > invoke);
+        Assert.Contains("actionReviewRevision == Interlocked.Read(ref _agentTasksViewRevision)", source[start..invoke], StringComparison.Ordinal);
+        Assert.Contains("if (!IsReviewCurrent() || !verifyActions.IsEnabled) return;", source[start..invoke], StringComparison.Ordinal);
+        Assert.Contains("if (!IsReviewCurrent() || checkedReview.State == CommandCenterDispatchReviewState.Retired) return;",
+            source[invoke..render], StringComparison.Ordinal);
     }
 
     private static string Fixture(ECDsa key)

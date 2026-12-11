@@ -1,3 +1,8 @@
+## 2026-12-11 -- Bind signed Command Center review to the current attempt
+
+Owner-requested action review now reads the exact current local task before and after checking the existing signatures. Changed task, run, verdict or receipt, an unreadable response, and a retired view never display old verified action ordinals. This remains read-only dispatch evidence; no key enrollment, permission, endpoint or independent effect proof was added.
+All 92 directly compiled presenter and signature regressions passed, including in-memory ECDSA verification. Four source syntax parses and seven directly compiled plan contracts passed. Native CNG, WinUI, actual local Core retry and independent OS effects: NOT RUN.
+
 ## 2026-12-11 -- Silence a scene narration interval without shifting its timing
 
 An explicit EN/IT or slash command can silence complete PCM frames within one verified current storyboard scene narration. No duration, sample format, header or bytes outside the interval change. The separate verified WAV replaces only the current scene attachment once saved. Prior WAV and clip stay intact; no voice model, renderer or remote service is used.

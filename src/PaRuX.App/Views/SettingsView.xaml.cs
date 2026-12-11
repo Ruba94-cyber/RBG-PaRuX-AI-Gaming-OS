@@ -13,6 +13,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -7061,8 +7063,7 @@ namespace PaRuX.Views
                 ApplyCaptionStyle(evidenceLine);
                 stack.Children.Add(evidenceLine);
                 // Not on the polling path: verify the bounded set only when the owner asks.
-                if (executorSignatureVerified && hasActionSet && receiptJson is { } signedReceipt
-                    && task.ComputerUseRunId is Guid signedRun)
+                if (CommandCenterDispatchReview.Capture(task, executorSignatureVerified, hasActionSet) is { } review)
                 {
                     var verifyActions = new Button
                     {
@@ -7071,14 +7072,32 @@ namespace PaRuX.Views
                     var actionEvidence = new TextBlock { TextWrapping = TextWrapping.Wrap };
                     ApplyCaptionStyle(actionEvidence);
                     long actionReviewRevision = Interlocked.Read(ref _agentTasksViewRevision);
+                    AutomationProperties.SetAutomationId(verifyActions, "Settings_CommandCenter_VerifyActions");
+                    AutomationProperties.SetLiveSetting(actionEvidence, AutomationLiveSetting.Polite);
+                    bool IsReviewCurrent() => actionReviewRevision == Interlocked.Read(ref _agentTasksViewRevision)
+                        && IsLoaded && verifyActions.IsLoaded && XamlRoot is not null && ReferenceEquals(verifyActions.XamlRoot, XamlRoot);
                     verifyActions.Click += async (s, e) =>
                     {
-                        if (actionReviewRevision != Interlocked.Read(ref _agentTasksViewRevision)) return;
+                        if (!IsReviewCurrent() || !verifyActions.IsEnabled) return;
                         verifyActions.IsEnabled = false;
-                        var verified = await Task.Run(() =>
-                            WindowsComputerUseReceiptKey.TryVerifyActionDispatches(task.Id, signedRun, signedReceipt));
-                        if (actionReviewRevision != Interlocked.Read(ref _agentTasksViewRevision)) return;
-                        actionEvidence.Text = ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(verified, UiText.IsItalian);
+                        actionEvidence.Text = T("Checking the current local receipt…", "Verifica della ricevuta locale attuale…");
+                        var checkedReview = await review.CheckAsync(
+                            async id => await AgentOrchestratorClient.Current.GetAsync(id, CancellationToken.None),
+                            (id, run, receipt) => Task.Run(() =>
+                                WindowsComputerUseReceiptKey.TryVerifyActionDispatches(id, run, receipt)),
+                            IsReviewCurrent);
+                        if (!IsReviewCurrent() || checkedReview.State == CommandCenterDispatchReviewState.Retired) return;
+                        actionEvidence.Text = checkedReview.State switch
+                        {
+                            CommandCenterDispatchReviewState.Changed => T(
+                                "The task or receipt changed. Refresh to review the current attempt.",
+                                "L’attività o la ricevuta è cambiata. Aggiorna per rivedere il tentativo corrente."),
+                            CommandCenterDispatchReviewState.Unavailable => T(
+                                "The current local receipt could not be read. No action signatures were confirmed.",
+                                "Impossibile leggere la ricevuta locale attuale. Nessuna firma delle azioni è stata confermata."),
+                            _ => ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(checkedReview.Dispatches, UiText.IsItalian)
+                        };
+                        verifyActions.IsEnabled = checkedReview.State != CommandCenterDispatchReviewState.Changed;
                     };
                     stack.Children.Add(verifyActions);
                     stack.Children.Add(actionEvidence);
