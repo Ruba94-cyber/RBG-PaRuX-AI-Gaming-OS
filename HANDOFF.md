@@ -1,3 +1,8 @@
+## 2026-12-11 -- Move a comic panel within the exact saved Chat draft
+
+Normal Chat recognizes an explicit bounded move such as “Move comic panel 3 to position 1”. It creates a new local text draft with the caption and description moved together, preserving the narrative and the prior revision. Invalid or retired moves cannot fall through to inference, and the same-chat reference and current discussion remain scoped. No fixed chat button, image movement, rendering, or upload was added.
+86 direct cases passed, including 16 new deterministic cases and seven composed local checkpoint/ownership cases with inert collaborators. Five syntax checks and seven directly compiled plan contracts passed. Native WinUI, actual SQLite persistence, rendering, image continuity and videos: NOT RUN.
+
 ## 2026-12-11 -- Add exact C# primary-constructor parameter locations
 
 The source index can navigate to class and struct primary-constructor parameter identifiers, preserving escaped display labels and disambiguating namespace, nested type and generic arity. These are parameter declarations, not inferred fields or calls. Defaults and attributes are not indexed in those supplemental rows. Warm SQLite projection retains existing file and symbol identities and owner edges; unrelated languages are unchanged.

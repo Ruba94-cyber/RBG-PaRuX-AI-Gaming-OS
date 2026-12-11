@@ -64,6 +64,19 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         return draft.IsValid(edited.Length) ? draft : null;
     }
 
+    /// <summary>Reorder the two text fields together and retain the exact content of every panel.</summary>
+    public ComicStoryDraft? MovePanel(int from, int to)
+    {
+        if (!IsValid(Panels?.Length ?? 0) || from < 1 || from > Panels!.Length
+            || to < 1 || to > Panels!.Length || from == to) return null;
+        var order = Panels.ToList();
+        var panel = order[from - 1];
+        order.RemoveAt(from - 1);
+        order.Insert(to - 1, panel);
+        return this with { Panels = order.Select((row, index) =>
+            row.Number == index + 1 ? row : row with { Number = index + 1 }).ToArray() };
+    }
+
     public const int MaximumEndingLength = 480;
 
     [System.Text.Json.Serialization.JsonIgnore]

@@ -5,10 +5,11 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative;
-    internal bool RevisesSavedDraft => RevisesText || EditPanelField != ComicPanelField.None;
+    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue;
+    internal bool RevisesSavedDraft => RevisesText || EditsPanels;
 }
 
 internal enum ComicDiscussionControl { None, Enter, Exit }
@@ -18,6 +19,10 @@ internal static class ComicStoryChat
     private static readonly Regex Create = new(
         @"\A(?:(?:creami|crea|scrivimi|scrivi|inventami|inventa) una storia su (?<topic>.+?) (?:con|in) (?:un['’](?=immagine)|(?<count>.+?) )(?:immagin[ei] a fumetto|vignett[ae])|(?:create|make|write)(?: me)? a story about (?<topic>.+?) (?:with|in) (?<count>.+?) comic (?:panels?|images?))[.!?]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+
+    private static readonly Regex MovePanel = new(
+        @"\A(?:move comic panel (?<from>[1-9][0-9]?) to position (?<to>[1-9][0-9]?)|sposta la vignetta (?<from>[1-9][0-9]?) del fumetto alla posizione (?<to>[1-9][0-9]?))\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly string[] English =
         ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
@@ -37,6 +42,18 @@ internal static class ComicStoryChat
     internal static ComicStoryCommand? Parse(string text)
     {
         text = text.Trim();
+        if (Starts("Move comic panel ") || (Starts("Sposta la vignetta ")
+            && text.Contains(" del fumetto", StringComparison.OrdinalIgnoreCase)))
+        {
+            Match? positions = text.Length <= 96 ? MovePanel.Match(text) : null;
+            if (positions?.Success != true)
+                return new(string.Empty, 0, false, false, MovePanelTo: 0);
+            int from = int.Parse(positions.Groups["from"].Value, CultureInfo.InvariantCulture);
+            int to = int.Parse(positions.Groups["to"].Value, CultureInfo.InvariantCulture);
+            return new(string.Empty, from, false, from <= ComicStoryDraft.MaximumPanels
+                && to <= ComicStoryDraft.MaximumPanels && from != to, MovePanelTo: to);
+        }
+
         foreach (var (prefix, field, words) in new[]
         {
             ("Cambia la descrizione della vignetta ", ComicPanelField.ImagePrompt, Italian),

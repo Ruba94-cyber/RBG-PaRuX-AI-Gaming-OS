@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using PaRuX.Contracts;
 using PaRuX.Models;
 
@@ -83,12 +84,16 @@ public sealed partial class ChatSession
         ComicDiscussionMode? discussionMode, ComicDiscussionMode? expectedDraft = null)
     {
         Conversation owner = Conversation;
+        int? moveTo = command.MovePanelTo;
         if (IsBusy || _characterIntake || GamingManager.Current.IsActive) return false;
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
         {
-            if (expectedDraft is null) RecordStoryNotice(T("In a saved chat, specify one panel and its replacement text. Do not attach files or select a skill for this edit.",
-                "In una chat salvata, indica una vignetta e il testo da sostituire. Non allegare file né selezionare una skill per questa modifica."), error: true);
+            if (expectedDraft is null) RecordStoryNotice(moveTo.HasValue
+                ? T("In a saved chat, use “Move comic panel 3 to position 1” without attachments or a skill.",
+                    "In una chat salvata, usa «Sposta la vignetta 3 del fumetto alla posizione 1» senza allegati o skill.")
+                : T("In a saved chat, specify one panel and its replacement text. Do not attach files or select a skill for this edit.",
+                    "In una chat salvata, indica una vignetta e il testo da sostituire. Non allegare file né selezionare una skill per questa modifica."), error: true);
             return false;
         }
 
@@ -99,24 +104,36 @@ public sealed partial class ChatSession
         ComicStoryDraft? draft = parent?.ComicStory;
         string? parentId = parent?.MessageId;
         if (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, pinId, digest)) return false;
+        ComicStoryDraft? updated = moveTo is { } position
+            ? draft?.MovePanel(command.Count, position)
+            : draft?.EditPanel(command.Count, command.EditPanelField, command.Text);
         if (parent is null || !LocalStoryboardRenderArchive.IsCanonicalId(parentId)
             || (pin is not null && (image is null || !LocalStoryboardRenderArchive.IsCanonicalId(pinId)
                 || !ChatCharacterReferencePolicy.IsDigest(digest)))
             || parent.CharacterStoryLifecycleParentId != pinId || parent.CharacterReferenceDigest != digest
-            || draft?.EditPanel(command.Count, command.EditPanelField, command.Text) is not { } updated)
+            || updated is null)
         {
-            if (expectedDraft is null) RecordStoryNotice(T("This panel or text could not be used in the current comic draft. The draft and images were not changed.",
-                "Non è stato possibile usare questa vignetta o questo testo nella bozza corrente. Bozza e immagini non sono cambiate."), error: true);
+            if (expectedDraft is null) RecordStoryNotice(moveTo.HasValue
+                ? T("The current comic draft does not have both requested positions, or its reference changed. Nothing was moved.",
+                    "La bozza corrente non contiene entrambe le posizioni richieste o il suo riferimento è cambiato. Nessuna vignetta è stata spostata.")
+                : T("This panel or text could not be used in the current comic draft. The draft and images were not changed.",
+                    "Non è stato possibile usare questa vignetta o questo testo nella bozza corrente. Bozza e immagini non sono cambiate."), error: true);
             return false;
         }
 
         bool caption = command.EditPanelField == ComicPanelField.Caption;
         string label = caption ? T("caption", "didascalia") : T("image description", "descrizione dell’immagine");
-        string notice = T($"Changed only panel {command.Count} {label}. The previous draft and any existing images were kept. No image was generated or changed.",
+        string notice = moveTo is { } destination
+            ? T($"Moved panel {command.Count} to position {destination} in a new text draft. The narrative and previous draft were kept. No images were moved, reused, or generated.",
+                $"Vignetta {command.Count} spostata alla posizione {destination} in una nuova bozza testuale. Il racconto e la bozza precedente sono rimasti invariati. Nessuna immagine è stata spostata, riutilizzata o generata.")
+            : T($"Changed only panel {command.Count} {label}. The previous draft and any existing images were kept. No image was generated or changed.",
             $"Modificata solo la {label} della vignetta {command.Count}. La bozza precedente e le eventuali immagini sono rimaste invariate. Nessuna immagine è stata generata o modificata.");
         var request = new ChatMessage
         {
-            Role = "user", Content = T($"Change comic panel {command.Count} {label}: ", $"Cambia la {label} della vignetta {command.Count}: ") + command.Text,
+            Role = "user", Content = moveTo is { } newIndex
+                ? T($"Move comic panel {command.Count} to position {newIndex}.",
+                    $"Sposta la vignetta {command.Count} del fumetto alla posizione {newIndex}.")
+                : T($"Change comic panel {command.Count} {label}: ", $"Cambia la {label} della vignetta {command.Count}: ") + command.Text,
             MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDiscussion,
             CharacterReferenceOwnerId = owner.Id
         };
@@ -135,6 +152,7 @@ public sealed partial class ChatSession
                 || !DiscussionMatches() || !ReferenceEquals(parent, LatestComicDraft(owner))
                 || (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest))
                 || parent.MessageId != parentId || !ReferenceEquals(parent.ComicStory, draft)
+                || (moveTo.HasValue && owner.Messages.Count(message => message.MessageId == parentId) != 1)
                 || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
                 || currentImage?.Id != pinId || currentDigest != digest
                 || parent.CharacterStoryLifecycleParentId != pinId || parent.CharacterReferenceDigest != digest) return false;

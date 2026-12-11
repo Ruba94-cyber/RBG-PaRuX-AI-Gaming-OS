@@ -17,7 +17,7 @@ public sealed partial class ChatSession
 {
     private async Task RunComicStoryAsync(ComicStoryCommand command, bool incompatibleInput, ComicDiscussionMode? discussionMode = null)
     {
-        if (command.EditPanelField != ComicPanelField.None)
+        if (command.EditsPanels)
         {
             ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);
             return;
