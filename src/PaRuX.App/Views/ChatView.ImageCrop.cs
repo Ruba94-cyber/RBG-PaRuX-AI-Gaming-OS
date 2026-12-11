@@ -29,12 +29,13 @@ public sealed partial class ChatView
         ChatSession session = ChatSession.Current;
         if (session.IsBusy || !session.CanEditChatMedia(owner, source) || !IsChatCropSource(source) || XamlRoot is not { } root) return;
         string selectedPath = source.LocalPath;
-        using var coverScope = opaqueCover ? new ImageTransformScope(this, root, session, owner, source, selectedPath) : null;
-        using var trimScope = !opaqueCover && source.MediaType == "image/png"
-            ? new ImageTransformScope(this, root, session, owner, source, selectedPath) : null;
+        // Manual and preset crops are the same review. Returning to the original chat
+        // or leaving Gaming Mode cannot revive work from an interrupted dialog or save.
+        using var scope = new ImageTransformScope(this, root, session, owner, source, selectedPath);
+        CancellationToken ct = scope.Token;
         try
         {
-            if (coverScope is not null && !coverScope.IsCurrent()) return;
+            if (!scope.IsCurrent()) return;
             if (!Path.IsPathFullyQualified(selectedPath)) throw new InvalidDataException("A local image path is required.");
             string path = Path.GetFullPath(selectedPath);
             if (path.StartsWith(@"\\", StringComparison.Ordinal) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
@@ -57,9 +58,9 @@ public sealed partial class ChatView
                 || !ChatImageCropGeometry.IsSupportedSize((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight))
                 throw new InvalidDataException("Image dimensions exceed the crop limit.");
             int width = (int)decoder.OrientedPixelWidth, height = (int)decoder.OrientedPixelHeight;
-            if (coverScope is not null && !ChatImageOpaqueCover.SupportsSize(width, height))
+            if (opaqueCover && !ChatImageOpaqueCover.SupportsSize(width, height))
             {
-                if (coverScope.IsCurrent())
+                if (scope.IsCurrent())
                     ShowTransientStatus(T("Opaque cover supports images up to 8.5 million pixels.",
                         "L’oscuramento supporta immagini fino a 8,5 milioni di pixel."));
                 return;
@@ -71,12 +72,10 @@ public sealed partial class ChatView
                 return;
 
             ChatImageCropBounds? trimArea = null;
-            if (trimScope is not null && trimScope.IsCurrent() && decoder.DecoderInformation.CodecId == BitmapDecoder.PngDecoderId)
+            if (!opaqueCover && source.MediaType == "image/png" && decoder.DecoderInformation.CodecId == BitmapDecoder.PngDecoderId)
             {
-                // A failed/revoked preset does not remove existing manual crop controls.
-                trimArea = await Task.Run(() => ChatImageCropGeometry.TrimTransparentMargins(original, width, height));
+                trimArea = await Task.Run(() => ChatImageCropGeometry.TrimTransparentMargins(original, width, height), ct);
                 if (!CanEditSelection()) return;
-                if (!trimScope.IsCurrent()) trimArea = null;
             }
 
             double factor = Math.Min(1, Math.Min(
@@ -231,12 +230,10 @@ public sealed partial class ChatView
                     Select(ReadFields());
                 };
             }
-            bool usedTrimPreset = false;
             if (trimMargins is not null && trimArea is { } contentArea)
                 trimMargins.Click += (_, _) =>
                 {
-                    if (pointerId.HasValue || !CanMoveSelection() || trimScope?.IsCurrent() != true) return;
-                    usedTrimPreset = true;
+                    if (pointerId.HasValue || !CanMoveSelection()) return;
                     SetFields(contentArea);
                     Select(ReadFields());
                 };
@@ -344,16 +341,15 @@ public sealed partial class ChatView
                 RestoreUncommittedSelection();
             };
 
-            ContentDialogResult choice = coverScope is null ? await dialog.ShowAsync() : await coverScope.ShowAsync(dialog);
+            ContentDialogResult choice = await scope.ShowAsync(dialog);
             ChatImageCropBounds? reviewed = lasso.IsChecked == true && reviewedLasso is not null
                 ? ChatImageRegionPixels.LassoBounds(width, height, reviewedLasso) : ReadFields();
             if (pointerId.HasValue || reviewed is not { } area
-                || (lasso.IsChecked == true && reviewedLasso is null) || !CanEditSelection()
-                || (usedTrimPreset && trimScope?.IsCurrent() != true)) return;
-            if (coverScope is not null)
+                || (lasso.IsChecked == true && reviewedLasso is null) || !CanEditSelection()) return;
+            if (opaqueCover)
             {
-                if (choice == ContentDialogResult.Primary && coverScope.IsCurrent())
-                    await SaveCoveredCopyAsync(coverScope, session, owner, source, selectedPath, original, width, height, area);
+                if (choice == ContentDialogResult.Primary && scope.IsCurrent())
+                    await SaveCoveredCopyAsync(scope, session, owner, source, selectedPath, original, width, height, area);
                 return;
             }
             if (choice == ContentDialogResult.Secondary)
@@ -371,9 +367,9 @@ public sealed partial class ChatView
                     (uint)area.Width, (uint)area.Height, 96, 96, crop);
                 await encoder.FlushAsync();
             }
-            if (usedTrimPreset && trimScope?.IsCurrent() != true) return;
+            if (!scope.IsCurrent()) return;
             if (!await session.SaveImageCropAsync(owner, source, selectedPath, output.ToArray(), area,
-                requireGamingIdle: usedTrimPreset, ct: usedTrimPreset ? trimScope!.Token : default))
+                requireGamingIdle: true, ct: ct) && scope.IsCurrent())
                 ShowTransientStatus(T("The crop was not added to this chat.", "Il ritaglio non è stato aggiunto alla chat."));
 
             Point Clamp(Point point) => new(Math.Clamp(point.X, 0, previewWidth), Math.Clamp(point.Y, 0, previewHeight));
@@ -383,8 +379,7 @@ public sealed partial class ChatView
                 && ReferenceEquals(session.Conversation, owner) && ReferenceEquals(XamlRoot, root)
                 && string.Equals(source.LocalPath, selectedPath, StringComparison.Ordinal);
 
-            bool CanEditSelection() => ObservesOriginalSelection() && session.CanEditChatMedia(owner, source, selectedPath)
-                && (coverScope is null || coverScope.IsCurrent());
+            bool CanEditSelection() => ObservesOriginalSelection() && scope.IsCurrent();
 
             bool CanMoveSelection() => oval.IsChecked != true && lasso.IsChecked != true
                 && !GamingManager.Current.IsActive && CanEditSelection();
@@ -503,7 +498,7 @@ public sealed partial class ChatView
                     button.IsEnabled = presetArea.HasValue && !pointerId.HasValue && !useOval && !useLasso;
                 RefreshCustomAspect();
                 if (trimMargins is not null)
-                    trimMargins.IsEnabled = !pointerId.HasValue && customAspect.IsEnabled && trimScope?.IsCurrent() == true;
+                    trimMargins.IsEnabled = !pointerId.HasValue && customAspect.IsEnabled && scope.IsCurrent();
                 // Keep the checked state while its own pointer move is active.
                 moveSelection.IsEnabled = area.HasValue && !useOval && !useLasso
                     && !pointerId.HasValue && !GamingManager.Current.IsActive;
@@ -534,12 +529,11 @@ public sealed partial class ChatView
                 info.Text = FormattableString.Invariant($"{rectangle.Width} × {rectangle.Height} px");
             }
         }
-        catch (OperationCanceledException) when (coverScope?.Token.IsCancellationRequested == true
-            || trimScope?.Token.IsCancellationRequested == true) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            if (coverScope is not null && !coverScope.IsCurrent()) return;
+            if (!scope.IsCurrent()) return;
             Log.Write((opaqueCover ? "Local image cover failed: " : "Local image crop failed: ") + ex.GetType().Name);
             ShowTransientStatus(opaqueCover
                 ? T("The covered copy could not be verified or saved.", "Non è stato possibile verificare o salvare la copia oscurata.")

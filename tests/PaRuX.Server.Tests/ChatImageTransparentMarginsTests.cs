@@ -82,13 +82,13 @@ public sealed class ChatImageTransparentMarginsTests
         int start = view.IndexOf("trimMargins.Click +=", StringComparison.Ordinal);
         int end = view.IndexOf("customAspect.TextChanged", start, StringComparison.Ordinal);
         string click = view[start..end];
-        Assert.Contains("pointerId.HasValue || !CanMoveSelection() || trimScope?.IsCurrent() != true", click);
+        Assert.Contains("pointerId.HasValue || !CanMoveSelection()", click);
         Assert.Contains("SetFields(contentArea);", click);
         Assert.Contains("Select(ReadFields());", click);
         Assert.DoesNotContain("SaveImageCropAsync", click);
         Assert.DoesNotContain("EditChatImageRegionAsync", click);
         Assert.Contains("choice != ContentDialogResult.Primary", view);
-        Assert.Contains("requireGamingIdle: usedTrimPreset, ct: usedTrimPreset ? trimScope!.Token : default", view);
+        Assert.Contains("requireGamingIdle: true, ct: ct", view);
         Assert.Contains("regionEdit || requireGamingIdle, ct", service);
         Assert.Contains("FileMode.CreateNew", service);
     }

@@ -26,4 +26,25 @@ public sealed class ChatImageCropOrientationContractTests
         Assert.Contains("EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area", source);
         Assert.Contains("ChatImageCropGeometry.CopyBgra(original, width, height, area)", source);
     }
+    [Fact]
+    public void Ordinary_crop_and_trim_share_the_same_irrevocable_attachment_review()
+    {
+        const string relativePath = "src/PaRuX.App/Views/ChatView.ImageCrop.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relativePath)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relativePath));
+
+        int scope = source.IndexOf("using var scope = new ImageTransformScope", StringComparison.Ordinal);
+        int decode = source.IndexOf("await BitmapDecoder.CreateAsync(stream)", StringComparison.Ordinal);
+        int show = source.IndexOf("await scope.ShowAsync(dialog)", StringComparison.Ordinal);
+        int copy = source.IndexOf("ChatImageCropGeometry.CopyBgra(original, width, height, area)", StringComparison.Ordinal);
+        int save = source.IndexOf("await session.SaveImageCropAsync", StringComparison.Ordinal);
+        Assert.True(scope >= 0 && scope < decode && decode < show && show < copy && copy < save);
+        Assert.Contains("if (!scope.IsCurrent()) return;", source[copy..save]);
+        Assert.Contains("requireGamingIdle: true, ct: ct", source[save..]);
+        Assert.DoesNotContain("usedTrimPreset", source);
+        Assert.DoesNotContain("dialog.ShowAsync()", source);
+    }
 }

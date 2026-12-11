@@ -80,7 +80,7 @@ public sealed class ChatImageOpaqueCoverTests
         int read = view.IndexOf("BitmapDecoder.CreateAsync(stream)", StringComparison.Ordinal);
         Assert.True(scope >= 0 && read > scope);
         Assert.Contains("dialog.IsSecondaryButtonEnabled = !opaqueCover", view);
-        int cover = view.IndexOf("await SaveCoveredCopyAsync(coverScope, session, owner", StringComparison.Ordinal);
+        int cover = view.IndexOf("await SaveCoveredCopyAsync(scope, session, owner", StringComparison.Ordinal);
         int oldAi = view.IndexOf("await EditChatImageRegionAsync", StringComparison.Ordinal);
         Assert.True(cover >= 0 && oldAi > cover && view[cover..oldAi].Contains("return;", StringComparison.Ordinal));
         int verify = view.IndexOf("HasExactOpaqueCover(decoded, width, height, area, ct)", StringComparison.Ordinal);
