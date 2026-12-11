@@ -24,16 +24,18 @@ internal sealed class VoicePreviewSession
 
     internal async Task<SpeechPlaybackOutcome> RunStreamingAsync(string text,
         Func<string, SpeechPcmPlaybackQueue, CancellationToken, Task> produce,
-        Func<SpeechPlaybackSource, CancellationToken, Task<SpeechSinkExit>> play)
+        Func<SpeechPlaybackSource, CancellationToken, Task<SpeechSinkExit>> play, CancellationToken lifetime = default)
     {
         if (IsActive || _streaming.IsBusy) return SpeechPlaybackOutcome.Busy;
+        if (lifetime.IsCancellationRequested) return SpeechPlaybackOutcome.Stopped;
         ValidateText(text);
 
         using var owner = new CancellationTokenSource();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, lifetime);
         _active = owner;
         try
         {
-            return await _streaming.RunAsync((queue, ct) => produce(text, queue, ct), play, owner.Token);
+            return await _streaming.RunAsync((queue, ct) => produce(text, queue, ct), play, linked.Token);
         }
         finally
         {
@@ -49,17 +51,19 @@ internal sealed class VoicePreviewSession
 
     internal async Task<VoicePreviewOutcome> RunAsync(string text,
         Func<string, CancellationToken, Task<byte[]>> synthesize,
-        Func<byte[], CancellationToken, Task> play, TimeSpan? timeout = null)
+        Func<byte[], CancellationToken, Task> play, TimeSpan? timeout = null, CancellationToken lifetime = default)
     {
         if (IsActive || _streaming.IsBusy) return VoicePreviewOutcome.Busy;
+        if (lifetime.IsCancellationRequested) return VoicePreviewOutcome.Stopped;
         ValidateText(text);
 
         using var owner = new CancellationTokenSource();
         using var deadline = new CancellationTokenSource(timeout ?? DefaultTimeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, deadline.Token);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, deadline.Token, lifetime);
         _active = owner;
         try
         {
+            linked.Token.ThrowIfCancellationRequested();
             byte[] wave = await synthesize(text, linked.Token);
             linked.Token.ThrowIfCancellationRequested();
             if (wave.Length is 0 or > MaxPlaybackBytes)
@@ -68,7 +72,7 @@ internal sealed class VoicePreviewSession
             linked.Token.ThrowIfCancellationRequested();
             return VoicePreviewOutcome.Completed;
         }
-        catch (OperationCanceledException) when (owner.IsCancellationRequested)
+        catch (OperationCanceledException) when (owner.IsCancellationRequested || lifetime.IsCancellationRequested)
         {
             return VoicePreviewOutcome.Stopped;
         }

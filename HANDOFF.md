@@ -1,3 +1,8 @@
+## 2026-12-11 -- Stop the exact Settings voice preview when Gaming Mode starts
+
+Settings refuses new previews while Gaming Mode is active. Each admitted preview owns one Gaming lifetime linked to both local synthesis and playback; a transition cancels only that attempt. Leaving Gaming Mode does not replay audio or change the chosen voice. A streaming sink that has not settled still reports an unconfirmed stop and protects the overlap gate.
+All 33 directly compiled preview, PCM queue and streaming regressions passed, including five new lifetime or wiring cases. Three source syntax parses and seven directly compiled plan contracts passed. Native WinUI, Kokoro, WinRT playback and physical Gaming Mode transition: NOT RUN.
+
 ## 2026-12-11 -- Require the complete exact cross-repository review
 
 The existing multi-repository review checks each alias's exact authorized root and common Git directory before and after reading status and diffstat. It rejects incomplete, mismatched or oversize observations without displaying a partial cross-repository result. Review Git disables optional locks, filesystem monitor, external diff and text conversion; Apply behavior is unchanged.

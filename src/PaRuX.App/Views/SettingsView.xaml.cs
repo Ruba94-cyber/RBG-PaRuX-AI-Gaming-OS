@@ -4337,6 +4337,15 @@ namespace PaRuX.Views
                 return;
             }
 
+            var gaming = GamingManager.Current;
+            string GamingUnavailable() => T("Exit Gaming Mode to start a voice preview.",
+                "Esci dalla modalità Gaming per avviare un’anteprima vocale.");
+            if (gaming.IsActive)
+            {
+                TtsStatus.Text = GamingUnavailable();
+                return;
+            }
+
             string text = (TtsTextBox?.Text ?? string.Empty).Trim();
             if (text.Length == 0) return;
             string? selection = SelectedPreviewVoice();
@@ -4346,22 +4355,42 @@ namespace PaRuX.Views
             bool IsCurrent() => IsLoaded && generation == _voicePreviewGeneration
                 && string.Equals(selection, SelectedPreviewVoice(), StringComparison.Ordinal);
             bool stream = TtsExperimentalStreaming.IsChecked == true;
-            TtsSpeakButton.Content = T("Stop preview", "Ferma anteprima");
-            TtsStatus.Text = stream
-                ? T("Starting experimental local voice preview…", "Avvio dell’anteprima vocale locale sperimentale…")
-                : T("Preparing local voice preview…", "Preparazione dell’anteprima vocale locale…");
+            using var gamingBoundary = new CancellationTokenSource();
+            CancellationToken gamingToken = gamingBoundary.Token;
+            void OnGamingChanged(object? sender, EventArgs e)
+            {
+                if (!gaming.IsActive) return;
+                try { gamingBoundary.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+            string Stopped() => gamingToken.IsCancellationRequested
+                ? T("Preview stopped for Gaming Mode.", "Anteprima fermata per la modalità Gaming.")
+                : T("Preview stopped.", "Anteprima interrotta.");
+            gaming.StateChanged += OnGamingChanged;
             try
             {
+                // Subscribe before checking again so a transition cannot leave
+                // a buffered player running independently of the local Core.
+                OnGamingChanged(null, EventArgs.Empty);
+                if (gamingToken.IsCancellationRequested)
+                {
+                    if (IsCurrent()) TtsStatus.Text = GamingUnavailable();
+                    return;
+                }
+                TtsSpeakButton.Content = T("Stop preview", "Ferma anteprima");
+                TtsStatus.Text = stream
+                    ? T("Starting experimental local voice preview…", "Avvio dell’anteprima vocale locale sperimentale…")
+                    : T("Preparing local voice preview…", "Preparazione dell’anteprima vocale locale…");
                 string status;
                 if (stream)
                 {
                     SpeechPlaybackOutcome outcome = await _voicePreview.RunStreamingAsync(text,
                         (value, queue, ct) => SpeechClient.Current.StreamSynthesizeToPlaybackQueueAsync(value, voice, queue, ct),
-                        WinRtSpeechPlaybackSink.PlayAsync);
+                        WinRtSpeechPlaybackSink.PlayAsync, gamingToken);
                     status = outcome switch
                     {
                         SpeechPlaybackOutcome.Completed => T("Preview finished.", "Anteprima terminata."),
-                        SpeechPlaybackOutcome.Stopped => T("Preview stopped.", "Anteprima interrotta."),
+                        SpeechPlaybackOutcome.Stopped => Stopped(),
                         SpeechPlaybackOutcome.TimedOut => T("Preview timed out. Try a shorter text.", "Tempo scaduto. Prova con un testo più breve."),
                         SpeechPlaybackOutcome.StopUnconfirmed => T("The preview has not confirmed that it stopped. Wait before trying again.", "L’anteprima non ha ancora confermato l’arresto. Attendi prima di riprovare."),
                         SpeechPlaybackOutcome.Busy => T("The previous preview is still running or stopping.", "L’anteprima precedente è ancora in corso o in fase di arresto."),
@@ -4378,10 +4407,10 @@ namespace PaRuX.Views
                             if (!IsCurrent()) return;
                             TtsStatus.Text = T("Playing local voice preview…", "Riproduzione dell’anteprima vocale locale…");
                             await PlayTtsPreviewAsync(bytes, ct);
-                        });
+                        }, lifetime: gamingToken);
                     status = outcome switch
                     {
-                        VoicePreviewOutcome.Stopped => T("Preview stopped.", "Anteprima interrotta."),
+                        VoicePreviewOutcome.Stopped => Stopped(),
                         VoicePreviewOutcome.TimedOut => T("Preview timed out. Try a shorter text.", "Tempo scaduto. Prova con un testo più breve."),
                         VoicePreviewOutcome.Completed => T("Preview finished.", "Anteprima terminata."),
                         _ => T("The previous preview is still running or stopping.", "L’anteprima precedente è ancora in corso o in fase di arresto.")
@@ -4403,6 +4432,7 @@ namespace PaRuX.Views
             }
             finally
             {
+                gaming.StateChanged -= OnGamingChanged;
                 if (IsCurrent()) TtsSpeakButton.Content = T("Speak", "Pronuncia");
             }
         }

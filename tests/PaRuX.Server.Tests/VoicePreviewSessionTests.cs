@@ -92,8 +92,88 @@ public sealed class VoicePreviewSessionTests
         Assert.False(session.IsActive);
     }
     [Fact]
-    public async Task UnconfirmedStreamingStopBlocksBufferedAndStreamingUntilNativeCleanup()
+    public async Task Already_canceled_preview_lifetime_never_starts_either_local_route()
     {
+        var session = new VoicePreviewSession();
+        var stopped = new CancellationToken(canceled: true);
+        Assert.Equal(VoicePreviewOutcome.Stopped, await session.RunAsync("preview",
+            (_, _) => throw new InvalidOperationException("unexpected synthesis"),
+            (_, _) => throw new InvalidOperationException("unexpected playback"), lifetime: stopped));
+        Assert.Equal(SpeechPlaybackOutcome.Stopped, await session.RunStreamingAsync("preview",
+            (_, _, _) => throw new InvalidOperationException("unexpected producer"),
+            (_, _) => throw new InvalidOperationException("unexpected sink"), lifetime: stopped));
+        Assert.False(session.IsActive);
+    }
+
+    [Fact]
+    public async Task Preview_lifetime_cancellation_ignores_late_synthesis_without_replaying()
+    {
+        using var lifetime = new CancellationTokenSource();
+        var session = new VoicePreviewSession();
+        var bytes = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken observed = default;
+        int played = 0;
+        var held = session.RunAsync("preview", (_, token) => { observed = token; return bytes.Task; },
+            (_, _) => { played++; return Task.CompletedTask; }, lifetime: lifetime.Token);
+        lifetime.Cancel();
+        Assert.True(observed.IsCancellationRequested);
+        bytes.SetResult([1, 2]);
+        Assert.Equal(VoicePreviewOutcome.Stopped, await held.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, played);
+        Assert.Equal(VoicePreviewOutcome.Completed, await session.RunAsync("next",
+            (_, token) => { Assert.False(token.IsCancellationRequested); return Task.FromResult<byte[]>([3]); },
+            (_, _) => { played++; return Task.CompletedTask; }));
+        Assert.Equal(1, played);
+    }
+
+    [Fact]
+    public async Task Preview_lifetime_cancels_the_active_buffered_player_before_reporting_stop()
+    {
+        using var lifetime = new CancellationTokenSource();
+        var session = new VoicePreviewSession();
+        var playing = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool disposed = false;
+        var active = session.RunAsync("preview", (_, _) => Task.FromResult<byte[]>([1]),
+            async (_, token) =>
+            {
+                playing.SetResult(token);
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+                finally { disposed = true; }
+            }, lifetime: lifetime.Token);
+        CancellationToken observed = await playing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        lifetime.Cancel();
+        Assert.Equal(VoicePreviewOutcome.Stopped, await active.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(observed.IsCancellationRequested);
+        Assert.True(disposed);
+        Assert.False(session.IsActive);
+    }
+
+    [Fact]
+    public void Settings_brackets_one_attempt_with_a_Gaming_subscription_and_preserves_unconfirmed_stop()
+    {
+        const string viewPath = "src/PaRuX.App/Views/SettingsView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, viewPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, viewPath));
+        int begin = view.IndexOf("private async void TtsSpeak_Click", StringComparison.Ordinal);
+        int end = view.IndexOf("private static async Task PlayTtsPreviewAsync", begin, StringComparison.Ordinal);
+        string click = view[begin..end];
+        Assert.Contains("using var gamingBoundary = new CancellationTokenSource()", click);
+        Assert.True(click.IndexOf("gaming.StateChanged += OnGamingChanged", StringComparison.Ordinal)
+            < click.IndexOf("OnGamingChanged(null, EventArgs.Empty)", StringComparison.Ordinal));
+        Assert.Contains("gaming.StateChanged -= OnGamingChanged", click);
+        Assert.Contains("WinRtSpeechPlaybackSink.PlayAsync, gamingToken", click);
+        Assert.Contains("lifetime: gamingToken", click);
+        Assert.Contains("SpeechPlaybackOutcome.StopUnconfirmed =>", click);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnconfirmedStreamingStopBlocksBufferedAndStreamingUntilNativeCleanup(bool cancelLifetime)
+    {
+        using var lifetime = new CancellationTokenSource();
         var coordinator = new SpeechStreamingPlaybackSession(TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(50));
         var session = new VoicePreviewSession(coordinator);
         var producerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -106,11 +186,12 @@ public sealed class VoicePreviewSessionTests
                 producerStarted.SetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             },
-            (_, _) => releaseSink.Task); // Inert stand-in for a still-pending native shutdown.
+            (_, _) => releaseSink.Task, lifetime.Token); // Inert stand-in for a still-pending native shutdown.
         try
         {
             await producerStarted.Task.WaitAsync(deadline);
-            session.Stop(); // Same owner stop as leaving Settings.
+            if (cancelLifetime) lifetime.Cancel();
+            else session.Stop(); // Same owner stop as leaving Settings.
             Assert.Equal(SpeechPlaybackOutcome.StopUnconfirmed, await running.WaitAsync(deadline));
             Assert.False(session.IsActive);
             Assert.True(coordinator.IsBusy);
