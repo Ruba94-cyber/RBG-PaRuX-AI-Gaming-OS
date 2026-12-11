@@ -19,14 +19,14 @@ namespace PaRuX.Services
         private static readonly JsonSerializerOptions Json = new JsonSerializerOptions();
 
         /// <summary>
-        /// Returns true when saved settings changed (the caller saves). An unreadable snapshot changes nothing. A simulated TV (test seam)
+        /// Returns true when saved settings changed (the caller saves). An unreadable or partial snapshot changes nothing. A simulated TV (test seam)
         /// is reflected only in <paramref name="result"/> and in the in-memory routing target, never in what the owner saved.
         /// </summary>
         public static bool Apply(AppSettings data, GamingDisplaySnapshotDto? snapshot, ConsoleTvSimulation.Mode simulation,
             DateTime nowUtc, out ConsoleTvSyncResult? result)
         {
             result = null;
-            if (snapshot is not { Supported: true }) return false;
+            if (snapshot is not { Supported: true, InventoryIncomplete: false }) return false;
             string before = Fingerprint(data) + data.ConsoleTvsMigrated;
             ConsoleTvSyncResult real = ConsoleTvRegistry.Sync(data.ConsoleTvs, snapshot, data.ConsoleDisplays,
                 data.ConsoleTargetDisplayId, nowUtc, ConsoleTvSimulation.Mode.Off, migrateLegacy: !data.ConsoleTvsMigrated);
@@ -39,6 +39,22 @@ namespace PaRuX.Services
                 ? real
                 : ConsoleTvRegistry.Sync(data.ConsoleTvs, snapshot, data.ConsoleDisplays, data.ConsoleTargetDisplayId, nowUtc, simulation, migrateLegacy: false);
             return changed;
+        }
+
+        /// <summary>Apply a deliberate owner selection even if live topology is unavailable.
+        /// Never turn a remembered alias into a live routing target without complete topology.</summary>
+        public static void ApplyOwnerSelection(AppSettings data, GamingDisplaySnapshotDto? snapshot, DateTime nowUtc)
+        {
+            data.ConsoleTvsMigrated = true;
+            if (snapshot is { Supported: true, InventoryIncomplete: false })
+            {
+                Apply(data, snapshot, ConsoleTvSimulation.Mode.Off, nowUtc, out _);
+                return;
+            }
+
+            data.ConsoleTargetDisplayId = ConsoleTvRegistry.HasSelection(data.ConsoleTvs)
+                ? ConsoleTvRegistry.DisconnectedTargetPlaceholder
+                : string.Empty;
         }
 
         /// <summary>Reads the topology through <paramref name="provider"/> and applies it. Returns true when settings changed.</summary>

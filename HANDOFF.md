@@ -1,3 +1,8 @@
+## 2026-12-11 -- Preserve chosen Playnite TV settings across incomplete inventory
+
+Passive Windows refresh and startup migration wait for a complete display observation before updating saved TV assignments. Owner selection and clear still persist on an incomplete or unavailable list without inventing a live display alias. The manual Playnite path, hot-plug gate and two-complete-absence startup fallback are unchanged.
+Three new cases failed on baseline. All 42 directly compiled settings, startup and hot-plug checks, four source syntax parses and seven directly compiled plan contracts passed. Native WinUI, Playnite startup, physical TV connection and hot-plug behavior: NOT RUN.
+
 ## 2026-12-11 -- Treat missing backup restore receipts as unconfirmed
 
 Windows Settings distinguishes an interrupted send or unreadable completion receipt from a known failure. It instructs the owner to check current data and safety snapshots before retrying and does not claim that a snapshot exists. A recognized rollback, exact incomplete-snapshot refusal and verified completion retain their separate paths. No second request is sent automatically.

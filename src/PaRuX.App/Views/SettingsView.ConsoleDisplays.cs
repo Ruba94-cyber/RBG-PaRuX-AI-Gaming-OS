@@ -250,20 +250,19 @@ public sealed partial class SettingsView
     /// <summary>"Use the current monitor as TV": the primary connected monitor is remembered and selected. Nothing in Windows changes.</summary>
     private async void ConsoleDisplaysUseCurrent_Click(object sender, RoutedEventArgs e)
     {
-        GamingDisplaySnapshotDto? snapshot = _lastConsoleDisplaySnapshot is { Supported: true }
+        GamingDisplaySnapshotDto? snapshot = _lastConsoleDisplaySnapshot is { Supported: true, InventoryIncomplete: false }
             ? _lastConsoleDisplaySnapshot
             : await GamingCoreTopologyProvider.Provider.ReadAsync(default);
-        if (snapshot is not { Supported: true })
+        if (snapshot is not { Supported: true, InventoryIncomplete: false })
         {
             ConsoleDisplaysStatus.Text = TvT(
-                "Displays are unavailable, so the current monitor could not be identified. Nothing was changed.",
-                "Schermi non disponibili: il monitor attuale non è stato identificato. Nessuna modifica.");
+                "The display list is unavailable or incomplete, so the current monitor could not be identified. Nothing was changed.",
+                "L’elenco schermi non è disponibile o è incompleto: il monitor attuale non è stato identificato. Nessuna modifica.");
             return;
         }
         _lastConsoleDisplaySnapshot = snapshot;
         var data = SettingsStore.Current.Data;
         data.ConsoleTvs = ConsoleTvRegistry.SelectCurrentMonitor(data.ConsoleTvs, snapshot, DateTime.UtcNow);
-        data.ConsoleTvsMigrated = true;
         ApplyConsoleTvSelection(snapshot);
     }
 
@@ -272,7 +271,6 @@ public sealed partial class SettingsView
     {
         var data = SettingsStore.Current.Data;
         data.ConsoleTvs = ConsoleTvRegistry.Sanitize(data.ConsoleTvs).Select(t => { t.Selected = false; return t; }).ToList();
-        data.ConsoleTvsMigrated = true;
         ApplyConsoleTvSelection(_lastConsoleDisplaySnapshot);
     }
 
@@ -280,10 +278,7 @@ public sealed partial class SettingsView
     private void ApplyConsoleTvSelection(GamingDisplaySnapshotDto? snapshot)
     {
         var data = SettingsStore.Current.Data;
-        if (snapshot is { Supported: true })
-            ConsoleTvSettingsSync.Apply(data, snapshot, ConsoleTvSimulation.Mode.Off, DateTime.UtcNow, out _);
-        else if (!data.ConsoleTvs.Any(t => t.Selected))
-            data.ConsoleTargetDisplayId = string.Empty;
+        ConsoleTvSettingsSync.ApplyOwnerSelection(data, snapshot, DateTime.UtcNow);
         SettingsStore.Current.Save();
         RenderConsoleDisplays(snapshot);
     }
@@ -358,6 +353,8 @@ public sealed partial class SettingsView
             if (!reply.Succeeded || reply.Value is null || !reply.Value.Supported)
             {
                 // The remembered monitors can still be reviewed (and forgotten) without the live list.
+                _lastConsoleDisplaySnapshot = null;
+                _tvConnectionReadinessSnapshot = null;
                 RenderConsoleDisplays(null);
                 ConsoleDisplaysStatus.Text = TvT(
                     "Displays are unavailable. Check the local Core. Saved TV choices were not changed.",
@@ -376,9 +373,13 @@ public sealed partial class SettingsView
         catch (Exception)
         {
             if (version == _consoleDisplayRefreshVersion)
+            {
+                _lastConsoleDisplaySnapshot = null;
+                _tvConnectionReadinessSnapshot = null;
                 ConsoleDisplaysStatus.Text = TvT(
                     "Unable to read Windows displays. The saved assignment is unchanged.",
                     "Impossibile leggere gli schermi Windows. L'assegnazione salvata resta invariata.");
+            }
         }
         finally
         {
@@ -456,7 +457,9 @@ public sealed partial class SettingsView
                         "advanced-color-unknown" => TvT("Advanced Color, HDR unknown", "Colore avanzato, HDR non verificato"),
                         _ => TvT("HDR status unavailable", "Stato HDR non disponibile")
                     })
-                : TvT("Not connected · last seen ", "Non collegato · visto l'ultima volta il ") +
+                : (snapshot is { Supported: true, InventoryIncomplete: false }
+                    ? TvT("Not connected · last seen ", "Non collegato · visto l'ultima volta il ")
+                    : TvT("Connection not confirmed · last seen ", "Collegamento non confermato · visto l’ultima volta il ")) +
                     entry.LastSeenUtc.ToLocalTime().ToString("d", CultureInfo.CurrentUICulture);
             panel.Children.Add(new TextBlock { Text = entry.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = detail + (string.IsNullOrEmpty(entry.MonitorCode) ? "" : " · " + entry.MonitorCode), TextWrapping = TextWrapping.Wrap, Opacity = 0.85 });
@@ -494,9 +497,10 @@ public sealed partial class SettingsView
                 var data = SettingsStore.Current.Data;
                 if (data.ConsoleTvs.FirstOrDefault(t => string.Equals(t.StableId, stableId, StringComparison.OrdinalIgnoreCase))?.Selected == wantTv) return;
                 data.ConsoleTvs = ConsoleTvRegistry.SetSelected(data.ConsoleTvs, stableId, wantTv);
+                // Retire migration before yielding so a pending passive refresh cannot undo an explicit opt-out.
                 data.ConsoleTvsMigrated = true;
                 // Defer rebuilding the list until WinUI has finished raising SelectionChanged for the ComboBox being removed.
-                _dispatcher.TryEnqueue(() => ApplyConsoleTvSelection(snapshot));
+                _dispatcher.TryEnqueue(() => ApplyConsoleTvSelection(_lastConsoleDisplaySnapshot));
             };
             panel.Children.Add(roleBox);
 
@@ -506,8 +510,7 @@ public sealed partial class SettingsView
             {
                 var data = SettingsStore.Current.Data;
                 data.ConsoleTvs = ConsoleTvRegistry.Forget(data.ConsoleTvs, stableId);
-                data.ConsoleTvsMigrated = true;
-                ApplyConsoleTvSelection(snapshot);
+                ApplyConsoleTvSelection(_lastConsoleDisplaySnapshot);
             };
             panel.Children.Add(forget);
 

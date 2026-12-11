@@ -103,7 +103,7 @@ public sealed partial class MainWindow
         for (int probe = 0; probe < ConsoleStartupMaxProbes && !App.IsShuttingDown; probe++)
         {
             GamingDisplaySnapshotDto? snapshot = await GamingCoreTopologyProvider.Provider.ReadAsync(default);
-            if (snapshot is { Supported: true }) { RefreshTvSettingsFromSnapshot(snapshot); return; }
+            if (snapshot is { Supported: true, InventoryIncomplete: false }) { RefreshTvSettingsFromSnapshot(snapshot); return; }
             await Task.Delay(ConsoleStartupProbeInterval);
         }
     }
