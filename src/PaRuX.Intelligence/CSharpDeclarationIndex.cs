@@ -40,6 +40,7 @@ public static class CSharpDeclarationIndex
         List<UsingDirectiveSyntax>? usingAliases = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Parameter)>? primaryParameters = null;
         bool primaryParametersOverflow = false;
+        List<(TypeDeclarationSyntax Owner, ExplicitInterfaceSpecifierSyntax Scope, SyntaxToken Member, bool Indexer)>? explicitMembers = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -147,6 +148,17 @@ public static class CSharpDeclarationIndex
                 _ => default
             };
             if (identifier.RawKind == 0 || identifier.IsMissing || end <= declaration.SpanStart) continue;
+            ExplicitInterfaceSpecifierSyntax? interfaceScope = declaration switch
+            {
+                MethodDeclarationSyntax method => method.ExplicitInterfaceSpecifier,
+                PropertyDeclarationSyntax property => property.ExplicitInterfaceSpecifier,
+                IndexerDeclarationSyntax indexer => indexer.ExplicitInterfaceSpecifier,
+                EventDeclarationSyntax @event => @event.ExplicitInterfaceSpecifier,
+                _ => null
+            };
+            if (interfaceScope is not null && declaration.Parent is TypeDeclarationSyntax explicitOwner)
+                (explicitMembers ??= new()).Add((explicitOwner, interfaceScope, identifier, declaration is IndexerDeclarationSyntax));
+
             Add(identifier, Signature(declaration, end, redactMemberDetails: declaration is BasePropertyDeclarationSyntax),
                 declaration is IndexerDeclarationSyntax ? "this[]" : null);
             if (result.Count == MaxDeclarations) break;
@@ -323,6 +335,37 @@ public static class CSharpDeclarationIndex
                 if (result.Count == MaxDeclarations) break;
                 // This is a declared parameter, not a field, property or CALLS candidate.
                 if (counts[name] == 1) Add(parameter, label, name);
+            }
+        }
+        if (result.Count < MaxDeclarations && explicitMembers is not null)
+        {
+            const string prefix = "explicit interface ";
+            var locations = new List<(SyntaxToken Member, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var (owner, scope, member, indexer) in explicitMembers)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int remaining = MaxSignatureCharacters - prefix.Length - member.Span.Length - (indexer ? 4 : 2);
+                if (remaining <= 0 || scope.Name.Span.Length > remaining
+                    || !TryReadPrimaryOwner(owner, remaining, out var type)) continue;
+
+                string interfaceName = string.Concat(scope.Name.DescendantTokens().Select(token => token.ValueText));
+                string interfaceLabel = string.Concat(scope.Name.DescendantTokens().Select(token => token.Text));
+                string name = prefix + type.Name + "." + interfaceName + "." + (indexer ? "this[]" : member.ValueText);
+                string label = prefix + type.Label + "." + interfaceLabel + "." + (indexer ? "this[]" : member.Text);
+                if (name.Length > MaxSignatureCharacters || label.Length > MaxSignatureCharacters) continue;
+
+                locations.Add((member, name, label));
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+            }
+
+            // This supplementary syntax identity is for navigation only. Preserve
+            // older rows and omit overloads where the literal cannot choose a target.
+            foreach (var (member, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (counts[name] == 1) Add(member, label, name);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
