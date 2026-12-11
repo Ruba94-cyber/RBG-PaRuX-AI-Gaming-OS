@@ -853,10 +853,13 @@ public sealed class LocalAiProcessManager
 
             if (TryCaptureManagedPeer() is not { } expected) return false;
             Uri endpoint = new(CurrentMediaEndpointUrl + "/free");
+            bool IsCurrent() => !GamingActive
+                && Uri.TryCreate(CurrentMediaEndpointUrl + "/free", UriKind.Absolute, out Uri? current)
+                && endpoint == current && TryCaptureManagedPeer() == expected;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             using var client = new HttpClient(AttestedLoopbackHttp.CreateHandler(
-                server => server.Port == endpoint.Port && !GamingActive && TryCaptureManagedPeer() == expected
+                server => server.Port == endpoint.Port && IsCurrent()
                     ? new[] { expected } : Array.Empty<ExpectedPeerIdentity>(),
                 allowUnattestedWhenPlatformUnsupported: false,
                 connectedPeerCheck: ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy))
@@ -867,7 +870,10 @@ public sealed class LocalAiProcessManager
             };
             using HttpResponseMessage answer = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
                 .ConfigureAwait(false);
-            return answer.IsSuccessStatusCode;
+            return MediaIdleReleaseService.ConfirmCacheRequest(
+                answer.IsSuccessStatusCode, IsCurrent,
+                () => ManagedListenerOwnership.IsStrictlyOwnedBy(endpoint.Port, expected.ProcessId),
+                ct, timeout.Token);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException

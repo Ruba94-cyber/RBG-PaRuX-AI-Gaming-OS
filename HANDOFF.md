@@ -1,3 +1,8 @@
+## 2026-12-11 -- Confirm cache acknowledgements only for the current media process
+
+A successful response is no longer treated as evidence after the managed listener changes, Gaming starts, the endpoint changes, or the request expires. The final strict native owner check is bracketed by the exact process/endpoint fence. An acknowledged request no longer claims VRAM was freed. Dedicated assistant cleanup, authority and retry behavior are unchanged.
+The previous success-only predicate falsely confirmed a superseded listener in a fixture. Twenty-seven source-linked acknowledgement, timer, coordinator and cancellation cases, three source syntax parses and seven plan contracts passed. Actual ComfyUI HTTP, native TCP ownership, Gaming transitions and GPU memory recovery: NOT RUN.
+
 ## 2026-12-11 -- Explain missing local voice assets without retrying synthesis
 
 The Kokoro one-shot and resident worker emit an exact typed refusal for unavailable local assets. A verified refusal never triggers the one-shot fallback, and cancellation and Gaming fences remain authoritative; other worker failures retain the existing fallback. The standard preview shows a localized recovery hint rather than a playback error. No download, installation or activation.

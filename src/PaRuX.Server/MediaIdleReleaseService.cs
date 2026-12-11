@@ -83,6 +83,20 @@ public sealed class MediaIdleReleaseService
         }
     }
 
+    /// <summary>Acknowledge only a timely response for the still-owned listener; this is not a VRAM measurement.</summary>
+    internal static bool ConfirmCacheRequest(bool success, Func<bool> isCurrent, Func<bool> ownsPort,
+        CancellationToken caller, CancellationToken budget)
+    {
+        caller.ThrowIfCancellationRequested();
+        if (!success || budget.IsCancellationRequested || !isCurrent() || !ownsPort() || !isCurrent())
+        {
+            caller.ThrowIfCancellationRequested();
+            return false;
+        }
+        caller.ThrowIfCancellationRequested();
+        return !budget.IsCancellationRequested;
+    }
+
     public void CancelPending()
     {
         lock (_gate) CancelTimerUnderLock();
@@ -187,9 +201,9 @@ public sealed class MediaIdleReleaseService
                 return;
             }
 
-            string media = freed ? "ComfyUI unloaded its cached models and stays warm."
+            string media = freed ? "ComfyUI acknowledged the cache unload request; memory recovery is not measured."
                 : freeError is not null ? "ComfyUI cache release failed: " + freeError + "."
-                : "ComfyUI did not confirm cache release.";
+                : "The current ComfyUI listener did not confirm the cache unload request.";
             string assistant = assistantReleased switch
             {
                 true => " The media assistant was unloaded.",

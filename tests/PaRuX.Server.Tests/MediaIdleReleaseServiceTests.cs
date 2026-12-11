@@ -51,6 +51,33 @@ public sealed class MediaIdleReleaseServiceTests
         }
     }
 
+    [Theory]
+    [InlineData(true, true, true, true, true)]
+    [InlineData(false, true, true, true, false)]
+    [InlineData(true, false, true, true, false)]
+    [InlineData(true, true, false, true, false)]
+    [InlineData(true, true, true, false, false)]
+    public void Only_the_still_current_owned_listener_can_acknowledge_cache_release(
+        bool success, bool currentBefore, bool ownsPort, bool currentAfter, bool expected)
+    {
+        int currentReads = 0;
+        Assert.Equal(expected, MediaIdleReleaseService.ConfirmCacheRequest(
+            success, () => ++currentReads == 1 ? currentBefore : currentAfter,
+            () => ownsPort, default, default));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Expiry_during_listener_validation_is_unconfirmed_or_propagates_owner_cancellation(bool ownerCancels)
+    {
+        using var cts = new CancellationTokenSource();
+        bool Validate() => MediaIdleReleaseService.ConfirmCacheRequest(true, () => true,
+            () => { cts.Cancel(); return true; }, ownerCancels ? cts.Token : default, cts.Token);
+        if (ownerCancels) Assert.ThrowsAny<OperationCanceledException>(() => { Validate(); });
+        else Assert.False(Validate());
+    }
+
     [Fact]
     public async Task Idle_timer_fires_after_a_job_and_frees_exactly_once()
     {
@@ -64,6 +91,7 @@ public sealed class MediaIdleReleaseServiceTests
         MediaIdleReleaseService.IdleReleaseStatus observation = rig.Service.Snapshot();
         Assert.Equal("released", observation.State);
         Assert.True(observation.CachedModelsReleased);
+        Assert.Contains("memory recovery is not measured", observation.Message);
         Assert.Null(observation.AssistantUnloaded); // nothing was resident: not proof of an unload
         Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
     }
