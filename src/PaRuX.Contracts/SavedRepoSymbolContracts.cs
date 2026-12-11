@@ -59,7 +59,8 @@ public static class SavedRepoSymbolSearchPolicy
         while (!remaining.IsEmpty)
         {
             if (Rune.DecodeFromUtf16(remaining, out Rune rune, out int consumed) != System.Buffers.OperationStatus.Done
-                || Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format) return false;
+                || Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
+                    or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) return false;
             remaining = remaining[consumed..];
         }
         return true;
@@ -73,7 +74,6 @@ public static class SavedRepoSymbolSearchPolicy
             || captured.Symbols is not { Count: <= MaximumResults }
             || !captured.Symbols.Any(symbol => ReferenceEquals(symbol, row))
             || !IsSafeRelativePath(row.RelativePath)
-            || row.RelativePath.Contains('\u2028') || row.RelativePath.Contains('\u2029')
             || (captured.FileScope is not null && captured.FileScope != row.RelativePath)
             || row.IndexedLine is not (> 0 and <= MaximumIndexedLine)) return null;
 

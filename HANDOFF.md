@@ -1,3 +1,8 @@
+## 2026-12-11 -- Keep saved symbol review text on one line per value
+
+Saved symbol search and exact file outlines now use the same Unicode line-break refusal as indexed location copy. A provider row cannot split its symbol name or relative path onto an extra line; ordinary non-ASCII names stay literal. This changes neither declaration projection nor any file-opening authority.
+Two separator fixtures failed before the change. Fourteen directly compiled query, receipt and location-copy checks, two source syntax parses and seven directly compiled plan contracts passed. Native WinUI, LSP and editor interaction: NOT RUN.
+
 ## 2026-12-11 -- Add an open-only filter to published coding findings
 
 The coding review card can now hide settled findings without changing the saved review. It can combine open-only and the existing file filter across all pages; toggling resets pagination, while a review-only refresh retains the choice for the same card. Apply, Undo, file access and findings state are untouched.

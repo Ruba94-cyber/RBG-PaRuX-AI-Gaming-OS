@@ -52,5 +52,37 @@ public sealed class SavedRepoSymbolLocationCopyTests
         Assert.Null(SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(visible, visible, row));
     }
 
+    [Theory]
+    [InlineData("\u2028")]
+    [InlineData("\u2029")]
+    public void Unicode_line_breaks_are_not_admitted_as_saved_query_name_or_file_text(string separator)
+    {
+        const string key = "fixture";
+        string scope = SavedRepoSymbolSearchPolicy.ScopeTag(key);
+        string name = "Sample" + separator + "Other";
+        string path = "src/first" + separator + "second.cs";
+        Assert.Null(SavedRepoSymbolSearchPolicy.NormalizeQuery(name));
+        Assert.False(SavedRepoSymbolSearchPolicy.IsSafeName(name));
+        Assert.False(SavedRepoSymbolSearchPolicy.IsExactFileOutline(string.Empty, path));
+        var ambiguousName = new SavedRepoSymbolSearchResult(scope, "indexed", [new(name, "src/a.cs", 1)], false);
+        var ambiguousPath = new SavedRepoSymbolSearchResult(scope, "indexed", [new("Sample", path, 1)], false);
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(ambiguousName, key, "Sample"));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(ambiguousPath, key, "Sample"));
+    }
+
+    [Fact]
+    public void Non_ascii_single_line_symbols_still_confirm_without_normalization()
+    {
+        const string name = "Prüfen Résumé";
+        const string path = "utf8/漢字.cs";
+        const string key = "fixture";
+        var row = new SavedRepoSymbol(name, path, 7);
+        var visible = new SavedRepoSymbolSearchResult(SavedRepoSymbolSearchPolicy.ScopeTag(key),
+            "indexed", [row], false, path);
+        Assert.Equal(name, SavedRepoSymbolSearchPolicy.NormalizeQuery(name));
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(visible, key, string.Empty, path));
+        Assert.Equal(path + ":7", SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(visible, visible, row));
+    }
+
     private static SavedRepoSymbolSearchResult Result(SavedRepoSymbol row) => new("scope", "indexed", [row], false);
 }
