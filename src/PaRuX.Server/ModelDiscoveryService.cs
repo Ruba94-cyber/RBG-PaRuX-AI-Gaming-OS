@@ -105,6 +105,11 @@ internal sealed class ModelDiscoveryService
                 var nextCandidates = new Dictionary<string, ModelDiscoveryCandidate>(StringComparer.Ordinal);
                 foreach (ModelDiscoveryCandidate candidate in discovered)
                 {
+                    // An adapter response is not authority to replace anything outside
+                    // the explicit repository scope reviewed by the owner.
+                    if (candidate is null || explicitRepositoryIds is not null
+                        && !explicitRepositoryIds.Contains(candidate.RepoId, StringComparer.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Discovery returned a Candidate outside the requested repository scope.");
                     // Validate provider output before changing the persisted good catalog.
                     // Notification state belongs to Core, not to remote publisher metadata.
                     candidate.NoticePending = false;

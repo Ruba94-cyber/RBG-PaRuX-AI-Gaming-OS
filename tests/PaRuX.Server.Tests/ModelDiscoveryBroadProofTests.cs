@@ -60,6 +60,42 @@ public sealed class ModelDiscoveryBroadProofTests
         Assert.Empty(Assert.Single(fixture.Catalog.Candidates, c => c.RepoId == "fixture/first").DiscoveryCohorts);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Out_of_scope_explicit_response_cannot_replace_the_catalogue(bool mixWithRequested)
+    {
+        using var fixture = new Fixture();
+        await fixture.Broad();
+        ModelDiscoveryCatalog before = fixture.Catalog;
+        fixture.Provider.ForeignExplicitRepo = "fixture/second";
+        fixture.Provider.IncludeRequestedWhenForeign = mixWithRequested;
+        ModelDiscoveryRefreshResult result = await fixture.RequestExact("fixture/first");
+
+        Assert.Equal("failed", result.Outcome);
+        Assert.Equal("invalid_feed", result.ErrorCode);
+        ModelDiscoveryCatalog retained = fixture.Catalog;
+        Assert.Equal(before.LastSuccessUtc, retained.LastSuccessUtc);
+        Assert.Equal(before.LastBroadSuccessUtc, retained.LastBroadSuccessUtc);
+        Assert.False(retained.BroadRefreshFailed);
+        Assert.Equal(before.Candidates.Select(c => (c.Key, c.LastSeenUtc, c.Disposition)),
+            retained.Candidates.Select(c => (c.Key, c.LastSeenUtc, c.Disposition)));
+        Assert.All(retained.Candidates, c => Assert.Contains("trending", c.DiscoveryCohorts));
+    }
+
+    [Fact]
+    public async Task Explicit_refresh_accepts_repository_case_normalization_without_renewing_trending()
+    {
+        using var fixture = new Fixture();
+        await fixture.Broad();
+        fixture.Provider.ForeignExplicitRepo = "fixture/first";
+        await fixture.Exact("FIXTURE/FIRST");
+
+        var exact = Assert.Single(fixture.Catalog.Candidates, c => c.RepoId == "fixture/first");
+        Assert.Empty(exact.DiscoveryCohorts);
+        Assert.NotNull(fixture.Capture(["fixture/second"]));
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-trending-proof-" + Guid.NewGuid().ToString("N"));
@@ -93,9 +129,15 @@ public sealed class ModelDiscoveryBroadProofTests
 
         internal async Task Exact(string repo)
         {
+            Assert.Equal("refreshed", (await RequestExact(repo)).Outcome);
+        }
+
+        internal async Task<ModelDiscoveryRefreshResult> RequestExact(string repo)
+        {
             var request = new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = [repo] };
-            Assert.Equal("refreshed", (await _service.RefreshExplicitAsync(request, CancellationToken.None)).Outcome);
+            ModelDiscoveryRefreshResult result = await _service.RefreshExplicitAsync(request, CancellationToken.None);
             _now += TimeSpan.FromMinutes(6);
+            return result;
         }
 
         internal CandidateTrendingShortlist? Capture(string[]? repositories = null, DateTime? now = null)
@@ -128,6 +170,8 @@ public sealed class ModelDiscoveryBroadProofTests
     private sealed class ProviderFixture : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
     {
         internal bool BroadFails { get; set; }
+        internal string? ForeignExplicitRepo { get; set; }
+        internal bool IncludeRequestedWhenForeign { get; set; }
 
         public Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverAsync(CancellationToken cancellationToken) =>
             BroadFails
@@ -136,6 +180,10 @@ public sealed class ModelDiscoveryBroadProofTests
 
         public Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverExplicitAsync(
             IReadOnlyList<string> repositoryIds, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<ModelDiscoveryCandidate>>(repositoryIds.Select(Row).ToArray());
+            Task.FromResult<IReadOnlyList<ModelDiscoveryCandidate>>(ForeignExplicitRepo is not { } foreign
+                ? repositoryIds.Select(Row).ToArray()
+                : IncludeRequestedWhenForeign
+                    ? [.. repositoryIds.Select(Row), Row(foreign)]
+                    : [Row(foreign)]);
     }
 }

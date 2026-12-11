@@ -1,3 +1,8 @@
+## 2026-12-11 -- Keep explicit discovery responses within the reviewed repositories
+
+This commit (base `af33ac1`) adds a Core scope guard before applying any explicit adapter response. An unrelated returned row rejects the entire batch, leaving the previously observed candidates and broad receipt intact. Same-repository canonical case normalization is accepted.
+One direct old-source failure reproduced the incorrect success; seven named isolated C# tests, two syntax parses and seven plan contracts passed. No provider requests, native WinUI, downloads or actual model runs.
+
 ## 2026-12-11 -- Keep stale publisher rows out of current starter model cards
 
 This commit (base `126a318`) validates the advice catalogue time and each online starter row’s own UTC and affirmative public evidence. Settings no longer presents an invalid timestamp as an update. Dated offline cached rows and first-offline examples remain distinct; no download or route changes.
