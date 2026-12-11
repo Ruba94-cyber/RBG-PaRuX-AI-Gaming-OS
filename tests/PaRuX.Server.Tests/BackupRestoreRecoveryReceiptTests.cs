@@ -83,6 +83,42 @@ public sealed class BackupRestoreRecoveryReceiptTests
         Assert.DoesNotContain("private-root", decision.Body);
     }
 
+    [Theory]
+    [InlineData("pass", false, 3)]
+    [InlineData("exception", false, 3)]
+    [InlineData("exception", true, 3)]
+    [InlineData("cancel", false, 1)]
+    [InlineData("detach", true, 1)]
+    [InlineData("detached", false, 0)]
+    public async Task Confirmed_restore_keeps_receipt_when_local_view_refresh_is_unavailable(
+        string mode, bool italian, int expectedRefreshes)
+    {
+        var evidence = Read(JsonSerializer.Serialize(PrivatePrefix + Archive), """["memory.db"]""");
+        var confirmed = BackupRestoreDecisionPresenter.PresentConfirmedRestore(evidence);
+        bool attached = mode != "detached";
+        int attempts = 0;
+        Task First()
+        {
+            attempts++;
+            if (mode == "exception") throw new InvalidOperationException(PrivatePrefix);
+            if (mode == "cancel") return Task.FromCanceled(new CancellationToken(true));
+            if (mode == "detach") attached = false;
+            return Task.CompletedTask;
+        }
+        Task Next() { attempts++; return Task.CompletedTask; }
+        var decision = await BackupRestoreDecisionPresenter.RefreshAfterConfirmedRestoreAsync(
+            confirmed, () => attached, First, Next, Next, italian);
+
+        Assert.Equal(expectedRefreshes, attempts);
+        Assert.StartsWith(confirmed.Body, decision.Body);
+        Assert.Contains(Archive, decision.Body);
+        Assert.Contains("snapshot is partial", decision.Body);
+        Assert.DoesNotContain(PrivatePrefix, decision.Body);
+        Assert.False(decision.IsPrimaryDestructive);
+        if (mode == "pass") Assert.Same(confirmed, decision);
+        else Assert.Contains(italian ? "senza reimportare" : "without re-importing", decision.Body);
+    }
+
     private static BackupImportResponsePolicy.RestoreSuccessEvidence Read(string? path, string? stores, string? ignored = null)
     {
         string json = JsonSerializer.Serialize(new { Success = true, Restored = new BackupContents() },

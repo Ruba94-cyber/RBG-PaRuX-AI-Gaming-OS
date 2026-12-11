@@ -1,3 +1,8 @@
+## 2026-12-11 -- Preserve confirmed backup restoration when only the view refresh fails
+
+This commit (base `c96af13`) preserves exact confirmed Core restore evidence independently of subsequent view reloads. Reads use current committed settings and do not persist a fallback backup; a retired view or cancelled refresh cannot make the import appear failed. Safe guidance says restart without re-importing. Existing import confirmation, rollback reporting and authority remain unchanged.
+Six inert refresh callback cases, three existing receipt regressions, four source syntax parses and seven plan contracts passed. Actual backup, Core HTTP, Windows UI and rollback: NOT RUN.
+
 ## 2026-12-11 -- Protect a cancelled training job from late recovery and duplicate starts
 
 This commit (base `2fb651b`) fences one exact training executor, pending recovery and owner cancellation. A duplicate cannot prepare or clear the active process, and process publication shares the short final exclusion with Cancel. Per-entry durable update attempts are ordered separately from state locking. This does not certify crash recovery across OS process start or enable direct GGUF training.

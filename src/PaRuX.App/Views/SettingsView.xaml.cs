@@ -88,6 +88,7 @@ namespace PaRuX.Views
             };
             Unloaded += (_, _) =>
             {
+                _backupRestoreViewRevision++;
                 UnsubscribeFromTvConnectionObservation();
                 ResetVoicePreview();
                 _sttVerification?.Cancel();
@@ -780,16 +781,21 @@ namespace PaRuX.Views
         // RAG (server-owned - see RagClient)
         // ------------------------------------------------------------------
 
-        private async Task RefreshRagSourcesAsync()
+        private async Task RefreshRagSourcesAsync(Func<bool>? restoreViewIsCurrent = null)
         {
-            if (RagSourcesList == null) return;
+            if (RagSourcesList == null)
+            {
+                if (restoreViewIsCurrent != null) throw new InvalidOperationException("Folder view is unavailable.");
+                return;
+            }
             List<RagSourceDto> sources;
             try { sources = await RagClient.Current.ListSourcesAsync(CancellationToken.None); }
-            catch (Exception ex) { Log.Write("RefreshRagSourcesAsync failed: " + ex.Message); return; }
+            catch (Exception ex) when (restoreViewIsCurrent == null) { Log.Write("RefreshRagSourcesAsync failed: " + ex.Message); return; }
 
+            if (restoreViewIsCurrent?.Invoke() == false) throw new OperationCanceledException();
             RagSourcesList.Children.Clear();
             _knowledgeRows.Clear();
-            _ = EnsureKnowledgeSettingsPanelAsync();
+            if (restoreViewIsCurrent == null) _ = EnsureKnowledgeSettingsPanelAsync();
             if (sources.Count == 0)
             {
                 var empty = new TextBlock { Text = T("No folders indexed yet.", "Nessuna cartella ancora indicizzata.") };
@@ -1062,13 +1068,18 @@ namespace PaRuX.Views
         // Memory (server-owned - see MemoryClient)
         // ------------------------------------------------------------------
 
-        private async Task RefreshMemoryListAsync(string? filter = null)
+        private async Task RefreshMemoryListAsync(string? filter = null, Func<bool>? restoreViewIsCurrent = null)
         {
-            if (MemoryList == null) return;
+            if (MemoryList == null)
+            {
+                if (restoreViewIsCurrent != null) throw new InvalidOperationException("Memory view is unavailable.");
+                return;
+            }
             List<MemoryEntryDto> entries;
             try { entries = await MemoryClient.Current.ListAsync(CancellationToken.None); }
-            catch (Exception ex) { Log.Write("RefreshMemoryListAsync failed: " + ex.Message); return; }
+            catch (Exception ex) when (restoreViewIsCurrent == null) { Log.Write("RefreshMemoryListAsync failed: " + ex.Message); return; }
 
+            if (restoreViewIsCurrent?.Invoke() == false) throw new OperationCanceledException();
             if (!string.IsNullOrWhiteSpace(filter))
                 entries = entries.FindAll(m => m.Content.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0);
 
@@ -1379,8 +1390,15 @@ namespace PaRuX.Views
             }
         }
 
+        private int _backupRestoreViewRevision;
+
         private async void ImportBackup_Click(object sender, RoutedEventArgs e)
         {
+            XamlRoot? origin = XamlRoot;
+            int revision = _backupRestoreViewRevision;
+            bool IsCurrent() => origin != null && IsLoaded && ReferenceEquals(XamlRoot, origin)
+                && revision == _backupRestoreViewRevision;
+            BackupImportResponsePolicy.RestoreSuccessEvidence result;
             try
             {
                 var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
@@ -1394,7 +1412,6 @@ namespace PaRuX.Views
 
                 ShowBackupStatus("Restoring…");
                 byte[] zip = (await Windows.Storage.FileIO.ReadBufferAsync(file)).ToArray();
-                BackupImportResponsePolicy.RestoreSuccessEvidence result;
                 try
                 {
                     result = await BackupClient.Current.ImportWithReceiptAsync(zip, CancellationToken.None);
@@ -1413,17 +1430,6 @@ namespace PaRuX.Views
                     result = await BackupClient.Current.ImportWithReceiptAsync(zip, CancellationToken.None, allowIncompleteRollbackSnapshot: true);
                 }
 
-                var successOutcome = BackupRestoreDecisionPresenter.PresentConfirmedRestore(result);
-                ShowBackupStatus(successOutcome.Body);
-                await ShowBackupDialogAsync(successOutcome);
-
-                // Conversation history and settings were just overwritten on disk out from under
-                // this running process - refresh what we can live rather than leaving stale state
-                // silently displayed until the next restart.
-                SettingsStore.Current.Load();
-                LoadFromSettings();
-                await RefreshMemoryListAsync();
-                await RefreshRagSourcesAsync();
             }
             catch (Exception ex)
             {
@@ -1431,6 +1437,35 @@ namespace PaRuX.Views
                 var failOutcome = BackupRestoreDecisionPresenter.ForRestoreFailure(ex.Message);
                 ShowBackupStatus(failOutcome.Body);
                 await ShowBackupDialogAsync(failOutcome);
+                return;
+            }
+
+            // Core success is final for this operation: stale view state is neither a failed
+            // restore nor a reason to re-import. Keep the receipt even if presentation fails.
+            if (!IsCurrent()) return;
+            var confirmed = BackupRestoreDecisionPresenter.PresentConfirmedRestore(result);
+            try
+            {
+                ShowBackupStatus(confirmed.Body);
+                var presentation = await BackupRestoreDecisionPresenter.RefreshAfterConfirmedRestoreAsync(
+                    confirmed, IsCurrent,
+                    () =>
+                    {
+                        if (!SettingsStore.Current.ReloadPrimaryAfterRestore())
+                            throw new InvalidOperationException("The current settings file could not be reloaded.");
+                        LoadFromSettings();
+                        return Task.CompletedTask;
+                    },
+                    () => RefreshMemoryListAsync(restoreViewIsCurrent: IsCurrent),
+                    () => RefreshRagSourcesAsync(restoreViewIsCurrent: IsCurrent),
+                    UiText.IsItalian);
+                if (!IsCurrent()) return;
+                ShowBackupStatus(presentation.Body);
+                await ShowBackupDialogAsync(presentation);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Log.Write("Confirmed backup restore presentation unavailable: " + ex.GetType().Name);
             }
         }
 

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services
@@ -120,6 +122,29 @@ namespace PaRuX.Services
                 Body = decision.Body + $"\n\nReported pre-restore safety archive: \"{snapshot.ArchiveName}\"."
                     + coverage + " For manual recovery, look in the backups folder inside the PaRuX data folder."
                     + " Check that the archive is still available before relying on it."
+            };
+        }
+
+        // Do not re-enter the import failure path once Core has returned an exact success receipt.
+        // Each existing refresh is tried at most once, and a retired view receives no further refreshes.
+        internal static async Task<BackupDialogDecision> RefreshAfterConfirmedRestoreAsync(
+            BackupDialogDecision confirmed, Func<bool> isCurrent, Func<Task> settings, Func<Task> memory,
+            Func<Task> folders, bool italian)
+        {
+            bool stale = false;
+            foreach (Func<Task> refresh in new[] { settings, memory, folders })
+            {
+                if (!isCurrent()) { stale = true; break; }
+                try { await refresh(); }
+                catch (OperationCanceledException) { stale = true; break; }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { stale = true; }
+            }
+            if (!isCurrent()) stale = true;
+            return !stale ? confirmed : confirmed with
+            {
+                Body = confirmed.Body + "\n\n" + (italian
+                    ? "Il ripristino è riuscito, ma i dati visualizzati potrebbero non essere aggiornati. Riavvia PaRuX senza reimportare il backup."
+                    : "Restore succeeded, but the displayed data may be stale. Restart PaRuX without re-importing the backup.")
             };
         }
 

@@ -51,6 +51,15 @@ namespace PaRuX.Services
             }
         }
 
+        // Core already committed the restored settings. Refresh only from the current file:
+        // falling back to the previous .bak here could persist stale settings over that restore.
+        internal bool ReloadPrimaryAfterRestore()
+        {
+            if (!TryLoad(AppPaths.SettingsFile, out AppSettings? loaded, reportDetails: false)) return false;
+            Data = loaded;
+            return true;
+        }
+
         public void Save() => TrySave(notifyOnFailure: true);
 
         internal bool TrySave() => TrySave(notifyOnFailure: false);
@@ -140,7 +149,7 @@ namespace PaRuX.Services
             }
         }
 
-        private static bool TryLoad(string path, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out AppSettings? settings)
+        private static bool TryLoad(string path, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out AppSettings? settings, bool reportDetails = true)
         {
             settings = null;
             if (!File.Exists(path)) return false;
@@ -151,7 +160,7 @@ namespace PaRuX.Services
             }
             catch (Exception ex)
             {
-                Log.Write("SettingsStore could not read " + Path.GetFileName(path) + ": " + ex.Message);
+                if (reportDetails) Log.Write("SettingsStore could not read " + Path.GetFileName(path) + ": " + ex.Message);
                 return false;
             }
         }
