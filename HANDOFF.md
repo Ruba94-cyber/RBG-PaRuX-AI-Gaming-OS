@@ -1,3 +1,8 @@
+## 2026-12-11 -- Fit media discovery controls in narrow Model Hub layouts
+
+Media search uses the shared measured details/action panel rather than a fixed-width field and horizontal row. Refresh keeps its status underneath and both action labels may wrap. Existing control identities, request admission and search/refresh actions are preserved.
+Twelve directly compiled layout and source-wiring checks, two source syntax parses and seven directly compiled plan contracts passed. Native Windows, DPI 100/125/150 percent, keyboard focus and real discovery: NOT RUN.
+
 ## 2026-12-11 -- Keep saved symbol review text on one line per value
 
 Saved symbol search and exact file outlines now use the same Unicode line-break refusal as indexed location copy. A provider row cannot split its symbol name or relative path onto an extra line; ordinary non-ASCII names stay literal. This changes neither declaration projection nor any file-opening authority.

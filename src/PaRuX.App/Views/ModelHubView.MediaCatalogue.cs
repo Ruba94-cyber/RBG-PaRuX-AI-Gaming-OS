@@ -105,8 +105,8 @@ namespace PaRuX.Views
             }
 
             // Discovery: the user decides when to look on Hugging Face; this only lists models and never downloads one.
-            var discoveryRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 8, 0, 0) };
-            var refresh = new Button { Content = T("Refresh from Hugging Face", "Aggiorna da Hugging Face") };
+            var discoveryRow = new StackPanel { Spacing = 6, Margin = new Thickness(0, 8, 0, 0) };
+            var refresh = new Button { Content = WrappedCardActionLabel(T("Refresh from Hugging Face", "Aggiorna da Hugging Face")) };
             AutomationProperties.SetName(refresh, T("Refresh media models from Hugging Face", "Aggiorna i modelli multimediali da Hugging Face"));
             AutomationProperties.SetAutomationId(refresh, "ModelHub_MediaDiscoveryRefresh");
             var refreshLine = new TextBlock
@@ -120,16 +120,18 @@ namespace PaRuX.Views
             discoveryRow.Children.Add(refreshLine);
             _media.Children.Add(discoveryRow);
 
-            var searchRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
-            var searchBox = new TextBox { PlaceholderText = T("Search media checkpoints on Hugging Face", "Cerca checkpoint multimediali su Hugging Face"), Width = 320, Text = _mediaSearchQuery };
+            var searchBox = new TextBox { PlaceholderText = T("Search media checkpoints on Hugging Face", "Cerca checkpoint multimediali su Hugging Face"), HorizontalAlignment = HorizontalAlignment.Stretch, Text = _mediaSearchQuery };
             AutomationProperties.SetAutomationId(searchBox, "ModelHub_MediaDiscovery_Search");
-            var searchButton = new Button { Content = T("Search", "Cerca"), IsEnabled = !_mediaSearching };
+            string searchLabel = T("Search", "Cerca");
+            var searchButton = new Button { Content = WrappedCardActionLabel(searchLabel), IsEnabled = !_mediaSearching };
+            AutomationProperties.SetName(searchButton, searchLabel);
             AutomationProperties.SetAutomationId(searchButton, "ModelHub_MediaDiscovery_Search_Button");
             _mediaSearchButton = searchButton;
             searchButton.Click += async (_, _) => await SearchMediaDiscoveryAsync(searchBox.Text, searchButton);
-            searchRow.Children.Add(searchBox);
-            searchRow.Children.Add(searchButton);
-            _media.Children.Add(searchRow);
+            _media.Children.Add(new DiscoverCardPanel(searchBox, searchButton)
+            {
+                Margin = new Thickness(0, 6, 0, 0)
+            });
             _mediaSearchStatusLine = new TextBlock
             {
                 Text = _mediaSearchFeedback,

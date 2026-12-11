@@ -47,4 +47,25 @@ public sealed class DiscoverCardLayoutTests
         Assert.DoesNotContain(".Focus(", measure);
         Assert.DoesNotContain("RasterizationScale", measure);
     }
+    [Fact]
+    public void Media_search_reuses_the_measured_layout_without_changing_the_action()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.MediaCatalogue.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("var discoveryRow =", StringComparison.Ordinal);
+        int end = view.IndexOf("_mediaSearchStatusLine = new TextBlock", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string controls = view[start..end];
+        Assert.Contains("new DiscoverCardPanel(searchBox, searchButton)", controls);
+        Assert.Contains("Content = WrappedCardActionLabel", controls);
+        Assert.Contains("await SearchMediaDiscoveryAsync(searchBox.Text, searchButton)", controls);
+        Assert.Contains("await RefreshMediaDiscoveryAsync(refresh, refreshLine)", controls);
+        Assert.Contains("ModelHub_MediaDiscovery_Search_Button", controls);
+        Assert.DoesNotContain("Width = 320", controls);
+        Assert.DoesNotContain("Orientation = Orientation.Horizontal", controls);
+    }
 }
