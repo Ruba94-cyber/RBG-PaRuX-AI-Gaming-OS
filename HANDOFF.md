@@ -1,3 +1,8 @@
+## 2026-12-11 -- Rotate and scale a GLB copy around its model center
+
+The Chat GLB editor can use the center of the indexed geometry instead of the world origin. Offsets apply afterward and ground mode stays separate. The source and its binary geometry are preserved, the topology is rechecked, and the existing preview receipt guards the separate save.
+All 19 directly compiled real GLB geometry, indexed bounds and placement checks passed, covering an off-origin model, an unreferenced outlier, cancellation and incompatible inputs. Three source syntax parses and seven directly compiled plan contracts passed. Native WinUI/preview/save and independent real-file validation: NOT RUN.
+
 ## 2026-12-11 -- Select the exact named historical MSI migration baseline
 
 The two offline Windows evidence collectors now accept the named v4.10.0 baseline instead of manually entered previous identity, binding the reported MSI digest, byte length and ProductVersion to the documented artifact. Other comparison modes remain explicit. This is report validation, not trust in a package or native acceptance.

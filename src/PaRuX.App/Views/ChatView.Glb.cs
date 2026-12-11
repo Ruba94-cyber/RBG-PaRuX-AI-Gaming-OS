@@ -138,7 +138,7 @@ public sealed partial class ChatView
             halfTurnX.Click += (_, _) => { if (!closed && !busy && StillHere() && session.CanSaveGlbCopy(owner)) pitch.Value = LocalGlbOrientation.MaximumAngleDegrees; };
             var roll = new Slider { Header = T("Model roll around Z (degrees)", "Rotazione modello attorno a Z (gradi)"), Minimum = -180, Maximum = 180, StepFrequency = 5 };
             var scale = new Slider { Minimum = LocalGlbOrientation.MinimumScalePercent, Maximum = LocalGlbOrientation.MaximumScalePercent,
-                Value = 100, StepFrequency = 5, Header = ScaleLabel(100) };
+                Value = 100, StepFrequency = 5, Header = T("Model scale from origin: 100%", "Scala del modello dall’origine: 100%") };
             AutomationProperties.SetAutomationId(scale, "Chat_GLB_ModelScale_Percent");
             var separateAxes = new CheckBox { Content = T("Scale X, Y and Z separately before rotation",
                 "Ridimensiona X, Y e Z separatamente prima della rotazione") };
@@ -149,6 +149,14 @@ public sealed partial class ChatView
             bool axesInitialized = false;
             var ground = new CheckBox { Content = T("Place on the ground plane (Y = 0)", "Appoggia sul piano a terra (Y = 0)") };
             AutomationProperties.SetAutomationId(ground, "Chat_GLB_GroundModel");
+            var boundsPivot = new CheckBox
+            {
+                Content = T("Rotate and resize around the model’s bounds center",
+                    "Ruota e ridimensiona attorno al centro dell’ingombro")
+            };
+            AutomationProperties.SetAutomationId(boundsPivot, "Chat_GLB_BoundsPivot");
+            AutomationProperties.SetHelpText(boundsPivot, T("Use the center of the visible geometry as the pivot instead of the world origin. Unavailable with ground placement.",
+                "Usa il centro della geometria visibile come perno anziché l’origine. Non disponibile insieme all’appoggio a terra."));
             var keepGroundXZ = new CheckBox
             {
                 Content = T("Keep X and Z positions instead of centering",
@@ -175,7 +183,7 @@ public sealed partial class ChatView
             content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch);
             content.Children.Add(halfTurnX); content.Children.Add(roll); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
-            content.Children.Add(ground); content.Children.Add(keepGroundXZ); content.Children.Add(displacement); content.Children.Add(review);
+            content.Children.Add(boundsPivot); content.Children.Add(ground); content.Children.Add(keepGroundXZ); content.Children.Add(displacement); content.Children.Add(review);
             foreach (TextBox axis in new[] { xOffset, yOffset, zOffset })
                 axis.TextChanged += (_, _) => Invalidate();
             separateAxes.Checked += (_, _) => ScaleModeChanged();
@@ -195,6 +203,8 @@ public sealed partial class ChatView
             ground.Unchecked += (_, _) => GroundModeChanged();
             keepGroundXZ.Checked += (_, _) => Invalidate();
             keepGroundXZ.Unchecked += (_, _) => Invalidate();
+            boundsPivot.Checked += (_, _) => PivotModeChanged();
+            boundsPivot.Unchecked += (_, _) => PivotModeChanged();
             scale.ValueChanged += (_, _) =>
             {
                 scale.Header = ScaleLabel((int)scale.Value);
@@ -207,11 +217,12 @@ public sealed partial class ChatView
                 LocalGlbScalePercent percent = ReadScale();
                 bool groundRequested = ground.IsChecked == true;
                 bool keepXZRequested = KeepGroundXZ();
+                bool useBoundsPivot = UsesBoundsPivot();
                 if (!TryOffset(out LocalGlbOffset offset) || !HasChanges()) return;
                 bool InputsStillMatch() =>
                     !((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r
                         || ReadScale() != percent || (ground.IsChecked == true) != groundRequested
-                        || KeepGroundXZ() != keepXZRequested
+                        || KeepGroundXZ() != keepXZRequested || UsesBoundsPivot() != useBoundsPivot
                         || !TryOffset(out LocalGlbOffset currentOffset) || currentOffset != offset);
                 busy = true;
                 review.IsEnabled = false;
@@ -225,7 +236,7 @@ public sealed partial class ChatView
                     (byte[] newBytes, PrintableStlViewport scene, LocalGlbPlacement placement) = await Task.Run(() =>
                     {
                         byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent, r, editToken, groundRequested,
-                            offset, out LocalGlbPlacement bounds, keepGroundXZ: keepXZRequested);
+                            offset, out LocalGlbPlacement bounds, keepGroundXZ: keepXZRequested, useBoundsPivot: useBoundsPivot);
                         editToken.ThrowIfCancellationRequested();
                         return (result, LocalGlbPreview.Read(result), bounds);
                     }, editToken);
@@ -269,7 +280,9 @@ public sealed partial class ChatView
                     }
                 }
             };
-            string ScaleLabel(int percent) => T($"Model scale from origin: {percent}%", $"Scala del modello dall’origine: {percent}%");
+            string ScaleLabel(int percent) => UsesBoundsPivot()
+                ? T($"Model scale from bounds center: {percent}%", $"Scala del modello dal centro dell’ingombro: {percent}%")
+                : T($"Model scale from origin: {percent}%", $"Scala del modello dall’origine: {percent}%");
             Slider AxisScale(string axis)
             {
                 var slider = new Slider { Minimum = LocalGlbOrientation.MinimumScalePercent,
@@ -310,16 +323,25 @@ public sealed partial class ChatView
             }
 
             bool KeepGroundXZ() => ground.IsChecked == true && keepGroundXZ.IsChecked == true;
+            bool UsesBoundsPivot() => ground.IsChecked != true && boundsPivot.IsChecked == true;
+
+            void PivotModeChanged()
+            {
+                scale.Header = ScaleLabel((int)scale.Value);
+                Invalidate();
+            }
 
             void GroundModeChanged()
             {
                 keepGroundXZ.IsEnabled = !busy && ground.IsChecked == true;
-                Invalidate();
+                boundsPivot.IsEnabled = !busy && ground.IsChecked != true;
+                PivotModeChanged();
             }
 
             void SetEditControlsEnabled(bool enabled)
             {
                 keepGroundXZ.IsEnabled = enabled && ground.IsChecked == true;
+                boundsPivot.IsEnabled = enabled && ground.IsChecked != true;
                 yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = halfTurnX.IsEnabled = scale.IsEnabled = ground.IsEnabled =
                     separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled =
                     xOffset.IsEnabled = yOffset.IsEnabled = zOffset.IsEnabled = enabled;

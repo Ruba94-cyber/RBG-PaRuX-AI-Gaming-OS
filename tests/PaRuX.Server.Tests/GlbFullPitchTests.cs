@@ -98,9 +98,48 @@ public sealed class GlbFullPitchTests
             default, true, default, out _, keepGroundXZ: true));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Off_origin_pivot_preserves_indexed_center_geometry_and_binary(bool unreferencedOutlier)
+    {
+        byte[] source = Triangle(unreferencedOutlier), snapshot = source.ToArray();
+        var offset = new LocalGlbOffset(125, -125, 125);
+        byte[] output = LocalGlbOrientation.TransformCopy(source, 0, 90, new(175, 75, 125), 0, default,
+            false, offset, out var bounds, useBoundsPivot: true);
+        var before = LocalGlbPreview.ReadMesh(source);
+        var after = LocalGlbPreview.ReadMesh(output);
+        var pivot = new Vector3(3, 4, 5);
+        Assert.Equal(snapshot, source);
+        Assert.Equal(Binary(source), Binary(output));
+        Assert.Equal(before.TriangleIndices, after.TriangleIndices);
+        Assert.InRange(Vector3.Distance((bounds.BeforeMin + bounds.BeforeMax) / 2, pivot), 0f, 0.00001f);
+        Assert.InRange(Vector3.Distance((bounds.AfterMin + bounds.AfterMax) / 2, pivot + offset.Metres), 0f, 0.00001f);
+        for (int i = 0; i < before.VertexCount; i++)
+        {
+            var delta = before.Positions[i] - pivot;
+            var expected = pivot + offset.Metres + new Vector3(delta.X * 1.75f, -delta.Z * 1.25f, delta.Y * 0.75f);
+            Assert.InRange(Vector3.Distance(expected, after.Positions[i]), 0f, 0.0001f);
+        }
+    }
+
+    [Fact]
+    public void Pivot_cannot_combine_with_ground_or_create_a_noop_copy_and_honors_cancellation()
+    {
+        var scale = LocalGlbScalePercent.Uniform(100);
+        byte[] source = Triangle(), snapshot = source.ToArray();
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(source, 0, 90,
+            scale, 0, default, true, default, out _, useBoundsPivot: true));
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(source, 0, 0,
+            scale, 0, default, false, default, out _, useBoundsPivot: true));
+        Assert.Throws<OperationCanceledException>(() => LocalGlbOrientation.TransformCopy(source, 0, 90,
+            scale, 0, new CancellationToken(canceled: true), false, default, out _, useBoundsPivot: true));
+        Assert.Equal(snapshot, source);
+    }
+
     private static byte[] Binary(byte[] glb) => glb[(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12)))..];
 
-    private static byte[] Triangle()
+    private static byte[] Triangle(bool unreferencedOutlier = false)
     {
         byte[] json = Encoding.UTF8.GetBytes("""
             {"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
@@ -109,8 +148,16 @@ public sealed class GlbFullPitchTests
             {"buffer":0,"byteOffset":36,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
             {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]}
             """);
+        if (unreferencedOutlier)
+            json = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(json)
+                .Replace("\"byteLength\":44", "\"byteLength\":56", StringComparison.Ordinal)
+                .Replace("\"byteLength\":36", "\"byteLength\":48", StringComparison.Ordinal)
+                .Replace("\"byteOffset\":36", "\"byteOffset\":48", StringComparison.Ordinal)
+                .Replace("\"count\":3,\"type\":\"VEC3\"", "\"count\":4,\"type\":\"VEC3\"", StringComparison.Ordinal));
+        int binaryLength = unreferencedOutlier ? 56 : 44;
+        int indexOffset = unreferencedOutlier ? 48 : 36;
         int paddedLength = (json.Length + 3) & ~3;
-        byte[] glb = new byte[20 + paddedLength + 8 + 44];
+        byte[] glb = new byte[20 + paddedLength + 8 + binaryLength];
         BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(), 0x46546C67);
         BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(4), 2);
         BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(8), (uint)glb.Length);
@@ -119,13 +166,19 @@ public sealed class GlbFullPitchTests
         glb.AsSpan(20, paddedLength).Fill(0x20);
         json.CopyTo(glb.AsSpan(20));
         int bin = 20 + paddedLength;
-        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(bin), 44);
+        BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(bin), (uint)binaryLength);
         BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(bin + 4), 0x004E4942);
         float[] vertices = [1, 2, 3, 5, 6, 3, 1, 4, 7];
         for (int i = 0; i < vertices.Length; i++)
             BinaryPrimitives.WriteSingleLittleEndian(glb.AsSpan(bin + 8 + i * 4), vertices[i]);
+        if (unreferencedOutlier)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(glb.AsSpan(bin + 44), 200);
+            BinaryPrimitives.WriteSingleLittleEndian(glb.AsSpan(bin + 48), -100);
+            BinaryPrimitives.WriteSingleLittleEndian(glb.AsSpan(bin + 52), 300);
+        }
         for (int i = 0; i < 3; i++)
-            BinaryPrimitives.WriteUInt16LittleEndian(glb.AsSpan(bin + 44 + i * 2), (ushort)i);
+            BinaryPrimitives.WriteUInt16LittleEndian(glb.AsSpan(bin + 8 + indexOffset + i * 2), (ushort)i);
         return glb;
     }
 }

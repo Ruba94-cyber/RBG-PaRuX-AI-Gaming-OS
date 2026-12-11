@@ -96,14 +96,14 @@ internal static class LocalGlbOrientation
 
     internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees,
         LocalGlbScalePercent scalePercent, int rollDegrees, CancellationToken cancellationToken, bool groundModel,
-        LocalGlbOffset offset, out LocalGlbPlacement placement, bool keepGroundXZ = false)
+        LocalGlbOffset offset, out LocalGlbPlacement placement, bool keepGroundXZ = false, bool useBoundsPivot = false)
     {
         placement = default;
         cancellationToken.ThrowIfCancellationRequested();
         if (source.Length > MaximumSourceBytes || yawDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees
             || rollDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees
             || pitchDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees || !scalePercent.IsSupported || !offset.IsSupported
-            || (!groundModel && keepGroundXZ)
+            || (!groundModel && keepGroundXZ) || (groundModel && useBoundsPivot)
             || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0
                 && scalePercent.IsIdentity && !groundModel && offset.IsIdentity))
             throw Invalid();
@@ -132,7 +132,12 @@ internal static class LocalGlbOrientation
         Vector3 grounding = groundModel
             ? GroundingTranslation(original.Positions, rotation, scale, keepGroundXZ, cancellationToken)
             : Vector3.Zero;
-        Vector3 translation = grounding + offset.Metres;
+        var indexedBefore = useBoundsPivot ? IndexedBounds(original, cancellationToken) : default;
+        Vector3 pivot = useBoundsPivot ? Midpoint(indexedBefore.Min, indexedBefore.Max) : Vector3.Zero;
+        // A parent similarity/affine transform still rotates/scales about the
+        // origin. Translate its output so the reviewed world-space pivot stays put.
+        Vector3 compensation = useBoundsPivot ? pivot - Vector3.Transform(pivot * scale, rotation) : Vector3.Zero;
+        Vector3 translation = grounding + compensation + offset.Metres;
         if (!Finite(translation)) throw Invalid();
         int parentIndex = nodes.Count;
         var parent = new JsonObject
@@ -141,7 +146,8 @@ internal static class LocalGlbOrientation
             ["children"] = roots.DeepClone()
         };
         if (!scalePercent.IsIdentity) parent["scale"] = new JsonArray(scale.X, scale.Y, scale.Z);
-        if (groundModel || !offset.IsIdentity) parent["translation"] = new JsonArray(translation.X, translation.Y, translation.Z);
+        if (groundModel || useBoundsPivot || !offset.IsIdentity)
+            parent["translation"] = new JsonArray(translation.X, translation.Y, translation.Z);
         nodes.Add(parent);
         scene["nodes"] = new JsonArray(parentIndex);
 
@@ -167,6 +173,17 @@ internal static class LocalGlbOrientation
             if ((i & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
             Vector3 from = original.Positions[i], to = revised.Positions[i];
             Vector3 expected = Vector3.Transform(from * scale, rotation) + translation;
+            if (useBoundsPivot)
+            {
+                // Check against pivot-relative geometry, not only the parent
+                // matrix that we just wrote. Large world coordinates must not
+                // hide a placement or precision loss on an individual axis.
+                expected = AroundPivot(from) + offset.Metres;
+                if (!PreservesPivotAxis(expected.X, to.X, pivot.X)
+                    || !PreservesPivotAxis(expected.Y, to.Y, pivot.Y)
+                    || !PreservesPivotAxis(expected.Z, to.Z, pivot.Z))
+                    throw Invalid();
+            }
             if (!Finite(from) || !Finite(expected) || !Finite(to)) throw Invalid();
             double toleranceSquared = Math.Max(1e-12,
                 Math.Max(DistanceSquared(from, Vector3.Zero), DistanceSquared(expected, Vector3.Zero)) * 4e-12);
@@ -179,7 +196,8 @@ internal static class LocalGlbOrientation
             {
                 // Very large imported coordinates can round small moves away in glTF floats.
                 // Verify each requested axis separately against the unshifted model.
-                Vector3 unshifted = Vector3.Transform(from * scale, rotation) + grounding;
+                Vector3 unshifted = useBoundsPivot ? AroundPivot(from)
+                    : Vector3.Transform(from * scale, rotation) + grounding;
                 if (!PreservesDisplacement(unshifted.X, to.X, offset.X) ||
                     !PreservesDisplacement(unshifted.Y, to.Y, offset.Y) ||
                     !PreservesDisplacement(unshifted.Z, to.Z, offset.Z))
@@ -192,9 +210,38 @@ internal static class LocalGlbOrientation
         cancellationToken.ThrowIfCancellationRequested();
         if (!changed || (keepGroundXZ && Math.Abs((double)afterMin.Y - offset.Y / 1000d) > 0.00025d))
             throw Invalid();
+        if (useBoundsPivot)
+        {
+            (beforeMin, beforeMax) = indexedBefore;
+            (afterMin, afterMax) = IndexedBounds(revised, cancellationToken);
+        }
         placement = new(beforeMin, beforeMax, afterMin, afterMax);
         return output;
+
+        Vector3 AroundPivot(Vector3 from) => Vector3.Transform((from - pivot) * scale, rotation) + pivot;
     }
+
+    private static (Vector3 Min, Vector3 Max) IndexedBounds(GlbMeshData mesh, CancellationToken ct)
+    {
+        if (mesh.TriangleIndices.Length == 0) throw Invalid();
+        Vector3 min = mesh.Positions[mesh.TriangleIndices[0]], max = min;
+        for (int i = 0; i < mesh.TriangleIndices.Length; i++)
+        {
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            Vector3 position = mesh.Positions[mesh.TriangleIndices[i]];
+            min = Vector3.Min(min, position);
+            max = Vector3.Max(max, position);
+        }
+        return (min, max);
+    }
+
+    private static Vector3 Midpoint(Vector3 min, Vector3 max) => new(
+        (float)(((double)min.X + max.X) / 2),
+        (float)(((double)min.Y + max.Y) / 2),
+        (float)(((double)min.Z + max.Z) / 2));
+
+    private static bool PreservesPivotAxis(float expected, float actual, float pivot) =>
+        Math.Abs((double)expected - actual) <= Math.Max(0.00025d, Math.Abs((double)expected - pivot) * 0.000002d);
 
     private static bool PreservesDisplacement(float before, float after, int millimetres) =>
         millimetres == 0 || Math.Abs((double)after - before - millimetres / 1000d) <= 0.00025d;
