@@ -1,3 +1,8 @@
+## 2026-12-11 -- Frame the actual indexed 3D mesh in Chat previews
+
+The GLB wireframe now frames the referenced triangles instead of every accessor position. Unreferenced outliers no longer make an otherwise valid mesh tiny, and a point-only triangle set cannot acquire extent from unused positions. Full indexed bounds, strict position and index validation, triangle sampling, camera controls and editing authority are preserved.
+Three baseline fixture outcomes failed; five focused bounds cases and three existing camera, clipping and ruler regressions passed against the actual renderer, plus seven directly compiled plan contracts. Native Windows GLB preview, import and DPI interaction: NOT RUN.
+
 ## 2026-12-11 -- Keep one quiescent phase throughout the 4B VRAM baseline
 
 The Windows idle-release watcher now brackets every baseline reading with the same quiescent Core status that preceded the five-sample window. A new job or a replaced terminal receipt during or between readings yields NOT RUN; unchanged terminal receipts do not certify assistant memory attribution. No Core lifecycle, hardware query or release threshold changed.

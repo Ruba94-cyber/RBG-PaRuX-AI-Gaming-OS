@@ -138,12 +138,7 @@ internal sealed class PrintableStlViewport
             if (!float.IsFinite(v.X) || !float.IsFinite(v.Y) || !float.IsFinite(v.Z)
                 || Math.Max(Math.Abs(v.X), Math.Max(Math.Abs(v.Y), Math.Abs(v.Z))) > 1e15f)
                 throw new InvalidDataException("GLB coordinates exceed the preview range.");
-            Vector3 point = ToZUp(v);
-            min = Vector3.Min(min, point); max = Vector3.Max(max, point);
         }
-        Vector3 size = max - min;
-        float span = Math.Max(size.X, Math.Max(size.Y, size.Z));
-        if (span < 1e-10f) throw new InvalidDataException("The GLB geometry has no visible extent.");
         int count = indices.Length / 3, take = Math.Min(count, MaximumPreviewTriangles);
         var points = new Vector3[take * 3];
         int[]? sampledColors = colors.IsEmpty ? null : new int[take];
@@ -163,9 +158,17 @@ internal sealed class PrintableStlViewport
                 int index = indices[3 * i + j];
                 if ((uint)index >= (uint)positions.Length)
                     throw new InvalidDataException("The GLB triangle references a missing vertex.");
-                if (sample) points[target++] = ToZUp(positions[index]);
+                // Frame the indexed mesh, including triangles not sampled for drawing.
+                // Unreferenced accessor positions cannot change the visible extent.
+                Vector3 point = ToZUp(positions[index]);
+                min = Vector3.Min(min, point);
+                max = Vector3.Max(max, point);
+                if (sample) points[target++] = point;
             }
         }
+        Vector3 size = max - min;
+        float span = Math.Max(size.X, Math.Max(size.Y, size.Z));
+        if (span < 1e-10f) throw new InvalidDataException("The GLB geometry has no visible extent.");
         return new PrintableStlViewport(points, min, max, count, sampledColors);
 
         static Vector3 ToZUp(Vector3 point) => new(point.X, -point.Z, point.Y);
