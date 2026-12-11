@@ -173,6 +173,34 @@ public sealed class ExternalChatTokenUsageTests
         Assert.False(identity.CanPublish);
     }
 
+    [Theory]
+    [InlineData("""{"choices":[{"index":0,"delta":{"content":"visible"}}]}""", true)]
+    [InlineData("""{"choices":[{"delta":{"content":"visible"}}]}""", true)]
+    [InlineData("""{"choices":[{"index":0,"delta":{"content":"visible"}},{"index":1,"delta":{"content":"other"}}]}""", false)]
+    [InlineData("""{"choices":[{"index":1,"delta":{"content":"other"}}]}""", false)]
+    [InlineData("""{"choices":[{"index":"0","delta":{"content":"visible"}}]}""", false)]
+    [InlineData("""{"choices":[{"index":null,"delta":{"content":"visible"}}]}""", false)]
+    [InlineData("""{"choices":[null]}""", false)]
+    [InlineData("""{"choices":{}}""", false)]
+    [InlineData("""{"choices":[]}""", true)]
+    public void Ambiguous_choice_frames_cannot_certify_visible_reply_counts(string frame, bool allowed)
+    {
+        var seen = new ExternalChatUsageIdentity();
+        seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"delta":{"content":"first"}}]}""")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse(frame)!.AsObject(), false);
+        seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"finish_reason":"stop"}]}""")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse("""{"choices":[],"usage":{}}""")!.AsObject(), true);
+        Assert.Equal(allowed, seen.CanPublish);
+    }
+
+    [Fact]
+    public void A_report_without_a_visible_choice_cannot_certify_counts()
+    {
+        var seen = new ExternalChatUsageIdentity();
+        seen.Observe(JsonNode.Parse("""{"choices":[],"usage":{}}""")!.AsObject(), true);
+        Assert.False(seen.CanPublish);
+    }
+
     [Fact]
     public void External_stream_wires_only_its_validated_final_report_to_the_bridge()
     {

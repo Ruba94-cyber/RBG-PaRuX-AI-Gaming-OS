@@ -1,3 +1,8 @@
+## 2026-12-11 -- Keep external token counts scoped to the visible choice
+
+The external stream continues to display its existing answer text. Exact token reporting now requires an observed, unambiguous single choice; the optional completion ID and terminal SSE evidence remain mandatory where previously applicable. Empty heartbeats remain compatible and no estimate or zero replaces missing usage.
+The previous predicate accepted totals after a multi-choice frame. Forty-one named source-linked accounting, SSE framing, cache and wiring cases, two syntax parses and seven plan contracts passed. Actual provider and native reporting: NOT RUN.
+
 ## 2026-12-11 -- Find indexed C# finalizers without replacing existing identities
 
 The bounded Roslyn projection appends distinct finalizer rows after the existing budget priorities. It stores only the display heading and physical identifier line. Advancing the C# witness refreshes unchanged C# files, retains existing file and method identities and preserves owner relations. No semantic binding or call inference.

@@ -61,46 +61,61 @@ internal sealed class ExternalChatUsageIdentity
     private string? _replyId;
     private string? _usageId;
     private bool _replyFrameWithoutId;
-    private bool _invalidId;
+    private bool _sawReplyChoice;
+    private bool _ambiguous;
 
     internal void Observe(JsonObject frame, bool usageReport)
     {
-        if (_invalidId || (!usageReport && frame["choices"] is not JsonArray { Count: > 0 }))
-            return;
-        if (!frame.TryGetPropertyValue("id", out JsonNode? property))
-        {
-            if (!usageReport) _replyFrameWithoutId = true;
-            return;
-        }
+        if (_ambiguous) return;
 
         try
         {
+            if (!usageReport)
+            {
+                if (!frame.TryGetPropertyValue("choices", out JsonNode? choices)) return;
+                if (choices is JsonArray { Count: 0 }) return; // Compatible heartbeat.
+                if (choices is not JsonArray { Count: 1 } only || only[0] is not JsonObject visible
+                    || (visible.TryGetPropertyValue("index", out JsonNode? index)
+                        && (index is not JsonValue literal || !literal.TryGetValue<int>(out int number) || number != 0)))
+                {
+                    // The view renders only one choice. Aggregate or mixed-choice usage is not evidence for it.
+                    _ambiguous = true;
+                    return;
+                }
+                _sawReplyChoice = true;
+            }
+
+            if (!frame.TryGetPropertyValue("id", out JsonNode? property))
+            {
+                if (!usageReport) _replyFrameWithoutId = true;
+                return;
+            }
             if (property is not JsonValue value || !value.TryGetValue(out string? id)
                 || id is not { Length: > 0 and <= MaximumIdCharacters }
                 || id.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
             {
-                _invalidId = true;
+                _ambiguous = true;
                 return;
             }
 
             if (usageReport)
             {
-                if (_usageId is not null && _usageId != id) _invalidId = true;
+                if (_usageId is not null && _usageId != id) _ambiguous = true;
                 _usageId = id;
             }
             else
             {
-                if (_replyId is not null && _replyId != id) _invalidId = true;
+                if (_replyId is not null && _replyId != id) _ambiguous = true;
                 _replyId = id;
             }
         }
         catch (InvalidOperationException)
         {
             // An unusable provider ID is accounting failure, not a visible answer failure.
-            _invalidId = true;
+            _ambiguous = true;
         }
     }
 
-    internal bool CanPublish => !_invalidId && (_replyId is null && _usageId is null
+    internal bool CanPublish => _sawReplyChoice && !_ambiguous && (_replyId is null && _usageId is null
         || (!_replyFrameWithoutId && _replyId is not null && _replyId == _usageId));
 }
