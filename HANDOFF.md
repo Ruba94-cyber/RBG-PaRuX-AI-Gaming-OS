@@ -1,3 +1,8 @@
+## 2026-12-11 -- Refuse malformed buffered assistant replies in Ollama compatibility
+
+Native buffered Chat and Generate validate the local provider's response envelope before reporting completion. Application errors, malformed assistant replies and tool results that Generate cannot represent use the existing redacted failure path, not synthetic success. Valid explicit empty text, omitted legacy role, requested thinking and supported Chat tool-only replies remain accepted; streaming, OpenAI and generation authority are unchanged.
+87 direct JSON and SSE tests passed, including 22 new cases (16 new regressions fail on the prior parser). Two C# syntax checks and seven directly compiled plan contracts passed. Native Windows, real provider/client SDK, and hosted HTTP routing: NOT RUN.
+
 ## 2026-12-11 -- Hold verified companion files through guided selection
 
 Guided setup's final local verification hashes exact pinned ordinary companion files and retains their read handles through the primary-file check, exact companion-plan comparison and compare-and-save override. Refusal or cancellation leaves the old selection and disposes the retained handles; legacy verification and transfers are unchanged. This is a point-in-time selection observation, not custody of the runtime's later file opens.

@@ -1018,6 +1018,10 @@ public static class OllamaCompatibilityEndpoints
     {
         using JsonDocument document = ParseBufferedReply(openAiBody);
         JsonElement root = document.RootElement;
+        JsonElement error = ReadResponseProperty(root, "error");
+        if (error.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+            throw new OllamaCompatibilityException("local model returned an error instead of a buffered completion");
+
         JsonElement choices = ReadResponseProperty(root, "choices");
         if (choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0
             || choices[0].ValueKind != JsonValueKind.Object)
@@ -1025,9 +1029,39 @@ public static class OllamaCompatibilityEndpoints
 
         JsonElement choice = choices[0];
         JsonElement message = ReadResponseProperty(choice, "message");
-        string content = ReadResponseString(message, "content") ?? string.Empty;
-        string? thinking = includeThinking ? ReadReasoning(message) : null;
-        string? doneReason = ReadResponseString(choice, "finish_reason");
+        JsonElement role = ReadResponseProperty(message, "role");
+        JsonElement text = ReadResponseProperty(message, "content");
+        if (message.ValueKind != JsonValueKind.Object
+            || role.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.String)
+            || text.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.String))
+            throw new OllamaCompatibilityException("local model returned a malformed buffered assistant message");
+
+        string content;
+        string? thinking, doneReason;
+        try
+        {
+            if (role.ValueKind == JsonValueKind.String && role.GetString() != "assistant")
+                throw new OllamaCompatibilityException("local model returned a non-assistant buffered message");
+            content = text.ValueKind == JsonValueKind.String ? text.GetString()! : string.Empty;
+            thinking = includeThinking ? ReadReasoning(message) : null;
+            doneReason = ReadResponseString(choice, "finish_reason");
+        }
+        catch (InvalidOperationException)
+        {
+            throw new OllamaCompatibilityException("local model returned unreadable buffered assistant text");
+        }
+
+        JsonElement toolCalls = ReadResponseProperty(message, "tool_calls");
+        bool hasToolCalls = toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0;
+        if (toolCalls.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Array)
+            || (doneReason == "tool_calls" && !hasToolCalls))
+            throw new OllamaCompatibilityException("local model returned incomplete or malformed tool calls");
+        if (generate && hasToolCalls)
+            throw new OllamaCompatibilityException("local model returned tool calls that cannot be represented by /api/generate");
+        // An explicit empty text is valid (for example an immediate stop). Missing
+        // text without requested thinking or supported tool calls is not a reply.
+        if (text.ValueKind != JsonValueKind.String && string.IsNullOrEmpty(thinking) && !hasToolCalls)
+            throw new OllamaCompatibilityException("local model did not return usable buffered assistant content");
 
         var payload = new JsonObject
         {
@@ -1046,12 +1080,7 @@ public static class OllamaCompatibilityEndpoints
         {
             var ollamaMessage = new JsonObject { ["role"] = "assistant", ["content"] = content };
             if (!string.IsNullOrEmpty(thinking)) ollamaMessage["thinking"] = thinking;
-            JsonElement toolCalls = ReadResponseProperty(message, "tool_calls");
-            if (toolCalls.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Array)
-                || (doneReason == "tool_calls" &&
-                    (toolCalls.ValueKind != JsonValueKind.Array || toolCalls.GetArrayLength() == 0)))
-                throw new OllamaCompatibilityException("local model returned incomplete or malformed tool calls");
-            if (toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0)
+            if (hasToolCalls)
                 ollamaMessage["tool_calls"] = TranslateOpenAiToolCalls(toolCalls);
             payload["message"] = ollamaMessage;
         }

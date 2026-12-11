@@ -1,0 +1,70 @@
+using System.Reflection;
+using System.Text.Json;
+using PaRuX.Server;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class OllamaBufferedAssistantEnvelopeTests
+{
+    private static readonly MethodInfo Frame = typeof(OllamaCompatibilityEndpoints)
+        .GetMethod("FrameFromOpenAi", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    [Theory]
+    [InlineData("""{"error":{"message":"private backend detail"},"choices":[{"message":{"content":"stale"}}]}""", false)]
+    [InlineData("""{"error":false,"choices":[{"message":{"content":"stale"}}]}""", true)]
+    [InlineData("""{"error":null,"error":null,"choices":[{"message":{"content":"stale"}}]}""", false)]
+    [InlineData("""{"choices":[{"finish_reason":"stop"}],"usage":{"completion_tokens":2}}""", true)]
+    [InlineData("""{"choices":[{"message":null}]}""", false)]
+    [InlineData("""{"choices":[{"message":"not an assistant object"}]}""", false)]
+    [InlineData("""{"choices":[{"message":{"role":"tool","content":"not assistant"}}]}""", false)]
+    [InlineData("""{"choices":[{"message":{"role":null,"content":"not assistant"}}]}""", true)]
+    [InlineData("""{"choices":[{"message":{"content":42}}]}""", false)]
+    [InlineData("""{"choices":[{"message":{"content":[{"type":"text","text":"not a string"}]}}]}""", false)]
+    [InlineData("""{"choices":[{"message":{"content":"\uD800"}}]}""", false)]
+    [InlineData("""{"choices":[{"message":{"content":null}}]}""", false)]
+    [InlineData("""{"choices":[{"message":{"reasoning":"not requested"}}]}""", false)]
+    [InlineData("""{"choices":[{"finish_reason":"tool_calls","message":{"content":""}}]}""", true)]
+    [InlineData("""{"choices":[{"finish_reason":"tool_calls","message":{"content":"","tool_calls":[{"function":{"name":"hint","arguments":"{}"}}]}}]}""", true)]
+    [InlineData("""{"choices":[{"message":{"content":"text","tool_calls":{}}}]}""", true)]
+    public void Malformed_or_incompatible_reply_is_an_error_not_an_ollama_success(string body, bool generate)
+    {
+        TargetInvocationException wrapped = Assert.Throws<TargetInvocationException>(() => Render(body, generate));
+        var error = Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+        Assert.DoesNotContain("private backend detail", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false, """{"choices":[{"message":{"content":"answer"}}]}""", "answer")]
+    [InlineData(false, """{"error":null,"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}""", "")]
+    [InlineData(true, """{"choices":[{"message":{"role":"assistant","content":"answer"},"finish_reason":"length"}]}""", "answer")]
+    [InlineData(true, """{"choices":[{"message":{"content":"","tool_calls":null}}]}""", "")]
+    [InlineData(false, """{"choices":[{"message":{"content":"","tool_calls":[]}}]}""", "")]
+    public void Explicit_text_including_empty_string_keeps_native_shape(bool generate, string body, string expected)
+    {
+        using JsonDocument document = JsonDocument.Parse(Render(body, generate));
+        JsonElement result = document.RootElement;
+        Assert.True(result.GetProperty("done").GetBoolean());
+        Assert.Equal(expected, (generate ? result.GetProperty("response")
+            : result.GetProperty("message").GetProperty("content")).GetString());
+    }
+
+    [Fact]
+    public void Supported_tool_only_and_explicit_thinking_only_messages_keep_exact_native_fields()
+    {
+        using JsonDocument tool = JsonDocument.Parse(Render("""
+            {"choices":[{"finish_reason":"tool_calls","message":{"content":null,"tool_calls":[{"function":{"name":"hint","arguments":"{}"}}]}}]}
+            """, generate: false));
+        Assert.Equal("hint", tool.RootElement.GetProperty("message").GetProperty("tool_calls")[0]
+            .GetProperty("function").GetProperty("name").GetString());
+        using JsonDocument thinking = JsonDocument.Parse(Render("""
+            {"choices":[{"finish_reason":"length","message":{"content":null,"reasoning_content":"considering"}}]}
+            """, generate: true, includeThinking: true));
+        Assert.Equal("", thinking.RootElement.GetProperty("response").GetString());
+        Assert.Equal("considering", thinking.RootElement.GetProperty("thinking").GetString());
+        Assert.Equal("length", thinking.RootElement.GetProperty("done_reason").GetString());
+    }
+
+    private static string Render(string body, bool generate, bool includeThinking = false) =>
+        (string)Frame.Invoke(null, new object?[] { "local-model", "test-clock", body, generate, includeThinking, false, null })!;
+}
