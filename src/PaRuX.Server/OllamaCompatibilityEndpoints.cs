@@ -370,23 +370,54 @@ public static class OllamaCompatibilityEndpoints
             }, statusCode: result.StatusCode);
         }
 
+        int inputCount = input is JsonArray batch ? batch.Count : 1;
+        return TranslateEmbedResponse(result.Body, inputCount);
+    }
+
+    internal static IResult TranslateEmbedResponse(string body, int inputCount)
+    {
         try
         {
-            using JsonDocument responseDoc = JsonDocument.Parse(result.Body);
-            var embeddingsList = new List<float[]>();
-            if (responseDoc.RootElement.TryGetProperty("data", out JsonElement dataArray) && dataArray.ValueKind == JsonValueKind.Array)
+            using JsonDocument responseDoc = JsonDocument.Parse(body, new JsonDocumentOptions
             {
-                foreach (JsonElement item in dataArray.EnumerateArray())
+                MaxDepth = 12,
+                AllowDuplicateProperties = false
+            });
+            JsonElement root = responseDoc.RootElement;
+            if (inputCount < 1 || root.ValueKind != JsonValueKind.Object
+                || (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
+                || !root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Array
+                || data.GetArrayLength() != inputCount)
+                return InvalidEmbedResponse();
+
+            // Ollama's native wire omits indices. Restore input order only when the
+            // complete result supplies exactly one valid vector for each index.
+            var embeddings = new float[inputCount][];
+            int dimensions = -1;
+            foreach (JsonElement row in data.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object
+                    || !row.TryGetProperty("index", out JsonElement position) || position.ValueKind != JsonValueKind.Number
+                    || !position.TryGetInt32(out int index) || index < 0 || index >= inputCount
+                    || embeddings[index] is not null
+                    || !row.TryGetProperty("embedding", out JsonElement embedding) || embedding.ValueKind != JsonValueKind.Array
+                    || embedding.GetArrayLength() == 0)
+                    return InvalidEmbedResponse();
+
+                dimensions = dimensions < 0 ? embedding.GetArrayLength() : dimensions;
+                if (embedding.GetArrayLength() != dimensions) return InvalidEmbedResponse();
+                float[] vector = new float[dimensions];
+                int column = 0;
+                foreach (JsonElement cell in embedding.EnumerateArray())
                 {
-                    if (item.TryGetProperty("embedding", out JsonElement emb))
-                    {
-                        float[]? vector = JsonSerializer.Deserialize<float[]>(emb.GetRawText(), JsonOptions);
-                        if (vector != null) embeddingsList.Add(vector);
-                    }
+                    if (cell.ValueKind != JsonValueKind.Number || !cell.TryGetSingle(out float value)
+                        || !float.IsFinite(value)) return InvalidEmbedResponse();
+                    vector[column++] = value;
                 }
+                embeddings[index] = vector;
             }
 
-            int? promptTokens = responseDoc.RootElement.TryGetProperty("usage", out JsonElement usage)
+            int? promptTokens = root.TryGetProperty("usage", out JsonElement usage)
                 && usage.ValueKind == JsonValueKind.Object
                 && usage.TryGetProperty("prompt_tokens", out JsonElement pt)
                 && pt.ValueKind == JsonValueKind.Number && pt.TryGetInt32(out int count) && count >= 0
@@ -395,15 +426,19 @@ public static class OllamaCompatibilityEndpoints
             return Results.Ok(new
             {
                 model = LocalApiEmbeddingsService.ModelId,
-                embeddings = embeddingsList,
+                embeddings,
                 prompt_eval_count = promptTokens
             });
         }
-        catch (Exception ex)
-        {
-            return Results.Json(new { error = "Failed to parse embed response: " + ex.Message }, statusCode: StatusCodes.Status502BadGateway);
-        }
+        catch (JsonException) { return InvalidEmbedResponse(); }
     }
+
+    private static IResult InvalidEmbedResponse() =>
+        Results.Json(new
+        {
+            error = "Local embedding response does not match the requested inputs.",
+            parux_ollama_compatibility = CompatibilitySchemaVersion
+        }, statusCode: StatusCodes.Status502BadGateway);
 
     private static string ExtractErrorMessage(string responseBody)
     {
