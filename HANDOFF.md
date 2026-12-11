@@ -1,3 +1,8 @@
+## 2026-12-11 -- Keep the last searchable document when replacement decoding fails
+
+This commit (base `8356c55`) preserves prior structured or text projection and metadata if an ordinary replacement fails to decode, with a source warning identifying it as a prior version. Failed replacement metadata is never stamped as successfully indexed. Recovery and confirmed deletion use their original distinct paths, and no new-file/metadata-only/archive/cancellation behavior changes.
+Four named direct managed cases with temporary SQLite and synthetic DOCX, two C# syntax parses and seven plan contracts passed. Native Windows, real documents and the full suite: NOT RUN.
+
 ## 2026-12-11 -- Edit one comic caption or picture description as a new draft
 
 This commit (base `686724b`) handles bilingual literal single-panel edits and saves a parent-linked same-chat revision. It leaves original prose, other panels, previous drafts and media unchanged; it invokes neither inference nor rendering. Oversized, stale or invalid inputs are consumed without falling through to generic Chat.

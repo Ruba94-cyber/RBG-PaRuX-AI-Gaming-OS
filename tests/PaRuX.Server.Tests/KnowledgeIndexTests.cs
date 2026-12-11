@@ -569,6 +569,59 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.DoesNotContain("TOPSECRET", problem.Reason);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_ordinary_replacement_keeps_verified_projection_until_repair_or_confirmed_deletion(bool delete)
+    {
+        const string oldMarker = "previousprojection";
+        const string newMarker = "recoveredprojection";
+        string file = Path.Combine(_docs, "work.docx");
+        void WriteWord(string marker)
+        {
+            using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Create(
+                file, DocumentFormat.OpenXml.WordprocessingDocumentType.Document);
+            doc.AddMainDocumentPart().Document = new DocumentFormat.OpenXml.Wordprocessing.Document(
+                new DocumentFormat.OpenXml.Wordprocessing.Body(new DocumentFormat.OpenXml.Wordprocessing.Paragraph(
+                    new DocumentFormat.OpenXml.Wordprocessing.Run(new DocumentFormat.OpenXml.Wordprocessing.Text(marker)))));
+        }
+
+        WriteWord(oldMarker);
+        Assert.Equal(1, (await Index()).Indexed);
+        var original = Assert.Single(_index.FindFiles("work.docx", ["s1"]));
+        File.WriteAllText(file, "not a Word package, private marker");
+        var replacementTime = new DateTime(2022, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(file, replacementTime);
+
+        Assert.Equal(1, (await Index()).Failed);
+        var problem = Assert.Single(_index.Problems("s1"));
+        Assert.Equal("failed", problem.Kind);
+        Assert.Contains("last successful version", problem.Reason);
+        Assert.DoesNotContain("private marker", problem.Reason);
+        using var reopened = new KnowledgeIndex(Path.Combine(_root, "knowledge.db"));
+        Assert.Single(reopened.Search(oldMarker, KnowledgeSearchMode.Exact));
+        Assert.Equal(original.Hash, Assert.Single(reopened.FindFiles("work.docx", ["s1"])).Hash);
+        Assert.Equal(1, (await Index()).Failed);
+        Assert.Single(_index.Problems("s1"));
+
+        if (delete)
+        {
+            File.Delete(file);
+            Assert.Equal(1, (await Index()).Removed);
+            Assert.Empty(_index.FindFiles("work.docx", ["s1"]));
+        }
+        else
+        {
+            WriteWord(newMarker);
+            File.SetLastWriteTimeUtc(file, replacementTime);
+            Assert.Equal(1, (await Index()).Indexed);
+            Assert.Single(_index.Search(newMarker, KnowledgeSearchMode.Exact));
+            Assert.NotEqual(original.Hash, Assert.Single(_index.FindFiles("work.docx", ["s1"])).Hash);
+        }
+        Assert.Empty(_index.Search(oldMarker, KnowledgeSearchMode.Exact));
+        Assert.Empty(_index.Problems("s1"));
+    }
+
     [Fact]
     public async Task Cancellation_stops_the_job_and_a_rerun_completes_it()
     {

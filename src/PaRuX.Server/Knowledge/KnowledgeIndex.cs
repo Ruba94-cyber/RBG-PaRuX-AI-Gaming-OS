@@ -436,7 +436,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (info.Length > admittedFileBytes) { skipped++; AddProblem(sourceId, Rel(root, file), "skipped", "Larger than the configured size limit."); continue; }
 
             long ticks = info.LastWriteTimeUtc.Ticks;
-            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed)? existing = Lookup(sourceId, file);
+            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection)? existing = Lookup(sourceId, file);
             bool ocrMode = limits.Ocr != null
                 && (Path.GetExtension(file).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".png", StringComparison.OrdinalIgnoreCase)
@@ -549,6 +549,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (doc.Tier == DocumentTier.Failed || (withheldTarget != null && doc.Extractor != withheldTarget))
             {
                 failed++;
+                if (withheldTarget == null && doc.Tier == DocumentTier.Failed && existing is { textProjection: true })
+                {
+                    // Leave the last successful projection and its original metadata intact.
+                    // Comparing against that metadata also makes the next update retry a failed replacement.
+                    AddProblem(sourceId, Rel(root, file), "failed",
+                        (doc.Note ?? "Could not be read.") + " Any searchable text is from the last successful version, not this update. Retry this source.");
+                    continue;
+                }
                 AddProblem(sourceId, Rel(root, file), "failed", doc.Note ?? "Could not be read.");
                 // A failed or unversioned rescan cannot replace a withheld row or lose its refresh marker.
                 if (withheldTarget != null)
@@ -690,7 +698,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         lock (_gate) { using SqliteConnection c = Open(); Exec(c, "INSERT INTO kn_problems VALUES($s,$p,$k,$r);", ("$s", sourceId), ("$p", rel), ("$k", kind), ("$r", reason)); }
     }
 
-    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed)? Lookup(string sourceId, string path)
+    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection)? Lookup(string sourceId, string path)
     {
         lock (_gate)
         {
@@ -700,7 +708,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$p", path);
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt32(4) != 0,
-                r.IsDBNull(5) ? string.Empty : r.GetString(5), r.GetString(6) == nameof(DocumentTier.Failed)) : null;
+                r.IsDBNull(5) ? string.Empty : r.GetString(5), r.GetString(6) == nameof(DocumentTier.Failed),
+                r.GetString(6) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text)) : null;
         }
     }
 
