@@ -438,6 +438,15 @@
 
             <StackPanel Grid.Row="0" Spacing="8">
                 <loc:ChatCodeApprovalCard x:Name="ChatCodeApproval" />
+                <StackPanel x:Name="ComicDiscussionPanel" Visibility="Collapsed" Spacing="4"
+                            AutomationProperties.AutomationId="Chat_ComicDiscussion_Mode">
+                    <TextBlock Text="Local comic discussion. Plain text goes to this story. Earlier replies aren't loaded after reopening."
+                               loc:Loc.ItText="Discussione locale del fumetto. I messaggi di testo riguardano questa storia. Le risposte precedenti non vengono ricaricate alla riapertura."
+                               TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                    <Button x:Name="ComicDiscussionExit" Content="End comic discussion"
+                            loc:Loc.ItContent="Fine discussione fumetto" Click="ComicDiscussionExit_Click"
+                            AutomationProperties.AutomationId="Chat_ComicDiscussion_Exit" />
+                </StackPanel>
             <Border x:Name="WorkbookEditPanel" Visibility="Collapsed"
                     AutomationProperties.AutomationId="Chat_WorkbookEdit_Preview"
                     Background="{ThemeResource PaRuXSurfaceCardBrush}" BorderBrush="{ThemeResource PaRuXStrokeBrush}"

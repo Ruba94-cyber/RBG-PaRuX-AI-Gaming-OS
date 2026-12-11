@@ -1,3 +1,8 @@
+## 2026-12-11 -- Continue a local comic discussion without repeating a prefix
+
+This commit (base `fc1973c`) adds an explicit visible local comic discussion in normal Chat with a clear exit. The current owned draft and optional exact pin govern follow-up text; up to three same-mode question/reply pairs stay in transient local context. Other commands require exit, and a stale question is refused instead of falling through. No ordinary provider, story mutation, image operation or mode persistence.
+Four named parser, scope and rolling-context cases, inert desktop/Core checks, five source syntax parses, composer XAML structure and seven plan contracts passed. Actual WinUI, local model, provider behavior and rendering: NOT RUN.
+
 ## 2026-12-11 -- Checkpoint ordered comic panel attempts without replay
 
 This commit (base `919c025`) adds an isolated sequential panel coordinator and private SQLite journal tied to the exact saved chat draft. It records an attempt before dispatch, verifies the exact job, preserves stable panel IDs and refuses ambiguous replay or stale storage. No Chat route is wired; the journal rejects completed attachment adoption until it can be made crash-safe.

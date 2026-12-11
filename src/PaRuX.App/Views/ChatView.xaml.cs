@@ -184,6 +184,7 @@ namespace PaRuX.Views
 #if DEBUG
             SeedCompletedCodingTaskUiTestFixture();
 #endif
+            RefreshComicDiscussionMode();
             RebuildMessages();
             Unloaded -= OnChatUnloadedStopGameMarkerTimer;
             Unloaded += OnChatUnloadedStopGameMarkerTimer;
@@ -423,10 +424,21 @@ namespace PaRuX.Views
         // Session events (may arrive on background threads)
         // ------------------------------------------------------------------
 
+        private void RefreshComicDiscussionMode()
+        {
+            ComicDiscussionPanel.Visibility = ChatSession.Current.IsComicDiscussionActive
+                ? Visibility.Visible : Visibility.Collapsed;
+            ComicDiscussionExit.IsEnabled = !ChatSession.Current.IsBusy;
+        }
+
+        private void ComicDiscussionExit_Click(object sender, RoutedEventArgs args) =>
+            ChatSession.Current.EndComicDiscussion();
+
         private void OnConversationChanged()
         {
             _dispatcher.TryEnqueue(() =>
             {
+                RefreshComicDiscussionMode();
                 if (_activeNarrationPlayback != null) StopReadAloud();
                 _lastChatModelRoute = null;
                 RefreshSimpleModeAnsweringModel();
@@ -485,6 +497,7 @@ namespace PaRuX.Views
             _dispatcher.TryEnqueue(() =>
             {
                 bool busy = ChatSession.Current.IsBusy;
+                RefreshComicDiscussionMode();
                 UpdateWorkbookTurnState(busy);
                 UpdateSettingProposalTurnState(busy);
                 SendButton.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;

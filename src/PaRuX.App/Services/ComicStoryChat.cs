@@ -7,6 +7,8 @@ namespace PaRuX.Services;
 
 internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false);
 
+internal enum ComicDiscussionControl { None, Enter, Exit }
+
 internal static class ComicStoryChat
 {
     private static readonly Regex Create = new(
@@ -17,6 +19,13 @@ internal static class ComicStoryChat
         ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
     private static readonly string[] Italian =
         ["una", "due", "tre", "quattro", "cinque", "sei", "sette", "otto", "nove", "dieci", "undici", "dodici"];
+
+    internal static ComicDiscussionControl DiscussionControl(string text) => text.Trim().ToLowerInvariant() switch
+    {
+        "discuss the comic story" or "parliamo del fumetto" => ComicDiscussionControl.Enter,
+        "end comic discussion" or "fine discussione fumetto" => ComicDiscussionControl.Exit,
+        _ => ComicDiscussionControl.None
+    };
 
     internal static ComicStoryCommand? Parse(string text)
     {

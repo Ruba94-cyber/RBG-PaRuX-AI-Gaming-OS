@@ -15,7 +15,7 @@ namespace PaRuX.Services;
 
 public sealed partial class ChatSession
 {
-    private async Task RunComicStoryAsync(ComicStoryCommand command, bool incompatibleInput)
+    private async Task RunComicStoryAsync(ComicStoryCommand command, bool incompatibleInput, ComicDiscussionMode? discussionMode = null)
     {
         Conversation owner = Conversation;
         if (owner.IsIncognito || !command.Valid || incompatibleInput)
@@ -37,9 +37,7 @@ public sealed partial class ChatSession
         }
         string? pinId = pinnedImage?.Id;
         bool usesDraft = command.Discuss || command.ReviseEnding;
-        var previous = usesDraft ? owner.Messages.LastOrDefault(message =>
-            message.Role == "assistant" && message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
-            && ChatCharacterReferencePolicy.IsOwnedBy(owner, message)) : null;
+        var previous = usesDraft ? LatestComicDraft(owner) : null;
         ComicStoryDraft? draft = previous?.ComicStory;
         if (usesDraft && (draft is null || !draft.IsValid(draft.Panels?.Length ?? 0)
             || previous!.CharacterStoryLifecycleParentId != pinId || previous.CharacterReferenceDigest != digest))
@@ -78,12 +76,13 @@ public sealed partial class ChatSession
             && (!usesDraft || (previous is not null && previous.MessageId == parentId && owner.Messages.Contains(previous)
                 && ReferenceEquals(draft, previous.ComicStory) && previous.CharacterStoryLifecycleParentId == pinId
                 && previous.CharacterReferenceDigest == digest));
-        bool MayPublish() => ScopeCurrent() && ReferenceEquals(_cts, work) && !work.IsCancellationRequested;
+        bool MayPublish() => ScopeCurrent() && ReferenceEquals(_cts, work) && !work.IsCancellationRequested
+            && (discussionMode is null || MatchesComicDiscussion(discussionMode));
         try
         {
             if (!MayPublish()) return;
             var request = new ComicStoryRequest(Guid.NewGuid().ToString("N"), command.Text,
-                draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding);
+                draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding, discussionMode?.Recent());
             ComicStoryResponse? result = await RequestComicStoryAsync(request, work.Token);
             if (!MayPublish()) return;
             if (result is null)
@@ -134,6 +133,8 @@ public sealed partial class ChatSession
                 }
                 if (!saved) return;
             }
+            if (discussionMode is not null && result.Reply is { } reply)
+                discussionMode.Remember(command.Text, reply);
             try
             {
                 MessageAdded?.Invoke(user);
@@ -174,8 +175,8 @@ public sealed partial class ChatSession
                 "È cambiata solo la frase finale. La bozza precedente, le didascalie, le descrizioni e le eventuali immagini restano invariate."));
         else
             text.AppendLine().AppendLine(T("Text draft only. No images were generated.", "Solo bozza testuale. Non sono state generate immagini."));
-        return text.Append(T("Say “Discuss the comic story:” to ask a question or “Rewrite the comic ending:” to replace the final sentence.",
-            "Scrivi «Parliamo del fumetto:» per fare una domanda o «Riscrivi il finale del fumetto:» per cambiare la frase finale.")).ToString();
+        return text.Append(T("Say “Discuss the comic story” to start a local discussion, or “Rewrite the comic ending:” to replace the final sentence.",
+            "Scrivi «Parliamo del fumetto» per iniziare una discussione in locale, oppure «Riscrivi il finale del fumetto:» per cambiare la frase finale.")).ToString();
     }
 
     private static async Task<ComicStoryResponse?> RequestComicStoryAsync(ComicStoryRequest input, CancellationToken ct)

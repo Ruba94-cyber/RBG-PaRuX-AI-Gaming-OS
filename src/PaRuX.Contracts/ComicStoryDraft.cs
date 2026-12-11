@@ -7,6 +7,9 @@ public sealed record ComicStoryPanel(int Number, string Caption, string ImagePro
 public sealed record ComicStoryDraft(string Title, string Narrative, string Continuity, ComicStoryPanel[] Panels)
 {
     public const int MaximumPanels = 12;
+    public const int MaximumQuestionLength = 600;
+    public const int MaximumDiscussionReplyLength = 1600;
+    public const int MaximumDiscussionTurns = 3;
     public const int MaximumJsonBytes = 72 * 1024;
     internal const string LocalDraftTurn = "story-comic-draft";
     internal const string LocalDiscussionTurn = "story-comic-discussion";
@@ -108,7 +111,15 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         && names.All(name => value.TryGetProperty(name, out _));
 }
 
+public sealed record ComicStoryDiscussionTurn(string Question, string Reply);
 public sealed record ComicStoryRequest(string RequestId, string Subject, int PanelCount, ComicStoryDraft? DiscussDraft = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReviseEnding = false);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReviseEnding = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicStoryDiscussionTurn[]? RecentDiscussion = null)
+{
+    public bool HasValidRecentDiscussion() => RecentDiscussion is null
+        || (DiscussDraft is not null && !ReviseEnding && RecentDiscussion.Length <= ComicStoryDraft.MaximumDiscussionTurns
+            && RecentDiscussion.All(turn => turn is not null && ComicStoryDraft.ValidLine(turn.Question, ComicStoryDraft.MaximumQuestionLength)
+                && ComicStoryDraft.ValidLine(turn.Reply, ComicStoryDraft.MaximumDiscussionReplyLength)));
+}
 public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft, string? Reply,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool EndingRevision = false);

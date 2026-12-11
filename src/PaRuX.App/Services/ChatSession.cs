@@ -28,6 +28,7 @@ namespace PaRuX.Services
             private set
             {
                 ChatDocumentScopeState.BindConversation(value.Id);
+                if (!ReferenceEquals(_conversation, value)) _comicDiscussion = null;
                 _conversation = value;
             }
         }
@@ -440,6 +441,9 @@ namespace PaRuX.Services
             if (IsBusy || _characterIntake) return Task.CompletedTask;
             bool hasAttachments = attachments != null && attachments.Count > 0;
             if (string.IsNullOrWhiteSpace(text) && !hasAttachments) return Task.CompletedTask;
+
+            if (TryHandleComicDiscussion(text, hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)) is { } discussion)
+                return discussion;
 
             if (!hasAttachments && string.IsNullOrEmpty(oneShotSkillId)
                 && TrySendPrintableFollowUp(text) is { } printableFollowUp)
