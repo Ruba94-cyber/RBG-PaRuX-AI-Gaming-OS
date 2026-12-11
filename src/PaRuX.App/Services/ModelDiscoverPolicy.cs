@@ -117,7 +117,10 @@ internal sealed class DiscoverMeasuredShortlistScope
 }
 
 public sealed record CandidateMeasuredShortlistRow(string CandidateKey, bool Reference,
-    double DecodeTokensPerSecond, DateTimeOffset MeasuredUtc, bool MeetsPolicyMargin);
+    double DecodeTokensPerSecond, DateTimeOffset MeasuredUtc, bool MeetsPolicyMargin)
+{
+    public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
+}
 
 public sealed record CandidateMeasuredShortlistRead(string Disposition, string ReasonCode,
     IReadOnlyList<CandidateMeasuredShortlistRow>? Items, DateTimeOffset? VerifiedUtc,
@@ -456,7 +459,10 @@ public static class ModelDiscoverPolicy
         var byKey = challengers.ToDictionary(item => item.CandidateKey, StringComparer.Ordinal);
         var reference = rows.Single(row => row.Reference);
         if (byKey.ContainsKey(reference.CandidateKey) || reference.MeetsPolicyMargin
-            || rows.Any(row => !row.Reference && !byKey.ContainsKey(row.CandidateKey)))
+            || reference.ReviewedPublisherPin is not null
+            || rows.Any(row => !row.Reference && (!byKey.TryGetValue(row.CandidateKey, out var selected)
+                || CandidateUtilityReviewedPublisherPin.FromRequest(selected) is not { } expected
+                || row.ReviewedPublisherPin != expected)))
             return noWinner + unavailable + noChange;
         bool reviewable = response.Disposition == "ReviewOnly";
         bool uniqueLeader = rows[0].DecodeTokensPerSecond > rows[1].DecodeTokensPerSecond;

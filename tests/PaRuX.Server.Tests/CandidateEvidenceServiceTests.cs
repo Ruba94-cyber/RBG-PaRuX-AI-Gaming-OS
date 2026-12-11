@@ -791,7 +791,18 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         {
             Assert.Equal(identities.Count, result.Items.Count);
             Assert.Equal(new DateTimeOffset(Now), result.VerifiedUtc);
-            Assert.Single(result.Items, row => row.Reference);
+            Assert.Null(Assert.Single(result.Items, row => row.Reference).ReviewedPublisherPin);
+            foreach (CandidateUtilityComparisonRequest expected in selection)
+                Assert.Equal(CandidateUtilityReviewedPublisherPin.FromRequest(expected),
+                    Assert.Single(result.Items, row => row.CandidateKey == expected.CandidateKey).ReviewedPublisherPin);
+            var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            var desktop = Assert.IsType<PaRuX.Services.CandidateMeasuredShortlistRead>(
+                JsonSerializer.Deserialize<PaRuX.Services.CandidateMeasuredShortlistRead>(JsonSerializer.Serialize(result, wire), wire));
+            Assert.Contains("tok/s", PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(
+                desktop, selection, Now, italian: false));
+            var older = desktop with { Items = desktop.Items!.Select(row => row with { ReviewedPublisherPin = null }).ToArray() };
+            Assert.DoesNotContain("tok/s", PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(
+                older, selection, Now, italian: false));
             if (scenario != "tie") Assert.Equal(challenger.CandidateKey, result.ReviewCandidateKey);
             else Assert.Null(result.ReviewCandidateKey);
         }

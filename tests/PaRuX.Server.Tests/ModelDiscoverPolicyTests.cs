@@ -190,22 +190,33 @@ public sealed class ModelDiscoverPolicyTests
         string challenger = new('a', 64);
         string incumbent = new('b', 64);
         var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
-        CandidateMeasuredShortlistRow a = new(challenger, false, 12.5, now.AddMinutes(-3), true);
+        CandidateUtilityComparisonRequest[] selected = [new(challenger, "chosen.gguf")
+        {
+            ReviewedPublisherSha256 = new('1', 64), ReviewedPublisherSizeBytes = 10
+        }];
+        CandidateMeasuredShortlistRow a = new(challenger, false, 12.5, now.AddMinutes(-3), true)
+        {
+            ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[0])
+        };
         CandidateMeasuredShortlistRow b = new(incumbent, true, 10, now.AddMinutes(-2), false);
         var result = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
             [a, b], now.AddMinutes(-1), CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
             CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, challenger);
 
-        string text = ModelDiscoverPolicy.MeasuredShortlistText(result, challenger, now, false);
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(result, selected, now, false);
         Assert.Contains("Eligible for human review only", text);
         Assert.Contains("Historical decode measurements", text);
         Assert.Contains("12.5 tok/s", text);
         Assert.Contains("11:57:00Z", text);
-        Assert.Contains("12,5 tok/s", ModelDiscoverPolicy.MeasuredShortlistText(result, challenger, now, true));
+        Assert.Contains("12,5 tok/s", ModelDiscoverPolicy.MeasuredShortlistText(result, selected, now, true));
 
         foreach (CandidateMeasuredShortlistRead invalid in new[]
         {
             result with { Items = [a] },
+            result with { Items = [a with { ReviewedPublisherPin = null }, b] },
+            result with { Items = [a with { ReviewedPublisherPin = new(new string('2', 64), 10) }, b] },
+            result with { Items = [a with { ReviewedPublisherPin = new(new string('1', 64), 11) }, b] },
+            result with { Items = [a, b with { ReviewedPublisherPin = a.ReviewedPublisherPin }] },
             result with { Items = [b, a] },
             result with { Items = [a with { CandidateKey = incumbent }, b] },
             result with { Items = [a with { MeasuredUtc = now }, b] },
@@ -214,7 +225,7 @@ public sealed class ModelDiscoverPolicyTests
             result with { WorkloadVersion = -1 }
         })
         {
-            string refused = ModelDiscoverPolicy.MeasuredShortlistText(invalid, challenger, now, false);
+            string refused = ModelDiscoverPolicy.MeasuredShortlistText(invalid, selected, now, false);
             Assert.StartsWith("No winner.", refused);
             Assert.DoesNotContain("tok/s", refused);
         }
@@ -236,10 +247,16 @@ public sealed class ModelDiscoverPolicyTests
     public void Two_challengers_require_the_exact_unique_files_and_a_single_incumbent()
     {
         string a = new('a', 64), b = new('b', 64), incumbent = new('c', 64);
-        CandidateUtilityComparisonRequest[] selected = [new(a, "first.gguf"), new(b, "second.gguf")];
+        CandidateUtilityComparisonRequest[] selected =
+        [
+            new(a, "first.gguf") { ReviewedPublisherSha256 = new('1', 64), ReviewedPublisherSizeBytes = 20 },
+            new(b, "second.gguf") { ReviewedPublisherSha256 = new('2', 64), ReviewedPublisherSizeBytes = 20 }
+        ];
         var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
-        CandidateMeasuredShortlistRow first = new(a, false, 15, now.AddMinutes(-3), true);
-        CandidateMeasuredShortlistRow second = new(b, false, 12, now.AddMinutes(-3), false);
+        CandidateMeasuredShortlistRow first = new(a, false, 15, now.AddMinutes(-3), true)
+        { ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[0]) };
+        CandidateMeasuredShortlistRow second = new(b, false, 12, now.AddMinutes(-3), false)
+        { ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[1]) };
         CandidateMeasuredShortlistRow current = new(incumbent, true, 10, now.AddMinutes(-3), false);
         var review = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
             [first, second, current], now.AddMinutes(-1), CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
@@ -253,6 +270,8 @@ public sealed class ModelDiscoverPolicyTests
         foreach (CandidateMeasuredShortlistRead wrong in new[]
         {
             review with { Items = [first, second, current with { CandidateKey = b }] },
+            review with { Items = [first with { ReviewedPublisherPin = second.ReviewedPublisherPin },
+                second with { ReviewedPublisherPin = first.ReviewedPublisherPin }, current] },
             review with { Items = [first, second with { Reference = true }, current] },
             review with { Items = [first, second with { CandidateKey = new string('d', 64) }, current] },
             review with { Items = [first, second with { MeetsPolicyMargin = true }, current] },

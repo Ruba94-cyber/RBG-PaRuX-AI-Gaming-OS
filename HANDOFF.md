@@ -1,3 +1,8 @@
+## 2026-12-11 -- Bind measured shortlist rows to exact reviewed publisher bytes
+
+This commit confirms each challenger digest and length from Core’s verified identity on the response row. The Desktop presenter will not label speeds or a review outcome if the row has an older, missing, mismatched or swapped proof. The reference row carries no challenger pin. No change to measured workloads, admission, routing or AUTO.
+Two prior presenter failures reproduced the false attribution. Twenty-four named offline presenter and Core shortlist cases passed, including JSON round trips with fake launch identity, plus seven plan contracts. Full build, native WinUI and physical performance comparison: NOT RUN.
+
 ## 2026-12-11 -- Open comic discussion directly from its Chat bubble
 
 This commit replaces the ineffective generic Regenerate action on a comic draft with Discuss this story. The click and existing text command share the exact current owned draft and reference admission; a stale selection is refused. Re-entry preserves the local discussion and never sends or saves on click.

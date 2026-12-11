@@ -3,7 +3,11 @@ using PaRuX.Contracts;
 namespace PaRuX.Server;
 
 internal sealed record CandidateMeasuredShortlistItem(string CandidateKey, bool Reference,
-    double DecodeTokensPerSecond, DateTimeOffset MeasuredUtc, bool MeetsPolicyMargin);
+    double DecodeTokensPerSecond, DateTimeOffset MeasuredUtc, bool MeetsPolicyMargin)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
+}
 
 internal sealed record CandidateMeasuredShortlistResult(string Disposition, string ReasonCode,
     IReadOnlyList<CandidateMeasuredShortlistItem> Items, DateTimeOffset? VerifiedUtc = null,
@@ -150,7 +154,10 @@ internal sealed partial class CandidateEvidenceService
                 if (rows.Count == 0)
                     rows.Add(new(incumbent.CandidateKey, true, speed.ReferenceTokensPerSecond, speed.ReferenceRecordedUtc, false));
                 rows.Add(new(candidate.Identity.CandidateKey, false, speed.CandidateTokensPerSecond, speed.CandidateRecordedUtc,
-                    comparison.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin));
+                    comparison.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin)
+                {
+                    ReviewedPublisherPin = new(candidate.Identity.LocalSha256, candidate.Identity.SizeBytes)
+                });
             }
 
             CandidateLaunchHost? host = await fence.CaptureHostAsync(live.Backend, ct).ConfigureAwait(false);
