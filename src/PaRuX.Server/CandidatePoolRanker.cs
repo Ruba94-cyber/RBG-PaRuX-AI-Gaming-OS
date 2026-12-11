@@ -116,7 +116,8 @@ public static class CandidatePoolRanker
             double qualityRaw = c.IntelligenceScore ?? c.CapabilityScore ?? 0;
             double quality = maxIntelligence > 0 ? qualityRaw / maxIntelligence : 0;
             double performance = maxSpeed > 0 ? (RoutingSpeed(c) ?? 0) / maxSpeed : 0;
-            double compatibility = c.HardwareCompatible == false ? 0 : 1;
+            // Unknown still reaches the live loader gate, but only confirmed fit earns this weight.
+            double compatibility = c.HardwareCompatible == true ? 1 : 0;
             double loaded = c.IsCurrentlyLoaded ? 1 : 0;
             return quality * weights.Quality
                 + performance * weights.Performance
@@ -231,7 +232,8 @@ public static class CandidatePoolRanker
             double qualityRaw = c.IntelligenceScore ?? c.CapabilityScore ?? 0;
             double quality = maxQuality > 0 ? qualityRaw / maxQuality : 0;
             double performance = maxSpeed > 0 ? (RoutingSpeed(c) ?? 0) / maxSpeed : 0;
-            double compatibility = c.HardwareCompatible == false ? 0 : 1;
+            // Unknown still reaches the live loader gate, but only confirmed fit earns this weight.
+            double compatibility = c.HardwareCompatible == true ? 1 : 0;
             double loaded = c.IsCurrentlyLoaded ? 1 : 0;
             return quality * weights.Quality
                 + performance * weights.Performance

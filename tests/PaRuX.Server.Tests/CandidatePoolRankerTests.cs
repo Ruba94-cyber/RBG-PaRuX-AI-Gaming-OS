@@ -138,6 +138,38 @@ public sealed class CandidatePoolRankerTests
         Assert.Equal(unchanged, CandidatePoolRanker.ExcludeIncompatible(new[] { unknown, refused, known }));
     }
 
+    [Theory]
+    [InlineData(RouteMode.Auto)]
+    [InlineData(RouteMode.Smart)]
+    public void Weighted_routing_gives_confirmed_fit_credit_over_a_slightly_faster_unobserved_fit(string mode)
+    {
+        CandidateEvidenceDto unknown = Candidate("a-unobserved.gguf", benchmark: 101, intelligence: 0.8, hardwareCompatible: null);
+        CandidateEvidenceDto confirmed = Candidate("z-confirmed.gguf", benchmark: 100, intelligence: 0.8);
+
+        Assert.Same(confirmed, CandidatePoolRanker.Rank(new[] { unknown, confirmed }, mode));
+    }
+
+    [Theory]
+    [InlineData(RouteMode.Auto)]
+    [InlineData(RouteMode.Smart)]
+    public void A_clearly_better_unknown_fit_can_still_reach_the_live_loader_gate(string mode)
+    {
+        CandidateEvidenceDto unknown = Candidate("a-unobserved.gguf", benchmark: 100, intelligence: 0.99, hardwareCompatible: null);
+        CandidateEvidenceDto confirmed = Candidate("z-confirmed.gguf", benchmark: 10, intelligence: 0.8);
+
+        Assert.Same(unknown, CandidatePoolRanker.Rank(new[] { confirmed, unknown }, mode));
+    }
+
+    [Fact]
+    public void Custom_auto_can_explicitly_put_zero_weight_on_confirmed_fit()
+    {
+        CandidateEvidenceDto unknown = Candidate("a-unobserved.gguf", benchmark: 101, intelligence: 0.8, hardwareCompatible: null);
+        CandidateEvidenceDto confirmed = Candidate("z-confirmed.gguf", benchmark: 100, intelligence: 0.8);
+
+        Assert.Same(unknown, CandidatePoolRanker.Rank(new[] { unknown, confirmed }, RouteMode.Auto,
+            autoProfile: AutoIntelligenceProfile.Custom, autoTuning: new() { CompatibilityWeight = 0 }));
+    }
+
     [Fact]
     public void LowVram_mode_picks_the_smallest_compatible_candidate_and_excludes_incompatible_ones_outright()
     {
