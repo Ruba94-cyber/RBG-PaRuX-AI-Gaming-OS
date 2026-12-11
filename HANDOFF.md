@@ -1,3 +1,8 @@
+## 2026-12-11 -- Show the exact settled research result in the current Windows review
+
+This commit (base `08cc0b3`) uses the existing bounded explicit status read to show only a matching, settled run and its exact approved scope and saved output. A previous run is never substituted, and a later stale/unavailable response retires exact feedback. No host permissions, retry, Stop semantics, source or publication action changes.
+Fifty focused offline cases including twelve new settled-run cases, workflow view syntax and seven plan contracts passed. Actual WinUI, live Stop/Gaming pause and interrupted-run recovery: NOT RUN.
+
 ## 2026-12-11 -- Label previous-version indexed text in document search
 
 This commit (base `643fb6a`) adds a backward-compatible indexed-file flag for retained previous text and passes it through existing hit hydration to the Documents card. The warning survives restart and skips the metadata-only retry shortcut; exact SHA-256 restoration or a successful replacement removes the flag. No extra query-time reads or citation/ranking changes. Previous unknown failures are not retroactively claimed.

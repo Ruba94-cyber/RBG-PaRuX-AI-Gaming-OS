@@ -31,7 +31,7 @@ internal static class GoalResearchSavedCollectionPresenter
         PresentRunObservation(revision, runId, observed, italian, afterStop: true);
 
     internal static string PresentRunObservation(string revision, Guid runId, GoalResearchScheduleOverview? observed,
-        bool italian, bool afterStop = false)
+        bool italian, bool afterStop = false, bool exactResultShown = false)
     {
         string Text(string en, string it) => italian ? it : en;
         var state = ObserveRun(revision, runId, observed);
@@ -47,8 +47,11 @@ internal static class GoalResearchSavedCollectionPresenter
             RunObservation.Ended => afterStop
                 ? Text("This run has ended. The recorded state does not establish that Stop caused it.",
                     "Questa esecuzione è terminata. Lo stato registrato non dimostra che lo stop ne sia stato la causa.")
-                : Text("This run has ended. Reopen this schedule to see its recorded result.",
-                    "Questa esecuzione è terminata. Riapri la pianificazione per vedere l’esito registrato."),
+                : exactResultShown
+                    ? Text("This run has ended. Its recorded outcome is shown below.",
+                        "Questa esecuzione è terminata. L’esito registrato è riportato sotto.")
+                    : Text("This run has ended. Reopen this schedule to see its recorded result.",
+                        "Questa esecuzione è terminata. Riapri la pianificazione per vedere l’esito registrato."),
             _ => Text("The outcome of this exact run could not be confirmed.",
                 "Non è stato possibile confermare l’esito di questa esecuzione.")
         };
@@ -62,6 +65,53 @@ internal static class GoalResearchSavedCollectionPresenter
             _ => null
         };
         return checkpoint is null ? label : label + " " + checkpoint;
+    }
+
+    internal readonly record struct ExactRunResult(string Summary, GoalResearchSavedCollection? Collection = null,
+        GoalResearchSavedDraft? Draft = null);
+
+    internal static ExactRunResult? PresentExactRunResult(GoalResearchScopeApproval reviewed, Guid runId,
+        GoalResearchScheduleDetails? observed, bool italian)
+    {
+        string Text(string en, string it) => italian ? it : en;
+        if (observed?.Overview is not { Approval: { Scope: { } current } approval } overview ||
+            ObserveRun(reviewed.Revision, runId, overview) != RunObservation.Ended ||
+            reviewed.Scope is not { ApprovedHosts: { } hosts } scope ||
+            current.ApprovedHosts is not { } returnedHosts ||
+            approval.IntervalMinutes != reviewed.IntervalMinutes || approval.ApprovedUtc != reviewed.ApprovedUtc ||
+            current.SearchPhrase != scope.SearchPhrase || current.MaxPages != scope.MaxPages ||
+            !returnedHosts.SequenceEqual(hosts, StringComparer.Ordinal))
+            return null;
+
+        switch (overview.LastOutcome)
+        {
+            case "interrupted":
+                return new(Text("Recorded result: this run was interrupted. No completed output is shown.",
+                    "Esito registrato: l’esecuzione è stata interrotta. Nessun risultato completo viene mostrato."));
+            case "failed":
+                return new(Text("Recorded result: this run did not produce a usable result.",
+                    "Esito registrato: l’esecuzione non ha prodotto un risultato utilizzabile."));
+            case "collected":
+            case "draft_ready":
+                if (observed.LastCollection is not { Result.Pages: { Count: > 0 and <= 6 } pages } collection ||
+                    collection.RunId != runId || pages.Any(page => page is null ||
+                        !IsExactApprovedSourceAddress(page.Url, hosts)))
+                    return new(Text("This run ended, but its exact saved sources could not be confirmed.",
+                        "L’esecuzione è terminata, ma non è stato possibile confermare le sue fonti salvate."));
+                if (overview.LastOutcome == "collected")
+                    return new(Text("Recorded result: saved sources from this exact run.",
+                        "Esito registrato: fonti salvate di questa esecuzione."), collection);
+
+                if (overview.LocalDraft && observed.OwnerDraft?.LastDraft is
+                    { Outcome: "ready", Ideas.Count: > 0, Evidence.Count: > 0 } draft && draft.RunId == runId)
+                    return new(Text("Recorded result: saved sources and a local draft from this exact run.",
+                        "Esito registrato: fonti salvate e bozza locale di questa esecuzione."), collection, draft);
+                return new(Text("Saved sources are available for this run; its local draft could not be confirmed.",
+                    "Le fonti di questa esecuzione sono disponibili; non è stato possibile confermare la sua bozza locale."), collection);
+            default:
+                return new(Text("This run ended, but no exact saved result could be confirmed.",
+                    "L’esecuzione è terminata, ma non è stato possibile confermare un risultato salvato."));
+        }
     }
 
     internal static string PresentSavedCitation(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection,
@@ -95,16 +145,20 @@ internal static class GoalResearchSavedCollectionPresenter
     }
 
     // An address is selectable evidence, not a link or a new approval to contact that host.
-    internal static string PresentSavedSourceAddress(string? rawUrl, IReadOnlyList<string>? approvedHosts, bool italian)
+    internal static string PresentSavedSourceAddress(string? rawUrl, IReadOnlyList<string>? approvedHosts, bool italian) =>
+        IsExactApprovedSourceAddress(rawUrl, approvedHosts)
+            ? (italian ? "Indirizzo della fonte salvato: " : "Saved source address: ") + rawUrl
+            : (italian ? "Indirizzo HTTPS salvato non confermato." : "Saved HTTPS address could not be confirmed.");
+
+    private static bool IsExactApprovedSourceAddress(string? rawUrl, IReadOnlyList<string>? approvedHosts)
     {
-        string unavailable = italian ? "Indirizzo HTTPS salvato non confermato." : "Saved HTTPS address could not be confirmed.";
         if (rawUrl is not { Length: > 0 and <= 2048 } || approvedHosts is not { Count: > 0 and <= 3 } ||
             rawUrl.Any(c => c is < '!' or > '~' || c is '\\' or '#')
             || !rawUrl.StartsWith("https://", StringComparison.Ordinal)
             || !Uri.TryCreate(rawUrl, UriKind.Absolute, out Uri? uri) || !uri.IsDefaultPort
             || uri.HostNameType != UriHostNameType.Dns || uri.UserInfo.Length != 0
             || !string.Equals(uri.AbsoluteUri, rawUrl, StringComparison.Ordinal))
-            return unavailable;
+            return false;
 
         string host = uri.IdnHost;
         int endOfAuthority = rawUrl.IndexOf('/', "https://".Length);
@@ -112,9 +166,9 @@ internal static class GoalResearchSavedCollectionPresenter
         if (endOfAuthority < 0 || !rawUrl.AsSpan("https://".Length, endOfAuthority - "https://".Length)
                 .SequenceEqual(host.AsSpan()) || !IsApprovedHost(host)
             || approvedHosts.Count(value => string.Equals(value, host, StringComparison.Ordinal)) != 1)
-            return unavailable;
+            return false;
 
-        return (italian ? "Indirizzo della fonte salvato: " : "Saved source address: ") + rawUrl;
+        return true;
     }
 
     private static bool IsApprovedHost(string host)
@@ -245,7 +299,11 @@ internal static class GoalResearchSavedCollectionPresenter
         if (details.LastCollection is not { } saved) return null;
 
         Guid? latest = details.Overview.LastSettledRunId;
-        string heading = latest is not { } exact || exact == Guid.Empty || saved.RunId == Guid.Empty
+        bool differsFromActive = details.Overview is { Running: true, ActiveRunId: { } active } &&
+            active != Guid.Empty && saved.RunId != Guid.Empty && active != saved.RunId;
+        string heading = differsFromActive
+            ? (italian ? "Fonti conservate da un’esecuzione precedente." : "Sources retained from a previous run.")
+            : latest is not { } exact || exact == Guid.Empty || saved.RunId == Guid.Empty
             ? (italian ? "Origine della raccolta di fonti salvata non verificata." : "Saved source collection origin unverified.")
             : exact == saved.RunId
                 ? (italian ? "Fonti salvate dall’ultima esecuzione conclusa." : "Saved sources from the latest settled run.")

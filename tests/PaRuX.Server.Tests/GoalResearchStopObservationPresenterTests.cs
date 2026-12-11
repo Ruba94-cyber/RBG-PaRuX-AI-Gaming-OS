@@ -52,6 +52,102 @@ public sealed class GoalResearchStopObservationPresenterTests
             Read(false, settled: Guid.Empty), false));
     }
 
+    private static GoalResearchScopeApproval ReviewedApproval =>
+        new(Revision, new("fixture", new[] { "approved.example" }, 1), 60, default);
+
+    private static GoalResearchScheduleDetails SavedResult(string outcome = "draft_ready", Guid? collectionRun = null,
+        Guid? draftRun = null, string address = "https://approved.example/source")
+    {
+        var overview = Read(false, settled: Run) with { Approval = ReviewedApproval, LastOutcome = outcome, LocalDraft = true };
+        var page = new GoalResearchPage(address, "Synthetic source", "A synthetic exact quotation.", false, default);
+        var collection = new GoalResearchSavedCollection(collectionRun ?? Run, default,
+            new GoalResearchBatchResult(new[] { page }, 1, 0, 0, 0));
+        var draft = new GoalResearchSavedDraft(draftRun ?? Run, "ready",
+            new[] { new GoalResearchDraftQuoteView(1, "A synthetic exact quotation.") },
+            new[] { new GoalResearchDraftIdeaView("Draft idea", "Uncertain.", new[] { 1 }) });
+        return new(overview, collection, new GoalResearchOwnerDraft("private fixture", 1, draft));
+    }
+
+    [Fact]
+    public void Exact_settled_ready_review_returns_its_same_run_sources_and_local_draft()
+    {
+        var reply = SavedResult();
+        var result = GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run, reply, false);
+        Assert.NotNull(result);
+        Assert.Same(reply.LastCollection, result.Value.Collection);
+        Assert.Same(reply.OwnerDraft!.LastDraft, result.Value.Draft);
+        Assert.Contains("from this exact run", result.Value.Summary);
+        Assert.Equal("This run has ended. Its recorded outcome is shown below.",
+            GoalResearchSavedCollectionPresenter.PresentRunObservation(Revision, Run, reply.Overview, false, exactResultShown: true));
+    }
+
+    [Theory]
+    [InlineData("wrong-revision")]
+    [InlineData("active-replacement")]
+    [InlineData("wrong-host-scope")]
+    [InlineData("pending-stop")]
+    public void Same_id_or_payload_cannot_borrow_a_different_review_or_unsettled_claim(string drift)
+    {
+        var reply = SavedResult();
+        var overview = drift switch
+        {
+            "wrong-revision" => reply.Overview with { Approval = ReviewedApproval with { Revision = "other-revision" } },
+            "active-replacement" => reply.Overview with { ActiveRunId = OtherRun, Running = true },
+            "wrong-host-scope" => reply.Overview with
+                { Approval = ReviewedApproval with { Scope = ReviewedApproval.Scope with { ApprovedHosts = new[] { "other.example" } } } },
+            "pending-stop" => reply.Overview with { StopRequested = true },
+            _ => throw new InvalidOperationException()
+        };
+        Assert.Null(GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run,
+            reply with { Overview = overview }, false));
+    }
+
+    [Theory]
+    [InlineData("archived-collection")]
+    [InlineData("unapproved-source")]
+    [InlineData("failed")]
+    [InlineData("interrupted")]
+    [InlineData("unknown-outcome")]
+    public void A_confirmed_end_cannot_show_archived_foreign_or_incomplete_output_as_this_run(string drift)
+    {
+        var reply = drift switch
+        {
+            "archived-collection" => SavedResult(collectionRun: OtherRun),
+            "unapproved-source" => SavedResult(address: "https://other.example/source"),
+            "failed" or "interrupted" => SavedResult(outcome: drift),
+            _ => SavedResult(outcome: "future-value")
+        };
+        var result = GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run, reply, false);
+        Assert.NotNull(result);
+        Assert.Null(result.Value.Collection);
+        Assert.Null(result.Value.Draft);
+        if (drift == "failed") Assert.Contains("did not produce", result.Value.Summary);
+        if (drift == "interrupted") Assert.Contains("interrupted", result.Value.Summary);
+    }
+
+    [Fact]
+    public void Exact_sources_are_kept_without_a_confirmed_same_run_draft()
+    {
+        var reply = SavedResult(draftRun: OtherRun);
+        var result = GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run, reply, false);
+        Assert.NotNull(result);
+        Assert.NotNull(result.Value.Collection);
+        Assert.Null(result.Value.Draft);
+        Assert.Contains("draft could not be confirmed", result.Value.Summary);
+    }
+
+    [Fact]
+    public void Saved_output_from_before_the_current_active_run_is_explicitly_previous()
+    {
+        var archived = SavedResult(collectionRun: OtherRun);
+        var active = Read(true, active: Run) with { Approval = ReviewedApproval };
+        var observed = archived with { Overview = active };
+        var result = GoalResearchSavedCollectionPresenter.Present(observed, false);
+        Assert.NotNull(result);
+        Assert.Equal("Sources retained from a previous run.", result.Value.Heading);
+        Assert.Null(GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run, observed, false));
+    }
+
     [Fact]
     public void Active_and_parked_runs_can_be_checked_before_stop_with_their_exact_saved_checkpoint()
     {
@@ -100,6 +196,9 @@ public sealed class GoalResearchStopObservationPresenterTests
         string check = view[begin..end];
         Assert.Contains("GetGoalResearchScheduleAsync(revision, deadline.Token)", check);
         Assert.Contains("latest = observed.Overview;", check);
+        Assert.Contains("deadline.Token.ThrowIfCancellationRequested();", check);
+        Assert.Contains("PresentExactRunResult(approval, runId, exactDetails, italian)", check);
+        Assert.Contains("resultPanel.Children.Clear();", check);
         Assert.Contains("revision, runId, latest, italian, afterStop: stopAttempted", check);
         Assert.Contains("if (!OwnsReview()) return;", check);
         Assert.Contains("stopControl.IsEnabled = !stopAttempted", check);

@@ -531,23 +531,35 @@ namespace PaRuX.Views
                         "interrupted" => T("Last run: interrupted.", "Ultima esecuzione: interrotta."),
                         _ => T("Last run: status unavailable.", "Ultima esecuzione: stato non disponibile.")
                     });
-                if (details.LastCollection is { } collection)
+                var resultPanel = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
+                AutomationProperties.SetAutomationId(resultPanel, "Workflows_ResearchSchedules_ExactRunResult");
+                panel.Children.Add(resultPanel);
+                void AddResultLine(string value) => resultPanel.Children.Add(new TextBlock
                 {
-                    if (GoalResearchSavedCollectionPresenter.Present(details, PaRuX.Services.UiText.IsItalian) is { } savedSources)
-                    {
-                        Add(savedSources.Heading);
-                        if (savedSources.SavedTime is { } savedTime) Add(savedTime);
-                    }
-                    if (details.OwnerDraft?.LastDraft is { } savedDraft && savedDraft.RunId == collection.RunId)
-                        AddDraftResult(savedDraft, collection, approval.Scope.ApprovedHosts, Add);
+                    Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+                });
+                void RenderResultContent(GoalResearchSavedCollection collection, GoalResearchSavedDraft? draft)
+                {
+                    if (draft is not null) AddDraftResult(draft, collection, approval.Scope.ApprovedHosts, AddResultLine);
                     int sourceNumber = 0;
                     foreach (var page in collection.Result.Pages)
-                        Add($"{++sourceNumber}. " + page.Title + "\n"
+                        AddResultLine($"{++sourceNumber}. " + page.Title + "\n"
                             + GoalResearchSavedCollectionPresenter.PresentSavedSourceAddress(page.Url, approval.Scope.ApprovedHosts, PaRuX.Services.UiText.IsItalian)
                             + "\n" + T("Retrieved ", "Consultata il ")
                             + page.RetrievedUtc.ToLocalTime().ToString("g")
                             + (page.Truncated ? T(" (shortened)", " (estratto abbreviato)") : string.Empty)
                             + "\n" + PublicationCaption(page) + "\n" + page.Excerpt);
+                }
+                if (details.LastCollection is { } previousCollection)
+                {
+                    resultPanel.Visibility = Visibility.Visible;
+                    if (GoalResearchSavedCollectionPresenter.Present(details, PaRuX.Services.UiText.IsItalian) is { } savedSources)
+                    {
+                        AddResultLine(savedSources.Heading);
+                        if (savedSources.SavedTime is { } savedTime) AddResultLine(savedTime);
+                    }
+                    var previousDraft = details.OwnerDraft?.LastDraft;
+                    RenderResultContent(previousCollection, previousDraft?.RunId == previousCollection.RunId ? previousDraft : null);
                 }
                 if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } reviewRoot) return;
                 var review = new ContentDialog
@@ -594,6 +606,7 @@ namespace PaRuX.Views
                     }
 
                     bool stopAttempted = overview.StopRequested;
+                    bool showedExactResult = false;
                     Button? stopControl = null;
                     var checkRun = new Button
                     {
@@ -606,20 +619,39 @@ namespace PaRuX.Views
                         checkRun.IsEnabled = false;
                         if (stopControl != null) stopControl.IsEnabled = false;
                         GoalResearchScheduleOverview? latest = null;
+                        GoalResearchScheduleDetails? exactDetails = null;
                         try
                         {
                             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(reviewLifetime.Token);
                             deadline.CancelAfter(TimeSpan.FromSeconds(15));
                             var observed = await WorkflowClient.Current.GetGoalResearchScheduleAsync(revision, deadline.Token);
+                            deadline.Token.ThrowIfCancellationRequested();
                             latest = observed.Overview;
+                            exactDetails = observed;
                         }
                         catch (Exception)
                         {
                             // A read failure never confirms the state of this run.
                         }
                         if (!OwnsReview()) return;
+                        var exactResult = GoalResearchSavedCollectionPresenter.PresentExactRunResult(approval, runId, exactDetails, italian);
                         ShowObservation(GoalResearchSavedCollectionPresenter.PresentRunObservation(
-                            revision, runId, latest, italian, afterStop: stopAttempted));
+                            revision, runId, latest, italian, afterStop: stopAttempted, exactResultShown: exactResult is not null));
+                        if (exactResult is { } result)
+                        {
+                            resultPanel.Children.Clear();
+                            AddResultLine(result.Summary);
+                            if (result.Collection is { } collection) RenderResultContent(collection, result.Draft);
+                            resultPanel.Visibility = Visibility.Visible;
+                            showedExactResult = true;
+                            resultPanel.StartBringIntoView();
+                        }
+                        else if (showedExactResult)
+                        {
+                            // A later incomplete/replaced read cannot keep an exact-result panel current.
+                            resultPanel.Children.Clear();
+                            resultPanel.Visibility = Visibility.Collapsed;
+                        }
                         checkRun.IsEnabled = true;
                         if (stopControl != null)
                             stopControl.IsEnabled = !stopAttempted

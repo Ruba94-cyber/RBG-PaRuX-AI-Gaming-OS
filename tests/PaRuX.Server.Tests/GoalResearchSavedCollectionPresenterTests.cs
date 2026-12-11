@@ -67,10 +67,10 @@ public sealed class GoalResearchSavedCollectionPresenterTests
         Assert.NotNull(root);
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
         Assert.Contains("if (overview.LastOutcome is { } outcome)", source, StringComparison.Ordinal);
-        Assert.Contains("if (details.LastCollection is { } collection)", source, StringComparison.Ordinal);
+        Assert.Contains("if (details.LastCollection is { } previousCollection)", source, StringComparison.Ordinal);
         Assert.Contains("GoalResearchSavedCollectionPresenter.Present(details", source, StringComparison.Ordinal);
-        Assert.Contains("if (savedSources.SavedTime is { } savedTime) Add(savedTime);", source, StringComparison.Ordinal);
-        Assert.Contains("details.OwnerDraft?.LastDraft is { } savedDraft && savedDraft.RunId == collection.RunId", source,
+        Assert.Contains("if (savedSources.SavedTime is { } savedTime) AddResultLine(savedTime);", source, StringComparison.Ordinal);
+        Assert.Contains("RenderResultContent(previousCollection, previousDraft?.RunId == previousCollection.RunId ? previousDraft : null)", source,
             StringComparison.Ordinal);
     }
 

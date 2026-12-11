@@ -123,7 +123,7 @@ public sealed class GoalResearchSavedCitationPresenterTests
             directory = directory.Parent;
         Assert.NotNull(directory);
         string view = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
-        Assert.Contains("AddDraftResult(savedDraft, collection, approval.Scope.ApprovedHosts, Add)", view);
+        Assert.Contains("AddDraftResult(draft, collection, approval.Scope.ApprovedHosts, AddResultLine)", view);
         Assert.Contains("PresentSavedCitation(draft, collection, id, approvedHosts, italian)", view);
         Assert.Contains("PresentSavedSourceAddress(page.Url, approval.Scope.ApprovedHosts", view);
         Assert.Contains("Saved citation references are unavailable.", view);
