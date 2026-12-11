@@ -1,3 +1,8 @@
+## 2026-12-11 -- Insert an intermediate step into one workflow dependency
+
+Inside the generic workflow editor's existing dependency panel, an exact checked edge can be split by an unsaved intermediate step. The new card depends on the selected producer; only the selected consumer's slot changes to the new card. Other dependency targets and their input order, roles, and goals are retained. The new card is focused for entry and must pass existing save validation. A stale or changed edge cannot insert and the action never saves, runs, schedules, publishes, or contacts a source.
+All 30 directly compiled tests passed (eight new splice cases, eight move/removal undo regressions, and fourteen legacy queue receipt checks). Three C# syntax checks and seven directly compiled plan contracts passed. WinUI controls, focus and live workflow execution: NOT RUN.
+
 ## 2026-12-11 -- Refuse incomplete large-PDF recovery prefixes
 
 Large PDF indexing checks contiguous passage ordinals and exact text-plus-blank page counts when reopening a private checkpoint and again before replacing the published index. Damaged staging restarts the same file only; it does not delete the previous searchable version. A failed OCR batch discards only its provisional OCR passages, preserving the embedded text and consistent blank counts.

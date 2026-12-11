@@ -1460,9 +1460,11 @@ namespace PaRuX.Views
             var undoMove = new Button { Content = T("Undo step move", "Annulla spostamento passaggio"), IsEnabled = false };
             AutomationProperties.SetAutomationId(undoMove, "Workflows_UndoStepMove_Button");
 
+            long editorRender = 0;
             void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false,
                 bool focusGoal = false, int focusDependency = -1)
             {
+                long rendered = ++editorRender;
                 cards.Children.Clear();
                 if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
                     lastRemoval = null;
@@ -1531,11 +1533,15 @@ namespace PaRuX.Views
                         {
                             // A 64-step workflow has more than 2,000 possible edges.
                             // Build only the options a user explicitly opens.
-                            if (dependencyEditor.Content != null) return;
+                            if (dependencyEditor.Content != null || rendered != editorRender || index >= steps.Count
+                                || !ReferenceEquals(steps[index], step)) return;
                             var dependencies = new StackPanel { Spacing = 2 };
                             for (int j = 0; j < index; j++)
                             {
                                 int dependency = j;
+                                WorkflowStepTemplate predecessor = steps[j];
+                                bool OwnsEdgeEditor() => rendered == editorRender && index < steps.Count
+                                    && ReferenceEquals(steps[index], step) && ReferenceEquals(steps[dependency], predecessor);
                                 var check = new CheckBox
                                 {
                                     Content = T("Step ", "Passaggio ") + (j + 1),
@@ -1548,12 +1554,46 @@ namespace PaRuX.Views
                                         check.StartBringIntoView();
                                         check.Focus(FocusState.Programmatic);
                                     };
+                                var splice = new Button
+                                {
+                                    Content = new TextBlock
+                                    {
+                                        Text = T("Insert an intermediate step after step ", "Inserisci un passaggio intermedio dopo il passaggio ") + (dependency + 1),
+                                        TextWrapping = TextWrapping.Wrap
+                                    },
+                                    Visibility = check.IsChecked == true && steps.Count < WorkflowStepEditor.MaximumSteps
+                                        ? Visibility.Visible : Visibility.Collapsed
+                                };
+                                AutomationProperties.SetAutomationId(splice, "Workflows_InsertBetween_" + dependency + "_" + index);
+                                AutomationProperties.SetName(splice, T("Insert a step between ", "Inserisci un passaggio tra ")
+                                    + (dependency + 1) + T(" and ", " e ") + (index + 1));
                                 check.Checked += (_, _) =>
                                 {
+                                    if (!OwnsEdgeEditor()) return;
                                     if (!step.DependsOnStepIndexes.Contains(dependency)) step.DependsOnStepIndexes.Add(dependency);
+                                    if (steps.Count < WorkflowStepEditor.MaximumSteps) splice.Visibility = Visibility.Visible;
                                 };
-                                check.Unchecked += (_, _) => step.DependsOnStepIndexes.RemoveAll(value => value == dependency);
+                                check.Unchecked += (_, _) =>
+                                {
+                                    if (!OwnsEdgeEditor()) return;
+                                    step.DependsOnStepIndexes.RemoveAll(value => value == dependency);
+                                    splice.Visibility = Visibility.Collapsed;
+                                };
+                                splice.Click += (_, _) =>
+                                {
+                                    if (!OwnsEdgeEditor() || check.IsChecked != true || splice.Visibility != Visibility.Visible) return;
+                                    if (!WorkflowStepEditor.TryInsertBetween(steps, index, dependency, step, predecessor))
+                                    {
+                                        error.Text = T("The dependency could not be changed. No steps were added.",
+                                            "Impossibile modificare la dipendenza. Nessun passaggio aggiunto.");
+                                        return;
+                                    }
+                                    error.Text = T("Intermediate step inserted in the draft. Give it a goal before saving.",
+                                        "Passaggio intermedio inserito nella bozza. Aggiungi un obiettivo prima di salvare.");
+                                    RenderSteps(index, focusGoal: true);
+                                };
                                 dependencies.Children.Add(check);
+                                dependencies.Children.Add(splice);
                             }
                             dependencyEditor.Content = dependencies;
                         }

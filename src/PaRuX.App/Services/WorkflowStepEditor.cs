@@ -268,6 +268,21 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    // Splice one reviewed edge, leaving its position in the consumer's input order unchanged.
+    internal static bool TryInsertBetween(List<WorkflowStepTemplate> steps, int consumerIndex, int predecessorIndex,
+        WorkflowStepTemplate expectedConsumer, WorkflowStepTemplate expectedPredecessor)
+    {
+        if (predecessorIndex < 0 || consumerIndex <= predecessorIndex || consumerIndex >= steps.Count
+            || !ReferenceEquals(steps[consumerIndex], expectedConsumer)
+            || !ReferenceEquals(steps[predecessorIndex], expectedPredecessor)
+            || !HasCanonicalEdges(steps)) return false;
+        int edge = expectedConsumer.DependsOnStepIndexes.IndexOf(predecessorIndex);
+        if (edge < 0 || !TryInsertBlank(steps, consumerIndex)) return false;
+        steps[consumerIndex].DependsOnStepIndexes.Add(predecessorIndex);
+        expectedConsumer.DependsOnStepIndexes[edge] = consumerIndex;
+        return true;
+    }
+
     // A blank card has no implied dependencies, including on the preceding card.
     internal static bool TryInsertBlank(List<WorkflowStepTemplate> steps, int position) =>
         TryInsert(steps, position, duplicatePrevious: false);
