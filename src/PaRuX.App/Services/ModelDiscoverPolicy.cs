@@ -800,31 +800,6 @@ public static class ModelDiscoverPolicy
         _ => string.Empty
     };
 
-    public static ModelDownloadStatus? FindJobForFile(IEnumerable<ModelDownloadStatus>? jobs, string? repoId)
-    {
-        if (jobs == null || string.IsNullOrWhiteSpace(repoId)) return null;
-        List<ModelDownloadStatus> matching = jobs.Where(j => j != null && JobBelongsToRepo(j.FileName, repoId)).ToList();
-        ModelDownloadStatus? active = matching.Where(j => ModelDownloadStatusPolicy.IsActive(j.Status))
-            .OrderByDescending(j => j.UpdatedUtc).FirstOrDefault();
-        if (active != null) return active;
-        return matching.Where(j => j.Status is "paused" or "failed" or "cancelled" && j.BytesDownloaded > 0)
-            .OrderByDescending(j => j.UpdatedUtc).FirstOrDefault();
-    }
-
-    public static bool JobBelongsToRepo(string? fileName, string? repoId)
-    {
-        if (string.IsNullOrWhiteSpace(fileName) || string.IsNullOrWhiteSpace(repoId)) return false;
-        string repoName = repoId!.Split('/').Last();
-        foreach (string suffix in new[] { "-GGUF", "_GGUF", "-gguf" })
-            if (repoName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                repoName = repoName[..^suffix.Length];
-        string stem = Normalize(repoName);
-        return stem.Length >= 3 && Normalize(fileName!).StartsWith(stem, StringComparison.Ordinal);
-    }
-
-    private static string Normalize(string value) =>
-        new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
-
     public enum CardAction { Download, Resume, Pause, Use, Retry, GoOnline, None, ConfigureSpeech }
 
     internal enum SpeechDestination { None, TranscriptionFiles, VoicePreview }

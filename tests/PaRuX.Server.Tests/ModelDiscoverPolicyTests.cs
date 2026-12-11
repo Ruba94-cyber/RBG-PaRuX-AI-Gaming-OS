@@ -969,28 +969,6 @@ public sealed class ModelDiscoverPolicyTests
             FailureClass = failure, UpdatedUtc = updated ?? DateTime.UtcNow };
 
     [Fact]
-    public void Job_matching_uses_the_repo_stem_and_ignores_unrelated_files()
-    {
-        Assert.True(ModelDiscoverPolicy.JobBelongsToRepo("Qwen3-4B-Q4_K_M.gguf", "Qwen/Qwen3-4B-GGUF"));
-        Assert.True(ModelDiscoverPolicy.JobBelongsToRepo("qwen3_4b-q8.gguf", "unsloth/Qwen3-4B-GGUF"));
-        Assert.False(ModelDiscoverPolicy.JobBelongsToRepo("Llama-3-8B.gguf", "Qwen/Qwen3-4B-GGUF"));
-        Assert.False(ModelDiscoverPolicy.JobBelongsToRepo("a.gguf", "x/a-GGUF")); // stem too short to be trusted
-    }
-
-    [Fact]
-    public void Active_job_wins_then_newest_resumable_job_with_kept_bytes()
-    {
-        DateTime now = DateTime.UtcNow;
-        var old = Job("failed", updated: now.AddMinutes(-10), failure: "transient");
-        var recent = Job("paused", updated: now.AddMinutes(-1));
-        var empty = Job("cancelled", done: 0, updated: now);
-        Assert.Same(recent, ModelDiscoverPolicy.FindJobForFile(new[] { old, recent, empty }, "Qwen/Qwen3-4B-GGUF"));
-        var active = Job("downloading", updated: now.AddMinutes(-30));
-        Assert.Same(active, ModelDiscoverPolicy.FindJobForFile(new[] { old, recent, active }, "Qwen/Qwen3-4B-GGUF"));
-        Assert.Null(ModelDiscoverPolicy.FindJobForFile(new[] { empty }, "Qwen/Qwen3-4B-GGUF"));
-    }
-
-    [Fact]
     public void Card_states_are_honest_and_carry_a_plain_fix()
     {
         DiscoverEntry entry = E("m");

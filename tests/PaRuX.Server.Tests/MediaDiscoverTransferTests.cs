@@ -96,6 +96,20 @@ public sealed class MediaDiscoverTransferTests
     }
 
     [Fact]
+    public void Discover_transfer_controls_do_not_guess_a_text_job_by_similar_name()
+    {
+        const string relativePath = "src/PaRuX.App/Views/ModelHubView.Discover.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relativePath))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relativePath));
+        Assert.DoesNotContain("FindJobForFile(", source, StringComparison.Ordinal);
+        Assert.Equal(2, source.Split("ModelDownloadStatus? job = media?.Job;", StringSplitOptions.None).Length - 1);
+        Assert.Contains("DiscoverMediaTransfer(card.Entry)?.Authorizes(card.Job) == true", source, StringComparison.Ordinal);
+        Assert.Contains("ShowHubTab(ModelHubTab.Downloads)", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Exact_active_job_is_actionable_but_new_snapshot_cannot_reuse_old_button()
     {
         var original = Job("paused");

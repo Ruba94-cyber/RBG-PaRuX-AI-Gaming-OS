@@ -128,6 +128,18 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_discoverFilters, "ModelHub_Discover_Filters");
             panel.Children.Add(filterScroll);
 
+            if (!CorporateMode.IsActive || CorporateMode.ModelDownloadsAllowed)
+            {
+                var downloads = new Button { Content = T("Manage downloads", "Gestisci download"), MinHeight = 36 };
+                AutomationProperties.SetAutomationId(downloads, "ModelHub_Discover_OpenDownloads");
+                downloads.Click += (_, _) =>
+                {
+                    if (!CorporateMode.IsActive || CorporateMode.ModelDownloadsAllowed)
+                        ShowHubTab(ModelHubTab.Downloads);
+                };
+                panel.Children.Add(downloads);
+            }
+
             AutomationProperties.SetAutomationId(_discoverStatus, "ModelHub_Discover_Status");
             panel.Children.Add(_discoverStatus);
             AutomationProperties.SetAutomationId(_discoverGroups, "ModelHub_Discover_Groups");
@@ -503,8 +515,7 @@ namespace PaRuX.Views
                     _ => pick.Tier
                 };
                 MediaDiscoverTransfer.Observation? media = DiscoverMediaTransfer(pick.Entry);
-                ModelDownloadStatus? job = media is not null ? media.Job : pick.Entry.LocalFile is null
-                    ? ModelDiscoverPolicy.FindJobForFile(_downloadJobs, pick.Entry.RepoId) : null;
+                ModelDownloadStatus? job = media?.Job;
                 DiscoverDiskCheck disk = ModelDiscoverPolicy.CheckDisk(pick.Entry.SizeBytes, job?.BytesDownloaded ?? 0,
                     _storageBudget?.DestinationFreeBytes, _storageBudget?.QuotaHeadroomBytes);
                 ModelDiscoverPolicy.CardState state = (media is null ? null : MediaDiscoverTransfer.Describe(media, StartItalian))
@@ -646,8 +657,9 @@ namespace PaRuX.Views
             bool it = StartItalian;
             DiscoverEntry e = v.Entry;
             MediaDiscoverTransfer.Observation? media = DiscoverMediaTransfer(e);
-            ModelDownloadStatus? job = media is not null ? media.Job : e.LocalFile is null
-                ? ModelDiscoverPolicy.FindJobForFile(_downloadJobs, e.RepoId) : null;
+            // Text recommendations have no exact reviewed transfer handle. Only
+            // Downloads can control their jobs; a similar filename is not authority.
+            ModelDownloadStatus? job = media?.Job;
             long done = job?.BytesDownloaded ?? 0;
             DiscoverDiskCheck disk = ModelDiscoverPolicy.CheckDisk(e.SizeBytes, done,
                 _storageBudget?.DestinationFreeBytes, _storageBudget?.QuotaHeadroomBytes);
@@ -807,8 +819,7 @@ namespace PaRuX.Views
                 ? MediaDiscoverTransfer.Observe(offer, _downloadJobs) : null;
 
         private bool OwnsDiscoverTransfer(DiscoverCardView card) =>
-            !_discoverMediaSource.ContainsKey(card.Entry.Id) && !card.Entry.Id.StartsWith("media:", StringComparison.Ordinal)
-            || IsLoaded && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Discover && !_refreshBusy
+            IsLoaded && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Discover && !_refreshBusy
                 && _discoverCards.TryGetValue(card.Entry.Id, out DiscoverCardView? current) && ReferenceEquals(current, card)
                 && DiscoverMediaTransfer(card.Entry)?.Authorizes(card.Job) == true;
 

@@ -1,3 +1,8 @@
+## 2026-12-11 -- Remove guessed text transfer controls from Discover recommendations
+
+This commit (base `fe685ce`) retires the filename-stem heuristic from Discover cards and tiers. Text model review is unchanged; the new Manage downloads link leads to exact transfer rows, subject to existing edition policy. Inline media controls remain bound to the exact observed transfer.
+Sixteen named Discover and transfer cases, four source syntax parses and seven plan contracts passed. Actual transfer, WinUI and live queue control: NOT RUN.
+
 ## 2026-12-11 -- Keep explicit discovery responses within the reviewed repositories
 
 This commit (base `af33ac1`) adds a Core scope guard before applying any explicit adapter response. An unrelated returned row rejects the entire batch, leaving the previously observed candidates and broad receipt intact. Same-repository canonical case normalization is accepted.
