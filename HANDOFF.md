@@ -1,3 +1,8 @@
+## 2026-12-11 -- Preserve distinct measurements in copied-source screening
+
+The fuzzy overlap filter no longer drops long reports whose ordered numeric observations differ, even when the prose is nearly identical. Explicit signs and repeated values remain significant; typographic minus and spacing alone do not create a new measurement. The publication and extraction rules still exclude old or exactly copied passages while retaining the original source, quote and date of an eligible change. This does not certify source independence or change host, schedule, or publication authority.
+All 28 direct tests with inert search and model delegates passed (nine new and 19 regressions). Two C# syntax checks and seven directly compiled plan contracts passed. Real source retrieval, model synthesis, Core hosting and native WinUI: NOT RUN.
+
 ## 2026-12-11 -- Refuse contradictory vLLM tokenizer receipts
 
 The existing opt-in loopback plain-chat preflight now treats an application error or contradictory reported model as an unknown token count. Exact token-ID-only responses remain supported, and the same configured endpoint/model and cancellation fences still apply. No extra request, credential handling, estimation, inference or routing policy was added.

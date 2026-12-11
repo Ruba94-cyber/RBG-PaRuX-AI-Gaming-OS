@@ -1,3 +1,4 @@
+using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Server.Workflow;
 using Xunit;
@@ -168,6 +169,66 @@ public sealed class GoalResearchBatchTests
         var draft = await pipeline.RunAsync(new GoalResearchDraftRecipe(1, "Local fixture task", 1),
             result, fetched.AddMinutes(1), default);
         Assert.Equal(GoalResearchDraftOutcome.NoEvidence, draft.Outcome);
+    }
+
+    [Theory]
+    [InlineData("−3%", "+3%", false)]
+    [InlineData("+3%", "−3%", false)]
+    [InlineData("3%", "4%", false)]
+    [InlineData("+3% then −2% then +3%", "+3% then −2% then −2%", false)]
+    [InlineData("−3% and −3%", "- 3 % and - 3 %", true)]
+    [InlineData("1,200%", "1.200%", false)]
+    [InlineData("approximately stable", "+3%", false)]
+    [InlineData("−3%", "- 3 %", true)]
+    [InlineData("+3%", "+3%", true)]
+    public async Task Long_syndication_heuristic_never_suppresses_distinct_numeric_observations(
+        string oldValue, string newValue, bool duplicate)
+    {
+        string oldReport = Report + " The later measurement for the same cohort was " + oldValue + ".";
+        string newReport = "An archived report is quoted here. " + Report
+            + " The later measurement for the same cohort was " + newValue + ".";
+        var fetched = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var scope = new GoalResearchScope("report design trends", ["one.example.com", "second.example.com"], 2);
+        var collected = await GoalResearchBatch.RunAsync(new(scope, true), (phrase, _, _) =>
+            Task.FromResult(new List<WebSearchResult>
+            {
+                new() { Url = $"https://{phrase.Split("site:")[1]}/story" }
+            }), (request, _) =>
+        {
+            bool old = request.ApprovedHost == "one.example.com";
+            return Task.FromResult(new GoalResearchPage(request.Url, request.ApprovedHost,
+                old ? oldReport : newReport, false, fetched,
+                new GoalResearchDeclaredPublication(old ? "2026-10-01" : "2026-11-26", "date")));
+        }, default);
+
+        Assert.Equal(duplicate ? 1 : 0, collected.DuplicateExcerpts);
+        Assert.Equal(duplicate ? 1 : 2, collected.Pages.Count);
+        Assert.Equal(oldReport, collected.Pages[0].Excerpt);
+        Assert.Equal("2026-10-01", collected.Pages[0].DeclaredPublication!.Value);
+        if (!duplicate)
+        {
+            Assert.Equal("https://second.example.com/story", collected.Pages[1].Url);
+            Assert.Equal(newReport, collected.Pages[1].Excerpt);
+            Assert.Equal("2026-11-26", collected.Pages[1].DeclaredPublication!.Value);
+        }
+
+        int extractionCalls = 0;
+        var pipeline = new GoalResearchDraftPipeline((stage, _, _, prompt, _) =>
+        {
+            extractionCalls++;
+            Assert.Equal(GoalResearchStage.ExtractEvidence, stage);
+            using JsonDocument document = JsonDocument.Parse(prompt);
+            string[] passages = document.RootElement.GetProperty("passages").EnumerateArray()
+                .Select(item => item.GetProperty("text").GetString()!).ToArray();
+            Assert.Contains("The later measurement for the same cohort was " + newValue + ".", passages);
+            Assert.DoesNotContain("The later measurement for the same cohort was " + oldValue + ".", passages);
+            Assert.DoesNotContain("The museum tested dimensional printing with archival objects under a revised preservation standard.", passages);
+            return Task.FromResult<GoalResearchStageOutput?>(null);
+        });
+        var observed = await pipeline.RunAsync(new GoalResearchDraftRecipe(1, "Local fixture task", 1),
+            collected, fetched.AddMinutes(1), default);
+        Assert.Equal(duplicate ? GoalResearchDraftOutcome.NoEvidence : GoalResearchDraftOutcome.ModelUnavailable, observed.Outcome);
+        Assert.Equal(duplicate ? 0 : 1, extractionCalls);
     }
 
     [Fact]

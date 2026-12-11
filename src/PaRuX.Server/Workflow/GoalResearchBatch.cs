@@ -1,5 +1,6 @@
 using PaRuX.Contracts;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace PaRuX.Server.Workflow;
 
@@ -100,10 +101,14 @@ internal static class GoalResearchBatch
 
     // This is a conservative suppression rule, not evidence that the excerpts
     // left over are independent. Compare only bounded text already fetched.
-    private sealed record ExcerptComparison(string Text, HashSet<string> Sequences)
+    private sealed record ExcerptComparison(string Text, HashSet<string> Sequences,
+        IReadOnlyList<string> NumericObservations)
     {
         private const int WordsPerSequence = 5;
         private const int MinimumDistinctSequences = 24;
+        private static readonly Regex NumericToken = new(
+            @"(?:[+−\-] ?)?\p{Nd}+(?:[.,]\p{Nd}+)*(?: ?[%‰])?",
+            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
         internal static ExcerptComparison Create(string excerpt)
         {
@@ -133,12 +138,22 @@ internal static class GoalResearchBatch
             var sequences = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i + WordsPerSequence <= words.Count; i++)
                 sequences.Add(string.Join(" ", words.GetRange(i, WordsPerSequence)));
-            return new(comparisonText, sequences);
+            // Word shingles are deliberately insensitive to presentation punctuation; that
+            // also erases the sign of a measurement. Retain separately ordered numeric literals.
+            // Treat typographic minus and spacing as equivalent, but never reinterpret locale,
+            // strip signs or infer that different observations come from independent sources.
+            string[] numbers = NumericToken.Matches(comparisonText).Select(match =>
+                match.Value.Replace("−", "-", StringComparison.Ordinal).Replace(" ", string.Empty, StringComparison.Ordinal))
+                .ToArray();
+            return new(comparisonText, sequences, numbers);
         }
 
         internal bool LooksCopiedFrom(ExcerptComparison other)
         {
             if (string.Equals(Text, other.Text, StringComparison.OrdinalIgnoreCase)) return true;
+            // Even overwhelming shared prose cannot make contradictory or additional
+            // numeric observations redundant. Both exact pages retain their own dates.
+            if (!NumericObservations.SequenceEqual(other.NumericObservations, StringComparer.Ordinal)) return false;
 
             var (shorter, longer) = Sequences.Count <= other.Sequences.Count
                 ? (Sequences, other.Sequences)
