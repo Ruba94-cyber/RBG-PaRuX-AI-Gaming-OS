@@ -41,19 +41,47 @@ public static class AuditHistoryCategoryClassifier
         if (action == "role.set") return AuditHistoryCategory.RoleChanged;
         if (action is "http.chat_code.approval.approve.request" or "http.chat_code.approval.deny.request")
             return AuditHistoryCategory.Access;
-        int separator = action.IndexOf('.');
-        ReadOnlySpan<char> category = separator >= 0 ? action.AsSpan(0, separator) : action;
+        ReadOnlySpan<char> name = action.AsSpan();
+        if (name.StartsWith("http.", StringComparison.Ordinal))
+        {
+            name = name[5..];
+            if (!IsFixedHttpAction(name)) return AuditHistoryCategory.Other;
+        }
+        int separator = name.IndexOf('.');
+        ReadOnlySpan<char> category = separator >= 0 ? name[..separator] : name;
         return category switch
         {
-            "role" or "remote" or "browser" or "apikey" => AuditHistoryCategory.Access,
+            "role" or "remote" or "browser" or "apikey" or "internet" => AuditHistoryCategory.Access,
             "runtime" or "provider" => AuditHistoryCategory.Runtime,
             "model" => AuditHistoryCategory.Models,
-            "rag" or "knowledge" or "semantic_index" => AuditHistoryCategory.Documents,
-            "automation" or "workflow" or "goal" => AuditHistoryCategory.Automation,
+            "rag" or "knowledge" or "semantic_index" or "documents" or "memory" => AuditHistoryCategory.Documents,
+            "automation" or "workflow" or "goal" or "group_chat" => AuditHistoryCategory.Automation,
             "backup" => AuditHistoryCategory.Backup,
-            "desktop" or "plugin" or "webhook" => AuditHistoryCategory.Integrations,
+            "desktop" or "plugin" or "webhook" or "mcp" or "skills" => AuditHistoryCategory.Integrations,
             _ => AuditHistoryCategory.Other
         };
+    }
+
+    // The audit stores fixed HTTP request outcomes under http.<domain>.<action>.
+    // Its role controls must never become the separate semantic role.set event.
+    private static bool IsFixedHttpAction(ReadOnlySpan<char> name)
+    {
+        if (name.Length is < 3 or > 128) return false;
+        bool start = true, seenDot = false;
+        foreach (char ch in name)
+        {
+            if (ch == '.')
+            {
+                if (start) return false;
+                seenDot = start = true;
+            }
+            else
+            {
+                if (ch is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '_')) return false;
+                start = false;
+            }
+        }
+        return seenDot && !start;
     }
 }
 
