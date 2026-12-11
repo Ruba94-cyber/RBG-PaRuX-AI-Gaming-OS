@@ -223,9 +223,10 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
     }
 
     private async Task<VirtualPadServiceStatus> LaunchWithFeelAsync(PadDeviceIdentity device, string? isolatedPath,
-        ResolvedPadMapping resolved, PaRuX.Contracts.GamingControllerProfile? feel, CancellationToken ct)
+        ResolvedPadMapping resolved, PaRuX.Contracts.GamingControllerProfile? feel, CancellationToken ct,
+        IRawGamepadSource? admittedSource = null)
     {
-        IRawGamepadSource? source = SafeOpen(device.DeviceId);
+        IRawGamepadSource? source = admittedSource ?? SafeOpen(device.DeviceId);
         if (source is null)
         {
             Set(VirtualPadPhase.Failed, "The physical controller is not available.");
@@ -471,10 +472,24 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
                 }
                 if (!changed) return Status;
                 ct.ThrowIfCancellationRequested();
+                // Do not unplug the working pad before its next source has been admitted.
+                // This opens only the owner's exact existing raw controller; there is no auto-rearm.
+                IRawGamepadSource? nextSource = SafeOpen(device.DeviceId);
+                ct.ThrowIfCancellationRequested();
+                lock (_gate)
+                {
+                    if (_phase != VirtualPadPhase.Running) return Status;
+                    if (nextSource is null || !string.Equals(nextSource.DeviceId, device.DeviceId, StringComparison.Ordinal))
+                    {
+                        _message = "The physical controller could not be reopened. Forwarding kept the current mapping."
+                            + (path is null ? UnhiddenWarning : string.Empty);
+                        return Status;
+                    }
+                }
                 if (await TearDownAsync(ct).ConfigureAwait(false) is { Running: true } stuck)
                 { Set(VirtualPadPhase.Failed, stuck.Message); return Status; }
-                // Do not fetch a different profile after dropping the working pad.
-                return await LaunchWithFeelAsync(device, path, resolved, feel, ct).ConfigureAwait(false);
+                // Do not reopen the source or fetch a different profile after dropping the working pad.
+                return await LaunchWithFeelAsync(device, path, resolved, feel, ct, nextSource).ConfigureAwait(false);
             }
             return Status;
         }

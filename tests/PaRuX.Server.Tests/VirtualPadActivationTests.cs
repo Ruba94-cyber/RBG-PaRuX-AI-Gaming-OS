@@ -29,7 +29,7 @@ public sealed class VirtualPadActivationTests : IDisposable
 
     private sealed class Source : IRawGamepadSource
     {
-        public string DeviceId => Pad;
+        public string DeviceId { get; set; } = Pad;
         public volatile bool Connected = true;
         public bool TryRead(out RawGamepadState? state)
         {
@@ -108,6 +108,8 @@ public sealed class VirtualPadActivationTests : IDisposable
         public Backend Backend = new();
         public Isolation Isolation = new();
         public Source Source = new();
+        public Func<IRawGamepadSource?>? Reopen;
+        public int Opens;
         public bool DriverPresent = true;
         public VirtualPadForwardingService Service = null!;
         public ValueTask DisposeAsync() => Service.DisposeAsync();
@@ -119,7 +121,12 @@ public sealed class VirtualPadActivationTests : IDisposable
     {
         var rig = new Rig();
         if (saveDeviceMapping) Assert.True(_deviceStore.Save(Pad, MapTo(Xbox360Report.A), out _));
-        rig.Service = new VirtualPadForwardingService(rig.Backend, id => id == Pad ? rig.Source : null,
+        rig.Service = new VirtualPadForwardingService(rig.Backend, id =>
+        {
+            if (id != Pad) return null;
+            rig.Opens++;
+            return rig.Reopen is { } reopen ? reopen() : rig.Source;
+        },
             () => rig.DriverPresent ? (true, null) : (false, null), rig.Isolation, _gameStore,
             options ?? new VirtualPadServiceOptions
             {
@@ -804,6 +811,48 @@ public sealed class VirtualPadActivationTests : IDisposable
 
     // ------------------------------------------------------------ service: per-game profile selection
 
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("unreadable")]
+    [InlineData("different-device")]
+    public async Task Unavailable_replacement_source_does_not_unplug_the_working_pad(string unavailable)
+    {
+        Assert.True(_gameStore.Save("game-1", Pad, MapTo(Xbox360Report.B), out _));
+        await using var rig = MakeRig();
+        await rig.Service.StartAsync(Identity(), true, null);
+        await WaitUntil(() => rig.Backend.Pad.Last?.Buttons == Xbox360Report.A, "original mapping");
+        rig.Reopen = () => unavailable switch
+        {
+            "missing" => null,
+            "unreadable" => throw new UnauthorizedAccessException(),
+            _ => new Source { DeviceId = "different-device" }
+        };
+
+        var outcome = await rig.Service.OnGameStartedAsync("game-1");
+
+        Assert.Equal(VirtualPadPhase.Running, outcome.Phase);
+        Assert.Equal(PadMappingSource.DeviceMapping, outcome.MappingSource);
+        Assert.Contains("kept the current mapping", outcome.Message);
+        Assert.Equal(2, rig.Opens);
+        Assert.Equal(1, rig.Backend.Attempts);
+        Assert.Equal(0, rig.Backend.Pad.Disposals);
+        Assert.Equal(Xbox360Report.A, rig.Backend.Pad.Last?.Buttons);
+    }
+
+    [Fact]
+    public async Task Changing_the_game_mapping_uses_the_single_admitted_raw_source()
+    {
+        Assert.True(_gameStore.Save("game-1", Pad, MapTo(Xbox360Report.B), out _));
+        await using var rig = MakeRig();
+        await rig.Service.StartAsync(Identity(), true, null);
+        int reads = 0;
+        rig.Reopen = () => ++reads == 1 ? new Source() : null;
+        Assert.Equal(PadMappingSource.GameProfile, (await rig.Service.OnGameStartedAsync("game-1")).MappingSource);
+        await WaitUntil(() => rig.Backend.Pad.Last?.Buttons == Xbox360Report.B, "admitted replacement");
+        Assert.Equal(1, reads);
+        Assert.Equal(2, rig.Opens);
+    }
+
     [Fact]
     public async Task Game_start_switches_to_its_profile_and_game_stop_falls_back_to_the_device_mapping()
     {
@@ -852,6 +901,7 @@ public sealed class VirtualPadActivationTests : IDisposable
         Assert.Contains("controller mapping", ended.Message);
         Assert.Equal(unhidden, ended.Message.Contains(VirtualPadForwardingService.UnhiddenWarning));
         Assert.Equal(attempts, rig.Backend.Attempts);
+        Assert.Equal(1, rig.Opens);
         Assert.Equal(VirtualPadPhase.Running, ended.Phase);
         Assert.Equal(Xbox360Report.A, rig.Backend.Pad.Last?.Buttons);
         await rig.Service.StopAsync();

@@ -1,3 +1,8 @@
+## 2026-12-11 -- Keep a working pad when a game-profile source cannot be reopened
+
+With owner-armed forwarding already running, a changed automatic game profile first admits the exact currently selected raw controller. A missing, unreadable or different source preserves the current session and mapping without creating another pad. The successful path uses the same admitted source once; unchanged mappings still avoid reconnecting. This is not a transactional rollback for a later driver or isolation failure, and does not change owner consent, explicit re-arm, Playnite startup or controller configuration authority.
+52 direct in-process tests passed using synthetic controller, timing, isolation and driver interfaces, including four new handoffs and unchanged profile/removal/retry regressions. Two syntax checks and seven directly compiled plan contracts passed. Native Playnite, WinRT controller, driver and actual TV/game handoff: NOT RUN.
+
 ## 2026-12-11 -- Require observed inactivity before passive assistant retirement
 
 Only the background assistant retirement requires an explicit idle slot or established sleeping result and no active Core reader. An absent, unsupported, or malformed observation no longer permits the timer to stop a resident. Explicit swap behavior and process gates are unchanged. This check is not independent listener attribution or an atomic fence against later direct inference.
