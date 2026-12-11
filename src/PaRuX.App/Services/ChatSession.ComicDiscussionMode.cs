@@ -89,7 +89,7 @@ public sealed partial class ChatSession
         }
         var explicitComic = ComicStoryChat.Parse(trimmed);
         if (incompatibleInput || trimmed.StartsWith("/", StringComparison.Ordinal)
-            || (explicitComic is not null && !explicitComic.Discuss)
+            || (explicitComic is not null && !explicitComic.Discuss && !explicitComic.RevisesText)
             || ChatCharacterReferencePolicy.Parse(trimmed, RouteKind.ChatNormal, ChatCharacterReferencePolicy.HasPin(Conversation)).Action is not null)
         {
             RecordStoryNotice(T("Exit comic discussion before using other Chat actions. Nothing was sent.",

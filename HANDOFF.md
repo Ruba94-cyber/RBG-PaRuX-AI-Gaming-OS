@@ -1,3 +1,8 @@
+## 2026-12-11 -- Continue discussing the same story after a text revision
+
+This commit (base `b8427dc`) accepts an exact prose or ending rewrite in local comic discussion, without sending earlier questions to the revision endpoint. Rebind requires a saved owned child of the exact preceding draft and its unchanged pin; the original draft remains.
+Seven named offline discussion checks and the source-linked App integration compile passed. Native WinUI, actual inference and image rendering remain NOT RUN.
+
 ## 2026-12-11 -- Recognize natural illustrated-story requests in normal Chat
 
 This commit (base `a6f4cc9`) adds bounded English and Italian writing verbs, exact “in”/“with” panel phrasing, Italian vignette terms and singular elision. The existing managed-local text route is unchanged. Ambiguous counts and mixed publication requests are refused; unrelated storytelling remains on its original route.

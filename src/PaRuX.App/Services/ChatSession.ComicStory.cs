@@ -41,7 +41,7 @@ public sealed partial class ChatSession
             return;
         }
         string? pinId = pinnedImage?.Id;
-        bool revisesText = command.ReviseEnding || command.ReviseNarrative;
+        bool revisesText = command.RevisesText;
         bool usesDraft = command.Discuss || revisesText;
         var previous = usesDraft ? LatestComicDraft(owner) : null;
         ComicStoryDraft? draft = previous?.ComicStory;
@@ -95,7 +95,7 @@ public sealed partial class ChatSession
         {
             if (!MayPublish()) return;
             var request = new ComicStoryRequest(Guid.NewGuid().ToString("N"), command.Text,
-                draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding, discussionMode?.Recent(), command.ReviseNarrative);
+                draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding, command.Discuss ? discussionMode?.Recent() : null, command.ReviseNarrative);
             ComicStoryResponse? result = await RequestComicStoryAsync(request, work.Token);
             if (!MayPublish()) return;
             if (result is null)
@@ -151,8 +151,10 @@ public sealed partial class ChatSession
                     }
                 }
                 if (!saved) return;
+                if (revisesText && discussionMode is not null && ReferenceEquals(_comicDiscussion, discussionMode))
+                    _comicDiscussion = discussionMode.RebindAfterSavedRevision(owner, answer, pin, pinId, digest);
             }
-            if (discussionMode is not null && result.Reply is { } reply)
+            if (command.Discuss && discussionMode is not null && result.Reply is { } reply)
                 discussionMode.Remember(command.Text, reply);
             try
             {
@@ -197,7 +199,7 @@ public sealed partial class ChatSession
         else
             text.AppendLine().AppendLine(T("Text draft only. No images were generated.", "Solo bozza testuale. Non sono state generate immagini."));
         return text.Append(T("Say “Discuss the comic story” to start a local discussion, “Rewrite the comic ending:” to replace the final sentence, “Rewrite the comic story text:” to rewrite the prose, or “Change comic panel 2 caption:” to edit one caption.",
-            "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase «Rielabora il racconto del fumetto:» per riscrivere il racconto o «Cambia la didascalia della vignetta 2:» per modificare una didascalia.")).ToString();
+            "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase, «Rielabora il racconto del fumetto:» per riscrivere il racconto o «Cambia la didascalia della vignetta 2:» per modificare una didascalia.")).ToString();
     }
 
     private static async Task<ComicStoryResponse?> RequestComicStoryAsync(ComicStoryRequest input, CancellationToken ct)

@@ -60,6 +60,50 @@ public sealed class ComicDiscussionModeTests
         Assert.False((ordinary with { RecentDiscussion = [.. mode.Recent(), new("One more", "Reply")] }).HasValidRecentDiscussion());
     }
 
+    [Theory]
+    [InlineData("Riscrivi il finale del fumetto: fallo finire all’alba")]
+    [InlineData("Rewrite the comic story text: make it gentle")]
+    public void Text_revisions_remain_separate_from_private_discussion_questions(string request)
+    {
+        var command = Assert.IsType<ComicStoryCommand>(ComicStoryChat.Parse(request));
+        Assert.True(command.Valid);
+        Assert.True(command.RevisesText);
+        Assert.False(command.Discuss);
+        Assert.False(ComicStoryChat.Parse("Change comic panel 1 caption: New text")!.RevisesText);
+    }
+
+    [Fact]
+    public void Only_the_exact_saved_revision_becomes_the_new_discussion_subject()
+    {
+        var owner = new Conversation();
+        var draft = Draft();
+        var old = Message(owner, draft);
+        owner.Messages.Add(old);
+        var mode = new ComicDiscussionMode(owner, old, draft, null, null, null);
+        mode.Remember("An old question", "An old answer.");
+        var revision = Message(owner, draft with { Narrative = "The lighthouse was never empty." });
+        revision.Role = "assistant";
+        revision.CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDraft;
+        revision.CharacterStoryPromptEditId = old.MessageId;
+
+        Assert.Null(mode.RebindAfterSavedRevision(owner, revision, null, null, null));
+        owner.Messages.Add(revision);
+        var rebound = Assert.IsType<ComicDiscussionMode>(mode.RebindAfterSavedRevision(owner, revision, null, null, null));
+        Assert.Empty(rebound.Recent());
+        Assert.False(rebound.Matches(owner, old, null, null, null));
+        Assert.True(rebound.Matches(owner, revision, null, null, null));
+        Assert.Single(mode.Recent());
+        Assert.Null(mode.RebindAfterSavedRevision(owner, revision, null, null, new string('a', 64)));
+        revision.CharacterStoryPromptEditId = Guid.NewGuid().ToString("N");
+        Assert.Null(mode.RebindAfterSavedRevision(owner, revision, null, null, null));
+        revision.CharacterStoryPromptEditId = old.MessageId;
+        revision.CharacterReferenceOwnerId = new Conversation().Id;
+        Assert.Null(mode.RebindAfterSavedRevision(owner, revision, null, null, null));
+        revision.CharacterReferenceOwnerId = owner.Id;
+        owner.Messages.Add(Message(owner, Draft()));
+        Assert.Null(mode.RebindAfterSavedRevision(owner, revision, null, null, null));
+    }
+
     private static ComicStoryDraft Draft() => new("Lighthouse", "The sea rises. The light returns.", "A yellow lamp.",
         [new(1, "Morning light", "A dawn lighthouse.")]);
 

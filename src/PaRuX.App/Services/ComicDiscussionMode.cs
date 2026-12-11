@@ -21,6 +21,18 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
         && ReferenceEquals(pin, livePin) && attachmentId == pinAttachmentId && digest == pinDigest
         && latestDraft.CharacterStoryLifecycleParentId == pinAttachmentId && latestDraft.CharacterReferenceDigest == pinDigest;
 
+    internal ComicDiscussionMode? RebindAfterSavedRevision(Conversation live, ChatMessage revision, ChatMessage? livePin,
+        string? attachmentId, string? digest) =>
+        Matches(live, draftMessage, livePin, attachmentId, digest)
+        && LocalStoryboardRenderArchive.IsCanonicalId(_draftId)
+        && revision.MessageId != _draftId && LocalStoryboardRenderArchive.IsCanonicalId(revision.MessageId)
+        && revision.Role == "assistant" && revision.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
+        && live.Messages.Count > 0 && ReferenceEquals(live.Messages[^1], revision) && live.Messages.Contains(draftMessage)
+        && revision.CharacterStoryPromptEditId == _draftId && ChatCharacterReferencePolicy.IsOwnedBy(live, revision)
+        && revision.CharacterStoryLifecycleParentId == pinAttachmentId && revision.CharacterReferenceDigest == pinDigest
+        && revision.ComicStory is { } updated && updated.IsValid(draft.Panels.Length)
+        ? new(live, revision, updated, livePin, attachmentId, digest) : null;
+
     internal ComicStoryDiscussionTurn[] Recent() => _recent.ToArray();
 
     internal void Remember(string question, string reply)
