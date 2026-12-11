@@ -382,7 +382,8 @@ public sealed class ComfyWorkflowRunner
                 {
                     string framePath = Path.Combine(frameTempDir, "continuity-" + (i + 1) + ".png");
                     await ExtractLastVideoFrameAsync(clipPath, framePath, ct);
-                    byte[] frameBytes = await File.ReadAllBytesAsync(framePath, ct);
+                    byte[] frameBytes = await VideoContinuityFrame.ReadAsync(framePath, ct)
+                        .ConfigureAwait(false);
                     previousImageName = await UploadImageAsync(
                         frameBytes, "parux-continuity-" + Guid.NewGuid().ToString("N") + ".png", ct);
                 }
@@ -483,7 +484,8 @@ public sealed class ComfyWorkflowRunner
                 if (i == 0) throw new InvalidDataException("The first saved video clip is missing.");
                 string framePath = Path.Combine(tempDir, "continuity-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".png");
                 await ExtractLastVideoFrameAsync(paths[^1], framePath, ct).ConfigureAwait(false);
-                byte[] frameBytes = await File.ReadAllBytesAsync(framePath, ct).ConfigureAwait(false);
+                byte[] frameBytes = await VideoContinuityFrame.ReadAsync(framePath, ct)
+                    .ConfigureAwait(false);
                 string conditioningImage = await UploadImageAsync(
                     frameBytes, "parux-continuity-" + Guid.NewGuid().ToString("N") + ".png", ct).ConfigureAwait(false);
                 int clipIndex = i;
@@ -1205,11 +1207,11 @@ public sealed class ComfyWorkflowRunner
     internal async Task ExtractLastVideoFrameAsync(string videoPath, string framePath, CancellationToken ct)
     {
         if (MediaProcessOverride == null && FindFfmpeg() == null)
-            throw new InvalidOperationException("FFmpeg is not available to extract the Wan continuity frame.");
+            throw new InvalidOperationException("FFmpeg is not available to extract the video continuation frame.");
         await RunMediaCommandAsync(new[] { "-hide_banner", "-loglevel", "error", "-y", "-i", videoPath,
             "-vf", "reverse", "-frames:v", "1", "-update", "1", framePath }, framePath, ct).ConfigureAwait(false);
         if (!File.Exists(framePath) || new FileInfo(framePath).Length == 0)
-            throw new InvalidOperationException("FFmpeg did not produce the Wan continuity frame.");
+            throw new InvalidOperationException("FFmpeg did not produce the video continuation frame.");
     }
 
     private async Task RunMediaCommandAsync(IReadOnlyList<string> args, string outputPath, CancellationToken ct)

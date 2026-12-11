@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-
 namespace PaRuX.Server;
 
 /// <summary>Local PNG envelope and challenge-size validation, not a pixel decode.</summary>
@@ -54,33 +52,7 @@ internal static class ManagedDiffusersImageArtifact
 
     internal static void RequireMatchingPng(ReadOnlySpan<byte> bytes, int width, int height, long maximumBytes)
     {
-        if (width <= 0 || height <= 0 || bytes.Length is < 58 || bytes.Length > maximumBytes
-            || bytes[0] != 0x89 || !bytes.Slice(1, 7).SequenceEqual("PNG\r\n\u001a\n"u8)
-            || BinaryPrimitives.ReadUInt32BigEndian(bytes[8..]) != 13
-            || !bytes.Slice(12, 4).SequenceEqual("IHDR"u8)
-            || BinaryPrimitives.ReadInt32BigEndian(bytes[16..]) != width
-            || BinaryPrimitives.ReadInt32BigEndian(bytes[20..]) != height)
-            throw Invalid();
-
-        bool imageData = false;
-        int offset = 33; // Signature and complete IHDR, including its CRC.
-        for (int chunks = 0; chunks < 2048 && offset <= bytes.Length - 12; chunks++)
-        {
-            uint length = BinaryPrimitives.ReadUInt32BigEndian(bytes[offset..]);
-            if (length > bytes.Length - offset - 12) throw Invalid();
-            ReadOnlySpan<byte> name = bytes.Slice(offset + 4, 4);
-            offset += (int)length + 12;
-            if (name.SequenceEqual("IHDR"u8)) throw Invalid();
-            if (name.SequenceEqual("IDAT"u8) && length > 0) imageData = true;
-            if (name.SequenceEqual("IEND"u8))
-            {
-                if (imageData && length == 0 && offset == bytes.Length) return;
-                throw Invalid();
-            }
-        }
-        throw Invalid();
+        if (!LocalPngEnvelope.Matches(bytes, width, height, maximumBytes))
+            throw new InvalidDataException("The Diffusers output lacks a bounded PNG envelope matching the requested image dimensions.");
     }
-
-    private static InvalidDataException Invalid() =>
-        new("The Diffusers output lacks a bounded PNG envelope matching the requested image dimensions.");
 }

@@ -704,7 +704,9 @@ public sealed class MediaJobRecoveryTests : IDisposable
         runner.MediaProcessOverride = (args, outputPath, _) =>
         {
             Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
-            File.WriteAllBytes(outputPath, Encoding.ASCII.GetBytes("last-frame"));
+            // Valid 640x360 one-bit grayscale PNG for the recovered Wan request.
+            File.WriteAllBytes(outputPath, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAoAAAAFoAQAAAADvSXf8AAAAMklEQVR42u3BAQ0AAADCoPdP7ewBFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3cegAATDOVLsAAAAASUVORK5CYII="));
             return Task.CompletedTask;
         };
         MediaJobService jobs = NewService(store, runner);

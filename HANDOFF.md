@@ -1,3 +1,8 @@
+## 2026-12-11 -- Bound derived video continuation frame reads
+
+Live and resumed Wan/LTX read the prior clip's local derived PNG with the existing 25 MiB intake cap and require a complete structural envelope before upload. The check does not assume decoder dimensions equal graph requests or claim actual pixel decoding or frame provenance. Existing Diffusers dimension attestation and video loader/model gates are unchanged. The existing recovery fixture now supplies a complete synthetic frame without changing its assertions.
+All 22 direct byte/file/envelope checks passed, including original Diffusers cases and a local link refusal. Six C# syntax checks and seven directly compiled plan contracts passed. Full recovery testing, native FFmpeg/ComfyUI, codec/pixel and visual continuity: NOT RUN.
+
 ## 2026-12-11 -- Bind passive VRAM acceptance to exact adapter and idle receipts
 
 The read-only watcher rejects duplicate ordinals or physical UUIDs before selecting an adapter and requires exact Core arm/release timestamps to agree with the independent monotonic interval around the shared timeout. Ambiguity is NOT RUN, not PASS; report scope is whole-adapter only, separate from assistant process VRAM. No unload behavior, polling authority or test thresholds for native memory recovery changed.
