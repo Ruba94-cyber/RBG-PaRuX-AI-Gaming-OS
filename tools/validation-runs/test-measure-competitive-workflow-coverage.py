@@ -61,6 +61,13 @@ class CompetitiveCoverageTest(unittest.TestCase):
                     row["results"][provider] = self.record() | {"native": status}
                 elif status == "BLOCKED":
                     row["results"][provider] = {"implementation": "UNKNOWN", "native": status}
+            if peer in {"PASS", "FAIL"}:
+                payload = f"synthetic independent peer receipt {index}".encode()
+                name = f"peer-{index}.txt"
+                (self.root / name).write_bytes(payload)
+                row["results"]["reference"]["evidence"] = {
+                    "file": name, "sha256": hashlib.sha256(payload).hexdigest(),
+                }
             self.manifest["scenarios"].append(row)
         before = self.report()
         measured = before["pairedNative"]["reference"]
@@ -70,6 +77,22 @@ class CompetitiveCoverageTest(unittest.TestCase):
         self.assertEqual(1, measured["byArea"]["coding"]["unpaired"])
         self.assertEqual(before["overlap"]["reference"]["parux"]["applicable"],
                          sum(measured["total"].values()))
+
+    def test_shared_native_evidence_is_not_an_independent_comparison(self):
+        same = self.root / "different-name.txt"
+        same.write_bytes((self.root / "result.txt").read_bytes())
+        row = self.manifest["scenarios"][0]
+        row["results"]["parux"] = self.record()
+        row["results"]["reference"] = self.record() | {"native": "FAIL"}
+        row["results"]["reference"]["evidence"]["file"] = same.name
+        report = self.report()
+        native = report["pairedNative"]["reference"]
+        self.assertEqual(0, native["total"]["paruxPassPeerFail"])
+        self.assertEqual(2, native["total"]["unpaired"])
+        self.assertEqual(1, native["sharedEvidenceCount"])
+        self.assertEqual(1, report["coverage"]["parux"]["total"]["nativePasses"])
+        self.assertEqual(1, report["coverage"]["reference"]["total"]["nativeFailures"])
+        self.assertNotIn(self.receipt["sha256"], json.dumps(report))
 
     def test_changing_acceptance_or_exclusion_changes_the_cohort(self):
         expected = self.report()["cohortSha256"]

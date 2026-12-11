@@ -10,6 +10,7 @@ NOT RUN, BLOCKED, NOT APPLICABLE). Only NOT APPLICABLE has an exclusion reason.
 IMPLEMENTED requires an implementationEvidence receipt, and PASS or FAIL require
 an evidence receipt; each receipt has a relative file and its SHA-256. A verified
 hash binds reported evidence bytes; it does not independently attest a Windows run.
+Native evidence bytes shared by PaRuX and a peer do not form an independent pair.
 Freeze the cohort SHA-256 before running the comparisons.
 """
 import argparse
@@ -93,7 +94,7 @@ def verify_receipt(root, receipt):
 
 def read_result(value, root):
     if value is None:
-        return "UNKNOWN", "NOT RUN", ""
+        return "UNKNOWN", "NOT RUN", "", None
     object_keys(value, ("implementation", "native"), ("evidence", "implementationEvidence", "reason"))
     implemented, native = value["implementation"], value["native"]
     if not isinstance(implemented, str) or implemented not in IMPLEMENTATION:
@@ -106,7 +107,7 @@ def read_result(value, root):
             raise ValueError("an exclusion requires a bounded reason and no implementation claim")
         if "evidence" in value or "implementationEvidence" in value:
             raise ValueError("an excluded scenario cannot claim evidence")
-        return implemented, native, reason
+        return implemented, native, reason, None
     if "reason" in value:
         raise ValueError("only exclusions change the cohort scope")
     if implemented == "IMPLEMENTED":
@@ -119,7 +120,7 @@ def read_result(value, root):
         verify_receipt(root, value.get("evidence"))
     elif "evidence" in value:
         raise ValueError("execution evidence requires PASS or FAIL")
-    return implemented, native, ""
+    return implemented, native, "", value["evidence"]["sha256"] if native in {"PASS", "FAIL"} else None
 
 
 def counts(rows):
@@ -169,7 +170,7 @@ def summarize(manifest, root):
                 or not isinstance(workload, str) or not SHA256.fullmatch(workload)):
             raise ValueError("duplicate scenario, invalid acceptance criterion or missing workload identity")
         results = object_keys(row["results"], (), providers)
-        cells = {p: read_result(results[p], root) if p in results else ("UNKNOWN", "NOT RUN", "") for p in providers}
+        cells = {p: read_result(results[p], root) if p in results else ("UNKNOWN", "NOT RUN", "", None) for p in providers}
         if any(value is None for value in results.values()):
             raise ValueError("omit a missing result rather than specifying null")
         matrix[key] = area, cells
@@ -181,6 +182,16 @@ def summarize(manifest, root):
     overlap = {p: [(area, cells) for area, cells in matrix.values()
                    if cells[p][1] != "NOT APPLICABLE" and cells["parux"][1] != "NOT APPLICABLE"]
                for p in providers if p != "parux"}
+    def shared_native_receipt(cells, provider):
+        left_digest = cells["parux"][3]
+        return left_digest is not None and left_digest == cells[provider][3]
+
+    def native_pair(cells, provider):
+        # Even two different paths cannot make the same bytes independent evidence.
+        if shared_native_receipt(cells, provider):
+            return "NOT RUN", "NOT RUN"  # Count only as unpaired; reported individual outcomes remain intact.
+        return cells["parux"][1], cells[provider][1]
+
     return {
         "evidenceMeaning": "operator-recorded; receipt hashes checked; native environment not independently attested",
         "cohortSha256": hashlib.sha256(scope).hexdigest(),
@@ -194,8 +205,9 @@ def summarize(manifest, root):
         "overlap": {p: {selected: counts([cells[selected] for _, cells in rows])
                          for selected in ("parux", p)} for p, rows in overlap.items()},
         "pairedNative": {p: {
-            "total": paired_native_counts((cells["parux"][1], cells[p][1]) for _, cells in rows),
-            "byArea": {area: paired_native_counts((cells["parux"][1], cells[p][1])
+            "total": paired_native_counts(native_pair(cells, p) for _, cells in rows),
+            "sharedEvidenceCount": sum(shared_native_receipt(cells, p) for _, cells in rows),
+            "byArea": {area: paired_native_counts(native_pair(cells, p)
                                                   for seen, cells in rows if seen == area)
                        for area in areas}
         } for p, rows in overlap.items()},
