@@ -100,6 +100,23 @@ if ($dpiEntries.Count -ne 1 -or $dpiEntries[0].Item2.Extent.Text -cne "'NOT RUN'
 }
 Write-Host "Verified $($uiFacts.Count) exact UI smoke Facts and separate DPI NOT RUN evidence."
 
+# A Windows AppContainer smoke receipt is not an egress or resident-worker proof.
+foreach ($key in @('appContainerEgressNative', 'privateResidentMediaIsolationNative')) {
+    $entries = @($uiAst.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.HashtableAst]
+    }, $true) | ForEach-Object { $_.KeyValuePairs } | Where-Object { $_.Item1.Extent.Text -ceq $key })
+    if ($entries.Count -ne 1 -or $entries[0].Item2.Extent.Text -cne "'NOT RUN'" -or
+        [regex]::Matches($wrapper, ('\b' + [regex]::Escape($key) + '\b')).Count -ne 1) {
+        throw "$key must remain separately NOT RUN in the combined smoke report."
+    }
+}
+if (-not $wrapper.Contains('AppContainer egress and private resident media isolation: NOT RUN. Workspace smoke does not prove either boundary.')) {
+    throw 'The combined runner must communicate the missing native isolation observations.'
+}
+Write-Host 'AppContainer egress and resident media isolation are not certified by the workspace smoke.'
+
+
 $amd64 = 0x8664
 $arm64 = 0xaa64
 $x86 = 0x014c

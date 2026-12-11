@@ -1,3 +1,8 @@
+## 2026-12-11 -- Separate Windows workspace smoke from native renderer isolation evidence
+
+This commit (base `0a265ef`) exposes separate NOT RUN states for AppContainer egress and private resident media isolation in the existing local validation report. Startup, workspace execution and inherited-environment smoke remain distinct. No new native test is launched, no renderer enabled and no other release gate is relaxed.
+The isolated architecture/evidence script and seven plan contracts passed. Actual Windows smoke, native egress and resident media worker: NOT RUN.
+
 ## 2026-12-11 -- Keep the last searchable document when replacement decoding fails
 
 This commit (base `8356c55`) preserves prior structured or text projection and metadata if an ordinary replacement fails to decode, with a source warning identifying it as a prior version. Failed replacement metadata is never stamped as successfully indexed. Recovery and confirmed deletion use their original distinct paths, and no new-file/metadata-only/archive/cancellation behavior changes.

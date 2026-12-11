@@ -49,8 +49,11 @@ $results = [ordered]@{
     # A mandatory physical acceptance result, not one of this runner's requested build/test suites.
     gamingReturnToAiNative = 'NOT RUN'
     nativeDpiMatrix = 'NOT RUN' # Separate verifier: verify-native-dpi-evidence.ps1.
+    # Smoke checks workspace execution and synthetic environment scrubbing, not sockets or resident media.
+    appContainerEgressNative = 'NOT RUN'
+    privateResidentMediaIsolationNative = 'NOT RUN'
     notCovered = @('physical controller', 'real Playnite/game', 'HDR/eGPU', 'Gaming Return to AI native acceptance', 'native installer lifecycle',
-        'Corporate clean PC', 'Android physical device', 'native DPI matrix', 'signing')
+        'Corporate clean PC', 'Android physical device', 'native DPI matrix', 'AppContainer egress', 'private resident media isolation', 'signing')
 }
 
 $serverTests = Join-Path $root 'tests\PaRuX.Server.Tests\PaRuX.Server.Tests.csproj'
@@ -165,7 +168,7 @@ try {
         )
         Assert-DiscoveredTests 'Real Windows AppContainer smoke' $sandboxFacts $discovered
         $sandboxFilter = ($sandboxFacts | ForEach-Object { "FullyQualifiedName=$_" }) -join '|'
-        Invoke-VerifiedSuite 'Real Windows AppContainer smoke (security tests are not skipped)' 'sandbox' 'appcontainer-smoke.trx' @(
+        Invoke-VerifiedSuite 'Real Windows AppContainer smoke (workspace and environment only)' 'sandbox' 'appcontainer-smoke.trx' @(
             'test', $serverTests, '-c', 'Release', '-p:Platform=x64', '--no-build', '--no-restore',
             '--filter', $sandboxFilter, '--blame-hang', '--blame-hang-timeout', '4m'
         ) -RequireAllExecuted -RequiredTests $sandboxFacts
@@ -268,6 +271,7 @@ try {
     Write-Host '[PaRuX local validation] NOT COVERED: physical gamepad, actual Playnite/game processes, HDR/eGPU and package signing.'
     Write-Host '[PaRuX local validation] Gaming Return to AI native acceptance: NOT RUN. See GAMING-RETURN-TO-AI-ACCEPTANCE.md.'
     Write-Host '[PaRuX local validation] Native DPI matrix: NOT RUN. See verify-native-dpi-evidence.ps1.'
+    Write-Host '[PaRuX local validation] AppContainer egress and private resident media isolation: NOT RUN. Workspace smoke does not prove either boundary.'
 } catch {
     $results.status = 'FAIL'
     throw
