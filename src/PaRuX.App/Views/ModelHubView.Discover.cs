@@ -12,6 +12,7 @@ using PaRuX.Contracts;
 using PaRuX.Intelligence;
 using PaRuX.Models;
 using PaRuX.Services;
+using Windows.Foundation;
 
 namespace PaRuX.Views
 {
@@ -61,7 +62,7 @@ namespace PaRuX.Views
         private sealed class DiscoverCardView
         {
             public Border Root = null!;
-            public TextBlock Title = null!, Facts = null!, Description = null!, Fit = null!, Speed = null!, State = null!, Fix = null!;
+            public TextBlock Title = null!, Facts = null!, Description = null!, Fit = null!, Speed = null!, State = null!, Fix = null!, PrimaryLabel = null!;
             public ProgressBar Bar = null!;
             public Button Primary = null!, Cancel = null!, CheckSpeed = null!;
             public DiscoverSpeedTarget? SpeedTarget;
@@ -618,9 +619,16 @@ namespace PaRuX.Views
             v.State = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
             v.Fix = new TextBlock { FontSize = 12, Opacity = 0.9, TextWrapping = TextWrapping.Wrap };
             v.Bar = new ProgressBar { Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };
-            v.Primary = new Button { MinHeight = 44, MinWidth = 140, HorizontalAlignment = HorizontalAlignment.Right };
-            v.Cancel = new Button { MinHeight = 36, Content = T("Cancel", "Annulla"), HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed };
-            v.CheckSpeed = new Button { MinHeight = 36, Content = T("Check measured speed", "Verifica velocità misurata"), Visibility = Visibility.Collapsed };
+            v.PrimaryLabel = WrappedCardActionLabel(string.Empty);
+            v.Primary = new Button { MinHeight = 44, Content = v.PrimaryLabel, HorizontalAlignment = HorizontalAlignment.Right };
+            v.Cancel = new Button
+            {
+                MinHeight = 36, Content = WrappedCardActionLabel(T("Cancel", "Annulla")),
+                HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed
+            };
+            string speedLabel = T("Check measured speed", "Verifica velocità misurata");
+            v.CheckSpeed = new Button { MinHeight = 36, Content = WrappedCardActionLabel(speedLabel), Visibility = Visibility.Collapsed };
+            AutomationProperties.SetName(v.CheckSpeed, speedLabel);
             v.SpeedTarget = CurrentDiscoverSpeedTarget(entry);
             AutomationProperties.SetAutomationId(v.CheckSpeed, "ModelHub_Discover_CheckSpeed_" + entry.Id);
             AutomationProperties.SetAutomationId(v.Speed, "ModelHub_Discover_Speed_" + entry.Id);
@@ -636,19 +644,70 @@ namespace PaRuX.Views
             var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
             actions.Children.Add(v.Primary);
             actions.Children.Add(v.Cancel);
-            var grid = new Grid { ColumnSpacing = 12 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(text, 0); grid.Children.Add(text);
-            Grid.SetColumn(actions, 1); grid.Children.Add(actions);
             v.Root = new Border
             {
-                Padding = new Thickness(14), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = grid,
+                Padding = new Thickness(14), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
+                Child = new DiscoverCardPanel(text, actions),
                 BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"]
             };
             AutomationProperties.SetAutomationId(v.Root, "ModelHub_Discover_Card_" + entry.Id);
             UpdateDiscoverCard(v);
             return v;
+        }
+
+        private static TextBlock WrappedCardActionLabel(string text) => new()
+        {
+            Text = text, TextWrapping = TextWrapping.Wrap
+        };
+
+        // Measure the localized controls and rearrange only the two existing children.
+        // Transfer authority, tab order and focused elements survive width changes.
+        private sealed class DiscoverCardPanel : Panel
+        {
+            private readonly UIElement _details;
+            private readonly UIElement _actions;
+            private double? _inlineWidth;
+
+            internal DiscoverCardPanel(UIElement details, UIElement actions)
+            {
+                _details = details;
+                _actions = actions;
+                Children.Add(details);
+                Children.Add(actions);
+            }
+
+            protected override Size MeasureOverride(Size availableSize)
+            {
+                _actions.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                _inlineWidth = DiscoverCardLayout.InlineActionsWidth(availableSize.Width, _actions.DesiredSize.Width);
+                if (_inlineWidth is double actionWidth)
+                {
+                    _details.Measure(new Size(availableSize.Width - actionWidth - DiscoverCardLayout.Spacing,
+                        double.PositiveInfinity));
+                    return new Size(availableSize.Width, Math.Max(_details.DesiredSize.Height, _actions.DesiredSize.Height));
+                }
+                _details.Measure(new Size(availableSize.Width, double.PositiveInfinity));
+                _actions.Measure(new Size(availableSize.Width, double.PositiveInfinity));
+                return new Size(Math.Max(_details.DesiredSize.Width, _actions.DesiredSize.Width),
+                    _details.DesiredSize.Height + DiscoverCardLayout.Spacing + _actions.DesiredSize.Height);
+            }
+
+            protected override Size ArrangeOverride(Size finalSize)
+            {
+                if (_inlineWidth is double actionWidth)
+                {
+                    double detailsWidth = Math.Max(0, finalSize.Width - actionWidth - DiscoverCardLayout.Spacing);
+                    _details.Arrange(new Rect(0, 0, detailsWidth, finalSize.Height));
+                    _actions.Arrange(new Rect(detailsWidth + DiscoverCardLayout.Spacing, 0, actionWidth, finalSize.Height));
+                }
+                else
+                {
+                    _details.Arrange(new Rect(0, 0, finalSize.Width, _details.DesiredSize.Height));
+                    _actions.Arrange(new Rect(0, _details.DesiredSize.Height + DiscoverCardLayout.Spacing,
+                        finalSize.Width, _actions.DesiredSize.Height));
+                }
+                return finalSize;
+            }
         }
 
         /// <summary>Refreshes one card in place from the current job list, so polling never rebuilds the page or steals focus.</summary>
@@ -701,7 +760,7 @@ namespace PaRuX.Views
             };
             if (e.Task == DiscoverTask.Uncensored && state.Primary == ModelDiscoverPolicy.CardAction.Download)
                 label = T("Download (unfiltered)", "Scarica (senza filtri)") + (e.SizeBytes > 0 ? " · " + ModelDiscoverPolicy.FormatSize(e.SizeBytes) : string.Empty);
-            v.Primary.Content = label;
+            v.PrimaryLabel.Text = label;
             v.Primary.IsEnabled = enabled;
             AutomationProperties.SetName(v.Primary, label + " " + e.Title);
             bool canCancel = job != null && (ModelDownloadStatusPolicy.IsActive(job.Status) || job.Status == "paused");

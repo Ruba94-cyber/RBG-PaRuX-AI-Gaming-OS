@@ -1,3 +1,8 @@
+## 2026-12-11 -- Keep Discover card actions readable at narrow widths
+
+Discover cards no longer reserve a fixed right-hand action column when too little room remains for details. The panel measures existing controls in DIPs and stacks the same children under the details when needed. Localized labels wrap, while existing action admission and polling are unchanged.
+Eleven direct layout and source-contract checks, three source syntax parses and seven plan contracts passed. Actual WinUI, keyboard focus/traversal and native DPI 100/125/150 percent: NOT RUN.
+
 ## 2026-12-11 -- Report same-adapter benchmark memory as a whole-device delta
 
 The engine matrix no longer subtracts the first hardware row at two times or labels the difference as engine VRAM. It verifies the same single NVIDIA adapter and total between samples, emits no raw identifier, and keeps missing, mixed, or invalid samples unmeasured. Generation results remain separate, with no change to process ownership or release decisions.

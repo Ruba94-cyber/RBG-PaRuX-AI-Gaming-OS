@@ -1,0 +1,50 @@
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class DiscoverCardLayoutTests
+{
+    [Theory]
+    [InlineData(600, 160, true)]
+    [InlineData(382, 160, true)]
+    [InlineData(381.99, 160, false)]
+    [InlineData(410, 210, false)]
+    [InlineData(450, 210, true)]
+    [InlineData(200, 30, false)]
+    [InlineData(0, 98, false)]
+    [InlineData(double.NaN, 98, false)]
+    [InlineData(440, double.PositiveInfinity, false)]
+    [InlineData(440, -5, false)]
+    public void Details_keep_readable_width_before_putting_actions_alongside(
+        double width, double measuredActions, bool inline) =>
+        Assert.Equal(inline ? (double?)measuredActions : null, DiscoverCardLayout.InlineActionsWidth(width, measuredActions));
+
+    [Fact]
+    public void Layout_retains_the_same_reachable_actions_and_transfer_guards()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.Discover.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("private DiscoverCardView BuildDiscoverCard", StringComparison.Ordinal);
+        int end = view.IndexOf("private void UpdateDiscoverCard", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string card = view[start..end];
+        Assert.Contains("Child = new DiscoverCardPanel(text, actions)", card);
+        Assert.Contains("v.Primary.Click += async (_, _) => await DiscoverPrimaryAsync(v)", card);
+        Assert.Contains("v.Cancel.Click += async (_, _) => await DiscoverCancelAsync(v)", card);
+        Assert.Contains("v.CheckSpeed.Click += async (_, _) => await CheckDiscoverSpeedAsync(v)", card);
+        Assert.Contains("TextWrapping = TextWrapping.Wrap", card);
+        Assert.Contains("DiscoverCardLayout.InlineActionsWidth(availableSize.Width, _actions.DesiredSize.Width)", card);
+        Assert.Contains("Children.Add(details);", card);
+        Assert.Contains("Children.Add(actions);", card);
+        string measure = card[card.IndexOf("protected override Size MeasureOverride", StringComparison.Ordinal)..];
+        Assert.DoesNotContain("Children.Add", measure);
+        Assert.DoesNotContain("Children.Clear", measure);
+        Assert.DoesNotContain(".Focus(", measure);
+        Assert.DoesNotContain("RasterizationScale", measure);
+    }
+}
