@@ -111,6 +111,26 @@ internal static class GoalResearchSavedCollectionPresenter
                 return new(Text("Recorded result: this run was interrupted. No completed output is shown.",
                     "Esito registrato: l’esecuzione è stata interrotta. Nessun risultato completo viene mostrato."));
             case "failed":
+                // Core records a failed draft with its exact collection, even when no page qualified.
+                // Keep the reason, not the failed draft; never borrow sources from another run.
+                if (overview.LocalDraft && observed.LastCollection is { } failedCollection
+                    && failedCollection.RunId == runId && HasReviewableSavedSources(failedCollection, scope, allowEmpty: true)
+                    && observed.OwnerDraft?.LastDraft is { Evidence: null, Ideas: null } failedDraft
+                    && failedDraft.RunId == runId)
+                {
+                    string? failure = failedDraft.Outcome switch
+                    {
+                        "no_evidence" => Text("Recorded result: not enough eligible saved evidence for a draft. This does not show that no relevant sources exist.",
+                            "Esito registrato: non ci sono abbastanza evidenze salvate idonee per una bozza. Questo non dimostra che non esistano fonti pertinenti."),
+                        "model_unavailable" => Text("Recorded result: the local model did not return usable output for a draft.",
+                            "Esito registrato: il modello locale non ha restituito un risultato utilizzabile per la bozza."),
+                        "rejected" => Text("Recorded result: the draft was rejected because the model output did not match the evidence format.",
+                            "Esito registrato: la bozza è stata scartata perché la risposta del modello non rispettava il formato delle evidenze."),
+                        _ => null
+                    };
+                    if (failure is not null)
+                        return new(failure, failedCollection.Result.Pages.Count > 0 ? failedCollection : null);
+                }
                 return new(Text("Recorded result: this run did not produce a usable result.",
                     "Esito registrato: l’esecuzione non ha prodotto un risultato utilizzabile."));
             case "collected":

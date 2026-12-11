@@ -1,3 +1,8 @@
+## 2026-12-11 -- Explain the exact saved Goal Mode draft failure
+
+Checking a settled Windows run now distinguishes insufficient eligible evidence, unusable local model output and a rejected evidence format. Only validated approved sources from the exact failed run may remain visible. Missing or contradictory receipts still show generic failure, never a draft. No host, retry, scheduling, Stop/Resume or publishing behavior changed.
+Three new result cases failed on baseline. All 86 directly compiled presenter tests, two syntax checks, and seven directly compiled plan contracts passed. Native WinUI, actual Core run persistence and the live Gaming/Stop/Resume flow: NOT RUN.
+
 ## 2026-12-11 -- Navigate to qualified C# namespace declarations
 
 Contextual search now indexes source-declared C# block and file-scoped namespaces at their exact name-token line, including qualified nested scopes. Incomplete syntax remains refused. The append-only projection backfill keeps prior file and symbol identities, owner links and declaration-budget priority.

@@ -125,6 +125,53 @@ public sealed class GoalResearchStopObservationPresenterTests
         if (drift == "interrupted") Assert.Contains("interrupted", result.Value.Summary);
     }
 
+    [Theory]
+    [InlineData("no_evidence", false, "not enough eligible saved evidence")]
+    [InlineData("model_unavailable", true, "local model did not return usable output")]
+    [InlineData("rejected", true, "did not match the evidence format")]
+    public void Exact_failed_run_explains_a_saved_draft_outcome_and_keeps_only_its_approved_sources(
+        string outcome, bool keepSources, string expected)
+    {
+        var reply = SavedResult(outcome: "failed");
+        var collection = reply.LastCollection!;
+        if (!keepSources) collection = collection with { Result = collection.Result with { Pages = [] } };
+        var owner = reply.OwnerDraft!;
+        var exact = reply with
+        {
+            LastCollection = collection,
+            OwnerDraft = owner with { LastDraft = new(Run, outcome) }
+        };
+        var result = GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run, exact, false);
+        Assert.NotNull(result);
+        Assert.Contains(expected, result.Value.Summary);
+        Assert.Same(keepSources ? collection : null, result.Value.Collection);
+        Assert.Null(result.Value.Draft);
+    }
+
+    [Theory]
+    [InlineData("prior-collection")]
+    [InlineData("prior-draft")]
+    [InlineData("unapproved-source")]
+    [InlineData("not-local-draft")]
+    [InlineData("unexpected-outcome")]
+    [InlineData("contradictory-payload")]
+    public void An_unverified_draft_failure_cannot_explain_or_expose_saved_sources(string mismatch)
+    {
+        var reply = SavedResult(outcome: "failed", collectionRun: mismatch == "prior-collection" ? OtherRun : null,
+            address: mismatch == "unapproved-source" ? "https://other.example/source" : "https://approved.example/source");
+        var owner = reply.OwnerDraft!;
+        var draft = new GoalResearchSavedDraft(mismatch == "prior-draft" ? OtherRun : Run, "model_unavailable");
+        if (mismatch == "unexpected-outcome") draft = draft with { Outcome = "ready" };
+        if (mismatch == "contradictory-payload") draft = draft with { Ideas = owner.LastDraft!.Ideas };
+        var result = GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run,
+            reply with { Overview = reply.Overview with { LocalDraft = mismatch != "not-local-draft" },
+                OwnerDraft = owner with { LastDraft = draft } }, false);
+        Assert.NotNull(result);
+        Assert.Equal("Recorded result: this run did not produce a usable result.", result.Value.Summary);
+        Assert.Null(result.Value.Collection);
+        Assert.Null(result.Value.Draft);
+    }
+
     [Fact]
     public void Exact_sources_are_kept_without_a_confirmed_same_run_draft()
     {
