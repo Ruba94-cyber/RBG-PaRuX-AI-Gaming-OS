@@ -325,6 +325,36 @@ namespace PaRuX.Views
             }
 
             RecommendedCheckpoint? download = MediaHubPresenter.ToDownload(card.Entry);
+            MediaDiscoverTransfer.CatalogueTransfer? transfer = card.Entry.Discovered && download is not null
+                ? MediaDiscoverTransfer.ForCatalogue(download, _downloadJobs, StartItalian) : null;
+            if (transfer is { } known && download is not null)
+            {
+                panel.Children.Add(new TextBlock { Text = known.StatusText, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+                string currentLane = _mediaLane;
+                string jobId = known.Job.Id;
+                var track = new Button { Content = WrappedCardActionLabel(T("Show transfer in Downloads", "Mostra il trasferimento in Download")) };
+                AutomationProperties.SetName(track, T("Show transfer in Downloads", "Mostra il trasferimento in Download"));
+                AutomationProperties.SetAutomationId(track, "ModelHub_MediaTransfer_" + jobId);
+                track.Click += (_, _) =>
+                {
+                    if (!_media.IsLoaded || !panel.IsLoaded || _activeTab != ModelHubTab.Media
+                        || Visibility != Visibility.Visible || panel.XamlRoot != XamlRoot || _mediaLane != currentLane) return;
+                    if (MediaDiscoverTransfer.ForCatalogue(download, _downloadJobs, StartItalian) is not { } latest
+                        || latest.Job.Id != jobId)
+                    {
+                        _status.Text = T("This exact transfer is no longer confirmed. Refresh the catalogue.",
+                            "Questo trasferimento non è più confermato. Aggiorna il catalogo.");
+                        return;
+                    }
+                    ShowHubTab(ModelHubTab.Downloads);
+                    RenderDownloads(_downloadJobs, latest.Job);
+                    _downloads.StartBringIntoView();
+                };
+                panel.Children.Add(track);
+                // Continue an existing queued, active or paused transfer in its owner workspace.
+                // A completed receipt alone never installs or activates a checkpoint.
+                if (known.HasExistingWork) return panel;
+            }
             if (card.Action == MediaHubAction.Download && download != null)
             {
                 var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };

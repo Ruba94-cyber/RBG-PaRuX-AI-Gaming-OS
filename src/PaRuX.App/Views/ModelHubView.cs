@@ -5806,10 +5806,10 @@ namespace PaRuX.Views
             return T("Check model card / benchmark", "Controlla la scheda del modello / benchmark");
         }
 
-        private void RenderDownloads(IReadOnlyList<ModelDownloadStatus> jobs)
+        private void RenderDownloads(IReadOnlyList<ModelDownloadStatus> jobs, ModelDownloadStatus? reviewed = null)
         {
             _downloads.Children.Clear();
-            foreach (ModelDownloadStatus job in jobs.OrderByDescending(j => j.CreatedUtc).Take(30))
+            foreach (ModelDownloadStatus job in MediaDiscoverTransfer.DownloadsForReview(jobs, reviewed))
             {
                 var row = new Grid { ColumnSpacing = 8 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

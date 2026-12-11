@@ -17,6 +17,79 @@ public sealed class MediaDiscoverTransferTests
         VerificationStatus = state == "completed" ? "verified" : null
     };
 
+    [Theory]
+    [InlineData("queued", true, "queued")]
+    [InlineData("downloading", true, "downloading")]
+    [InlineData("retrying", true, "retry pending")]
+    [InlineData("paused", true, "paused")]
+    [InlineData("failed", false, "failed")]
+    [InlineData("cancelled", false, "cancelled")]
+    [InlineData("completed", false, "does not confirm")]
+    public void Exact_catalogue_transfer_routes_to_the_owner_surface_without_inventing_installation(
+        string state, bool hidesDuplicateStart, string expected)
+    {
+        ModelDownloadStatus job = Job(state);
+        var transfer = MediaDiscoverTransfer.ForCatalogue(Offer(), [job], italian: false);
+        Assert.NotNull(transfer);
+        Assert.Same(job, transfer.Job);
+        Assert.Equal(hidesDuplicateStart, transfer.HasExistingWork);
+        Assert.Contains(expected, transfer.StatusText);
+        Assert.DoesNotContain("is installed and active", transfer.StatusText);
+    }
+
+    [Fact]
+    public void Unknown_or_changed_catalogue_receipts_do_not_select_a_download()
+    {
+        var offer = Offer();
+        var job = Job("unknown");
+        Assert.Null(MediaDiscoverTransfer.ForCatalogue(offer, [job], false));
+        job.Status = "paused";
+        var unrelated = Job("queued");
+        unrelated.Revision = new string('9', 40);
+        Assert.Null(MediaDiscoverTransfer.ForCatalogue(offer, [unrelated], false));
+        Assert.Null(MediaDiscoverTransfer.ForCatalogue(offer, [job, unrelated], false));
+        job.Status = "completed"; // not verified, even with exact metadata
+        Assert.Null(MediaDiscoverTransfer.ForCatalogue(offer, [job], false));
+    }
+
+    [Fact]
+    public void Reviewed_download_can_be_revealed_outside_the_default_history_window_only_by_exact_reference()
+    {
+        var old = Job("paused");
+        old.CreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        ModelDownloadStatus[] rows = Enumerable.Range(1, 31).Select(i => new ModelDownloadStatus
+        {
+            Id = i.ToString("x32"), FileName = "other-" + i, CreatedUtc = old.CreatedUtc.AddMinutes(i)
+        }).Prepend(old).ToArray();
+        Assert.DoesNotContain(old, MediaDiscoverTransfer.DownloadsForReview(rows));
+        var reviewed = MediaDiscoverTransfer.DownloadsForReview(rows, old).ToArray();
+        Assert.Same(old, reviewed[0]);
+        Assert.Equal(30, reviewed.Length);
+        Assert.Equal(rows[^1], reviewed[1]);
+        Assert.DoesNotContain(old, MediaDiscoverTransfer.DownloadsForReview(rows, Job("paused")));
+        Assert.DoesNotContain(old, MediaDiscoverTransfer.DownloadsForReview(rows.Append(Job("paused")).ToArray(), old));
+    }
+
+    [Fact]
+    public void Media_catalogue_hands_off_to_downloads_without_a_transfer_mutation()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.MediaCatalogue.cs"));
+        Assert.Contains("if (known.HasExistingWork) return panel;", view);
+        int start = view.IndexOf("track.Click +=", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        int end = view.IndexOf("panel.Children.Add(track);", start, StringComparison.Ordinal);
+        Assert.True(end > start);
+        string click = view[start..end];
+        Assert.Contains("latest.Job.Id != jobId", click);
+        Assert.Contains("ShowHubTab(ModelHubTab.Downloads)", click);
+        Assert.Contains("RenderDownloads(_downloadJobs, latest.Job)", click);
+        Assert.DoesNotContain("DownloadMediaCheckpointAsync(", click);
+        Assert.DoesNotContain("InstallMediaCheckpointForAutomaticAsync(", click);
+    }
+
     [Fact]
     public void No_saved_transfer_does_not_block_the_existing_new_publisher_review()
     {

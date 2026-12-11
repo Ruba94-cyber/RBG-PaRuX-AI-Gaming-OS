@@ -1,3 +1,8 @@
+## 2026-12-11 -- Follow the exact discovered media transfer in Downloads
+
+A discovered media card can open its exact publisher-pinned transfer in Downloads. The most recent local queue observation is revalidated on click, and the matching existing row is shown first. A queued, active or paused transfer does not offer duplicate starts on the card. Verified historical completion does not imply installation or activation. No download or transfer operation is invoked by navigation.
+The baseline lacked the catalogue handoff. All 24 directly compiled transfer receipt, navigation and bounded history checks, four source syntax parses and seven directly compiled plan contracts passed. Native WinUI, a real transfer and media generation: NOT RUN.
+
 ## 2026-12-11 -- Restore the exact previous comic draft text from Chat
 
 A contextual action on a revised comic draft can restore its immediate same-chat predecessor's prose, captions and descriptions as a new local revision. Missing, duplicated, stale, unrelated or mismatched predecessors refuse. The composer, earlier revisions and images stay untouched; an unconfirmed local save rolls back only its new messages. No model or renderer is called.

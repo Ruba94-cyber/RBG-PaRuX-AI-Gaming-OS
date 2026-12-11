@@ -40,6 +40,42 @@ internal static class MediaDiscoverTransfer
         return new(job, false);
     }
 
+    internal sealed record CatalogueTransfer(ModelDownloadStatus Job, string StatusText, bool HasExistingWork);
+
+    internal static CatalogueTransfer? ForCatalogue(RecommendedCheckpoint offer,
+        IEnumerable<ModelDownloadStatus> jobs, bool italian)
+    {
+        if (Observe(offer, jobs).Job is not { } job) return null;
+        string Text(string en, string it) => italian ? it : en;
+        string? status = job.Status switch
+        {
+            "queued" => Text("Last transfer status: queued.", "Ultimo stato del trasferimento: in coda."),
+            "downloading" => Text("Last transfer status: downloading.", "Ultimo stato del trasferimento: download in corso."),
+            "retrying" => Text("Last transfer status: retry pending.", "Ultimo stato del trasferimento: nuovo tentativo in attesa."),
+            "paused" => Text("Last transfer status: paused.", "Ultimo stato del trasferimento: in pausa."),
+            "failed" => Text("Last transfer status: failed.", "Ultimo stato del trasferimento: non riuscito."),
+            "cancelled" => Text("Last transfer status: cancelled.", "Ultimo stato del trasferimento: annullato."),
+            "completed" => Text("Verified past transfer. It does not confirm that the checkpoint is installed or active.",
+                "Trasferimento precedente verificato. Non conferma che il checkpoint sia installato o attivo."),
+            _ => null
+        };
+        return status is null ? null : new(job, status,
+            job.Status is "queued" or "downloading" or "retrying" or "paused");
+    }
+
+    // Keep the ordinary Downloads history bounded and retain its ordering.
+    // A pinned-media navigation can put its exact existing row first once.
+    internal static IEnumerable<ModelDownloadStatus> DownloadsForReview(
+        IReadOnlyList<ModelDownloadStatus> jobs, ModelDownloadStatus? reviewed = null)
+    {
+        const int displayLimit = 30;
+        if (reviewed is null || !jobs.Any(job => ReferenceEquals(job, reviewed))
+            || jobs.Count(job => job.Id == reviewed.Id) != 1)
+            return jobs.OrderByDescending(job => job.CreatedUtc).Take(displayLimit);
+        return jobs.Where(job => !ReferenceEquals(job, reviewed)).OrderByDescending(job => job.CreatedUtc)
+            .Take(displayLimit - 1).Prepend(reviewed);
+    }
+
     internal static ModelDiscoverPolicy.CardState? Describe(Observation observation, bool italian)
     {
         if (observation.Unavailable)
