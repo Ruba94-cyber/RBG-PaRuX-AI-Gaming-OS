@@ -37,11 +37,18 @@ public static class CSharpDeclarationIndex
         List<MethodDeclarationSyntax>? localFunctionOwners = null;
         List<DestructorDeclarationSyntax>? finalizers = null;
         List<BaseNamespaceDeclarationSyntax>? namespaces = null;
+        List<UsingDirectiveSyntax>? usingAliases = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (declaration is UsingDirectiveSyntax { Alias: not null } usingAlias)
+            {
+                if ((usingAliases?.Count ?? 0) < MaxDeclarations) (usingAliases ??= new()).Add(usingAlias);
+                continue;
+            }
+
             if (declaration is BaseNamespaceDeclarationSyntax scope)
             {
                 if ((namespaces?.Count ?? 0) < MaxDeclarations) (namespaces ??= new()).Add(scope);
@@ -250,6 +257,29 @@ public static class CSharpDeclarationIndex
                 // Qualified namespace declarations are navigable, not callable
                 // symbols. The name token can start below the namespace keyword.
                 Add(identifier, prefix + names.Label, prefix + names.Name);
+            }
+        }
+        if (usingAliases is not null)
+        {
+            foreach (UsingDirectiveSyntax directive in usingAliases)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                SyntaxToken identifier = directive.Alias!.Name.Identifier;
+                string prefix = directive.GlobalKeyword.RawKind == 0 ? "using alias " : "global using alias ";
+                string displayName = identifier.Text;
+                string canonicalName = identifier.ValueText;
+                if (directive.Parent is BaseNamespaceDeclarationSyntax scope)
+                {
+                    if (!TryReadNamespaceNames(scope, MaxSignatureCharacters - prefix.Length, out var names)) continue;
+                    displayName = names.Label + "." + displayName;
+                    canonicalName = names.Name + "." + canonicalName;
+                }
+                if (identifier.IsMissing || prefix.Length + displayName.Length > MaxSignatureCharacters
+                    || prefix.Length + canonicalName.Length > MaxSignatureCharacters) continue;
+
+                // This is the alias declaration, not a resolved target or a callable symbol.
+                Add(identifier, prefix + displayName, prefix + canonicalName);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();

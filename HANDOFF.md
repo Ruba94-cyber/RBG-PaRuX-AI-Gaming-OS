@@ -1,3 +1,8 @@
+## 2026-12-11 -- Index exact C# using alias declarations incrementally
+
+The C# source parser indexes ordinary and global using alias declarations at the identifier line and qualifies namespace-local aliases without exposing target expressions. Ordinary/static imports and using statements are not new symbols. Alias rows are supplementary to existing declarations and not callable identities. On the first refresh of an old projection epoch, stable file/type identities and attached notes remain in place; unchanged C++ is not reprojected and the next warm sync is a no-op.
+31 direct parser and SQLite regression cases passed, with five new cases. One existing JavaScript-dependent migration case was NOT RUN in this runner. Three C# syntax checks and seven directly compiled plan contracts passed. Native editor/LSP and the Windows 50,000-file benchmark: NOT RUN.
+
 ## 2026-12-11 -- Insert an intermediate step into one workflow dependency
 
 Inside the generic workflow editor's existing dependency panel, an exact checked edge can be split by an unsaved intermediate step. The new card depends on the selected producer; only the selected consumer's slot changes to the new card. Other dependency targets and their input order, roles, and goals are retained. The new card is focused for entry and must pass existing save validation. A stale or changed edge cannot insert and the action never saves, runs, schedules, publishes, or contacts a source.
