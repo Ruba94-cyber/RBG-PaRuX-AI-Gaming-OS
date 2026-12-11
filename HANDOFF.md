@@ -1,3 +1,8 @@
+## 2026-12-11 -- Assess only the scoped owner-supplied packet observations
+
+The existing owner-only capture preparation is unchanged. The new offline assessor reads a bounded aggregate summary on stdin, requires positive control and usable matching windows, and withholds scoped zero conclusions on coverage, loss, wrap or attribution gaps. It never reads ETL, starts capture, requests elevation or prints raw identifiers. Enforced isolation is always not certified.
+All eight synthetic summary tests, five unchanged plan-only preparation checks and seven directly compiled plan contracts passed. Actual Windows Packet Monitor, positive control, egress observation and isolation: NOT RUN.
+
 ## 2026-12-11 -- Read prepared model evaluation evidence by exact publisher and profile
 
 An explicit local owner request can read saved quality and performance separately for the exact current managed publisher file and configured actual-launch profile. The latest matching failure, censor or ambiguity cannot be replaced by an older success or unrelated profile. Reads use bounded exact-file verification and do not write the ledger, launch a benchmark, change AUTO or certify eligibility. No startup, polling or Model Hub caller was added.

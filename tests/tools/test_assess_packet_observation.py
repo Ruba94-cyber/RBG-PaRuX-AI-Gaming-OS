@@ -1,0 +1,118 @@
+"""Synthetic summaries only: never invoke Packet Monitor or read capture files."""
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+TOOL = Path(__file__).resolve().parents[2] / "tools/validation-runs/assess-packet-observation.py"
+SPEC = importlib.util.spec_from_file_location("packet_observation", TOOL)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+def fixture():
+    scope = dict(component=17, family="IPv4", transport="TCP", pathKind="direct",
+                 startSecond=0, endSecond=10, lost=False, wrapped=False)
+    return dict(schema=1, observation="Egress", component=17, maximumWindowSeconds=20,
+                samePathConfirmed=True, onlyIntendedActivity=True,
+                control=dict(scope, positiveObserved=True),
+                workload=dict(scope, startSecond=11, endSecond=21, attributedOutbound=0,
+                              unattributedOutbound=0, attributionComplete=True))
+
+
+class PacketObservationTests(unittest.TestCase):
+    def assert_assessment(self, data, status, reason):
+        result, code = MODULE.parse_and_assess(json.dumps(data).encode())
+        self.assertEqual(status, result["status"])
+        self.assertEqual(reason, result["reason"])
+        self.assertEqual("NOT CERTIFIED", result["enforcedIsolation"])
+        self.assertEqual("OPERATOR SUMMARY ONLY", result["evidence"])
+        self.assertEqual(0 if status in ("OUTBOUND_OBSERVED", "NONE_DETECTED_IN_SCOPED_WINDOW") else 2, code)
+        self.assertNotIn("component", result)
+        return result
+
+    def test_scoped_zero_is_not_an_isolation_claim(self):
+        result = self.assert_assessment(fixture(), "NONE_DETECTED_IN_SCOPED_WINDOW", "observed_scope_only")
+        self.assertEqual(0, result["attributedOutbound"])
+        self.assertEqual("IPv4", result["family"])
+
+    def test_confirmed_egress_remains_visible_if_other_events_are_unattributed(self):
+        data = fixture()
+        data["workload"].update(attributedOutbound=3, unattributedOutbound=2, attributionComplete=False)
+        result = self.assert_assessment(data, "OUTBOUND_OBSERVED", "attributed_events_in_scoped_window")
+        self.assertEqual(3, result["attributedOutbound"])
+        self.assertEqual(2, result["unattributedOutbound"])
+
+    def test_unknown_events_or_incomplete_attribution_cannot_certify_zero(self):
+        for unknown in (0, 1):
+            with self.subTest(unattributed=unknown):
+                data = fixture()
+                data["workload"].update(unattributedOutbound=unknown, attributionComplete=False)
+                self.assert_assessment(data, "INCONCLUSIVE", "attribution_incomplete")
+
+    def test_positive_control_route_and_scope_must_match(self):
+        for key, value in (("component", 18), ("family", "IPv6"), ("transport", "UDP"), ("pathKind", "vpn")):
+            with self.subTest(key=key):
+                data = fixture()
+                data["workload"][key] = value
+                self.assert_assessment(data, "INCONCLUSIVE", "coverage_mismatch")
+        data = fixture()
+        data["samePathConfirmed"] = False
+        self.assert_assessment(data, "INCONCLUSIVE", "coverage_mismatch")
+        data = fixture()
+        data["control"]["positiveObserved"] = False
+        self.assert_assessment(data, "INCONCLUSIVE", "positive_control_not_observed")
+
+    def test_loss_wrap_and_reversed_or_shared_windows_are_not_usable(self):
+        for field in ("control", "workload"):
+            for key in ("lost", "wrapped"):
+                with self.subTest(field=field, key=key):
+                    data = fixture()
+                    data[field][key] = True
+                    self.assert_assessment(data, "INCONCLUSIVE", "loss_or_wrap")
+        for first, last in ((0, 10), (5, 15), (10, 5), (11, 40)):
+            with self.subTest(first=first, last=last):
+                data = fixture()
+                data["workload"].update(startSecond=first, endSecond=last)
+                reason = "windows_not_ordered_and_separate" if (first, last) in ((0, 10), (5, 15)) else "invalid_operator_summary"
+                self.assert_assessment(data, "INCONCLUSIVE", reason)
+
+    def test_loopback_and_other_workloads_do_not_certify_egress(self):
+        data = fixture()
+        data["control"]["pathKind"] = data["workload"]["pathKind"] = "loopback"
+        self.assert_assessment(data, "NOT RUN", "egress_not_observed_by_loopback_control")
+        data = fixture()
+        data["observation"] = "LoopbackControl"
+        self.assert_assessment(data, "NOT RUN", "egress_not_observed_by_loopback_control")
+        data = fixture()
+        data["onlyIntendedActivity"] = False
+        self.assert_assessment(data, "INCONCLUSIVE", "workload_not_confirmed")
+
+    def test_refuses_private_fields_duplicate_keys_and_invalid_values_without_echo(self):
+        for key, value in (("host", "private-canary"), ("port", 123), ("attributedOutbound", True),
+                           ("unattributedOutbound", 1), ("attributedOutbound", -1)):
+            with self.subTest(key=key, value=value):
+                data = fixture()
+                data["workload"][key] = value
+                result = self.assert_assessment(data, "INCONCLUSIVE", "invalid_operator_summary")
+                self.assertNotIn("private-canary", json.dumps(result))
+        for raw in (b'{"schema":1,"schema":1}', b"x" * 4097, b"\xff", b"[" * 1500 + b"]" * 1500):
+            self.assertEqual("invalid_operator_summary", MODULE.parse_and_assess(raw)[0]["reason"])
+
+    def test_cli_reads_only_small_stdin_and_never_treats_no_input_as_evidence(self):
+        absent = subprocess.run([sys.executable, str(TOOL)], input=b"", capture_output=True, check=False)
+        self.assertEqual(2, absent.returncode)
+        self.assertEqual("NOT RUN", json.loads(absent.stdout)["status"])
+        supplied = subprocess.run([sys.executable, str(TOOL)], input=json.dumps(fixture()).encode(),
+                                  capture_output=True, check=False)
+        self.assertEqual(0, supplied.returncode)
+        self.assertEqual("NONE_DETECTED_IN_SCOPED_WINDOW", json.loads(supplied.stdout)["status"])
+        extra = subprocess.run([sys.executable, str(TOOL), "private-canary.etl"], capture_output=True, check=False)
+        self.assertEqual(2, extra.returncode)
+        self.assertNotIn(b"private-canary", extra.stdout + extra.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

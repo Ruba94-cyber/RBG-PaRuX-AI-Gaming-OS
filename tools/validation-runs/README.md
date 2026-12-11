@@ -46,6 +46,43 @@ Windows-only Facts, without skips or substitute results, not just discovery. Phy
 acceptance, installer lifecycle, Android device checks, and signing are not
 covered by this runner. Keep raw TRX reports private.
 
+### Assess one packet-observation summary offline
+
+`prepare-packet-capture.ps1` remains preparation only. After an authorized
+owner-operated observation, use `assess-packet-observation.py` on a manually
+prepared aggregate JSON summary, not an ETL or text capture. The checker only
+reads stdin and cannot authenticate the native observation or certify isolation.
+Use relative seconds from the same observation session, not absolute times.
+
+```powershell
+Get-Content -Raw -LiteralPath 'private-summary.json' | python tools/validation-runs/assess-packet-observation.py
+```
+
+This schema example is synthetic and is not evidence:
+
+```json
+{
+  "schema": 1, "observation": "Egress", "component": 17, "maximumWindowSeconds": 20,
+  "samePathConfirmed": true, "onlyIntendedActivity": true,
+  "control": {
+    "component": 17, "family": "IPv4", "transport": "TCP", "pathKind": "direct",
+    "startSecond": 0, "endSecond": 10, "lost": false, "wrapped": false, "positiveObserved": true
+  },
+  "workload": {
+    "component": 17, "family": "IPv4", "transport": "TCP", "pathKind": "direct",
+    "startSecond": 11, "endSecond": 21, "lost": false, "wrapped": false,
+    "attributedOutbound": 0, "unattributedOutbound": 0, "attributionComplete": true
+  }
+}
+```
+
+Use one component, family (`IPv4` or `IPv6`), protocol (`TCP` or `UDP`) and path
+(`direct`, `vpn`, `virtual`, `loopback`) per summary. Do not mark coverage or
+attribution confirmed if you cannot actually verify it. Loopback-only control
+does not measure egress. A zero is reported only as
+`NONE_DETECTED_IN_SCOPED_WINDOW` and never as an isolation pass. Keep all raw
+material private; do not include addresses, hosts, ports, PIDs, or payloads.
+
 ### One 50,000-file indexing benchmark
 
 From a clean native Windows x64 checkout, run one cohort at a time:
