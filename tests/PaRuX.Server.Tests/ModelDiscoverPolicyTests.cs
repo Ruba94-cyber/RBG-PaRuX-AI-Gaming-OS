@@ -256,7 +256,7 @@ public sealed class ModelDiscoverPolicyTests
         CandidateMeasuredShortlistRow first = new(a, false, 15, now.AddMinutes(-3), true)
         { ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[0]) };
         CandidateMeasuredShortlistRow second = new(b, false, 12, now.AddMinutes(-3), false)
-        { ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[1]) };
+        { ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[1]), UnmetLatencyMargin = "completion" };
         CandidateMeasuredShortlistRow current = new(incumbent, true, 10, now.AddMinutes(-3), false);
         var review = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
             [first, second, current], now.AddMinutes(-1), CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
@@ -266,6 +266,9 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Contains("first.gguf: 15 tok/s", text);
         Assert.Contains("second.gguf: 12 tok/s", text);
         Assert.Contains("Active model: 10 tok/s", text);
+        Assert.Contains("second.gguf: 12 tok/s (2026-12-08 11:57:00Z, response-completion margin not met)", text);
+        Assert.Contains("margine a risposta completata non raggiunto",
+            ModelDiscoverPolicy.MeasuredShortlistText(review, selected, now, true));
 
         foreach (CandidateMeasuredShortlistRead wrong in new[]
         {
@@ -274,7 +277,10 @@ public sealed class ModelDiscoverPolicyTests
                 second with { ReviewedPublisherPin = first.ReviewedPublisherPin }, current] },
             review with { Items = [first, second with { Reference = true }, current] },
             review with { Items = [first, second with { CandidateKey = new string('d', 64) }, current] },
-            review with { Items = [first, second with { MeetsPolicyMargin = true }, current] },
+            review with { Items = [first, second with { MeetsPolicyMargin = true, UnmetLatencyMargin = null }, current] },
+            review with { Items = [first with { UnmetLatencyMargin = "first_token" }, second, current] },
+            review with { Items = [first, second with { UnmetLatencyMargin = "unknown" }, current] },
+            review with { Items = [first, second, current with { UnmetLatencyMargin = "both" }] },
             review with { Items = [first, second with { DecodeTokensPerSecond = 15 }, current] },
             review with { ReviewCandidateKey = b }
         })
@@ -285,7 +291,7 @@ public sealed class ModelDiscoverPolicyTests
         Assert.DoesNotContain("tok/s", ModelDiscoverPolicy.MeasuredShortlistText(review,
             [selected[0], selected[0]], now, false));
         var ambiguous = review with { Disposition = "NoWinner", ReasonCode = "multiple_policy_qualified",
-            ReviewCandidateKey = null, Items = [first, second with { MeetsPolicyMargin = true }, current] };
+            ReviewCandidateKey = null, Items = [first, second with { MeetsPolicyMargin = true, UnmetLatencyMargin = null }, current] };
         string noWinner = ModelDiscoverPolicy.MeasuredShortlistText(ambiguous, selected, now, false);
         Assert.StartsWith("No winner.", noWinner);
         Assert.Contains("second.gguf: 12 tok/s", noWinner);

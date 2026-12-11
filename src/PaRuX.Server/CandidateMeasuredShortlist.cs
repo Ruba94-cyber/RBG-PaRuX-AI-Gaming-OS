@@ -7,6 +7,9 @@ internal sealed record CandidateMeasuredShortlistItem(string CandidateKey, bool 
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UnmetLatencyMargin { get; init; }
 }
 
 internal sealed record CandidateMeasuredShortlistResult(string Disposition, string ReasonCode,
@@ -156,7 +159,8 @@ internal sealed partial class CandidateEvidenceService
                 rows.Add(new(candidate.Identity.CandidateKey, false, speed.CandidateTokensPerSecond, speed.CandidateRecordedUtc,
                     comparison.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin)
                 {
-                    ReviewedPublisherPin = new(candidate.Identity.LocalSha256, candidate.Identity.SizeBytes)
+                    ReviewedPublisherPin = new(candidate.Identity.LocalSha256, candidate.Identity.SizeBytes),
+                    UnmetLatencyMargin = speed.UnmetLatencyMargin
                 });
             }
 

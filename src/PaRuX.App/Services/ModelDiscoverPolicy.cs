@@ -120,6 +120,7 @@ public sealed record CandidateMeasuredShortlistRow(string CandidateKey, bool Ref
     double DecodeTokensPerSecond, DateTimeOffset MeasuredUtc, bool MeetsPolicyMargin)
 {
     public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
+    public string? UnmetLatencyMargin { get; init; }
 }
 
 public sealed record CandidateMeasuredShortlistRead(string Disposition, string ReasonCode,
@@ -459,10 +460,12 @@ public static class ModelDiscoverPolicy
         var byKey = challengers.ToDictionary(item => item.CandidateKey, StringComparer.Ordinal);
         var reference = rows.Single(row => row.Reference);
         if (byKey.ContainsKey(reference.CandidateKey) || reference.MeetsPolicyMargin
-            || reference.ReviewedPublisherPin is not null
+            || reference.ReviewedPublisherPin is not null || reference.UnmetLatencyMargin is not null
             || rows.Any(row => !row.Reference && (!byKey.TryGetValue(row.CandidateKey, out var selected)
                 || CandidateUtilityReviewedPublisherPin.FromRequest(selected) is not { } expected
-                || row.ReviewedPublisherPin != expected)))
+                || row.ReviewedPublisherPin != expected
+                || row.UnmetLatencyMargin is not null && (row.MeetsPolicyMargin
+                    || row.UnmetLatencyMargin is not ("first_token" or "completion" or "both")))))
             return noWinner + unavailable + noChange;
         bool reviewable = response.Disposition == "ReviewOnly";
         bool uniqueLeader = rows[0].DecodeTokensPerSecond > rows[1].DecodeTokensPerSecond;
@@ -481,8 +484,15 @@ public static class ModelDiscoverPolicy
                 : Text("Installed challenger", "Candidato installato");
             if (!row.Reference && byKey[row.CandidateKey].ManagedFileName is { Length: > 0 } name)
                 label += " " + name;
+            string margin = row.UnmetLatencyMargin switch
+            {
+                "first_token" => Text(", time-to-first-token margin not met", ", margine al primo token non raggiunto"),
+                "completion" => Text(", response-completion margin not met", ", margine a risposta completata non raggiunto"),
+                "both" => Text(", neither latency margin met", ", nessuno dei due margini di latenza raggiunto"),
+                _ => string.Empty
+            };
             return label + ": " + row.DecodeTokensPerSecond.ToString("0.##", italian ? CultureInfo.GetCultureInfo("it-IT") : CultureInfo.InvariantCulture)
-                + " tok/s (" + row.MeasuredUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + ")";
+                + " tok/s (" + row.MeasuredUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + margin + ")";
         }
         return (reviewable ? Text("Eligible for human review only.", "Idoneo solo alla revisione umana.") : noWinner + reason)
             + Text(" Historical decode measurements", " Misure storiche della velocità di generazione")

@@ -1,3 +1,8 @@
+## 2026-12-11 -- Explain unmet latency margins beside shortlist speed
+
+Model Hub now names which measured latency margin each exact challenger missed: first token, response completion, or both. The legacy wire shape still works and inconsistent details cannot certify a shortlist. The evaluator's winner decision, benchmark measurements and AUTO authority are unchanged.
+Four display/contradiction cases failed on baseline. All six source-linked receipt/display cases passed, including real Core DTO JSON readback, and all four edited sources parsed. Seven directly compiled plan contracts passed. The added full Core integration case, native WinUI and live candidate/runtime benchmark: NOT RUN.
+
 ## 2026-12-11 -- Refuse unsuccessful Ollama JavaScript stream endings
 
 The pinned JavaScript SDK probe no longer passes a text stream that ends with an explicit error, cancellation or another unsupported termination, even after it yielded visible content. Normal stop, the configured token cap and older streams without a reason remain accepted. Client cancellation, credential scope and Core behavior are unchanged.

@@ -651,6 +651,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [Theory]
     [InlineData("winner", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("tie", "NoWinner", "measured_throughput_tied")]
+    [InlineData("latency-miss", "NoWinner", "no_unique_policy_qualified_leader")]
     [InlineData("complete-cohort", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("missing-row", "NoWinner", "quality_evidence_incomplete_or_incomparable")]
     [InlineData("mixed-host", "NoWinner", "comparison_environment_not_exact")]
@@ -716,6 +717,12 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             CandidatePerformanceEvidence sample = identity == challenger
                 ? PerformanceWithDecode(identity, scenario == "tie" ? 100 : 105)
                 : Performance(identity);
+            if (identity == challenger && scenario == "latency-miss")
+            {
+                foreach (CandidatePerformanceSample repetition in sample.Samples)
+                    repetition.CompletionMilliseconds = 450;
+                sample.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.CompletionMillisecondsId).Value = 450;
+            }
             sample.Environment = performance;
             sample.RecordedUtc = Now.AddSeconds(scenario == "future-speed" && identity == challenger ? 1 : -1);
             _store.AddPerformance(sample);
@@ -787,7 +794,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             selection, fence, CancellationToken.None, ScopeStillCurrent, trending);
         Assert.Equal(disposition, result.Disposition);
         Assert.Equal(reason, result.ReasonCode);
-        if (scenario is "winner" or "tie" or "complete-cohort" or "trending-match")
+        if (scenario is "winner" or "tie" or "complete-cohort" or "trending-match" or "latency-miss")
         {
             Assert.Equal(identities.Count, result.Items.Count);
             Assert.Equal(new DateTimeOffset(Now), result.VerifiedUtc);
@@ -803,7 +810,10 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             var older = desktop with { Items = desktop.Items!.Select(row => row with { ReviewedPublisherPin = null }).ToArray() };
             Assert.DoesNotContain("tok/s", PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(
                 older, selection, Now, italian: false));
-            if (scenario != "tie") Assert.Equal(challenger.CandidateKey, result.ReviewCandidateKey);
+            if (scenario == "latency-miss")
+                Assert.Contains("response-completion margin not met", PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(
+                    desktop, selection, Now, italian: false));
+            if (scenario is not ("tie" or "latency-miss")) Assert.Equal(challenger.CandidateKey, result.ReviewCandidateKey);
             else Assert.Null(result.ReviewCandidateKey);
         }
         else
