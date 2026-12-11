@@ -31,6 +31,9 @@ namespace PaRuX.Views
         private Button? _auditEarlierButton;
         private TextBlock? _auditEarlierStatus;
         private AuditHistoryCursor? _auditEarlierCursor;
+        private Expander? _auditCategoryExpander;
+        private TextBlock? _auditCategoryText;
+        private AuditVerifiedCategorySummary? _auditCategorySummary;
         private StackPanel? _webhookList;
         private TextBlock? _webhookStatus;
         private TextBox? _webhookUrl;
@@ -590,6 +593,16 @@ namespace PaRuX.Views
             _auditEarlierButton = button;
             _auditEarlierStatus = Line(string.Empty, 0.8);
             _auditEarlierPanel = new StackPanel { Spacing = 6 };
+            _auditCategoryText = Line(string.Empty, 0.9);
+            _auditCategoryExpander = new Expander
+            {
+                Header = T("Verified activity totals by category", "Totali delle attività verificate per categoria"),
+                Content = _auditCategoryText,
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(_auditCategoryExpander, "Settings_AuditLog_CategorySummary");
+            AutomationProperties.SetLiveSetting(_auditCategoryText, AutomationLiveSetting.Polite);
+            section.Children.Add(_auditCategoryExpander);
             section.Children.Add(button);
             section.Children.Add(_auditEarlierStatus);
             section.Children.Add(_auditEarlierPanel);
@@ -605,6 +618,7 @@ namespace PaRuX.Views
         {
             _auditEarlierGeneration++;
             _auditEarlierCursor = null;
+            SetAuditCategorySummary(null);
             if (_auditEarlierButton is { } button)
             {
                 button.IsEnabled = false;
@@ -612,6 +626,37 @@ namespace PaRuX.Views
             }
             if (_auditEarlierStatus is { } status) status.Text = string.Empty;
             _auditEarlierPanel?.Children.Clear();
+        }
+
+        private string AuditCategoryLabel(AuditHistoryCategory category) => category switch
+        {
+            AuditHistoryCategory.Access => T("Access", "Accesso"),
+            AuditHistoryCategory.RoleChanged => T("Role changed", "Ruolo modificato"),
+            AuditHistoryCategory.Runtime => T("Runtime", "Runtime"),
+            AuditHistoryCategory.Models => T("Models", "Modelli"),
+            AuditHistoryCategory.Documents => T("Documents", "Documenti"),
+            AuditHistoryCategory.Automation => T("Automation", "Automazione"),
+            AuditHistoryCategory.Backup => T("Backup", "Backup"),
+            AuditHistoryCategory.Integrations => T("Integrations", "Integrazioni"),
+            _ => T("Other events", "Altri eventi")
+        };
+
+        private void SetAuditCategorySummary(AuditVerifiedCategorySummary? summary)
+        {
+            _auditCategorySummary = summary;
+            if (_auditCategoryExpander is not { } expander || _auditCategoryText is not { } text) return;
+            if (summary is null)
+            {
+                text.Text = string.Empty;
+                expander.IsExpanded = false;
+                expander.Visibility = Visibility.Collapsed;
+                return;
+            }
+            text.Text = T(
+                $"Verified entries {summary.FirstSequence}–{summary.HeadSequence} ({summary.ReviewedCount} of {summary.HeadSequence}). Counts include only pages reviewed at this local checkpoint.",
+                $"Voci verificate {summary.FirstSequence}–{summary.HeadSequence} ({summary.ReviewedCount} su {summary.HeadSequence}). I conteggi includono solo le pagine verificate in questo checkpoint locale.")
+                + "\n" + string.Join("\n", summary.CategoryTotals().Select(item => $"{AuditCategoryLabel(item.Category)}: {item.Count}"));
+            expander.Visibility = Visibility.Visible;
         }
 
         private void ShowEarlierAuditCursor(AuditHistoryCursor? cursor)
@@ -641,22 +686,13 @@ namespace PaRuX.Views
                 panel.Children.Clear();
                 foreach (AuditVerifiedHistoryRow row in page.Rows)
                 {
-                    string category = row.Category switch
-                    {
-                        AuditHistoryCategory.Access => T("Access", "Accesso"),
-                        AuditHistoryCategory.RoleChanged => T("Role changed", "Ruolo modificato"),
-                        AuditHistoryCategory.Runtime => T("Runtime", "Runtime"),
-                        AuditHistoryCategory.Models => T("Models", "Modelli"),
-                        AuditHistoryCategory.Documents => T("Documents", "Documenti"),
-                        AuditHistoryCategory.Automation => T("Automation", "Automazione"),
-                        AuditHistoryCategory.Backup => T("Backup", "Backup"),
-                        AuditHistoryCategory.Integrations => T("Integrations", "Integrazioni"),
-                        _ => T("Other event", "Altro evento")
-                    };
+                    string category = AuditCategoryLabel(row.Category);
                     panel.Children.Add(Line($"#{row.Sequence} · {row.TimestampUtc.ToLocalTime():g} · {category}", 0.9));
                 }
                 status.Text = T("Earlier entries from the same verified local checkpoint. Only event categories are shown.",
                     "Voci precedenti dallo stesso checkpoint locale verificato. Sono mostrate solo le categorie degli eventi.");
+                if (_auditCategorySummary?.Append(cursor, page) is { } updated)
+                    SetAuditCategorySummary(updated);
                 ShowEarlierAuditCursor(page.Next);
             }
             catch (Exception)
@@ -708,7 +744,10 @@ namespace PaRuX.Views
                 else _auditList.Children.Clear();
                 if (earlierGeneration == _auditEarlierGeneration &&
                     _auditEarlierSection is { IsLoaded: true, Visibility: Visibility.Visible })
+                {
                     ShowEarlierAuditCursor(AuditHistoryCursor.FromLatest(snapshot));
+                    SetAuditCategorySummary(AuditVerifiedCategorySummary.FromLatest(snapshot));
+                }
                 _auditStatus.Text = !v.Intact
                     ? T("Integrity check failed. Preserve the log for review.", "Verifica di integrità non riuscita. Conserva il registro per la revisione.")
                     : v.Entries == 0

@@ -1,3 +1,8 @@
+## 2026-12-11 -- Summarize verified Corporate audit pages by category
+
+The owner-only Activity Log can expand category-only counts across the contiguous pages verified at the exact same local checkpoint. Coverage and totals reflect pages actually read. A stale, duplicate or mismatched page adds nothing, and refresh clears the result. There is no export, raw event disclosure or permission change.
+The baseline had no category-summary wiring. All 74 directly compiled summary and synthetic chained-log regressions, five source syntax parses and seven directly compiled plan contracts passed. Native WinUI/FlaUI and actual Core audit records: NOT RUN.
+
 ## 2026-12-11 -- Choose the second measured challenger across Model Hub pages
 
 The optional second challenger can come from any page of the same discovery filter and cohort. A local file/repository filter narrows a bounded view and retires any previous selection when edited. Core still verifies exact receipts, pin, lane/license and cohort. No benchmark, download, promotion, authority change or provider call is started by the picker.

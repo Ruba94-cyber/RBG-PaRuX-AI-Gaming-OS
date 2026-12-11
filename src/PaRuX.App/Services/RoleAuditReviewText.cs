@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
@@ -62,4 +63,61 @@ internal static class ActivityLogReviewWindow
         if (!verification.Intact || displayed <= 0 || displayed >= verification.Entries) return null;
         return italian ? "Sono mostrate solo le voci più recenti." : "Only the most recent entries are shown.";
     }
+}
+
+/// <summary>Counts only contiguous pages actually reviewed at one verified local checkpoint.</summary>
+internal sealed class AuditVerifiedCategorySummary
+{
+    private static readonly AuditHistoryCategory[] Categories = Enum.GetValues<AuditHistoryCategory>();
+    private readonly Dictionary<AuditHistoryCategory, int> _counts;
+    private readonly AuditHistoryCursor? _next;
+    internal int FirstSequence { get; }
+    internal int HeadSequence { get; }
+    internal int ReviewedCount => HeadSequence - FirstSequence + 1;
+
+    private AuditVerifiedCategorySummary(int first, int head, Dictionary<AuditHistoryCategory, int> counts,
+        AuditHistoryCursor? next)
+    {
+        FirstSequence = first;
+        HeadSequence = head;
+        _counts = counts;
+        _next = next;
+    }
+
+    internal IEnumerable<(AuditHistoryCategory Category, int Count)> CategoryTotals()
+    {
+        foreach (AuditHistoryCategory category in Categories)
+            if (_counts.TryGetValue(category, out int count))
+                yield return (category, count);
+    }
+
+    internal static AuditVerifiedCategorySummary? FromLatest(AuditReviewedSnapshot snapshot)
+    {
+        if (snapshot.Verification is not { Intact: true, Checkpointed: true, Entries: > 0, FirstBrokenSequence: null } v
+            || snapshot.Recent is not { Count: > 0 and <= AuditHistoryCursor.PageSize } rows
+            || rows.Count != Math.Min(v.Entries, AuditHistoryCursor.PageSize)
+            || rows[0] is not { } head || !AuditHistoryCursor.IsValidHeadHash(head.Hash))
+            return null;
+
+        var counts = new Dictionary<AuditHistoryCategory, int>();
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (rows[i] is not { } row || row.Sequence != v.Entries - i) return null;
+            Count(counts, AuditHistoryCategoryClassifier.Classify(row.Action));
+        }
+        int first = v.Entries - rows.Count + 1;
+        var next = first > 1 ? new AuditHistoryCursor(v.Entries, head.Hash, first) : null;
+        return new(first, v.Entries, counts, next);
+    }
+
+    internal AuditVerifiedCategorySummary? Append(AuditHistoryCursor cursor, AuditVerifiedHistoryPage page)
+    {
+        if (_next is null || cursor != _next || !page.Matches(cursor)) return null;
+        var counts = new Dictionary<AuditHistoryCategory, int>(_counts);
+        foreach (AuditVerifiedHistoryRow row in page.Rows) Count(counts, row.Category);
+        return new(page.Rows[^1].Sequence, HeadSequence, counts, page.Next);
+    }
+
+    private static void Count(Dictionary<AuditHistoryCategory, int> counts, AuditHistoryCategory category) =>
+        counts[category] = counts.GetValueOrDefault(category) + 1;
 }

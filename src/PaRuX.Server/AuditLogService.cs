@@ -181,28 +181,10 @@ public sealed class AuditLogService
             return null;
 
         var rows = snapshot.Recent.Select(entry => new AuditVerifiedHistoryRow(
-            checked((int)entry.Sequence), entry.TimestampUtc, ReviewedCategory(entry.Action))).ToArray();
+            checked((int)entry.Sequence), entry.TimestampUtc, AuditHistoryCategoryClassifier.Classify(entry.Action))).ToArray();
         int first = rows[^1].Sequence;
         var page = new AuditVerifiedHistoryPage(rows, first == 1 ? null : cursor with { BeforeSequence = first });
         return page.Matches(cursor) ? page : null;
-    }
-
-    private static AuditHistoryCategory ReviewedCategory(string action)
-    {
-        if (action == "role.set") return AuditHistoryCategory.RoleChanged;
-        int separator = action.IndexOf('.');
-        ReadOnlySpan<char> category = separator >= 0 ? action.AsSpan(0, separator) : action;
-        return category switch
-        {
-            "role" or "remote" or "browser" or "apikey" => AuditHistoryCategory.Access,
-            "runtime" or "provider" => AuditHistoryCategory.Runtime,
-            "model" => AuditHistoryCategory.Models,
-            "rag" or "knowledge" or "semantic_index" => AuditHistoryCategory.Documents,
-            "automation" or "workflow" or "goal" => AuditHistoryCategory.Automation,
-            "backup" => AuditHistoryCategory.Backup,
-            "desktop" or "plugin" or "webhook" => AuditHistoryCategory.Integrations,
-            _ => AuditHistoryCategory.Other
-        };
     }
 
     private AuditReviewedSnapshot ReadSnapshot(int take, AuditHistoryCursor? earlier = null)

@@ -6,7 +6,10 @@ public sealed record AuditHistoryCursor(int HeadSequence, string HeadHash, int B
     public const int PageSize = 100;
 
     public bool IsValid() => HeadSequence >= BeforeSequence && BeforeSequence > 1
-        && HeadHash is { Length: 64 } && HeadHash.All(Uri.IsHexDigit);
+        && IsValidHeadHash(HeadHash);
+
+    public static bool IsValidHeadHash(string? value) =>
+        value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
     public static AuditHistoryCursor? FromLatest(AuditReviewedSnapshot snapshot)
     {
@@ -27,6 +30,29 @@ public sealed record AuditHistoryCursor(int HeadSequence, string HeadHash, int B
 public enum AuditHistoryCategory
 {
     Other, Access, RoleChanged, Runtime, Models, Documents, Automation, Backup, Integrations
+}
+
+/// <summary>Maps a local audit action to the same fixed redacted category in Core and Desktop.</summary>
+public static class AuditHistoryCategoryClassifier
+{
+    public static AuditHistoryCategory Classify(string? action)
+    {
+        if (string.IsNullOrEmpty(action)) return AuditHistoryCategory.Other;
+        if (action == "role.set") return AuditHistoryCategory.RoleChanged;
+        int separator = action.IndexOf('.');
+        ReadOnlySpan<char> category = separator >= 0 ? action.AsSpan(0, separator) : action;
+        return category switch
+        {
+            "role" or "remote" or "browser" or "apikey" => AuditHistoryCategory.Access,
+            "runtime" or "provider" => AuditHistoryCategory.Runtime,
+            "model" => AuditHistoryCategory.Models,
+            "rag" or "knowledge" or "semantic_index" => AuditHistoryCategory.Documents,
+            "automation" or "workflow" or "goal" => AuditHistoryCategory.Automation,
+            "backup" => AuditHistoryCategory.Backup,
+            "desktop" or "plugin" or "webhook" => AuditHistoryCategory.Integrations,
+            _ => AuditHistoryCategory.Other
+        };
+    }
 }
 
 public sealed record AuditVerifiedHistoryRow(int Sequence, DateTime TimestampUtc, AuditHistoryCategory Category);
