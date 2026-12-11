@@ -23,9 +23,19 @@ internal sealed record MediaCatalogueVariant(
     MediaSamplingHint? Sampling = null, string? PromptPrefix = null, MediaDiscoveryMeta? Discovery = null)
 {
     internal bool IsDiscovered => Discovery is not null;
-    /// <summary>Pinned to the listed commit when the catalogue records one, so the bytes cannot change under the recorded size.</summary>
-    internal string? DownloadUrl => Repository is not null && Path is not null
-        ? $"https://huggingface.co/{Repository}/resolve/{Revision ?? "main"}/{Path}" : null;
+    /// <summary>Discovered offers share the immutable, escaped publisher URL used by explicit discovery search.</summary>
+    internal string? DownloadUrl
+    {
+        get
+        {
+            if (Repository is not { } repo || Path is not { } path) return null;
+            if (!IsDiscovered) return $"https://huggingface.co/{repo}/resolve/{Revision ?? "main"}/{path}";
+            return Revision is { } revision && PaRuX.Contracts.ModelRevisionIdentity.IsValid(revision)
+                && ModelDiscoveryIdentity.IsSafeRepoId(repo) && ModelDiscoveryIdentity.IsSafeRepoFilePath(path)
+                ? ModelDiscoveryIdentity.PinnedUrl(repo, revision, path)
+                : null;
+        }
+    }
 }
 
 /// <summary>A measured hardware floor below which a family is not offered (GiB, as Windows reports memory). Null = no floor.</summary>

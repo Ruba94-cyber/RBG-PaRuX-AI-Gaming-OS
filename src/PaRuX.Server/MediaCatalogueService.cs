@@ -49,8 +49,9 @@ internal static class MediaCatalogueView
                 bool recommended = ReferenceEquals(v, sel.Recommended);
                 bool unsupportedGguf = MediaCheckpointResolution.IsGguf(v.Variant.FileName) && !ComfyGgufNodeService.VerifiedForGates();
                 bool offerCurrent = CurrentOffer(v.Variant);
-                bool downloadable = v.Family.IsSupported && !unsupportedGguf && v.Variant.ListingVerified && !v.Variant.Bundled
-                    && v.Variant.DownloadUrl is not null && (!v.Variant.IsDiscovered || offerCurrent);
+                string? downloadUrl = v.Family.IsSupported && !unsupportedGguf && v.Variant.ListingVerified && !v.Variant.Bundled
+                    && (!v.Variant.IsDiscovered || offerCurrent) ? v.Variant.DownloadUrl : null;
+                bool downloadable = downloadUrl is not null;
                 var evidence = new List<string>
                 {
                     $"fit: {v.Fit.Reason}",
@@ -76,7 +77,7 @@ internal static class MediaCatalogueView
                 {
                     VariantId = v.Variant.Id, FamilyId = v.Family.Id, Title = v.Variant.Title, CapabilityId = cap.Id,
                     Lane = v.Variant.Lane, Precision = v.Variant.Precision, Repository = v.Variant.Repository ?? string.Empty,
-                    FileName = v.Variant.FileName, DownloadUrl = downloadable ? v.Variant.DownloadUrl! : string.Empty,
+                    FileName = v.Variant.FileName, DownloadUrl = downloadUrl ?? string.Empty,
                     SizeBytes = v.Variant.SizeBytes ?? v.Fit.WeightBytes, SizeBasis = v.Variant.SizeBasis, License = v.Variant.License,
                     DeclaredTier = disc is null ? v.Variant.Tier : 0, FitClass = v.Fit.Code, FitReason = v.Fit.Reason, EstimatedVramBytes = v.Fit.RequiredVramBytes,
                     Support = unsupportedGguf ? "unsupported" : v.Family.Support,

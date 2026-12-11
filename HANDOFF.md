@@ -1,3 +1,8 @@
+## 2026-12-11 -- Match discovered media card links to the reviewed publisher file
+
+Discovered media offers now use the same canonical immutable URL as explicit search: each path segment is escaped before it reaches the catalogue card. A missing or invalid publisher identity offers no download URL. Legacy catalogue entries, eligibility, hardware estimates and approval are unchanged.
+The previous projection failed nine cases, including paths with spaces or non-ASCII names and absent revisions. Twelve directly compiled URL cases, thirteen offline Trending fixture tests and seven directly compiled plan contracts passed. Native Model Hub, publisher access and download: NOT RUN.
+
 ## 2026-12-11 -- Bind offline Trending acceptance to the canonical file URL
 
 The saved-metadata check now reconstructs the exact immutable Hugging Face URL for the retained Trending row and the unrelated explicit lookup. An unchanged but incorrect URL no longer passes; path bounds count UTF-16 units as Core does. No URLs are opened, reported, or used to download anything. Discovery, recommendation, and AUTO authority are unchanged.
