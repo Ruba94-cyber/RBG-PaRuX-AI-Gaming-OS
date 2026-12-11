@@ -1,3 +1,8 @@
+## 2026-12-11 -- Recognize natural illustrated-story requests in normal Chat
+
+This commit (base `a6f4cc9`) adds bounded English and Italian writing verbs, exact “in”/“with” panel phrasing, Italian vignette terms and singular elision. The existing managed-local text route is unchanged. Ambiguous counts and mixed publication requests are refused; unrelated storytelling remains on its original route.
+Twenty-one named checks passed; no actual local inference, WinUI or image generation was run.
+
 ## 2026-12-11 -- Preserve confirmed backup restoration when only the view refresh fails
 
 This commit (base `c96af13`) preserves exact confirmed Core restore evidence independently of subsequent view reloads. Reads use current committed settings and do not persist a fallback backup; a retired view or cancelled refresh cannot make the import appear failed. Safe guidance says restart without re-importing. Existing import confirmation, rollback reporting and authority remain unchanged.

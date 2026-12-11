@@ -15,6 +15,11 @@ public sealed class ComicStoryChatTests
     [InlineData("Crea una storia su un faro con un immagine a fumetto", 1, "un faro")]
     [InlineData("Create me a story about the moon with five comic panels.", 5, "the moon")]
     [InlineData("Make a story about a train with 2 comic images", 2, "a train")]
+    [InlineData("Scrivimi una storia su un faro in quattro vignette", 4, "un faro")]
+    [InlineData("Inventami una storia su un gatto con un’immagine a fumetto.", 1, "un gatto")]
+    [InlineData("Crea una storia su un gatto con un'immagine a fumetto.", 1, "un gatto")]
+    [InlineData("Scrivi una storia su un treno con una vignetta?", 1, "un treno")]
+    [InlineData("Write me a story about a night train in five comic panels", 5, "a night train")]
     public void Exact_comic_turn_keeps_the_human_subject_and_count(string request, int count, string subject)
     {
         Assert.Equal(new ComicStoryCommand(subject, count, false, true), ComicStoryChat.Parse(request));
@@ -24,6 +29,10 @@ public sealed class ComicStoryChatTests
     [InlineData("Creami una storia su un treno con tredici immagini a fumetto")]
     [InlineData("Create a story about rain with 9999 comic panels")]
     [InlineData("Make a story about a garden with twelve or more comic panels")]
+    [InlineData("Scrivimi una storia su un faro in tredici vignette")]
+    [InlineData("Write a story about a night train in five or six comic panels")]
+    [InlineData("Creami una storia su un treno con quattro immagini a fumetto e pubblicala")]
+    [InlineData("Scrivimi una storia su un faro in quattro vignette e pubblicala")]
     public void Unsupported_counts_keep_the_turn_on_the_local_refusal_path(string request) =>
         Assert.False(ComicStoryChat.Parse(request)!.Valid);
 
@@ -31,6 +40,8 @@ public sealed class ComicStoryChatTests
     public void Ordinary_chat_stays_ordinary_and_explicit_local_discussion_is_recognized()
     {
         Assert.Null(ComicStoryChat.Parse("Create an image of a lighthouse"));
+        Assert.Null(ComicStoryChat.Parse("Scrivimi una storia su una fumetteria"));
+        Assert.Null(ComicStoryChat.Parse("Write me a story about a comic book shop."));
         Assert.Equal(new ComicStoryCommand("Perché torna al faro?", 0, true, true),
             ComicStoryChat.Parse("Parliamo del fumetto: Perché torna al faro?"));
     }

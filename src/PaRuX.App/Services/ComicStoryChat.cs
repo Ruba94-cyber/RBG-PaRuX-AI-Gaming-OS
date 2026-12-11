@@ -12,7 +12,7 @@ internal enum ComicDiscussionControl { None, Enter, Exit }
 internal static class ComicStoryChat
 {
     private static readonly Regex Create = new(
-        @"\A(?:(?:creami|crea) una storia su (?<topic>.+?) con (?<count>[^ ]+) immagin[ei] a fumetto|(?:create|make)(?: me)? a story about (?<topic>.+?) with (?<count>[^ ]+) comic (?:panels?|images?))[.!]?\z",
+        @"\A(?:(?:creami|crea|scrivimi|scrivi|inventami|inventa) una storia su (?<topic>.+?) (?:con|in) (?:un['’](?=immagine)|(?<count>.+?) )(?:immagin[ei] a fumetto|vignett[ae])|(?:create|make|write)(?: me)? a story about (?<topic>.+?) (?:with|in) (?<count>.+?) comic (?:panels?|images?))[.!?]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
 
     private static readonly string[] English =
@@ -93,23 +93,48 @@ internal static class ComicStoryChat
                 return new(question, 0, true, ComicStoryDraft.ValidLine(question, 600));
             }
 
-        bool italian = Starts("creami una storia su ") || Starts("crea una storia su ");
-        bool english = Starts("create a story about ") || Starts("create me a story about ")
+        bool existingItalian = Starts("creami una storia su ") || Starts("crea una storia su ");
+        bool existingEnglish = Starts("create a story about ") || Starts("create me a story about ")
             || Starts("make a story about ") || Starts("make me a story about ");
-        if ((!italian || !text.Contains("fumetto", StringComparison.OrdinalIgnoreCase))
-            && (!english || !text.Contains("comic", StringComparison.OrdinalIgnoreCase))) return null;
+        bool italian = existingItalian || Starts("scrivimi una storia su ") || Starts("scrivi una storia su ")
+            || Starts("inventami una storia su ") || Starts("inventa una storia su ");
+        bool english = existingEnglish || Starts("write a story about ") || Starts("write me a story about ");
+        bool newItalianForm = italian && HasPanelClause(" con ", " in ", " immagine a fumetto", " immagini a fumetto",
+            " un'immagine a fumetto", " un’immagine a fumetto", " vignetta", " vignette");
+        bool newEnglishForm = english && HasPanelClause(" with ", " in ", " comic image", " comic images", " comic panel", " comic panels");
+        if (!(italian && (newItalianForm || (existingItalian && text.Contains("fumetto", StringComparison.OrdinalIgnoreCase))))
+            && !(english && (newEnglishForm || (existingEnglish && text.Contains("comic", StringComparison.OrdinalIgnoreCase)))))
+            return null;
 
         if (text.Length > 700) return new(string.Empty, 0, false, false);
         Match match;
         try { match = Create.Match(text); }
         catch (RegexMatchTimeoutException) { return new(string.Empty, 0, false, false); }
         if (!match.Success) return new(string.Empty, 0, false, false);
-        string word = match.Groups["count"].Value.ToLowerInvariant();
+        string word = match.Groups["count"].Success ? match.Groups["count"].Value.ToLowerInvariant() : "un";
         if (!int.TryParse(word, NumberStyles.None, CultureInfo.InvariantCulture, out int count))
             count = word == "un" && italian ? 1 : Array.IndexOf(italian ? Italian : English, word) + 1;
         string topic = match.Groups["topic"].Value;
         return new(topic, count, false, count is >= 1 and <= ComicStoryDraft.MaximumPanels && ComicStoryDraft.ValidLine(topic, 600));
 
+        bool HasPanelClause(string first, string second, params string[] forms)
+        {
+            int boundary = text.IndexOf(first, StringComparison.OrdinalIgnoreCase);
+            int other = text.IndexOf(second, StringComparison.OrdinalIgnoreCase);
+            if (boundary < 0 || (other >= 0 && other < boundary)) boundary = other;
+            if (boundary < 0) return false;
+            foreach (string form in forms)
+            {
+                int offset = boundary;
+                while ((offset = text.IndexOf(form, offset, StringComparison.OrdinalIgnoreCase)) >= 0)
+                {
+                    offset += form.Length;
+                    if (offset == text.Length || char.IsWhiteSpace(text[offset]) || char.IsPunctuation(text[offset]))
+                        return true;
+                }
+            }
+            return false;
+        }
         bool Starts(string prefix) => text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 }
