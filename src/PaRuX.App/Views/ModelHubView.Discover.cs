@@ -203,8 +203,6 @@ namespace PaRuX.Views
             {
                 DiscoverTask task = ModelDiscoverPolicy.Classify(null, new[] { checkpoint.CapabilityId }, null);
                 if (task is not (DiscoverTask.Image or DiscoverTask.Video)) task = checkpoint.Type == "video" ? DiscoverTask.Video : DiscoverTask.Image;
-                bool done = _downloadJobs.Any(j => j.Status == "completed"
-                    && string.Equals(j.FileName, checkpoint.FileName, StringComparison.OrdinalIgnoreCase));
                 string id = "media:" + checkpoint.Id;
                 _discoverMediaSource[id] = checkpoint;
                 bool storeBlocksMedia = StoreEditionPolicy.IsActive
@@ -214,7 +212,7 @@ namespace PaRuX.Views
                 entries.Add(new DiscoverEntry(
                     id, checkpoint.Title, checkpoint.Description, checkpoint.HuggingFaceRepoId, task, true,
                     checkpoint.EstimatedSizeBytes, string.Empty, string.Empty, 0, DiscoverFitFor(checkpoint.EstimatedSizeBytes),
-                    null, false, done, false,
+                    null, false, false, false,
                     checkpoint.EstimatedSizeBytes > 0 ? "medium" : "low",
                     "catalog-estimate", "review_required", null,
                     storeBlocksMedia ? "store_requires_locate" : "ready",
@@ -504,14 +502,13 @@ namespace PaRuX.Views
                     "quality" => T("Another size option", "Alternativa per dimensione"),
                     _ => pick.Tier
                 };
-                ModelDownloadStatus? job = pick.Entry.LocalFile is null
+                MediaDiscoverTransfer.Observation? media = DiscoverMediaTransfer(pick.Entry);
+                ModelDownloadStatus? job = media is not null ? media.Job : pick.Entry.LocalFile is null
                     ? ModelDiscoverPolicy.FindJobForFile(_downloadJobs, pick.Entry.RepoId) : null;
-                if (pick.Entry.Task is DiscoverTask.Image or DiscoverTask.Video && _discoverMediaSource.TryGetValue(pick.Entry.Id, out RecommendedCheckpoint? cp))
-                    job = _downloadJobs.Where(j => string.Equals(j.FileName, cp.FileName, StringComparison.OrdinalIgnoreCase))
-                        .OrderByDescending(j => j.UpdatedUtc).FirstOrDefault(j => j.Status != "completed");
                 DiscoverDiskCheck disk = ModelDiscoverPolicy.CheckDisk(pick.Entry.SizeBytes, job?.BytesDownloaded ?? 0,
                     _storageBudget?.DestinationFreeBytes, _storageBudget?.QuotaHeadroomBytes);
-                ModelDiscoverPolicy.CardState state = ModelDiscoverPolicy.DescribeCard(pick.Entry, job, _discoverInternetOn, disk, StartItalian);
+                ModelDiscoverPolicy.CardState state = (media is null ? null : MediaDiscoverTransfer.Describe(media, StartItalian))
+                    ?? ModelDiscoverPolicy.DescribeCard(pick.Entry, job, _discoverInternetOn, disk, StartItalian);
 
                 var btn = new Button { MinHeight = 32 };
                 AutomationProperties.SetAutomationId(btn, "ModelHub_Discover_Tier_" + pick.Tier);
@@ -558,7 +555,8 @@ namespace PaRuX.Views
                         btn
                     }
                 };
-                if (state.Primary == ModelDiscoverPolicy.CardAction.None && !string.IsNullOrWhiteSpace(state.Fix))
+                if ((media is not null || state.Primary == ModelDiscoverPolicy.CardAction.None)
+                    && !string.IsNullOrWhiteSpace(state.Fix))
                     stack.Children.Add(new TextBlock { Text = state.Fix, FontSize = 11, TextWrapping = TextWrapping.Wrap, Opacity = 0.78 });
 
                 var card = new Border
@@ -647,15 +645,14 @@ namespace PaRuX.Views
         {
             bool it = StartItalian;
             DiscoverEntry e = v.Entry;
-            ModelDownloadStatus? job = e.LocalFile is null
+            MediaDiscoverTransfer.Observation? media = DiscoverMediaTransfer(e);
+            ModelDownloadStatus? job = media is not null ? media.Job : e.LocalFile is null
                 ? ModelDiscoverPolicy.FindJobForFile(_downloadJobs, e.RepoId) : null;
-            if (e.Task is DiscoverTask.Image or DiscoverTask.Video && _discoverMediaSource.TryGetValue(e.Id, out RecommendedCheckpoint? cp))
-                job = _downloadJobs.Where(j => string.Equals(j.FileName, cp.FileName, StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(j => j.UpdatedUtc).FirstOrDefault(j => j.Status != "completed");
             long done = job?.BytesDownloaded ?? 0;
             DiscoverDiskCheck disk = ModelDiscoverPolicy.CheckDisk(e.SizeBytes, done,
                 _storageBudget?.DestinationFreeBytes, _storageBudget?.QuotaHeadroomBytes);
-            ModelDiscoverPolicy.CardState state = ModelDiscoverPolicy.DescribeCard(e, job, _discoverInternetOn, disk, it);
+            ModelDiscoverPolicy.CardState state = (media is null ? null : MediaDiscoverTransfer.Describe(media, it))
+                ?? ModelDiscoverPolicy.DescribeCard(e, job, _discoverInternetOn, disk, it);
 
             v.Job = job;
             v.Action = state.Primary;
@@ -805,6 +802,16 @@ namespace PaRuX.Views
 
         // ---- Actions ---------------------------------------------------------------------------------------------------
 
+        private MediaDiscoverTransfer.Observation? DiscoverMediaTransfer(DiscoverEntry entry) =>
+            _discoverMediaSource.TryGetValue(entry.Id, out RecommendedCheckpoint? offer)
+                ? MediaDiscoverTransfer.Observe(offer, _downloadJobs) : null;
+
+        private bool OwnsDiscoverTransfer(DiscoverCardView card) =>
+            !_discoverMediaSource.ContainsKey(card.Entry.Id) && !card.Entry.Id.StartsWith("media:", StringComparison.Ordinal)
+            || IsLoaded && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Discover && !_refreshBusy
+                && _discoverCards.TryGetValue(card.Entry.Id, out DiscoverCardView? current) && ReferenceEquals(current, card)
+                && DiscoverMediaTransfer(card.Entry)?.Authorizes(card.Job) == true;
+
         private async Task DiscoverPrimaryAsync(DiscoverCardView v)
         {
             try
@@ -814,12 +821,12 @@ namespace PaRuX.Views
                     case ModelDiscoverPolicy.CardAction.Download:
                         await DiscoverDownloadAsync(v.Entry, v.Primary);
                         break;
-                    case ModelDiscoverPolicy.CardAction.Pause when v.Job != null:
+                    case ModelDiscoverPolicy.CardAction.Pause when v.Job != null && OwnsDiscoverTransfer(v):
                         await ModelDownloadClient.Current.PauseDownloadAsync(v.Job.Id, CancellationToken.None);
                         _discoverStatus.Text = T("Paused. The part already downloaded is kept.", "In pausa. La parte già scaricata è conservata.");
                         await RefreshAllAsync();
                         break;
-                    case ModelDiscoverPolicy.CardAction.Resume when v.Job != null:
+                    case ModelDiscoverPolicy.CardAction.Resume when v.Job != null && OwnsDiscoverTransfer(v):
                     {
                         DiscoverDiskCheck disk = ModelDiscoverPolicy.CheckDisk(v.Entry.SizeBytes > 0 ? v.Entry.SizeBytes : v.Job.TotalBytes,
                             v.Job.BytesDownloaded, _storageBudget?.DestinationFreeBytes, _storageBudget?.QuotaHeadroomBytes);
@@ -853,7 +860,7 @@ namespace PaRuX.Views
 
         private async Task DiscoverCancelAsync(DiscoverCardView v)
         {
-            if (v.Job == null) return;
+            if (v.Job == null || !OwnsDiscoverTransfer(v)) return;
             try
             {
                 v.Cancel.IsEnabled = false;

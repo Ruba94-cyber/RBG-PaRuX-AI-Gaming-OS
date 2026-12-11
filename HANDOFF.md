@@ -1,3 +1,8 @@
+## 2026-12-11 -- Keep media transfer receipts separate from installed model evidence
+
+This commit (base `404cf8b`) removes same-name transfer inference from guided image/video cards and tiers. Only the exact unique pinned transfer can bind card controls, rechecked before action; a completed verified receipt is historical only. Ambiguous records do not permit controls. New publisher review and the independent Downloads manager are retained.
+Twelve named managed cases with actual transfer DTOs, Discover syntax and seven plan contracts passed. Actual WinUI, downloads, installed file and runtime: NOT RUN.
+
 ## 2026-12-11 -- Continue a local comic discussion without repeating a prefix
 
 This commit (base `fc1973c`) adds an explicit visible local comic discussion in normal Chat with a clear exit. The current owned draft and optional exact pin govern follow-up text; up to three same-mode question/reply pairs stay in transient local context. Other commands require exit, and a stale question is refused instead of falling through. No ordinary provider, story mutation, image operation or mode persistence.
