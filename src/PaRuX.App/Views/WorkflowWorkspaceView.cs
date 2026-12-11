@@ -1555,6 +1555,26 @@ namespace PaRuX.Views
                             if (dependencyEditor.Content != null || rendered != editorRender || index >= steps.Count
                                 || !ReferenceEquals(steps[index], step)) return;
                             var dependencies = new StackPanel { Spacing = 2 };
+                            var order = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                            AutomationProperties.SetAutomationId(order, "Workflows_DependencyPriority_" + index);
+                            AutomationProperties.SetLiveSetting(order, AutomationLiveSetting.Polite);
+                            dependencies.Children.Add(order);
+                            var priorityActions = new List<(int Predecessor, Button Action)>();
+                            void UpdatePriorityActions()
+                            {
+                                var selected = step.DependsOnStepIndexes;
+                                order.Visibility = selected.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+                                order.Text = selected.Count > 1
+                                    ? T("Input priority (first to last): ", "Priorità degli input (dal primo all’ultimo): ")
+                                      + string.Join(", ", selected.Select(position => (position + 1).ToString()))
+                                    : string.Empty;
+                                foreach (var (predecessorIndex, action) in priorityActions)
+                                {
+                                    bool canPrioritize = selected.IndexOf(predecessorIndex) > 0;
+                                    action.Visibility = canPrioritize ? Visibility.Visible : Visibility.Collapsed;
+                                    action.IsEnabled = canPrioritize;
+                                }
+                            }
                             for (int j = 0; j < index; j++)
                             {
                                 int dependency = j;
@@ -1586,17 +1606,32 @@ namespace PaRuX.Views
                                 AutomationProperties.SetAutomationId(splice, "Workflows_InsertBetween_" + dependency + "_" + index);
                                 AutomationProperties.SetName(splice, T("Insert a step between ", "Inserisci un passaggio tra ")
                                     + (dependency + 1) + T(" and ", " e ") + (index + 1));
+                                var prioritize = new Button
+                                {
+                                    Content = T("Use step ", "Usa il passaggio ") + (dependency + 1)
+                                        + T(" first", " per primo")
+                                };
+                                AutomationProperties.SetAutomationId(prioritize, "Workflows_PrioritizeDependency_" + index + "_" + dependency);
+                                priorityActions.Add((dependency, prioritize));
+                                prioritize.Click += (_, _) =>
+                                {
+                                    if (!OwnsEdgeEditor() || !WorkflowStepEditor.TryPrioritizeDependency(steps, index, dependency, step, predecessor)) return;
+                                    UpdatePriorityActions();
+                                    check.Focus(FocusState.Programmatic);
+                                };
                                 check.Checked += (_, _) =>
                                 {
                                     if (!OwnsEdgeEditor()) return;
                                     if (!step.DependsOnStepIndexes.Contains(dependency)) step.DependsOnStepIndexes.Add(dependency);
                                     if (steps.Count < WorkflowStepEditor.MaximumSteps) splice.Visibility = Visibility.Visible;
+                                    UpdatePriorityActions();
                                 };
                                 check.Unchecked += (_, _) =>
                                 {
                                     if (!OwnsEdgeEditor()) return;
                                     step.DependsOnStepIndexes.RemoveAll(value => value == dependency);
                                     splice.Visibility = Visibility.Collapsed;
+                                    UpdatePriorityActions();
                                 };
                                 splice.Click += (_, _) =>
                                 {
@@ -1613,7 +1648,9 @@ namespace PaRuX.Views
                                 };
                                 dependencies.Children.Add(check);
                                 dependencies.Children.Add(splice);
+                                dependencies.Children.Add(prioritize);
                             }
+                            UpdatePriorityActions();
                             dependencyEditor.Content = dependencies;
                         }
                         dependencyEditor.Expanding += (_, _) => PopulateDependencies();

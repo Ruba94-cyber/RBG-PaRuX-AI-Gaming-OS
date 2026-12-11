@@ -298,6 +298,22 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    // Change input priority only; no edge or step is added, removed or remapped.
+    internal static bool TryPrioritizeDependency(IReadOnlyList<WorkflowStepTemplate> steps, int consumerIndex,
+        int predecessorIndex, WorkflowStepTemplate expectedConsumer, WorkflowStepTemplate expectedPredecessor)
+    {
+        if (predecessorIndex < 0 || consumerIndex <= predecessorIndex || consumerIndex >= steps.Count
+            || !ReferenceEquals(steps[consumerIndex], expectedConsumer)
+            || !ReferenceEquals(steps[predecessorIndex], expectedPredecessor)
+            || !HasCanonicalEdges(steps)) return false;
+        List<int> dependencies = expectedConsumer.DependsOnStepIndexes;
+        int position = dependencies.IndexOf(predecessorIndex);
+        if (position <= 0) return false;
+        dependencies.RemoveAt(position);
+        dependencies.Insert(0, predecessorIndex);
+        return true;
+    }
+
     // Splice one reviewed edge, leaving its position in the consumer's input order unchanged.
     internal static bool TryInsertBetween(List<WorkflowStepTemplate> steps, int consumerIndex, int predecessorIndex,
         WorkflowStepTemplate expectedConsumer, WorkflowStepTemplate expectedPredecessor)
