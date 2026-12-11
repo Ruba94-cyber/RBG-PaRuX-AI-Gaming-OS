@@ -111,10 +111,17 @@ def exercise(client, model: str, live: bool) -> list[dict]:
         if "completion" not in (client.show(model).capabilities or []):
             raise ValueError("Model does not advertise completion")
 
+    def verify_text_completion(output):
+        # The small token cap may legitimately finish with length. Older
+        # bridges omit the reason, but an explicit failure must not pass.
+        if output.done is not True or output.done_reason not in (None, "stop", "length"):
+            raise ValueError("No complete reply")
+
     def verify_buffered():
         output = client.chat(model=model, messages=[{"role": "user", "content": PROMPT}],
                              options={"num_predict": 16, "temperature": 0.0}, stream=False)
-        if output.done is not True or not (output.message.content or "").strip():
+        verify_text_completion(output)
+        if not (output.message.content or "").strip():
             raise ValueError("No complete reply")
 
     def verify_streamed():
@@ -128,7 +135,9 @@ def exercise(client, model: str, live: bool) -> list[dict]:
                 if finished or index >= 512 or time.monotonic() > deadline:
                     raise ValueError("Invalid stream termination")
                 has_output = has_output or bool((chunk.response or "").strip())
-                finished = chunk.done is True
+                if chunk.done is True:
+                    verify_text_completion(chunk)
+                    finished = True
         finally:
             chunks.close()
         if not finished or not has_output:

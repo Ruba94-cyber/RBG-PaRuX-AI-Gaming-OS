@@ -44,6 +44,40 @@ class SdkProbeTests(unittest.TestCase):
         with client({"implementation":"PaRuX","protocol":"ollama-compatible","schema_version":1}) as identity:
             _probe.verify_parux_identity(identity)
 
+    def test_completion_receipts_distinguish_success_and_unsuccessful_terminal_reasons(self):
+        from types import SimpleNamespace as Record
+
+        def run(reason, *, done=True):
+            def reply():
+                yield Record(done=False, done_reason=None, response="OLLAMA")
+                yield Record(done=done, done_reason=reason, response="")
+
+            class Client:
+                def list(self):
+                    return Record(models=[])
+
+                ps = list
+
+                def show(self, model):
+                    return Record(capabilities=["completion"])
+
+                def chat(self, **args):
+                    return Record(done=done, done_reason=reason, message=Record(content="OLLAMA"))
+
+                def generate(self, **args):
+                    return reply()
+
+            results = _probe.exercise(Client(), "parux-main", live=True)
+            return [case["status"] for case in results if case["check"] in ("buffered_chat", "streamed_generate")]
+
+        for reason in (None, "stop", "length"):
+            with self.subTest(reason=reason):
+                self.assertEqual(["PASS", "PASS"], run(reason))
+        for reason in ("error", "cancelled", "content_filter", "tool_calls", "unrecognized"):
+            with self.subTest(reason=reason):
+                self.assertEqual(["FAIL", "FAIL"], run(reason))
+        self.assertEqual(["FAIL", "FAIL"], run(None, done=False))
+
     def test_upstream_sdk_consumes_buffered_and_streamed_wire_shapes(self):
         if wheel is None:
             self.skipTest("Pass the SHA-verified upstream wheel via --wheel.")
@@ -67,6 +101,7 @@ class SdkProbeTests(unittest.TestCase):
 
         seen: list[str] = []
         tracked = TrackedResponse(early_end=False)
+        done_reason = None
 
         def reply(request):
             self.assertEqual("127.0.0.1", request.url.host)
@@ -82,7 +117,8 @@ class SdkProbeTests(unittest.TestCase):
                     self.assertFalse(body["stream"])
                     self.assertEqual(_probe.PROMPT, body["messages"][0]["content"])
                     return httpx.Response(200, json={"model": "parux-main", "created_at": stamp,
-                        "message": {"role": "assistant", "content": "OLLAMA"}, "done": True})
+                        "message": {"role": "assistant", "content": "OLLAMA"},
+                        "done": True, "done_reason": done_reason})
                 case "/api/generate":
                     body = json.loads(request.content)
                     self.assertTrue(body["stream"])
@@ -91,7 +127,8 @@ class SdkProbeTests(unittest.TestCase):
                         return httpx.Response(200, stream=tracked,
                                               headers={"Content-Type": "application/x-ndjson"})
                     lines = [{"model":"parux-main","created_at":stamp,"response":"OLLAMA","done":False},
-                             {"model":"parux-main","created_at":stamp,"response":"","done":True}]
+                             {"model":"parux-main","created_at":stamp,"response":"","done":True,
+                              "done_reason":done_reason}]
                     return httpx.Response(200, content="".join(json.dumps(line) + "\n" for line in lines),
                                           headers={"Content-Type": "application/x-ndjson"})
             raise AssertionError("Unexpected SDK request")
@@ -104,6 +141,15 @@ class SdkProbeTests(unittest.TestCase):
             self.assertEqual(["PASS"] * 6, [case["status"] for case in cases])
             self.assertTrue(tracked.closed)
             self.assertFalse(tracked.read_past_first_chunk)
+
+            done_reason = "error"
+            cases = _probe.exercise(client, "parux-main", live=True)
+            self.assertEqual(["PASS", "PASS", "PASS", "FAIL", "FAIL", "PASS"],
+                             [case["status"] for case in cases])
+
+            done_reason = "length"
+            cases = _probe.exercise(client, "parux-main", live=True)
+            self.assertEqual(["PASS"] * 6, [case["status"] for case in cases])
 
             tracked = TrackedResponse(early_end=True)
             cases = _probe.exercise(client, "parux-main", live=True)

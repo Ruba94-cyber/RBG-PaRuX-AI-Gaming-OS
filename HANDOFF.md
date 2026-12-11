@@ -1,3 +1,8 @@
+## 2026-12-11 -- Refuse unsuccessful Ollama Python text-completion receipts
+
+The Python acceptance runner no longer lets buffered text or an earlier streamed chunk turn an explicit error, cancellation or unsupported termination into PASS. Normal stop, the configured token cap and older replies with no reason still pass when the reply is otherwise complete. No bridge, network, cancellation or authorization behavior changed.
+Five unsuccessful-reason subcases falsely passed before the change. All five Python tests passed, including multiple in-memory HTTP scenarios with the real SHA-verified Ollama 0.6.5 wheel; seven directly compiled plan contracts passed. Actual Core, native Windows, live model inference and physical cancellation: NOT RUN.
+
 ## 2026-12-11 -- Require complete GPU inventory for Settings tuning advice
 
 Settings no longer reports a normalized accelerator as eligible or suggests GPU tuning if physical enumeration failed, reports an error, or contains an incomplete adapter list. Saved speed stays visible as historical evidence; complete physical inventory and ordinary CUDA/Vulkan recommendations are unchanged. This does not change Core backend selection, measured VRAM or runtime admission.
