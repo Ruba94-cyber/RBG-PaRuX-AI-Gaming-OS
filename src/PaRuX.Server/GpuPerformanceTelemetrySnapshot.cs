@@ -397,9 +397,13 @@ internal static class RuntimeGpuMemoryBudget
             || selected.SystemDedicatedUsageBytes is not long systemUsage || systemUsage < 0)
             return null; // no trusted system-wide usage: never report per-process-only headroom
 
+        // A counter outside this physical pool does not establish how much dedicated
+        // memory is free. Do not turn contradictory evidence into measured exhaustion.
+        if (systemUsage > selected.DedicatedBytes || selected.CurrentUsageBytes > selected.DedicatedBytes)
+            return null;
         // The per-process DXGI usage still floors the admission calculation.
         // Only the system-wide counter can be shown as whole-adapter usage.
-        if (systemUsage <= hardware.DedicatedVideoMemoryBytes && systemUsage >= selected.CurrentUsageBytes)
+        if (systemUsage >= selected.CurrentUsageBytes)
             usedBytes = systemUsage;
         long used = Math.Max(systemUsage, selected.CurrentUsageBytes);
         long headroom = Math.Min(selected.BudgetBytes, selected.DedicatedBytes) - used;

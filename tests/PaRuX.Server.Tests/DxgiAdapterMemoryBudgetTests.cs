@@ -162,6 +162,36 @@ public sealed class DxgiAdapterMemoryBudgetTests
         Assert.Equal(0, Free(Amd(), Snap(Sample(budget: 4 * Gib, usage: 6 * Gib))));
     }
 
+    [Theory]
+    [InlineData("amd", 0x1002u)]
+    [InlineData("intel", 0x8086u)]
+    public void A_usage_counter_above_physical_capacity_is_unknown_not_measured_zero(string vendor, uint vendorId)
+    {
+        const long capacity = 16 * Gib;
+        RuntimeHardwareProfile profile = Amd(vendor: vendor);
+        GpuAdapterMemorySample full = Sample(vendorId, budget: capacity, usage: capacity);
+        Assert.Equal(0L, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(profile, Snap(full), Now, out long? used));
+        Assert.Equal(capacity, used);
+
+        foreach (var impossible in new[]
+        {
+            full with { SystemDedicatedUsageBytes = capacity + 1 },
+            full with { CurrentUsageBytes = capacity + 1 }
+        })
+        {
+            var snapshot = Snap(impossible);
+            Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(profile, snapshot, Now, out used));
+            Assert.Null(used);
+            Assert.Equal(0L, Free(profile, snapshot)); // admission still fails closed
+        }
+
+        // Valid pressure beyond the advertised budget still represents measured zero headroom.
+        var budgetLimited = full with { BudgetBytes = 8 * Gib, SystemDedicatedUsageBytes = 12 * Gib,
+            CurrentUsageBytes = 1 * Gib };
+        Assert.Equal(0L, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(profile, Snap(budgetLimited), Now, out used));
+        Assert.Equal(12 * Gib, used);
+    }
+
     [Fact]
     public void Unknown_stale_ambiguous_or_mismatched_samples_fail_closed()
     {

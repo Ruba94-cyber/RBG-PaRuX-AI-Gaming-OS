@@ -1,3 +1,8 @@
+## 2026-12-11 -- Separate unverified AMD/Intel memory from measured exhaustion
+
+Counter values beyond the selected adapter physical dedicated capacity no longer appear as measured zero headroom. Valid zero headroom remains distinct, including plausible use beyond the dynamic budget. Unknown readings still permit no accelerator admission. NVIDIA and shared-memory paths are unchanged.
+The previous predicate returned zero for an out-of-range observation. Twenty-three named GPU resolver, budget and presentation cases, two source syntax parses and seven plan contracts passed. Native DXGI/PDH sampling, mixed adapters and Windows UI: NOT RUN.
+
 ## 2026-12-11 -- Give comic drafts a dedicated in-chat prose revision action
 
 The latest owned comic draft has a localized compose-only prose revision action. An occupied composer, stale draft, changed reference, or busy/Gaming state cannot start it. Comic turns no longer use generic Edit and continue, which used to overwrite that turn and drop later history; the local story workflow still preserves the previous draft and panel descriptions. No turn is saved or sent by the button.
