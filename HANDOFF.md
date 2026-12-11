@@ -1,3 +1,5 @@
+- **BIC-10 — Conservative extensionless TypeScript dependency links.** The exact source-linked SQLite suite recorded 50 PASS / 0 FAIL / 2 NOT RUN (optional JavaScript parser unavailable); its previous resolver baseline recorded 46 PASS / 4 FAIL / 2 NOT RUN. This is not a TypeScript compiler resolver. Native Windows, real-project LSP and a repeated 50,000-file benchmark remain NOT RUN.
+
 ## 2026-12-11 -- Label previous indexed document evidence in Chat
 
 Normal Chat uses the SQLite-authored previous-version flag for deterministic inline citations, served source receipts, model context and its source display. The fixed marker precedes potentially truncated labels. Previously indexed material cannot silently represent current file content; even unmarked indexed evidence is not a live byte check. Search ranking, ordinary Document Search receipts and document-skill behavior are unchanged.

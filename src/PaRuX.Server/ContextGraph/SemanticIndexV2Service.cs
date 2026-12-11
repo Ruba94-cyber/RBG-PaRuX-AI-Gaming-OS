@@ -60,12 +60,14 @@ public sealed partial class SemanticIndexV2Service
     private const int JavaScriptTopologyEpoch = 5;
     // Bump when the pinned optional compiler or its declaration projection changes.
     private const int TypeScriptProjectionEpoch = 3;
+    private const int TypeScriptTopologyEpoch = 1;
     private const int PythonTopologyEpoch = 2;
     private const int PythonProjectionEpoch = 1;
     private const string CSharpProjectionTable = "semantic_csharp_projection";
     private const string JavaScriptProjectionTable = "semantic_javascript_projection";
     private const string JavaScriptTopologyTable = "semantic_javascript_topology";
     private const string TypeScriptProjectionTable = "semantic_typescript_projection";
+    private const string TypeScriptTopologyTable = "semantic_typescript_topology";
     private const string PythonTopologyTable = "semantic_python_topology";
     private const string PythonProjectionTable = "semantic_python_projection";
     private static readonly HashSet<string> ExcludedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
@@ -111,7 +113,7 @@ public sealed partial class SemanticIndexV2Service
         {
             if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "semantic_repositories", "semantic_files",
                 "semantic_pending", CSharpProjectionTable, JavaScriptProjectionTable, JavaScriptTopologyTable,
-                TypeScriptProjectionTable, PythonTopologyTable, PythonProjectionTable)) return;
+                TypeScriptProjectionTable, TypeScriptTopologyTable, PythonTopologyTable, PythonProjectionTable)) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
 PRAGMA journal_mode=WAL;
@@ -150,6 +152,12 @@ CREATE TABLE IF NOT EXISTS semantic_javascript_topology (
     epoch INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS semantic_typescript_projection (
+    alias TEXT PRIMARY KEY COLLATE NOCASE,
+    repository_root TEXT NOT NULL,
+    synced_utc TEXT NOT NULL,
+    epoch INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS semantic_typescript_topology (
     alias TEXT PRIMARY KEY COLLATE NOCASE,
     repository_root TEXT NOT NULL,
     synced_utc TEXT NOT NULL,
@@ -399,7 +407,7 @@ ON CONFLICT(alias) DO UPDATE SET
         Dictionary<string, FileFingerprint> previous;
         HashSet<string> pending;
         bool hasCompletedSync, csharpProjectionCurrent, javaScriptProjectionCurrent, typeScriptProjectionCurrent;
-        bool pythonTopologyCurrent, pythonProjectionCurrent, javaScriptTopologyCurrent;
+        bool pythonTopologyCurrent, pythonProjectionCurrent, javaScriptTopologyCurrent, typeScriptTopologyCurrent;
         bool mayHavePython = MayHavePython;
         bool mayHaveTypeScript = MayHaveTypeScript;
         lock (snapshot.Lease.Scope)
@@ -423,6 +431,8 @@ ON CONFLICT(alias) DO UPDATE SET
                 JavaScriptProjectionTable, JavaScriptProjectionEpoch);
             javaScriptTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 JavaScriptTopologyTable, JavaScriptTopologyEpoch);
+            typeScriptTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
+                TypeScriptTopologyTable, TypeScriptTopologyEpoch);
             typeScriptProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 TypeScriptProjectionTable, TypeScriptProjectionEpoch);
             pythonTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
@@ -433,6 +443,7 @@ ON CONFLICT(alias) DO UPDATE SET
 
         bool IsTypeScript(string path) => TypeScriptSyntaxProtocol.SupportsExtension(Path.GetExtension(path).ToLowerInvariant());
         bool IsPython(string path) => string.Equals(Path.GetExtension(path), ".py", StringComparison.OrdinalIgnoreCase);
+        bool NeedsTypeScriptTopologyRefresh(string path) => !typeScriptTopologyCurrent && IsTypeScript(path);
         bool NeedsPythonTopologyRefresh(string path) => !pythonTopologyCurrent && IsPython(path);
         bool NeedsJavaScriptTopologyRefresh(string path) => !javaScriptTopologyCurrent &&
             JavaScriptDeclarationIndex.SupportsStaticRelativeImports(Path.GetExtension(path).ToLowerInvariant());
@@ -465,7 +476,8 @@ ON CONFLICT(alias) DO UPDATE SET
 
             bool metadataSame = old.LengthBytes == info.Length && old.LastWriteTicks == info.LastWriteTimeUtc.Ticks;
             if (metadataSame && !verifyAllHashes && !NeedsProjectionRefresh(relative)
-                && !NeedsPythonTopologyRefresh(relative) && !NeedsJavaScriptTopologyRefresh(relative))
+                && !NeedsPythonTopologyRefresh(relative) && !NeedsJavaScriptTopologyRefresh(relative)
+                && !NeedsTypeScriptTopologyRefresh(relative))
             {
                 current[relative] = old;
                 unchanged++;
@@ -585,8 +597,9 @@ ON CONFLICT(alias) DO UPDATE SET
 
             // The import policy is independent of symbol projection. A retry is idempotent:
             // each source's checked inputs and owned edges commit together before the manifest witnesses this epoch.
-            if (!full && !javaScriptTopologyCurrent)
-                _index.RefreshVerifiedJavaScriptImports(root, current.Keys.Where(NeedsJavaScriptTopologyRefresh),
+            if (!full && (!javaScriptTopologyCurrent || !typeScriptTopologyCurrent))
+                _index.RefreshVerifiedScriptImports(root, current.Keys.Where(path =>
+                    NeedsJavaScriptTopologyRefresh(path) || NeedsTypeScriptTopologyRefresh(path)),
                     cancellationToken, ExpectedHash);
             if (!full && declarationRefresh.Length > 0)
                 _index.AppendVerifiedDeclarations(root, declarationRefresh.Where(path => (!IsTypeScript(path)
@@ -781,9 +794,10 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
                 WriteDeclarationWitness(TypeScriptProjectionTable, TypeScriptProjectionEpoch);
             if (certifyPython)
                 WriteDeclarationWitness(PythonProjectionTable, PythonProjectionEpoch);
-            // This witness tracks the topology resolver, not the freshness of source
-            // declarations. Both successful full and incremental syncs applied it.
+            // These witnesses track the topology resolvers, not the freshness of source
+            // declarations. Both successful full and incremental syncs applied them.
             WriteDeclarationWitness(PythonTopologyTable, PythonTopologyEpoch);
+            WriteDeclarationWitness(TypeScriptTopologyTable, TypeScriptTopologyEpoch);
 
             void WriteDeclarationWitness(string table, int epoch)
             {

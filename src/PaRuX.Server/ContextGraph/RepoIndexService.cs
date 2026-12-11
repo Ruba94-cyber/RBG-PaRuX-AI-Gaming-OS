@@ -301,7 +301,7 @@ public sealed class RepoIndexService
         }
     }
 
-    internal void RefreshVerifiedJavaScriptImports(string repoRoot, IEnumerable<string> relativePaths,
+    internal void RefreshVerifiedScriptImports(string repoRoot, IEnumerable<string> relativePaths,
         CancellationToken ct, Func<string, string?> expectedHash)
     {
         string root = Path.GetFullPath(repoRoot);
@@ -1056,7 +1056,8 @@ public sealed class RepoIndexService
         // A Python module and a package initializer at the same stem also make
         // the dependency ambiguous, so any exact candidate change can invalidate it.
         string sourceExtension = Path.GetExtension(sourcePath).ToLowerInvariant();
-        if (sourceExtension == ".py" || TypeScriptAliasExtensions(spec, sourceExtension).Length > 0) return true;
+        if (sourceExtension == ".py" || TypeScriptAliasExtensions(spec, sourceExtension).Length > 0
+            || IsTypeScriptExtensionlessImport(spec, sourceExtension)) return true;
 
         List<string> existingPaths = _graph.ListFilePathsByRelativePaths(scope, candidates);
         foreach (string path in existingPaths) RecordIndexedFilePathLoadedForTest(path);
@@ -1217,11 +1218,18 @@ public sealed class RepoIndexService
                 continue;
             }
 
+            if (TypeScriptSyntaxProtocol.SupportsExtension(extension) && !IsTypeScriptRelativeModuleSpec(spec)) continue;
+
             string normalizedSpec = CombineRelative(sourceDirectory, spec.Replace('\\', '/'));
 
             string? canonical = NormalizeWithinRoot(root, normalizedSpec);
             if (canonical != null)
             {
+                if (IsTypeScriptExtensionlessImport(spec, extension))
+                {
+                    candidates.UnionWith(TypeScriptExtensionlessCandidates(canonical, spec));
+                    continue;
+                }
                 candidates.Add(canonical);
                 foreach (string aliasExtension in TypeScriptAliasExtensions(spec, extension))
                     candidates.Add(Path.ChangeExtension(canonical, aliasExtension));
@@ -1385,10 +1393,21 @@ public sealed class RepoIndexService
             return exact.Length == 1 ? exact[0] : null;
         }
 
+        if (TypeScriptSyntaxProtocol.SupportsExtension(sourceExtension) && !IsTypeScriptRelativeModuleSpec(spec))
+            return null;
+
         string normalizedSpec = CombineRelative(sourceDirectory, spec.Replace('\\', '/'));
 
         string? canonicalRelative = NormalizeWithinRoot(root, normalizedSpec);
         if (canonicalRelative == null) return null;
+        if (IsTypeScriptExtensionlessImport(spec, sourceExtension))
+        {
+            // Without a project resolver, do not invent module precedence or
+            // turn an unrelated indexed source language into a JS dependency.
+            var modules = TypeScriptExtensionlessCandidates(canonicalRelative, spec)
+                .Where(allPaths.Contains).Take(2).ToArray();
+            return modules.Length == 1 ? modules[0] : null;
+        }
 
         var candidates = new List<string> { canonicalRelative };
         if (string.IsNullOrEmpty(Path.GetExtension(canonicalRelative)))
@@ -1419,6 +1438,26 @@ public sealed class RepoIndexService
             if (rootRelative != null && allPaths.Contains(rootRelative)) return rootRelative;
         }
         return null;
+    }
+
+    private static readonly string[] ScriptModuleExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+
+    private static bool IsTypeScriptRelativeModuleSpec(string spec) =>
+        (spec.StartsWith("./", StringComparison.Ordinal) || spec.StartsWith("../", StringComparison.Ordinal))
+        && !spec.Contains('?') && !spec.Contains('#') && !spec.Contains('\\')
+        && Path.GetFileName(spec.TrimEnd('/')) is { Length: > 0 } name && name is not ("." or "..");
+
+    private static bool IsTypeScriptExtensionlessImport(string spec, string sourceExtension) =>
+        TypeScriptSyntaxProtocol.SupportsExtension(sourceExtension) && IsTypeScriptRelativeModuleSpec(spec)
+        && string.IsNullOrEmpty(Path.GetExtension(spec));
+
+    private static IEnumerable<string> TypeScriptExtensionlessCandidates(string canonical, string spec)
+    {
+        if (!spec.EndsWith('/'))
+            foreach (string extension in ScriptModuleExtensions)
+                yield return canonical + extension;
+        foreach (string extension in ScriptModuleExtensions)
+            yield return canonical.TrimEnd('/') + "/index" + extension;
     }
 
     private static readonly string[] TsModuleSource = [".mts"];
