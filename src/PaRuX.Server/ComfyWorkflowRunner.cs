@@ -561,6 +561,8 @@ public sealed class ComfyWorkflowRunner
         MediaCheckpointEffective effective, VideoClipSettings clip, CancellationToken ct,
         IProgress<int>? progressPercent, List<string>? submittedClientIds, Action<JsonObject>? observeSubmission = null)
     {
+        if (clip.ClipIndex > 0 && clip.StartImageName is null)
+            throw new InvalidDataException("A video continuation requires the preceding clip's last frame.");
         return await SubmitAndWaitAsync(VideoTemplatePath(contract, family, clip.StartImageName != null), request =>
         {
             contract.ApplyClip(request, clip);
@@ -569,7 +571,12 @@ public sealed class ComfyWorkflowRunner
         }, saveNode: contract.OutputNode, timeout: TimeSpan.FromMinutes(25), ct, progressPercent,
             (filename, subfolder) => ValidateOwnedWanClipOutput(filename, subfolder, clip.JobId, clip.ClipIndex + 1, MediaOutputRoot),
             submittedClientIds: submittedClientIds, mediaType: "video", videoClipIndex: clip.ClipIndex,
-            observeSubmission: observeSubmission).ConfigureAwait(false);
+            observeSubmission: request =>
+            {
+                if (clip.StartImageName is { } expectedName)
+                    VideoSubmissionModels.RequireStartImage(request, contract, expectedName);
+                observeSubmission?.Invoke(request);
+            }).ConfigureAwait(false);
     }
 
     private static string VideoTemplatePath(VideoFamilyContract contract, RegistryFamily family, bool hasStartImage) =>

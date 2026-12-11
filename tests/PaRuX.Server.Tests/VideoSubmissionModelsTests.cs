@@ -162,6 +162,50 @@ public sealed class VideoSubmissionModelsTests
             VideoSubmissionModels.RequireSameContinuationLoaders(next, contract, saved));
     }
 
+    [Theory]
+    [InlineData(true, "exact")]
+    [InlineData(false, "exact")]
+    [InlineData(true, "previous-frame (1).png")]
+    [InlineData(false, "previous-frame (1).png")]
+    [InlineData(true, "missing-link")]
+    [InlineData(false, "missing-link")]
+    [InlineData(true, "wrong-frame")]
+    [InlineData(false, "wrong-frame")]
+    [InlineData(true, "wrong-port")]
+    [InlineData(false, "wrong-port")]
+    [InlineData(true, "detached-latent")]
+    [InlineData(false, "detached-latent")]
+    [InlineData(true, "detached-save")]
+    [InlineData(false, "detached-save")]
+    [InlineData(true, "nested-name")]
+    [InlineData(false, "annotated-name")]
+    public void The_final_image_graph_must_consume_the_exact_uploaded_frame(bool wan, string scenario)
+    {
+        VideoFamilyContract contract = wan ? VideoFamilyContracts.Wan : VideoFamilyContracts.Ltx;
+        JsonObject request = Load(wan ? "wan-video-smoke-api.json" : "ltxv-i2v-api.json");
+        string file = scenario switch
+        {
+            "previous-frame (1).png" => scenario,
+            "nested-name" => "other/frame.png",
+            "annotated-name" => "frame.png [temp]",
+            _ => "selected-frame.png"
+        };
+        string loader = Assert.IsType<string>(contract.ApplyStartImage(request, file));
+        VideoNodeInput input = contract.StartImageLatent;
+        switch (scenario)
+        {
+            case "missing-link": Inputs(request, input.Node).Remove(input.Input); break;
+            case "wrong-frame": Inputs(request, loader)["image"] = "previous-frame.png"; break;
+            case "wrong-port": Inputs(request, input.Node)[input.Input] = new JsonArray(loader, 1); break;
+            case "detached-latent": Inputs(request, "8")["latent_image"] = new JsonArray("12", 0); break;
+            case "detached-save": Inputs(request, "11")["video"] = new JsonArray("13", 0); break;
+        }
+        if (scenario is "exact" or "previous-frame (1).png")
+            VideoSubmissionModels.RequireStartImage(request, contract, file);
+        else
+            Assert.Throws<InvalidDataException>(() => VideoSubmissionModels.RequireStartImage(request, contract, file));
+    }
+
     [Fact]
     public void Legacy_names_only_receipts_are_readable_but_cannot_authorize_new_clips()
     {

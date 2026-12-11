@@ -1,3 +1,8 @@
+## 2026-12-11 -- Bind the uploaded start frame to the final video request
+
+Fresh and resumed clips reject a disconnected or changed source frame before observing or submitting the graph. The exact accepted upload name must flow through the built-in Wan or LTX sampler and video output. A later clip cannot silently fall back to text-only. Unconditioned jobs and speech-to-video authority are unchanged.
+The previous missing graph gate allowed a detached start link in a fixture. Thirty-nine source-linked bundled graph cases, three source syntax parses and seven plan contracts passed. Actual Core/ComfyUI HTTP, renderer input-byte proof, native codec and visual continuity: NOT RUN.
+
 ## 2026-12-11 -- Confirm cache acknowledgements only for the current media process
 
 A successful response is no longer treated as evidence after the managed listener changes, Gaming starts, the endpoint changes, or the request expires. The final strict native owner check is bracketed by the exact process/endpoint fence. An acknowledged request no longer claims VRAM was freed. Dedicated assistant cleanup, authority and retry behavior are unchanged.

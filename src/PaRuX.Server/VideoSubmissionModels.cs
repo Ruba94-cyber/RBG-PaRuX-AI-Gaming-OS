@@ -102,6 +102,40 @@ internal sealed class VideoSubmissionModels
     private static bool ValidOption(string? value) =>
         value is { Length: > 0 and <= 32 } && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
+    /// <summary>Bind the final built-in image graph to the exact upload name before queueing.
+    /// This does not claim the renderer read those bytes or followed the reference.</summary>
+    internal static void RequireStartImage(JsonObject request, VideoFamilyContract contract, string expectedName)
+    {
+        if (!HasStartImage(request, contract, expectedName))
+            throw new InvalidDataException(
+                "The video workflow did not bind the selected start image. No clip was submitted.");
+    }
+
+    private static bool HasStartImage(JsonObject request, VideoFamilyContract contract, string name)
+    {
+        bool wan = contract.FamilyId == VideoFamilyContracts.Wan.FamilyId;
+        if ((!wan && contract.FamilyId != VideoFamilyContracts.Ltx.FamilyId)
+            || request["prompt"] is not JsonObject { Count: <= 64 } graph
+            || name is not { Length: > 0 and <= 255 }
+            || !name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or ' ' or '(' or ')')
+            || name.Trim() != name || Path.GetExtension(name) is not (".png" or ".jpg" or ".jpeg" or ".webp")
+            || graph[contract.StartImageLatent.Node] is not JsonObject latent
+            || Field(latent, "class_type") != (wan ? "Wan22ImageToVideoLatent" : "LTXVImgToVideo")
+            || latent["inputs"] is not JsonObject latentInputs
+            || latentInputs[contract.StartImageLatent.Input] is not JsonArray { Count: 2 } edge
+            || edge[0] is not JsonValue idValue || !idValue.TryGetValue<string>(out string? imageId)
+            || string.IsNullOrEmpty(imageId) || (!wan && imageId != contract.StartImageLoadNode)
+            || edge[1] is not JsonValue portValue || !portValue.TryGetValue<int>(out int port) || port != 0
+            || graph[imageId] is not JsonObject image || Field(image, "class_type") != "LoadImage"
+            || image["inputs"] is not JsonObject { Count: 1 } imageInputs || Field(imageInputs, "image") != name
+            || !KnownConsumers(graph, wan)
+            || !Link(graph, contract.OutputNode, "SaveVideo", "video", "10", 0)
+            || !Link(graph, "10", "CreateVideo", "images", "9", 0)
+            || !Link(graph, "9", "VAEDecode", "samples", "8", 0))
+            return false;
+        return true;
+    }
+
     private static bool KnownConsumers(JsonObject graph, bool wan)
     {
         if (!Link(graph, "4", "CLIPTextEncode", "clip", "2", 0)
