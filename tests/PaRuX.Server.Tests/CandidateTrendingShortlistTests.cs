@@ -33,6 +33,21 @@ public sealed class CandidateTrendingShortlistTests
     }
 
     [Theory]
+    [InlineData("digest")]
+    [InlineData("size")]
+    public void The_current_cohort_cannot_be_captured_for_a_previously_reviewed_publisher_pin(string change)
+    {
+        ModelDiscoveryCandidate row = Row();
+        var pick = Pick with { ReviewedPublisherSha256 = row.DeclaredSha256, ReviewedPublisherSizeBytes = row.DeclaredSizeBytes };
+        var catalogue = Catalogue(row);
+        Assert.NotNull(CandidateTrendingShortlist.Capture(catalogue, [pick], Now));
+
+        if (change == "digest") row.DeclaredSha256 = new string('d', 64);
+        else row.DeclaredSizeBytes++;
+        Assert.Null(CandidateTrendingShortlist.Capture(catalogue, [pick], Now));
+    }
+
+    [Theory]
     [InlineData("exact", true)]
     [InlineData("provider", false)]
     [InlineData("key", false)]
