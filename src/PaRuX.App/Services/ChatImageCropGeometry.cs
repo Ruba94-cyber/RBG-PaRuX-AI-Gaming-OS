@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace PaRuX.Services;
@@ -266,5 +267,102 @@ internal static class ChatImageCanvasFit
             || (Plan(width, height, 1, 1) != layout && Plan(width, height, 16, 9) != layout
                 && Plan(width, height, 9, 16) != layout))
             throw new InvalidDataException("The reviewed image does not fit the bounded transparent canvas.");
+    }
+}
+
+/// <summary>Bounded area downsampling of straight-alpha BGRA, without changing source pixels.</summary>
+internal static class ChatImageDownsize
+{
+    internal readonly record struct Layout(int Width, int Height)
+    {
+        internal int LongEdge => Math.Max(Width, Height);
+    }
+
+    internal static Layout? Plan(int width, int height, string text)
+    {
+        string value = text.Trim();
+        return value is { Length: > 0 and <= 5 } && value.All(char.IsAsciiDigit)
+            && int.TryParse(value, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int target)
+            ? Plan(width, height, target) : null;
+    }
+
+    private static Layout? Plan(int width, int height, int target)
+    {
+        if (!ChatImageCanvasFit.SupportsSize(width, height) || target < 1 || target >= Math.Max(width, height))
+            return null;
+        int longest = Math.Max(width, height);
+        int shorter = Math.Max(1, (int)(((long)Math.Min(width, height) * target + longest / 2) / longest));
+        return width >= height ? new(target, shorter) : new(shorter, target);
+    }
+
+    internal static byte[] CopyBgra(byte[] source, int width, int height, Layout layout, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (Plan(width, height, layout.LongEdge) != layout || source.Length != width * height * 4)
+            throw new InvalidDataException("The source does not match the reviewed resize.");
+
+        int columns = layout.Width, rows = layout.Height;
+        long totalWeight = (long)width * height;
+        var output = new byte[columns * rows * 4];
+        for (int y = 0; y < rows; y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            int top = y * height, bottom = (y + 1) * height;
+            int firstRow = top / rows, lastRow = (bottom - 1) / rows;
+            for (int x = 0; x < columns; x++)
+            {
+                int left = x * width, right = (x + 1) * width;
+                int firstColumn = left / columns, lastColumn = (right - 1) / columns;
+                long alpha = 0, blue = 0, green = 0, red = 0;
+                for (int sy = firstRow; sy <= lastRow; sy++)
+                {
+                    if ((sy & 255) == 0) ct.ThrowIfCancellationRequested();
+                    long dy = Math.Min(bottom, (sy + 1) * rows) - Math.Max(top, sy * rows);
+                    for (int sx = firstColumn; sx <= lastColumn; sx++)
+                    {
+                        long weight = dy * (Math.Min(right, (sx + 1) * columns) - Math.Max(left, sx * columns));
+                        int from = (sy * width + sx) * 4;
+                        long weightedAlpha = source[from + 3] * weight;
+                        alpha += weightedAlpha;
+                        blue += source[from] * weightedAlpha;
+                        green += source[from + 1] * weightedAlpha;
+                        red += source[from + 2] * weightedAlpha;
+                    }
+                }
+                int to = (y * columns + x) * 4;
+                byte a = (byte)((alpha + totalWeight / 2) / totalWeight);
+                output[to + 3] = a;
+                if (a == 0) continue;
+                output[to] = (byte)((blue + alpha / 2) / alpha);
+                output[to + 1] = (byte)((green + alpha / 2) / alpha);
+                output[to + 2] = (byte)((red + alpha / 2) / alpha);
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        return output;
+    }
+
+    internal static (byte[] Pixels, int Width, int Height) Preview(byte[] source, Layout layout, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!ChatImageCanvasFit.SupportsSize(layout.Width, layout.Height) || source.Length != layout.Width * layout.Height * 4)
+            throw new InvalidDataException("The resized pixels are incomplete.");
+        double scale = Math.Min(1, Math.Min(440d / layout.Width, 310d / layout.Height));
+        int width = Math.Max(1, (int)Math.Round(layout.Width * scale));
+        int height = Math.Max(1, (int)Math.Round(layout.Height * scale));
+        var output = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            for (int x = 0; x < width; x++)
+            {
+                int from = (y * layout.Height / height * layout.Width + x * layout.Width / width) * 4;
+                int to = (y * width + x) * 4;
+                int alpha = output[to + 3] = source[from + 3];
+                for (int i = 0; i < 3; i++) output[to + i] = (byte)((source[from + i] * alpha + 127) / 255);
+            }
+        }
+        return (output, width, height);
     }
 }

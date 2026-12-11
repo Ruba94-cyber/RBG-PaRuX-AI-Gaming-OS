@@ -1,3 +1,8 @@
+## 2026-12-11 -- Reduce the size of an image copy from the Chat viewer
+
+The normal Chat viewer now offers a local Resize copy action. A smaller longest edge preserves proportions to the nearest pixel without cropping or padding. Bounded area sampling respects alpha; changing the input retires the preview. The verified PNG is a new same-chat copy, and the source file is opened read-only and left untouched.
+All 22 directly compiled resize and transparent-canvas checks passed, including 15 new dimension, alpha, fractional footprint, cancellation and source-wiring cases. Five source syntax parses and seven directly compiled plan contracts passed. Native WinUI, WIC encode/readback and real Windows save: NOT RUN.
+
 ## 2026-12-11 -- Bind signed Command Center review to the current attempt
 
 Owner-requested action review now reads the exact current local task before and after checking the existing signatures. Changed task, run, verdict or receipt, an unreadable response, and a retired view never display old verified action ordinals. This remains read-only dispatch evidence; no key enrollment, permission, endpoint or independent effect proof was added.

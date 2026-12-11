@@ -31,6 +31,13 @@ public sealed partial class ChatSession
                 $"Copia con margini: {width} × {height} px. L’originale è invariato."),
             requireGamingIdle: true, ct: ct);
 
+    internal Task<bool> SaveResizedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
+        byte[] png, int width, int height, CancellationToken ct) =>
+        SaveChatImageCopyAsync(owner, source, selectedPath, png, "resize-",
+            T($"Resized image copy: {width} × {height} px. The original is unchanged.",
+                $"Copia ridimensionata: {width} × {height} px. L’originale è invariato."),
+            requireGamingIdle: true, ct: ct);
+
     internal Task<bool> SaveOpaqueCoveredImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, CancellationToken ct) =>
         SaveChatImageCopyAsync(owner, source, selectedPath, png, "covered-",
