@@ -1,0 +1,71 @@
+using System;
+using PaRuX.Contracts;
+
+namespace PaRuX.Services;
+
+internal static class CandidatePreparedEvaluationPresentation
+{
+    internal static CandidatePreparedEvaluation? Match(CandidatePreparedEvaluationRead response,
+        DiscoverSpeedTarget exactFile, CandidateUtilityPolicyDefinition policy, DateTimeOffset requestedUtc,
+        DateTimeOffset receivedUtc)
+    {
+        if (response is not { Status: "observed", Scope: CandidatePreparedEvaluationRead.SavedEvidenceScope, Observation: { } item }
+            || response.PolicyDigest != CandidatePreparedEvaluationRead.Digest(policy)
+            || item.CandidateKey != exactFile.CandidateKey || item.ManagedFileName != exactFile.LocalFile.FileName
+            || item.Revision != exactFile.Revision || item.PublisherPin is not { } pin
+            || pin.Sha256 != exactFile.Sha256 || pin.SizeBytes != exactFile.LocalFile.SizeBytes
+            || item.Capability != policy.Capability || item.QualitySuiteId != policy.QualitySuiteId
+            || item.QualitySuiteVersion != policy.QualitySuiteVersion || item.QualityProfileId != policy.QualityEvidenceProfileId
+            || item.QualityProfileVersion != policy.QualityEvidenceProfileVersion
+            || item.PerformanceWorkloadId != policy.PerformanceWorkloadId
+            || item.PerformanceWorkloadVersion != policy.PerformanceWorkloadVersion
+            || item.ObservedUtc.Offset != TimeSpan.Zero || item.ObservedUtc < requestedUtc || item.ObservedUtc > receivedUtc
+            || !ValidStage(item.LatestQuality, item.ObservedUtc, quality: true)
+            || !ValidStage(item.LatestPerformance, item.ObservedUtc, quality: false)
+            || item.LatestQuality.Status == "not_observed" && item.LatestPerformance.Status == "not_observed"
+            || item.QualityAttempts.HasValue != item.QualityPassingAttempts.HasValue
+            || item.QualityAttempts < 0 || item.QualityPassingAttempts < 0
+            || item.QualityPassingAttempts > item.QualityAttempts
+            || item.LatestQuality.Status == "passed" && item.QualityPassingAttempts is not > 0
+            || item.LatestQuality.Status == "not_observed" && item.QualityAttempts != 0)
+            return null;
+        return item;
+    }
+
+    private static bool ValidStage(CandidateSavedEvaluationStage? stage, DateTimeOffset observation, bool quality)
+    {
+        if (stage is null) return false;
+        bool dated = quality ? stage.Status is "passed" or "not_passing"
+            : stage.Status is "completed" or "not_completed" or "censored";
+        if (!dated && stage.Status is not ("unavailable" or "not_observed")) return false;
+        if (stage.RecordedUtc is not { } date) return !dated;
+        return stage.Status != "not_observed" && date != default
+            && date.Offset == TimeSpan.Zero && date <= observation;
+    }
+
+    internal static string Describe(CandidatePreparedEvaluation item, bool italian)
+    {
+        string T(string english, string it) => italian ? it : english;
+        string Stage(CandidateSavedEvaluationStage stage) => (stage.Status switch
+        {
+            "passed" => T("passed", "superata"),
+            "not_passing" => T("did not pass", "non superata"),
+            "completed" => T("completed", "completate"),
+            "not_completed" => T("did not complete", "non completate"),
+            "censored" => T("answer limit reached; not a complete measurement", "raggiunto il limite di risposta; misura non completa"),
+            "not_observed" => T("not recorded", "non registrate"),
+            _ => T("unavailable", "non disponibili")
+        }) + (stage.RecordedUtc is { } date ? " · " + date.ToLocalTime().ToString("g") : string.Empty);
+        string attempts = item.QualityAttempts is { } total && item.QualityPassingAttempts is { } passed
+            ? "\n" + T("Saved quality attempts passed: ", "Tentativi di qualità salvati e superati: ")
+                + passed + "/" + total : string.Empty;
+        return T("Latest saved quality: ", "Ultima prova di qualità salvata: ") + Stage(item.LatestQuality) + attempts
+            + "\n" + T("Latest saved performance: ", "Ultime misure prestazionali salvate: ") + Stage(item.LatestPerformance)
+            + "\n" + T("Scope: ", "Ambito: ") + item.Capability + " · " + item.QualitySuiteId + " v" + item.QualitySuiteVersion
+                + " · " + item.QualityProfileId + " v" + item.QualityProfileVersion
+                + " · " + item.PerformanceWorkloadId + " v" + item.PerformanceWorkloadVersion
+            + "\n" + T("Checked: ", "Verificato: ") + item.ObservedUtc.ToLocalTime().ToString("g")
+            + "\n" + T("Separate historical stages, not a single run or evidence of current eligibility.",
+                "Sono fasi storiche distinte, non un'unica esecuzione né una prova di idoneità attuale.");
+    }
+}

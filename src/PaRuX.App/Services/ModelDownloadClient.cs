@@ -226,6 +226,27 @@ namespace PaRuX.Services
                 .ConfigureAwait(false) ?? throw new LocalAiException("Core returned an empty speed-check response.");
         }
 
+        /// <summary>Owner click only: reads saved stages for one exact publisher file; does not start evaluation.</summary>
+        internal async Task<CandidatePreparedEvaluationRead> ReadPreparedCandidateEvaluationAsync(
+            CandidateUtilityComparisonRequest selection, CancellationToken ct)
+        {
+            ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct)
+                .ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Post,
+                server.Endpoint.TrimEnd('/') + "/api/v1/models/candidate-utility/prepared-evaluation");
+            request.Headers.Add("X-PaRuX-Token", server.Token);
+            request.Content = JsonContent.Create(selection);
+            using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
+                return new("gaming");
+            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                return new("busy");
+            if (!response.IsSuccessStatusCode)
+                return new("unavailable");
+            return await response.Content.ReadFromJsonAsync<CandidatePreparedEvaluationRead>(cancellationToken: ct)
+                .ConfigureAwait(false) ?? new("unavailable");
+        }
+
         /// <summary>Reads explicit Candidate utility policy readiness; no policy is synthesized.</summary>
         public Task<CandidateUtilityPolicyStatus> GetCandidateUtilityPolicyAsync(CancellationToken ct) =>
             SendAsync<CandidateUtilityPolicyStatus>(HttpMethod.Get,

@@ -94,6 +94,7 @@ namespace PaRuX.Views
                 InvalidatePendingMediaSearch();
                 InvalidateLegacyCheckpointCopy();
             }
+            if (_activeTab != tab) RetirePreparedEvidenceView();
             _activeTab = tab;
             foreach (KeyValuePair<ModelHubTab, UIElement> pair in _tabPanels)
                 pair.Value.Visibility = pair.Key == tab ? Visibility.Visible : Visibility.Collapsed;

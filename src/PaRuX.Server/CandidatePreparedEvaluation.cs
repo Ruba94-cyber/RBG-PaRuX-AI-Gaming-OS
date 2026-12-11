@@ -2,25 +2,6 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
-internal sealed record CandidateSavedEvaluationStage(string Status, DateTimeOffset? RecordedUtc = null);
-internal sealed record CandidatePreparedEvaluation(
-    string CandidateKey,
-    string ManagedFileName,
-    string Revision,
-    CandidateUtilityReviewedPublisherPin PublisherPin,
-    string Capability,
-    string QualitySuiteId,
-    int QualitySuiteVersion,
-    string QualityProfileId,
-    int QualityProfileVersion,
-    string PerformanceWorkloadId,
-    int PerformanceWorkloadVersion,
-    CandidateSavedEvaluationStage LatestQuality,
-    CandidateSavedEvaluationStage LatestPerformance,
-    int? QualityAttempts,
-    int? QualityPassingAttempts,
-    DateTimeOffset ObservedUtc);
-
 internal sealed partial class CandidateEvidenceService
 {
     /// <summary>

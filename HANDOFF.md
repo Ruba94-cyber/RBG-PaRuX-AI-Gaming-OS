@@ -1,3 +1,8 @@
+## 2026-12-11 -- Show exact saved evaluation evidence in Model Hub
+
+The Advanced Model Hub offers an explicit read-only check on a matched managed publisher file. The result is tied to the exact file/revision and configured policy; quality and performance are displayed separately, including failure or censored results. A live or replaced job can retire a request; the absence of an in-memory job after a restart does not hide saved history. Refresh, startup and polling never dispatch this read. No evaluation, promotion, or AUTO authority changes.
+All 21 directly compiled response/presentation cases and eight inert view/request checks passed. Nine C# syntax checks and seven directly compiled plan contracts passed. Native WinUI, live Core integration, exact live-file hashing, online evaluation and model promotion: NOT RUN.
+
 ## 2026-12-11 -- Group returned excerpts by exact ordinary indexed document
 
 Document Search can show only already-returned excerpts from the selected exact indexed document and version, with a separate clear action and no new search or source open. The opt-in response exposes only fresh opaque group tokens for ordinary files with multiple matches, without combining prior versions, different paths, or ambiguous archive members.

@@ -865,6 +865,7 @@ namespace PaRuX.Views
             // The Corporate package has only local text GGUFs. A previously saved
             // Advanced preference must never resurrect candidate/media tools here.
             if (CorporateMode.IsActive) advanced = false;
+            if (advanced != _isAdvancedMode) RetirePreparedEvidenceView();
             bool becameAdvanced = advanced && !_isAdvancedMode;
             _isAdvancedMode = advanced;
             RenderSuggestions();
@@ -1637,6 +1638,7 @@ namespace PaRuX.Views
 
         private void InvalidateCandidateUtilityComparisons()
         {
+            RetirePreparedEvidenceView();
             _candidateUtilityStateVersion++;
             _candidateUtilityResultMessages.Clear();
             _candidateMeasuredShortlistScopes.Clear();
@@ -2138,6 +2140,8 @@ namespace PaRuX.Views
 
         private void RenderCandidates()
         {
+            _preparedEvidenceCardsEpoch++;
+            RetirePreparedEvidenceView();
             RenderDiscoveryRefreshStatus();
             _candidates.Children.Clear();
             // The recommendation is independent of whether the current candidate is in the
@@ -2484,6 +2488,7 @@ namespace PaRuX.Views
                         actions.Children.Add(rollback);
                     }
                     card.Children.Add(actions);
+                    AddPreparedEvidenceReview(card, candidate.Key);
                 }
 
                 else if (textGguf && safeKey)

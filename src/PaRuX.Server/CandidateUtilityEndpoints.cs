@@ -356,7 +356,9 @@ internal static class CandidateUtilityEndpoints
             CandidatePreparedEvaluation? observation = await evidence.ReadPreparedEvaluationAsync(
                 selection, requested, PolicyStillCurrent, ct).ConfigureAwait(false);
             if (observation is not null && PolicyStillCurrent())
-                return Results.Ok(new { status = "observed", scope = "configured_policy_saved_evidence", observation });
+                return Results.Ok(new CandidatePreparedEvaluationRead("observed",
+                    CandidatePreparedEvaluationRead.SavedEvidenceScope,
+                    CandidatePreparedEvaluationRead.Digest(requested!), observation));
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { }
         ct.ThrowIfCancellationRequested();
