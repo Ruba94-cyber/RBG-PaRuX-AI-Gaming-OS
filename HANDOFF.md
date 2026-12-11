@@ -1,3 +1,8 @@
+## 2026-12-11 -- Checkpoint ordered comic panel attempts without replay
+
+This commit (base `919c025`) adds an isolated sequential panel coordinator and private SQLite journal tied to the exact saved chat draft. It records an attempt before dispatch, verifies the exact job, preserves stable panel IDs and refuses ambiguous replay or stale storage. No Chat route is wired; the journal rejects completed attachment adoption until it can be made crash-safe.
+Seven coordinator fixtures, five real temporary SQLite fixtures, application seam syntax and seven plan contracts passed. Actual local renderer, Windows and image output: NOT RUN.
+
 ## 2026-12-10 -- Revise the final sentence of a local comic story without changing its panels
 
 This commit (base `0cdcd07`) adds explicit English and Italian text-only ending revision. An exact parent and positive new Core response are required; only a validated replacement for the final sentence is applied. The prior draft, heading, continuity, panel values and attachments stay unchanged. Unsupported sentence boundaries and older Core for this opt-in operation refuse; ordinary draft or discussion wire requests stay unchanged.

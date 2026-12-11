@@ -125,6 +125,8 @@
     <Compile Include="..\..\src\PaRuX.App\Services\CreateMediaModelRefresh.cs" Link="Media\CreateMediaModelRefresh.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatCharacterReferencePolicy.cs" Link="Chat\ChatCharacterReferencePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComicStoryChat.cs" Link="Chat\ComicStoryChat.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ComicPanelRenderCoordinator.cs" Link="Chat\ComicPanelRenderCoordinator.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ComicPanelJournal.cs" Link="Chat\ComicPanelJournal.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\StoryNarrationWav.cs" Link="Chat\StoryNarrationWav.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatReadAloudCompletion.cs" Link="Chat\ChatReadAloudCompletion.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatRenderWindowPolicy.cs" Link="Chat\ChatRenderWindowPolicy.cs" />
