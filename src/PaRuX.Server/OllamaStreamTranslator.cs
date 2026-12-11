@@ -319,15 +319,16 @@ internal sealed class OllamaStreamTranslator : Stream
             EnsureUniqueStructure(root, allowAmbiguousReason: false);
             if (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
                 throw new IOException(ProviderStreamError);
-            OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.Read(root);
+            root.TryGetProperty("choices", out JsonElement choices);
+            OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.HasAmbiguousChoice(choices)
+                ? OllamaReportedTokenUsage.Conflicting : OllamaReportedTokenUsage.Read(root);
 
             string? content = null;
             string? thinking = null;
             string? doneReason = null;
             bool doneReasonInvalid = false;
             JsonArray? logprobs = null;
-            if (root.TryGetProperty("choices", out JsonElement choices)
-                && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
+            if (choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
                 && choices[0].ValueKind == JsonValueKind.Object)
             {
                 JsonElement choice = choices[0];

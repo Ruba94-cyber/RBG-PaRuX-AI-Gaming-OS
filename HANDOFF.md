@@ -1,3 +1,8 @@
+## 2026-12-11 -- Scope Ollama token evidence to its returned choice
+
+Streaming and buffered Ollama adapters now withhold exact counts if a nonempty choices envelope is ambiguous or names an alternate index. The displayed answer, finish reason, tool behavior, and compatible omitted index remain unchanged.
+The previous streamed reply attached aggregate totals to the visible choice in a fixture. Forty-four named source-linked SSE, usage and buffered-frame cases, four source syntax parses and seven plan contracts passed. Actual Core endpoints and native Ollama clients: NOT RUN.
+
 ## 2026-12-11 -- Keep external token counts scoped to the visible choice
 
 The external stream continues to display its existing answer text. Exact token reporting now requires an observed, unambiguous single choice; the optional completion ID and terminal SSE evidence remain mandatory where previously applicable. Empty heartbeats remain compatible and no estimate or zero replaces missing usage.

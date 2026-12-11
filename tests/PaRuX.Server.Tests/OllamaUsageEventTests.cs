@@ -179,6 +179,47 @@ public sealed class OllamaUsageEventTests
         Assert.Equal(2, frames[^1].GetProperty("eval_count").GetInt32());
     }
 
+    [Theory]
+    [InlineData("""[{"index":0,"delta":{"content":"visible"}}]""", true)]
+    [InlineData("""[{"delta":{"content":"visible"}}]""", true)]
+    [InlineData("""[{"index":0,"delta":{"content":"visible"}},{"index":1,"delta":{"content":"other"}}]""", false)]
+    [InlineData("""[{"index":1,"delta":{"content":"visible"}}]""", false)]
+    [InlineData("""[{"index":"0","delta":{"content":"visible"}}]""", false)]
+    [InlineData("""[{"index":null,"delta":{"content":"visible"}}]""", false)]
+    public async Task Only_one_unambiguous_choice_can_certify_ollama_counts(string choices, bool haveUsage)
+    {
+        string answer = "data: {\"choices\":" + choices + "}";
+        var frames = await TranslateAsync(answer + "\n\n" + Finish + "\n\n" + Usage + "\n\n");
+        Assert.Equal("visible", frames[0].GetProperty("message").GetProperty("content").GetString());
+        AssertTerminal(frames, haveUsage);
+    }
+
+    [Theory]
+    [InlineData("""[{"index":0,"message":{"content":"visible"}}]""", true)]
+    [InlineData("""[{"message":{"content":"visible"}}]""", true)]
+    [InlineData("""[{"index":0,"message":{"content":"visible"}},{"index":1,"message":{"content":"other"}}]""", false)]
+    [InlineData("""[{"index":1,"message":{"content":"visible"}}]""", false)]
+    [InlineData("""[{"index":0,"index":0,"message":{"content":"visible"}}]""", false)]
+    public void Buffered_reply_preserves_text_but_excludes_aggregate_usage(string choices, bool haveUsage)
+    {
+        string json = "{\"choices\":" + choices + ",\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}";
+        MethodInfo frame = typeof(OllamaCompatibilityEndpoints)
+            .GetMethod("FrameFromOpenAi", BindingFlags.Static | BindingFlags.NonPublic)!;
+        string result = Assert.IsType<string>(frame.Invoke(null, new object?[]
+            { "example-model", "fixture", json, false, false, false, null }));
+        using var document = JsonDocument.Parse(result);
+        var root = document.RootElement;
+        Assert.True(root.GetProperty("done").GetBoolean());
+        Assert.Equal("visible", root.GetProperty("message").GetProperty("content").GetString());
+        Assert.Equal(haveUsage, root.TryGetProperty("prompt_eval_count", out JsonElement prompt));
+        Assert.Equal(haveUsage, root.TryGetProperty("eval_count", out JsonElement completion));
+        if (haveUsage)
+        {
+            Assert.Equal(9, prompt.GetInt32());
+            Assert.Equal(2, completion.GetInt32());
+        }
+    }
+
     private static async Task<JsonElement[]> TranslateAsync(string input)
     {
         using var output = new MemoryStream();

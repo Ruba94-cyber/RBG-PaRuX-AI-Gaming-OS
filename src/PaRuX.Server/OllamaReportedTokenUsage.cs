@@ -8,7 +8,25 @@ namespace PaRuX.Server;
 internal readonly record struct OllamaReportedTokenUsage(int? Prompt, int? Completion, int? Total, bool Conflict = false)
 {
     internal bool HasEvidence => Conflict || Prompt.HasValue || Completion.HasValue || Total.HasValue;
-    private static readonly OllamaReportedTokenUsage Conflicting = new(null, null, null, Conflict: true);
+    internal static readonly OllamaReportedTokenUsage Conflicting = new(null, null, null, Conflict: true);
+
+    /// <summary>A frame with no choices can carry a usage report, but aggregate or alternate choices
+    /// cannot certify the single response PaRuX returns to the Ollama client.</summary>
+    internal static bool HasAmbiguousChoice(JsonElement choices)
+    {
+        if (choices.ValueKind == JsonValueKind.Undefined) return false;
+        if (choices.ValueKind != JsonValueKind.Array) return true;
+        if (choices.GetArrayLength() == 0) return false;
+        if (choices.GetArrayLength() != 1 || choices[0].ValueKind != JsonValueKind.Object) return true;
+        bool seen = false;
+        foreach (JsonProperty property in choices[0].EnumerateObject())
+        {
+            if (!property.NameEquals("index")) continue;
+            if (seen || Count(property.Value) != 0) return true;
+            seen = true;
+        }
+        return false;
+    }
 
     internal static OllamaReportedTokenUsage Read(JsonElement root)
     {

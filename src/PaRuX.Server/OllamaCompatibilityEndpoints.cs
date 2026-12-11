@@ -1064,7 +1064,7 @@ public static class OllamaCompatibilityEndpoints
             payload["logprobs"] = logprobs;
         }
 
-        CopyUsage(root, payload);
+        if (!OllamaReportedTokenUsage.HasAmbiguousChoice(choices)) CopyUsage(root, payload);
         return payload.ToJsonString();
     }
 
