@@ -237,6 +237,64 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         Assert.Throws<IOException>(() => Open().TryClaim(revision));
     }
 
+    [Theory]
+    [InlineData("resume")]
+    [InlineData("global-stop")]
+    [InlineData("run-stop")]
+    public void Pausing_a_parked_draft_preserves_the_exact_work_without_executing_it(string action)
+    {
+        string revision = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
+            new(1, "Private draft goal", 3), true).Revision;
+        var store = Open();
+        store.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        GoalResearchRunClaim exact;
+        var page = new GoalResearchPage("https://one.example.com/article", "Source", "Observed paragraph", false, _clock.Now);
+        using (var run = store.TryClaim(revision, allowLocalDraft: true)!)
+        {
+            exact = run.Claim;
+            Assert.True(run.TryStageCollection(new([page], 1, 0, 0, 0)));
+            Assert.True(run.TryParkForAvailability());
+        }
+        store.SetEnabled(revision, false);
+
+        var reopened = Open();
+        reopened.ReconcileInterruptedRun(revision);
+        Assert.Null(reopened.TryClaim(revision, allowLocalDraft: true));
+        reopened.ReconcileInterruptedRun(revision);
+        var paused = reopened.Read(revision)!;
+        Assert.False(paused.Enabled);
+        Assert.True(paused.ParkedForAvailability);
+        Assert.Null(paused.NextDueUtc);
+        Assert.Equal(exact, paused.ActiveRun);
+        Assert.Equal(page, Assert.Single(paused.StagedCollection!.Result.Pages));
+        Assert.Null(paused.LastOutcome);
+
+        if (action != "resume")
+        {
+            if (action == "global-stop")
+                Assert.True(reopened.ReconcileRetiredGlobalStopClaim(exact));
+            else
+            {
+                Assert.True(reopened.RequestRunStop(revision, exact.RunId, null, default));
+                reopened.ReconcileInterruptedRun(revision, stoppedOnly: true);
+            }
+            var final = reopened.Read(revision)!;
+            Assert.Null(final.ActiveRun);
+            Assert.Null(final.StagedCollection);
+            Assert.Equal(GoalResearchRunOutcome.Interrupted, final.LastOutcome);
+            Assert.False(final.Enabled);
+        }
+        else
+        {
+            reopened.SetEnabled(revision, true);
+            using var resumed = reopened.TryClaim(revision, allowLocalDraft: true)!;
+            Assert.Equal(exact, resumed.Claim);
+            Assert.Equal(page, Assert.Single(resumed.RecoveredCollection!.Pages));
+            Assert.False(reopened.Read(revision)!.ParkedForAvailability);
+        }
+    }
+
     [Fact]
     public void Recovery_of_a_paused_schedule_records_interruption_without_reenabling_it()
     {
