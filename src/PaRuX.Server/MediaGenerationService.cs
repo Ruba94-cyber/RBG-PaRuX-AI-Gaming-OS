@@ -124,6 +124,13 @@ public sealed class MediaGenerationService
         // lease. Queued work refuses a changed reference or fitted graph.
         MediaCheckpointEffective? videoCheckpoint = null;
         byte[]? videoStartImage = null;
+        VideoFamilyContract? reviewedFamily = null;
+        VideoRenderPlan? reviewedPlan = null;
+        void RequireCurrentVideoRoute()
+        {
+            if (videoReference?.Route is { } reviewed)
+                reviewed.RequireSame(QueuedVideoRouteObservation.Observe(videoCheckpoint!, reviewedFamily!, reviewedPlan!));
+        }
         string? sourceImage = type == "video" ? request.SourceImageBase64 : null;
         if (videoReference != null && string.IsNullOrWhiteSpace(sourceImage))
             throw new InvalidDataException("The selected video start image is no longer available. Review it and try again.");
@@ -141,7 +148,12 @@ public sealed class MediaGenerationService
                 if (videoReference == null)
                     MediaStartImageValidator.ValidateForVideo(videoStartImage, plan.Width, plan.Height);
                 else
+                {
                     videoReference.RequireMatch(family, plan, videoStartImage);
+                    reviewedFamily = family;
+                    reviewedPlan = plan;
+                    RequireCurrentVideoRoute();
+                }
             }
         }
         progress?.Report(("Waiting for exclusive media GPU", 1, null));
@@ -153,6 +165,7 @@ public sealed class MediaGenerationService
         // normal StartMediaAsync transition stops the text resident. This is what prevents a media
         // request from truncating a response that happened to be streaming when the job was queued.
         progress?.Report(("Waiting for active text inference to finish", 2, null));
+        RequireCurrentVideoRoute();
         await _runtime.PrepareForExclusiveMediaAsync(ct).ConfigureAwait(false);
         if (_runtime.GamingMode) throw new InvalidOperationException("Gaming Mode is active, so media generation is unavailable.");
 
@@ -195,6 +208,7 @@ public sealed class MediaGenerationService
                 progress?.Report((stage, scaled, etaEstimator.Estimate(rawPercent)));
             });
 
+            RequireCurrentVideoRoute();
             ComfyWorkflowRunner.MediaResult result = type switch
             {
                 "image" => await _comfy.RunImageAsync(request.Prompt.Trim(), seed, width, height, runCt, liveProgress, skipPromptRefinement: request.PromptAlreadyReviewed, loras: request.Loras, negativePrompt: request.NegativePrompt, mediaModelId: request.MediaModelId),
@@ -343,19 +357,22 @@ internal sealed record VideoStartImageAdmission
     internal int Width { get; }
     internal int Height { get; }
     internal string Sha256 { get; }
+    internal QueuedVideoRouteObservation? Route { get; }
 
-    private VideoStartImageAdmission(VideoFamilyContract family, VideoRenderPlan plan, byte[] image)
+    private VideoStartImageAdmission(VideoFamilyContract family, VideoRenderPlan plan, byte[] image, QueuedVideoRouteObservation? route)
     {
         FamilyId = family.FamilyId;
         Width = plan.Width;
         Height = plan.Height;
         Sha256 = Convert.ToHexString(SHA256.HashData(image));
+        Route = route;
     }
 
-    internal static VideoStartImageAdmission Capture(VideoFamilyContract family, VideoRenderPlan plan, byte[] image)
+    internal static VideoStartImageAdmission Capture(VideoFamilyContract family, VideoRenderPlan plan, byte[] image,
+        QueuedVideoRouteObservation? route = null)
     {
         MediaStartImageValidator.ValidateForVideo(image, plan.Width, plan.Height);
-        return new(family, plan, image);
+        return new(family, plan, image, route);
     }
 
     internal void RequireMatch(VideoFamilyContract family, VideoRenderPlan plan, byte[] image)

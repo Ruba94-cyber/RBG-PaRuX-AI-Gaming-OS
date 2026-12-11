@@ -1,0 +1,37 @@
+using PaRuX.Contracts;
+
+namespace PaRuX.Server;
+
+/// <summary>Exact equality of the observed route selection and installed build labels, not a byte
+/// digest, process lease, or assertion that a particular native graph consumed the inputs.</summary>
+internal sealed record QueuedVideoRouteObservation(string Lane, string Capability, string? Mode,
+    string? ChosenFile, bool UsesOverride, string Family, string Checkpoint, string ResolvedTemplate,
+    string StartImageTemplate, string LoaderNode, string LoaderClass, string LoaderInput,
+    bool CheckpointPinned, string? PinnedFile, ComfyBuildIdentity? RuntimeBuild, int Fps,
+    int RequestedFrames, string ClipFrames)
+{
+    internal static QueuedVideoRouteObservation Observe(MediaCheckpointEffective effective,
+        VideoFamilyContract family, VideoRenderPlan plan) => Capture(effective, family, plan,
+            MediaContentLaneStore.Get(), new ComfyRuntimeStore().GetActiveIdentity());
+
+    internal static QueuedVideoRouteObservation Capture(MediaCheckpointEffective effective,
+        VideoFamilyContract family, VideoRenderPlan plan, string lane, ComfyBuildIdentity? runtime)
+    {
+        if (MediaContentLanes.Normalize(lane) != lane || effective.Type != "video"
+            || effective.Routing is { IsRefusal: true }
+            || effective.Routing is { } route && (route.Capability != ModelCapabilityIds.VideoGenerate
+                || !ScopedRouteMode.All.Contains(route.Mode, StringComparer.Ordinal)))
+            throw new InvalidDataException("The selected video route could not be confirmed. Review it and try again.");
+        return new(lane, ModelCapabilityIds.VideoGenerate, effective.Routing?.Mode, effective.Routing?.ChosenFile,
+            effective.Routing?.UsesOverride ?? false, family.FamilyId, effective.File, effective.TemplateFile,
+            family.TemplateFileFor(VideoFamilyContracts.RegistryFamilyOf(family), hasStartImage: true),
+            effective.LoaderNode, effective.LoaderClass, effective.LoaderInput, effective.IsCheckpointPinned,
+            effective.PinnedFile, runtime, plan.Fps, plan.RequestedFrames, string.Join(",", plan.ClipFrameCounts));
+    }
+
+    internal void RequireSame(QueuedVideoRouteObservation current)
+    {
+        if (this != current)
+            throw new InvalidDataException("The video model selection, workflow, runtime build or lane changed. Review the start image and try again.");
+    }
+}

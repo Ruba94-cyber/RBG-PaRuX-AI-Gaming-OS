@@ -245,6 +245,8 @@ public sealed class MediaJobService
             throw new InvalidDataException(type + " requires sourceImageBase64.");
         if (type == "image" && !string.IsNullOrWhiteSpace(request.CharacterId))
             CharacterStudio.CharacterBindingPolicy.Apply(request, CharacterLookup?.Invoke(request.CharacterId.Trim()));
+        bool hasVideoStartImage = type == "video" && !string.IsNullOrWhiteSpace(request.SourceImageBase64);
+        string? initialVideoLane = hasVideoStartImage ? MediaContentLaneStore.Get() : null;
         MediaCheckpointEffective? selected = MediaJobModelSelection.Resolve(type, request.MediaModelId);
         // The mask pair and the LoRA stack are checked now, so a bad request fails here and not on the GPU queue.
         if (type == "inpaint")
@@ -264,7 +266,7 @@ public sealed class MediaJobService
         StoryClipBinding? storyBinding = StoryClipProvenance.Admit(request, owner, type);
         StoryCoreClip? storyClip = null;
         VideoStartImageAdmission? videoReference = null;
-        if (type == "video" && !string.IsNullOrWhiteSpace(request.SourceImageBase64))
+        if (hasVideoStartImage)
         {
             byte[] startImage = MediaStartImageValidator.DecodePayload(request.SourceImageBase64);
             using var routing = MediaRoutingContext.Begin(request.Prompt);
@@ -278,7 +280,10 @@ public sealed class MediaJobService
                     MediaGenerationService.NormalizeDimension(request.Height, 720),
                     MediaGenerationService.NormalizeDuration(request.DurationSeconds),
                     MediaGenerationService.NormalizeVideoFps(request.Fps), hasStartImage: true);
-                videoReference = VideoStartImageAdmission.Capture(family, plan, startImage);
+                QueuedVideoRouteObservation route = QueuedVideoRouteObservation.Observe(checkpoint, family, plan);
+                if (route.Lane != initialVideoLane)
+                    throw new InvalidDataException("The media lane changed during review. Review the start image and try again.");
+                videoReference = VideoStartImageAdmission.Capture(family, plan, startImage, route);
             }
             catch (MediaRoutingRefusedException ex) { throw new InvalidDataException(ex.Message, ex); }
             if (storyBinding != null)
