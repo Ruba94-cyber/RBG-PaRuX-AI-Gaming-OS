@@ -107,6 +107,27 @@ public sealed partial class ChatView
                 "Trascina per ruotare oppure attiva Sposta vista. L’originale non cambia."),
             TextWrapping = TextWrapping.Wrap
         });
+        if (canPick)
+        {
+            string tolerance = PrintableStlViewport.BedToleranceMm.ToString("0.00");
+            string bed = scene.BedFaceProjectionMm2 switch
+            {
+                null => T("The mesh base is outside the Z=0 measurement band.",
+                    "La base della mesh è fuori dalla fascia di misura attorno a Z=0."),
+                0 => T("No measurable downward face at the build plane.",
+                    "Nessuna faccia inferiore misurabile sul piano di stampa."),
+                double area => T($"Downward face projections near Z=0: {area:0.##} mm².",
+                    $"Proiezioni delle facce inferiori vicino a Z=0: {area:0.##} mm².")
+            };
+            var bedMeasure = new TextBlock
+            {
+                Text = bed + " " + T($"Tolerance: ±{tolerance} mm on all vertices. This is not a printability check.",
+                    $"Tolleranza: ±{tolerance} mm su tutti i vertici. Non è una verifica di stampabilità."),
+                TextWrapping = TextWrapping.Wrap
+            };
+            AutomationProperties.SetAutomationId(bedMeasure, "Chat_Printable_BedFaceProjection");
+            content.Children.Add(bedMeasure);
+        }
         var dialog = new ContentDialog
         {
             XamlRoot = scope.Root,

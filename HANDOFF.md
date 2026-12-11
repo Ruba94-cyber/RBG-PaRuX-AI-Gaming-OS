@@ -1,3 +1,8 @@
+## 2026-12-11 -- Measure the downside of the exact generated STL in Chat
+
+The interactive STL preview uses the existing verified file receipt to show a read-only sum of downward projections near Z=0. All three vertices must be in band; raised or below-plane meshes with a minimum Z outside the band cannot produce a positive receipt. The measurement uses the full triangle table, not just displayed edges, and is not an area union, adhesion, or printability judgment. There is no model request, file mutation, or change to meshing limits.
+All 22 directly compiled tests passed (nine new, eight ruler regressions, and five GLB regressions), including actual built cable-clip and tilted-phone-stand STL bytes with independent extent and underside checks. Three C# syntax checks and seven directly compiled plan contracts passed. Native WinUI, normal Chat end-to-end rendering and physical printing: NOT RUN.
+
 ## 2026-12-11 -- Show exact saved evaluation evidence in Model Hub
 
 The Advanced Model Hub offers an explicit read-only check on a matched managed publisher file. The result is tied to the exact file/revision and configured policy; quality and performance are displayed separately, including failure or censored results. A live or replaced job can retire a request; the absence of an in-memory job after a restart does not hide saved history. Refresh, startup and polling never dispatch this read. No evaluation, promotion, or AUTO authority changes.

@@ -25,9 +25,14 @@ internal sealed class PrintableStlViewport
     internal int TriangleCount { get; }
     internal int PreviewTriangleCount => _triangles.Length / 3;
     internal Vector3 SizeMm { get; }
+    internal const float BedToleranceMm = 0.05f;
+    /// <summary>Sum of downward triangle projections near Z=0, not footprint union or printability.</summary>
+    internal double? BedFaceProjectionMm2 { get; }
 
-    private PrintableStlViewport(Vector3[] triangles, Vector3 min, Vector3 max, int triangleCount, int[]? wireColors = null)
+    private PrintableStlViewport(Vector3[] triangles, Vector3 min, Vector3 max, int triangleCount,
+        int[]? wireColors = null, double? bedFaceProjectionMm2 = null)
     {
+        BedFaceProjectionMm2 = bedFaceProjectionMm2;
         _triangles = triangles;
         _wireColors = wireColors;
         _center = (min + max) / 2;
@@ -101,6 +106,8 @@ internal sealed class PrintableStlViewport
         var points = new Vector3[take * 3];
         Vector3 min = new(float.MaxValue), max = new(float.MinValue);
         int target = 0;
+        double projectedArea = 0;
+        Span<Vector3> corners = stackalloc Vector3[3];
         for (int i = 0; i < count; i++)
         {
             if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
@@ -116,14 +123,24 @@ internal sealed class PrintableStlViewport
                 min = Vector3.Min(min, point);
                 max = Vector3.Max(max, point);
                 if (sample) points[target++] = point;
+                corners[corner] = point;
+            }
+            Vector3 a = corners[0], b = corners[1], c = corners[2];
+            if (NearBed(a.Z) && NearBed(b.Z) && NearBed(c.Z))
+            {
+                double cross = ((double)b.X - a.X) * ((double)c.Y - a.Y)
+                    - ((double)b.Y - a.Y) * ((double)c.X - a.X);
+                if (cross < 0) projectedArea += -cross / 2;
             }
         }
         Vector3 size = max - min;
         if (size.X <= 0 || size.Y <= 0 || size.Z <= 0)
             throw new InvalidDataException("The STL has no three-dimensional bounds.");
         ct.ThrowIfCancellationRequested();
-        return new PrintableStlViewport(points, min, max, (int)count);
+        return new PrintableStlViewport(points, min, max, (int)count,
+            bedFaceProjectionMm2: NearBed(min.Z) ? projectedArea : null);
 
+        static bool NearBed(float z) => Math.Abs(z) <= BedToleranceMm;
         static bool InBounds(float value) => float.IsFinite(value) && Math.Abs(value) <= 400;
     }
 
