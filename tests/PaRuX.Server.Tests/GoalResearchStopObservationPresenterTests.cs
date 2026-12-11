@@ -136,6 +136,56 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.Contains("draft could not be confirmed", result.Value.Summary);
     }
 
+    [Theory]
+    [InlineData("unmatched-quote")]
+    [InlineData("wrong-page")]
+    [InlineData("missing-citations")]
+    [InlineData("unknown-citation")]
+    [InlineData("duplicate-citation")]
+    public void Ready_draft_requires_exact_saved_citations_without_hiding_confirmed_sources(string drift)
+    {
+        var reply = SavedResult();
+        var owner = reply.OwnerDraft!;
+        var draft = owner.LastDraft!;
+        var idea = draft.Ideas![0];
+        var changed = drift switch
+        {
+            "unmatched-quote" => draft with { Evidence = [new(1, "A different synthetic quotation.")] },
+            "wrong-page" => draft with { Evidence = [draft.Evidence![0] with { SourceIndex = 2 }] },
+            "missing-citations" => draft with { Ideas = [idea with { EvidenceIds = [] }] },
+            "unknown-citation" => draft with { Ideas = [idea with { EvidenceIds = [2] }] },
+            "duplicate-citation" => draft with { Ideas = [idea with { EvidenceIds = [1, 1] }] },
+            _ => throw new InvalidOperationException()
+        };
+        var incomplete = reply with { OwnerDraft = owner with { LastDraft = changed } };
+        var collection = reply.LastCollection!;
+        Assert.Null(GoalResearchSavedCollectionPresenter.ReviewSavedDraft(changed, collection, ReviewedApproval.Scope));
+        var exact = GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run, incomplete, false);
+        Assert.NotNull(exact);
+        Assert.Same(collection, exact.Value.Collection);
+        Assert.Null(exact.Value.Draft);
+    }
+
+    [Fact]
+    public void Historical_quotes_need_an_identified_approved_collection_and_no_evidence_remains_visible()
+    {
+        var reply = SavedResult();
+        var draft = reply.OwnerDraft!.LastDraft!;
+        var collection = reply.LastCollection!;
+        var scope = ReviewedApproval.Scope;
+        Assert.Same(draft, GoalResearchSavedCollectionPresenter.ReviewSavedDraft(draft, collection, scope));
+        Assert.False(GoalResearchSavedCollectionPresenter.HasReviewableSavedSources(
+            collection with { RunId = Guid.Empty }, scope, allowEmpty: true));
+        Assert.False(GoalResearchSavedCollectionPresenter.HasReviewableSavedSources(
+            SavedResult(address: "https://other.example/source").LastCollection!, scope, allowEmpty: true));
+        var excessive = collection with { Result = collection.Result with { Pages = [collection.Result.Pages[0], collection.Result.Pages[0]] } };
+        Assert.False(GoalResearchSavedCollectionPresenter.HasReviewableSavedSources(excessive, scope));
+        var empty = collection with { Result = collection.Result with { Pages = [] } };
+        Assert.Null(GoalResearchSavedCollectionPresenter.ReviewSavedDraft(draft, empty, scope));
+        var noEvidence = draft with { Outcome = "no_evidence", Evidence = null, Ideas = null };
+        Assert.Same(noEvidence, GoalResearchSavedCollectionPresenter.ReviewSavedDraft(noEvidence, empty, scope));
+    }
+
     [Fact]
     public void Saved_output_from_before_the_current_active_run_is_explicitly_previous()
     {

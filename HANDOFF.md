@@ -1,3 +1,8 @@
+## 2026-12-11 -- Require exact saved citation evidence before displaying ready research drafts
+
+This commit unifies the Windows initial and exact settled review checks. An unapproved or out-of-budget saved collection is withheld; an unsupported draft citation withholds only the draft, with validated sources and known non-ready outcomes preserved. No new searches, changes, or publication.
+The previous ready predicate accepted a non-matching quote in a baseline fixture. Fifty-six named read-only presenter, status and citation cases, four source syntax parses and seven plan contracts passed. Actual source retrieval, Core HTTP, and native WinUI: NOT RUN.
+
 ## 2026-12-11 -- Require the selected source STL before every bound revision
 
 This commit requires the existing selected file digest on the public API revision path and checks it against regenerated source bytes before a hole or height change. The bore undo retains its existing verification. A legacy or inconsistent revision request cannot fall back to a model or emit an altered copy. Normal Chat sends the same verified receipt for each kind of revision.

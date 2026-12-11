@@ -70,6 +70,28 @@ internal static class GoalResearchSavedCollectionPresenter
     internal readonly record struct ExactRunResult(string Summary, GoalResearchSavedCollection? Collection = null,
         GoalResearchSavedDraft? Draft = null);
 
+    internal static bool HasReviewableSavedSources(GoalResearchSavedCollection collection, GoalResearchScope scope,
+        bool allowEmpty = false) =>
+        collection.RunId != Guid.Empty && scope.MaxPages is >= 1 and <= 6
+        && collection.Result?.Pages is { Count: <= 6 } pages && (allowEmpty || pages.Count > 0)
+        && pages.Count <= scope.MaxPages && pages.All(page => page is not null
+            && IsExactApprovedSourceAddress(page.Url, scope.ApprovedHosts));
+
+    internal static GoalResearchSavedDraft? ReviewSavedDraft(GoalResearchSavedDraft? draft,
+        GoalResearchSavedCollection collection, GoalResearchScope scope)
+    {
+        if (draft is null || draft.RunId != collection.RunId || !HasReviewableSavedSources(collection, scope, allowEmpty: true))
+            return null;
+        if (draft.Outcome is "no_evidence" or "model_unavailable" or "rejected") return draft;
+        if (draft.Outcome != "ready" || draft.Evidence is not { Count: > 0 and <= 12 } evidence
+            || draft.Ideas is not { Count: > 0 and <= 10 } ideas
+            || evidence.Any(citation => ReadCitedSource(collection, citation) is null)
+            || ideas.Any(idea => idea?.EvidenceIds is not { Count: > 0 and <= 4 } ids
+                || ids.Any(id => id < 1 || id > evidence.Count) || ids.Distinct().Count() != ids.Count))
+            return null;
+        return draft;
+    }
+
     internal static ExactRunResult? PresentExactRunResult(GoalResearchScopeApproval reviewed, Guid runId,
         GoalResearchScheduleDetails? observed, bool italian)
     {
@@ -93,17 +115,15 @@ internal static class GoalResearchSavedCollectionPresenter
                     "Esito registrato: l’esecuzione non ha prodotto un risultato utilizzabile."));
             case "collected":
             case "draft_ready":
-                if (observed.LastCollection is not { Result.Pages: { Count: > 0 and <= 6 } pages } collection ||
-                    collection.RunId != runId || pages.Any(page => page is null ||
-                        !IsExactApprovedSourceAddress(page.Url, hosts)))
+                if (observed.LastCollection is not { } collection || collection.RunId != runId
+                    || !HasReviewableSavedSources(collection, scope))
                     return new(Text("This run ended, but its exact saved sources could not be confirmed.",
                         "L’esecuzione è terminata, ma non è stato possibile confermare le sue fonti salvate."));
                 if (overview.LastOutcome == "collected")
                     return new(Text("Recorded result: saved sources from this exact run.",
                         "Esito registrato: fonti salvate di questa esecuzione."), collection);
 
-                if (overview.LocalDraft && observed.OwnerDraft?.LastDraft is
-                    { Outcome: "ready", Ideas.Count: > 0, Evidence.Count: > 0 } draft && draft.RunId == runId)
+                if (overview.LocalDraft && ReviewSavedDraft(observed.OwnerDraft?.LastDraft, collection, scope) is { Outcome: "ready" } draft)
                     return new(Text("Recorded result: saved sources and a local draft from this exact run.",
                         "Esito registrato: fonti salvate e bozza locale di questa esecuzione."), collection, draft);
                 return new(Text("Saved sources are available for this run; its local draft could not be confirmed.",
@@ -114,6 +134,14 @@ internal static class GoalResearchSavedCollectionPresenter
         }
     }
 
+    private static GoalResearchPage? ReadCitedSource(GoalResearchSavedCollection collection,
+        GoalResearchDraftQuoteView? citation) =>
+        citation is { Quote: { Length: >= 20 and <= 240 } quote }
+        && !string.IsNullOrWhiteSpace(quote) && collection.Result?.Pages is { Count: > 0 and <= 6 } pages
+        && citation.SourceIndex >= 1 && citation.SourceIndex <= pages.Count
+        && pages[citation.SourceIndex - 1] is { Excerpt: { Length: > 0 and <= 2500 } excerpt } source
+        && excerpt.Contains(quote, StringComparison.Ordinal) ? source : null;
+
     internal static string PresentSavedCitation(GoalResearchSavedDraft draft, GoalResearchSavedCollection collection,
         int evidenceId, IReadOnlyList<string>? approvedHosts, bool italian)
     {
@@ -123,11 +151,7 @@ internal static class GoalResearchSavedCollectionPresenter
         if (draft.Outcome != "ready" || draft.RunId == Guid.Empty || draft.RunId != collection.RunId
             || draft.Evidence is not { Count: > 0 and <= 12 } evidence
             || evidenceId < 1 || evidenceId > evidence.Count || evidence[evidenceId - 1] is not { } citation
-            || citation.Quote is not { Length: >= 20 and <= 240 } quote || string.IsNullOrWhiteSpace(quote)
-            || collection.Result?.Pages is not { Count: > 0 and <= 6 } pages
-            || citation.SourceIndex < 1 || citation.SourceIndex > pages.Count
-            || pages[citation.SourceIndex - 1] is not { Excerpt: { Length: > 0 and <= 2500 } excerpt } source
-            || !excerpt.Contains(quote, StringComparison.Ordinal))
+            || ReadCitedSource(collection, citation) is not { } source)
             return unmatched;
 
         string? declared = SavedCitationPublication(source);
@@ -140,7 +164,7 @@ internal static class GoalResearchSavedCollectionPresenter
             ? Text("Retrieval time unavailable.", "Data di consultazione non disponibile.")
             : Text("Retrieved (not the publication date): ", "Consultata (non è la data di pubblicazione): ")
                 + source.RetrievedUtc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
-        return Text("Source ", "Fonte ") + citation.SourceIndex + ": " + quote + "\n" + published + "\n" + retrieved
+        return Text("Source ", "Fonte ") + citation.SourceIndex + ": " + citation.Quote + "\n" + published + "\n" + retrieved
             + "\n" + PresentSavedSourceAddress(source.Url, approvedHosts, italian);
     }
 

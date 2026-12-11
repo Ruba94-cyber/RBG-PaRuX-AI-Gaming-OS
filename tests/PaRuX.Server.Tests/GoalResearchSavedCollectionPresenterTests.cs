@@ -70,8 +70,11 @@ public sealed class GoalResearchSavedCollectionPresenterTests
         Assert.Contains("if (details.LastCollection is { } previousCollection)", source, StringComparison.Ordinal);
         Assert.Contains("GoalResearchSavedCollectionPresenter.Present(details", source, StringComparison.Ordinal);
         Assert.Contains("if (savedSources.SavedTime is { } savedTime) AddResultLine(savedTime);", source, StringComparison.Ordinal);
-        Assert.Contains("RenderResultContent(previousCollection, previousDraft?.RunId == previousCollection.RunId ? previousDraft : null)", source,
+        Assert.Contains("GoalResearchSavedCollectionPresenter.HasReviewableSavedSources(previousCollection, approval.Scope, allowEmpty: true)", source,
             StringComparison.Ordinal);
+        Assert.Contains("GoalResearchSavedCollectionPresenter.ReviewSavedDraft(savedDraft, previousCollection, approval.Scope)", source,
+            StringComparison.Ordinal);
+        Assert.Contains("RenderResultContent(previousCollection, reviewableDraft)", source, StringComparison.Ordinal);
     }
 
     [Fact]

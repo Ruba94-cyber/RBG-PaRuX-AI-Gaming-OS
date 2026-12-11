@@ -526,7 +526,7 @@ namespace PaRuX.Views
                     Add(outcome switch
                     {
                         "collected" => T("Last run: sources collected.", "Ultima esecuzione: fonti raccolte."),
-                        "draft_ready" => T("Last run: draft ready for review.", "Ultima esecuzione: bozza pronta da rivedere."),
+                        "draft_ready" => T("Last recorded status: draft reported ready.", "Ultimo stato registrato: bozza segnalata come pronta."),
                         "failed" => T("Last run: no usable result.", "Ultima esecuzione: nessun risultato utilizzabile."),
                         "interrupted" => T("Last run: interrupted.", "Ultima esecuzione: interrotta."),
                         _ => T("Last run: status unavailable.", "Ultima esecuzione: stato non disponibile.")
@@ -558,8 +558,17 @@ namespace PaRuX.Views
                         AddResultLine(savedSources.Heading);
                         if (savedSources.SavedTime is { } savedTime) AddResultLine(savedTime);
                     }
-                    var previousDraft = details.OwnerDraft?.LastDraft;
-                    RenderResultContent(previousCollection, previousDraft?.RunId == previousCollection.RunId ? previousDraft : null);
+                    if (GoalResearchSavedCollectionPresenter.HasReviewableSavedSources(previousCollection, approval.Scope, allowEmpty: true))
+                    {
+                        var savedDraft = overview.LocalDraft ? details.OwnerDraft?.LastDraft : null;
+                        var reviewableDraft = GoalResearchSavedCollectionPresenter.ReviewSavedDraft(savedDraft, previousCollection, approval.Scope);
+                        RenderResultContent(previousCollection, reviewableDraft);
+                        if (savedDraft is { Outcome: "ready" } && reviewableDraft is null)
+                            AddResultLine(T("The saved draft’s citations could not be confirmed.",
+                                "Non è stato possibile confermare le citazioni della bozza salvata."));
+                    }
+                    else AddResultLine(T("The saved sources could not be confirmed for this schedule.",
+                        "Non è stato possibile confermare le fonti salvate per questa pianificazione."));
                 }
                 if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } reviewRoot) return;
                 var review = new ContentDialog
