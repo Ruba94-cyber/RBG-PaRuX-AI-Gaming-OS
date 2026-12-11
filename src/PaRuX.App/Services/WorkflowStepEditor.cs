@@ -114,6 +114,36 @@ internal static class WorkflowStepEditor
 
     // Copy template fields only. An independent draft cannot inherit lineage,
     // a task ID or an execution receipt from the original saved version.
+    internal static bool CanRestorePreviousSteps(IReadOnlyList<WorkflowDto> snapshot, WorkflowDto head, WorkflowDto source)
+    {
+        if (!Guid.TryParseExact(head.Id, "N", out var headId) || headId == Guid.Empty
+            || !Guid.TryParseExact(source.Id, "N", out var sourceId) || sourceId == Guid.Empty || sourceId == headId
+            || source.VersionNumber is < 1 or int.MaxValue || head.VersionNumber == int.MaxValue
+            || head.VersionNumber != source.VersionNumber + 1
+            || !string.Equals(head.PreviousVersionId, source.Id, StringComparison.Ordinal)
+            || source.Steps is not { } steps || !HasBoundedSavedSteps(steps))
+            return false;
+
+        bool exactHead = false, exactSource = false;
+        foreach (WorkflowDto? row in snapshot)
+        {
+            if (row is null || string.Equals(row.PreviousVersionId, head.Id, StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.Equals(row.PreviousVersionId, source.Id, StringComparison.OrdinalIgnoreCase)
+                && !ReferenceEquals(row, head)) return false;
+            if (string.Equals(row.Id, head.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                if (exactHead || !ReferenceEquals(row, head)) return false;
+                exactHead = true;
+            }
+            if (string.Equals(row.Id, source.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                if (exactSource || !ReferenceEquals(row, source)) return false;
+                exactSource = true;
+            }
+        }
+        return exactHead && exactSource;
+    }
+
     internal static List<WorkflowStepTemplate>? CopySavedStepsAsNewDraft(WorkflowDto source) =>
         Guid.TryParseExact(source.Id, "N", out var id) && id != Guid.Empty
         && source.VersionNumber > 0 && source.Steps is { } steps && HasBoundedSavedSteps(steps)

@@ -1177,7 +1177,7 @@ namespace PaRuX.Views
             {
                 WorkflowDto? previous = version.PreviousVersionId is { } parent
                     && lineageById.TryGetValue(parent, out var predecessor) ? predecessor : null;
-                versions.Children.Add(BuildVersionRow(version, previous, version.Id == latest.Id));
+                versions.Children.Add(BuildVersionRow(version, previous, latest));
             }
             history.Content = versions;
             body.Children.Add(history);
@@ -1237,8 +1237,9 @@ namespace PaRuX.Views
             }
         }
 
-        private UIElement BuildVersionRow(WorkflowDto workflow, WorkflowDto? previous, bool current)
+        private UIElement BuildVersionRow(WorkflowDto workflow, WorkflowDto? previous, WorkflowDto head)
         {
+            bool current = ReferenceEquals(workflow, head);
             var grid = new Grid { ColumnSpacing = 8 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1301,6 +1302,16 @@ namespace PaRuX.Views
                 actions.Children.Add(compare);
             }
             actions.Children.Add(copy);
+            if (!current && WorkflowStepEditor.CanRestorePreviousSteps(_snapshot, head, workflow))
+            {
+                var restore = new Button { Content = T("Restore steps as a draft…", "Ripristina passaggi in una bozza…"), FontSize = 12 };
+                AutomationProperties.SetAutomationId(restore, "Workflows_RestorePreviousSteps_Button");
+                restore.Click += async (_, _) =>
+                {
+                    if (restore.IsLoaded) await CreateOrReviseAsync(head, restoreStepsFrom: workflow);
+                };
+                actions.Children.Add(restore);
+            }
             actions.Children.Add(run);
             Grid.SetColumn(actions, 1); grid.Children.Add(actions);
             return grid;
@@ -1417,8 +1428,15 @@ namespace PaRuX.Views
                 + "  {\"name\":\"Report\",\"goal\":\"Report the security findings for {{input}}\",\"role\":\"documentation\",\"dependsOnStepIndexes\":[0]}\n]")
         };
 
-        private async Task CreateOrReviseAsync(WorkflowDto? previous, WorkflowDto? copyFrom = null, CreateWorkflowRequest? imported = null)
+        private async Task CreateOrReviseAsync(WorkflowDto? previous, WorkflowDto? copyFrom = null,
+            CreateWorkflowRequest? imported = null, WorkflowDto? restoreStepsFrom = null)
         {
+            XamlRoot? editorRoot = XamlRoot;
+            bool RestoreIsCurrent() => restoreStepsFrom is null || (previous is not null && editorRoot is not null
+                && IsLoaded && ReferenceEquals(XamlRoot, editorRoot)
+                && WorkflowStepEditor.CanRestorePreviousSteps(_snapshot, previous, restoreStepsFrom));
+            if (restoreStepsFrom is not null && (copyFrom is not null || imported is not null || !RestoreIsCurrent()))
+                return;
             if (imported is not null && (previous is not null || copyFrom is not null || imported.PreviousVersionId is not null)) return;
             var importedSteps = copyFrom is not null && previous is null
                 ? WorkflowStepEditor.CopySavedStepsAsNewDraft(copyFrom) : null;
@@ -1446,7 +1464,8 @@ namespace PaRuX.Views
                 return;
             }
 
-            var steps = imported?.Steps ?? importedSteps ?? (previous == null ? new List<WorkflowStepTemplate> { new() } : WorkflowStepEditor.Copy(previous.Steps));
+            var steps = restoreStepsFrom is not null ? WorkflowStepEditor.Copy(restoreStepsFrom.Steps)
+                : imported?.Steps ?? importedSteps ?? (previous == null ? new List<WorkflowStepTemplate> { new() } : WorkflowStepEditor.Copy(previous.Steps));
             var cards = new StackPanel { Spacing = 16 };
             var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(error, "Workflows_EditorError_Text");
@@ -1854,6 +1873,9 @@ namespace PaRuX.Views
                     : copyFrom is not null
                     ? T("Only the selected version’s template was copied into this draft. Saving creates a separate v1, without running it or changing the original.",
                         "Solo il modello della versione selezionata è stato copiato nella bozza. Il salvataggio crea una v1 separata, senza eseguirla né modificare l’originale.")
+                    : restoreStepsFrom is not null
+                    ? T($"Steps from v{restoreStepsFrom.VersionNumber}, with the current workflow name and description. Saving creates a new revision without running it or changing history.",
+                        $"Passaggi della v{restoreStepsFrom.VersionNumber}, con il nome e la descrizione attuali. Salvando crei una nuova revisione senza eseguire il workflow né modificare la cronologia.")
                     : previous == null
                     ? T("Saving a workflow does not run it.", "Salvare un workflow non lo esegue.")
                     : T("Saving creates a new revision without running it. Version ", "Il salvataggio crea una nuova revisione senza eseguirla. La versione ")
@@ -1909,6 +1931,13 @@ namespace PaRuX.Views
             dialog.PrimaryButtonClick += async (_, args) =>
             {
                 if (saving || refreshRequired) { args.Cancel = true; return; }
+                if (!RestoreIsCurrent())
+                {
+                    error.Text = T("The workflow history changed. Close this draft and open it again; nothing was saved.",
+                        "La cronologia è cambiata. Chiudi e riapri la bozza; non è stato salvato nulla.");
+                    args.Cancel = true;
+                    return;
+                }
                 string? failure = WorkflowStepEditor.Validate(name.Text, steps, T("en", "it") == "it");
                 if (failure != null)
                 {

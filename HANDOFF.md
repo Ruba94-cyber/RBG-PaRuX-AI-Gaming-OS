@@ -1,3 +1,8 @@
+## 2026-12-11 -- Restore previous workflow steps into a new local draft
+
+The existing version history can seed a draft of the same workflow with the immediately previous revision's steps. The saved source and exact current head must both remain in the live snapshot and have an unambiguous relationship. A save is a separate explicit new revision of the current head; it does not overwrite history, schedule or run anything. The current workflow name and description are retained by default and the existing Core stale-parent write and receipt guards still apply.
+35 direct cases passed, including 11 new restore cases with an actual SQLite immutable-history/stale-parent test. Three syntax checks and seven directly compiled plan contracts passed. Native WinUI, live Core transport, focus and workflow execution: NOT RUN.
+
 ## 2026-12-11 -- Cancel the active Model Hub evidence check
 
 The active card offers an owner cancel button for its exact saved-evidence request. It retires the local wait, propagates its transport token, discards late results, and keeps single flight until that transport settles. No cancellation endpoint, model authority, evaluation start, or AUTO change was added; the UI does not claim that Core has stopped hashing.
