@@ -52,9 +52,13 @@ internal sealed class CandidateEvidenceIdentityReadLease(CandidateEvidenceIdenti
 }
 
 /// <summary>A fixed local workload observation, not a quality score or permission to activate a model.</summary>
-internal sealed record CandidateDecodeSpeedObservation(string CandidateKey, double DecodeTokensPerSecond,
-    DateTime RecordedUtc, string WorkloadId, int WorkloadVersion, string ManagedFileName,
-    CandidateUtilityReviewedPublisherPin ReviewedPublisherPin);
+internal sealed record CandidateDecodeSpeedObservation(string CandidateKey,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    double? DecodeTokensPerSecond, DateTime RecordedUtc, string WorkloadId, int WorkloadVersion, string ManagedFileName,
+    CandidateUtilityReviewedPublisherPin ReviewedPublisherPin)
+{
+    internal string Status => DecodeTokensPerSecond.HasValue ? "measured" : "censored";
+}
 
 /// <summary>Internal producer boundary and fail-closed policy for Candidate evidence.</summary>
 internal sealed partial class CandidateEvidenceService
@@ -184,18 +188,9 @@ internal sealed partial class CandidateEvidenceService
                 return CandidateEvidenceStore.WithGate<CandidateDecodeSpeedObservation?>(() =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    CandidatePerformanceEvidence? latest = LatestUnique(_ledger.Load().Performance.Where(item =>
+                    return ProjectVerifiedDecodeSpeed(_ledger.Load().Performance.Where(item =>
                         IsCurrentWorkload(item) && SameEnvironment(item.Environment, spec.Environment)).ToArray(),
-                        item => item.RecordedUtc);
-                    if (latest is null || !PerformanceComplete(latest) || latest.RecordedUtc > observed)
-                        return null;
-                    CandidateMeasuredMetric? decode = latest.Metrics.SingleOrDefault(item =>
-                        item.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId
-                        && item.Unit == CandidatePerformanceMetric.TokensPerSecondUnit);
-                    if (decode is null || !double.IsFinite(decode.Value) || decode.Value <= 0) return null;
-                    return new CandidateDecodeSpeedObservation(expected.CandidateKey, decode.Value,
-                        latest.RecordedUtc, latest.WorkloadId, latest.WorkloadVersion,
-                        lease.Identity.ManagedFileName, new(lease.Identity.LocalSha256, lease.Identity.SizeBytes));
+                        lease.Identity, observed);
                 });
             }
         }
@@ -209,6 +204,25 @@ internal sealed partial class CandidateEvidenceService
             cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
+    }
+
+    // Already scoped to the exact admitted publisher bytes and planned launch environment.
+    // Select first, then classify: a newer cap-hit must never uncover an older successful speed.
+    internal static CandidateDecodeSpeedObservation? ProjectVerifiedDecodeSpeed(
+        IReadOnlyCollection<CandidatePerformanceEvidence> exactScope, CandidateEvidenceIdentity identity, DateTime observed)
+    {
+        CandidatePerformanceEvidence? latest = LatestUnique(exactScope, item => item.RecordedUtc);
+        if (latest is null || !PerformanceComplete(latest) || latest.RecordedUtc > observed
+            || latest.Samples.Any(sample => sample.FinishReason is not ("stop" or "length"))) return null;
+
+        CandidateMeasuredMetric? decode = latest.Metrics.SingleOrDefault(item =>
+            item.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId
+            && item.Unit == CandidatePerformanceMetric.TokensPerSecondUnit);
+        if (decode is null || !double.IsFinite(decode.Value) || decode.Value <= 0) return null;
+        bool censored = latest.Samples.Any(sample => sample.FinishReason == "length");
+        return new(identity.CandidateKey, censored ? null : decode.Value,
+            latest.RecordedUtc, latest.WorkloadId, latest.WorkloadVersion,
+            identity.ManagedFileName, new(identity.LocalSha256, identity.SizeBytes));
     }
 
     private static bool IsSingleSpeedModelFile(string name) =>

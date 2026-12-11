@@ -844,6 +844,11 @@ namespace PaRuX.Views
                         + observation.RecordedUtc.ToLocalTime().ToString("g")
                         + T("; checked ", "; verificato il ") + checkedUtc.ToLocalTime().ToString("g");
                 }
+                else if (ModelDiscoverPolicy.IsCensoredSpeedFor(target, response, checkedUtc))
+                {
+                    card.SpeedStatus = T("The latest matching fixed chat test reached the answer limit. No comparable speed is shown.",
+                        "L’ultimo test chat fisso corrispondente ha raggiunto il limite della risposta. Nessuna velocità comparabile disponibile.");
+                }
                 else
                 {
                     card.SpeedStatus = response.Status switch

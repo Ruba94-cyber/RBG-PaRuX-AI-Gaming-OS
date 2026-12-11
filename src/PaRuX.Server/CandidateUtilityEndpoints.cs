@@ -376,7 +376,7 @@ internal static class CandidateUtilityEndpoints
                     selection.ReviewedPublisherSizeBytes!.Value, runtime, ct).ConfigureAwait(false);
                 return observation is null
                     ? Results.Ok(new { status = "unavailable" })
-                    : Results.Ok(new { status = "measured", observation });
+                    : Results.Ok(new { status = observation.Status, observation });
             }).ConfigureAwait(false);
 
     private static async Task<IResult> ReadSingleCandidateEvidenceAsync(HttpContext context, SemaphoreSlim gate,

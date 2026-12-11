@@ -75,7 +75,7 @@ internal sealed record GeneralChatCandidateReview(DiscoverSpeedTarget File, Date
         reviewed is not null && reviewed == current;
 }
 
-public sealed record DiscoverSpeedObservation(string CandidateKey, double DecodeTokensPerSecond,
+public sealed record DiscoverSpeedObservation(string CandidateKey, double? DecodeTokensPerSecond,
     DateTime RecordedUtc, string WorkloadId, int WorkloadVersion)
 {
     public string? ManagedFileName { get; init; }
@@ -343,13 +343,19 @@ public static class ModelDiscoverPolicy
     private static bool IsCanonicalDigest(string? value) => value is { Length: 64 }
         && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
-    public static bool IsVerifiedSpeedFor(DiscoverSpeedTarget target, DiscoverSpeedRead result, DateTime checkedUtc)
-        => result.Status == "measured" && result.Observation is { } observation
-            && observation.CandidateKey == target.CandidateKey
+    public static bool IsVerifiedSpeedFor(DiscoverSpeedTarget target, DiscoverSpeedRead result, DateTime checkedUtc) =>
+        result is { Status: "measured", Observation: { DecodeTokensPerSecond: { } rate } observation }
+        && double.IsFinite(rate) && rate > 0 && MatchesSpeedScope(target, observation, checkedUtc);
+
+    public static bool IsCensoredSpeedFor(DiscoverSpeedTarget target, DiscoverSpeedRead result, DateTime checkedUtc) =>
+        result is { Status: "censored", Observation: { DecodeTokensPerSecond: null } observation }
+        && MatchesSpeedScope(target, observation, checkedUtc);
+
+    private static bool MatchesSpeedScope(DiscoverSpeedTarget target, DiscoverSpeedObservation observation, DateTime checkedUtc)
+        => observation.CandidateKey == target.CandidateKey
             && string.Equals(observation.ManagedFileName, target.LocalFile.FileName, StringComparison.Ordinal)
             && observation.ReviewedPublisherPin is { } reviewed && reviewed.IsValid()
             && reviewed.Matches(target.Sha256, target.LocalFile.SizeBytes)
-            && double.IsFinite(observation.DecodeTokensPerSecond) && observation.DecodeTokensPerSecond > 0
             && checkedUtc.Kind == DateTimeKind.Utc && observation.RecordedUtc.Kind == DateTimeKind.Utc
             && observation.RecordedUtc > DateTime.UnixEpoch && observation.RecordedUtc <= checkedUtc
             && observation.WorkloadId == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId

@@ -152,6 +152,19 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
     }
 
     [Fact]
+    public async Task Latest_exact_cap_hit_is_not_replaced_with_older_uncensored_speed()
+    {
+        AddEvidence(Now.AddMinutes(-2));
+        AddEvidence(Now.AddMinutes(-1), capped: true);
+        var result = Assert.IsType<CandidateDecodeSpeedObservation>(await Read());
+        Assert.Equal("censored", result.Status);
+        Assert.Null(result.DecodeTokensPerSecond);
+        Assert.Equal(Now.AddMinutes(-1), result.RecordedUtc);
+        Assert.True(result.ReviewedPublisherPin.Matches(_provenance.ExpectedSha256, _provenance.SizeBytes));
+        Assert.Equal(ModelPath, _runtime.ResolvedPath);
+    }
+
+    [Fact]
     public async Task Rechecks_the_publisher_pin_and_ledger_after_runtime_planning()
     {
         AddEvidence(Now.AddMinutes(-1));
@@ -216,7 +229,7 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
     private void SaveCandidate() => _catalog.Save(new ModelDiscoveryCatalog { Candidates = new() { _candidate } });
     private void SaveProvenance() => ModelDownloadProvenanceManifestStore.Upsert(Models, FileName, _provenance);
 
-    private void AddEvidence(DateTime at, bool failed = false)
+    private void AddEvidence(DateTime at, bool failed = false, bool capped = false)
     {
         CandidateEvidenceIdentity identity = Assert.IsType<CandidateEvidenceIdentity>(
             _service.TryCaptureProvenanceSnapshot(_candidate.Key, FileName));
@@ -231,6 +244,15 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
             evidence.TokenCount = 0;
             evidence.Metrics.Clear();
             evidence.Samples.Clear();
+        }
+        if (capped)
+        {
+            var final = evidence.Samples[^1];
+            final.FinishReason = "length";
+            final.GeneratedTokens = CandidateTextPerformanceWorkload.MaximumGeneratedTokens;
+            evidence.TokenCount = evidence.Samples.Sum(sample => (long)sample.GeneratedTokens);
+            evidence.Metrics.Single(item => item.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId).Value =
+                1000d * evidence.TokenCount / evidence.Samples.Sum(sample => sample.DecodeMilliseconds);
         }
         _ledger.AddPerformance(evidence);
     }
