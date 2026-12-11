@@ -1,3 +1,8 @@
+## 2026-12-11 -- Bind Playnite hot-plug dispatch to the complete selected TV set
+
+TV connection observations retain the watcher, cancellation ticket, and complete normalized selection that admitted the samples. The automatic-only handoff rechecks that exact binding and existing launch gates immediately before dispatch. Removing another selected TV while Core status is pending can no longer reuse the retired observation, even if the original target is still selected. Manual/startup launch, Playnite theme/display preferences, controller behavior and read-only rebaselining are unchanged.
+All 51 direct tests passed (nine new binding/wiring cases and 42 existing TV/startup/recovery checks). Four C# syntax checks and seven directly compiled plan contracts passed. Native WinUI, physical TV hot-plug, Playnite launch and controller acceptance: NOT RUN. No application or game was launched.
+
 ## 2026-12-11 -- Reserve guided media inspection within the existing feed cap
 
 When observed in the admitted online feed, the exact supported ACE-Step and BiRefNet publisher listings are inspected within the unchanged 40-repository limit, before generic popularity fill. Unsupported dedicated-lane listings cannot consume those slots. This does not bypass licence, format, revision, or publisher SHA-256 validation, add model families, or start a download. Voice and depth packs without SHA-256 for all mandatory files remain unavailable for automatic download.

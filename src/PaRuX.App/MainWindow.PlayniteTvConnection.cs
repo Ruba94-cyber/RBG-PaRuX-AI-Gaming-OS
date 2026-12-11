@@ -128,7 +128,9 @@ public sealed partial class MainWindow
     {
         // Fullscreen itself can raise another display-change event. Do not cancel
         // or duplicate an already admitted automatic start because of that event.
-        if (_tvAutomaticDispatchActive) return;
+        if (_tvAutomaticDispatchActive || _tvConnectionWatcher is not { } watcher
+            || _tvConnectionSelectionKey is not { } selection
+            || !string.Equals(selection, EligibleTvConnectionSelectionKey(), StringComparison.Ordinal)) return;
         var previous = _tvConnectionProbe;
         bool allowLaunch = PlayniteTvConnectionGate.CoalesceLaunchIntent(trigger,
             previous is { IsCancellationRequested: false } && _tvProbeMayLaunch);
@@ -136,26 +138,29 @@ public sealed partial class MainWindow
         _tvConnectionProbe = ticket;
         _tvProbeMayLaunch = allowLaunch;
         previous?.Cancel();
-        _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch);
+        _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, new PlayniteTvProbeBinding(watcher, ticket, selection));
     }
 
-    private async Task ProbePlayniteTvConnectionAsync(CancellationTokenSource ticket, bool allowLaunch)
+    private async Task ProbePlayniteTvConnectionAsync(CancellationTokenSource ticket, bool allowLaunch,
+        PlayniteTvProbeBinding binding)
     {
+        bool OwnsProbe() => binding.IsCurrent(_tvConnectionWatcher, _tvConnectionProbe,
+            _tvConnectionSelectionKey, EligibleTvConnectionSelectionKey());
         try
         {
             CancellationToken ct = ticket.Token;
             await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
-            if (!TvProbeCurrent(ticket)) return;
+            if (!OwnsProbe()) return;
             GamingDisplaySnapshotDto? first = await GamingCoreTopologyProvider.Provider.ReadAsync(ct);
-            if (!TvProbeCurrent(ticket)) return;
+            if (!OwnsProbe()) return;
             PlayniteConnectedTvLaunchRequest? request = _tvConnectionGate.Observe(true,
                 SettingsStore.Current.Data.ConsoleTvs, first, allowLaunch && CanLaunchForTvConnection());
             if (first is not { Supported: true }) return;
 
             await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
-            if (!TvProbeCurrent(ticket)) return;
+            if (!OwnsProbe()) return;
             GamingDisplaySnapshotDto? second = await GamingCoreTopologyProvider.Provider.ReadAsync(ct);
-            if (!TvProbeCurrent(ticket)) return;
+            if (!OwnsProbe()) return;
             PlayniteConnectedTvLaunchRequest? confirmation = _tvConnectionGate.Observe(true,
                 SettingsStore.Current.Data.ConsoleTvs, second, allowLaunch && CanLaunchForTvConnection());
             // The read-only baseline/removal pass may confirm absence, but never launches.
@@ -168,7 +173,7 @@ public sealed partial class MainWindow
             try
             {
                 // The normal handoff handles return, without a legacy launch fallback.
-                await TryStartPlayniteConsoleAsync(automaticTv: request, cancellationToken: ct);
+                await TryStartPlayniteConsoleAsync(automaticTv: request, cancellationToken: ct, ownsAutomaticTv: OwnsProbe);
             }
             finally
             {
@@ -192,10 +197,6 @@ public sealed partial class MainWindow
             ticket.Dispose();
         }
     }
-
-    private bool TvProbeCurrent(CancellationTokenSource ticket) => ReferenceEquals(_tvConnectionProbe, ticket)
-        && !ticket.IsCancellationRequested && SettingsStore.Current.Data.ConsoleStartOnTvConnection
-        && !App.IsShuttingDown && !CorporateMode.IsActive;
 
     private bool AutomaticTvLaunchAllowed() => SettingsStore.Current.Data.ConsoleStartOnTvConnection
         && !App.IsShuttingDown && !CorporateMode.IsActive && !_playniteConsoleHandoffActive

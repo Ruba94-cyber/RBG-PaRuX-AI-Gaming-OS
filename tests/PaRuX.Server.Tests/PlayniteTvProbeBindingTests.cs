@@ -1,0 +1,81 @@
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class PlayniteTvProbeBindingTests
+{
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("subset", false)]
+    [InlineData("different-tv", false)]
+    [InlineData("watcher", false)]
+    [InlineData("ticket", false)]
+    [InlineData("armed-selection", false)]
+    [InlineData("opt-out", false)]
+    [InlineData("cancelled", false)]
+    public async Task Selection_and_watcher_are_checked_again_after_waiting_for_status(string change, bool allowed)
+    {
+        object watcher = new(), replacement = new();
+        using var ticket = new CancellationTokenSource();
+        using var replacementTicket = new CancellationTokenSource();
+        object active = watcher;
+        CancellationTokenSource activeTicket = ticket;
+        string? armed = "A|B", live = "A|B";
+        var binding = new PlayniteTvProbeBinding(watcher, ticket, "A|B");
+        var status = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int dispatched = 0;
+        var check = FinishAsync();
+        switch (change)
+        {
+            case "subset": live = "A"; break; // The requested TV A is still selected.
+            case "different-tv": live = "A|C"; break;
+            case "watcher": active = replacement; break;
+            case "ticket": activeTicket = replacementTicket; break;
+            case "armed-selection": armed = "A"; break;
+            case "opt-out": live = null; break;
+            case "cancelled": ticket.Cancel(); break;
+        }
+        status.SetResult();
+        await check;
+        Assert.Equal(allowed ? 1 : 0, dispatched);
+
+        async Task FinishAsync()
+        {
+            if (!binding.IsCurrent(active, activeTicket, armed, live)) return;
+            await status.Task;
+            if (binding.IsCurrent(active, activeTicket, armed, live)) dispatched++;
+        }
+    }
+
+    [Fact]
+    public void The_automatic_await_revalidates_ownership_without_falling_back_to_an_ordinary_launch()
+    {
+        string Read(string name)
+        {
+            string relative = Path.Combine("src", "PaRuX.App", name);
+            DirectoryInfo? root = new(AppContext.BaseDirectory);
+            while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+            Assert.NotNull(root);
+            return File.ReadAllText(Path.Combine(root.FullName, relative));
+        }
+
+        string probe = Read("MainWindow.PlayniteTvConnection.cs");
+        Assert.Contains("new PlayniteTvProbeBinding(watcher, ticket, selection)", probe);
+        Assert.Contains("_tvConnectionSelectionKey, EligibleTvConnectionSelectionKey()", probe);
+        Assert.Contains("ownsAutomaticTv: OwnsProbe", probe);
+
+        string startup = Read("MainWindow.PlayniteStartup.cs");
+        int procedure = startup.IndexOf("Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync", StringComparison.Ordinal);
+        Assert.True(procedure >= 0);
+        string handoff = startup[procedure..];
+        const string fence = "if (automaticTv != null && !CanDispatchAutomaticTv())";
+        int before = handoff.IndexOf(fence, StringComparison.Ordinal);
+        int status = handoff.IndexOf("await PlayniteClient.Current.GetStatusAsync", StringComparison.Ordinal);
+        int after = handoff.LastIndexOf(fence, StringComparison.Ordinal);
+        int launch = handoff.IndexOf("await PlayniteClient.Current.LaunchForConnectedTvAsync", StringComparison.Ordinal);
+        Assert.True(before >= 0 && before < status && status < after && after < launch);
+        Assert.Contains("ownsAutomaticTv?.Invoke() == true", handoff[..before]);
+        Assert.Contains("var result = automaticTv == null", handoff[after..launch]);
+    }
+}

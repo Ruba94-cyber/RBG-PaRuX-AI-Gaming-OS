@@ -55,14 +55,17 @@ public sealed partial class MainWindow
     /// controller files are altered. On failure the caller retains its safe legacy fallback.
     /// </summary>
     internal async Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync(bool explicitRequest = false,
-        PlayniteConnectedTvLaunchRequest? automaticTv = null, CancellationToken cancellationToken = default)
+        PlayniteConnectedTvLaunchRequest? automaticTv = null, CancellationToken cancellationToken = default,
+        Func<bool>? ownsAutomaticTv = null)
     {
+        bool CanDispatchAutomaticTv() => automaticTv != null && ownsAutomaticTv?.Invoke() == true
+            && MayLaunchForSelectedTv(automaticTv, cancellationToken);
         if (!_consoleLaunchAdmission.Wait(0)) return ConsolePlayniteStartResult.Unavailable;
         try
         {
             if (App.IsShuttingDown || _playniteConsoleHandoffActive)
                 return ConsolePlayniteStartResult.Unavailable;
-            if (automaticTv != null && !MayLaunchForSelectedTv(automaticTv, cancellationToken))
+            if (automaticTv != null && !CanDispatchAutomaticTv())
                 return ConsolePlayniteStartResult.Unavailable;
             var before = await PlayniteClient.Current.GetStatusAsync(cancellationToken);
             if (!before.Succeeded || before.Value is not { } status) return ConsolePlayniteStartResult.Unavailable;
@@ -71,10 +74,12 @@ public sealed partial class MainWindow
                 // A manual or app-start Console request keeps its existing behavior and fallback policy.
                 RefreshTvSettingsFromSnapshot(await GamingCoreTopologyProvider.Provider.ReadAsync(default));
             }
-            else if (!MayLaunchForSelectedTv(automaticTv, cancellationToken)
-                || status.Component.Running || status.Session.PlayniteRunning || status.Session.TrackedProcessCount != 0)
+            else if (status.Component.Running || status.Session.PlayniteRunning || status.Session.TrackedProcessCount != 0)
                 return ConsolePlayniteStartResult.Unavailable;
             if (!ConsoleModeReadiness.ShouldStartWithConsole(status.Settings, status.Component, explicitRequest)) return ConsolePlayniteStartResult.Unavailable;
+
+            if (automaticTv != null && !CanDispatchAutomaticTv())
+                return ConsolePlayniteStartResult.Unavailable;
 
             var result = automaticTv == null
                 ? await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, PlayniteDisplayId(), default, explicitRequest)
