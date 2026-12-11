@@ -99,8 +99,12 @@ internal sealed class DiscoverMeasuredShortlistScope
             .Where(key => key != first.CandidateKey)
             .Select(key => (Key: key, Target: read(key)))
             .Where(item => item.Target is { } target && target.CandidateKey == item.Key
-                && !string.Equals(target.LocalFile.FileName, first.LocalFile.FileName, StringComparison.OrdinalIgnoreCase))
+                && AreDistinctFiles(first, target))
             .Select(item => item.Target!).ToArray();
+
+    private static bool AreDistinctFiles(DiscoverSpeedTarget first, DiscoverSpeedTarget second) =>
+        !string.Equals(first.LocalFile.FileName, second.LocalFile.FileName, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(first.Sha256, second.Sha256, StringComparison.OrdinalIgnoreCase);
 
     internal static (DiscoverSpeedTarget[] Items, bool HasMore) FilterChoices(
         IEnumerable<DiscoverSpeedTarget> choices, string filter)
@@ -121,7 +125,8 @@ internal sealed class DiscoverMeasuredShortlistScope
     internal static DiscoverMeasuredShortlistScope? Capture(IReadOnlyList<DiscoverSpeedTarget> target,
         Func<string, DiscoverMeasuredReviewReceipt?> read)
     {
-        if (target.Count is < 1 or > 2 || target.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() != target.Count)
+        if (target.Count is < 1 or > 2 || (target.Count == 2
+            && (target[0].CandidateKey == target[1].CandidateKey || !AreDistinctFiles(target[0], target[1]))))
             return null;
         var receipts = new DiscoverMeasuredReviewReceipt[target.Count];
         for (int index = 0; index < target.Count; index++)
@@ -446,6 +451,9 @@ public static class ModelDiscoverPolicy
             "installed_candidate_unavailable" or "publisher_pin_unavailable" or "comparison_identity_changed" =>
                 Text(" The installed model could not be verified.", " Non è stato possibile verificare il modello installato."),
             "measurement_time_inconsistent" => Text(" Measurement times are inconsistent with the local clock.", " Gli orari delle misurazioni non sono coerenti con l’orologio del PC."),
+            "candidate_and_reference_are_not_distinct" =>
+                Text(" Choose a different model file. Two names for the same model cannot be compared.",
+                    " Scegli un file modello diverso. Due nomi per lo stesso modello non si possono confrontare."),
             "comparison_scope_changed" or "comparison_environment_not_exact" =>
                 Text(" The comparison conditions do not match or have changed.", " Le condizioni del confronto non coincidono o sono cambiate."),
             "multiple_policy_qualified" => Text(" More than one challenger meets the policy.", " Più di un candidato rispetta i criteri."),

@@ -125,6 +125,36 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Empty(DiscoverMeasuredShortlistScope.FilterChoices(eligible, new string('a', 161)).Items);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Shortlist_review_requires_distinct_files_and_distinct_publisher_bytes(bool digestAlias)
+    {
+        var first = ShortlistReceipt("first", 'a', "job-first");
+        var second = ShortlistReceipt("second", 'b', "job-second");
+        var alias = second with { Target = digestAlias
+            ? second.Target with { Sha256 = first.Target.Sha256, RepoId = "another/publisher" }
+            : second.Target with { LocalFile = second.Target.LocalFile with { FileName = "FIRST.gguf" } } };
+        DiscoverMeasuredReviewReceipt? ReadAlias(string key) => key == "first" ? first : alias;
+
+        Assert.Null(DiscoverMeasuredShortlistScope.Capture([first.Target, alias.Target], ReadAlias));
+        Assert.Empty(DiscoverMeasuredShortlistScope.AdditionalChoices(first.Target, ["first", "second"],
+            key => ReadAlias(key)?.Target));
+        Assert.NotNull(DiscoverMeasuredShortlistScope.Capture([first.Target, second.Target], key => key == "first" ? first : second));
+    }
+
+    [Theory]
+    [InlineData(false, "Two names for the same model cannot be compared")]
+    [InlineData(true, "Due nomi per lo stesso modello non si possono confrontare")]
+    public void Shortlist_explains_duplicate_model_bytes_without_claiming_speed(bool italian, string explanation)
+    {
+        var result = new CandidateMeasuredShortlistRead("NoWinner", "candidate_and_reference_are_not_distinct",
+            [], null, null, null, null);
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(result, new string('a', 64), DateTimeOffset.UtcNow, italian);
+        Assert.Contains(explanation, text);
+        Assert.DoesNotContain("tok/s", text);
+    }
+
     private static DiscoverMeasuredReviewReceipt ShortlistReceipt(string key, char hash, string job)
     {
         var completed = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
