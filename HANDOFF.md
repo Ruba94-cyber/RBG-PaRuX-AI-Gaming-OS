@@ -1,3 +1,8 @@
+## 2026-12-11 -- Refuse a latency win over a different completion workload
+
+The reference stream benchmark requires exactly one record per round on both sides and equal positive exact completion-token counts before comparing latency for its asserted speed gate. Shorter answers, duplicate or unproven rounds and reordered counts cannot claim a win. The raw per-provider diagnostics stay available; unmatched pair deltas and confidence are withheld. Matching token counts do not prove equal response quality, actual loaded weights, or hardware state.
+41 offline PowerShell cases passed, including ten new pair/wiring controls, and seven directly compiled plan contracts passed. Real provider traffic, matched Windows benchmarking and output quality comparison: NOT RUN.
+
 ## 2026-12-11 -- Scope new guided CUDA media offers to NVIDIA memory
 
 The discovery-first path that would install the known CUDA-only portable engine estimates model fit using the largest single observed non-software NVIDIA adapter from an unambiguous DXGI inventory, without borrowing capacity from another vendor, shared memory, or summed adapters. Unknown or insufficient fit does not issue a checkpoint download receipt. Existing engines, local models, offline dated references, file verification and runtime authority are unchanged. This is a capacity estimate, not proof of the active CUDA device.

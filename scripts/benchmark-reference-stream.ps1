@@ -372,6 +372,31 @@ function Test-ExactStreamCounter([object]$Value) {
         $Value -ge 0 -and $Value -le [int]::MaxValue
 }
 
+function Measure-PairedCompletionWorkload([object[]]$Subject, [object[]]$Peer, [int]$Expected) {
+    $notProven = @{ state = 'unconfirmed'; count = $null }
+    if ($Expected -le 0 -or $null -eq $Subject -or $null -eq $Peer -or
+        $Subject.Count -ne $Expected -or $Peer.Count -ne $Expected) { return $notProven }
+
+    $byRound = [Collections.Generic.Dictionary[int, int]]::new()
+    foreach ($sample in $Subject) {
+        if (-not (Has-Property $sample 'repetition') -or -not (Has-Property $sample 'completionTokens') -or
+            -not (Test-ExactStreamCounter $sample.repetition) -or $sample.repetition -lt 1 -or $sample.repetition -gt $Expected -or
+            -not (Test-ExactStreamCounter $sample.completionTokens) -or $sample.completionTokens -lt 1 -or
+            -not $byRound.TryAdd([int]$sample.repetition, [int]$sample.completionTokens)) { return $notProven }
+    }
+    $mismatches = 0
+    foreach ($sample in $Peer) {
+        if (-not (Has-Property $sample 'repetition') -or -not (Has-Property $sample 'completionTokens') -or
+            -not (Test-ExactStreamCounter $sample.repetition) -or
+            -not (Test-ExactStreamCounter $sample.completionTokens) -or $sample.completionTokens -lt 1) { return $notProven }
+        $count = 0
+        if (-not $byRound.Remove([int]$sample.repetition, [ref]$count)) { return $notProven }
+        if ($count -ne $sample.completionTokens) { $mismatches++ }
+    }
+    if ($byRound.Count -ne 0) { return $notProven }
+    return @{ state = $(if ($mismatches -eq 0) { 'matched-token-count' } else { 'different-token-count' }); count = $mismatches }
+}
+
 $parsed = @($Cases | ForEach-Object { Parse-Case $_ })
 if (@($parsed.Name | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique).Count -ne $parsed.Count) { throw 'Case names must be unique.' }
 $parityEvidence = $null
@@ -725,7 +750,7 @@ $report['speedAssertion'] = [ordered]@{
     subjectProvider = if ([string]::IsNullOrWhiteSpace($AssertProvider)) { $null } else { $AssertProvider }
     allowedRegressionPercent = $TolerancePercent
     requiredVisibleLatencyGainPercent = $MinimumVisibleLatencyGainPercent
-    visibleLatencyWinRule = 'At least one paired median TTFT or median last-visible improvement must have a 95% bootstrap lower confidence bound at or above the required gain.'
+    visibleLatencyWinRule = 'Each paired round must have the same positive exact completion-token count. At least one paired median TTFT or median last-visible improvement must have a 95% bootstrap lower confidence bound at or above the required gain.'
     confidenceMethod = 'paired percentile bootstrap of median within-round relative improvement'
     bootstrapSamples = 4000
     result = if ([string]::IsNullOrWhiteSpace($AssertProvider)) { 'not-requested' } else { 'pending' }
@@ -863,6 +888,18 @@ if (-not [string]::IsNullOrWhiteSpace($AssertProvider)) {
                 $speedGateFailures.Add("Decode comparison with $name lacks exact non-reasoning token evidence.")
                 continue
             }
+            $workload = Measure-PairedCompletionWorkload $subject.runs $other.runs $Repetitions
+            if ($workload.state -ne 'matched-token-count') {
+                $report['speedAssertion'].speedAssertionEligible = $false
+                $speedGateFailures.Add("Output workload with ${name} is incomparable: paired completion-token counts are $($workload.state).")
+                $speedComparisons.Add([ordered]@{
+                    competitor = $name
+                    pairedCompletionWorkload = $workload
+                    subjectMinusCompetitorPercent = $null
+                    pairedMedianLatencyImprovement = $null
+                })
+                continue
+            }
             $metrics = @(
                 @{ Name = 'medianTtftMs'; Display = 'TTFT'; Direction = 'lower' },
                 @{ Name = 'p95TtftMs'; Display = 'p95 TTFT'; Direction = 'lower' },
@@ -917,6 +954,7 @@ if (-not [string]::IsNullOrWhiteSpace($AssertProvider)) {
             }
             $speedComparisons.Add([ordered]@{
                 competitor = $name
+                pairedCompletionWorkload = $workload
                 subjectMinusCompetitorPercent = $deltas
                 pairedMedianLatencyImprovement = $pairedLatencyConfidence
             })
@@ -933,10 +971,12 @@ $md = [System.Text.StringBuilder]::new()
 $null = $md.AppendLine('# Reference streaming benchmark')
 $null = $md.AppendLine()
 $null = $md.AppendLine("Model identity label: $ModelIdentity (caller-supplied; it is not proof of parity).")
-$null = $md.AppendLine("Parity attestation: $($parityEvidence.status); speed assertion eligible=$($parityEvidence.speedAssertionEligible). The manifest's artifact bytes are re-hashed locally, but provider-to-file loading and physical independence are not independently verified by this harness.")
+$null = $md.AppendLine("Parity attestation: $($parityEvidence.status); artifact parity eligible=$($parityEvidence.speedAssertionEligible). The manifest's artifact bytes are re-hashed locally, but provider-to-file loading and physical independence are not independently verified by this harness.")
 $null = $md.AppendLine("Speed assertion: $($report.speedAssertion.result); maximum regression=$($report.speedAssertion.allowedRegressionPercent)%; required visible-latency gain=$($report.speedAssertion.requiredVisibleLatencyGainPercent)%.")
 $null = $md.AppendLine("Visible-latency win rule: $($report.speedAssertion.visibleLatencyWinRule) The 20-round minimum is a floor, not a guarantee of statistical significance.")
 foreach ($comparison in $report.speedAssertion.comparisons) {
+    $null = $md.AppendLine("Paired completion workload vs $($comparison.competitor): $($comparison.pairedCompletionWorkload.state).")
+    if ($comparison.pairedCompletionWorkload.state -ne 'matched-token-count') { continue }
     $null = $md.AppendLine("Speed deltas vs $($comparison.competitor) (subject minus competitor, percent): $($comparison.subjectMinusCompetitorPercent | ConvertTo-Json -Compress).")
     $null = $md.AppendLine("Paired latency improvement confidence evidence: $($comparison.pairedMedianLatencyImprovement | ConvertTo-Json -Depth 5 -Compress).")
 }

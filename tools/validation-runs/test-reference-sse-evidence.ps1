@@ -6,7 +6,7 @@ $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw 'Reference benchmark did not parse.' }
-foreach ($name in @('Has-Property', 'Test-ExactStreamCounter', 'Assert-ParityJsonUniqueProperties',
+foreach ($name in @('Has-Property', 'Test-ExactStreamCounter', 'Measure-PairedCompletionWorkload', 'Assert-ParityJsonUniqueProperties',
                     'Assert-UnambiguousParityJson', 'Read-ReferenceSseEvidence', 'Build-ReferenceSample')) {
     $definition = $ast.Find({ param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -130,3 +130,37 @@ foreach ($entry in $identityCases.GetEnumerator()) {
         $null -eq $sample.completionTokensPerSecondEndToEnd -and $sample.output -ceq 'sample' -and
         $sample.inconclusiveReason -like 'provider response*') $entry.Key
 }
+
+# Exact token counts are one workload gate, not evidence that the answers were identical.
+function Make-LatencyRounds {
+    for ($i = 1; $i -le 20; $i++) {
+        [pscustomobject]@{ repetition = $i; completionTokens = 20 + $i }
+    }
+}
+$subject = @(Make-LatencyRounds)
+$peer = @(Make-LatencyRounds | Sort-Object repetition -Descending)
+$r = Measure-PairedCompletionWorkload $subject $peer 20
+Assert-Case ($r.state -ceq 'matched-token-count' -and $r.count -eq 0) 'match exact completion workload by round, not array order'
+$peer = @(Make-LatencyRounds)
+$peer[0].completionTokens = 2
+$r = Measure-PairedCompletionWorkload $subject $peer 20
+Assert-Case ($r.state -ceq 'different-token-count' -and $r.count -eq 1) 'shorter answer cannot win the latency assertion'
+$peer = @(Make-LatencyRounds)
+$peer[0].completionTokens, $peer[1].completionTokens = $peer[1].completionTokens, $peer[0].completionTokens
+$r = Measure-PairedCompletionWorkload $subject $peer 20
+Assert-Case ($r.state -ceq 'different-token-count' -and $r.count -eq 2) 'matching aggregate tokens cannot replace matched rounds'
+$peer = @(Make-LatencyRounds)
+$peer[1].repetition = 1
+Assert-Case ((Measure-PairedCompletionWorkload $subject $peer 20).state -ceq 'unconfirmed') 'duplicate round is not matched'
+Assert-Case ((Measure-PairedCompletionWorkload $subject $peer[0..18] 20).state -ceq 'unconfirmed') 'missing round is not matched'
+foreach ($invalid in @($null, '21', 0, 21.0)) {
+    $peer = @(Make-LatencyRounds)
+    $peer[0].completionTokens = $invalid
+    Assert-Case ((Measure-PairedCompletionWorkload $subject $peer 20).state -ceq 'unconfirmed') 'absent or non-positive exact token count is not matched'
+}
+$source = $ast.Extent.Text
+$resolvedPair = $source.IndexOf('$workload = Measure-PairedCompletionWorkload', [StringComparison]::Ordinal)
+$comparison = $source.IndexOf('$metrics = @(', [Math]::Max(0, $resolvedPair), [StringComparison]::Ordinal)
+$reject = $source.IndexOf('$speedGateFailures.Add("Output workload', [Math]::Max(0, $resolvedPair), [StringComparison]::Ordinal)
+Assert-Case ($resolvedPair -ge 0 -and $reject -gt $resolvedPair -and $comparison -gt $reject -and
+    $source.Substring($reject, $comparison - $reject).Contains('continue')) 'incomparable rounds never reach the performance assertion'
