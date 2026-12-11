@@ -47,6 +47,50 @@ function Test-IdleStampAfter($later, $earlier) {
     return ($null -ne $first -and $null -ne $second -and $second -gt $first)
 }
 
+function Get-SharedIdleTiming($armedStamp, $releaseStamp, [double]$observedSeconds) {
+    if (-not (Test-IdleStampAfter $releaseStamp $armedStamp) -or
+        -not [double]::IsFinite($observedSeconds) -or $observedSeconds -lt 0) {
+        return @{ state = 'unconfirmed'; seconds = $null }
+    }
+    $seconds = ((Get-IdleStampTicks $releaseStamp) - (Get-IdleStampTicks $armedStamp)) /
+        [double][TimeSpan]::TicksPerSecond
+    # Receipts are wall-clock observations. Require them to agree with the
+    # independent monotonic polling interval within bounded polling jitter.
+    if ([Math]::Abs($seconds - $observedSeconds) -gt 20) {
+        return @{ state = 'unconfirmed'; seconds = $seconds }
+    }
+    if ($seconds -lt 600 -and $observedSeconds -lt 590) {
+        return @{ state = 'early'; seconds = $seconds }
+    }
+    if ($seconds -lt 600 -or $observedSeconds -lt 590) {
+        return @{ state = 'unconfirmed'; seconds = $seconds }
+    }
+    return @{ state = 'confirmed'; seconds = $seconds }
+}
+
+function Select-NvidiaAdapterSample([string]$output, [int]$index) {
+    $observedIndices = [Collections.Generic.HashSet[int]]::new()
+    $observedUuids = [Collections.Generic.HashSet[guid]]::new()
+    $eligible = @()
+    foreach ($line in ($output -split '\r?\n' | Where-Object { $_.Trim() })) {
+        if ($line -cnotmatch '^\s*(\d{1,2})\s*,\s*GPU-([a-fA-F0-9-]{36})\s*,\s*(\d{1,6})\s*,\s*(\d{1,6})\s*$') {
+            throw 'Invalid GPU measurement.'
+        }
+        $gpuId = [guid]::Empty
+        $candidateIndex, $used, $total = [int]$Matches[1], [int]$Matches[3], [int]$Matches[4]
+        if (-not [guid]::TryParseExact($Matches[2], 'D', [ref]$gpuId) -or $gpuId -eq [guid]::Empty -or
+            -not $observedIndices.Add($candidateIndex) -or -not $observedUuids.Add($gpuId) -or
+            $used -lt 0 -or $total -le 0 -or $used -gt $total) {
+            throw 'Invalid or ambiguous GPU measurement.'
+        }
+        if ($index -lt 0 -or $index -eq $candidateIndex) {
+            $eligible += @{ identity = 'GPU-' + $gpuId.ToString('D'); used = $used; total = $total }
+        }
+    }
+    if ($eligible.Count -ne 1) { throw 'A unique NVIDIA adapter is required.' }
+    return $eligible[0]
+}
+
 function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $after) {
     # Total adapter VRAM, not memory attributed to the assistant or a specific process.
     if ($null -ne $before -and $before.state -ceq 'busy' -and
@@ -177,18 +221,7 @@ try {
             $output = $read.GetAwaiter().GetResult()
             if ($output.Length -gt 4096) { throw 'Unexpected NVIDIA response.' }
         } finally { $process.Dispose() }
-        $eligible = @()
-        foreach ($line in ($output -split '\r?\n' | Where-Object { $_.Trim() })) {
-            if ($line -notmatch '^\s*(\d{1,2})\s*,\s*(GPU-[a-fA-F0-9-]{36})\s*,\s*(\d{1,6})\s*,\s*(\d{1,6})\s*$') {
-                throw 'Invalid GPU measurement.'
-            }
-            if ($GpuIndex -ge 0 -and [int]$Matches[1] -ne $GpuIndex) { continue }
-            $used, $total = [int]$Matches[3], [int]$Matches[4]
-            if ($used -lt 0 -or $total -le 0 -or $used -gt $total) { throw 'Invalid GPU measurement.' }
-            $eligible += @{ identity = $Matches[2]; used = $used; total = $total }
-        }
-        if ($eligible.Count -ne 1) { throw 'A unique NVIDIA adapter is required.' }
-        return $eligible[0]
+        return (Select-NvidiaAdapterSample $output $GpuIndex)
     }
 
     $baselineAnchor = Read-IdleStatus
@@ -268,15 +301,20 @@ try {
     if (-not (Test-IdleStampAfter $state.atUtc $armedStamp)) {
         Complete-Observation 'NOT RUN' 'release-timestamp-unconfirmed' 2
     }
-    $elapsed = [int][Math]::Floor($seconds - $armedAt)
-    $sample = @{ baselineMib = $base; peakMib = $peak; observedIdleSeconds = $elapsed }
+    $elapsed = $seconds - $armedAt
+    $timing = Get-SharedIdleTiming $armedStamp $state.atUtc $elapsed
+    $sample = @{
+        baselineMib = $base; peakMib = $peak; observedIdleSeconds = [int][Math]::Floor($elapsed)
+        receiptIdleSeconds = $timing.seconds; vramScope = 'whole-adapter-only'; assistantProcessVram = 'NOT RUN'
+    }
     if ($state.assistantUnloaded -eq $false -or $state.cachedModelsReleased -eq $false -or $state.state -ceq 'failed') {
         Complete-Observation 'FAIL' 'core-did-not-confirm-both-releases' 1 $sample
     }
     if ($state.assistantUnloaded -ne $true -or $state.cachedModelsReleased -ne $true -or ($peak - $base) -lt 384) {
         Complete-Observation 'NOT RUN' 'no-provable-resident-assistant-and-vram-rise' 2 $sample
     }
-    if ($elapsed -lt 590) { Complete-Observation 'FAIL' 'release-observed-before-shared-timeout' 1 $sample }
+    if ($timing.state -ceq 'early') { Complete-Observation 'FAIL' 'release-observed-before-shared-timeout' 1 $sample }
+    if ($timing.state -cne 'confirmed') { Complete-Observation 'NOT RUN' 'shared-timeout-measurement-unconfirmed' 2 $sample }
     $releasedStamp = $state.atUtc
     $after = @(for ($i = 0; $i -lt 3; $i++) {
         $stateBefore = Read-IdleStatus

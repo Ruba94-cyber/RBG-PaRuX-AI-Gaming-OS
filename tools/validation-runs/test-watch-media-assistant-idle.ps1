@@ -6,7 +6,7 @@ $tokens = $null; $errors = $null
 $path = Join-Path $PSScriptRoot 'watch-media-assistant-idle.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Watcher syntax error: $errors" }
-foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-ObservedBusyPeak', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
+foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Get-ObservedBusyPeak', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -105,4 +105,52 @@ $memoryAt = $baseline.IndexOf('$gpu = Read-Vram', [StringComparison]::Ordinal)
 $afterAt = $baseline.IndexOf('Test-QuiescentBaselinePair $baselineAnchor $after', [StringComparison]::Ordinal)
 Check 'baseline loop brackets memory with one pinned quiescent phase' 1 ([int]($beforeAt -ge 0 -and
     $beforeAt -lt $memoryAt -and $memoryAt -lt $afterAt))
+function Check-Timing([string]$label, [string]$expected, $armed, $settled, [double]$observed) {
+    $result = Get-SharedIdleTiming $armed $settled $observed
+    Check $label 1 ([int]($result.state -ceq $expected))
+}
+Check-Timing 'the exact shared receipt timeout and bounded polling agree' confirmed $dt ($dt.AddSeconds(600)) 599
+Check-Timing 'pre-timeout receipt cannot pass in rounding' unconfirmed $dt ($dt.AddSeconds(600).AddTicks(-1)) 600
+Check-Timing 'both independent clocks show early release' early $dt ($dt.AddSeconds(588)) 587
+Check-Timing 'clock discontinuity is not early or settled evidence' unconfirmed $dt ($dt.AddSeconds(680)) 602
+Check-Timing 'a rapid observation cannot pass on receipt time alone' unconfirmed $dt ($dt.AddSeconds(600)) 589
+Check-Timing 'malformed release cannot time a cycle' unconfirmed $dt 'malformed' 602
+Check-Timing 'receipt duration may extend beyond the timeout and polling stays consistent' confirmed $dt ($dt.AddSeconds(623)) 627
+Check-Timing 'an absent monotonic duration cannot start a cycle' unconfirmed $dt ($dt.AddSeconds(600)) -1
+Check-Timing 'a nonfinite monotonic duration never confirms release' unconfirmed $dt ($dt.AddSeconds(600)) ([double]::NaN)
+Check-Timing 'same UTC stamps do not prove a shared timeout' unconfirmed $dt $dt 600
+$firstUuid = 'GPU-11111111-2222-3333-4444-ABCDEF012345'
+$firstNormalized = 'GPU-11111111-2222-3333-4444-abcdef012345'
+$otherUuid = 'GPU-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+$firstGpu = "0, $firstUuid, 900, 16000"
+$secondGpu = "1, $otherUuid, 47, 8000"
+$admitted = Select-NvidiaAdapterSample $firstGpu -1
+Check 'single adapter inventories admit valid canonical identity and counters' 1 ([int]($admitted.identity -ceq $firstNormalized -and
+    $admitted.used -eq 900 -and $admitted.total -eq 16000))
+$admitted = Select-NvidiaAdapterSample "$firstGpu`r`n$secondGpu`r`n" 1
+Check 'explicit index selects the one adapter in a valid multiple-adapter inventory' 1 ([int]($admitted.identity -ceq $otherUuid))
+function Check-AdapterRefusal([string]$label, [string]$inventory, [int]$index) {
+    $admitted = $true
+    try { $null = Select-NvidiaAdapterSample $inventory $index } catch { $admitted = $false }
+    Check $label 0 ([int]$admitted)
+}
+Check-AdapterRefusal 'duplicate physical UUID across indices refuses even explicit selection' "$firstGpu`n1, $firstNormalized, 900, 16000" 0
+Check-AdapterRefusal 'duplicate ordinal on another adapter refuses inventory' "$firstGpu`n$secondGpu`n1, GPU-aaaaaaaa-bbbb-cccc-dddd-111111111111, 47, 8000" 0
+Check-AdapterRefusal 'more than one adapter requires an explicit selection' "$firstGpu`n$secondGpu" -1
+Check-AdapterRefusal 'no matching ordinal is unconfirmed' $firstGpu 1
+Check-AdapterRefusal 'hyphen-filled UUID placeholder cannot identify hardware' '0, GPU-------------------------------------, 10, 16000' 0
+Check-AdapterRefusal 'all-zero UUID placeholder cannot identify hardware' '0, GPU-00000000-0000-0000-0000-000000000000, 10, 16000' 0
+Check-AdapterRefusal 'inconsistent counters on an unselected row make inventory ambiguous' "$firstGpu`n1, $otherUuid, 9000, 8000" 0
+$readVram = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Read-Vram'
+}, $true).Extent.Text
+Check 'native inventory always uses the same strict adapter selector' 1 ([int]($readVram.Contains('Select-NvidiaAdapterSample $output $GpuIndex')))
+$source = $ast.Extent.Text
+$timingGate = $source.IndexOf('shared-timeout-measurement-unconfirmed', [StringComparison]::Ordinal)
+$returnGate = $source.IndexOf('vram-did-not-return-to-baseline-tolerance', [StringComparison]::Ordinal)
+$acceptance = $source.IndexOf('shared-release-and-baseline-vram-observed', [StringComparison]::Ordinal)
+Check 'valid receipt timing and recovery are required before accepting adapter measurement' 1 ([int]($timingGate -ge 0 -and
+    $timingGate -lt $returnGate -and $returnGate -lt $acceptance))
+Check 'whole-adapter evidence does not assert assistant process VRAM recovery' 1 ([int]($source.Contains("assistantProcessVram = 'NOT RUN'")))
 Write-Output "Passed $count offline VRAM phase checks."

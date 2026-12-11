@@ -1,3 +1,8 @@
+## 2026-12-11 -- Bind passive VRAM acceptance to exact adapter and idle receipts
+
+The read-only watcher rejects duplicate ordinals or physical UUIDs before selecting an adapter and requires exact Core arm/release timestamps to agree with the independent monotonic interval around the shared timeout. Ambiguity is NOT RUN, not PASS; report scope is whole-adapter only, separate from assistant process VRAM. No unload behavior, polling authority or test thresholds for native memory recovery changed.
+75 offline PowerShell fixture and source checks passed, including 21 added tests. Seven directly compiled plan contracts passed. Physical NVIDIA/eGPU, native Windows, per-process VRAM and a real 4B retirement cycle: NOT RUN.
+
 ## 2026-12-11 -- Bind Corporate Portable inventory before extraction
 
 The opt-in exact-artifact acceptance harness matches the whole ZIP digest and source commit before checking the Corporate Lite Offline edition, required launch members and one-to-one inventory of canonical ordinary entries with declared lengths and SHA-256 syntax. Ambiguous inventories stop before extraction. This does not independently recompute per-entry digests, execute dependencies, verify signatures or certify runtime isolation; unbound diagnostics are unchanged.
