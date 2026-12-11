@@ -24,10 +24,11 @@ public sealed class CSharpRecordParameterDeclarationTests
         ];
         var rows = CSharpDeclarationIndex.TryRead(source)!;
         Assert.Equal(new[] { "Invoice", "Receipt", "Ordinary", "Explicit", "Property", "Counter",
-                "Invoice.CustomerId", "Invoice.event", "Receipt.CustomerId" }, rows.Select(row => row.Name));
-        Assert.Equal(new[] { 3, 4, 5 }, rows.TakeLast(3).Select(row => row.LineNumber));
+                "Invoice.CustomerId", "Invoice.event", "Receipt.CustomerId", "primary parameter Ordinary.noRecordParameter" },
+            rows.Select(row => row.Name));
+        Assert.Equal(new[] { 3, 4, 5 }, rows.Skip(6).Take(3).Select(row => row.LineNumber));
         Assert.Equal(new[] { "Invoice.CustomerId", "Invoice.@event", "Receipt.CustomerId" },
-            rows.TakeLast(3).Select(row => row.Signature));
+            rows.Skip(6).Take(3).Select(row => row.Signature));
     }
 
     [Fact]

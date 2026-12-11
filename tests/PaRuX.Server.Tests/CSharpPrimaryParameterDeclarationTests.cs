@@ -1,0 +1,144 @@
+using Microsoft.Data.Sqlite;
+using PaRuX.Contracts;
+using PaRuX.Intelligence;
+using PaRuX.Server.ContextGraph;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class CSharpPrimaryParameterDeclarationTests
+{
+    [Fact]
+    public void Primary_parameters_use_exact_tokens_namespace_nested_scope_and_type_arity()
+    {
+        var source = new[] {
+            "namespace Product;",
+            "class Client<T> {",
+            "    public class @event<U, V>(",
+            "        [Marker] string",
+            "        @namespace = defaultValue) { }",
+            "    public readonly struct @event(string @namespace) { }",
+            "}"
+        };
+        var rows = CSharpDeclarationIndex.TryRead(source)!;
+        var parameters = rows.Where(row => row.Name.StartsWith("primary parameter ", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(new[] {
+            ("primary parameter Product.Client<>.event<,>.namespace", "primary parameter Product.Client<>.@event<,>.@namespace", 5),
+            ("primary parameter Product.Client<>.event.namespace", "primary parameter Product.Client<>.@event.@namespace", 6)
+        }, parameters);
+        Assert.DoesNotContain(parameters, row => row.Signature.Contains("defaultValue") || row.Signature.Contains("Marker"));
+    }
+
+    [Fact]
+    public void Method_and_ordinary_constructor_parameters_are_not_primary_parameters()
+    {
+        var rows = CSharpDeclarationIndex.TryRead([
+            "namespace Demo {",
+            "class Worker(string primary) {",
+            "    Worker() : this(\"x\") { }",
+            "    void Read(int ordinary) { }",
+            "}",
+            "record State(int positional);",
+            "}"
+        ])!;
+        Assert.Contains(rows, row => row.Name == "State.positional");
+        var primary = Assert.Single(rows, row => row.Name.StartsWith("primary parameter ", StringComparison.Ordinal));
+        Assert.Equal(("primary parameter Demo.Worker.primary", "primary parameter Demo.Worker.primary", 2), primary);
+    }
+
+    [Fact]
+    public void Ambiguous_bindings_and_incomplete_syntax_do_not_create_navigable_parameters()
+    {
+        var repeated = CSharpDeclarationIndex.TryRead([
+            "partial class Worker<T>(int supplied) { }",
+            "partial class Worker<U>(int @supplied) { }",
+            "class Worker<T, U>(int supplied) { }"
+        ])!;
+        var primary = Assert.Single(repeated, row => row.Name.StartsWith("primary parameter ", StringComparison.Ordinal));
+        Assert.Equal(("primary parameter Worker<,>.supplied", "primary parameter Worker<,>.supplied", 3), primary);
+        Assert.Null(CSharpDeclarationIndex.TryRead(["class Worker(int ) {}"]));
+    }
+
+    [Fact]
+    public void New_parameter_rows_never_displace_the_existing_declaration_budget()
+    {
+        var source = new[] { "namespace Fixture {", "using Optional = Fixture.Member;", "class Worker(int primary) {" }
+            .Concat(Enumerable.Range(0, 1022).Select(n => $"public int Value{n};")).Concat(["}", "}"]).ToArray();
+        var rows = CSharpDeclarationIndex.TryRead(source)!;
+        Assert.Equal(1024, rows.Count);
+        Assert.Equal("namespace Fixture", rows[^1].Name);
+        Assert.DoesNotContain(rows, row => row.Name.StartsWith("primary parameter ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Overflow_refuses_all_supplemental_parameters_without_trusting_a_partial_scan()
+    {
+        string source = "class Worker(" + string.Join(",",
+            Enumerable.Range(0, 1025).Select(n => $"int Parameter{n}")) + ") { }";
+        var rows = CSharpDeclarationIndex.TryRead([source])!;
+        Assert.Equal("Worker", Assert.Single(rows).Name);
+    }
+
+    [Fact]
+    public void Reopened_repository_adds_primary_constructor_parameter_without_replacing_owner_links()
+    {
+        var temp = Directory.CreateTempSubdirectory("parux-csharp-primary-");
+        try
+        {
+            string root = temp.CreateSubdirectory(".parux-agents").CreateSubdirectory("repo").FullName;
+            Assert.False(AgentWorktreeGitTrust.IsTrustedGitWorkingDirectory(root, out _));
+            const string file = "Fixture.cs";
+            const string parameterName = "primary parameter Worker.PaintOptions";
+            File.WriteAllText(Path.Combine(root, file), """
+                class Worker(
+                    int
+                    PaintOptions) { }
+                """);
+            const string otherFile = "Unchanged.cpp";
+            File.WriteAllText(Path.Combine(root, otherFile), "int unaffected() { return 1; }");
+            string state = temp.CreateSubdirectory("state").FullName;
+            var graph = new ContextGraphStore(state);
+            var projector = new RepoIndexService(graph);
+            var index = new SemanticIndexV2Service(state, projector);
+            index.Register(new RegisterSemanticRepositoryRequest { Alias = "repo", RepositoryRoot = root });
+            var request = new SemanticIndexSyncRequest { Aliases = new() { "repo" } };
+            index.Sync(request);
+            index.Sync(request);
+
+            var existingFile = Assert.Single(graph.ListEntities("file"), item => item.Name == file);
+            var existingType = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Worker");
+            var existingOtherFile = Assert.Single(graph.ListEntities("file"), item => item.Name == otherFile);
+            var ownerNote = graph.CreateEntity(new CreateContextEntityRequest
+                { EntityType = "note", Name = "Fixture note", Source = "owner" });
+            var ownerLink = graph.CreateRelation(new CreateContextRelationRequest
+                { FromEntityId = ownerNote.Id, ToEntityId = existingType.Id, RelationType = "USES", Source = "owner" });
+            Assert.True(graph.DeleteEntity(Assert.Single(graph.ListEntities("symbol"), row => row.Name == parameterName).Id));
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE semantic_csharp_projection SET epoch=9 WHERE alias='repo'";
+            Assert.Equal(1, command.ExecuteNonQuery());
+
+            var projected = new List<string>();
+            projector.AfterFileProjectedForTest = projected.Add;
+            var reopened = new SemanticIndexV2Service(state, projector);
+            var result = Assert.Single(reopened.Sync(request).Repositories);
+            Assert.False(result.FullRebuild);
+            Assert.Equal(0, result.ChangedFiles);
+            Assert.Equal(new[] { file }, projected);
+            Assert.Equal(existingFile.Id, Assert.Single(graph.ListEntities("file"), row => row.Name == file).Id);
+            Assert.Equal(existingType.Id, Assert.Single(graph.ListEntities("symbol"), row => row.Name == "Worker").Id);
+            Assert.Equal(existingOtherFile.Id, Assert.Single(graph.ListEntities("file"), row => row.Name == otherFile).Id);
+            Assert.Contains(graph.GetNeighborhood(ownerNote.Id)!.OutgoingRelations, relation => relation.Id == ownerLink.Id);
+            var search = reopened.Search(new SemanticIndexSearchRequest { Query = "PaintOptions", Aliases = new() { "repo" } });
+            var location = Assert.Single(search.SymbolLocations, row => row.LineNumber == 3);
+            Assert.Equal(file, location.RelativePath);
+            Assert.Contains(parameterName, search.RelevantSymbols[location.Rank]);
+            projected.Clear();
+            reopened.Sync(request);
+            Assert.Empty(projected);
+        }
+        finally { temp.Delete(true); }
+    }
+}

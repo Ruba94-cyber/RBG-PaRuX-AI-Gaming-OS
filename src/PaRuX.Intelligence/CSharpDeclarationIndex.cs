@@ -38,6 +38,8 @@ public static class CSharpDeclarationIndex
         List<DestructorDeclarationSyntax>? finalizers = null;
         List<BaseNamespaceDeclarationSyntax>? namespaces = null;
         List<UsingDirectiveSyntax>? usingAliases = null;
+        List<(TypeDeclarationSyntax Owner, SyntaxToken Parameter)>? primaryParameters = null;
+        bool primaryParametersOverflow = false;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -104,6 +106,23 @@ public static class CSharpDeclarationIndex
                     if (!record.Identifier.IsMissing && !parameter.Identifier.IsMissing
                         && record.Identifier.Span.Length + 1 + parameter.Identifier.Span.Length <= MaxSignatureCharacters)
                         (recordParameters ??= new()).Add((record.Identifier, parameter.Identifier));
+                }
+            }
+
+            if (!primaryParametersOverflow
+                && declaration is TypeDeclarationSyntax { ParameterList: { } parametersList } primaryType
+                && primaryType is (ClassDeclarationSyntax or StructDeclarationSyntax))
+            {
+                foreach (ParameterSyntax parameter in parametersList.Parameters)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if ((primaryParameters?.Count ?? 0) == MaxDeclarations)
+                    {
+                        primaryParametersOverflow = true;
+                        break;
+                    }
+                    if (!parameter.Identifier.IsMissing)
+                        (primaryParameters ??= new()).Add((primaryType, parameter.Identifier));
                 }
             }
 
@@ -282,6 +301,30 @@ public static class CSharpDeclarationIndex
                 Add(identifier, prefix + displayName, prefix + canonicalName);
             }
         }
+        if (result.Count < MaxDeclarations && !primaryParametersOverflow && primaryParameters is not null)
+        {
+            const string prefix = "primary parameter ";
+            var locations = new List<(SyntaxToken Parameter, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var (owner, parameter) in primaryParameters)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int remaining = MaxSignatureCharacters - prefix.Length - parameter.Span.Length - 1;
+                if (remaining <= 0 || !TryReadPrimaryOwner(owner, remaining, out var type)) continue;
+                string name = prefix + type.Name + "." + parameter.ValueText;
+                string label = prefix + type.Label + "." + parameter.Text;
+                if (name.Length > MaxSignatureCharacters || label.Length > MaxSignatureCharacters) continue;
+                locations.Add((parameter, name, label));
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+            }
+            foreach (var (parameter, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                // This is a declared parameter, not a field, property or CALLS candidate.
+                if (counts[name] == 1) Add(parameter, label, name);
+            }
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
@@ -313,6 +356,32 @@ public static class CSharpDeclarationIndex
         string value = string.Join('.', values);
         if (label.Length == 0 || value.Length == 0 || label.Length > limit || value.Length > limit) return false;
         names = (value, label);
+        return true;
+    }
+
+    private static bool TryReadPrimaryOwner(
+        TypeDeclarationSyntax type, int limit, out (string Name, string Label) names)
+    {
+        names = default;
+        var parts = new Stack<(string Name, string Label)>();
+        SyntaxNode? scope = type;
+        for (; scope is TypeDeclarationSyntax owner; scope = scope.Parent)
+        {
+            int arity = owner.TypeParameterList?.Parameters.Count ?? 0;
+            if (parts.Count == 24 || owner.Identifier.IsMissing || owner.Identifier.Span.Length > limit
+                || arity >= limit) return false;
+            string suffix = arity == 0 ? "" : "<" + new string(',', arity - 1) + ">";
+            parts.Push((owner.Identifier.ValueText + suffix, owner.Identifier.Text + suffix));
+        }
+        if (scope is BaseNamespaceDeclarationSyntax ns)
+        {
+            if (!TryReadNamespaceNames(ns, limit, out var qualifiedNamespace)) return false;
+            parts.Push(qualifiedNamespace);
+        }
+        string name = string.Join('.', parts.Select(part => part.Name));
+        string label = string.Join('.', parts.Select(part => part.Label));
+        if (name.Length == 0 || label.Length == 0 || name.Length > limit || label.Length > limit) return false;
+        names = (name, label);
         return true;
     }
 

@@ -1,3 +1,8 @@
+## 2026-12-11 -- Add exact C# primary-constructor parameter locations
+
+The source index can navigate to class and struct primary-constructor parameter identifiers, preserving escaped display labels and disambiguating namespace, nested type and generic arity. These are parameter declarations, not inferred fields or calls. Defaults and attributes are not indexed in those supplemental rows. Warm SQLite projection retains existing file and symbol identities and owner edges; unrelated languages are unchanged.
+37 direct Roslyn and SQLite cases passed (six added). One existing JavaScript migration case was NOT RUN because Acornima was not available to the direct runner. Three syntax checks and seven directly compiled plan contracts passed. Native editor/LSP and the Windows 50,000-file benchmark: NOT RUN.
+
 ## 2026-12-11 -- Distinguish unavailable dedicated VRAM usage from measured zero
 
 Runtime Manager now says when no trustworthy dedicated-VRAM usage sample is available for a detected eligible dedicated accelerator. A valid zero remains an explicit observation. A bad current sample cannot borrow nested legacy data; shared-memory, CPU and incomplete inventory keep their separate states. This does not start a probe, select an adapter, change routing or attest model allocations.
