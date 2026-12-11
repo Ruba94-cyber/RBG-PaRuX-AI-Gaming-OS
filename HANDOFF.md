@@ -1,3 +1,8 @@
+## 2026-12-11 -- Add an open-only filter to published coding findings
+
+The coding review card can now hide settled findings without changing the saved review. It can combine open-only and the existing file filter across all pages; toggling resets pagination, while a review-only refresh retains the choice for the same card. Apply, Undo, file access and findings state are untouched.
+Nineteen directly compiled paging, open/file filter and review-refresh checks, three source syntax parses and seven directly compiled plan contracts passed. Native WinUI, screen-reader focus and editor integration: NOT RUN.
+
 ## 2026-12-11 -- Reject competing external token reports outside the terminal envelope
 
 An external response with explicit usage on a non-terminal frame can no longer attach later terminal counts to the reply. A null placeholder remains compatible and does not consume the one exact report. Visible text, errors, provider routing and tool behavior are unchanged.

@@ -905,6 +905,7 @@ namespace PaRuX.Views
         {
             internal string TaskId { get; } = taskId;
             internal int FindingsPage { get; set; }
+            internal bool FindingsOpenOnly { get; set; }
             internal string FindingsFileFilter { get; set; } = string.Empty;
             internal TextBox? FindingsFileFilterControl { get; set; }
         }
@@ -948,7 +949,11 @@ namespace PaRuX.Views
             if (status.Findings is { Count: > 0 })
             {
                 var allPages = new CodingReviewFindingPages(status.Findings.Where(finding => finding != null));
-                var pages = allPages.FilterByFile(region.FindingsFileFilter);
+                CodingReviewFindingPages? openPages = null;
+                CodingReviewFindingPages CurrentPages() =>
+                    (region.FindingsOpenOnly ? openPages ??= allPages.OnlyOpen() : allPages)
+                        .FilterByFile(region.FindingsFileFilter);
+                var pages = CurrentPages();
                 var findingsStack = new StackPanel { Spacing = 2, Margin = new Thickness(0, 4, 0, 4) };
                 findingsStack.Children.Add(new TextBlock
                 {
@@ -969,6 +974,12 @@ namespace PaRuX.Views
                 var filters = new StackPanel { Spacing = 2 };
                 filters.Children.Add(filter);
                 filters.Children.Add(reset);
+                var openOnly = AutoId(new CheckBox
+                {
+                    Content = T("Open findings only", "Solo risultati aperti"),
+                    IsChecked = region.FindingsOpenOnly
+                }, "CodingTask_Findings_OpenOnly");
+                filters.Children.Add(openOnly);
                 findingsStack.Children.Add(filters);
 
                 int page = pages.ClampPage(region.FindingsPage);
@@ -1007,9 +1018,9 @@ namespace PaRuX.Views
                     }
 
                     int offset = page * CodingReviewFindingPages.PageSize;
-                    bool filtered = !string.IsNullOrWhiteSpace(region.FindingsFileFilter);
+                    bool filtered = region.FindingsOpenOnly || !string.IsNullOrWhiteSpace(region.FindingsFileFilter);
                     range.Text = visible.Count == 0
-                        ? filtered ? T("No findings match this file filter.", "Nessun risultato corrisponde al filtro file.")
+                        ? filtered ? T("No findings match these filters.", "Nessun risultato corrisponde ai filtri.")
                             : T("No findings can be displayed.", "Nessun risultato visualizzabile.")
                         : T("Showing ", "Risultati ") + (offset + 1) + "–" + (offset + visible.Count)
                             + T(" of ", " di ") + pages.Total
@@ -1026,10 +1037,16 @@ namespace PaRuX.Views
                 filter.TextChanged += (_, _) =>
                 {
                     region.FindingsFileFilter = filter.Text;
-                    pages = allPages.FilterByFile(region.FindingsFileFilter);
+                    ApplyFindingFilters();
+                };
+                void ApplyFindingFilters()
+                {
+                    pages = CurrentPages();
                     page = 0;
                     RenderFindingPage();
-                };
+                }
+                openOnly.Checked += (_, _) => { region.FindingsOpenOnly = true; ApplyFindingFilters(); };
+                openOnly.Unchecked += (_, _) => { region.FindingsOpenOnly = false; ApplyFindingFilters(); };
                 reset.Click += (_, _) =>
                 {
                     filter.Text = string.Empty;

@@ -80,6 +80,42 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
+        public void Open_only_is_an_independent_read_only_filter_and_preserves_task_order()
+        {
+            var entries = Enumerable.Range(0, 68).Select(i => Finding(i, i % 2 == 0 ? "fixed" : "open")).ToArray();
+            entries[65].File = @"src\target.cs";
+            entries[64].File = "src/target.cs";
+            entries[66].State = "accepted";
+            entries[66].File = "src/target.cs";
+            entries[1].File = "src/target.cs";
+
+            var all = new CodingReviewFindingPages(entries);
+            var open = all.OnlyOpen();
+            Assert.Equal(34, open.Total);
+            Assert.Equal(2, open.PageCount);
+            Assert.Equal(new[] { "61", "63", "65", "67" }, open.GetPage(1).Select(item => item.Id));
+            Assert.Equal(new[] { "1", "65" }, open.FilterByFile("SRC/target").GetPage(0).Select(item => item.Id));
+            Assert.Equal(4, all.FilterByFile("SRC/target").Total);
+            Assert.Equal(68, all.Total);
+            Assert.Equal("fixed", entries[64].State);
+            Assert.Same(open, open.OnlyOpen());
+        }
+
+        [Theory]
+        [InlineData("accepted")]
+        [InlineData("rejected")]
+        [InlineData("fixed")]
+        [InlineData("unknown")]
+        public void No_open_state_means_one_empty_page_not_a_mutated_finding(string state)
+        {
+            var all = new CodingReviewFindingPages(new[] { Finding(1, state) });
+            var open = all.OnlyOpen();
+            Assert.Equal(1, open.PageCount);
+            Assert.Empty(open.GetPage(0));
+            Assert.Equal(state, Assert.Single(all.GetPage(0)).State);
+        }
+
+        [Fact]
         public void Review_only_publish_or_clear_refreshes_without_replacing_the_whole_card()
         {
             var empty = CodingReviewCardObservation.Capture("running|agent", null);

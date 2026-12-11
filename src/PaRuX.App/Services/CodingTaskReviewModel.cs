@@ -57,6 +57,9 @@ namespace PaRuX.Services
                 && path.Replace('\\', '/').Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray());
         }
 
+        internal CodingReviewFindingPages OnlyOpen() => OpenCount == Total
+            ? this : new CodingReviewFindingPages(_ordered.AsSpan(0, OpenCount).ToArray());
+
         // Stable ordering within a state preserves the original review timeline.
         private static int Priority(string? state) => state switch { "open" => 0, "accepted" => 1, _ => 2 };
 
