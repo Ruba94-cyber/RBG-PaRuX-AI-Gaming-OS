@@ -77,6 +77,25 @@ public sealed class MediaDiscoverTransferTests
     }
 
     [Fact]
+    public void Settings_recommendation_reports_the_verified_download_but_never_selects_by_basename()
+    {
+        const string relativePath = "src/PaRuX.App/Views/SettingsView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relativePath))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relativePath));
+        int start = source.IndexOf("private async Task RefreshRecommendedCheckpointsAsync()", StringComparison.Ordinal);
+        int end = source.IndexOf("private static bool PathsMatch(", start, StringComparison.Ordinal);
+        string flow = source[start..end];
+        Assert.Contains("Download checkpoint", flow, StringComparison.Ordinal);
+        Assert.Contains("reviewed.MatchesVerifiedTransfer(id, status)", flow, StringComparison.Ordinal);
+        Assert.Contains("no checkpoint was selected here", flow, StringComparison.Ordinal);
+        Assert.DoesNotContain("ActivateAsync", flow, StringComparison.Ordinal);
+        Assert.DoesNotContain("SetCheckpointAsync", flow, StringComparison.Ordinal);
+        Assert.DoesNotContain("InstallForAutomaticAsync", flow, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Exact_active_job_is_actionable_but_new_snapshot_cannot_reuse_old_button()
     {
         var original = Job("paused");

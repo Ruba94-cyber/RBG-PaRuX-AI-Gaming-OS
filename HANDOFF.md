@@ -1,3 +1,8 @@
+## 2026-12-11 -- Keep a recommended media download separate from model selection
+
+This commit (base `3f54db9`) changes the Settings recommendation action to download only. A matching historical receipt can confirm the transfer, but cannot select whatever file currently has that basename. The existing managed placement, explicit manual selection and guided setup remain unchanged.
+Twenty-two named receipt, Discover and Settings wiring cases, four C# syntax parses and seven plan contracts passed. Actual transfer, checkpoint choice, activation and WinUI: NOT RUN.
+
 ## 2026-12-11 -- Edit one panel text field without leaving comic discussion
 
 This commit (base `811ba13`) lets the active local discussion save one literal caption or image-description revision, under the same owner/draft/pin fence. The discussion follows only the verified saved child. Unrelated chat actions stay blocked and no renderer or text inference is needed.

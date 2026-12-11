@@ -747,7 +747,7 @@ public sealed class RecommendedCheckpoint
     /// <summary>Checks the completed transfer receipt against the exact review. It does not re-open the file.</summary>
     public bool MatchesVerifiedTransfer(string downloadId, ModelDownloadStatus status) =>
         !string.IsNullOrWhiteSpace(downloadId) && status.Id == downloadId
-        && EstimatedSizeBytes > 0 && status.BytesDownloaded == EstimatedSizeBytes
+        && EstimatedSizeBytes > 0 && status.BytesDownloaded == EstimatedSizeBytes && status.TotalBytes == EstimatedSizeBytes
         && status.Status == "completed" && status.VerificationStatus == "verified" && status.ErrorDetail is null
         && string.Equals(status.FileName, FileName, StringComparison.Ordinal)
         && ModelRevisionIdentity.IsValid(Revision) && string.Equals(status.Revision, Revision, StringComparison.OrdinalIgnoreCase)

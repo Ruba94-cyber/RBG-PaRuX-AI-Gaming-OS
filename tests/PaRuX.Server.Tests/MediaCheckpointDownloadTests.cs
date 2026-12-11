@@ -91,10 +91,11 @@ public sealed class MediaCheckpointDownloadTests : IDisposable
     [InlineData("file")]
     [InlineData("revision")]
     [InlineData("length")]
+    [InlineData("total")]
     [InlineData("digest")]
     [InlineData("unverified")]
     [InlineData("placement")]
-    public void Recommendation_activation_requires_the_same_verified_transfer(string? mismatch)
+    public void Recommendation_receipt_requires_the_same_verified_transfer(string? mismatch)
     {
         var reviewed = new RecommendedCheckpoint
         {
@@ -104,7 +105,7 @@ public sealed class MediaCheckpointDownloadTests : IDisposable
         var status = new ModelDownloadStatus
         {
             Id = "reviewed-job", FileName = reviewed.FileName, Status = "completed",
-            VerificationStatus = "verified", BytesDownloaded = reviewed.EstimatedSizeBytes,
+            VerificationStatus = "verified", BytesDownloaded = reviewed.EstimatedSizeBytes, TotalBytes = reviewed.EstimatedSizeBytes,
             Revision = reviewed.Revision, Sha256 = reviewed.Sha256
         };
         switch (mismatch)
@@ -113,6 +114,7 @@ public sealed class MediaCheckpointDownloadTests : IDisposable
             case "file": status.FileName = "another.safetensors"; break;
             case "revision": status.Revision = new string('c', 40); break;
             case "length": status.BytesDownloaded++; break;
+            case "total": status.TotalBytes++; break;
             case "digest": status.Sha256 = new string('d', 64); break;
             case "unverified": status.VerificationStatus = "unavailable"; break;
             case "placement": status.ErrorDetail = new MediaDependencyError { Reason = "checkpoint_destination_identity_unverified" }; break;

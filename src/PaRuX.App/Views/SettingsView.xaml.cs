@@ -2068,11 +2068,8 @@ namespace PaRuX.Views
             }
         }
 
-        /// <summary>Renders RecommendedCheckpointsService's curated list, grouped implicitly by
-        /// falling in Type order (image/video/edit) since the server returns it that way. Each
-        /// entry's "Download" button reuses the exact same ModelDownloadClient/download-progress
-        /// row as the GGUF recommended-models list, then activates it (moves into ComfyUI's
-        /// diffusion_models folder + assigns it to the type) once the transfer completes.</summary>
+        /// <summary>Offers publisher-pinned downloads. A transfer receipt is historical evidence,
+        /// not authority to switch the currently selected checkpoint by filename.</summary>
         private async Task RefreshRecommendedCheckpointsAsync()
         {
             if (RecommendedCheckpointsList == null) return;
@@ -2102,7 +2099,7 @@ namespace PaRuX.Views
 
                     string capturedType = rec.Type, capturedFile = rec.FileName, capturedUrl = rec.DownloadUrl, capturedRepo = rec.HuggingFaceRepoId;
                     long capturedSize = rec.EstimatedSizeBytes;
-                    var downloadButton = new Button { Content = T("Download and activate", "Scarica e attiva") };
+                    var downloadButton = new Button { Content = T("Download checkpoint", "Scarica checkpoint") };
                     downloadButton.Click += async (s, e2) =>
                     {
                         downloadButton.IsEnabled = false;
@@ -2131,7 +2128,7 @@ namespace PaRuX.Views
                                 downloadButton.IsEnabled = true;
                                 return;
                             }
-                            if (started != null) _ = PollAndActivateCheckpointDownloadAsync(started.Id, capturedType, rec);
+                            if (started != null) _ = PollRecommendedCheckpointDownloadAsync(started.Id, rec);
                         }
                         catch (Exception ex)
                         {
@@ -2159,13 +2156,9 @@ namespace PaRuX.Views
             }
         }
 
-        /// <summary>Same progress-row shape as PollModelDownloadAsync, plus the extra activate step
-        /// once the transfer finishes - moving the file into ComfyUI's diffusion_models folder and
-        /// assigning it to Type is what actually makes it usable, matching what SetMediaCheckpointAsync
-        /// does for a file that was already sitting in that folder.</summary>
-        private async Task PollAndActivateCheckpointDownloadAsync(string id, string type, RecommendedCheckpoint reviewed)
+        /// <summary>Reports only the exact reviewed transfer; selection remains a separate action.</summary>
+        private async Task PollRecommendedCheckpointDownloadAsync(string id, RecommendedCheckpoint reviewed)
         {
-            string fileName = reviewed.FileName;
             var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2191,28 +2184,12 @@ namespace PaRuX.Views
                 label.Text += "  ⚠ Checksum mismatch - this file may be corrupt, re-download it";
             _ = RefreshModelBudgetAsync();
 
-            if (status.Status == "completed")
-            {
-                if (status.ErrorDetail is not null) return;
-                if (!reviewed.MatchesVerifiedTransfer(id, status))
-                {
-                    label.Text += T(" · Not activated: the transfer did not verify the reviewed checkpoint.",
-                        " · Non attivato: il trasferimento non ha verificato il checkpoint esaminato.");
-                    return;
-                }
-                label.Text += T(" · activating…", " · attivazione…");
-                try
-                {
-                    await MediaCheckpointsClient.Current.ActivateAsync(type, fileName, CancellationToken.None);
-                    label.Text = fileName + T("  ·  activated for ", "  ·  attivato per ") + type;
-                    await RefreshMediaCheckpointsAsync();
-                }
-                catch (Exception ex)
-                {
-                    Log.Write("ActivateAsync failed: " + ex.Message);
-                    label.Text += "  (activation failed: " + ex.Message + ")";
-                }
-            }
+            if (status.Status != "completed" || status.ErrorDetail is not null) return;
+            label.Text += reviewed.MatchesVerifiedTransfer(id, status)
+                ? T(" · Verified download. Check available checkpoints in Create; no checkpoint was selected here.",
+                    " · Download verificato. Controlla i checkpoint disponibili in Crea; qui non è stato selezionato alcun checkpoint.")
+                : T(" · This transfer did not verify the reviewed checkpoint.",
+                    " · Il trasferimento non ha verificato il checkpoint esaminato.");
         }
 
         private static bool PathsMatch(string a, string b)
