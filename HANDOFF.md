@@ -1,3 +1,8 @@
+## 2026-12-11 -- Refuse contradictory vLLM tokenizer receipts
+
+The existing opt-in loopback plain-chat preflight now treats an application error or contradictory reported model as an unknown token count. Exact token-ID-only responses remain supported, and the same configured endpoint/model and cancellation fences still apply. No extra request, credential handling, estimation, inference or routing policy was added.
+All 19 direct JSON checks passed (13 passed and six failed with the prior extraction), covering optional metadata, duplicate keys, bounds, integer shape and cancellation. Three C# syntax checks and seven directly compiled plan contracts passed. Real vLLM inference, network and Windows preflight: NOT RUN.
+
 ## 2026-12-11 -- Audit Corporate Chat Code decisions without content
 
 The exact owner approval and denial POSTs now contribute fixed Corporate audit events, classified as Access in the redacted history. The event records a pseudonymous actor and HTTP outcome, not the action ID, source, request data, credentials or evidence that code ran. Read-only and unreviewed routes stay excluded; authentication, authorization and sandbox controls are unchanged.

@@ -530,15 +530,9 @@ public sealed class OpenAiCompatibleProviderService
                     length += read;
                 }
                 if (length > MaxRenderResponseBytes) return null;
-                using JsonDocument document = JsonDocument.Parse(rented.AsMemory(0, length),
-                    new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
-                JsonElement root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("token_ids", out var ids)
-                    || ids.ValueKind != JsonValueKind.Array || ids.GetArrayLength() is 0 or > 131_072) return null;
-                foreach (JsonElement id in ids.EnumerateArray())
-                    if (id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out int value) || value < 0) return null;
+                int? count = VllmRenderedPromptCount.TryRead(rented.AsMemory(0, length), target.Model, token);
                 token.ThrowIfCancellationRequested();
-                return IsVllmTargetCurrent(target) ? ids.GetArrayLength() : null;
+                return count.HasValue && IsVllmTargetCurrent(target) ? count : null;
             }
             finally
             {
