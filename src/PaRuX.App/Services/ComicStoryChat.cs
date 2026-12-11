@@ -5,7 +5,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false);
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None);
 
 internal enum ComicDiscussionControl { None, Enter, Exit }
 
@@ -30,6 +30,43 @@ internal static class ComicStoryChat
     internal static ComicStoryCommand? Parse(string text)
     {
         text = text.Trim();
+        foreach (var (prefix, field, words) in new[]
+        {
+            ("Cambia la descrizione della vignetta ", ComicPanelField.ImagePrompt, Italian),
+            ("Cambia la didascalia della vignetta ", ComicPanelField.Caption, Italian),
+            ("Change comic panel ", ComicPanelField.None, English)
+        })
+        {
+            if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (text.Length > 700)
+                return new(string.Empty, 0, false, false, EditPanelField: field == ComicPanelField.None ? ComicPanelField.Caption : field);
+            int colon = text.IndexOf(':', prefix.Length);
+            if (colon < 0) return new(string.Empty, 0, false, false, EditPanelField: field == ComicPanelField.None ? ComicPanelField.Caption : field);
+            string target = text[prefix.Length..colon].Trim();
+            ComicPanelField selected = field;
+            if (selected == ComicPanelField.None)
+            {
+                const string caption = " caption", description = " image description";
+                if (target.EndsWith(caption, StringComparison.OrdinalIgnoreCase))
+                {
+                    target = target[..^caption.Length];
+                    selected = ComicPanelField.Caption;
+                }
+                else if (target.EndsWith(description, StringComparison.OrdinalIgnoreCase))
+                {
+                    target = target[..^description.Length];
+                    selected = ComicPanelField.ImagePrompt;
+                }
+                else return new(string.Empty, 0, false, false, EditPanelField: ComicPanelField.Caption);
+            }
+
+            if (!int.TryParse(target, NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal))
+                ordinal = Array.IndexOf(words, target.ToLowerInvariant()) + 1;
+            string value = text[(colon + 1)..].Trim();
+            return new(value, ordinal, false, ordinal is >= 1 and <= ComicStoryDraft.MaximumPanels
+                && ComicStoryDraft.ValidLine(value, ComicStoryDraft.PanelFieldLimit(selected)), EditPanelField: selected);
+        }
+
         foreach (var prefix in new[] { "Rewrite the comic ending:", "Riscrivi il finale del fumetto:" })
             if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {

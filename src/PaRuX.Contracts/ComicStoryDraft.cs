@@ -2,6 +2,8 @@ using System.Text.Json;
 
 namespace PaRuX.Contracts;
 
+public enum ComicPanelField { None, Caption, ImagePrompt }
+
 public sealed record ComicStoryPanel(int Number, string Caption, string ImagePrompt);
 
 public sealed record ComicStoryDraft(string Title, string Narrative, string Continuity, ComicStoryPanel[] Panels)
@@ -38,6 +40,27 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
             if (char.IsControl(ch) || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format) return false;
         }
         return true;
+    }
+
+    public static int PanelFieldLimit(ComicPanelField field) => field switch
+    {
+        ComicPanelField.Caption => 280,
+        ComicPanelField.ImagePrompt => 360,
+        _ => 0
+    };
+
+    /// <summary>A literal single-field edit. Narrative and every other panel remain unchanged.</summary>
+    public ComicStoryDraft? EditPanel(int number, ComicPanelField field, string? text)
+    {
+        if (!IsValid(Panels?.Length ?? 0) || number < 1 || number > Panels!.Length
+            || !ValidLine(text, PanelFieldLimit(field))) return null;
+        var before = Panels[number - 1];
+        var after = field == ComicPanelField.Caption ? before with { Caption = text! } : before with { ImagePrompt = text! };
+        if (after == before) return null;
+        var edited = Panels.ToArray();
+        edited[number - 1] = after;
+        var draft = this with { Panels = edited };
+        return draft.IsValid(edited.Length) ? draft : null;
     }
 
     public const int MaximumEndingLength = 480;

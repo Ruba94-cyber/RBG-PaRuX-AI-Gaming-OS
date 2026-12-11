@@ -17,6 +17,11 @@ public sealed partial class ChatSession
 {
     private async Task RunComicStoryAsync(ComicStoryCommand command, bool incompatibleInput, ComicDiscussionMode? discussionMode = null)
     {
+        if (command.EditPanelField != ComicPanelField.None)
+        {
+            ApplyLiteralComicPanelEdit(command, incompatibleInput);
+            return;
+        }
         Conversation owner = Conversation;
         if (owner.IsIncognito || !command.Valid || incompatibleInput)
         {
@@ -162,7 +167,7 @@ public sealed partial class ChatSession
         }
     }
 
-    private static string FormatComicDraft(ComicStoryDraft draft, bool revised = false)
+    private static string FormatComicDraft(ComicStoryDraft draft, bool revised = false, string? textOnlyNotice = null)
     {
         var text = new StringBuilder().AppendLine(draft.Title).AppendLine()
             .AppendLine(draft.Narrative).AppendLine()
@@ -170,13 +175,15 @@ public sealed partial class ChatSession
         foreach (var panel in draft.Panels)
             text.AppendLine().AppendLine($"{panel.Number}. {panel.Caption}")
                 .AppendLine(T("Image description: ", "Descrizione immagine: ") + panel.ImagePrompt);
-        if (revised)
+        if (textOnlyNotice is not null)
+            text.AppendLine().AppendLine(textOnlyNotice);
+        else if (revised)
             text.AppendLine().AppendLine(T("Only the final sentence changed. The previous draft, captions, image descriptions and any existing images were kept.",
                 "È cambiata solo la frase finale. La bozza precedente, le didascalie, le descrizioni e le eventuali immagini restano invariate."));
         else
             text.AppendLine().AppendLine(T("Text draft only. No images were generated.", "Solo bozza testuale. Non sono state generate immagini."));
-        return text.Append(T("Say “Discuss the comic story” to start a local discussion, or “Rewrite the comic ending:” to replace the final sentence.",
-            "Scrivi «Parliamo del fumetto» per iniziare una discussione in locale, oppure «Riscrivi il finale del fumetto:» per cambiare la frase finale.")).ToString();
+        return text.Append(T("Say “Discuss the comic story” to start a local discussion, “Rewrite the comic ending:” to replace the final sentence, or “Change comic panel 2 caption:” to edit one caption.",
+            "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase o «Cambia la didascalia della vignetta 2:» per modificare una didascalia.")).ToString();
     }
 
     private static async Task<ComicStoryResponse?> RequestComicStoryAsync(ComicStoryRequest input, CancellationToken ct)

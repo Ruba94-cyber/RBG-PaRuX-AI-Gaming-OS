@@ -1,3 +1,8 @@
+## 2026-12-11 -- Edit one comic caption or picture description as a new draft
+
+This commit (base `686724b`) handles bilingual literal single-panel edits and saves a parent-linked same-chat revision. It leaves original prose, other panels, previous drafts and media unchanged; it invokes neither inference nor rendering. Oversized, stale or invalid inputs are consumed without falling through to generic Chat.
+Nine focused offline cases, three application syntax checks and seven plan contracts passed. Actual WinUI, panel rendering and pixel edits: NOT RUN.
+
 ## 2026-12-11 -- Keep media transfer receipts separate from installed model evidence
 
 This commit (base `404cf8b`) removes same-name transfer inference from guided image/video cards and tiers. Only the exact unique pinned transfer can bind card controls, rechecked before action; a completed verified receipt is historical only. Ambiguous records do not permit controls. New publisher review and the independent Downloads manager are retained.
