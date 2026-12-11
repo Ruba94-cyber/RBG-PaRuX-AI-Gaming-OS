@@ -170,6 +170,9 @@ public sealed class CorporateAuditMiddlewareTests
     [InlineData("POST", "/api/v1/workflows", "workflow.create.request", 400)]
     [InlineData("DELETE", "/api/v1/workflows/{id}", "workflow.delete.request", 404)]
     [InlineData("POST", "/api/v1/workflows/{id}/run", "workflow.run.request", 202)]
+    [InlineData("POST", "/api/v1/workflows/{id}/recoverable-run", "workflow.recoverable_run.request", 200)]
+    [InlineData("POST", "/api/v1/workflows/{id}/recoverable-run", "workflow.recoverable_run.request", 403)]
+    [InlineData("POST", "/api/v1/workflows/{id}/recoverable-run", "workflow.recoverable_run.request", 409)]
     [InlineData("POST", "/api/v1/system/stop-all", "automation.stop_all.request", 200)]
     [InlineData("POST", "/api/v1/system/resume-automations", "automation.resume_all.request", 403)]
     public async Task Generic_workflow_controls_log_only_http_outcomes(
@@ -206,6 +209,7 @@ public sealed class CorporateAuditMiddlewareTests
             ("GET", "/api/v1/automations/{id}"),
             ("GET", "/api/v1/workflows"),
             ("GET", "/api/v1/workflows/{id}"),
+            ("POST", "/api/v1/workflows/{id}/queue-receipt"),
             ("POST", "/api/v1/workflows/goal-research/discover"),
             ("POST", "/api/v1/workflows/goal-research/read"),
             ("GET", "/api/v1/workflows/goal-research/schedules/{revision}"),

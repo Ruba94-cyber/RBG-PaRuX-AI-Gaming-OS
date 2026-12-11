@@ -1,3 +1,8 @@
+## 2026-12-11 -- Audit recoverable workflow queue requests in Corporate
+
+The control audit now includes the existing desktop-only recoverable queue request, recording only its fixed action, principal fingerprint and HTTP outcome. A repeat response does not assert a new run, and the read-only queue receipt lookup stays out of the audit. No request fields, response data or authorization changes.
+The previous middleware recorded no row for the recoverable control fixture. Seven named in-memory audited outcome and read-isolation cases, two source syntax parses and seven plan contracts passed. Actual Core hosting, execution and native Corporate: NOT RUN.
+
 ## 2026-12-11 -- Keep Discover card actions readable at narrow widths
 
 Discover cards no longer reserve a fixed right-hand action column when too little room remains for details. The panel measures existing controls in DIPs and stacks the same children under the details when needed. Localized labels wrap, while existing action admission and polling are unchanged.

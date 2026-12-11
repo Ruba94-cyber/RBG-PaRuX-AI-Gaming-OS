@@ -79,6 +79,8 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/workflows"] = "workflow.create.request",
         ["DELETE /api/v1/workflows/{id}"] = "workflow.delete.request",
         ["POST /api/v1/workflows/{id}/run"] = "workflow.run.request",
+        // The recoverable control can enqueue work; its queue receipt lookup cannot.
+        ["POST /api/v1/workflows/{id}/recoverable-run"] = "workflow.recoverable_run.request",
         ["POST /api/v1/system/stop-all"] = "automation.stop_all.request",
         ["POST /api/v1/system/resume-automations"] = "automation.resume_all.request",
         // These routes record an authorization/control request, not a research run or publication.
