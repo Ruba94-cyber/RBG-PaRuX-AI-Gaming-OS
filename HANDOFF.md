@@ -1,3 +1,8 @@
+## 2026-12-11 -- Find indexed C# finalizers without replacing existing identities
+
+The bounded Roslyn projection appends distinct finalizer rows after the existing budget priorities. It stores only the display heading and physical identifier line. Advancing the C# witness refreshes unchanged C# files, retains existing file and method identities and preserves owner relations. No semantic binding or call inference.
+The previous parser omitted both finalizers in the fixture. Nine named parser and real temporary SQLite cases passed (including unchanged-source witness refresh and prior symbol/link regressions), plus three source syntax parses and seven plan contracts. Native editor, LSP and the Windows scale benchmark: NOT RUN.
+
 ## 2026-12-11 -- Bind the uploaded start frame to the final video request
 
 Fresh and resumed clips reject a disconnected or changed source frame before observing or submitting the graph. The exact accepted upload name must flow through the built-in Wan or LTX sampler and video output. A later clip cannot silently fall back to text-only. Unconditioned jobs and speech-to-video authority are unchanged.

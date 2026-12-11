@@ -35,6 +35,7 @@ public static class CSharpDeclarationIndex
         List<ConversionOperatorDeclarationSyntax>? conversions = null;
         List<(SyntaxToken Record, SyntaxToken Parameter)>? recordParameters = null;
         List<MethodDeclarationSyntax>? localFunctionOwners = null;
+        List<DestructorDeclarationSyntax>? finalizers = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -44,6 +45,12 @@ public static class CSharpDeclarationIndex
             {
                 // Keep the existing declaration budget/order; operators occupy only spare rows.
                 if (operators.Count < MaxDeclarations) operators.Add(op);
+                continue;
+            }
+
+            if (declaration is DestructorDeclarationSyntax finalizer)
+            {
+                if ((finalizers?.Count ?? 0) < MaxDeclarations) (finalizers ??= new()).Add(finalizer);
                 continue;
             }
 
@@ -205,6 +212,20 @@ public static class CSharpDeclarationIndex
                     if (counts[name] == 1 && name.Length <= MaxSignatureCharacters && label.Length <= MaxSignatureCharacters)
                         Add(identifier, label, name);
                 }
+            }
+        }
+        if (finalizers is not null)
+        {
+            foreach (DestructorDeclarationSyntax finalizer in finalizers)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                SyntaxToken identifier = finalizer.Identifier;
+                int end = finalizer.Body?.SpanStart ?? finalizer.ExpressionBody?.SpanStart ?? finalizer.SemicolonToken.SpanStart;
+                if (identifier.IsMissing || finalizer.TildeToken.IsMissing || end <= identifier.SpanStart
+                    || identifier.Span.Length + 3 > MaxSignatureCharacters) continue;
+                // Keep earlier rows, and give the finalizer an identity distinct from its constructor and type.
+                Add(identifier, "~" + identifier.Text + "()", "~" + identifier.ValueText);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
