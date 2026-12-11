@@ -138,7 +138,7 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
     }
 
     [LinuxIdentityFact]
-    public async Task Idle_assistant_release_stops_only_the_owned_assistant_without_loading_a_replacement()
+    public async Task Idle_assistant_with_no_idle_receipt_is_not_stopped_even_when_owned()
     {
         using IDisposable root = LocalAiPaths.UseRootForTests(Path.Combine(_work, "localai"));
         using IDisposable state = LocalAiPaths.UseStateDirForTests(Path.Combine(_work, "state"));
@@ -157,10 +157,10 @@ public sealed class RuntimeProcessIdentityTests : IDisposable
         Assert.False(runtime.HasExited);
 
         File.WriteAllText(LocalAiPaths.ActiveProfileFile, LocalAiProcessManager.MediaAssistantProfileLabel);
-        Assert.True(await manager.TryReleaseIdleMediaAssistantAsync(CancellationToken.None));
-        Assert.True(runtime.WaitForExit(5_000));
-        Assert.False(File.Exists(LocalAiPaths.TextPidFile));
-        Assert.False(File.Exists(LocalAiPaths.ActiveProfileFile));
+        Assert.False(await manager.TryReleaseIdleMediaAssistantAsync(CancellationToken.None));
+        Assert.False(runtime.HasExited);
+        Assert.True(File.Exists(LocalAiPaths.TextPidFile));
+        Assert.Equal(LocalAiProcessManager.MediaAssistantProfileLabel, File.ReadAllText(LocalAiPaths.ActiveProfileFile));
         Assert.Equal("AUTO", manager.GetMode());
     }
 

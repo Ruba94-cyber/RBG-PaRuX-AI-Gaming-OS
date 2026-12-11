@@ -1,3 +1,8 @@
+## 2026-12-11 -- Require observed inactivity before passive assistant retirement
+
+Only the background assistant retirement requires an explicit idle slot or established sleeping result and no active Core reader. An absent, unsupported, or malformed observation no longer permits the timer to stop a resident. Explicit swap behavior and process gates are unchanged. This check is not independent listener attribution or an atomic fence against later direct inference.
+23 direct slot-parser and idle-decision cases passed, including seven new cases, and the passive caller alone invokes the stricter gate. Four syntax checks and seven directly compiled plan contracts passed. Process stop/identity fixtures involving a live process, Windows and physical VRAM recovery: NOT RUN.
+
 ## 2026-12-11 -- Bound derived video continuation frame reads
 
 Live and resumed Wan/LTX read the prior clip's local derived PNG with the existing 25 MiB intake cap and require a complete structural envelope before upload. The check does not assume decoder dimensions equal graph requests or claim actual pixel decoding or frame provenance. Existing Diffusers dimension attestation and video loader/model gates are unchanged. The existing recovery fixture now supplies a complete synthetic frame without changing its assertions.

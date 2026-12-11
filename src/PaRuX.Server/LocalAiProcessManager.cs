@@ -2598,7 +2598,7 @@ public sealed class LocalAiProcessManager
             probeBudget.CancelAfter(limit);
             try
             {
-                await TextInferenceQuiescence.WaitForIdleAsync(limit, probeBudget.Token).ConfigureAwait(false);
+                await TextInferenceQuiescence.WaitForPassiveIdleAsync(limit, probeBudget.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
             catch (TimeoutException) { return false; }

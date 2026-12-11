@@ -29,10 +29,17 @@ public static class TextInferenceQuiescence
         WaitForObservedIdleAsync(timeout, ProbeAsync, HasPositiveBusyEvidenceAsync,
             static () => MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0, cancellationToken);
 
+    // A background retirement should not treat an unsupported probe or missing listener
+    // as proof that a resident was idle. Explicit media swaps retain their own fallback.
+    internal static Task WaitForPassiveIdleAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
+        WaitForObservedIdleAsync(timeout, ProbeAsync, HasPositiveBusyEvidenceAsync,
+            static () => MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0, cancellationToken,
+            requirePositiveIdle: true);
+
     internal static async Task WaitForObservedIdleAsync(TimeSpan timeout,
         Func<CancellationToken, Task<SlotProbe>> readSlots,
         Func<CancellationToken, Task<bool>> hasPositiveBusyEvidence,
-        Func<bool> hasActiveCoreReaders, CancellationToken cancellationToken)
+        Func<bool> hasActiveCoreReaders, CancellationToken cancellationToken, bool requirePositiveIdle = false)
     {
         if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
         DateTime deadline = DateTime.UtcNow + timeout;
@@ -42,8 +49,12 @@ public static class TextInferenceQuiescence
         {
             cancellationToken.ThrowIfCancellationRequested();
             SlotProbe probe = await readSlots(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             switch (probe.State)
             {
+                case SlotState.TextServerAbsent or SlotState.Unsupported when requirePositiveIdle:
+                    throw new TextRuntimeStateUnavailableException(
+                        "The managed text runtime did not provide an idle observation for passive retirement.");
                 case SlotState.TextServerAbsent:
                     return;
                 case SlotState.Malformed:
@@ -71,6 +82,9 @@ public static class TextInferenceQuiescence
                 case SlotState.Unsupported:
                     throw new TextRuntimeStateUnavailableException(
                         "The active managed text runtime does not expose trustworthy slot processing state; refusing to swap it out during media work because an in-flight chat could be truncated.");
+                case SlotState.Idle when requirePositiveIdle && hasActiveCoreReaders():
+                    observedBusy = true;
+                    break;
                 case SlotState.Idle:
                     return;
                 case SlotState.Busy:
