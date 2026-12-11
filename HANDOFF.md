@@ -1,3 +1,8 @@
+## 2026-12-11 -- Bind Corporate Portable inventory before extraction
+
+The opt-in exact-artifact acceptance harness matches the whole ZIP digest and source commit before checking the Corporate Lite Offline edition, required launch members and one-to-one inventory of canonical ordinary entries with declared lengths and SHA-256 syntax. Ambiguous inventories stop before extraction. This does not independently recompute per-entry digests, execute dependencies, verify signatures or certify runtime isolation; unbound diagnostics are unchanged.
+All 27 PowerShell fixture checks passed using synthetic held ZIP streams, including a realistic manifest larger than 64 KiB, count/membership/length discrepancies, collisions, and required files, plus seven directly compiled plan contracts. Real Corporate packages, extraction of an application, install/startup, offline behavior, signing and Windows acceptance: NOT RUN.
+
 ## 2026-12-11 -- Preserve distinct measurements in copied-source screening
 
 The fuzzy overlap filter no longer drops long reports whose ordered numeric observations differ, even when the prose is nearly identical. Explicit signs and repeated values remain significant; typographic minus and spacing alone do not create a new measurement. The publication and extraction rules still exclude old or exactly copied passages while retaining the original source, quote and date of an eligible change. This does not certify source independence or change host, schedule, or publication authority.

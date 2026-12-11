@@ -4,7 +4,7 @@ $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Corporate runner does not parse: $errors" }
-foreach ($name in @('Test-CorporateBindingRequested', 'Read-CorporateBoundManifest', 'Expand-CorporateHeldPackage', 'New-CorporateRunSummary')) {
+foreach ($name in @('Test-CorporateBindingRequested', 'Assert-CorporateBoundInventory', 'Read-CorporateBoundManifest', 'Expand-CorporateHeldPackage', 'New-CorporateRunSummary')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -23,7 +23,19 @@ function Assert-Refused([scriptblock]$Operation, [string]$Expected) {
     $script:checked++
 }
 
-function New-InertZip([string]$Manifest, [int]$Copies = 1) {
+$requiredPaths = @('PaRuX.exe','app/PaRuX.exe','app/PaRuX.Server/PaRuX.Server.exe',
+    'app/parux.corporate','launchers/Start PaRuX Corporate Lite.cmd')
+
+function New-InertManifest([string]$Source, [string[]]$Paths = $requiredPaths) {
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]@(1))).ToLowerInvariant()
+    $rows = @($Paths | ForEach-Object { @{ path = $_; size = 1; sha256 = $hash } })
+    return [ordered]@{
+        sourceCommit = $Source; product = 'PaRuX Corporate Lite Offline'
+        modelIncluded = $false; fileCount = $rows.Count; files = $rows
+    }
+}
+
+function New-InertZip([string]$Manifest, [int]$Copies = 1, [string[]]$Paths = $requiredPaths) {
     $stream = [IO.MemoryStream]::new()
     $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
     try {
@@ -32,6 +44,11 @@ function New-InertZip([string]$Manifest, [int]$Copies = 1) {
             $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($true))
             try { $writer.Write($Manifest) } finally { $writer.Dispose() }
         }
+        foreach ($path in $Paths) {
+            $entry = $archive.CreateEntry('PaRuX-Corporate-Lite/' + $path)
+            $payload = $entry.Open()
+            try { $payload.WriteByte(1) } finally { $payload.Dispose() }
+        }
     } finally { $archive.Dispose() }
     $stream.Position = 0
     return $stream
@@ -39,7 +56,7 @@ function New-InertZip([string]$Manifest, [int]$Copies = 1) {
 
 $source = '1' * 40
 $otherSource = '2' * 40
-$manifest = '{"sourceCommit":"' + $source + '","modelIncluded":false}'
+$manifest = New-InertManifest $source | ConvertTo-Json -Depth 4 -Compress
 if (-not (Test-CorporateBindingRequested $true $true 'candidate.zip') -or
     (Test-CorporateBindingRequested $false $false '')) { throw 'Incorrect opt-in parameter policy.' }
 $checked++
@@ -64,8 +81,8 @@ try {
         throw 'Matched archive was not verified on the same reusable stream.'
     }
     $checked++
-    # Extract only this generated inert manifest and prove the same held stream
-    # remains usable for later disposable stages. No program exists in the ZIP.
+    # This fixture contains only invented metadata and inert single-byte entries.
+    # No packaged program is invoked.
     $target = Join-Path ([IO.Path]::GetTempPath()) ('parux-preflight-fixture-' + [Guid]::NewGuid().ToString('N'))
     try {
         Expand-CorporateHeldPackage $zip $target
@@ -93,10 +110,10 @@ try {
 } finally { $zip.Dispose() }
 
 # A real package manifest lists a SHA-256 for every file (~240 KB for ~1,300 entries); it must bind, not hit the limit.
-$inventory = (1..1400 | ForEach-Object { '{"path":"PaRuX-Corporate-Lite/app/file' + $_ + '.dll","sha256":"' + ('a' * 64) + '","bytes":12345}' }) -join ','
-$large = '{"sourceCommit":"' + $source + '","modelIncluded":false,"files":[' + $inventory + ']}'
+$largePaths = $requiredPaths + @(1..1400 | ForEach-Object { "app/file$_.dll" })
+$large = New-InertManifest $source $largePaths | ConvertTo-Json -Depth 4 -Compress
 if ($large.Length -le 64KB) { throw 'The realistic manifest fixture must be larger than the old 64 KB limit.' }
-$zip = New-InertZip $large
+$zip = New-InertZip $large -Paths $largePaths
 try {
     $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     $identity = @{}
@@ -116,6 +133,39 @@ foreach ($case in @(
     try {
         $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
         Assert-Refused { Read-CorporateBoundManifest $zip $sha $source @{} } $case.error
+    } finally { $zip.Dispose() }
+}
+
+foreach ($scenario in @('edition','omitted','extra','size','collision','required','bad-hash','duplicate-row','count-type','file-directory')) {
+    $paths = $requiredPaths + @('app/fixture.dll','app/second.dll')
+    $metadata = New-InertManifest $source $paths
+    $expected = 'inventory'
+    switch ($scenario) {
+        'edition' { $metadata.product = 'Generic fixture'; $expected = 'edition' }
+        'omitted' { $metadata.files = @($metadata.files | Where-Object path -cne 'app/fixture.dll'); $metadata.fileCount-- }
+        'extra' { $paths += 'app/extra.dll' }
+        'size' { $metadata.files[-1].size = 2 }
+        'collision' { $paths[-1] = 'app/FIXTURE.dll' }
+        'required' {
+            $paths = @($paths | Where-Object { $_ -cne 'app/parux.corporate' })
+            $metadata = New-InertManifest $source $paths
+        }
+        'bad-hash' { $metadata.files[-1].sha256 = 'bogus' }
+        'duplicate-row' { $metadata.files[-1] = $metadata.files[-2] }
+        'count-type' { $metadata.fileCount = [string]$metadata.fileCount }
+        'file-directory' {
+            $paths += @('app/folder','app/folder/item.dll')
+            $metadata = New-InertManifest $source $paths
+        }
+    }
+    $zip = New-InertZip ($metadata | ConvertTo-Json -Depth 4 -Compress) -Paths $paths
+    try {
+        $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        $observed = @{}
+        Assert-Refused { Read-CorporateBoundManifest $zip $sha $source $observed } $expected
+        if ($observed.bindingStatus -cne 'FAIL' -or $observed.sha256 -cne $sha -or $zip.Position -ne 0) {
+            throw 'Inventory refusal must leave the measured ZIP identity and a reusable stream.'
+        }
     } finally { $zip.Dispose() }
 }
 

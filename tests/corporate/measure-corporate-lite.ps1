@@ -119,6 +119,69 @@ function Test-CorporateBindingRequested([bool]$ShaSupplied, [bool]$CommitSupplie
     return $ShaSupplied
 }
 
+function Assert-CorporateBoundInventory([IO.Compression.ZipArchive]$Archive, $Manifest) {
+    $prefix = 'PaRuX-Corporate-Lite/'
+    $manifestPath = 'docs/MANIFEST.json'
+    if ($Manifest.product -isnot [string] -or $Manifest.product -cne 'PaRuX Corporate Lite Offline') {
+        throw 'Corporate ZIP manifest identifies a different or unknown edition.'
+    }
+    if (($Manifest.fileCount -isnot [int] -and $Manifest.fileCount -isnot [long]) -or
+        $Manifest.fileCount -lt 1 -or $Manifest.fileCount -gt 20000 -or $Manifest.files -isnot [array] -or
+        $Manifest.files.Count -ne $Manifest.fileCount -or $Archive.Entries.Count -ne $Manifest.fileCount + 1) {
+        throw 'Corporate ZIP inventory count does not match the manifest.'
+    }
+    $archiveFiles = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $Archive.Entries) {
+        if (-not $entry.FullName.StartsWith($prefix, [StringComparison]::Ordinal)) {
+            throw 'Corporate ZIP inventory contains a noncanonical file path.'
+        }
+        $relative = $entry.FullName.Substring($prefix.Length)
+        if ($relative -ceq $manifestPath) { continue }
+        if ($relative.Length -gt 1024 -or $relative -match '[\\:<>|*?"\x00-\x1f]' -or
+            ($relative -cne 'PaRuX.exe' -and $relative -cnotmatch '^(app|PaRuXData|docs|launchers)/')) {
+            throw 'Corporate ZIP inventory contains a noncanonical file path.'
+        }
+        foreach ($segment in $relative.Split('/')) {
+            if ($segment.Length -eq 0 -or $segment.EndsWith('.') -or $segment.EndsWith(' ') -or
+                $segment -match '^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])([.]|$)') {
+                throw 'Corporate ZIP inventory contains a noncanonical file path.'
+            }
+        }
+        $kind = ($entry.ExternalAttributes -shr 16) -band 0xf000
+        if (($kind -ne 0 -and $kind -ne 0x8000) -or ($entry.ExternalAttributes -band 0x410) -ne 0 -or
+            -not $archiveFiles.TryAdd($relative, $entry)) {
+            throw 'Corporate ZIP inventory contains a non-file or colliding path.'
+        }
+    }
+    foreach ($relative in $archiveFiles.Keys) {
+        for ($last = $relative.LastIndexOf('/'); $last -gt 0; $last = $relative.LastIndexOf('/', $last - 1)) {
+            if ($archiveFiles.ContainsKey($relative.Substring(0, $last))) {
+                throw 'Corporate ZIP inventory contains a file and directory collision.'
+            }
+        }
+    }
+    foreach ($required in @('PaRuX.exe','app/PaRuX.exe','app/PaRuX.Server/PaRuX.Server.exe',
+        'app/parux.corporate','launchers/Start PaRuX Corporate Lite.cmd')) {
+        if (-not $archiveFiles.ContainsKey($required) -or $archiveFiles[$required].FullName -cne ($prefix + $required)) {
+            throw 'Corporate ZIP inventory lacks a required product file.'
+        }
+    }
+    foreach ($item in $Manifest.files) {
+        if ($item -isnot [pscustomobject] -or $item.path -isnot [string] -or
+            ($item.size -isnot [int] -and $item.size -isnot [long]) -or $item.size -lt 0 -or
+            $item.sha256 -isnot [string] -or $item.sha256 -cnotmatch '^[0-9a-f]{64}$' -or
+            -not $archiveFiles.ContainsKey($item.path)) {
+            throw 'Corporate ZIP inventory contains a missing or invalid manifest row.'
+        }
+        $entry = $archiveFiles[$item.path]
+        if ($entry.FullName -cne ($prefix + $item.path) -or $entry.Length -ne $item.size) {
+            throw 'Corporate ZIP inventory path or length does not match the archive.'
+        }
+        [void]$archiveFiles.Remove($item.path)
+    }
+    if ($archiveFiles.Count -ne 0) { throw 'Corporate ZIP inventory omits archive files.' }
+}
+
 function Read-CorporateBoundManifest([IO.Stream]$PackageStream, [string]$ZipSha256, [string]$SourceCommit, $Identity) {
     # Never extract or even interpret archive entries before matching the caller's expected bytes.
     $Identity.bindingStatus = 'FAIL'
@@ -164,6 +227,7 @@ function Read-CorporateBoundManifest([IO.Stream]$PackageStream, [string]$ZipSha2
         }
         $Identity.sourceCommit = $manifest.sourceCommit
         if ($Identity.sourceCommit -ine $SourceCommit) { throw 'Corporate ZIP source commit does not match the expected candidate.' }
+        Assert-CorporateBoundInventory $archive $manifest
         $Identity.bindingStatus = 'PASS'
         return $manifest
     } finally { $archive.Dispose(); $PackageStream.Position = 0 }
