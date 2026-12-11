@@ -10,7 +10,7 @@ namespace PaRuX.Services
 {
     public sealed record KnowledgeHitView(string FileName, string FilePath, string Citation, string Text, string Match,
         int? Page = null, string? Sheet = null, string? CellRange = null, int? Slide = null, string? Heading = null,
-        bool IsPreviousIndexedVersion = false);
+        bool IsPreviousIndexedVersion = false, string? ReturnedDocumentGroup = null);
 
     public sealed record KnowledgeProblem(string RelativePath, string Kind, string Reason);
 
@@ -65,13 +65,14 @@ namespace PaRuX.Services
             string path = sourceId == null ? "/api/v1/knowledge/search" : "/api/v1/knowledge/search-in-source";
             string scope = sourceId == null ? "" : "&sourceId=" + Uri.EscapeDataString(sourceId);
             JsonElement array = await SendAsync(HttpMethod.Get, path + "?q=" + Uri.EscapeDataString(query)
-                + "&mode=" + Uri.EscapeDataString(mode) + "&k=" + k + scope, ct).ConfigureAwait(false);
+                + "&mode=" + Uri.EscapeDataString(mode) + "&k=" + k + scope + "&returnedDocumentGroups=true", ct).ConfigureAwait(false);
             var hits = new List<KnowledgeHitView>();
             if (array.ValueKind != JsonValueKind.Array) return hits;
             foreach (JsonElement e in array.EnumerateArray())
                 hits.Add(new KnowledgeHitView(Str(e, "fileName"), Str(e, "filePath"), Str(e, "citation"), Str(e, "text"), Str(e, "match"),
                     NullableInt(e, "page"), NullableStr(e, "sheet"), NullableStr(e, "cellRange"), NullableInt(e, "slide"), NullableStr(e, "heading"),
-                    e.TryGetProperty("isPreviousIndexedVersion", out JsonElement previous) && previous.ValueKind == JsonValueKind.True));
+                    e.TryGetProperty("isPreviousIndexedVersion", out JsonElement previous) && previous.ValueKind == JsonValueKind.True,
+                    DocumentSearchResultFilter.ParseReturnedDocumentGroup(NullableStr(e, "returnedDocumentGroup"))));
             return hits;
         }
 

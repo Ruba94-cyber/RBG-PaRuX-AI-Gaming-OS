@@ -697,7 +697,7 @@ public static class KnowledgeEndpoints
                 return Results.Json(new { state = "unknown" }, statusCode: StatusCodes.Status503ServiceUnavailable);
             }
         }).RequireDesktopOwner();
-        app.MapGet("/api/v1/knowledge/search", (string q, string? mode, int? k, string? workspace,
+        app.MapGet("/api/v1/knowledge/search", (string q, string? mode, int? k, string? workspace, bool? returnedDocumentGroups,
             KnowledgeJobService svc, WebKnowledgeSources web, CancellationToken ct) =>
         {
             ct.ThrowIfCancellationRequested();
@@ -705,10 +705,10 @@ public static class KnowledgeEndpoints
             // An explicit mode is honoured; "auto" (the default) follows the workspace's chosen retrieval mode.
             if (string.IsNullOrWhiteSpace(mode) || m == KnowledgeSearchMode.Auto) m = svc.ResolveSearch(workspace).Mode;
             IReadOnlyList<KnowledgeHit> hits = svc.Index.Search(q ?? string.Empty, m, Math.Clamp(k ?? 10, 1, 50), svc.EnabledSourceIds(), ct);
-            return SearchResult(hits, web);
+            return SearchResult(hits, web, returnedDocumentGroups == true);
         });
         // A separate route prevents an older Core from ignoring the selected source and searching everything.
-        app.MapGet("/api/v1/knowledge/search-in-source", (string q, string? mode, int? k, string? sourceId,
+        app.MapGet("/api/v1/knowledge/search-in-source", (string q, string? mode, int? k, string? sourceId, bool? returnedDocumentGroups,
             HttpContext http, KnowledgeJobService svc, WebKnowledgeSources web, CancellationToken ct) =>
         {
             ct.ThrowIfCancellationRequested();
@@ -719,17 +719,21 @@ public static class KnowledgeEndpoints
                 ? parsed : KnowledgeSearchMode.Auto;
             if (m == KnowledgeSearchMode.Auto) m = svc.ResolveSearch(null).Mode;
             return svc.SearchSingleSource(sourceId!, q, m, k ?? 10, ct) is { } hits
-                ? SearchResult(hits, web)
+                ? SearchResult(hits, web, returnedDocumentGroups == true)
                 : Results.Conflict(new { error = "That folder is no longer available for search. No other folder was searched." });
         }).RequireDesktopOwner();
 
-        static IResult SearchResult(IReadOnlyList<KnowledgeHit> hits, WebKnowledgeSources web) =>
-            Results.Ok(hits.Select(h => new
+        static IResult SearchResult(IReadOnlyList<KnowledgeHit> hits, WebKnowledgeSources web, bool returnedDocumentGroups)
+        {
+            string?[]? tokens = returnedDocumentGroups ? ReturnedDocumentGroups.Create(hits) : null;
+            return Results.Ok(hits.Select((h, i) => new
             {
                 h.FileName, h.FilePath, citation = h.Citation, text = h.Text, match = h.Match, score = h.Score, sourceUrl = web.TryGetUrl(h.FilePath),
                 h.IsPreviousIndexedVersion,
-                page = h.Position.Page, sheet = h.Position.Sheet, cellRange = h.Position.CellRange, slide = h.Position.Slide, heading = h.Position.Heading
+                page = h.Position.Page, sheet = h.Position.Sheet, cellRange = h.Position.CellRange, slide = h.Position.Slide, heading = h.Position.Heading,
+                returnedDocumentGroup = tokens?[i]
             }));
+        }
 
         app.MapPost("/api/v1/knowledge/sources/{id}/index", (string id, KnowledgeJobService svc) =>
         {

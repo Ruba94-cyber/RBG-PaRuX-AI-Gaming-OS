@@ -48,8 +48,10 @@ namespace PaRuX.Views
             HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed
         };
         private readonly Button _clearResultFilter = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
+        private readonly Button _clearDocumentGroup = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
+        private string? _selectedDocumentGroup;
         private readonly TextBlock _resultFilterStatus = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
-        private readonly List<(string FileName, string Citation, Border Card)> _resultRows = new();
+        private readonly List<(string FileName, string Citation, Border Card, string? Group, Button? RestrictToGroup)> _resultRows = new();
         private DocumentSearchOpenFeedback.ResultList? _displayedResults;
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         private readonly DispatcherTimer _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -231,8 +233,20 @@ namespace PaRuX.Views
                 _resultFilter.Text = string.Empty;
                 _resultFilter.Focus(FocusState.Programmatic);
             };
+            _clearDocumentGroup.Content = T("Clear document filter", "Azzera filtro documento");
+            AutomationProperties.SetAutomationId(_clearDocumentGroup, "DocSearch_ClearDocumentFilter_Button");
+            _clearDocumentGroup.Click += (_, _) =>
+            {
+                if (!_shown || _selectedDocumentGroup == null || _displayedResults is not { } displayed
+                    || !_openFeedback.IsDisplayed(displayed)) return;
+                _selectedDocumentGroup = null;
+                _openFeedback.RetirePendingOpen();
+                ApplyReturnedResultFilter();
+                _resultFilter.Focus(FocusState.Programmatic);
+            };
             root.Children.Add(_resultFilter);
             root.Children.Add(_clearResultFilter);
+            root.Children.Add(_clearDocumentGroup);
             root.Children.Add(_resultFilterStatus);
             root.Children.Add(_results);
 
@@ -718,6 +732,8 @@ namespace PaRuX.Views
         {
             _openFeedback.RetireResults();
             _displayedResults = null;
+            _selectedDocumentGroup = null;
+            _clearDocumentGroup.Visibility = Visibility.Collapsed;
             _resultRows.Clear();
             _results.Children.Clear();
             _resultFilter.Text = string.Empty;
@@ -733,20 +749,33 @@ namespace PaRuX.Views
                 || _resultRows.Count == 0) return;
             int showing = 0;
             bool changedSubset = false;
+            var visibleGroupCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var row in _resultRows)
             {
-                bool matches = DocumentSearchResultFilter.Matches(row.FileName, row.Citation, _resultFilter.Text);
+                bool matches = DocumentSearchResultFilter.Matches(row.FileName, row.Citation, _resultFilter.Text)
+                    && DocumentSearchResultFilter.MatchesDocumentGroup(_selectedDocumentGroup, row.Group);
+                if (matches && row.Group is { } group)
+                    visibleGroupCounts[group] = visibleGroupCounts.TryGetValue(group, out int count) ? count + 1 : 1;
                 var desired = matches ? Visibility.Visible : Visibility.Collapsed;
                 if (matches) showing++;
                 if (row.Card.Visibility == desired) continue;
                 changedSubset = true;
                 row.Card.Visibility = desired;
             }
+            foreach (var row in _resultRows)
+            {
+                if (row.RestrictToGroup is not { } button) continue;
+                button.Visibility = _selectedDocumentGroup == null && row.Card.Visibility == Visibility.Visible
+                    && row.Group is { } group && visibleGroupCounts.TryGetValue(group, out int count) && count >= 2
+                    ? Visibility.Visible : Visibility.Collapsed;
+            }
             if (changedSubset) _openFeedback.RetirePendingOpen();
-            bool filtering = !string.IsNullOrWhiteSpace(_resultFilter.Text);
-            _clearResultFilter.Visibility = _resultFilterStatus.Visibility =
-                filtering ? Visibility.Visible : Visibility.Collapsed;
-            _resultFilterStatus.Text = !filtering ? string.Empty
+            bool filteringText = !string.IsNullOrWhiteSpace(_resultFilter.Text);
+            bool filteringDocument = _selectedDocumentGroup != null;
+            _clearResultFilter.Visibility = filteringText ? Visibility.Visible : Visibility.Collapsed;
+            _clearDocumentGroup.Visibility = filteringDocument ? Visibility.Visible : Visibility.Collapsed;
+            _resultFilterStatus.Visibility = filteringDocument || filteringText ? Visibility.Visible : Visibility.Collapsed;
+            _resultFilterStatus.Text = !filteringDocument && !filteringText ? string.Empty
                 : showing == 0
                     ? T($"None of the {_resultRows.Count} returned results match this filter. Clear it to see them again.",
                         $"Nessuno dei {_resultRows.Count} risultati corrisponde al filtro. Azzeralo per rivederli.")
@@ -910,10 +939,37 @@ namespace PaRuX.Views
                                 "Corporate non offre l'apertura di questo originale. Il riferimento resta disponibile qui sopra."),
                             TextWrapping = TextWrapping.Wrap, Opacity = 0.8
                         });
-                    _resultRows.Add((hit.FileName, hit.Citation, card));
+                    Button? restrictToGroup = null;
+                    if (hit.ReturnedDocumentGroup is { } group)
+                    {
+                        string title = T("Show returned matches from this document", "Mostra i risultati restituiti per questo documento");
+                        var button = new Button
+                        {
+                            Content = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap },
+                            Visibility = Visibility.Collapsed,
+                            HorizontalAlignment = HorizontalAlignment.Stretch
+                        };
+                        AutomationProperties.SetName(button, title);
+                        AutomationProperties.SetAutomationId(button, "DocSearch_RestrictToDocument_Button");
+                        button.Click += (_, _) =>
+                        {
+                            if (!CanUseRow() || !ReferenceEquals(_displayedResults, displayed) || _selectedDocumentGroup != null
+                                || button.Visibility != Visibility.Visible
+                                || _resultRows.Count(row => row.Card.Visibility == Visibility.Visible
+                                    && string.Equals(row.Group, group, StringComparison.Ordinal)) < 2) return;
+                            _selectedDocumentGroup = group;
+                            _openFeedback.RetirePendingOpen();
+                            ApplyReturnedResultFilter();
+                            _clearDocumentGroup.Focus(FocusState.Programmatic);
+                        };
+                        restrictToGroup = button;
+                        item.Children.Add(button);
+                    }
+                    _resultRows.Add((hit.FileName, hit.Citation, card, hit.ReturnedDocumentGroup, restrictToGroup));
                     _results.Children.Add(card);
                 }
                 _resultFilter.Visibility = _resultRows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                ApplyReturnedResultFilter();
             }
             catch (OperationCanceledException) when (search.IsCancellationRequested) { }
             catch (Exception ex)

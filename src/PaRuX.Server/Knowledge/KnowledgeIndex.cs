@@ -20,6 +20,9 @@ public sealed record KnowledgeHit(long ChunkId, string FilePath, string FileName
 {
     public bool IsPreviousIndexedVersion { get; init; }
 
+    internal long IndexedFileId { get; init; }
+    internal string? IndexedFileHash { get; init; }
+
     /// <summary>"Report.pdf, p. 4" - what a citation shows.</summary>
     public string Citation => FileName + ", " + Position.Describe();
 }
@@ -1688,7 +1691,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
         ct.ThrowIfCancellationRequested();
         if (hits.TryGetValue(chunkId, out KnowledgeHit? known)) { hits[chunkId] = known with { Score = known.Score + score }; return; }
         using SqliteCommand cmd = c.CreateCommand();
-        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path,f.previous_indexed_version
+        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path,f.previous_indexed_version,f.id,f.hash
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i;";
         cmd.Parameters.AddWithValue("$i", chunkId);
         ct.ThrowIfCancellationRequested();
@@ -1700,6 +1703,11 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i;";
         {
             ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(10) ? null : r.GetString(10))
         };
-        hits[chunkId] = new KnowledgeHit(chunkId, r.GetString(7), r.GetString(8), r.GetString(0), pos, score, label) { IsPreviousIndexedVersion = r.GetInt64(11) != 0 };
+        hits[chunkId] = new KnowledgeHit(chunkId, r.GetString(7), r.GetString(8), r.GetString(0), pos, score, label)
+        {
+            IsPreviousIndexedVersion = r.GetInt64(11) != 0,
+            IndexedFileId = r.GetInt64(12),
+            IndexedFileHash = r.GetString(13)
+        };
     }
 }

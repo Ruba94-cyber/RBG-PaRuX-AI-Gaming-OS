@@ -1,3 +1,8 @@
+## 2026-12-11 -- Group returned excerpts by exact ordinary indexed document
+
+Document Search can show only already-returned excerpts from the selected exact indexed document and version, with a separate clear action and no new search or source open. The opt-in response exposes only fresh opaque group tokens for ordinary files with multiple matches, without combining prior versions, different paths, or ambiguous archive members.
+All 31 directly compiled offline cases passed, including 14 new cases and 17 regressions. Two synthetic SQLite hydration checks, C# syntax checks, and seven directly compiled plan contracts passed. Native WinUI and live Core HTTP: NOT RUN.
+
 ## 2026-12-11 -- Assess only the scoped owner-supplied packet observations
 
 The existing owner-only capture preparation is unchanged. The new offline assessor reads a bounded aggregate summary on stdin, requires positive control and usable matching windows, and withholds scoped zero conclusions on coverage, loss, wrap or attribution gaps. It never reads ETL, starts capture, requests elevation or prints raw identifiers. Enforced isolation is always not certified.

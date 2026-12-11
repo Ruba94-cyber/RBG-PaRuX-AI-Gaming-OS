@@ -79,6 +79,13 @@ internal static class DocumentSearchResultFilter
 {
     internal const int MaximumLength = 200;
 
+    internal static string? ParseReturnedDocumentGroup(string? token) =>
+        token is { Length: 32 } && Guid.TryParseExact(token, "N", out Guid parsed) && parsed != Guid.Empty
+            && string.Equals(token, parsed.ToString("N"), StringComparison.Ordinal) ? token : null;
+
+    internal static bool MatchesDocumentGroup(string? active, string? row) =>
+        active == null || string.Equals(active, row, StringComparison.Ordinal);
+
     internal static bool Matches(string? fileName, string? citation, string text)
     {
         string filter = text.Trim();
