@@ -31,11 +31,11 @@ public sealed class CSharpLocalFunctionDeclarationTests
         ];
         var rows = CSharpDeclarationIndex.TryRead(source)!;
         Assert.Equal(new[] { "Outer", "Worker", "Read", "Expression", "Demo.Tools.Outer.Worker.Read.event",
-            "Demo.Tools.Outer.Worker.Read.Other" }, rows.Select(row => row.Name));
-        Assert.Equal(6, rows[^2].LineNumber);
-        Assert.Equal(11, rows[^1].LineNumber);
-        Assert.Equal("Demo.Tools.Outer.Worker.Read.@event", rows[^2].Signature);
-        Assert.DoesNotContain(new[] { rows[^2], rows[^1] }, row => row.Signature.Contains("Body")
+            "Demo.Tools.Outer.Worker.Read.Other", "namespace Demo.Tools" }, rows.Select(row => row.Name));
+        Assert.Equal(6, rows[4].LineNumber);
+        Assert.Equal(11, rows[5].LineNumber);
+        Assert.Equal("Demo.Tools.Outer.Worker.Read.@event", rows[4].Signature);
+        Assert.DoesNotContain(rows.Skip(4).Take(2), row => row.Signature.Contains("Body")
             || row.Signature.Contains("Marker") || row.Name.Contains("Nested") || row.Name.Contains("LambdaLocal"));
     }
 

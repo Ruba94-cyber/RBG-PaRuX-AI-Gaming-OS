@@ -36,11 +36,18 @@ public static class CSharpDeclarationIndex
         List<(SyntaxToken Record, SyntaxToken Parameter)>? recordParameters = null;
         List<MethodDeclarationSyntax>? localFunctionOwners = null;
         List<DestructorDeclarationSyntax>? finalizers = null;
+        List<BaseNamespaceDeclarationSyntax>? namespaces = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (declaration is BaseNamespaceDeclarationSyntax scope)
+            {
+                if ((namespaces?.Count ?? 0) < MaxDeclarations) (namespaces ??= new()).Add(scope);
+                continue;
+            }
+
             if (declaration is OperatorDeclarationSyntax op)
             {
                 // Keep the existing declaration budget/order; operators occupy only spare rows.
@@ -228,6 +235,23 @@ public static class CSharpDeclarationIndex
                 Add(identifier, "~" + identifier.Text + "()", "~" + identifier.ValueText);
             }
         }
+        if (namespaces is not null)
+        {
+            foreach (BaseNamespaceDeclarationSyntax scope in namespaces)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                const string prefix = "namespace ";
+                SyntaxToken identifier = scope.Name.GetFirstToken();
+                if (identifier.RawKind == 0 || identifier.IsMissing
+                    || !TryReadNamespaceNames(scope, MaxSignatureCharacters - prefix.Length, out var names))
+                    continue;
+
+                // Qualified namespace declarations are navigable, not callable
+                // symbols. The name token can start below the namespace keyword.
+                Add(identifier, prefix + names.Label, prefix + names.Name);
+            }
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
@@ -239,6 +263,27 @@ public static class CSharpDeclarationIndex
             int line = tree.GetLineSpan(identifier.Span, cancellationToken).StartLinePosition.Line + 1;
             result.Add((name ?? identifier.ValueText, signature, line));
         }
+    }
+
+    private static bool TryReadNamespaceNames(
+        BaseNamespaceDeclarationSyntax scope, int limit, out (string Name, string Label) names)
+    {
+        names = default;
+        var scopes = new Stack<NameSyntax>();
+        for (BaseNamespaceDeclarationSyntax? outer = scope; outer is not null;
+            outer = outer.Parent as BaseNamespaceDeclarationSyntax)
+        {
+            if (scopes.Count == 24 || outer.Name.Span.Length > limit) return false;
+            scopes.Push(outer.Name);
+        }
+
+        string[] labels = scopes.Select(name => string.Concat(name.DescendantTokens().Select(token => token.Text))).ToArray();
+        string[] values = scopes.Select(name => string.Concat(name.DescendantTokens().Select(token => token.ValueText))).ToArray();
+        string label = string.Join('.', labels);
+        string value = string.Join('.', values);
+        if (label.Length == 0 || value.Length == 0 || label.Length > limit || value.Length > limit) return false;
+        names = (value, label);
+        return true;
     }
 
     private static string? DeclaredOwnerPrefix(MethodDeclarationSyntax method, bool useTokenText)

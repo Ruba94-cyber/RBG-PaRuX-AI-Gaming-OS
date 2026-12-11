@@ -1,3 +1,8 @@
+## 2026-12-11 -- Navigate to qualified C# namespace declarations
+
+Contextual search now indexes source-declared C# block and file-scoped namespaces at their exact name-token line, including qualified nested scopes. Incomplete syntax remains refused. The append-only projection backfill keeps prior file and symbol identities, owner links and declaration-budget priority.
+Two parser cases failed on baseline. All 26 directly compiled Roslyn and temporary SQLite checks passed, including reopened saved search, backfill and a malformed namespace refusal; seven directly compiled plan contracts passed. One mixed JavaScript migration case was NOT RUN because Acornima was unavailable. Native Windows, editor/LSP and 50,000-file benchmark: NOT RUN.
+
 ## 2026-12-11 -- Edit a comic panel's text directly from its draft
 
 A contextual Chat action opens a panel and field selector with the current caption or image description. Saving uses the existing local checkpoint, creates a new revision, keeps the composer unchanged, and refuses stale drafts or changed references. Existing illustrations and previous versions are untouched; there is no renderer or upload.

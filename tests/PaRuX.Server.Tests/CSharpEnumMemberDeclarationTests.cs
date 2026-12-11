@@ -24,9 +24,9 @@ public sealed class CSharpEnumMemberDeclarationTests
     public void Qualified_members_have_their_own_token_line_without_attributes_or_initializers()
     {
         var rows = CSharpDeclarationIndex.TryRead(Source)!;
-        Assert.Equal(new[] { "LocalState", "OtherState", "LocalState.Resting", "LocalState.checked", "OtherState.Resting" },
+        Assert.Equal(new[] { "LocalState", "OtherState", "LocalState.Resting", "LocalState.checked", "OtherState.Resting", "namespace Fixture" },
             rows.Select(row => row.Name));
-        Assert.Equal(new[] { 2, 8, 5, 6, 8 }, rows.Select(row => row.LineNumber));
+        Assert.Equal(new[] { 2, 8, 5, 6, 8, 1 }, rows.Select(row => row.LineNumber));
         Assert.Equal("LocalState.Resting", rows[2].Signature);
         Assert.Equal("LocalState.@checked", rows[3].Signature);
     }
