@@ -791,25 +791,21 @@ namespace PaRuX.Views
                         request.SourceImageBase64 = Convert.ToBase64String(start);
                     }
                 }
-                MediaJobProvenance? jobProvenance = null;
                 var jobClock = System.Diagnostics.Stopwatch.StartNew();
                 var progress = new Progress<MediaJobStatus>(job =>
                 {
-                    if (job.Provenance != null) jobProvenance = job.Provenance;
                     _progress.Value = Math.Clamp(job.ProgressPercent, 0, 100);
                     _status.Text = LongJobProgressPresenter.Line(job.Stage, job.ProgressPercent, job.EtaSeconds, jobClock.Elapsed, PaRuX.Services.UiText.IsItalian);
                 });
-                MediaAsset asset = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token);
+                var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token);
                 string path = await SaveMediaAssetAsync(asset, type, ticket.Token);
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
                 ShowResult(path);
                 _status.Text = T("Generation completed locally and registered in Artifact Workspace.", "Generazione completata in locale e registrata nell'area di lavoro degli artefatti.");
                 if (type == "inpaint") await ShowInpaintResultAsync(path);
-                bool needsManagedCheckpoint = type is "image" or "edit" or "inpaint" or "img2img" or "video";
                 bool modelRecorded = type != "video" || jobProvenance?.VideoCheckpointsObserved == true;
                 string modelName = modelRecorded && !string.IsNullOrWhiteSpace(jobProvenance?.ModelFileName) ? jobProvenance!.ModelFileName!
-                    : needsManagedCheckpoint ? T("Not recorded", "Non registrato")
-                    : !string.IsNullOrWhiteSpace(asset.FileName) ? asset.FileName : Path.GetFileName(path);
+                    : T("Not recorded", "Non registrato");
                 if (type == "video" && modelRecorded && jobProvenance?.SecondaryModelFileName is { Length: > 0 } second)
                     modelName += " + " + second;
                 IReadOnlyDictionary<string, string>? details = _pendingEnhancementDetails;
@@ -840,7 +836,7 @@ namespace PaRuX.Views
             catch (Exception ex) { FinishOperation(ticket, WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
         }
 
-        private async Task<MediaAsset> RunWithCompanionConsentAsync(
+        private async Task<(MediaAsset Asset, MediaJobProvenance? Provenance)> RunWithCompanionConsentAsync(
             MediaJobRequest request,
             string jobType,
             IProgress<MediaJobStatus> progress,
@@ -848,7 +844,7 @@ namespace PaRuX.Views
         {
             try
             {
-                return await MediaJobClient.Current.RunAsync(request, progress, ct);
+                return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct);
             }
             catch (MediaDependencyJobException failure)
             {
@@ -926,7 +922,7 @@ namespace PaRuX.Views
 
                 _progress.Value = 0;
                 _status.Text = T("Companions installed. Retrying the media job once…", "Componenti installati. Nuovo tentativo del job multimediale una volta…");
-                return await MediaJobClient.Current.RunAsync(request, progress, ct);
+                return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct);
             }
         }
 
@@ -1039,7 +1035,7 @@ namespace PaRuX.Views
                     _progress.Value = scaled;
                     _status.Text = T("Stage 1/2 (reference image): ", "Fase 1/2 (immagine di riferimento): ") + job.Stage + " · " + job.ProgressPercent + "%";
                 });
-                MediaAsset referenceImage = await RunWithCompanionConsentAsync(imageRequest, "image", stage1Progress, ticket.Token);
+                var (referenceImage, _) = await RunWithCompanionConsentAsync(imageRequest, "image", stage1Progress, ticket.Token);
                 if (string.IsNullOrWhiteSpace(referenceImage.Base64Data))
                     throw new InvalidOperationException(T("Local image generation returned no reference image.", "La generazione locale di immagini non ha restituito alcuna immagine di riferimento."));
 

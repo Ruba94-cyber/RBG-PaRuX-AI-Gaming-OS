@@ -134,11 +134,11 @@ namespace PaRuX.Services
                     await Task.Delay(TimeSpan.FromSeconds(2 * (attempt + 1)), cts.Token).ConfigureAwait(false);
                 }
 
-                if (m.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender && job != null
-                    && (job.Id != m.MediaJobId || job.Type != "video"))
+                string? expectedType = m.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender ? "video" : m.MediaJobKind;
+                if (job != null && !string.IsNullOrEmpty(expectedType) && job.Type != expectedType)
                 {
-                    ChatMediaJobReconciler.ApplyFailure(m, T("The recovered job does not match this character video.",
-                        "Il lavoro recuperato non corrisponde al video di questo personaggio."));
+                    ChatMediaJobReconciler.ApplyFailure(m, T("The recovered job does not match this media request.",
+                        "Il lavoro recuperato non corrisponde a questa richiesta multimediale."));
                     return;
                 }
                 ChatMediaReconcileAction action = ChatMediaJobReconciler.Reconcile(m, job, reachable);
@@ -155,7 +155,7 @@ namespace PaRuX.Services
                         ChatMediaJobReconciler.ReportProgress(m, j);
                         NotifyMediaChanged(m);
                     });
-                    MediaAsset asset = await MediaJobClient.Current.AttachAsync(m.MediaJobId!, progress, cts.Token).ConfigureAwait(false);
+                    MediaAsset asset = await MediaJobClient.Current.AttachAsync(m.MediaJobId!, progress, cts.Token, expectedType: job!.Type).ConfigureAwait(false);
                     FinishAttachedAsset(m, asset);
                 }
                 else if (action == ChatMediaReconcileAction.AttachAsset)

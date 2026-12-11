@@ -122,6 +122,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\MicrophoneChooser.cs" Link="Voice\MicrophoneChooser.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CutoutPhrasing.cs" Link="Routing\CutoutPhrasing.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatMediaJobReconciler.cs" Link="Chat\ChatMediaJobReconciler.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\MediaJobReceiptPolicy.cs" Link="Chat\MediaJobReceiptPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DesktopChatWireHistory.cs" Link="Chat\DesktopChatWireHistory.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatUsageReportPresenter.cs" Link="Chat\ChatUsageReportPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateMediaModelRefresh.cs" Link="Media\CreateMediaModelRefresh.cs" />

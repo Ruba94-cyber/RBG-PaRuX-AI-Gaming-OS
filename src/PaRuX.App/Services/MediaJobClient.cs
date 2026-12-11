@@ -17,12 +17,18 @@ namespace PaRuX.Services
             => RunAsync(request, progress, ct, null);
 
         /// <summary>Re-attaches to a job that already exists on the server (for example after an app restart) and polls it to its end.</summary>
-        public Task<MediaAsset> AttachAsync(string jobId, IProgress<MediaJobStatus> progress, CancellationToken ct)
-            => RunAsync(null, progress, ct, null, jobId);
+        public async Task<MediaAsset> AttachAsync(string jobId, IProgress<MediaJobStatus> progress, CancellationToken ct,
+            string? expectedType = null) =>
+            (await RunCoreAsync(null, progress, ct, null, jobId, expectedType).ConfigureAwait(false)).Asset;
+
+        internal Task<(MediaAsset Asset, MediaJobProvenance? Provenance)> RunWithReceiptAsync(
+            MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct) =>
+            RunCoreAsync(request, progress, ct, null, null);
 
         /// <summary>Asks the server about one job. Job is null when the server answered 404; Reachable is false when it could not be asked.</summary>
         public async Task<(MediaJobStatus? Job, bool Reachable)> TryGetStatusAsync(string jobId, CancellationToken ct)
         {
+            if (!MediaJobReceiptPolicy.IsJobId(jobId)) return (null, false);
             try
             {
                 ServerBootstrap server = PaRuXServerController.Current.GetCurrentBootstrap();
@@ -32,15 +38,23 @@ namespace PaRuX.Services
                 if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return (null, true);
                 if (!response.IsSuccessStatusCode) return (null, false);
                 MediaJobStatus? status = await response.Content.ReadFromJsonAsync<MediaJobStatus>(cancellationToken: ct).ConfigureAwait(false);
-                return status == null ? (null, false) : (status, true);
+                return !MediaJobReceiptPolicy.Matches(status, jobId, null) ? (null, false) : (status, true);
             }
             catch (OperationCanceledException) { throw; }
             catch { return (null, false); }
         }
 
         public async Task<MediaAsset> RunAsync(MediaJobRequest? request, IProgress<MediaJobStatus> progress, CancellationToken ct,
-            Action<string>? onJobCreated, string? existingJobId = null)
+            Action<string>? onJobCreated, string? existingJobId = null) =>
+            (await RunCoreAsync(request, progress, ct, onJobCreated, existingJobId).ConfigureAwait(false)).Asset;
+
+        private async Task<(MediaAsset Asset, MediaJobProvenance? Provenance)> RunCoreAsync(
+            MediaJobRequest? request, IProgress<MediaJobStatus> progress, CancellationToken ct,
+            Action<string>? onJobCreated, string? existingJobId, string? expectedType = null)
         {
+            if (existingJobId is not null && !MediaJobReceiptPolicy.IsJobId(existingJobId))
+                throw new LocalAiException("The saved media job identifier is unreadable.");
+            expectedType ??= request?.Type.Trim().ToLowerInvariant();
             ServerBootstrap server = PaRuXServerController.Current.GetCurrentBootstrap();
             string root = server.Endpoint.TrimEnd('/');
             string? jobId = existingJobId;
@@ -48,16 +62,18 @@ namespace PaRuX.Services
             {
                 if (jobId == null)
                 {
-                using var create = new HttpRequestMessage(HttpMethod.Post, root + "/api/v1/jobs");
-                create.Headers.Add("X-PaRuX-Token", server.Token);
-                create.Content = JsonContent.Create(request);
-                using HttpResponseMessage accepted = await Http.SendAsync(create, ct).ConfigureAwait(false);
-                MediaJobStatus? created = await accepted.Content.ReadFromJsonAsync<MediaJobStatus>(cancellationToken: ct).ConfigureAwait(false);
-                if (accepted.StatusCode == System.Net.HttpStatusCode.BadRequest
-                    && MediaNegativePromptInput.IsGraphRefusal(request, created?.Error))
-                    throw new LocalAiException(MediaNegativePromptInput.UnsupportedGraphMessage);
-                if (!accepted.IsSuccessStatusCode || created == null) throw new LocalAiException("The media job could not be created.");
-                jobId = created.Id;
+                    using var create = new HttpRequestMessage(HttpMethod.Post, root + "/api/v1/jobs");
+                    create.Headers.Add("X-PaRuX-Token", server.Token);
+                    create.Content = JsonContent.Create(request);
+                    using HttpResponseMessage accepted = await Http.SendAsync(create, ct).ConfigureAwait(false);
+                    MediaJobStatus? created = await accepted.Content.ReadFromJsonAsync<MediaJobStatus>(cancellationToken: ct).ConfigureAwait(false);
+                    if (accepted.StatusCode == System.Net.HttpStatusCode.BadRequest
+                        && MediaNegativePromptInput.IsGraphRefusal(request, created?.Error))
+                        throw new LocalAiException(MediaNegativePromptInput.UnsupportedGraphMessage);
+                    if (!accepted.IsSuccessStatusCode || created == null) throw new LocalAiException("The media job could not be created.");
+                    if (!MediaJobReceiptPolicy.Matches(created, created.Id, expectedType))
+                        throw new LocalAiException("Core returned an unconfirmed media job receipt.");
+                    jobId = created.Id;
                 }
                 onJobCreated?.Invoke(jobId);
 
@@ -69,8 +85,16 @@ namespace PaRuX.Services
                     using HttpResponseMessage response = await Http.SendAsync(poll, ct).ConfigureAwait(false);
                     MediaJobStatus? status = await response.Content.ReadFromJsonAsync<MediaJobStatus>(cancellationToken: ct).ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode || status == null) throw new LocalAiException("The media job disappeared.");
+                    if (!MediaJobReceiptPolicy.Matches(status, jobId, expectedType))
+                        throw new LocalAiException("Core returned a status for a different media job.");
+                    expectedType ??= status.Type;
+                    if (status.Status == "completed")
+                    {
+                        MediaAsset asset = status.Asset ?? throw new LocalAiException("The media job returned no file.");
+                        progress?.Report(status);
+                        return (asset, status.Provenance);
+                    }
                     progress?.Report(status);
-                    if (status.Status == "completed") return status.Asset ?? throw new LocalAiException("The media job returned no file.");
                     if (status.Status == "failed")
                     {
                         if (status.ErrorDetail != null) throw new MediaDependencyJobException(status.ErrorDetail);
