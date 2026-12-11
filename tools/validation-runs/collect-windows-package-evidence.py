@@ -40,7 +40,7 @@ def checked_input(artifact):
     return None
 
 
-def validate_msi(report, current, previous, is_upgrade, not_before=None):
+def validate_msi(report, current, previous, is_upgrade, not_before=None, baseline=None):
     schema = report.get("evidenceVersion")
     if type(schema) is not int or schema != MSI["EVIDENCE_VERSION"]:
         return lane("FAIL", ["unsupported MSI evidence schema"])
@@ -51,7 +51,7 @@ def validate_msi(report, current, previous, is_upgrade, not_before=None):
             return lane("FAIL", ["tested previous MSI bytes differ from the trusted baseline"])
     elif "previousInput" not in report or report["previousInput"] is not None:
         return lane("FAIL", ["clean MSI lane must explicitly have no previous input"])
-    if not MSI["valid_upgrade_pair"](report, is_upgrade):
+    if not MSI["valid_upgrade_pair"](report, is_upgrade, baseline):
         return lane("FAIL", ["MSI upgrade pair declaration is missing or inconsistent"])
     specific = MSI["UPGRADE_GATES"] if is_upgrade else MSI["CLEAN_GATES"]
     problems = [f"{key} must report {status}" for key, status in (MSI["COMMON_GATES"] | specific).items()
@@ -119,7 +119,8 @@ def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, re
 
 
 def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None,
-            corporate_wrapper_name=None, msi_cutoff=None, *, rehash_candidate_artifacts=False):
+            corporate_wrapper_name=None, msi_cutoff=None, *, rehash_candidate_artifacts=False, msi_baseline=None):
+    previous = MSI["resolve_previous_identity"](previous, msi_baseline)
     inventory, witness = INVENTORY["_inventory_with_observations"](plan)
     root = witness.canonical_plan.parent
     eligible = {entry["distribution"]: checked_input(entry) for entry in inventory["artifacts"]}
@@ -155,7 +156,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             return lane("FAIL", ["report is missing, unreadable, reused, or malformed"])
 
     def check_msi(report, is_upgrade):
-        result = validate_msi(report, current, previous, is_upgrade, msi_cutoff)
+        result = validate_msi(report, current, previous, is_upgrade, msi_cutoff, msi_baseline)
         if result["status"] == "PASS":
             # A PASS already proves the exact run-ID format.
             msi_tokens[is_upgrade] = report["runId"].rsplit("-", 1)[-1]
@@ -262,7 +263,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             "physicalGamingAndAndroidAcceptance": "NOT EVALUATED",
             "releaseReadiness": "NOT EVALUATED",
         },
-    }
+    } | ({"requestedPreviousMsiBaseline": msi_baseline} if msi_baseline is not None else {})
 
 
 def main():
@@ -274,6 +275,8 @@ def main():
     parser.add_argument("--corporate-lane-receipt", help="optional Windows wrapper receipt relative to the candidate plan; its summary checksum must match")
     parser.add_argument("--previous-msi-sha256", help="trusted previously accepted MSI manifest digest")
     parser.add_argument("--previous-msi-size-bytes", type=int)
+    parser.add_argument("--msi-baseline", choices=MSI["NAMED_BASELINES"],
+                        help="select the exact published image for a named historical migration")
     parser.add_argument("--corporate-not-before-utc", help="optional cutoff: YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--msi-not-before-utc", help="optional cutoff for both MSI lanes: YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--rehash-candidate-artifacts", action="store_true",
@@ -281,6 +284,8 @@ def main():
     args = parser.parse_args()
     previous = None
     if args.previous_msi_sha256 is not None or args.previous_msi_size_bytes is not None:
+        if args.msi_baseline is not None:
+            parser.error("--msi-baseline cannot be combined with explicit previous MSI identity")
         previous = {"sizeBytes": args.previous_msi_size_bytes, "sha256": args.previous_msi_sha256}
         if not MSI["valid_identity"](previous):
             parser.error("previous MSI identity requires both a positive integer length and lowercase SHA-256")
@@ -297,7 +302,7 @@ def main():
     try:
         result = collect(args.candidate_plan, args.msi_clean, args.msi_upgrade, args.corporate, previous, cutoff,
                          args.corporate_lane_receipt, msi_cutoff,
-                         rehash_candidate_artifacts=args.rehash_candidate_artifacts)
+                         rehash_candidate_artifacts=args.rehash_candidate_artifacts, msi_baseline=args.msi_baseline)
     except (OSError, ValueError, RuntimeError):
         print(json.dumps({"schemaVersion": 1, "collectionStatus": "BLOCKED",
                           "reason": "candidate plan is missing, unreadable, or invalid"}))

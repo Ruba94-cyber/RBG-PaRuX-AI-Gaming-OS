@@ -62,6 +62,8 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         if names:
             for flag, default in (("msi-clean", "clean.json"), ("msi-upgrade", "upgrade.json"), ("corporate", "corp.json")):
                 arguments.extend(["--" + flag, changes.get(flag, default)])
+        if "historical" in changes:
+            arguments.extend(["--msi-baseline", changes["historical"]])
         if baseline:
             arguments.extend(["--previous-msi-sha256", self.previous["sha256"],
                               "--previous-msi-size-bytes", str(self.previous["sizeBytes"])])
@@ -87,6 +89,25 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("DECLARED; NO CUTOFF REQUESTED", report["lanes"]["msiClean"]["timestampEvidence"])
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
+    def test_named_migration_blocks_only_mismatched_upgrade_and_records_the_named_baseline(self):
+        pinned = {"sha256": "96fe09b88d5f8849d36d999f1bb956b838469e0391630b9905240b5881b54a3a",
+                  "sizeBytes": 966209536}
+        for previous, version, expected in (
+            (pinned, "4.10.0", "PASS"),
+            (self.previous, "4.10.0", "FAIL"),
+            (pinned, "4.9.9", "FAIL"),
+        ):
+            with self.subTest(previous=previous, version=version):
+                self.emit("upgrade.json", self.upgrade | {"previousInput": previous,
+                    "upgradePair": self.upgrade["upgradePair"] | {"previousProductVersion": version}})
+                code, report = self.run_collector(baseline=False, historical="v4.10.0")
+                self.assertEqual(0 if expected == "PASS" else 1, code)
+                self.assertEqual("v4.10.0", report["requestedPreviousMsiBaseline"])
+                self.assertEqual(expected, report["lanes"]["msiUpgrade"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
+                self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
 
     def test_placeholder_corporate_run_cannot_qualify_with_matching_artifacts(self):
         self.emit("corp.json", self.offline | {"runId": "20200101T120000Z-" + "0" * 32})

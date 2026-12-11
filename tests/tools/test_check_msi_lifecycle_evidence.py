@@ -138,13 +138,40 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.evaluate()
 
-    def run_cli(self, clean, upgrade):
-        return subprocess.run(
-            [sys.executable, str(SCRIPT), "--clean-report", str(clean), "--upgrade-report", str(upgrade),
-             "--current-sha256", self.current["sha256"], "--current-size-bytes", str(self.current["sizeBytes"]),
-             "--previous-sha256", self.previous["sha256"], "--previous-size-bytes", str(self.previous["sizeBytes"])],
-            capture_output=True, text=True, check=False,
-        )
+    def run_cli(self, clean, upgrade, *, baseline=None, mixed=False):
+        arguments = [sys.executable, str(SCRIPT), "--clean-report", str(clean), "--upgrade-report", str(upgrade),
+                     "--current-sha256", self.current["sha256"], "--current-size-bytes", str(self.current["sizeBytes"])]
+        if baseline is not None:
+            arguments.extend(["--msi-baseline", baseline])
+        if baseline is None or mixed:
+            arguments.extend(["--previous-sha256", self.previous["sha256"],
+                              "--previous-size-bytes", str(self.previous["sizeBytes"])])
+        return subprocess.run(arguments, capture_output=True, text=True, check=False)
+
+    def test_historical_baseline_requires_its_exact_declared_image_and_previous_product_version(self):
+        pinned = {"sha256": "96fe09b88d5f8849d36d999f1bb956b838469e0391630b9905240b5881b54a3a",
+                  "sizeBytes": 966209536}
+        with tempfile.TemporaryDirectory() as root:
+            clean = Path(root) / "clean.json"
+            upgrade = Path(root) / "upgrade.json"
+            clean.write_text(json.dumps(self.clean), encoding="utf-8")
+            for title, identity, version, expected in (
+                ("exact", pinned, "4.10.0", "PASS"),
+                ("wrong digest", pinned | {"sha256": "b" * 64}, "4.10.0", "FAIL"),
+                ("wrong size", pinned | {"sizeBytes": 966209535}, "4.10.0", "FAIL"),
+                ("wrong version for these bytes", pinned, "4.9.9", "FAIL"),
+            ):
+                with self.subTest(title=title):
+                    report = self.upgrade | {"previousInput": identity,
+                        "upgradePair": self.upgrade["upgradePair"] | {"previousProductVersion": version}}
+                    upgrade.write_text(json.dumps(report), encoding="utf-8")
+                    result = self.run_cli(clean, upgrade, baseline="v4.10.0")
+                    self.assertEqual(0 if expected == "PASS" else 1, result.returncode, result.stderr)
+                    payload = json.loads(result.stdout)
+                    self.assertEqual(expected, payload["status"])
+                    self.assertEqual("v4.10.0", payload["requestedPreviousMsiBaseline"])
+                    self.assertNotIn(str(upgrade), result.stdout)
+            self.assertEqual(2, self.run_cli(clean, upgrade, baseline="v4.10.0", mixed=True).returncode)
 
     def test_bom_report_accepted_by_cli(self):
         with tempfile.TemporaryDirectory() as root:

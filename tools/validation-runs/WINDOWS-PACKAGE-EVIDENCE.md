@@ -39,7 +39,11 @@ installer is still open in the execution plan. Its published asset was
 `96fe09b88d5f8849d36d999f1bb956b838469e0391630b9905240b5881b54a3a`.
 The [5.0.0 release notes](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v5.0.0)
 supersede 4.10.0 as a publication, but mark that earlier native migration
-NOT RUN. Publication alone does not mark an installer as an accepted
+NOT RUN.
+For this exact historical comparison, either offline evidence tool accepts
+`--msi-baseline v4.10.0` instead of its explicit previous digest and size flags.
+The flag checks the receipt's reported bytes and previous ProductVersion; it does
+not download, authenticate, install or accept the historical MSI. Publication alone does not mark an installer as an accepted
 native baseline. When freezing a newer candidate, check the latest public
 release, record the separately accepted installer identity for the intended
 lane, and verify the local bytes and publisher under the operator's policy.

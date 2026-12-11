@@ -18,6 +18,12 @@ EMPTY_UPGRADE_CODE = "{00000000-0000-0000-0000-000000000000}"
 EVIDENCE_VERSION = 5
 UTC_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 RUN_ID = re.compile(r"([0-9]{8}T[0-9]{6}Z)-([0-9a-f]{32})")
+# Immutable historical migration input documented in WINDOWS-PACKAGE-EVIDENCE.md.
+# Selecting it establishes comparison intent, not trust or native acceptance.
+NAMED_BASELINES = {
+    "v4.10.0": ("4.10.0", "96fe09b88d5f8849d36d999f1bb956b838469e0391630b9905240b5881b54a3a", 966209536),
+}
+
 COMMON_GATES = {
     "status": "PASS",
     "uninstall": "PASS",
@@ -51,6 +57,15 @@ def valid_identity(value):
     )
 
 
+def resolve_previous_identity(previous, baseline):
+    if baseline is None:
+        return previous
+    if baseline not in NAMED_BASELINES or previous is not None:
+        raise ValueError("use one named MSI baseline or explicit previous MSI identity, not both")
+    _, digest, size = NAMED_BASELINES[baseline]
+    return {"sha256": digest, "sizeBytes": size}
+
+
 def matches_identity(actual, expected):
     return valid_identity(actual) and all(actual[k] == expected[k] for k in ("sha256", "sizeBytes"))
 
@@ -62,7 +77,7 @@ def _product_version(value):
     return parts if all(part <= limit for part, limit in zip(parts, (255, 255, 65535))) else None
 
 
-def valid_upgrade_pair(report, is_upgrade):
+def valid_upgrade_pair(report, is_upgrade, baseline=None):
     if "upgradePair" not in report:
         return False
     pair = report["upgradePair"]
@@ -75,7 +90,8 @@ def valid_upgrade_pair(report, is_upgrade):
     previous = _product_version(pair.get("previousProductVersion"))
     return (isinstance(family, str) and UPGRADE_CODE.fullmatch(family) is not None
             and family != EMPTY_UPGRADE_CODE and current is not None
-            and previous is not None and current > previous)
+            and previous is not None and current > previous
+            and (baseline is None or pair.get("previousProductVersion") == NAMED_BASELINES[baseline][0]))
 
 
 def parse_utc_stamp(value):
@@ -103,7 +119,8 @@ def run_time_evidence(report, not_before=None, *, now=None):
     return match[2], "DECLARED; MEETS CUTOFF" if not_before is not None else "DECLARED; NO CUTOFF REQUESTED", None
 
 
-def evaluate(current, previous, clean, upgrade, not_before=None):
+def evaluate(current, previous, clean, upgrade, not_before=None, *, baseline=None):
+    previous = resolve_previous_identity(previous, baseline)
     if not valid_identity(current) or not valid_identity(previous):
         raise ValueError("Both expected MSI inputs need a positive integer size and a lower-case SHA-256.")
     if current["sha256"] == previous["sha256"]:
@@ -126,7 +143,7 @@ def evaluate(current, previous, clean, upgrade, not_before=None):
         for key, expected in (COMMON_GATES | specific_gates).items():
             if report.get(key) != expected:
                 failures.append(f"{label}: {key} must report {expected}")
-        if not valid_upgrade_pair(report, label == "upgrade"):
+        if not valid_upgrade_pair(report, label == "upgrade", baseline):
             failures.append(f"{label}: MSI upgrade pair declaration is missing or inconsistent")
         if not matches_identity(report.get("currentInput"), current):
             failures.append(f"{label}: tested candidate MSI bytes do not match")
@@ -143,11 +160,11 @@ def evaluate(current, previous, clean, upgrade, not_before=None):
         "scope": "MSI lifecycle evidence only",
         "status": "FAIL" if failures else "PASS",
         "failures": failures,
-    }
+    } | ({"requestedPreviousMsiBaseline": baseline} if baseline is not None else {})
 
 
 
-def evaluate_report_files(current, previous, clean_path, upgrade_path, not_before=None):
+def evaluate_report_files(current, previous, clean_path, upgrade_path, not_before=None, *, baseline=None):
     """Read and recheck bounded lane evidence; this is not an atomic snapshot."""
     # Use the package collector's bounds and strict UTF-8/BOM JSON decoder.
     reader = runpy.run_path(str(Path(__file__).with_name("inventory-pre-signing-candidate.py")))
@@ -163,7 +180,7 @@ def evaluate_report_files(current, previous, clean_path, upgrade_path, not_befor
         observations.append((label, path, digest, stamp))
         reports.append(reader["decode_json"](raw))
 
-    result = evaluate(current, previous, *reports, not_before=not_before)
+    result = evaluate(current, previous, *reports, not_before=not_before, baseline=baseline)
     for label, path, digest, stamp in observations:
         try:
             _, final_digest, final_stamp, _ = reader["measure"](path, reader["MAX_JSON"])
@@ -179,17 +196,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--current-sha256", required=True)
     parser.add_argument("--current-size-bytes", type=int, required=True)
-    parser.add_argument("--previous-sha256", required=True)
-    parser.add_argument("--previous-size-bytes", type=int, required=True)
+    parser.add_argument("--previous-sha256")
+    parser.add_argument("--previous-size-bytes", type=int)
+    parser.add_argument("--msi-baseline", choices=NAMED_BASELINES,
+                        help="select the exact published image for a named historical migration")
     parser.add_argument("--clean-report", type=Path, required=True)
     parser.add_argument("--upgrade-report", type=Path, required=True)
     parser.add_argument("--msi-not-before-utc", help="optional cutoff: YYYY-MM-DDTHH:MM:SSZ")
     args = parser.parse_args()
     current = {"sha256": args.current_sha256, "sizeBytes": args.current_size_bytes}
-    previous = {"sha256": args.previous_sha256, "sizeBytes": args.previous_size_bytes}
+    previous = None
+    if args.previous_sha256 is not None or args.previous_size_bytes is not None:
+        previous = {"sha256": args.previous_sha256, "sizeBytes": args.previous_size_bytes}
+        if args.msi_baseline is not None:
+            parser.error("--msi-baseline cannot be combined with explicit previous MSI identity")
+    if args.msi_baseline is None and not valid_identity(previous):
+        parser.error("previous MSI identity requires both a positive integer length and lowercase SHA-256")
     try:
         cutoff = parse_utc_stamp(args.msi_not_before_utc) if args.msi_not_before_utc is not None else None
-        result = evaluate_report_files(current, previous, args.clean_report, args.upgrade_report, cutoff)
+        result = evaluate_report_files(current, previous, args.clean_report, args.upgrade_report, cutoff,
+                                       baseline=args.msi_baseline)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

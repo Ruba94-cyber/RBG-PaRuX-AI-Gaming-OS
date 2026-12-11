@@ -1,3 +1,8 @@
+## 2026-12-11 -- Select the exact named historical MSI migration baseline
+
+The two offline Windows evidence collectors now accept the named v4.10.0 baseline instead of manually entered previous identity, binding the reported MSI digest, byte length and ProductVersion to the documented artifact. Other comparison modes remain explicit. This is report validation, not trust in a package or native acceptance.
+Seven synthetic CLI subcases failed with the old tools. All 100 lifecycle, collector, inventory and dashboard fixture tests and seven directly compiled plan contracts passed. Actual MSI and publisher authentication, install/upgrade/uninstall, signing and Windows acceptance: NOT RUN.
+
 ## 2026-12-11 -- Open a published coding finding's exact file diff read-only
 
 A contextual action shows the bounded full diff of the finding's current verified tracked file. It requires the exact published review, one matching path, matching diff reads and a fresh verified worktree fingerprint. Stale or ambiguous cases refuse without a fallback file. Published line numbers are labeled historical; no Apply or Undo is exposed.
