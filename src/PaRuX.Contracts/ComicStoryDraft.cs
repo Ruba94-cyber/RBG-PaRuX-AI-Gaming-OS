@@ -77,6 +77,17 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
             row.Number == index + 1 ? row : row with { Number = index + 1 }).ToArray() };
     }
 
+    /// <summary>Append a single text panel without modifying the existing story or illustrations.</summary>
+    public ComicStoryDraft? AppendPanel(string? caption, string? imagePrompt)
+    {
+        if (!IsValid(Panels?.Length ?? 0) || Panels!.Length >= MaximumPanels
+            || !ValidLine(caption, PanelFieldLimit(ComicPanelField.Caption))
+            || !ValidLine(imagePrompt, PanelFieldLimit(ComicPanelField.ImagePrompt))
+            || Panels.Any(panel => string.Equals(panel.ImagePrompt, imagePrompt, StringComparison.OrdinalIgnoreCase)))
+            return null;
+        return this with { Panels = [.. Panels, new(Panels.Length + 1, caption!, imagePrompt!)] };
+    }
+
     /// <summary>Remove one panel from a new text draft without changing its narrative or the original draft.</summary>
     public ComicStoryDraft? RemovePanel(int number)
     {

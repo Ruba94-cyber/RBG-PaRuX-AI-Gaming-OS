@@ -1,14 +1,15 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Text.RegularExpressions;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative;
-    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || RemovePanel;
+    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || RemovePanel || AppendPanel;
     internal bool RevisesSavedDraft => RevisesText || EditsPanels;
 }
 
@@ -46,6 +47,24 @@ internal static class ComicStoryChat
     internal static ComicStoryCommand? Parse(string text)
     {
         text = text.Trim();
+        foreach (string prefix in new[] { "Add a comic panel", "Aggiungi una vignetta al fumetto" })
+        {
+            if (!text.Equals(prefix, StringComparison.OrdinalIgnoreCase) && !Starts(prefix + ":")) continue;
+            if (text.Length <= prefix.Length + 1 || text.Length > 700)
+                return new(string.Empty, 0, false, false, AppendPanel: true);
+            string arguments = text[(prefix.Length + 1)..];
+            int separator = arguments.IndexOf('|');
+            if (separator < 0 || arguments.LastIndexOf('|') != separator
+                || arguments.Any(char.IsControl))
+                return new(string.Empty, 0, false, false, AppendPanel: true);
+            string caption = arguments[..separator].Trim();
+            string prompt = arguments[(separator + 1)..].Trim();
+            return new(caption, 0, false,
+                ComicStoryDraft.ValidLine(caption, ComicStoryDraft.PanelFieldLimit(ComicPanelField.Caption))
+                && ComicStoryDraft.ValidLine(prompt, ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt)),
+                AppendPanel: true, AppendImagePrompt: prompt);
+        }
+
         if (Starts("Move comic panel ") || (Starts("Sposta la vignetta ")
             && text.Contains(" del fumetto", StringComparison.OrdinalIgnoreCase)))
         {
