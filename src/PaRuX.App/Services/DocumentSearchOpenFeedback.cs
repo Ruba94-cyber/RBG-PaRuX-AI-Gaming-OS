@@ -24,6 +24,10 @@ internal sealed class DocumentSearchOpenFeedback
         _latestClick = null;
     }
 
+    // A changed visible subset retires pending feedback and review consent,
+    // but does not replace the results or reset their expanded excerpts.
+    internal void RetirePendingOpen() => _latestClick = null;
+
     public void Suspend()
     {
         _suspended = true;
@@ -66,5 +70,20 @@ internal static class DocumentSearchExcerpt
         // Do not leave half a surrogate pair before the truncation marker.
         if (char.IsHighSurrogate(text[limit - 1]) && char.IsLowSurrogate(text[limit])) limit--;
         return text[..limit] + "…";
+    }
+}
+
+
+/// <summary>Local filtering of only the returned result labels, never paths, excerpts or the index.</summary>
+internal static class DocumentSearchResultFilter
+{
+    internal const int MaximumLength = 200;
+
+    internal static bool Matches(string? fileName, string? citation, string text)
+    {
+        string filter = text.Trim();
+        return filter.Length == 0 || filter.Length <= MaximumLength
+            && (fileName?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true
+                || citation?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true);
     }
 }

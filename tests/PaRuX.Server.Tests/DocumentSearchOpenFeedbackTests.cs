@@ -5,6 +5,79 @@ namespace PaRuX.Server.Tests;
 
 public sealed class DocumentSearchOpenFeedbackTests
 {
+    [Theory]
+    [InlineData("  REPaIr  ", true, true, false)]
+    [InlineData("Sheet 2", false, true, false)]
+    [InlineData("report.pdf", false, false, true)]
+    [InlineData("", true, true, true)]
+    [InlineData("unknown", false, false, false)]
+    public void Returned_filter_uses_only_displayed_filename_or_citation(string filter,
+        bool first, bool second, bool third)
+    {
+        Assert.Equal(first, DocumentSearchResultFilter.Matches("repair manual.pdf", "page 1", filter));
+        Assert.Equal(second, DocumentSearchResultFilter.Matches("notes.xlsx", "Repairs, Sheet 2", filter));
+        Assert.Equal(third, DocumentSearchResultFilter.Matches("report.pdf", "page 1", filter));
+    }
+
+    [Fact]
+    public void Returned_filter_refuses_an_over_limit_label_query()
+    {
+        string query = new('a', DocumentSearchResultFilter.MaximumLength + 1);
+        Assert.False(DocumentSearchResultFilter.Matches(query, "", query));
+        Assert.False(DocumentSearchResultFilter.Matches(null, null, "match"));
+    }
+
+    [Fact]
+    public void Windows_result_filter_wiring_reuses_only_received_rows_and_retires_them_before_a_new_search()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "DocumentSearchView.cs"));
+        int start = view.IndexOf("private void ApplyReturnedResultFilter()", StringComparison.Ordinal);
+        int end = view.IndexOf("private void CancelPendingSearch()", start, StringComparison.Ordinal);
+        string filter = view[start..end];
+        Assert.Contains("row.FileName, row.Citation", filter);
+        Assert.Contains("None of the", filter);
+        Assert.Contains("_openFeedback.RetirePendingOpen()", filter);
+        Assert.DoesNotContain("SearchAsync(", filter);
+        Assert.DoesNotContain("DocumentOpener", filter);
+        Assert.DoesNotContain("_query", filter);
+
+        string search = view[view.IndexOf("private async Task SearchAsync()", StringComparison.Ordinal)..];
+        Assert.True(search.IndexOf("RetireDisplayedResults();", StringComparison.Ordinal) <
+            search.IndexOf("KnowledgeClient.Current.SearchAsync(", StringComparison.Ordinal));
+        Assert.Contains("card.Visibility == Visibility.Visible", search);
+        Assert.Contains("CanUseRow() && isCurrent()", search);
+        Assert.Contains("DocSearch_ClearResultFilter_Button", view);
+    }
+
+    [Fact]
+    public async Task Returned_filter_retires_pending_review_feedback_without_replacing_the_result_list()
+    {
+        var feedback = new DocumentSearchOpenFeedback();
+        var displayed = feedback.BeginResults();
+        var release = new TaskCompletionSource<bool>();
+        var status = new List<string>();
+        bool couldContinue = true;
+        Task previous = feedback.OpenReviewedAsync(displayed, async isCurrent =>
+        {
+            await release.Task;
+            couldContinue = isCurrent();
+            return "retired feedback";
+        }, status.Add);
+
+        feedback.RetirePendingOpen();
+        release.SetResult(true);
+        await previous;
+
+        Assert.False(couldContinue);
+        Assert.Empty(status);
+        Assert.True(feedback.IsDisplayed(displayed));
+        await feedback.OpenAsync(displayed, () => Task.FromResult("new click"), status.Add);
+        Assert.Equal(new[] { "new click" }, status);
+    }
+
     [Fact]
     public async Task Retiring_results_ignores_pending_feedback_and_rejects_late_clicks()
     {

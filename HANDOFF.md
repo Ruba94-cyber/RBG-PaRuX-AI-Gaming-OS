@@ -1,3 +1,8 @@
+## 2026-12-11 -- Filter already-returned Document Search results
+
+The Windows Documents results can be filtered by filename or citation without another search. The view shows an exact displayed count and a clear action, preserves result order and expanded excerpts, and retires a pending review if the visible subset changes. Hidden cards cannot start document opens. A new search or changed inputs clear the filter.
+Seventeen directly compiled filter, source-wiring, open lifecycle and excerpt checks, three source syntax parses and seven directly compiled plan contracts passed. Native WinUI, accessibility focus and live Core search: NOT RUN.
+
 ## 2026-12-11 -- Preserve chosen Playnite TV settings across incomplete inventory
 
 Passive Windows refresh and startup migration wait for a complete display observation before updating saved TV assignments. Owner selection and clear still persist on an incomplete or unavailable list without inventing a live display alias. The manual Playnite path, hot-plug gate and two-complete-absence startup fallback are unchanged.

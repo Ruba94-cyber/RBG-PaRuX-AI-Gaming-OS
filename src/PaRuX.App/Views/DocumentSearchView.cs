@@ -42,6 +42,15 @@ namespace PaRuX.Views
         private readonly TextBox _query = new TextBox { MinWidth = 0, MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly ComboBox _mode = new ComboBox { MinWidth = 0, MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly StackPanel _results = new StackPanel { Spacing = 10 };
+        private readonly TextBox _resultFilter = new()
+        {
+            MinWidth = 0, MinHeight = 40, MaxLength = DocumentSearchResultFilter.MaximumLength,
+            HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed
+        };
+        private readonly Button _clearResultFilter = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
+        private readonly TextBlock _resultFilterStatus = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        private readonly List<(string FileName, string Citation, Border Card)> _resultRows = new();
+        private DocumentSearchOpenFeedback.ResultList? _displayedResults;
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         private readonly DispatcherTimer _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         private List<RagSourceDto> _sources = new List<RagSourceDto>();
@@ -207,6 +216,24 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(chatHint, "DocSearch_ChatHint_Text");
             root.Children.Add(chatHint);
+            string filterLabel = T("Filter returned results by file or citation", "Filtra i risultati per file o citazione");
+            _resultFilter.PlaceholderText = filterLabel;
+            AutomationProperties.SetName(_resultFilter, filterLabel);
+            AutomationProperties.SetAutomationId(_resultFilter, "DocSearch_ResultFilter_TextBox");
+            AutomationProperties.SetLiveSetting(_resultFilterStatus, AutomationLiveSetting.Polite);
+            AutomationProperties.SetAutomationId(_resultFilterStatus, "DocSearch_ResultFilterStatus_Text");
+            _resultFilter.TextChanged += (_, _) => ApplyReturnedResultFilter();
+            _clearResultFilter.Content = T("Clear result filter", "Azzera filtro risultati");
+            AutomationProperties.SetAutomationId(_clearResultFilter, "DocSearch_ClearResultFilter_Button");
+            _clearResultFilter.Click += (_, _) =>
+            {
+                if (!_shown || _displayedResults is not { } displayed || !_openFeedback.IsDisplayed(displayed)) return;
+                _resultFilter.Text = string.Empty;
+                _resultFilter.Focus(FocusState.Programmatic);
+            };
+            root.Children.Add(_resultFilter);
+            root.Children.Add(_clearResultFilter);
+            root.Children.Add(_resultFilterStatus);
             root.Children.Add(_results);
 
             Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -229,6 +256,7 @@ namespace PaRuX.Views
         {
             _shown = true;
             _openFeedback.Resume();
+            ApplyReturnedResultFilter();
             await RefreshFoldersAsync(true);
         }
 
@@ -274,7 +302,6 @@ namespace PaRuX.Views
                 {
                     CancelSearch();
                     _hasSearchFeedback = false;
-                    _results.Children.Clear();
                     _status.Text = T("The selected folder is no longer available. Choose another folder or explicitly search all.",
                         "La cartella scelta non è più disponibile. Scegline un’altra o estendi esplicitamente la ricerca.");
                 }
@@ -667,7 +694,6 @@ namespace PaRuX.Views
             if (_activeSearch is null && !_hasSearchFeedback) return;
             CancelSearch();
             _hasSearchFeedback = false;
-            _results.Children.Clear();
             _status.Text = string.IsNullOrWhiteSpace(_query.Text) ? string.Empty
                 : T("Search again to see results for the current inputs.", "Cerca di nuovo per vedere i risultati con i criteri attuali.");
         }
@@ -677,7 +703,6 @@ namespace PaRuX.Views
             _selectedSearchSource = selected;
             CancelSearch();
             _hasSearchFeedback = false;
-            _results.Children.Clear();
             _status.Text = "";
             UpdateSearchScopeLabel();
             _query.Focus(FocusState.Programmatic);
@@ -685,8 +710,48 @@ namespace PaRuX.Views
 
         private void CancelSearch()
         {
-            _openFeedback.RetireResults();
+            RetireDisplayedResults();
             CancelPendingSearch();
+        }
+
+        private void RetireDisplayedResults()
+        {
+            _openFeedback.RetireResults();
+            _displayedResults = null;
+            _resultRows.Clear();
+            _results.Children.Clear();
+            _resultFilter.Text = string.Empty;
+            _resultFilter.Visibility = Visibility.Collapsed;
+            _clearResultFilter.Visibility = Visibility.Collapsed;
+            _resultFilterStatus.Text = string.Empty;
+            _resultFilterStatus.Visibility = Visibility.Collapsed;
+        }
+
+        private void ApplyReturnedResultFilter()
+        {
+            if (!_shown || _displayedResults is not { } displayed || !_openFeedback.IsDisplayed(displayed)
+                || _resultRows.Count == 0) return;
+            int showing = 0;
+            bool changedSubset = false;
+            foreach (var row in _resultRows)
+            {
+                bool matches = DocumentSearchResultFilter.Matches(row.FileName, row.Citation, _resultFilter.Text);
+                var desired = matches ? Visibility.Visible : Visibility.Collapsed;
+                if (matches) showing++;
+                if (row.Card.Visibility == desired) continue;
+                changedSubset = true;
+                row.Card.Visibility = desired;
+            }
+            if (changedSubset) _openFeedback.RetirePendingOpen();
+            bool filtering = !string.IsNullOrWhiteSpace(_resultFilter.Text);
+            _clearResultFilter.Visibility = _resultFilterStatus.Visibility =
+                filtering ? Visibility.Visible : Visibility.Collapsed;
+            _resultFilterStatus.Text = !filtering ? string.Empty
+                : showing == 0
+                    ? T($"None of the {_resultRows.Count} returned results match this filter. Clear it to see them again.",
+                        $"Nessuno dei {_resultRows.Count} risultati corrisponde al filtro. Azzeralo per rivederli.")
+                    : T($"Showing {showing} of {_resultRows.Count} returned results. No new search.",
+                        $"Visualizzati {showing} di {_resultRows.Count} risultati. Nessuna nuova ricerca.");
         }
 
         private void CancelPendingSearch()
@@ -754,8 +819,7 @@ namespace PaRuX.Views
             OfferSearchStop(search);
             _hasSearchFeedback = true;
             string? sourceId = _selectedSearchSource?.Id;
-            _openFeedback.RetireResults();
-            _results.Children.Clear();
+            RetireDisplayedResults();
             _status.Text = T("Searching…", "Ricerca…");
             try
             {
@@ -766,11 +830,13 @@ namespace PaRuX.Views
                     ? sourceId != null
                         ? T("Nothing found in this folder. No other folders were searched.", "Nessun risultato in questa cartella. Nessuna ricerca nelle altre cartelle.")
                         : T("Nothing found in the indexed folders. Try other words, or check that the folder is indexed.", "Nessun risultato nelle cartelle indicizzate. Prova altre parole o controlla che la cartella sia indicizzata.")
-                    : hits.Count + T(" results", " risultati");
-                var displayed = _openFeedback.BeginResults();
+                    : hits.Count + T(" results returned", " risultati restituiti");
+                var displayed = _displayedResults = _openFeedback.BeginResults();
                 foreach (KnowledgeHitView hit in hits)
                 {
                     var item = new StackPanel { Spacing = 3 };
+                    var card = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = item };
+                    bool CanUseRow() => _shown && _openFeedback.IsDisplayed(displayed) && card.Visibility == Visibility.Visible;
                     item.Children.Add(new TextBlock { Text = hit.Citation, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
                     if (hit.IsPreviousIndexedVersion)
                         item.Children.Add(new TextBlock
@@ -794,7 +860,7 @@ namespace PaRuX.Views
                         AutomationProperties.SetAutomationId(toggleExcerpt, "DocSearch_ToggleExcerpt");
                         toggleExcerpt.Click += (_, _) =>
                         {
-                            if (!_shown || !_openFeedback.IsDisplayed(displayed)) return;
+                            if (!CanUseRow()) return;
                             expanded = !expanded;
                             snippet.Text = expanded ? fullExcerpt : excerpt.Summary;
                             toggleExcerpt.Content = expanded ? T("Show less", "Mostra meno")
@@ -819,14 +885,22 @@ namespace PaRuX.Views
                     if (available)
                     {
                         if (corporate)
-                            open.Click += async (_, _) => await _openFeedback.OpenReviewedAsync(displayed,
-                                isCurrent => ReviewCorporateOriginalAsync(captured.FilePath, isCurrent),
-                                status => _status.Text = status);
+                            open.Click += async (_, _) =>
+                            {
+                                if (!CanUseRow()) return;
+                                await _openFeedback.OpenReviewedAsync(displayed,
+                                    isCurrent => ReviewCorporateOriginalAsync(captured.FilePath, () => CanUseRow() && isCurrent()),
+                                    status => _status.Text = status);
+                            };
                         else
-                            open.Click += async (_, _) => await _openFeedback.OpenAsync(displayed,
-                                () => DocumentOpener.OpenAsync(captured.FilePath, captured.Page, captured.Sheet,
-                                    captured.CellRange, captured.Slide, captured.Heading),
-                                status => _status.Text = status);
+                            open.Click += async (_, _) =>
+                            {
+                                if (!CanUseRow()) return;
+                                await _openFeedback.OpenAsync(displayed,
+                                    () => DocumentOpener.OpenAsync(captured.FilePath, captured.Page, captured.Sheet,
+                                        captured.CellRange, captured.Slide, captured.Heading),
+                                    status => _status.Text = status);
+                            };
                         item.Children.Add(open);
                     }
                     else
@@ -836,8 +910,10 @@ namespace PaRuX.Views
                                 "Corporate non offre l'apertura di questo originale. Il riferimento resta disponibile qui sopra."),
                             TextWrapping = TextWrapping.Wrap, Opacity = 0.8
                         });
-                    _results.Children.Add(new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = item });
+                    _resultRows.Add((hit.FileName, hit.Citation, card));
+                    _results.Children.Add(card);
                 }
+                _resultFilter.Visibility = _resultRows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             }
             catch (OperationCanceledException) when (search.IsCancellationRequested) { }
             catch (Exception ex)
