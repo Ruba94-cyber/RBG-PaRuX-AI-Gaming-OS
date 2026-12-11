@@ -1,3 +1,8 @@
+## 2026-12-11 -- Run one exact 50,000-file indexing cohort under the Windows throttle
+
+The Windows throttle runner can select only the exact synthetic 50,000-file cohort on a clean Release/x64 checkout. It takes the existing global lock, limits CPU and threads, checks available memory/temp space and never reuses a prior benchmark receipt. The final typed metrics and digest come from the one exact passing TRX row, separately from full-suite or native acceptance evidence.
+Thirty-two synthetic receipt checks passed, plus shared batch/source/CPU/mutex and non-Windows refusal regressions and seven directly compiled plan contracts. Actual benchmark execution, native Windows, LSP and performance comparisons: NOT RUN.
+
 ## 2026-12-11 -- Follow the exact discovered media transfer in Downloads
 
 A discovered media card can open its exact publisher-pinned transfer in Downloads. The most recent local queue observation is revalidated on click, and the matching existing row is shown first. A queued, active or paused transfer does not offer duplicate starts on the card. Verified historical completion does not imply installation or activation. No download or transfer operation is invoked by navigation.

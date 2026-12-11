@@ -1,0 +1,95 @@
+# Synthetic fixture only. Never starts the Windows runner or the 50k benchmark.
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
+. (Join-Path $PSScriptRoot 'semantic-index-benchmark-proof.ps1')
+[int]$script:count = 0
+function Check([bool]$Condition, [string]$Label) {
+    if (-not $Condition) { throw "Semantic evidence fixture failed: $Label" }
+    $script:count++
+}
+function MetricsText($Spec) {
+    $lines = @(
+        "BENCH50K files=50000 cohort=$($Spec.Name) languages=$($Spec.Languages) generationMs=1300",
+        'BENCH50K initialIndexMs=5810 indexed=50000',
+        'BENCH50K incrementalSyncMs=1240 added=50 removed=50 changed=500',
+        'BENCH50K noopSyncMs=700 changed=0',
+        'BENCH50K precision@5=25/25 precision@1=19/25 searchTotalMs=600',
+        'BENCH50K managedBytesBefore=1024 afterInitialLive=3000 retainedAfterInitial=900 retainedAfterIncremental=950 peakWorkingSet=300000'
+    )
+    if ($Spec.TypeScript) { $lines += 'BENCH50K verifiedTypeScriptPlants=4 workerStarts=2' }
+    if ($Spec.Python) { $lines += 'BENCH50K verifiedPythonPlants=4 pythonWorkerStarts=2' }
+    return $lines -join "`r`n"
+}
+
+$work = Join-Path ([IO.Path]::GetTempPath()) ('parux-semantic-proof-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work | Out-Null
+try {
+    $trx = Join-Path $work 'synthetic.trx'
+    function TestXml([string]$Method, [string]$Text, [string]$Outcome = 'Passed') {
+        $lastDot = $Method.LastIndexOf('.')
+        $class = $Method.Substring(0, $lastDot)
+        $name = $Method.Substring($lastDot + 1)
+        $encoded = [Security.SecurityElement]::Escape($Text)
+        @"
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Results><UnitTestResult outcome="$Outcome" testName="$Method" testId="01"><Output><StdOut>$encoded</StdOut></Output></UnitTestResult></Results>
+  <TestDefinitions><UnitTest id="01"><TestMethod className="$class" name="$name" /></UnitTest></TestDefinitions>
+  <ResultSummary outcome="Completed"><Counters total="1" executed="1" passed="1" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="0" /></ResultSummary>
+</TestRun>
+"@
+    }
+
+    foreach ($cohort in @('Legacy', 'JavaScript', 'TypeScript', 'MixedAst')) {
+        $spec = Get-PaRuXSemanticBenchmarkSpec -Cohort $cohort
+        $batch = Get-PaRuXSemanticBenchmarkBatch -Discovered @($spec.Method, 'Fixture.Another.Test') -Spec $spec
+        Check ($batch.Filter -ceq "FullyQualifiedName=$($spec.Method)" -and $batch.Expected -eq 1) "pin only $cohort"
+        $benchmarkSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../tests/PaRuX.Server.Tests/SemanticIndexV2MultiLanguage50kBenchmark.cs') -Raw
+        $short = $spec.Method.Split('.')[-1]
+        Check ($benchmarkSource.Contains("BenchmarkOptInFact(`"$($spec.Environment)`")") -and $benchmarkSource.Contains("void $short(")) "existing opt-in $cohort"
+        $data = TestXml $spec.Method (MetricsText $spec)
+        Set-Content -LiteralPath $trx -Encoding utf8 -Value $data
+        $proof = Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $spec
+        Check ($null -ne $proof -and $proof.Total -eq 1 -and $proof.Skipped -eq 0 -and
+            $proof.Metrics.cohort -ceq $spec.Name -and $proof.Metrics.hitsAt1 -eq 19 -and
+            $proof.Digest -ceq (Get-FileHash -LiteralPath $trx -Algorithm SHA256).Hash) "exact $cohort receipt"
+    }
+
+    $spec = Get-PaRuXSemanticBenchmarkSpec -Cohort JavaScript
+    foreach ($names in @(@('A.B'), @($spec.Method, $spec.Method))) {
+        $refused = $false
+        try { Get-PaRuXSemanticBenchmarkBatch -Discovered $names -Spec $spec | Out-Null } catch { $refused = $true }
+        Check $refused 'missing/duplicate discovery refuses exact selection'
+    }
+    $text = MetricsText $spec
+    $original = TestXml $spec.Method $text
+    $fixtures = @(
+        @{ Label = 'wrong method'; Xml = TestXml 'Other.Fixture' $text },
+        @{ Label = 'skipped despite green counters'; Xml = TestXml $spec.Method $text 'NotExecuted' },
+        @{ Label = 'mismatched definition'; Xml = $original.Replace('name="' + $spec.Method.Split('.')[-1] + '"', 'name="Another"') },
+        @{ Label = 'metric only in run output'; Xml = $original.Replace('<Output>', '<NotRowOutput>').Replace('</Output>', '</NotRowOutput>') },
+        @{ Label = 'duplicate metric'; Xml = TestXml $spec.Method ($text + "`n" + $text.Split("`n")[0]) },
+        @{ Label = 'missing metric'; Xml = TestXml $spec.Method ($text.Split("`n")[0..4] -join "`n") },
+        @{ Label = 'wrong cohort'; Xml = TestXml $spec.Method ($text.Replace('js-ast-mixed-v1', 'legacy-mixed-v1')) },
+        @{ Label = 'wrong corpus count'; Xml = TestXml $spec.Method ($text.Replace('indexed=50000', 'indexed=50001')) },
+        @{ Label = 'wrong no-op counter'; Xml = TestXml $spec.Method ($text.Replace('noopSyncMs=700 changed=0', 'noopSyncMs=700 changed=1')) },
+        @{ Label = 'inconsistent precision'; Xml = TestXml $spec.Method ($text.Replace('precision@1=19/25', 'precision@1=26/25')) },
+        @{ Label = 'overflow'; Xml = TestXml $spec.Method ($text.Replace('700 changed', '99999999999999999999 changed')) },
+        @{ Label = 'worker proof in another cohort'; Xml = TestXml $spec.Method ($text + "`nBENCH50K verifiedTypeScriptPlants=4 workerStarts=2") },
+        @{ Label = 'XML entity blocked'; Xml = '<!DOCTYPE TestRun [<!ENTITY x "synthetic">]>' + $original },
+        @{ Label = 'truncated XML'; Xml = $original.Substring(0, $original.Length - 8) },
+        @{ Label = 'over one MiB'; Xml = $original + (' ' * 1MB) }
+    )
+    foreach ($fixture in $fixtures) {
+        Set-Content -LiteralPath $trx -Encoding utf8 -Value $fixture.Xml
+        Check ($null -eq (Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $spec)) $fixture.Label
+    }
+} finally {
+    Remove-Item -LiteralPath $work -Recurse -Force
+}
+$runner = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'run-server-tests-throttled.ps1') -Raw
+Check ($runner.Contains('Get-PaRuXSemanticBenchmarkBatch -Spec $benchmark -Discovered $names')) 'dedicated native runner branch'
+Check ($runner.Contains("kind = 'semantic-index-50k-diagnostic'") -and
+    $runner.Contains("nativeHardwareAcceptance = 'NOT RUN'")) 'index receipt is not full suite or native hardware acceptance'
+Check ($runner.Contains('$null -eq $benchmark -and $source.Clean -and -not $Restart')) 'never reuses benchmark batches'
+Write-Host "Semantic index benchmark: $count synthetic receipt checks PASS. 50k execution and Windows acceptance NOT RUN."

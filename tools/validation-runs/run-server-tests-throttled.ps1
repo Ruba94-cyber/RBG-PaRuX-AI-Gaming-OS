@@ -3,6 +3,10 @@
 # Progress and a resource heartbeat are written to disk continuously, so after a hard power-off the log names the batch that
 # was running. Only a clean checkout may reuse successful batch markers at the same full commit.
 #   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 [-Cores 4] [-Threads 2] [-PauseSeconds 20]
+#   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -SemanticIndex50k JavaScript
+# A 50k run is opt-in, measures synthetic indexing only, and runs one cohort on the shared throttled slot.
+# TypeScript and MixedAst use the existing pinned local parser prerequisites; nothing is downloaded by the benchmark.
+# Every fresh receipt stays under .ai/artifacts/semantic-index-50k and is not a release gate.
 [CmdletBinding()]
 param(
     [ValidateRange(1, 64)][int]$Cores = 4,
@@ -10,21 +14,38 @@ param(
     [ValidateRange(0, 600)][int]$PauseSeconds = 20,
     [ValidateRange(0.5, 64)][double]$MinFreeRamGiB = 4,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
-    [switch]$Restart
+    [switch]$Restart,
+    [ValidateSet('Legacy', 'JavaScript', 'TypeScript', 'MixedAst')][string]$SemanticIndex50k
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
 . (Join-Path $PSScriptRoot 'throttled-test-scope.ps1')
 . (Join-Path $PSScriptRoot 'throttled-batch-proof.ps1')
 . (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
+. (Join-Path $PSScriptRoot 'semantic-index-benchmark-proof.ps1')
 Assert-PaRuXNativeWindowsAmd64
 # All configurations and checkouts in this Windows instance share one slot.
 $runGate = Enter-PaRuXThrottledRun -Name 'Global\PaRuX.ServerThrottled.Validation.v1'
+$previousBenchmarkEnvironment = @{}
 try {
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $project = Join-Path $repo 'tests\PaRuX.Server.Tests\PaRuX.Server.Tests.csproj'
 $source = Get-PaRuXThrottledSource -Repo $repo
-$out = Join-Path $repo (Get-PaRuXThrottleOutputPath -Source $source -Configuration $Configuration)
+$benchmark = if ($SemanticIndex50k) { Get-PaRuXSemanticBenchmarkSpec -Cohort $SemanticIndex50k }
+if ($null -ne $benchmark) {
+    if (-not $source.Clean) { throw 'Run the 50k benchmark from a clean checkout.' }
+    if ($Configuration -cne 'Release') { throw 'The 50k benchmark requires Release configuration.' }
+    $Cores = [Math]::Min(2, $Cores)
+    $Threads = 1
+    foreach ($variable in @('PARUX_BENCH_50K', 'PARUX_BENCH_50K_JS', 'PARUX_BENCH_50K_TS', 'PARUX_BENCH_50K_MIXED_AST')) {
+        $previousBenchmarkEnvironment[$variable] = [Environment]::GetEnvironmentVariable($variable)
+        $value = if ($variable -ceq $benchmark.Environment) { '1' } else { $null }
+        [Environment]::SetEnvironmentVariable($variable, $value)
+    }
+    $out = Join-Path $repo (".ai/artifacts/semantic-index-50k/$($benchmark.Name)-" + [Guid]::NewGuid().ToString('N'))
+} else {
+    $out = Join-Path $repo (Get-PaRuXThrottleOutputPath -Source $source -Configuration $Configuration)
+}
 $platformProperties = if ($Configuration -eq 'Release') { @('-p:Platform=x64') } else { @() }
 New-Item -ItemType Directory -Force $out | Out-Null
 $log = Join-Path $out 'progress.log'
@@ -34,6 +55,11 @@ $runSummary = [ordered]@{
     startedUtc = [DateTime]::UtcNow.ToString('o'); updatedUtc = $null; completedUtc = $null
     status = 'IN_PROGRESS'; stage = 'cpu-preflight'; batches = @()
     nativeHardwareAcceptance = 'NOT RUN'
+}
+if ($null -ne $benchmark) {
+    # A benchmark receipt cannot masquerade as a full-suite or native acceptance summary.
+    $runSummary.kind = 'semantic-index-50k-diagnostic'
+    $runSummary.benchmark = [ordered]@{ cohort = $benchmark.Name; method = $benchmark.Method; reportSha256 = $null; metrics = $null }
 }
 function Save-RunSummary([string]$Status, [string]$Stage) {
     $now = [DateTime]::UtcNow.ToString('o')
@@ -83,8 +109,24 @@ $use = $cpu.Count
 $threadsUsed = [Math]::Min($Threads, $use)
 $buildNodes = [Math]::Min(2, $use)
 $env:DOTNET_PROCESSOR_COUNT = "$use"
+if ($null -ne $benchmark) {
+    $runSummary.benchmark.cpuLimit = $use
+    $runSummary.benchmark.testThreads = 1
+}
 Write-Progressline "START head=$($source.Commit) cores=$use/$logical threads=$threadsUsed pause=${PauseSeconds}s dirty=$(-not $source.Clean)"
 if (-not (Test-FreeMemory)) { Save-RunSummary 'BLOCKED' 'build-memory'; exit 3 }
+if ($null -ne $benchmark) {
+    try {
+        # The corpus and both databases are created under the test host's temp root.
+        $tempRoot = [IO.Path]::GetPathRoot([IO.Path]::GetTempPath())
+        if (-not $tempRoot -or ([IO.DriveInfo]::new($tempRoot)).AvailableFreeSpace -lt 4GB) {
+            throw 'The benchmark requires at least 4 GiB free on the temporary-files volume.'
+        }
+    } catch {
+        Save-RunSummary 'BLOCKED' 'benchmark-temp-space'
+        throw
+    }
+}
 Save-RunSummary 'IN_PROGRESS' 'build'
 
 dotnet build $project -c $Configuration @platformProperties --nologo -v q "-m:$buildNodes" /p:UseSharedCompilation=false | Out-Null
@@ -104,7 +146,9 @@ try {
     $info = Get-Item -LiteralPath $inventory -ErrorAction Stop
     if ($info.Length -lt 1 -or $info.Length -gt 16MB) { throw 'Invalid test discovery inventory size.' }
     $names = [IO.File]::ReadAllLines($inventory)
-    $batches = @(Get-PaRuXThrottledBatches -Names $names)
+    $batches = @(if ($null -ne $benchmark) {
+        Get-PaRuXSemanticBenchmarkBatch -Spec $benchmark -Discovered $names
+    } else { Get-PaRuXThrottledBatches -Names $names })
     $distinct = ($batches | Measure-Object Expected -Sum).Sum
     Write-Progressline "DISCOVERED distinctMethods=$distinct nonEmptyBatches=$($batches.Count)"
     $rows = @{}
@@ -142,7 +186,7 @@ try {
         $row = $rows[$batch.Name]
         $reusedProof = $null
         Assert-RunSource $runSummary.stage
-        if ($source.Clean -and -not $Restart -and
+        if ($null -eq $benchmark -and $source.Clean -and -not $Restart -and
             (Test-PaRuXThrottledCheckpoint -Marker $done -Report $report -Commit $source.Commit -Batch $batch -Proof ([ref]$reusedProof))) {
             Write-Progressline "BATCH $($batch.Name) reuse verified TRX"
             Set-BatchResult $row $reusedProof $true
@@ -158,13 +202,17 @@ try {
         $row.status = 'RUNNING'
         Save-RunSummary 'IN_PROGRESS' 'results'
         $result = Join-Path $out "$($batch.Name).log"
-        dotnet test $project -c $Configuration @platformProperties --no-build --nologo --filter $batch.Filter --blame-hang-timeout 8m --results-directory $out `
+        $hangTimeout = if ($null -ne $benchmark) { '45m' } else { '8m' }
+        dotnet test $project -c $Configuration @platformProperties --no-build --nologo --filter $batch.Filter --blame-hang-timeout $hangTimeout --results-directory $out `
             --logger "trx;LogFileName=$($batch.Name).trx" -- "xUnit.MaxParallelThreads=$threadsUsed" *> $result
         $code = $LASTEXITCODE
         $summary = (Select-String -LiteralPath $result -Pattern 'Superato!|Non superato!|Passed!|Failed!' | Select-Object -Last 1).Line
         Write-Progressline "BATCH $($batch.Name) exit=$code $summary"
         Assert-RunSource $runSummary.stage
-        $proof = if ($code -eq 0) { Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods }
+        $proof = if ($code -eq 0) {
+            if ($null -ne $benchmark) { Read-PaRuXSemanticBenchmarkProof -Path $report -Spec $benchmark }
+            else { Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods }
+        }
         if ($null -eq $proof) {
             $failed += $batch.Name
             $row.status = 'FAIL'
@@ -172,7 +220,10 @@ try {
         } else {
             Set-BatchResult $row $proof $false
             Write-Progressline "BATCH $($batch.Name) verified passed=$($proof.Passed) skipped=$($proof.Skipped) total=$($proof.Total)"
-            if ($source.Clean) {
+            if ($null -ne $benchmark) {
+                $runSummary.benchmark.reportSha256 = $proof.Digest
+                $runSummary.benchmark.metrics = $proof.Metrics
+            } elseif ($source.Clean) {
                 Write-PaRuXThrottledCheckpoint -Marker $done -Commit $source.Commit -Batch $batch -Proof $proof
             }
         }
@@ -194,6 +245,12 @@ if ($failed.Count) { Save-RunSummary 'FAIL' 'results'; exit 1 }
 $finalStatus = if (@($runSummary.batches | Where-Object { $_.status -eq 'PASS_WITH_SKIPS' }).Count -gt 0) { 'PASS_WITH_SKIPS' } else { 'PASS' }
 Save-RunSummary $finalStatus 'results'
 } finally {
-    try { $runGate.ReleaseMutex() }
-    finally { $runGate.Dispose() }
+    try {
+        foreach ($variable in $previousBenchmarkEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($variable, $previousBenchmarkEnvironment[$variable])
+        }
+    } finally {
+        try { $runGate.ReleaseMutex() }
+        finally { $runGate.Dispose() }
+    }
 }

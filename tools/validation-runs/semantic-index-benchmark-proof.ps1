@@ -1,0 +1,126 @@
+# Evidence for one exact opt-in synthetic semantic-index benchmark method.
+function Get-PaRuXSemanticBenchmarkSpec {
+    param([Parameter(Mandatory)][ValidateSet('Legacy', 'JavaScript', 'TypeScript', 'MixedAst')][string]$Cohort)
+    $prefix = 'PaRuX.Server.Tests.SemanticIndexV2MultiLanguage50kBenchmark.'
+    $legacy = 'cs,py,ts,go,java'
+    switch ($Cohort) {
+        Legacy { [pscustomobject]@{ Name = 'legacy-mixed-v1'; Environment = 'PARUX_BENCH_50K'; Languages = $legacy
+            Method = $prefix + 'Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers'
+            TypeScript = $false; Python = $false }; break }
+        JavaScript { [pscustomobject]@{ Name = 'js-ast-mixed-v1'; Environment = 'PARUX_BENCH_50K_JS'; Languages = "$legacy,js"
+            Method = $prefix + 'Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers'
+            TypeScript = $false; Python = $false }; break }
+        TypeScript { [pscustomobject]@{ Name = 'ts-js-ast-mixed-v1'; Environment = 'PARUX_BENCH_50K_TS'; Languages = "$legacy,js"
+            Method = $prefix + 'Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers'
+            TypeScript = $true; Python = $false }; break }
+        MixedAst { [pscustomobject]@{ Name = 'py-ts-js-ast-mixed-v1'; Environment = 'PARUX_BENCH_50K_MIXED_AST'; Languages = "$legacy,js"
+            Method = $prefix + 'Fifty_thousand_file_mixed_Python_and_TypeScript_AST_index_sync_and_retrieval_numbers'
+            TypeScript = $true; Python = $true }; break }
+    }
+}
+
+function Get-PaRuXSemanticBenchmarkBatch {
+    param([Parameter(Mandatory)]$Spec, [Parameter(Mandatory)][string[]]$Discovered)
+    if (@($Discovered -ceq $Spec.Method).Count -ne 1) {
+        throw 'The exact configured 50k benchmark method was not discovered once.'
+    }
+    [pscustomobject]@{ Name = 'semantic-index-50k'; Filter = "FullyQualifiedName=$($Spec.Method)"
+        Expected = 1; Methods = @($Spec.Method) }
+}
+
+function Read-PaRuXSemanticBenchmarkMetrics {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [Parameter(Mandatory)]$Spec)
+    if ($Text.Length -gt 32768) { return $null }
+    $lines = @($Text -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object {
+        $_.StartsWith('BENCH50K ', [StringComparison]::Ordinal)
+    })
+    $expected = [ordered]@{
+        'files' = '\A(?<files>[0-9]+) cohort=(?<cohort>[a-z0-9-]+) languages=(?<languages>[a-z,]+) generationMs=(?<generationMs>[0-9]+)\z'
+        'initialIndexMs' = '\A(?<initialIndexMs>[0-9]+) indexed=(?<indexed>[0-9]+)\z'
+        'incrementalSyncMs' = '\A(?<incrementalSyncMs>[0-9]+) added=(?<added>[0-9]+) removed=(?<removed>[0-9]+) changed=(?<changed>[0-9]+)\z'
+        'noopSyncMs' = '\A(?<noopSyncMs>[0-9]+) changed=(?<noopChanged>[0-9]+)\z'
+        'precision@5' = '\A(?<hitsAt5>[0-9]+)/(?<plants>[0-9]+) precision@1=(?<hitsAt1>[0-9]+)/(?<plantsAt1>[0-9]+) searchTotalMs=(?<searchTotalMs>[0-9]+)\z'
+        'managedBytesBefore' = '\A(?<managedBytesBefore>[0-9]+) afterInitialLive=(?<managedBytesAfterInitial>[0-9]+) retainedAfterInitial=(?<managedRetainedAfterInitial>[0-9]+) retainedAfterIncremental=(?<managedRetainedAfterIncremental>[0-9]+) peakWorkingSet=(?<peakWorkingSetBytes>[0-9]+)\z'
+    }
+    if ($Spec.TypeScript) {
+        $expected['verifiedTypeScriptPlants'] = '\A(?<verifiedTypeScriptPlants>[0-9]+) workerStarts=(?<typeScriptWorkerStarts>[0-9]+)\z'
+    }
+    if ($Spec.Python) {
+        $expected['verifiedPythonPlants'] = '\A(?<verifiedPythonPlants>[0-9]+) pythonWorkerStarts=(?<pythonWorkerStarts>[0-9]+)\z'
+    }
+    if ($lines.Count -ne $expected.Count) { return $null }
+    $metrics = [ordered]@{}
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $prefixLength = 'BENCH50K '.Length
+    foreach ($line in $lines) {
+        $separator = $line.IndexOf('=', $prefixLength)
+        if ($separator -le $prefixLength) { return $null }
+        $key = $line.Substring($prefixLength, $separator - $prefixLength)
+        if ($key -cnotin @($expected.Keys) -or -not $seen.Add($key)) { return $null }
+        $pattern = [regex]::new($expected[$key], [Text.RegularExpressions.RegexOptions]::CultureInvariant)
+        $match = $pattern.Match($line.Substring($separator + 1))
+        if (-not $match.Success) { return $null }
+        foreach ($name in $pattern.GetGroupNames() | Where-Object { $_ -ne '0' }) {
+            $value = $match.Groups[$name].Value
+            if ($name -cin @('cohort', 'languages')) { $metrics[$name] = $value; continue }
+            [long]$number = 0
+            if (-not [long]::TryParse($value, [Globalization.NumberStyles]::None,
+                    [Globalization.CultureInfo]::InvariantCulture, [ref]$number)) { return $null }
+            $metrics[$name] = $number
+        }
+    }
+    if ($metrics.cohort -cne $Spec.Name -or $metrics.languages -cne $Spec.Languages -or
+        $metrics.files -ne 50000 -or $metrics.indexed -ne 50000 -or $metrics.added -ne 50 -or
+        $metrics.removed -ne 50 -or $metrics.changed -ne 500 -or $metrics.noopChanged -ne 0 -or
+        $metrics.plants -ne 25 -or $metrics.plantsAt1 -ne $metrics.plants -or
+        $metrics.hitsAt1 -gt $metrics.hitsAt5 -or $metrics.hitsAt5 -gt $metrics.plants -or
+        $metrics.peakWorkingSetBytes -lt 1 -or
+        ($Spec.TypeScript -and ($metrics.verifiedTypeScriptPlants -notin 1..25 -or
+            $metrics.typeScriptWorkerStarts -ne 2 -or $metrics.hitsAt5 -ne $metrics.plants)) -or
+        ($Spec.Python -and ($metrics.verifiedPythonPlants -notin 1..25 -or $metrics.pythonWorkerStarts -ne 2))) { return $null }
+    [pscustomobject]$metrics
+}
+
+function Read-PaRuXSemanticBenchmarkProof {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Spec)
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $null }
+        # Open once; bound actual read and validate fields/counters on the same XML bytes.
+        $stream = [IO.File]::Open($item.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            [byte[]]$bytes = [byte[]]::new(1MB + 1)
+            [int]$count = 0
+            while ($count -lt $bytes.Length) {
+                $read = $stream.Read($bytes, $count, $bytes.Length - $count)
+                if ($read -eq 0) { break }
+                $count += $read
+            }
+            if ($count -lt 1 -or $count -gt 1MB) { return $null }
+        } finally { $stream.Dispose() }
+        $input = [IO.MemoryStream]::new($bytes, 0, $count, $false)
+        $xmlSettings = [Xml.XmlReaderSettings]::new()
+        $xmlSettings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+        $xmlSettings.XmlResolver = $null
+        $xmlSettings.MaxCharactersInDocument = 1MB
+        $reader = [Xml.XmlReader]::Create($input, $xmlSettings)
+        try {
+            $doc = [Xml.XmlDocument]::new()
+            $doc.XmlResolver = $null
+            $doc.Load($reader)
+        } finally { $reader.Dispose(); $input.Dispose() }
+        $proof = Read-PaRuXTrxEvidenceDocument -Document $doc -RequiredTests @($Spec.Method) -RequiredMethods @($Spec.Method)
+        if ($proof.status -cne 'PASS' -or $proof.passed -ne 1 -or $proof.notExecuted -ne 0) { return $null }
+        $ns = [Xml.XmlNamespaceManager]::new($doc.NameTable)
+        $ns.AddNamespace('trx', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+        $output = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult/trx:Output/trx:StdOut', $ns)
+        if ($output.Count -ne 1 -or $output[0].ChildNodes.Count -ne 1 -or
+            $output[0].FirstChild.NodeType -notin @([Xml.XmlNodeType]::Text, [Xml.XmlNodeType]::CDATA)) { return $null }
+        $metrics = Read-PaRuXSemanticBenchmarkMetrics -Text $output[0].InnerText -Spec $Spec
+        if ($null -eq $metrics) { return $null }
+        $hashInput = [IO.MemoryStream]::new($bytes, 0, $count, $false)
+        try { $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($hashInput)) }
+        finally { $hashInput.Dispose() }
+        [pscustomobject]@{ Digest = $digest; Total = 1; Passed = 1; Skipped = 0; Metrics = $metrics }
+    } catch { return $null }
+}

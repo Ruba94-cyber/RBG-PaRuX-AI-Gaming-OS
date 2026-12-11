@@ -46,6 +46,22 @@ Windows-only Facts, without skips or substitute results, not just discovery. Phy
 acceptance, installer lifecycle, Android device checks, and signing are not
 covered by this runner. Keep raw TRX reports private.
 
+### One 50,000-file indexing benchmark
+
+From a clean native Windows x64 checkout, run one cohort at a time:
+
+```powershell
+pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -SemanticIndex50k JavaScript
+```
+
+The dedicated lane runs the exact selected synthetic test, takes the same local
+validation lock, limits CPU and test threads, and does not reuse a previous
+receipt. Other choices are `Legacy`, `TypeScript`, and `MixedAst`. The latter
+two require the existing local parser prerequisites; this benchmark does not
+install them. Use `.ai/artifacts/semantic-index-50k` for the local receipt and
+raw TRX. Treat results as a measured synthetic diagnostic, not a full regression
+run, production-hardware verdict or release gate.
+
 Run the portable TRX-reader regressions with:
 
 ```powershell
