@@ -453,7 +453,6 @@ internal sealed class MediaDiscoveryService
         }
 
         // 2. Choose whom to inspect: refusals cost nothing; the rest by downloads, plus a few trending ones.
-        var candidatesToInspect = new List<(MediaRepoSummary Repo, string Tag)>();
         var eligible = new List<(MediaRepoSummary Repo, string Tag, bool Trending)>();
         foreach (var f in found.Values)
         {
@@ -471,8 +470,7 @@ internal sealed class MediaDiscoveryService
                 continue;
             }
             if (MediaDiscoveryPolicy.CapabilitiesForPipelineTag(f.Tag).Count == 0
-                || (f.Tag == CutoutDiscoveryOffer.Pipeline
-                    && !string.Equals(f.Repo.Id, CutoutModel.Repository, StringComparison.OrdinalIgnoreCase)))
+                || IsDedicatedGuidedTag(f.Tag) && !IsDedicatedGuidedPublisher(f.Repo, f.Tag))
             { counters.Rejected++; continue; }
             // Withdraw stale admission metadata before allocating bounded inspection
             // slots. A popular cohort must not hide a changed existing offer.
@@ -483,30 +481,7 @@ internal sealed class MediaDiscoveryService
                 RetractReviewedOffers(catalog, f.Repo, "changed_repository_admission", now);
             eligible.Add(f);
         }
-        // A global popularity sort let image repositories consume the entire inspection budget, so a live refresh could
-        // return no video/audio proposals even when Hugging Face had eligible checkpoints for those capabilities. Reserve
-        // a small baseline per capability, then use remaining slots for trending/popular repositories.
-        var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string capability in Queries.SelectMany(q => MediaDiscoveryPolicy.CapabilitiesForPipelineTag(q.PipelineTag))
-                     .Distinct(StringComparer.Ordinal))
-        {
-            foreach (var f in eligible.Where(e => MediaDiscoveryPolicy.CapabilitiesForPipelineTag(e.Tag).Contains(capability, StringComparer.Ordinal))
-                         .OrderByDescending(e => e.Repo.Downloads).Take(CapabilityInspectionSlots))
-            {
-                if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
-                if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
-            }
-        }
-        foreach (var f in eligible.Where(e => e.Trending && candidatesToInspect.All(c => c.Repo.Id != e.Repo.Id)).OrderByDescending(e => e.Repo.Downloads))
-        {
-            if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
-            if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
-        }
-        foreach (var f in eligible.OrderByDescending(e => e.Repo.Downloads))
-        {
-            if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
-            if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
-        }
+        var candidatesToInspect = SelectFeedInspections(eligible);
 
         // 3. Inspect each repository once per commit.
         foreach ((MediaRepoSummary repo, string tag) in candidatesToInspect)
@@ -539,6 +514,58 @@ internal sealed class MediaDiscoveryService
             if (accepted.Count == 0) counters.Rejected++;
             Remember(catalog, repo, outcome, now);
         }
+    }
+
+    private static bool IsDedicatedGuidedTag(string tag) => tag is "text-to-audio" or CutoutDiscoveryOffer.Pipeline;
+
+    private static bool IsDedicatedGuidedPublisher(MediaRepoSummary repo, string tag) =>
+        repo.PipelineTag == tag && (tag switch
+        {
+            "text-to-audio" => string.Equals(repo.Id, MusicDiscoveryOffer.PublisherRepository, StringComparison.OrdinalIgnoreCase),
+            CutoutDiscoveryOffer.Pipeline => string.Equals(repo.Id, CutoutModel.Repository, StringComparison.OrdinalIgnoreCase),
+            _ => false
+        });
+
+    // A bounded scheduler, not an acceptance decision. InspectAsync still checks the exact
+    // workflow, access, revision, licence, Standard lane, size and publisher SHA-256.
+    internal static IReadOnlyList<(MediaRepoSummary Repo, string Tag)> SelectFeedInspections(
+        IReadOnlyList<(MediaRepoSummary Repo, string Tag, bool Trending)> admitted)
+    {
+        var candidatesToInspect = new List<(MediaRepoSummary Repo, string Tag)>();
+        var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // The broad capability floors can exhaust all slots. Reserve only already supported
+        // dedicated publishers first, within the same cap; do not reserve guesses or repacks.
+        foreach (var f in admitted.Where(f => IsDedicatedGuidedPublisher(f.Repo, f.Tag))
+                     .OrderBy(f => f.Tag, StringComparer.Ordinal))
+        {
+            if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
+        }
+        var eligible = admitted.Where(f => !IsDedicatedGuidedTag(f.Tag)).ToArray();
+        // A global popularity sort let image repositories consume the entire inspection budget, so a live refresh could
+        // return no video/audio proposals even when Hugging Face had eligible checkpoints for those capabilities. Reserve
+        // a small baseline per capability, then use remaining slots for trending/popular repositories.
+        foreach (string capability in Queries.SelectMany(q => MediaDiscoveryPolicy.CapabilitiesForPipelineTag(q.PipelineTag))
+                     .Distinct(StringComparer.Ordinal))
+        {
+            foreach (var f in eligible.Where(e => MediaDiscoveryPolicy.CapabilitiesForPipelineTag(e.Tag).Contains(capability, StringComparer.Ordinal))
+                         .OrderByDescending(e => e.Repo.Downloads).Take(CapabilityInspectionSlots))
+            {
+                if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
+                if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
+            }
+        }
+        foreach (var f in eligible.Where(e => e.Trending && candidatesToInspect.All(c => c.Repo.Id != e.Repo.Id)).OrderByDescending(e => e.Repo.Downloads))
+        {
+            if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
+            if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
+        }
+        foreach (var f in eligible.OrderByDescending(e => e.Repo.Downloads))
+        {
+            if (candidatesToInspect.Count >= MaxRepositoryInspections) break;
+            if (selected.Add(f.Repo.Id)) candidatesToInspect.Add((f.Repo, f.Tag));
+        }
+
+        return candidatesToInspect;
     }
 
     private static bool ReviewStillMatches(MediaDiscoveryCatalog catalog, MediaRepoSummary repo,

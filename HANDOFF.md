@@ -1,3 +1,8 @@
+## 2026-12-11 -- Reserve guided media inspection within the existing feed cap
+
+When observed in the admitted online feed, the exact supported ACE-Step and BiRefNet publisher listings are inspected within the unchanged 40-repository limit, before generic popularity fill. Unsupported dedicated-lane listings cannot consume those slots. This does not bypass licence, format, revision, or publisher SHA-256 validation, add model families, or start a download. Voice and depth packs without SHA-256 for all mandatory files remain unavailable for automatic download.
+Five direct scheduler checks passed, including original starvation reproduced and repaired under a crowded synthetic feed. Three C# syntax checks and seven directly compiled plan contracts passed. The two end-to-end fake-feed refresh cases, full Core test host, live publisher discovery and Windows generation: NOT RUN.
+
 ## 2026-12-11 -- Index exact C# using alias declarations incrementally
 
 The C# source parser indexes ordinary and global using alias declarations at the identifier line and qualifies namespace-local aliases without exposing target expressions. Ordinary/static imports and using statements are not new symbols. Alias rows are supplementary to existing declarations and not callable identities. On the first refresh of an old projection epoch, stable file/type identities and attached notes remain in place; unchanged C++ is not reprojected and the next warm sync is a no-op.

@@ -412,6 +412,54 @@ public sealed class MediaDiscoveryTests : IDisposable
             .Families, family => family.Id.StartsWith("hf-", StringComparison.Ordinal) && family.Capability == CutoutDiscoveryOffer.Capability);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Busy_refresh_preserves_exact_guided_publishers_and_refuses_missing_lfs_hash(bool exactMusicHash)
+    {
+        var (svc, fake, store, clock, _) = Make();
+        var music = Repo(MusicDiscoveryOffer.PublisherRepository, downloads: 1, license: MusicWorkflow.License);
+        music.PipelineTag = "text-to-audio";
+        var cutout = Repo(CutoutModel.Repository, downloads: 1, license: CutoutModel.License);
+        cutout.PipelineTag = CutoutDiscoveryOffer.Pipeline;
+        foreach (string tag in new[] { "text-to-image", "image-to-image", "text-to-video" })
+            fake.SearchOverrides[(tag, "downloads")] = Enumerable.Range(0, 20).Select(i =>
+            {
+                var repo = Repo("fixture/" + tag + "-" + i, downloads: 10000 - i);
+                repo.PipelineTag = tag;
+                return repo;
+            }).ToList();
+
+        fake.SearchByText = Enumerable.Range(0, 15).Select(i =>
+        {
+            var repo = Repo("fixture/audio-" + i, downloads: 20000 - i);
+            repo.PipelineTag = "text-to-audio";
+            return repo;
+        }).Append(music).Append(cutout).ToList();
+        fake.Trees[music.Id] =
+            [new(MusicWorkflow.RepositoryPath, MusicWorkflow.CheckpointBytes,
+                exactMusicHash ? MusicWorkflow.CheckpointSha256 : null)];
+        fake.Trees[cutout.Id] = [new(CutoutModel.RepositoryPath, CutoutModel.Bytes, CutoutModel.Sha256)];
+
+        Assert.Equal("ok", (await svc.RefreshAsync(force: true, default)).Outcome);
+        MediaDiscoveryCatalog saved = store.Load();
+        Assert.Equal(MediaDiscoveryService.MaxRepositoryInspections, fake.TreeRepos.Count);
+        Assert.Contains(music.Id, fake.TreeRepos);
+        Assert.Contains(cutout.Id, fake.TreeRepos);
+        Assert.DoesNotContain(fake.TreeRepos, id => id.StartsWith("fixture/audio-", StringComparison.Ordinal));
+        Assert.Equal(0, fake.HeaderCalls);
+        Assert.Equal(0, fake.CardCalls);
+        Assert.True(CutoutDiscoveryOffer.IsEligible(Assert.IsType<MediaDiscoveredCandidate>(saved.ReviewedCutout)));
+        if (exactMusicHash)
+        {
+            var offer = Assert.Single(saved.Candidates);
+            Assert.True(MusicDiscoveryOffer.IsEligible(offer));
+            Assert.Equal(clock(), offer.LastSeenUtc);
+        }
+        else
+            Assert.Empty(saved.Candidates);
+    }
+
     [Fact]
     public async Task Live_search_requires_internet_master_and_switch_off_does_not_persist_or_block_retry()
     {
