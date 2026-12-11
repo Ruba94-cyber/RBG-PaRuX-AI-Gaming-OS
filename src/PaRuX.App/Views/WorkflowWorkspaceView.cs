@@ -1559,7 +1559,7 @@ namespace PaRuX.Views
                             AutomationProperties.SetAutomationId(order, "Workflows_DependencyPriority_" + index);
                             AutomationProperties.SetLiveSetting(order, AutomationLiveSetting.Polite);
                             dependencies.Children.Add(order);
-                            var priorityActions = new List<(int Predecessor, Button Action)>();
+                            var priorityActions = new List<(int Predecessor, Button First, Button Earlier, Button Later)>();
                             void UpdatePriorityActions()
                             {
                                 var selected = step.DependsOnStepIndexes;
@@ -1568,11 +1568,18 @@ namespace PaRuX.Views
                                     ? T("Input priority (first to last): ", "Priorità degli input (dal primo all’ultimo): ")
                                       + string.Join(", ", selected.Select(position => (position + 1).ToString()))
                                     : string.Empty;
-                                foreach (var (predecessorIndex, action) in priorityActions)
+                                foreach (var (predecessorIndex, first, earlier, later) in priorityActions)
                                 {
-                                    bool canPrioritize = selected.IndexOf(predecessorIndex) > 0;
-                                    action.Visibility = canPrioritize ? Visibility.Visible : Visibility.Collapsed;
-                                    action.IsEnabled = canPrioritize;
+                                    int position = selected.IndexOf(predecessorIndex);
+                                    SetAvailable(first, position > 0);
+                                    SetAvailable(earlier, position > 0);
+                                    SetAvailable(later, position >= 0 && position < selected.Count - 1);
+                                }
+
+                                static void SetAvailable(Button action, bool available)
+                                {
+                                    action.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+                                    action.IsEnabled = available;
                                 }
                             }
                             for (int j = 0; j < index; j++)
@@ -1612,13 +1619,39 @@ namespace PaRuX.Views
                                         + T(" first", " per primo")
                                 };
                                 AutomationProperties.SetAutomationId(prioritize, "Workflows_PrioritizeDependency_" + index + "_" + dependency);
-                                priorityActions.Add((dependency, prioritize));
+                                Button CreateInputPriorityButton(string name, string label)
+                                {
+                                    var button = new Button { Content = label };
+                                    AutomationProperties.SetAutomationId(button,
+                                        "Workflows_" + name + "_" + index + "_" + dependency);
+                                    AutomationProperties.SetName(button, label);
+                                    return button;
+                                }
+
+                                var earlier = CreateInputPriorityButton("MoveInputEarlier",
+                                    T("Move input from step ", "Sposta l’input del passaggio ") + (dependency + 1)
+                                    + T(" earlier", " prima"));
+                                var later = CreateInputPriorityButton("MoveInputLater",
+                                    T("Move input from step ", "Sposta l’input del passaggio ") + (dependency + 1)
+                                    + T(" later", " dopo"));
+                                priorityActions.Add((dependency, prioritize, earlier, later));
                                 prioritize.Click += (_, _) =>
                                 {
                                     if (!OwnsEdgeEditor() || !WorkflowStepEditor.TryPrioritizeDependency(steps, index, dependency, step, predecessor)) return;
                                     UpdatePriorityActions();
                                     check.Focus(FocusState.Programmatic);
                                 };
+                                void MoveInputPriority(int direction)
+                                {
+                                    if (!OwnsEdgeEditor() || !WorkflowStepEditor.TryMoveDependency(steps, index, dependency, direction, step, predecessor)) return;
+                                    UpdatePriorityActions();
+                                    Button action = direction < 0 ? earlier : later;
+                                    Control target = action.IsEnabled ? action : check;
+                                    target.Focus(FocusState.Programmatic);
+                                }
+
+                                earlier.Click += (_, _) => MoveInputPriority(-1);
+                                later.Click += (_, _) => MoveInputPriority(1);
                                 check.Checked += (_, _) =>
                                 {
                                     if (!OwnsEdgeEditor()) return;
@@ -1649,6 +1682,8 @@ namespace PaRuX.Views
                                 dependencies.Children.Add(check);
                                 dependencies.Children.Add(splice);
                                 dependencies.Children.Add(prioritize);
+                                dependencies.Children.Add(earlier);
+                                dependencies.Children.Add(later);
                             }
                             UpdatePriorityActions();
                             dependencyEditor.Content = dependencies;

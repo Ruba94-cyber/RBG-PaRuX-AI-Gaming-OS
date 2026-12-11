@@ -314,6 +314,22 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    // Swap adjacent inputs on the same consumer without moving the cards or remapping edges.
+    internal static bool TryMoveDependency(IReadOnlyList<WorkflowStepTemplate> steps, int consumerIndex,
+        int predecessorIndex, int direction, WorkflowStepTemplate expectedConsumer, WorkflowStepTemplate expectedPredecessor)
+    {
+        if (direction is not (-1 or 1) || predecessorIndex < 0 || consumerIndex <= predecessorIndex || consumerIndex >= steps.Count
+            || !ReferenceEquals(steps[consumerIndex], expectedConsumer)
+            || !ReferenceEquals(steps[predecessorIndex], expectedPredecessor)
+            || !HasCanonicalEdges(steps)) return false;
+        List<int> dependencies = expectedConsumer.DependsOnStepIndexes;
+        int position = dependencies.IndexOf(predecessorIndex);
+        int target = position + direction;
+        if (position < 0 || target < 0 || target >= dependencies.Count) return false;
+        (dependencies[position], dependencies[target]) = (dependencies[target], dependencies[position]);
+        return true;
+    }
+
     // Splice one reviewed edge, leaving its position in the consumer's input order unchanged.
     internal static bool TryInsertBetween(List<WorkflowStepTemplate> steps, int consumerIndex, int predecessorIndex,
         WorkflowStepTemplate expectedConsumer, WorkflowStepTemplate expectedPredecessor)
