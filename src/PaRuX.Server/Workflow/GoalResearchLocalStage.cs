@@ -19,15 +19,22 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
         string systemInstruction, string prompt, CancellationToken ct) =>
         RunCoreAsync(stage, goal, systemInstruction, prompt, 0, TimeSpan.FromMinutes(5), ct);
 
+    // Comic requests keep the normal Chat automatic profile without making it part of the untrusted prompt.
+    internal Task<GoalResearchStageOutput?> RunComicAsync(GoalResearchStage stage, string subject,
+        string systemInstruction, string prompt, string profile, Func<bool> profileIsCurrent, CancellationToken ct) =>
+        RunCoreAsync(stage, subject, systemInstruction, prompt, 0, TimeSpan.FromMinutes(5), ct,
+            profile, profileIsCurrent);
+
     /// <summary>An object design; empty content means the routed model is too small for it.</summary>
     internal Task<GoalResearchStageOutput?> RunDesignAsync(string systemInstruction, string prompt, CancellationToken ct) =>
         RunCoreAsync(GoalResearchStage.DesignObject, "Design a printable 3D object.", systemInstruction, prompt,
             MinimumDesignModelBytes, TimeSpan.FromMinutes(5), ct);
 
     private async Task<GoalResearchStageOutput?> RunCoreAsync(GoalResearchStage stage, string goal,
-        string systemInstruction, string prompt, long minimumModelBytes, TimeSpan timeLimit, CancellationToken ct)
+        string systemInstruction, string prompt, long minimumModelBytes, TimeSpan timeLimit, CancellationToken ct,
+        string? profile = null, Func<bool>? profileIsCurrent = null)
     {
-        if (runtime.UsesExternalProvider || !CanRun() || string.IsNullOrWhiteSpace(goal)
+        if (runtime.UsesExternalProvider || !CanRun() || profileIsCurrent?.Invoke() == false || string.IsNullOrWhiteSpace(goal)
             || string.IsNullOrWhiteSpace(systemInstruction) || systemInstruction.Length > 4096
             || string.IsNullOrWhiteSpace(prompt) || prompt.Length > 32_768)
             return null;
@@ -40,9 +47,9 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             token.ThrowIfCancellationRequested();
             // The router may need an exclusive transition. Acquire the shared inference
             // lease afterwards, then verify the exact routed file still serves this process.
-            RouteDecisionDto route = await router.ResolveAsync(BuildRoute(stage, goal), token,
+            RouteDecisionDto route = await router.ResolveAsync(BuildRoute(stage, goal, profile), token,
                 minimumAutomaticCandidateBytes: minimumModelBytes).ConfigureAwait(false);
-            if (!CanRun() || runtime.UsesExternalProvider) return null;
+            if (!CanRun() || runtime.UsesExternalProvider || profileIsCurrent?.Invoke() == false) return null;
             if (!route.Success)
                 return minimumModelBytes > 0 && route.FailureReasonCode == SmartRouterService.NoCandidateForStageSize
                     ? new(string.Empty, string.Empty, route.ResolvedRole, route.FellBackToStandard) : null;
@@ -59,6 +66,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
                     route.ResolvedRole, route.FellBackToStandard);
 
             bool StillCurrent() => CanRun() && !token.IsCancellationRequested && !runtime.UsesExternalProvider
+                && profileIsCurrent?.Invoke() != false
                 && string.Equals(endpoint, LocalRuntimeService.CurrentManagedProviderEndpoint, StringComparison.Ordinal)
                 && ReferenceEquals(launch, LocalAiProcessManager.GetVerifiedTextLaunchBinding());
 
@@ -92,10 +100,10 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     // Keep the high-quality AUTO profile, but rank the installed pool for the operation the
     // worker will actually perform. The private goal can refine difficulty, not the text role.
-    internal static RouteRequest BuildRoute(GoalResearchStage stage, string goal)
+    internal static RouteRequest BuildRoute(GoalResearchStage stage, string goal, string? profile = null)
     {
         RouteRequest request = AgentStepRouteRequest.Create(ExpectedRole(stage), goal);
-        request.AutoProfile = AutoIntelligenceProfile.MaxIntelligence;
+        request.AutoProfile = profile is null ? AutoIntelligenceProfile.MaxIntelligence : AutoIntelligenceProfile.Normalize(profile);
         return request;
     }
 

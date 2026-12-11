@@ -31,6 +31,8 @@ internal static class ComicStoryDraftEndpoints
         try { request = JsonSerializer.Deserialize<ComicStoryRequest>(bytes.AsSpan(0, count), Json); }
         catch (JsonException) { return Results.BadRequest(); }
         if (!ValidRequest(request)) return Results.BadRequest();
+        string? profile = ReadAutomaticProfile();
+        if (profile is null) return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
 
         bool discussion = request!.DiscussDraft is not null;
         string instruction = request.ReviseNarrative
@@ -46,7 +48,9 @@ internal static class ComicStoryDraftEndpoints
         var stage = request.ReviseNarrative ? GoalResearchStage.RewriteComicNarrative
             : discussion ? GoalResearchStage.DiscussComicStory : GoalResearchStage.DraftComicStory;
         GoalResearchStageOutput? output = await new GoalResearchLocalStage(router, runtime)
-            .RunAsync(stage, "Write and discuss an ordered comic story.", instruction, prompt, context.RequestAborted);
+            .RunComicAsync(stage, request.Subject, instruction, prompt, profile,
+                () => ReadAutomaticProfile() == profile, context.RequestAborted);
+        if (ReadAutomaticProfile() != profile) return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
         if (output is null) return Results.StatusCode(503);
         if (discussion)
         {
@@ -69,6 +73,20 @@ internal static class ComicStoryDraftEndpoints
         }
         return ComicStoryDraft.Read(output.Content, request.PanelCount) is { } draft
             ? Results.Ok(new ComicStoryResponse(request.RequestId, draft, null)) : Results.UnprocessableEntity();
+    }
+
+    private static string? ReadAutomaticProfile()
+    {
+        try
+        {
+            var choice = ChatRoutingPreferenceStore.GetStrict();
+            return choice.Mode == RouteMode.Auto && AutoIntelligenceProfile.All.Contains(choice.AutoProfile)
+                ? choice.AutoProfile : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private sealed record Reply([property: System.Text.Json.Serialization.JsonPropertyName("reply")] string ReplyText);

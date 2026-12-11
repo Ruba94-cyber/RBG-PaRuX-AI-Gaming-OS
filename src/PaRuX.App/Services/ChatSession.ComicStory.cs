@@ -173,6 +173,12 @@ public sealed partial class ChatSession
             catch (Exception) { }
         }
         catch (OperationCanceledException) { }
+        catch (ComicAutomaticRoutingUnavailableException)
+        {
+            if (MayPublish())
+                RecordStoryNotice(T("Comic generation needs an available Automatic Chat profile. Your manual model choice was not changed.",
+                    "Per generare testo per il fumetto serve un profilo Automatico di Chat disponibile. La scelta manuale del modello non è stata modificata."), error: true);
+        }
         catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidOperationException)
         {
             if (MayPublish())
@@ -211,6 +217,8 @@ public sealed partial class ChatSession
             "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase, «Rielabora il racconto del fumetto:» per riscrivere il racconto o «Cambia la didascalia della vignetta 2:» per modificare una didascalia.")).ToString();
     }
 
+    private sealed class ComicAutomaticRoutingUnavailableException : InvalidOperationException { }
+
     private static async Task<ComicStoryResponse?> RequestComicStoryAsync(ComicStoryRequest input, CancellationToken ct)
     {
         var core = PaRuXServerController.TryReadReviewedCoreIdentity();
@@ -225,7 +233,9 @@ public sealed partial class ChatSession
             new Uri(core.Endpoint, "/api/v1/media/comic-story/draft")) { Content = JsonContent.Create(input) };
         request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
         using var response = await http.SendAsync(request, ct);
-        if (!response.IsSuccessStatusCode || PaRuXServerController.TryReadReviewedCoreIdentity() != core) return null;
+        if (PaRuXServerController.TryReadReviewedCoreIdentity() != core) return null;
+        if (response.StatusCode == System.Net.HttpStatusCode.PreconditionFailed) throw new ComicAutomaticRoutingUnavailableException();
+        if (!response.IsSuccessStatusCode) return null;
         var exact = await response.Content.ReadFromJsonAsync<ComicStoryResponse>(
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { AllowDuplicateProperties = false }, ct);
         if (exact?.RequestId != input.RequestId || PaRuXServerController.TryReadReviewedCoreIdentity() != core) return null;
