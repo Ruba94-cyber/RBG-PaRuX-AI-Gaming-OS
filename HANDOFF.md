@@ -1,3 +1,8 @@
+## 2026-12-11 -- Discard retired results during combined local-source reads
+
+The existing read-only aggregate remembers the active local selections at admission, refuses a replaced source before reading it, and rechecks every completed source as one snapshot before returning. A pause, resume, removal or same-path replacement can retire only its own results, without rereading a replacement or stopping another healthy source. Completed historical read counts are not erased. The fence does not attest later model dispatch or cancel I/O that already started.
+15 direct synthetic local-file and policy cases passed, including seven new tests with actual temporary note selections. Two C# syntax checks and seven directly compiled plan contracts passed. Native Windows Corporate UI, a hosted Core and live tool dispatch: NOT RUN.
+
 ## 2026-12-11 -- Find changed text inside an exact verification diff
 
 The existing read-only finding file preview can search the displayed added and removed lines of the exact admitted snapshot. Headers and unchanged context do not satisfy the filter; matching blocks retain their complete context and original order. Clear restores the full preview. A retired observation cannot filter, and no new Git/API reads, Apply controls or file changes were added.

@@ -203,10 +203,16 @@ public sealed class DesktopIntegrationService
             state = found;
         }
 
+        return ReadSelected(definition, state, limits, ReadFrom);
+    }
+
+    private List<DesktopItem> ReadSelected(DesktopSourceDefinition definition, ConnectedSource state,
+        DesktopReadLimits limits, Func<DesktopSourceDefinition, string, DesktopReadLimits, List<DesktopItem>> read)
+    {
         List<DesktopItem> items;
         try
         {
-            items = ReadFrom(definition, state.Path, limits).Take(limits.MaxItems).ToList();
+            items = read(definition, state.Path, limits).Take(limits.MaxItems).ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -221,27 +227,59 @@ public sealed class DesktopIntegrationService
     }
 
     /// <summary>Everything connected, in one list. Used by the model-facing search tool.</summary>
-    public List<DesktopItem> ReadAllConnected(string? kind = null, DesktopReadLimits? limits = null)
+    public List<DesktopItem> ReadAllConnected(string? kind = null, DesktopReadLimits? limits = null) =>
+        ReadAllConnected(kind, limits ?? DesktopReadLimits.Default, ReadFrom);
+
+    internal List<DesktopItem> ReadAllConnected(string? kind, DesktopReadLimits limits,
+        Func<DesktopSourceDefinition, string, DesktopReadLimits, List<DesktopItem>> read)
     {
-        limits ??= DesktopReadLimits.Default;
-        var all = new List<DesktopItem>();
-
-        foreach (DesktopIntegrationStatus status in GetStatuses())
+        var admitted = new List<(DesktopSourceDefinition Definition, ConnectedSource State)>();
+        lock (_gate)
         {
-            if (!status.Connected || status.ReadsPaused) continue;
-            if (!string.IsNullOrWhiteSpace(kind)
-                && !string.Equals(status.Kind, kind, StringComparison.OrdinalIgnoreCase)) continue;
+            var connected = LoadUnsafe();
+            foreach (DesktopSourceDefinition definition in DesktopIntegrationCatalog.All)
+            {
+                if (!string.IsNullOrWhiteSpace(kind)
+                    && !string.Equals(definition.Kind, kind, StringComparison.OrdinalIgnoreCase)) continue;
+                if (GetSelection(connected, definition.Id, out bool paused) is { } state && !paused)
+                    admitted.Add((definition, state));
+            }
+        }
 
-            try { all.AddRange(Read(status.Id, limits)); }
+        int collected = 0;
+        var completed = new List<(DesktopSourceDefinition Definition, ConnectedSource State, List<DesktopItem> Items)>();
+        foreach (var (definition, state) in admitted)
+        {
+            lock (_gate)
+            {
+                if (!SelectionIsCurrent(LoadUnsafe(), definition.Id, state)) continue;
+            }
+
+            try
+            {
+                var items = ReadSelected(definition, state, limits, read);
+                completed.Add((definition, state, items));
+                collected += items.Count;
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                // One unreadable source must not take the others down with it - a locked mail store
-                // is a normal Tuesday, not a reason to answer nothing.
+                // One unreadable or retired source does not take down the others.
             }
-            if (all.Count >= limits.MaxItems) break;
+            if (collected >= limits.MaxItems) break;
         }
-        return all;
+
+        // A later read can outlive an earlier source's consent. Publish only items
+        // still backed by that exact admitted selection, not one with the same path.
+        lock (_gate)
+        {
+            var connected = LoadUnsafe();
+            return completed.Where(group => SelectionIsCurrent(connected, group.Definition.Id, group.State))
+                .SelectMany(group => group.Items).ToList();
+        }
     }
+
+    private static bool SelectionIsCurrent(Dictionary<string, ConnectedSource> connected, string id, ConnectedSource state) =>
+        ReferenceEquals(GetSelection(connected, id, out bool paused), state) && !paused;
 
     private static List<DesktopItem> ReadFrom(
         DesktopSourceDefinition definition, string path, DesktopReadLimits limits)
