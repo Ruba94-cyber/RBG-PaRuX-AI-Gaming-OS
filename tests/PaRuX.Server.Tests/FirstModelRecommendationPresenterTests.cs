@@ -162,6 +162,8 @@ public sealed class FirstModelRecommendationPresenterTests
         return new FirstModelAdvice { RecommendedId = "m1", Candidates = new() { candidate }, VramBytes = vram, RamBytes = ram };
     }
 
+    private static readonly DateTime HintNow = new(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc);
+
     [Theory]
     [InlineData(false, false, 0)]
     [InlineData(true, false, 1)]
@@ -172,12 +174,13 @@ public sealed class FirstModelRecommendationPresenterTests
         FirstModelAdvice advice = Advice("FitsOnGpu");
         advice.OfflineMode = offline;
         if (discovered)
-            advice.DiscoveryLastSuccessUtc = DateTime.UnixEpoch;
+            advice.DiscoveryLastSuccessUtc = HintNow.AddMinutes(-1);
+        advice.CatalogFreshness = offline ? "cached" : "live";
         FirstModelCandidate seed = Hint("fixture/seed", "curated");
         FirstModelCandidate live = Hint("fixture/live", "discovered");
         advice.Candidates = [seed, live];
 
-        FirstModelCandidate[] result = FirstModelRecommendationPresenter.PickDiscoveryHints(advice);
+        FirstModelCandidate[] result = FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow);
         Assert.Equal(count, result.Length);
         if (count > 0) Assert.Same(discovered ? live : seed, result[0]);
     }
@@ -199,11 +202,11 @@ public sealed class FirstModelRecommendationPresenterTests
         noDisk.DiskStatus = "quota_exceeded";
         var advice = new FirstModelAdvice
         {
-            OfflineMode = true, DiscoveryLastSuccessUtc = DateTime.UnixEpoch,
+            OfflineMode = true, DiscoveryLastSuccessUtc = HintNow.AddDays(-14),
             Candidates = [Hint("fixture/seed", "curated"), gated, unlicensed, illFit, blocked, unlisted, noDisk]
         };
 
-        Assert.Empty(FirstModelRecommendationPresenter.PickDiscoveryHints(advice));
+        Assert.Empty(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow));
     }
 
     [Fact]
@@ -212,8 +215,62 @@ public sealed class FirstModelRecommendationPresenterTests
         FirstModelCandidate weak = Hint("fixture/repo", "discovered");
         FirstModelCandidate strong = Hint("fixture/REPO", "discovered");
         strong.Rank = weak.Rank + 1;
-        var advice = new FirstModelAdvice { DiscoveryLastSuccessUtc = DateTime.UnixEpoch, Candidates = [weak, strong] };
-        Assert.Same(strong, Assert.Single(FirstModelRecommendationPresenter.PickDiscoveryHints(advice)));
+        var advice = new FirstModelAdvice { DiscoveryLastSuccessUtc = HintNow, CatalogFreshness = "live", Candidates = [weak, strong] };
+        Assert.Same(strong, Assert.Single(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow)));
+    }
+
+    [Theory]
+    [InlineData("failed-catalogue")]
+    [InlineData("old-catalogue")]
+    [InlineData("future-catalogue")]
+    [InlineData("old-publisher")]
+    [InlineData("publisher-after-catalogue")]
+    [InlineData("invalid-publisher-clock")]
+    [InlineData("no-public-proof")]
+    public void Online_starter_hints_require_current_rows_not_just_a_recent_catalogue_date(string kind)
+    {
+        FirstModelCandidate recent = Hint("fixture/recent", "discovered");
+        FirstModelCandidate uncertain = Hint("fixture/uncertain", "discovered");
+        uncertain.Rank++;
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryLastSuccessUtc = HintNow.AddMinutes(-2), CatalogFreshness = "live", Candidates = [uncertain, recent]
+        };
+        bool allWithdrawn = true;
+        switch (kind)
+        {
+            case "failed-catalogue": advice.CatalogFreshness = "stale"; break;
+            case "old-catalogue": advice.DiscoveryLastSuccessUtc = HintNow.AddHours(-25); break;
+            case "future-catalogue": advice.DiscoveryLastSuccessUtc = HintNow.AddTicks(1); break;
+            default:
+                allWithdrawn = false;
+                switch (kind)
+                {
+                    case "old-publisher": uncertain.Model.ProviderObservedUtc = HintNow.AddHours(-25); break;
+                    case "publisher-after-catalogue": uncertain.Model.ProviderObservedUtc = HintNow; break;
+                    case "invalid-publisher-clock": uncertain.Model.ProviderObservedUtc = DateTime.SpecifyKind(HintNow.AddMinutes(-5), DateTimeKind.Unspecified); break;
+                    case "no-public-proof": uncertain.Model.PublicUngatedVerified = false; break;
+                }
+                break;
+        }
+        var hints = FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow);
+        if (allWithdrawn) Assert.Empty(hints);
+        else Assert.Same(recent, Assert.Single(hints));
+    }
+
+    [Fact]
+    public void Offline_keeps_dated_cached_browsing_without_promoting_a_seed()
+    {
+        FirstModelCandidate cached = Hint("fixture/old", "discovered");
+        cached.Model.ProviderObservedUtc = HintNow.AddDays(-30);
+        var advice = new FirstModelAdvice
+        {
+            OfflineMode = true, DiscoveryLastSuccessUtc = HintNow.AddDays(-30), CatalogFreshness = "cached",
+            Candidates = [Hint("fixture/seed", "curated"), cached]
+        };
+        Assert.Same(cached, Assert.Single(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow)));
+        advice.DiscoveryLastSuccessUtc = HintNow.AddDays(1);
+        Assert.Empty(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow));
     }
 
     private static FirstModelCandidate Hint(string repo, string source) => new()
@@ -222,6 +279,7 @@ public sealed class FirstModelRecommendationPresenterTests
         Model = new RecommendedModel
         {
             HuggingFaceRepoId = repo, SourceKind = source, SizeBasis = "exact_hf_listing", RequiredBackend = "text",
+            PublicUngatedVerified = true, ProviderObservedUtc = HintNow.AddMinutes(-5),
             ContentProfileId = ModelContentProfileIds.Standard, CapabilityIds = [ModelCapabilityIds.GeneralChat]
         }
     };

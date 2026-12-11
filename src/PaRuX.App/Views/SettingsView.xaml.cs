@@ -4666,18 +4666,21 @@ namespace PaRuX.Views
             {
                 FirstModelAdvice advice = await ModelDownloadClient.Current.GetAdviceForThisPcAsync(CancellationToken.None);
                 if (request != _recommendedModelsRequest) return;
-                FirstModelCandidate[] hints = FirstModelRecommendationPresenter.PickDiscoveryHints(advice);
-                string status = advice.DiscoveryLastSuccessUtc is { } updated
-                    ? T("Model discovery last updated: ", "Ultimo aggiornamento della ricerca modelli: ") + updated.ToLocalTime().ToString("g")
-                    : advice.OfflineMode
-                        ? T("Offline. No saved discovery; the cards below, if any, are examples.",
-                            "Offline. Nessuna ricerca salvata: le eventuali schede qui sotto sono esempi.")
-                        : T("No completed discovery yet. Refresh discovery in Model Hub.",
-                            "Nessuna ricerca completata. Aggiorna la ricerca nel Model Hub.");
-                if (advice.OfflineMode && advice.DiscoveryLastSuccessUtc.HasValue)
-                    status = T("Offline. ", "Offline. ") + status;
-                if (hints.Length == 0 && advice.DiscoveryLastSuccessUtc.HasValue)
-                    status += " " + T("No compatible recommendation from that discovery.", "Nessun consiglio compatibile da quella ricerca.");
+                DateTime utcNow = DateTime.UtcNow;
+                bool italian = UiText.IsItalian;
+                FirstModelCandidate[] hints = FirstModelRecommendationPresenter.PickDiscoveryHints(advice, utcNow);
+                string? saved = FirstModelRecommendationPresenter.SavedDiscoveryDate(advice, italian, utcNow);
+                string status = advice.OfflineMode
+                    ? T("Offline. ", "Offline. ") + (saved ?? T(
+                        "No verified date for saved discovery; the cards below, if any, are examples.",
+                        "Nessuna data verificata per la ricerca salvata: le eventuali schede qui sotto sono esempi."))
+                    : saved ?? T("No verified discovery date. Refresh discovery in Model Hub.",
+                        "Nessuna data verificata per la ricerca. Aggiorna la ricerca nel Model Hub.");
+                if (hints.Length == 0 && saved is not null)
+                    status += advice.OfflineMode
+                        ? T(" No compatible option in the saved discovery.", " Nessuna opzione compatibile nella ricerca salvata.")
+                        : T(" No option had both current publisher evidence and a compatible setup. Refresh discovery in Model Hub.",
+                            " Nessuna opzione ha sia dati recenti del publisher sia una configurazione compatibile. Aggiorna la ricerca nel Model Hub.");
                 var discoveryStatus = new TextBlock { Text = status, TextWrapping = TextWrapping.Wrap };
                 ApplyCaptionStyle(discoveryStatus);
                 RecommendedModelsList.Children.Add(discoveryStatus);

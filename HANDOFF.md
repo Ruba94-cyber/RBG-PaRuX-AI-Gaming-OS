@@ -1,3 +1,8 @@
+## 2026-12-11 -- Keep stale publisher rows out of current starter model cards
+
+This commit (base `126a318`) validates the advice catalogue time and each online starter row’s own UTC and affirmative public evidence. Settings no longer presents an invalid timestamp as an update. Dated offline cached rows and first-offline examples remain distinct; no download or route changes.
+Eighteen named presenter cases, three source syntax parses and seven plan contracts passed. Online publisher API, native WinUI, downloads and actual inference: NOT RUN.
+
 ## 2026-12-11 -- Keep a recommended media download separate from model selection
 
 This commit (base `3f54db9`) changes the Settings recommendation action to download only. A matching historical receipt can confirm the transfer, but cannot select whatever file currently has that basename. The existing managed placement, explicit manual selection and guided setup remain unchanged.

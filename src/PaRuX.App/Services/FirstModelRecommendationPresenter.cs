@@ -33,13 +33,23 @@ namespace PaRuX.Services
 
         /// <summary>Pick download hints from the Core's existing on-device fit ranking.
         /// Seeds are only examples for a first offline visit, never a replacement for a discovery result.</summary>
-        public static FirstModelCandidate[] PickDiscoveryHints(FirstModelAdvice? advice)
+        public static FirstModelCandidate[] PickDiscoveryHints(FirstModelAdvice? advice, DateTime? nowUtc = null)
         {
-            if (advice == null || (!advice.OfflineMode && !advice.DiscoveryLastSuccessUtc.HasValue))
+            DateTime now = nowUtc ?? DateTime.UtcNow;
+            if (advice is not { Candidates: { } pool } || now.Kind != DateTimeKind.Utc)
                 return Array.Empty<FirstModelCandidate>();
 
-            bool hasDiscovery = advice.DiscoveryLastSuccessUtc.HasValue;
-            return advice.Candidates
+            DateTime? last = advice.DiscoveryLastSuccessUtc;
+            if (last is { } stamp)
+            {
+                if (!IsObservedUtc(stamp, now) || !advice.OfflineMode
+                    && (advice.CatalogFreshness != "live" || now - stamp > TimeSpan.FromHours(24)))
+                    return Array.Empty<FirstModelCandidate>();
+            }
+            else if (!advice.OfflineMode)
+                return Array.Empty<FirstModelCandidate>();
+
+            return pool
                 .Where(candidate => FirstModelStarterEligibility.CanRecommend(candidate)
                     && !candidate.IsInstalled
                     && candidate.BackendAvailability is "ready" or "installable"
@@ -47,13 +57,19 @@ namespace PaRuX.Services
                     && candidate.LicenseStatus == "permissive"
                     && candidate.Model is { IsGated: false, RequiredBackend: "text" } model
                     && !string.IsNullOrWhiteSpace(model.HuggingFaceRepoId)
-                    && (hasDiscovery
+                    && (last is { } publishedBatch
                         ? model.SourceKind == "discovered" && model.SizeBasis == "exact_hf_listing"
+                            && (advice.OfflineMode || model.PublicUngatedVerified
+                                && model.ProviderObservedUtc is { } publisher && IsObservedUtc(publisher, publishedBatch)
+                                && now - publisher <= TimeSpan.FromHours(24))
                         : model.SourceKind == "curated"))
                 .OrderByDescending(candidate => candidate.Rank)
                 .DistinctBy(candidate => candidate.Model.HuggingFaceRepoId, StringComparer.OrdinalIgnoreCase)
                 .Take(6)
                 .ToArray();
+
+            static bool IsObservedUtc(DateTime stamp, DateTime upper) =>
+                stamp.Kind == DateTimeKind.Utc && stamp != default && stamp <= upper;
         }
 
         /// <summary>One short sentence, e.g. "Fits your 16 GB graphics card, so replies are fast."</summary>
