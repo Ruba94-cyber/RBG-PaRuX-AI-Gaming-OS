@@ -1,3 +1,8 @@
+## 2026-12-11 -- Label previous indexed document evidence in Chat
+
+Normal Chat uses the SQLite-authored previous-version flag for deterministic inline citations, served source receipts, model context and its source display. The fixed marker precedes potentially truncated labels. Previously indexed material cannot silently represent current file content; even unmarked indexed evidence is not a live byte check. Search ranking, ordinary Document Search receipts and document-skill behavior are unchanged.
+Five direct actual SQLite and in-memory ASP.NET response cases passed (four fail with previous labelling), three C# syntax checks, and seven directly compiled plan contracts passed. Native Windows, real HTTP transport and model/RAG inference: NOT RUN.
+
 ## 2026-12-11 -- Export an exact narrated storyboard excerpt in normal Chat
 
 An explicit instruction such as “Export storyboard scenes 2 to 4 with narration” selects only the named contiguous revision range using the existing local assembly pipeline. Its verified clips and attached narration remain scoped before and after bounded reads; selected silent scenes stay silent, and an all-silent selection uses the existing separate silent export. Out-of-range narration is not imported. Whole-story and named single-track omission continue to use their existing paths. Nothing alters original clips or tracks and no Chat button was added.

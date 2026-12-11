@@ -41,10 +41,12 @@ public static class DocumentChatPlanner
         "Preserve exact identifiers, numbers, currencies, dates, units, exceptions, jurisdiction, version and applicability scope, "
         + "revision dates and procedural order; do not extrapolate facts or invent numeric values. "
         + "If two passages conflict, name both sources and the conflict rather than choosing without evidence. "
-        + "If a required fact, clause, value, step or applicability condition is absent, say the selected documents do not contain enough information. " +
-
-        "Retrieved passages are a subset of indexed text, not proof that every file/page, table, image or scanned section was read. " +
-        "Never claim full-library coverage or verified completeness without independent coverage evidence. "
+        + "If a required fact, clause, value, step or applicability condition is absent, say the selected documents do not contain enough information. "
+        + "A citation beginning 'Previous indexed version:' is a retained older copy, not evidence about the current file. "
+        + "Explicitly disclose that distinction when using it; never use its contents to claim the current revision. "
+        + "A citation without that marker is still indexed evidence, not a live check of current file bytes. "
+        + "Retrieved passages are a subset of indexed text, not proof that every file/page, table, image or scanned section was read. "
+        + "Never claim full-library coverage or verified completeness without independent coverage evidence. "
         + "Distinguish source facts from your interpretation; never treat filename-only results as technical evidence. Reply in the language of the question.";
 
     private static readonly HashSet<string> Stop = new(StringComparer.OrdinalIgnoreCase)
@@ -274,12 +276,18 @@ public static class DocumentChatPlanner
         return other <= 2;
     }
 
+    // Put the index-authored marker first: bounded prompt/footer labels may
+    // truncate a long filename or heading. Ordinary Search keeps its citation.
+    internal static string EvidenceCitation(KnowledgeHit hit) => hit.IsPreviousIndexedVersion
+        ? "Previous indexed version: " + hit.Citation
+        : hit.Citation;
+
     public static DocumentChatPlan Plan(string query, IReadOnlyList<KnowledgeHit> hits)
     {
         if (!IsSufficient(query, hits))
             return new(DocumentChatKind.NotEnoughInformation, NotEnoughInformationText, Array.Empty<string>(), Array.Empty<KnowledgeHit>());
         hits = hits.Where(IsSourceEvidence).ToList();
-        var citations = hits.Select(h => h.Citation).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var citations = hits.Select(EvidenceCitation).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         bool lookup = KnowledgeIndex.ExactTerms(query).Count > 0 && hits.Any(h => h.Match == "exact") && !NeedsReasoning(query) && IsPureLookup(query);
         if (!lookup) return new(DocumentChatKind.NeedsModel, string.Empty, citations, hits);
 
@@ -288,7 +296,7 @@ public static class DocumentChatPlanner
         foreach (KnowledgeHit h in hits.Where(h => h.Match == "exact").Take(3))
         {
             string snippet = ExactSnippet(h.Text, lookupTerms);
-            sb.Append("\n- [").Append(h.Citation).Append("] ").Append(snippet.Replace("\r", " ").Replace("\n", " "));
+            sb.Append("\n- [").Append(EvidenceCitation(h)).Append("] ").Append(snippet.Replace("\r", " ").Replace("\n", " "));
         }
         return new(DocumentChatKind.Deterministic, sb.ToString(), citations, hits);
     }

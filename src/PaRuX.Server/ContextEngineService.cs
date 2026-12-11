@@ -264,7 +264,7 @@ public sealed class ContextEngineService
             // Scoped document chat: only the chosen sources, position-bearing citations, nothing else mixed in.
             IReadOnlyList<PaRuX.Server.Knowledge.KnowledgeHit> scoped =
                 FitPassagesToBudget(PaRuX.Server.Knowledge.DocumentChatPlanner.Search(request.Query, 6, request.DocumentScope!.SourceIds), maxCharacters);
-            groups.Add(scoped.Select(h => new ContextCandidate(RagKindFor(h.FilePath), "rag:" + h.FilePath + "#" + h.ChunkId, h.Citation, h.Text, h.Citation)).ToList());
+            groups.Add(scoped.Select(BuildIndexedDocumentCandidate).ToList());
         }
         if (ragTask != null)
         {
@@ -272,7 +272,7 @@ public sealed class ContextEngineService
             // The positioned knowledge index answers first (exact codes, page/sheet/slide citations); the classic store is the fallback.
             IReadOnlyList<PaRuX.Server.Knowledge.KnowledgeHit>? known = PaRuX.Server.Knowledge.KnowledgeContextProvider.TrySearch(request.Query, 4);
             if (known != null)
-                groups.Add(known.Select(h => new ContextCandidate(RagKindFor(h.FilePath), "rag:" + h.FilePath + "#" + h.ChunkId, h.Citation, h.Text, h.Citation)).ToList());
+                groups.Add(known.Select(BuildIndexedDocumentCandidate).ToList());
             else
             groups.Add(ragMatches
                 .Select(m => new ContextCandidate(
@@ -579,6 +579,13 @@ public sealed class ContextEngineService
 
     private static bool PolicyIsRequired(string? value) =>
         string.Equals(value, "required", StringComparison.OrdinalIgnoreCase);
+
+    internal static ContextCandidate BuildIndexedDocumentCandidate(PaRuX.Server.Knowledge.KnowledgeHit hit)
+    {
+        string evidence = PaRuX.Server.Knowledge.DocumentChatPlanner.EvidenceCitation(hit);
+        return new ContextCandidate(RagKindFor(hit.FilePath), "rag:" + hit.FilePath + "#" + hit.ChunkId,
+            evidence, hit.Text, evidence);
+    }
 
     private static string RagKindFor(string filePath) =>
         PaRuX.Server.Knowledge.WebKnowledgeSources.IsWebFile(filePath) ? WebText.Kind : "rag";
