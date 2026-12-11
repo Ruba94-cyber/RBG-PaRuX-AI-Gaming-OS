@@ -175,7 +175,7 @@ internal static class StoryNarrationWav
 
     internal static async Task<Audio> ReadVerifiedTrimAsync(string managedRoot, Conversation owner,
         ChatCharacterReferencePolicy.NarrationTarget target, ChatCharacterReferencePolicy.NarrationReplacement replacement,
-        int milliseconds, CancellationToken ct, int? startMilliseconds = null)
+        int milliseconds, CancellationToken ct, int? startMilliseconds = null, bool silence = false)
     {
         ct.ThrowIfCancellationRequested();
         if (!ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming: false, replacement))
@@ -185,6 +185,8 @@ internal static class StoryNarrationWav
         ct.ThrowIfCancellationRequested();
         if (!ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming: false, replacement))
             throw Invalid();
+        if (silence)
+            return SilenceCanonicalRange(bytes, startMilliseconds ?? throw Invalid(), milliseconds, ct);
         return startMilliseconds is { } start ? TrimCanonicalRange(bytes, start, milliseconds, ct)
             : TrimCanonicalPrefix(bytes, milliseconds, ct);
     }
@@ -214,6 +216,31 @@ internal static class StoryNarrationWav
         int end = (int)((long)endMilliseconds * witness.Rate / 1000);
         if (first >= end || (first == 0 && end == witness.Frames)) throw Invalid();
         return KeepFrames(original, first, end - first, witness.Rate, witness.Channels, ct);
+    }
+
+    internal static Audio SilenceCanonicalRange(ReadOnlySpan<byte> original, int startMilliseconds,
+        int endMilliseconds, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (startMilliseconds < 0 || endMilliseconds <= startMilliseconds
+            || endMilliseconds > MaximumSeconds * 1000
+            || !StoryCanonicalPcm.TryInspect(original, out var witness)
+            || (long)endMilliseconds * witness.Rate > (long)witness.Frames * 1000)
+            throw Invalid();
+
+        // Only complete frames inside the interval are zeroed. Duration and
+        // the caller-owned original bytes are unchanged.
+        int first = (int)(((long)startMilliseconds * witness.Rate + 999) / 1000);
+        int end = (int)((long)endMilliseconds * witness.Rate / 1000);
+        if (first >= end) throw Invalid();
+        int alignment = witness.Channels * 2;
+        int offset = checked(44 + first * alignment);
+        int length = checked((end - first) * alignment);
+        if (original.Slice(offset, length).IndexOfAnyExcept((byte)0) < 0) throw Invalid();
+        byte[] result = original.ToArray();
+        result.AsSpan(offset, length).Clear();
+        ct.ThrowIfCancellationRequested();
+        return new(result, witness.Frames, witness.Rate, witness.Channels);
     }
 
     private static Audio KeepFrames(ReadOnlySpan<byte> original, int first, int frames, int rate, int channels,

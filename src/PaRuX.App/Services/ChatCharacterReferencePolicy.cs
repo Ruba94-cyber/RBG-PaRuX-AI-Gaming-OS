@@ -300,16 +300,26 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:keep narration from (?<start>[0-9.,]{1,8}) to (?<end>[0-9.,]{1,8}) seconds for storyboard scene (?<scene>[0-9]{1,2})|mantieni la narrazione da (?<start>[0-9.,]{1,8}) a (?<end>[0-9.,]{1,8}) secondi della scena (?<scene>[0-9]{1,2}) dello storyboard)\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex NarrationSilenceFollowUp = new(
+        @"^(?:silence narration from (?<start>-?[0-9.,]{1,8}) to (?<end>-?[0-9.,]{1,8}) seconds for storyboard scene (?<scene>-?[0-9]{1,2})|silenzia la narrazione da (?<start>-?[0-9.,]{1,8}) a (?<end>-?[0-9.,]{1,8}) secondi della scena (?<scene>-?[0-9]{1,2}) dello storyboard)\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static string? TryNarrationRangeFollowUp(string text)
     {
         if (text.Length > 144 || text.Any(char.IsControl)) return null;
         Match match = NarrationRangeFollowUp.Match(text);
-        if (!match.Success) return null;
+        bool silence = false;
+        if (!match.Success)
+        {
+            match = NarrationSilenceFollowUp.Match(text);
+            if (!match.Success) return null;
+            silence = true;
+        }
         string start = match.Groups["start"].Value;
         string end = match.Groups["end"].Value;
         return TrySceneNumber(match.Groups["scene"].Value, out int scene)
             && TryNarrationRange(start, end, out _, out _)
-            ? FormattableString.Invariant($"narration-range {scene} {start} {end}") : "invalid";
+            ? FormattableString.Invariant($"{(silence ? "narration-silence" : "narration-range")} {scene} {start} {end}") : "invalid";
     }
 
     private static bool TryNarrationRange(string first, string last, out int start, out int end)
@@ -843,7 +853,7 @@ internal static class ChatCharacterReferencePolicy
                 && TrySceneNumber(exact[1], out int last) && first < last
                 ? new(command, string.Empty, first, last) : new("invalid", string.Empty);
         }
-        if (command == "narration-range")
+        if (command is "narration-range" or "narration-silence")
         {
             string[] exact = value.Split(' ');
             return !input.Any(char.IsControl) && exact.Length == 3 && TrySceneNumber(exact[0], out int scene)

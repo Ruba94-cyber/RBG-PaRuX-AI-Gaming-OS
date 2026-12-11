@@ -144,6 +144,74 @@ public sealed class ChatStoryNarrationTrimTests
             StoryNarrationWav.ReadVerifiedTrimAsync(root.Path, chat, target, plan, 50, default, 25));
     }
 
+    [Theory]
+    [InlineData("Silence narration from 0.001 to 0.003 seconds for storyboard scene 2.", "narration-silence", 2, 1, 3)]
+    [InlineData("Silenzia la narrazione da 1,25 a 2,5 secondi della scena 1 dello storyboard", "narration-silence", 1, 1250, 2500)]
+    [InlineData("/character story narration-silence 2 0.001 0.003", "narration-silence", 2, 1, 3)]
+    [InlineData("Silence narration from -1 to 3 seconds for storyboard scene 2.", "invalid", 0, 0, 0)]
+    [InlineData("Silence narration from 2 to 1 seconds for storyboard scene 2.", "invalid", 0, 0, 0)]
+    public void Explicit_silence_command_names_the_exact_scene_and_interval(string text, string operation,
+        int scene, int start, int end)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal((operation, scene, start, end),
+            (command.Operation, command.Number, command.StartMilliseconds, command.Milliseconds));
+        Assert.Null(ChatCharacterReferencePolicy.Parse("Explain how to " + text, RouteKind.ChatNormal).Action);
+    }
+
+    [Fact]
+    public void Silencing_only_zeros_complete_stereo_frames_without_changing_time_or_other_bytes()
+    {
+        byte[] source = Wave();
+        byte[] snapshot = source.ToArray();
+        var silenced = StoryNarrationWav.SilenceCanonicalRange(source, 1, 3, default);
+        byte[] expected = snapshot.ToArray();
+        expected.AsSpan(44 + 45 * 4, (132 - 45) * 4).Clear();
+        Assert.Equal(snapshot, source);
+        Assert.Equal(expected, silenced.Bytes);
+        Assert.Equal((4410, 44_100, 2), (silenced.Frames, silenced.Rate, silenced.Channels));
+        Assert.Equal(silenced.Frames, StoryNarrationWav.Parse(silenced.Bytes).Frames);
+        var entire = StoryNarrationWav.SilenceCanonicalRange(source, 0, 100, default);
+        Assert.Equal(new byte[4410 * 4], entire.Bytes[44..]);
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.SilenceCanonicalRange(entire.Bytes, 1, 3, default));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.SilenceCanonicalRange(source, -1, 3, default));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.SilenceCanonicalRange(source, 2, 1, default));
+        Assert.Throws<InvalidDataException>(() => StoryNarrationWav.SilenceCanonicalRange(source, 1, 101, default));
+        Assert.Throws<OperationCanceledException>(() =>
+            StoryNarrationWav.SilenceCanonicalRange(source, 1, 3, new CancellationToken(true)));
+    }
+
+    [Fact]
+    public async Task Verified_silence_keeps_prior_WAV_and_refuses_stale_or_tampered_input()
+    {
+        using var root = new Root();
+        var (chat, target) = Story();
+        string dir = StoryNarrationWav.ScopedDirectory(root.Path, target);
+        byte[] source = Wave();
+        var original = await StoryNarrationWav.SaveAsync(dir, StoryNarrationWav.Parse(source), default);
+        var marker = Attach(chat, target, original.Receipt);
+        var plan = ChatCharacterReferencePolicy.CaptureNarrationReplacement(chat, target)!;
+        var edited = await StoryNarrationWav.ReadVerifiedTrimAsync(root.Path, chat, target, plan, 3, default, 1, silence: true);
+        var copy = await StoryNarrationWav.SaveAsync(dir, edited, default);
+        Assert.NotEqual(original.FullPath, copy.FullPath);
+        Assert.Equal(original.Receipt.Frames, copy.Receipt.Frames);
+        Assert.Equal(source, await File.ReadAllBytesAsync(original.FullPath));
+        Assert.Equal(edited.Bytes, await StoryNarrationWav.ReadVerifiedAsync(dir, copy.Receipt, default));
+        Assert.Same(marker, ChatCharacterReferencePolicy.ActiveNarration(chat, target));
+        await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadVerifiedTrimAsync(
+            root.Path, ConversationBranching.Duplicate(chat), target, plan, 3, default, 1, silence: true));
+        var newer = Attach(chat, target, copy.Receipt);
+        await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadVerifiedTrimAsync(
+            root.Path, chat, target, plan, 3, default, 1, silence: true));
+        chat.Messages.Remove(newer);
+        source[^1]++;
+        await File.WriteAllBytesAsync(original.FullPath, source);
+        await Assert.ThrowsAsync<InvalidDataException>(() => StoryNarrationWav.ReadVerifiedTrimAsync(
+            root.Path, chat, target, plan, 3, default, 1, silence: true));
+    }
+
     private static byte[] Wave()
     {
         const int frames = 4410; // 100 ms of stereo, 44.1 kHz.

@@ -1,3 +1,8 @@
+## 2026-12-11 -- Silence a scene narration interval without shifting its timing
+
+An explicit EN/IT or slash command can silence complete PCM frames within one verified current storyboard scene narration. No duration, sample format, header or bytes outside the interval change. The separate verified WAV replaces only the current scene attachment once saved. Prior WAV and clip stay intact; no voice model, renderer or remote service is used.
+All 52 directly compiled storyboard and narration checks passed, including seven new parser, stereo-byte and exact receipt cases with real temporary WAV files. Five source syntax parses and seven directly compiled plan contracts passed. Native WinUI, playback, and real Windows montage: NOT RUN.
+
 ## 2026-12-11 -- Run one exact 50,000-file indexing cohort under the Windows throttle
 
 The Windows throttle runner can select only the exact synthetic 50,000-file cohort on a clean Release/x64 checkout. It takes the existing global lock, limits CPU and threads, checks available memory/temp space and never reuses a prior benchmark receipt. The final typed metrics and digest come from the one exact passing TRX row, separately from full-suite or native acceptance evidence.

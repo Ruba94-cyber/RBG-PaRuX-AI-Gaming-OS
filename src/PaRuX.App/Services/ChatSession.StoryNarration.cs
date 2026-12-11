@@ -72,7 +72,7 @@ public sealed partial class ChatSession
             StoryNarrationWav.ReadVerifiedCopyAsync(StoryNarrationRoot, owner, copy, token), copy: copy);
     }
 
-    private async Task TrimStoryNarrationAsync(int scene, int milliseconds, int? startMilliseconds)
+    private async Task TrimStoryNarrationAsync(int scene, int milliseconds, int? startMilliseconds, bool silence = false)
     {
         Conversation owner = Conversation;
         if (ChooseStoryNarrationTarget(scene) is not { } target || GamingManager.Current.IsActive
@@ -84,18 +84,18 @@ public sealed partial class ChatSession
             return;
         }
         await SaveStoryNarrationAsync(owner, target, generated: false, token =>
-            StoryNarrationWav.ReadVerifiedTrimAsync(StoryNarrationRoot, owner, target, prior, milliseconds, token, startMilliseconds),
-            replacement: prior, trim: true);
+            StoryNarrationWav.ReadVerifiedTrimAsync(StoryNarrationRoot, owner, target, prior, milliseconds, token, startMilliseconds, silence),
+            replacement: prior, trim: !silence, silence: silence);
     }
 
     private async Task SaveStoryNarrationAsync(Conversation owner,
         ChatCharacterReferencePolicy.NarrationTarget target, bool generated,
         Func<CancellationToken, Task<StoryNarrationWav.Audio>> intake, string? voice = null,
         ChatCharacterReferencePolicy.NarrationReplacement? replacement = null, ChatCharacterReferencePolicy.NarrationCopy? copy = null,
-        bool trim = false)
+        bool trim = false, bool silence = false)
     {
         var gaming = GamingManager.Current;
-        bool fenceReplacement = generated || trim;
+        bool fenceReplacement = generated || trim || silence;
         bool StillOwnsScene() => ReferenceEquals(owner, Conversation)
             && ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
             && (copy is null || (copy.Destination == target && ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, copy)))
@@ -128,7 +128,10 @@ public sealed partial class ChatSession
             cts.Token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             string duration = audio.DurationSeconds.ToString("0.00", System.Globalization.CultureInfo.CurrentUICulture);
-            string notice = trim
+            string notice = silence
+                ? T($"Narration interval silenced. Duration remains {duration} s. The previous WAV and scene clip are unchanged.",
+                    $"Intervallo di narrazione silenziato. La durata resta {duration} s. Il WAV precedente e la clip non cambiano.")
+                : trim
                 ? T($"Narration trimmed to {duration} s. The previous WAV and the scene clip are unchanged.",
                     $"Narrazione tagliata a {duration} s. Il WAV precedente e la clip della scena non cambiano.")
                 : copy is not null
@@ -154,7 +157,8 @@ public sealed partial class ChatSession
         catch (OperationCanceledException)
         {
             if (ReferenceEquals(owner, Conversation))
-                RecordStoryNotice(trim ? T("Narration trim stopped.", "Taglio della narrazione interrotto.") : generated
+                RecordStoryNotice(silence ? T("Narration silencing stopped.", "Silenziamento della narrazione interrotto.")
+                    : trim ? T("Narration trim stopped.", "Taglio della narrazione interrotto.") : generated
                     ? T("Narration generation stopped.", "Generazione della narrazione interrotta.")
                     : T("Narration attachment stopped.", "Associazione della narrazione interrotta."));
         }
@@ -163,7 +167,10 @@ public sealed partial class ChatSession
             or FormatException or System.Net.Http.HttpRequestException)
         {
             if (ReferenceEquals(owner, Conversation))
-                RecordStoryNotice(trim
+                RecordStoryNotice(silence
+                    ? T("Choose a non-silent interval within the unchanged verified narration. The current track was kept.",
+                        "Scegli un intervallo non già silenzioso nella narrazione verificata e invariata. La traccia corrente è stata conservata.")
+                    : trim
                     ? T("Choose a strictly shorter duration and an unchanged verified narration. The current track was kept.",
                         "Scegli una durata più breve e una narrazione verificata invariata. La traccia corrente è stata conservata.")
                     : generated
