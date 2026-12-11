@@ -170,6 +170,10 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         service.Sync(request);
         ContextEntityDto originalFile = Assert.Single(graph.ListEntities("file"));
         string originalSymbolId = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "PreviouslyIndexedWidget").Id;
+        var note = graph.CreateEntity(new CreateContextEntityRequest
+            { EntityType = "note", Name = "Fixture owner note", Source = "owner" });
+        var link = graph.CreateRelation(new CreateContextRelationRequest
+            { FromEntityId = note.Id, ToEntityId = originalSymbolId, RelationType = "USES", Source = "owner" });
         DateTime? lastSynced = service.ListRepositories().Single().LastSyncedUtc;
 
         RenameViaIntermediate(original, renamed);
@@ -180,7 +184,8 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         index.AfterFileProjectedForTest = effects.Add;
         request.VerifyAllHashes = verifyAllHashes;
 
-        Assert.Equal("Repository file path casing changed; restore the previous spelling or request an explicit full rebuild.",
+        Assert.Equal("Repository file path casing changed. Restore the exact previous spelling, then retry. "
+            + "An explicit full rebuild may replace indexed file and symbol identities and drop their attached relationships.",
             Assert.Throws<InvalidDataException>(() => service.Sync(request)).Message);
         Assert.Empty(effects);
         Assert.Equal(originalFile.Id, Assert.Single(graph.ListEntities("file"), file => file.Name == original).Id);
@@ -190,10 +195,13 @@ public sealed class SemanticIndexV2ServiceTests : IDisposable
         Assert.Equal(0L, ExecuteSemanticSql("SELECT COUNT(*) FROM semantic_pending;"));
         Assert.Equal(lastSynced, service.ListRepositories().Single().LastSyncedUtc);
 
+        Assert.Contains(graph.GetNeighborhood(note.Id)!.OutgoingRelations, relation => relation.Id == link.Id);
+
         request.ForceFull = true;
         Assert.True(Assert.Single(service.Sync(request).Repositories).FullRebuild);
         Assert.DoesNotContain(graph.ListEntities("file"), file => file.Name == original);
         Assert.Single(graph.ListEntities("file"), file => file.Name == renamed);
+        Assert.DoesNotContain(graph.GetNeighborhood(note.Id)!.OutgoingRelations, relation => relation.Id == link.Id);
     }
 
     [Fact]

@@ -490,7 +490,8 @@ ON CONFLICT(alias) DO UPDATE SET
                     && !string.Equals(historicalPath, observedPath, StringComparison.Ordinal))
                 {
                     throw new InvalidDataException(
-                        "Repository file path casing changed; restore the previous spelling or request an explicit full rebuild.");
+                        "Repository file path casing changed. Restore the exact previous spelling, then retry. "
+                        + "An explicit full rebuild may replace indexed file and symbol identities and drop their attached relationships.");
                 }
             }
         }

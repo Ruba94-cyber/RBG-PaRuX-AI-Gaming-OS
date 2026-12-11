@@ -1,3 +1,8 @@
+## 2026-12-11 -- Warn before rebuilding after an index path casing refusal
+
+This commit (base `503f5b6`) explains recovery from the unchanged case-only incremental refusal. Restoring exact saved spelling and retrying is preferred; an explicit full rebuild may replace indexed identities and remove relationships. The fixture proves the refusal retains an owner link that the existing explicit full path can discard. No automatic rebuild, rename support, permissions or database behavior changes.
+Five named SQLite cases in separate isolated processes, two C# syntax parses and seven plan contracts passed. Native NTFS/Windows remains NOT RUN.
+
 ## 2026-12-11 -- Show the exact settled research result in the current Windows review
 
 This commit (base `08cc0b3`) uses the existing bounded explicit status read to show only a matching, settled run and its exact approved scope and saved output. A previous run is never substituted, and a later stale/unavailable response retires exact feedback. No host permissions, retry, Stop semantics, source or publication action changes.
