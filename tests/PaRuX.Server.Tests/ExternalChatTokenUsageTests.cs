@@ -193,6 +193,36 @@ public sealed class ExternalChatTokenUsageTests
         Assert.Equal(allowed, seen.CanPublish);
     }
 
+    [Theory]
+    [InlineData("""{"choices":[{"index":0,"delta":{}}],"usage":{"total_tokens":999}}""", false)]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":"stop"}],"usage":{}}""", false)]
+    [InlineData("""{"usage":{"prompt_tokens":15,"completion_tokens":9,"total_tokens":24}}""", false)]
+    [InlineData("""{"choices":[{"index":0,"delta":{}}],"usage":false}""", false)]
+    [InlineData("""{"choices":[{"index":0,"delta":{}}],"usage":null}""", true)]
+    [InlineData("""{"choices":[]}""", true)]
+    public void Out_of_envelope_usage_withholds_counts_without_mistaking_a_null_placeholder_for_a_report(
+        string intermediate, bool allows)
+    {
+        foreach (bool afterReport in new[] { false, true })
+        {
+            var identity = new ExternalChatUsageIdentity();
+            identity.Observe(JsonNode.Parse("""{"choices":[{"index":0,"delta":{"content":"visible"}}]}""")!.AsObject(), false);
+            var report = JsonNode.Parse("""{"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":3,"total_tokens":27}}""")!.AsObject();
+            if (afterReport) identity.Observe(report, true);
+            identity.Observe(JsonNode.Parse(intermediate)!.AsObject(), false);
+            if (!afterReport) identity.Observe(report, true);
+            Assert.Equal(allows, identity.CanPublish);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"choices":[],"usage":null}""", false)]
+    [InlineData("""{"choices":[{"index":0}],"usage":{}}""", false)]
+    [InlineData("""{"choices":[],"usage":{}}""", true)]
+    [InlineData("""{"choices":[],"usage":false}""", true)]
+    public void Only_an_explicit_report_in_an_empty_choices_envelope_is_counted(string frame, bool report) =>
+        Assert.Equal(report, ExternalChatUsageIdentity.IsTerminalUsageFrame(JsonNode.Parse(frame)!.AsObject()));
+
     [Fact]
     public void A_report_without_a_visible_choice_cannot_certify_counts()
     {
@@ -210,6 +240,7 @@ public sealed class ExternalChatTokenUsageTests
         string server = Path.Combine(root.FullName, "src", "PaRuX.Server");
         string provider = File.ReadAllText(Path.Combine(server, "OpenAiCompatibleProviderService.cs"));
         Assert.Contains("dispatch.AcceptTerminatedLine(line)", provider, StringComparison.Ordinal);
+        Assert.Contains("bool isUsageReport = ExternalChatUsageIdentity.IsTerminalUsageFrame(chunk);", provider, StringComparison.Ordinal);
         Assert.Contains("streamAccountingConsistent &= !dispatch.HasPendingMessage && usageIdentity.CanPublish", provider, StringComparison.Ordinal);
         Assert.Contains("streamAccountingConsistent &= usageIdentity.CanPublish", provider, StringComparison.Ordinal);
         Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data)", provider, StringComparison.Ordinal);

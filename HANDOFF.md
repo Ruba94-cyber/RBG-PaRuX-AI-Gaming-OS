@@ -1,3 +1,8 @@
+## 2026-12-11 -- Reject competing external token reports outside the terminal envelope
+
+An external response with explicit usage on a non-terminal frame can no longer attach later terminal counts to the reply. A null placeholder remains compatible and does not consume the one exact report. Visible text, errors, provider routing and tool behavior are unchanged.
+Four contradictory or unusable report cases previously kept the counts eligible. Fifty-one source-linked accounting, framing and bridge checks, three source syntax parses and seven directly compiled plan contracts passed. Real provider, token measurement and native Windows: NOT RUN.
+
 ## 2026-12-11 -- Make both start-image aspect tolerance boundaries exact
 
 The Desktop advisory and Core start-image validator now compare the exact cross products of the dimensions. Both edges of the existing two-percent tolerance are inclusive, while just-outside references still refuse. Graph fit, image bytes, and media routing are unchanged.

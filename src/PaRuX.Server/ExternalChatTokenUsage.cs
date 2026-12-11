@@ -64,6 +64,9 @@ internal sealed class ExternalChatUsageIdentity
     private bool _sawReplyChoice;
     private bool _ambiguous;
 
+    internal static bool IsTerminalUsageFrame(JsonObject frame) =>
+        frame["choices"] is JsonArray { Count: 0 } && frame["usage"] is not null;
+
     internal void Observe(JsonObject frame, bool usageReport)
     {
         if (_ambiguous) return;
@@ -72,6 +75,13 @@ internal sealed class ExternalChatUsageIdentity
         {
             if (!usageReport)
             {
+                // Only the terminal usage envelope can certify a count. An explicit
+                // report elsewhere could contradict it; a null placeholder is not usage.
+                if (frame["usage"] is not null)
+                {
+                    _ambiguous = true;
+                    return;
+                }
                 if (!frame.TryGetPropertyValue("choices", out JsonNode? choices)) return;
                 if (choices is JsonArray { Count: 0 }) return; // Compatible heartbeat.
                 if (choices is not JsonArray { Count: 1 } only || only[0] is not JsonObject visible

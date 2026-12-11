@@ -733,7 +733,7 @@ public sealed class OpenAiCompatibleProviderService
                     yield break;
                 }
 
-                bool isUsageReport = chunk["choices"] is JsonArray { Count: 0 } && chunk.ContainsKey("usage");
+                bool isUsageReport = ExternalChatUsageIdentity.IsTerminalUsageFrame(chunk);
                 usageIdentity.Observe(chunk, isUsageReport);
                 if (isUsageReport)
                 {
