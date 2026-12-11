@@ -1,3 +1,8 @@
+## 2026-12-11 -- Report same-adapter benchmark memory as a whole-device delta
+
+The engine matrix no longer subtracts the first hardware row at two times or labels the difference as engine VRAM. It verifies the same single NVIDIA adapter and total between samples, emits no raw identifier, and keeps missing, mixed, or invalid samples unmeasured. Generation results remain separate, with no change to process ownership or release decisions.
+Eleven synthetic memory/report checks, three PowerShell parses and seven plan contracts passed. No engine, provider, or GPU sampler was started. Native Windows benchmark and GPU attribution: NOT RUN.
+
 ## 2026-12-11 -- Separate unverified AMD/Intel memory from measured exhaustion
 
 Counter values beyond the selected adapter physical dedicated capacity no longer appear as measured zero headroom. Valid zero headroom remains distinct, including plausible use beyond the dynamic budget. Unknown readings still permit no accelerator admission. NVIDIA and shared-memory paths are unchanged.

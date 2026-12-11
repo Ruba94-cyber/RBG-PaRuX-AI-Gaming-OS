@@ -2,7 +2,7 @@
 <#
 Engine-level A/B: starts one llama-server build with one flag set on a read-only GGUF, measures
 model-load time (N cold starts, health=ok), then runs bench.py (short/1k/4k, 1 warm-up excluded)
-and records engine VRAM (nvidia-smi delta over the idle baseline) and engine working set.
+and records a same-adapter NVIDIA memory delta (whole adapter, not engine allocation) and engine working set.
 Stops only the engine process it started; refuses an occupied benchmark port. Usage:
   Run-Engine.ps1 -Label x -Server <llama-server.exe> -Model <gguf> -ArgLine "<flags>" -OutDir <dir>
 #>
@@ -88,7 +88,7 @@ function Start-Engine {
     throw
   }
 }
-function Used-Mib { [int](& nvidia-smi '--query-gpu=memory.used' '--format=csv,noheader,nounits' | Select-Object -First 1) }
+. (Join-Path $here 'Read-NvidiaAdapterObservation.ps1')
 
 function New-BenchmarkCapture([string]$OutputRoot, [string]$Label) {
   $root = [IO.Path]::GetFullPath($OutputRoot)
@@ -107,7 +107,7 @@ function Complete-BenchmarkCapture($Capture) {
 }
 $capture = New-BenchmarkCapture -OutputRoot $OutDir -Label $Label
 $OutDir = $capture.Staged
-$base = Used-Mib
+$base = Read-BenchmarkNvidiaAdapter
 $loads = @()
 $e = $null
 try {
@@ -130,12 +130,12 @@ try {
     python -I "$here\parallel.py" --label "$Label-par1" --n 1 --length gen --max-tokens 256 --url "http://127.0.0.1:$Port/v1/chat/completions" --out "$OutDir\par1-$Label.json" 2>&1 | Out-File "$OutDir\par1-$Label.log" -Encoding utf8
     if ($LASTEXITCODE -ne 0) { throw "Single-slot benchmark failed." }
     Assert-OwnedBenchmarkListener $e.P
-    $used = Used-Mib
+    $memory = Compare-BenchmarkNvidiaAdapter -Before $base -After (Read-BenchmarkNvidiaAdapter)
     $e.P.Refresh()
     $ws = [math]::Round($e.P.WorkingSet64 / 1MB)
-    [ordered]@{ Label = $Label; Server = $Server; Args = $ArgLine; LoadMs = $loads; BaselineMiB = $base; UsedMiB = $used; EngineVramMiB = ($used - $base); EngineWsMB = $ws } |
+    [ordered]@{ Label = $Label; Server = $Server; Args = $ArgLine; LoadMs = $loads; BaselineMiB = $memory.BaselineMiB; UsedMiB = $memory.UsedMiB; AdapterUsedDeltaMiB = $memory.AdapterUsedDeltaMiB; AdapterMemoryStatus = $memory.Status; EngineWsMB = $ws } |
       ConvertTo-Json | Set-Content "$OutDir\ai-$Label.meta.json"
-    "$Label load(ms)=$($loads -join ',') vramMiB=$($used - $base)"
+    "$Label load(ms)=$($loads -join ',') adapterMemory=$($memory.Status) adapterDeltaMiB=$($memory.AdapterUsedDeltaMiB)"
   } else { throw "The owned engine did not become ready." }
 } finally {
   if ($e -and $e.P) { Stop-OwnedBenchmarkEngine $e.P }
