@@ -1,3 +1,8 @@
+## 2026-12-11 -- Label previous-version indexed text in document search
+
+This commit (base `643fb6a`) adds a backward-compatible indexed-file flag for retained previous text and passes it through existing hit hydration to the Documents card. The warning survives restart and skips the metadata-only retry shortcut; exact SHA-256 restoration or a successful replacement removes the flag. No extra query-time reads or citation/ranking changes. Previous unknown failures are not retroactively claimed.
+Five focused direct tests including synthetic DOCX and real SQLite old-schema migration, five changed C# source parses and seven plan contracts passed. Actual Core HTTP, Windows WinUI/Office and full suite: NOT RUN.
+
 ## 2026-12-11 -- Separate Windows workspace smoke from native renderer isolation evidence
 
 This commit (base `0a265ef`) exposes separate NOT RUN states for AppContainer egress and private resident media isolation in the existing local validation report. Startup, workspace execution and inherited-environment smoke remain distinct. No new native test is launched, no renderer enabled and no other release gate is relaxed.

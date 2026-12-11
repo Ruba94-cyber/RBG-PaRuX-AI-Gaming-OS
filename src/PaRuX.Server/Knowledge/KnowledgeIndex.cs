@@ -18,6 +18,8 @@ public enum KnowledgeSearchMode { Auto, Exact, Lexical, Semantic, Hybrid, Keywor
 public sealed record KnowledgeHit(long ChunkId, string FilePath, string FileName, string Text, DocumentPosition Position, double Score, string Match,
     double? Relevance = null)
 {
+    public bool IsPreviousIndexedVersion { get; init; }
+
     /// <summary>"Report.pdf, p. 4" - what a citation shows.</summary>
     public string Citation => FileName + ", " + Position.Describe();
 }
@@ -226,6 +228,7 @@ CREATE TABLE IF NOT EXISTS kn_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL,
     size INTEGER NOT NULL, mtime_ticks INTEGER NOT NULL, hash TEXT NOT NULL, tier TEXT NOT NULL, extractor TEXT,
     note TEXT, duplicate_of INTEGER, indexed_utc TEXT NOT NULL, ocr_mode INTEGER NOT NULL DEFAULT 0,
+    previous_indexed_version INTEGER NOT NULL DEFAULT 0,
     UNIQUE(source_id, path));
 CREATE INDEX IF NOT EXISTS ix_kn_files_hash ON kn_files(source_id, hash);
 CREATE TABLE IF NOT EXISTS kn_chunks (
@@ -259,6 +262,8 @@ CREATE INDEX IF NOT EXISTS ix_kn_pdf_stage_source ON kn_pdf_staging(source_id,pa
             }
             catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
             try { Exec(c, "ALTER TABLE kn_pdf_progress ADD COLUMN ocr_mode INTEGER NOT NULL DEFAULT 0;"); }
+            catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
+            try { Exec(c, "ALTER TABLE kn_files ADD COLUMN previous_indexed_version INTEGER NOT NULL DEFAULT 0;"); }
             catch (SqliteException ex) when (ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase)) { }
             EnsurePdfCheckpointRecipeColumn(c);
             try
@@ -436,7 +441,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             if (info.Length > admittedFileBytes) { skipped++; AddProblem(sourceId, Rel(root, file), "skipped", "Larger than the configured size limit."); continue; }
 
             long ticks = info.LastWriteTimeUtc.Ticks;
-            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection)? existing = Lookup(sourceId, file);
+            (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion)? existing = Lookup(sourceId, file);
             bool ocrMode = limits.Ocr != null
                 && (Path.GetExtension(file).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
                     || Path.GetExtension(file).Equals(".png", StringComparison.OrdinalIgnoreCase)
@@ -449,7 +454,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
                 && (old.failed || ocrMode != old.ocrMode || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting);
-            if (existing is { } e && e.size == info.Length && e.mtime == ticks && !refreshParser)
+            if (existing is { } e && e.size == info.Length && e.mtime == ticks && !e.previousIndexedVersion && !refreshParser)
             { unchanged++; continue; }
 
             string hash;
@@ -553,6 +558,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 {
                     // Leave the last successful projection and its original metadata intact.
                     // Comparing against that metadata also makes the next update retry a failed replacement.
+                    MarkPreviousIndexedVersion(existing.Value.id);
                     AddProblem(sourceId, Rel(root, file), "failed",
                         (doc.Note ?? "Could not be read.") + " Any searchable text is from the last successful version, not this update. Retry this source.");
                     continue;
@@ -698,18 +704,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         lock (_gate) { using SqliteConnection c = Open(); Exec(c, "INSERT INTO kn_problems VALUES($s,$p,$k,$r);", ("$s", sourceId), ("$p", rel), ("$k", kind), ("$r", reason)); }
     }
 
-    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection)? Lookup(string sourceId, string path)
+    private (long id, long size, long mtime, string hash, bool ocrMode, string extractor, bool failed, bool textProjection, bool previousIndexedVersion)? Lookup(string sourceId, string path)
     {
         lock (_gate)
         {
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT id,size,mtime_ticks,hash,ocr_mode,extractor,tier FROM kn_files WHERE source_id=$s AND path=$p;";
+            cmd.CommandText = "SELECT id,size,mtime_ticks,hash,ocr_mode,extractor,tier,previous_indexed_version FROM kn_files WHERE source_id=$s AND path=$p;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$p", path);
             using SqliteDataReader r = cmd.ExecuteReader();
             return r.Read() ? (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt32(4) != 0,
                 r.IsDBNull(5) ? string.Empty : r.GetString(5), r.GetString(6) == nameof(DocumentTier.Failed),
-                r.GetString(6) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text)) : null;
+                r.GetString(6) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text), r.GetInt64(7) != 0) : null;
         }
     }
 
@@ -726,9 +732,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
+    private void MarkPreviousIndexedVersion(long id)
+    {
+        lock (_gate)
+        {
+            using SqliteConnection c = Open();
+            Exec(c, "UPDATE kn_files SET previous_indexed_version=1 WHERE id=$i AND previous_indexed_version=0;", ("$i", id));
+        }
+    }
+
     private void Touch(long id, long size, long ticks)
     {
-        lock (_gate) { using SqliteConnection c = Open(); Exec(c, "UPDATE kn_files SET size=$z, mtime_ticks=$m WHERE id=$i;", ("$z", size), ("$m", ticks), ("$i", id)); }
+        lock (_gate) { using SqliteConnection c = Open(); Exec(c, "UPDATE kn_files SET size=$z, mtime_ticks=$m, previous_indexed_version=0 WHERE id=$i;", ("$z", size), ("$m", ticks), ("$i", id)); }
     }
 
     private void Rename(long id, string newPath, long size, long ticks)
@@ -1253,7 +1268,7 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND 
             // exclusion: its canonical file may have since been deleted,
             // replaced, or withheld. Use one live body from the same source
             // and digest, preferring a canonical body, before applying LIMIT.
-            cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,k.archive_member_path
+            cmd.CommandText = @"SELECT k.id,k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,k.archive_member_path,f.previous_indexed_version
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id
 WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
     SELECT 1 FROM kn_searchable_files prior
@@ -1270,7 +1285,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
                 {
                     ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(10) ? null : r.GetString(10))
                 };
-                hits.Add(new KnowledgeHit(r.GetInt64(0), r.GetString(8), r.GetString(9), r.GetString(1), pos, 1.0, "scan"));
+                hits.Add(new KnowledgeHit(r.GetInt64(0), r.GetString(8), r.GetString(9), r.GetString(1), pos, 1.0, "scan") { IsPreviousIndexedVersion = r.GetInt64(11) != 0 });
             }
         }
         return hits;
@@ -1673,7 +1688,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
         ct.ThrowIfCancellationRequested();
         if (hits.TryGetValue(chunkId, out KnowledgeHit? known)) { hits[chunkId] = known with { Score = known.Score + score }; return; }
         using SqliteCommand cmd = c.CreateCommand();
-        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path
+        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path,f.previous_indexed_version
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i;";
         cmd.Parameters.AddWithValue("$i", chunkId);
         ct.ThrowIfCancellationRequested();
@@ -1685,6 +1700,6 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i;";
         {
             ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(10) ? null : r.GetString(10))
         };
-        hits[chunkId] = new KnowledgeHit(chunkId, r.GetString(7), r.GetString(8), r.GetString(0), pos, score, label);
+        hits[chunkId] = new KnowledgeHit(chunkId, r.GetString(7), r.GetString(8), r.GetString(0), pos, score, label) { IsPreviousIndexedVersion = r.GetInt64(11) != 0 };
     }
 }

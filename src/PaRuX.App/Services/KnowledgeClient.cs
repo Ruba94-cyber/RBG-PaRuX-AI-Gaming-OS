@@ -9,7 +9,8 @@ using PaRuX.Contracts;
 namespace PaRuX.Services
 {
     public sealed record KnowledgeHitView(string FileName, string FilePath, string Citation, string Text, string Match,
-        int? Page = null, string? Sheet = null, string? CellRange = null, int? Slide = null, string? Heading = null);
+        int? Page = null, string? Sheet = null, string? CellRange = null, int? Slide = null, string? Heading = null,
+        bool IsPreviousIndexedVersion = false);
 
     public sealed record KnowledgeProblem(string RelativePath, string Kind, string Reason);
 
@@ -69,7 +70,8 @@ namespace PaRuX.Services
             if (array.ValueKind != JsonValueKind.Array) return hits;
             foreach (JsonElement e in array.EnumerateArray())
                 hits.Add(new KnowledgeHitView(Str(e, "fileName"), Str(e, "filePath"), Str(e, "citation"), Str(e, "text"), Str(e, "match"),
-                    NullableInt(e, "page"), NullableStr(e, "sheet"), NullableStr(e, "cellRange"), NullableInt(e, "slide"), NullableStr(e, "heading")));
+                    NullableInt(e, "page"), NullableStr(e, "sheet"), NullableStr(e, "cellRange"), NullableInt(e, "slide"), NullableStr(e, "heading"),
+                    e.TryGetProperty("isPreviousIndexedVersion", out JsonElement previous) && previous.ValueKind == JsonValueKind.True));
             return hits;
         }
 

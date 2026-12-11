@@ -772,6 +772,14 @@ namespace PaRuX.Views
                 {
                     var item = new StackPanel { Spacing = 3 };
                     item.Children.Add(new TextBlock { Text = hit.Citation, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+                    if (hit.IsPreviousIndexedVersion)
+                        item.Children.Add(new TextBlock
+                        {
+                            Text = T("Previous indexed version. The document update could not be read.",
+                                "Versione indicizzata precedente. Non è stato possibile leggere l’aggiornamento del documento."),
+                            TextWrapping = TextWrapping.Wrap,
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                        });
                     var excerpt = DocumentSearchExcerpt.FromReturnedText(hit.Text);
                     var snippet = new TextBlock { Text = excerpt.Summary, TextWrapping = TextWrapping.Wrap, Opacity = 0.85, FontSize = 13 };
                     item.Children.Add(snippet);

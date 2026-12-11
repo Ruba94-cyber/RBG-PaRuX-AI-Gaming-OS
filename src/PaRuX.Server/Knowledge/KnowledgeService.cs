@@ -727,6 +727,7 @@ public static class KnowledgeEndpoints
             Results.Ok(hits.Select(h => new
             {
                 h.FileName, h.FilePath, citation = h.Citation, text = h.Text, match = h.Match, score = h.Score, sourceUrl = web.TryGetUrl(h.FilePath),
+                h.IsPreviousIndexedVersion,
                 page = h.Position.Page, sheet = h.Position.Sheet, cellRange = h.Position.CellRange, slide = h.Position.Slide, heading = h.Position.Heading
             }));
 

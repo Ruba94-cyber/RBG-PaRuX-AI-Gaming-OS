@@ -587,8 +587,12 @@ public sealed class KnowledgeIndexTests : IDisposable
         }
 
         WriteWord(oldMarker);
+        byte[] originalBytes = File.ReadAllBytes(file);
+        DateTime originalTimestamp = File.GetLastWriteTimeUtc(file);
         Assert.Equal(1, (await Index()).Indexed);
         var original = Assert.Single(_index.FindFiles("work.docx", ["s1"]));
+        var originalHit = Assert.Single(_index.Search(oldMarker, KnowledgeSearchMode.Exact));
+        Assert.False(originalHit.IsPreviousIndexedVersion);
         File.WriteAllText(file, "not a Word package, private marker");
         var replacementTime = new DateTime(2022, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(file, replacementTime);
@@ -599,7 +603,11 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Contains("last successful version", problem.Reason);
         Assert.DoesNotContain("private marker", problem.Reason);
         using var reopened = new KnowledgeIndex(Path.Combine(_root, "knowledge.db"));
-        Assert.Single(reopened.Search(oldMarker, KnowledgeSearchMode.Exact));
+        var retained = Assert.Single(reopened.Search(oldMarker, KnowledgeSearchMode.Exact));
+        Assert.True(retained.IsPreviousIndexedVersion);
+        Assert.True(Assert.Single(reopened.ScanChunks(["s1"], 10)).IsPreviousIndexedVersion);
+        Assert.Equal(originalHit.Citation, retained.Citation);
+        Assert.Equal(originalHit.ChunkId, retained.ChunkId);
         Assert.Equal(original.Hash, Assert.Single(reopened.FindFiles("work.docx", ["s1"])).Hash);
         Assert.Equal(1, (await Index()).Failed);
         Assert.Single(_index.Problems("s1"));
@@ -612,14 +620,52 @@ public sealed class KnowledgeIndexTests : IDisposable
         }
         else
         {
+            // Returning to exactly the stored size and timestamp must not bypass SHA-256.
+            File.WriteAllBytes(file, originalBytes);
+            File.SetLastWriteTimeUtc(file, originalTimestamp);
+            int hashReads = 0;
+            _index.InitialHashReadForTests = _ => hashReads++;
+            try { Assert.Equal(1, (await Index(new IndexControl())).Unchanged); }
+            finally { _index.InitialHashReadForTests = null; }
+            Assert.True(hashReads > 0);
+            var restored = Assert.Single(_index.Search(oldMarker, KnowledgeSearchMode.Exact));
+            Assert.Equal(retained.ChunkId, restored.ChunkId);
+            Assert.False(restored.IsPreviousIndexedVersion);
+
+            File.WriteAllText(file, "not a Word package again");
+            File.SetLastWriteTimeUtc(file, replacementTime);
+            Assert.Equal(1, (await Index()).Failed);
+            Assert.True(Assert.Single(_index.Search(oldMarker, KnowledgeSearchMode.Exact)).IsPreviousIndexedVersion);
+
             WriteWord(newMarker);
             File.SetLastWriteTimeUtc(file, replacementTime);
             Assert.Equal(1, (await Index()).Indexed);
-            Assert.Single(_index.Search(newMarker, KnowledgeSearchMode.Exact));
+            Assert.False(Assert.Single(_index.Search(newMarker, KnowledgeSearchMode.Exact)).IsPreviousIndexedVersion);
             Assert.NotEqual(original.Hash, Assert.Single(_index.FindFiles("work.docx", ["s1"])).Hash);
         }
         Assert.Empty(_index.Search(oldMarker, KnowledgeSearchMode.Exact));
         Assert.Empty(_index.Problems("s1"));
+    }
+
+    [Fact]
+    public async Task Previous_version_flag_migrates_a_legacy_index_without_inventing_old_content()
+    {
+        const string marker = "legacymigrationtoken";
+        string database = Path.Combine(_root, "legacy-knowledge.db");
+        W("legacy.txt", marker);
+        using (var first = new KnowledgeIndex(database))
+            Assert.Equal(1, (await first.IndexFolderAsync("legacy", _docs)).Indexed);
+
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + database))
+        {
+            connection.Open();
+            using var erase = connection.CreateCommand();
+            erase.CommandText = "ALTER TABLE kn_files DROP COLUMN previous_indexed_version;";
+            erase.ExecuteNonQuery();
+        }
+
+        using var reopened = new KnowledgeIndex(database);
+        Assert.False(Assert.Single(reopened.Search(marker, KnowledgeSearchMode.Exact)).IsPreviousIndexedVersion);
     }
 
     [Fact]
