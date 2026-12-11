@@ -449,6 +449,7 @@ public sealed class MediaSetupService
     private async Task RunAsync(SetupRequest request, CancellationToken ct)
     {
         string type = request.Type;
+        MediaCompanionActivationLease? heldCompanions = null;
         try
         {
             MediaSetupPlan plan = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct);
@@ -518,7 +519,7 @@ public sealed class MediaSetupService
                         verifiedStamp = plan.CompanionInventoryStamp;
                     }
                     else if (step.Id == companionsStepId)
-                        (verifiedCheckpoint, verifiedStamp) = await FetchCompanionsAsync(step, type, verifyOnly,
+                        (verifiedCheckpoint, verifiedStamp, heldCompanions) = await FetchCompanionsAsync(step, type, verifyOnly,
                             CheckpointName(plan, type), prepared, stepTimeout.Token);
                     ct.ThrowIfCancellationRequested();
                     if (requiresInternet) RequireCurrentInternetEpoch(request, step.Id);
@@ -541,11 +542,11 @@ public sealed class MediaSetupService
             if (acquisition is not null) RequireCurrentInternetEpoch(request, acquisition.Id);
             if (prepared is not null)
             {
-                if (verifiedStamp is null || verifiedCheckpoint != prepared.Identity.FileName
+                if (heldCompanions is null || verifiedStamp is null || verifiedCheckpoint != prepared.Identity.FileName
                     || after.Steps.Any(step => step.Id != prepared.Step.Id && step.Id != companionsStepId
                         && step.State != MediaSetupStepState.Done))
                     throw new MediaSetupException(prepared.Step.Id, "Setup evidence is incomplete. The previous checkpoint was not changed.");
-                await ActivatePreparedCheckpointAsync(request, prepared, verifiedStamp, ct);
+                await ActivatePreparedCheckpointAsync(request, prepared, heldCompanions, verifiedStamp, ct);
                 // After the commit, never turn a later polling failure into a claim that selection was unchanged.
                 Finish("completed", SetupCompleteMessage(type), null, null, true, verifiedCheckpoint, verifiedStamp);
                 if (prepared.Published)
@@ -597,6 +598,7 @@ public sealed class MediaSetupService
         }
         finally
         {
+            heldCompanions?.Dispose();
             // Decide under the same lock Start/Cancel use: either hand off to the next queued type (still running),
             // or clear the flag. Nothing can be enqueued between "queue empty" and "not running".
             lock (_gate)
@@ -882,7 +884,8 @@ public sealed class MediaSetupService
         return plan;
     }
 
-    private async Task ActivatePreparedCheckpointAsync(SetupRequest request, PreparedGuidedCheckpoint prepared, string verifiedStamp,
+    private async Task ActivatePreparedCheckpointAsync(SetupRequest request, PreparedGuidedCheckpoint prepared,
+        MediaCompanionActivationLease heldCompanions, string verifiedStamp,
         CancellationToken ct)
     {
         MediaSetupStep step = prepared.Step;
@@ -895,6 +898,7 @@ public sealed class MediaSetupService
             await using FileStream? installed = await MediaCheckpointPlacement.OpenVerifiedFileAsync(
                 prepared.Destination, step.SizeBytes, step.Sha256!, budget.Token, reviewed.RequireHeader);
             if (installed is null || ReadGuidedCompanionPlan(prepared, request.Type) is not { Missing.Count: 0 } observed
+                || !heldCompanions.Matches(observed)
                 || !string.Equals(CompanionInventoryStamp(observed), verifiedStamp, StringComparison.Ordinal)
                 || !CandidateLaunchScope.SamePath(LocalAiPaths.MainModelPath(reviewed.FileName), prepared.Destination))
                 throw new MediaSetupException(step.Id, "The reviewed model or companion inventory changed. The previous checkpoint was not changed.");
@@ -924,10 +928,11 @@ public sealed class MediaSetupService
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
     }
 
-    private async Task<(string Checkpoint, string? Stamp)> FetchCompanionsAsync(MediaSetupStep step, string type, bool verifyOnly,
+    private async Task<(string Checkpoint, string? Stamp, MediaCompanionActivationLease? Lease)> FetchCompanionsAsync(MediaSetupStep step, string type, bool verifyOnly,
         string? expectedCheckpoint, PreparedGuidedCheckpoint? prepared, CancellationToken ct)
     {
-        var fetcher = new MediaCompanionFetcher(_downloads, Path.Combine(LocalAiPaths.ComfyApp, "models"));
+        string modelsRoot = Path.Combine(LocalAiPaths.ComfyApp, "models");
+        var fetcher = new MediaCompanionFetcher(_downloads, modelsRoot);
         MediaCompanionPlan plan = prepared is null ? MediaCompanionPlanReader.Build(type) : ReadGuidedCompanionPlan(prepared, type);
         if (!MediaSetupFacts.MatchesCheckpoint(plan.MainFileName, expectedCheckpoint))
             throw new MediaSetupException(step.Id, "The active checkpoint changed. Review setup again; no companion download was started.");
@@ -937,7 +942,7 @@ public sealed class MediaSetupService
         if (verifyOnly && plan.Missing.Count != 0)
             throw new MediaSetupException(step.Id, "Installed companion files changed since planning. Review setup again.");
         if (plan.Missing.Count == 0)
-            return await VerifyCompanionPassAsync(step, fetcher, plan, plan.MainFileName, ct);
+            return await VerifyCompanionPassAsync(step, fetcher, plan, plan.MainFileName, prepared is not null ? modelsRoot : null, ct);
         DateTime startedUtc = DateTime.UtcNow;
         using var progressStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task progress = Task.Run(async () =>
@@ -965,16 +970,31 @@ public sealed class MediaSetupService
         // new inventory baseline and recheck all pinned local bytes after transfer.
         MediaCompanionPlan installed = prepared is null ? MediaCompanionPlanReader.Build(type) : ReadGuidedCompanionPlan(prepared, type);
         Update(step.Id, "Verifying: " + step.Title, 0, 0);
-        return await VerifyCompanionPassAsync(step, fetcher, installed, plan.MainFileName, ct);
+        return await VerifyCompanionPassAsync(step, fetcher, installed, plan.MainFileName, prepared is not null ? modelsRoot : null, ct);
     }
 
-    private static async Task<(string Checkpoint, string? Stamp)> VerifyCompanionPassAsync(MediaSetupStep step,
-        MediaCompanionFetcher fetcher, MediaCompanionPlan plan, string expectedCheckpoint, CancellationToken ct)
+    private static async Task<(string Checkpoint, string? Stamp, MediaCompanionActivationLease? Lease)> VerifyCompanionPassAsync(
+        MediaSetupStep step, MediaCompanionFetcher fetcher, MediaCompanionPlan plan,
+        string expectedCheckpoint, string? guidedModelsRoot, CancellationToken ct)
     {
+        if (guidedModelsRoot is not null)
+        {
+            try
+            {
+                var guided = await MediaCompanionActivationLease.VerifyForActivationAsync(
+                    plan, expectedCheckpoint, guidedModelsRoot, CompanionInventoryStamp, ct);
+                return (plan.MainFileName, guided.Stamp, guided.Lease);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                throw new MediaSetupException(step.Id,
+                    "The exact model companion files could not be verified. The previous checkpoint was not changed.");
+            }
+        }
         (string? stamp, string? failure) = await VerifyCompleteCompanionsAsync(
             fetcher, plan, expectedCheckpoint, CompanionInventoryStamp, ct);
         if (failure != null) throw new MediaSetupException(step.Id, "The model's companion files could not be verified: " + failure);
-        return (plan.MainFileName, stamp);
+        return (plan.MainFileName, stamp, null);
     }
 
     internal static async Task<(string? Stamp, string? Failure)> VerifyCompleteCompanionsAsync(

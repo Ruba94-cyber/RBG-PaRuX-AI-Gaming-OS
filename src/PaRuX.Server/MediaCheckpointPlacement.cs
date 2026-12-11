@@ -12,7 +12,7 @@ internal static class MediaCheckpointPlacement
     // Guided activation keeps the exact verified ordinary read handle open while saving the override.
     // This is a point-in-time proof; it does not lease the runtime's later open.
     internal static async Task<FileStream?> OpenVerifiedFileAsync(string path, long expectedSize, string sha256,
-        CancellationToken ct, Action<Stream>? verifyStructure = null)
+        CancellationToken ct, Action<Stream>? verifyStructure = null, bool requireOrdinaryLocalFile = false)
     {
         if (expectedSize <= 0 || !VerifiedDownload.IsValidSha256(sha256))
             throw new InvalidDataException("A positive pinned size and SHA-256 are required.");
@@ -23,7 +23,8 @@ internal static class MediaCheckpointPlacement
         {
             try
             {
-                if (verifyStructure is not null && !GuidedMediaCheckpointIdentity.IsOrdinaryLocalFile(path))
+                if ((verifyStructure is not null || requireOrdinaryLocalFile)
+                    && !GuidedMediaCheckpointIdentity.IsOrdinaryLocalFile(path))
                     throw new InvalidDataException("The reviewed checkpoint is not an ordinary local file.");
                 input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024,
                     FileOptions.Asynchronous | FileOptions.SequentialScan);

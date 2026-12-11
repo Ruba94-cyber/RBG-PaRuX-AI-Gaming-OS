@@ -1,3 +1,8 @@
+## 2026-12-11 -- Hold verified companion files through guided selection
+
+Guided setup's final local verification hashes exact pinned ordinary companion files and retains their read handles through the primary-file check, exact companion-plan comparison and compare-and-save override. Refusal or cancellation leaves the old selection and disposes the retained handles; legacy verification and transfers are unchanged. This is a point-in-time selection observation, not custody of the runtime's later file opens.
+11 directly compiled fixture checks passed using actual temp-file bytes and Linux sharing semantics, plus six C# syntax checks, source call-shape/wiring and seven directly compiled plan contracts. Full Core setup, native Windows share enforcement and actual ComfyUI loading: NOT RUN.
+
 ## 2026-12-11 -- Discard retired results during combined local-source reads
 
 The existing read-only aggregate remembers the active local selections at admission, refuses a replaced source before reading it, and rechecks every completed source as one snapshot before returning. A pause, resume, removal or same-path replacement can retire only its own results, without rereading a replacement or stopping another healthy source. Completed historical read counts are not erased. The fence does not attest later model dispatch or cancel I/O that already started.

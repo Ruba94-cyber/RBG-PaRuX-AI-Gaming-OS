@@ -70,6 +70,9 @@ internal sealed class GuidedMediaCheckpointIdentity
     private const FileAttributes BlockedLocalAttributes = FileAttributes.ReparsePoint | FileAttributes.Offline
         | FileAttributes.Device | (FileAttributes)0x00440000; // Recall-on-open / recall-on-data-access.
 
+    internal static bool IsOrdinaryLocalDirectory(string path) =>
+        (File.GetAttributes(path) & (BlockedLocalAttributes | FileAttributes.Directory)) == FileAttributes.Directory;
+
     internal static bool IsOrdinaryLocalFile(string path) =>
         (File.GetAttributes(path) & (BlockedLocalAttributes | FileAttributes.Directory)) == 0;
 }

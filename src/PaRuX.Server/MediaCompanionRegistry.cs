@@ -90,6 +90,8 @@ internal sealed class MediaCompanionRegistry
     // "diffusion_model": a second expert a two-expert graph loads beside the main checkpoint (Wan 2.2 14B low-noise expert).
     private static readonly string[] Roles = { "text_encoder", "vae", "clip_vision", "lora", "upscaler", "diffusion_model" };
     private static readonly string[] Folders = { "diffusion_models", "text_encoders", "clip", "vae", "clip_vision", "loras", "upscale_models" };
+    internal static bool IsCompanionFolder(string folder) => Folders.Contains(folder, StringComparer.Ordinal);
+
     private static readonly string[] Pipelines = { "image", "img2img", "inpaint", "edit", "video" };
     private static readonly string[] Supports = { "supported", "resolver_only", "unsupported" };
 
@@ -328,7 +330,7 @@ internal sealed class MediaCompanionRegistry
         string role = Str(companion, where, "role", 32);
         if (!Roles.Contains(role, StringComparer.Ordinal)) throw Invalid(where + ": unknown companion role \"" + role + "\".");
         string folder = Str(companion, where, "folder", 32);
-        if (!Folders.Contains(folder, StringComparer.Ordinal)) throw Invalid(where + ": unknown ComfyUI folder \"" + folder + "\".");
+        if (!IsCompanionFolder(folder)) throw Invalid(where + ": unknown ComfyUI folder \"" + folder + "\".");
         string fileName = Str(companion, where, "fileName", 200);
         if (fileName.Contains('/') || fileName.Contains('\\') || fileName.Contains(':') || fileName.Contains("..") || fileName.Trim() != fileName)
             throw Invalid(where + ": companion file name \"" + fileName + "\" must be a plain file name.");
