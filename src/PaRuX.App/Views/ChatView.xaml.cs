@@ -1538,12 +1538,27 @@ namespace PaRuX.Views
             ConfigureReadAloudButton(readAloud, message);
             actions.Children.Add(readAloud);
 
-            Button regenerate = BuildActionButton("\uE72C", T("Regenerate", "Rigenera"));
-            // Regenerate the reply whose button was selected. Using the conversation's latest
-            // assistant message made buttons on older media silently replay an unrelated newer
-            // reply instead of resubmitting the original image/video job.
-            regenerate.Click += (s, e) => { _ = ChatSession.Current.RegenerateAsync(message); };
-            actions.Children.Add(regenerate);
+            if (message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft && message.ComicStory is not null)
+            {
+                Button discuss = BuildActionButton("\uE8BD", T("Discuss this story", "Parla di questa storia"));
+                AutomationProperties.SetAutomationId(discuss, "Chat_DiscussComicDraft");
+                discuss.Click += (_, _) =>
+                {
+                    if (ChatSession.Current.TryBeginComicDiscussion(message))
+                        InputBox.Focus(FocusState.Programmatic);
+                    else
+                        ShowTransientStatus(T("Choose the current story in this chat when PaRuX is idle and not in Gaming Mode.",
+                            "Scegli la storia corrente di questa chat quando PaRuX non è occupato né in modalità Gaming."));
+                };
+                actions.Children.Add(discuss);
+            }
+            else
+            {
+                Button regenerate = BuildActionButton("\uE72C", T("Regenerate", "Rigenera"));
+                // Use the selected reply, not the latest assistant turn in the conversation.
+                regenerate.Click += (s, e) => { _ = ChatSession.Current.RegenerateAsync(message); };
+                actions.Children.Add(regenerate);
+            }
             actions.Children.Add(BuildBranchActionButton(message));
 
             // Not offered for a Grill Me turn: its Content is the forced quiz JSON, not prose a

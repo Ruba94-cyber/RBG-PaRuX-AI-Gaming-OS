@@ -1,3 +1,8 @@
+## 2026-12-11 -- Open comic discussion directly from its Chat bubble
+
+This commit replaces the ineffective generic Regenerate action on a comic draft with Discuss this story. The click and existing text command share the exact current owned draft and reference admission; a stale selection is refused. Re-entry preserves the local discussion and never sends or saves on click.
+Seven source-linked admission checks, nine named discussion/wiring checks, three source syntax parses and seven plan contracts passed. Native WinUI, actual model discussion and image generation: NOT RUN.
+
 ## 2026-12-11 -- Discard text replies to a superseded comic draft
 
 This commit rechecks the exact latest owned draft at the final checkpoint and re-resolves the current reference metadata instead of trusting the captured attachment. Same-length history edits or a changed selection cannot save a late reply. The original text and images are unchanged.

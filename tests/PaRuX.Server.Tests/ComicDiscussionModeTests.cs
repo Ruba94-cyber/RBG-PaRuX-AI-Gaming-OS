@@ -113,6 +113,26 @@ public sealed class ComicDiscussionModeTests
         Assert.Null(mode.RebindAfterSavedRevision(owner, revision, null, null, null));
     }
 
+    [Fact]
+    public void Normal_chat_bubble_opens_discussion_for_the_clicked_draft_without_sending()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("Chat_DiscussComicDraft", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string click = view[start..view.IndexOf("actions.Children.Add(discuss)", start, StringComparison.Ordinal)];
+        Assert.Contains("TryBeginComicDiscussion(message)", click);
+        Assert.Contains("InputBox.Focus", click);
+        Assert.DoesNotContain("SendAsync", click);
+
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicDiscussionMode.cs"));
+        Assert.Contains("!ReferenceEquals(target, LatestComicDraft(owner))", session);
+        Assert.Contains("target.CharacterStoryLifecycleParentId != image?.Id", session);
+    }
+
     private static ComicStoryDraft Draft() => new("Lighthouse", "The sea rises. The light returns.", "A yellow lamp.",
         [new(1, "Morning light", "A dawn lighthouse.")]);
 

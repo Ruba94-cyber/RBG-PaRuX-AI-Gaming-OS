@@ -23,6 +23,30 @@ public sealed partial class ChatSession
         return ReferenceEquals(mode, _comicDiscussion) && mode.Matches(owner, LatestComicDraft(owner), pin, image?.Id, digest);
     }
 
+    internal bool TryBeginComicDiscussion(ChatMessage target)
+    {
+        Conversation owner = Conversation;
+        if (owner.IsIncognito || IsBusy || _characterIntake || GamingManager.Current.IsActive
+            || !ReferenceEquals(target, LatestComicDraft(owner))
+            || target.ComicStory is not { } draft || !LocalStoryboardRenderArchive.IsCanonicalId(target.MessageId)
+            || !draft.IsValid(draft.Panels?.Length ?? 0))
+            return false;
+
+        ChatMessage? pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
+        var (image, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
+        if ((pin is not null && (image is null || !LocalStoryboardRenderArchive.IsCanonicalId(image.Id)
+                || !ChatCharacterReferencePolicy.IsDigest(digest)))
+            || target.CharacterStoryLifecycleParentId != image?.Id || target.CharacterReferenceDigest != digest)
+            return false;
+
+        if (!IsComicDiscussionActive)
+        {
+            _comicDiscussion = new(owner, target, draft, pin, image?.Id, digest);
+            RaiseState();
+        }
+        return true;
+    }
+
     internal void EndComicDiscussion()
     {
         if (_comicDiscussion is null || IsBusy || _characterIntake) return;
@@ -47,27 +71,9 @@ public sealed partial class ChatSession
         }
         if (command == ComicDiscussionControl.Enter)
         {
-            Conversation owner = Conversation;
-            ChatMessage? latest = LatestComicDraft(owner);
-            ChatMessage? pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
-            var (image, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
-            if (owner.IsIncognito || GamingManager.Current.IsActive
-                || latest?.ComicStory is not { } draft || !LocalStoryboardRenderArchive.IsCanonicalId(latest.MessageId)
-                || !draft.IsValid(draft.Panels?.Length ?? 0)
-                || (pin is not null && (image is null || !LocalStoryboardRenderArchive.IsCanonicalId(image.Id)
-                    || !ChatCharacterReferencePolicy.IsDigest(digest)))
-                || latest.CharacterStoryLifecycleParentId != image?.Id || latest.CharacterReferenceDigest != digest)
-            {
+            if (LatestComicDraft(Conversation) is not { } latest || !TryBeginComicDiscussion(latest))
                 RecordStoryNotice(T("Open a saved chat with a current comic draft and its original reference first.",
                     "Apri prima una chat salvata con una bozza di fumetto corrente e il suo riferimento originale."), error: true);
-                return Task.CompletedTask;
-            }
-
-            if (!IsComicDiscussionActive)
-            {
-                _comicDiscussion = new(owner, latest, draft, pin, image?.Id, digest);
-                RaiseState();
-            }
             return Task.CompletedTask;
         }
 
