@@ -367,12 +367,17 @@ public static class DocumentChatPlanner
         if (hits.Count == 0 || !AsksFileMetadata(query)) return hits;
         KnowledgeHit? first = hits.FirstOrDefault(h => h.FileName.Length >= 4 && query.Contains(h.FileName, StringComparison.OrdinalIgnoreCase));
         if (first == null) return hits;
-        IndexedFile? file = index.FindFiles(first.FileName, allowed, 1).FirstOrDefault(f => string.Equals(f.Name, first.FileName, StringComparison.OrdinalIgnoreCase));
-        if (file == null) return hits;
-        IndexedPassage? overview = index.GetPassages(file.Id).FirstOrDefault();
-        if (overview == null || hits.Any(h => h.Text.StartsWith(overview.Text[..Math.Min(80, overview.Text.Length)], StringComparison.Ordinal))) return hits;
-        string text = overview.Text.Length > 1500 ? overview.Text[..1500] : overview.Text;
-        var list = new List<KnowledgeHit> { new(0, file.Path, file.Name, text, overview.Position, 1.0, "overview") };
+        bool SameVersion(KnowledgeHit hit) => hit.IndexedFileId == first.IndexedFileId
+            && string.Equals(hit.FilePath, first.FilePath, StringComparison.Ordinal)
+            && string.Equals(hit.IndexedFileHash, first.IndexedFileHash, StringComparison.Ordinal)
+            && hit.IsPreviousIndexedVersion == first.IsPreviousIndexedVersion;
+        if (hits.Any(h => string.Equals(h.FileName, first.FileName, StringComparison.OrdinalIgnoreCase) && !SameVersion(h)))
+            return hits; // The requested basename can refer to more than one returned document version.
+        KnowledgeHit? overview = index.ReadNamedFileOverview(first, allowed);
+        if (overview == null || hits.Any(h => SameVersion(h) &&
+            (h.ChunkId == overview.ChunkId || h.Text.StartsWith(overview.Text[..Math.Min(80, overview.Text.Length)], StringComparison.Ordinal))))
+            return hits;
+        var list = new List<KnowledgeHit> { overview };
         list.AddRange(hits);
         return list;
     }

@@ -1,3 +1,8 @@
+## 2026-12-11 -- Bind Chat document overviews to exact retrieved provenance
+
+Named-file enrichment now obtains only bounded contiguous text from the exact retrieved file ID, path, content hash, previous-version marker and allowed source scope. A same-name sibling cannot supply the overview; ambiguously named returned versions and archived members receive no supplementary overview. Existing hits are retained and exact duplicates are not introduced. This is not a general validation of every generated citation.
+Ten direct SQLite cases passed, including same-name, changed-index, bounded text and already-present cases (0/10 with the previous planner). Three syntax checks and seven directly compiled plan contracts passed. Native WinUI, a hosted Core and real RAG inference: NOT RUN.
+
 ## 2026-12-11 -- Refuse a latency win over a different completion workload
 
 The reference stream benchmark requires exactly one record per round on both sides and equal positive exact completion-token counts before comparing latency for its asserted speed gate. Shorter answers, duplicate or unproven rounds and reordered counts cannot claim a win. The raw per-provider diagnostics stay available; unmatched pair deltas and confidence are withheld. Matching token counts do not prove equal response quality, actual loaded weights, or hardware state.
