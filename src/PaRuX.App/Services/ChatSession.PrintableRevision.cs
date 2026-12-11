@@ -138,8 +138,14 @@ public sealed partial class ChatSession
             || !ReferenceEquals(attachment, target.Attachments.SingleOrDefault(a => a?.MediaType == "model/stl")))
             return Unavailable();
 
-        return await PrintableModelClient.Current.DesignAsync(instruction, ct, recipe,
-            PrintableHoleRevision.IsRemoveLatestBore(instruction) ? receipt : null);
+        PrintableModelResponse result = await PrintableModelClient.Current.DesignAsync(instruction, ct, recipe, receipt);
+        result.Error = result.ErrorCode switch
+        {
+            "revision_receipt_required" => T(result.Error, "Seleziona uno STL con il file originale verificato. Nessuna modifica effettuata."),
+            "revision_receipt_changed" => T(result.Error, "La geometria salvata non riproduce lo STL selezionato. Nessuna copia creata."),
+            _ => result.Error
+        };
+        return result;
 
         static PrintableModelResponse Unavailable() => new()
         {

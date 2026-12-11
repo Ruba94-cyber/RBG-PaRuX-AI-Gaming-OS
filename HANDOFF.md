@@ -1,3 +1,8 @@
+## 2026-12-11 -- Require the selected source STL before every bound revision
+
+This commit requires the existing selected file digest on the public API revision path and checks it against regenerated source bytes before a hole or height change. The bore undo retains its existing verification. A legacy or inconsistent revision request cannot fall back to a model or emit an altered copy. Normal Chat sends the same verified receipt for each kind of revision.
+The prior Core emitted a revised STL from a non-matching recipe in a before fixture. Six named source-receipt cases, seven existing hole undo and height reset cases, five source syntax parses and seven plan contracts passed. The managed tests use real generated binary geometry and a model stub that fails if called. Native Windows dialogs, actual HTTP and physical printing: NOT RUN.
+
 ## 2026-12-11 -- Bind measured shortlist rows to exact reviewed publisher bytes
 
 This commit confirms each challenger digest and length from Core’s verified identity on the response row. The Desktop presenter will not label speeds or a review outcome if the row has an older, missing, mismatched or swapped proof. The reference row carries no challenger pin. No change to measured workloads, admission, routing or AUTO.

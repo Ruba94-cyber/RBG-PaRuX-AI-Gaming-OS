@@ -97,13 +97,31 @@ public sealed class PrintableDesignService
         return Fail("not_printable", "The model did not produce a printable object: " + problem + ". Try describing it with sizes.");
     }
 
+    internal Task<PrintableModelResponse> ReviseBoundAsync(string instruction, string previousRecipeJson,
+        string? previousStlSha256, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return IsStlReceipt(previousStlSha256)
+            ? ReviseAsync(instruction, previousRecipeJson, ct, previousStlSha256)
+            : Task.FromResult(Fail("revision_receipt_required", "Select an STL with a verified source file before editing."));
+    }
+
+    private static bool IsStlReceipt(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+
+    private static bool ReproducesStl(PrintableMesh source, string receipt) =>
+        string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source.Stl)),
+            receipt, StringComparison.OrdinalIgnoreCase);
+
+    private static PrintableModelResponse ChangedSource() => Fail("revision_receipt_changed",
+        "The saved recipe did not reproduce the selected STL bytes. No copy was created.");
+
     public Task<PrintableModelResponse> ReviseAsync(string instruction, string previousRecipeJson, CancellationToken ct,
         string? previousStlSha256 = null) =>
         PrintableHoleRevision.IsRemoveLatestBore(instruction)
             ? RemoveLatestBoreAsync(previousRecipeJson, previousStlSha256, ct)
             : PrintableHoleRevision.TryParse(instruction, out PrintableHolePlacement placement)
-                ? ReviseHoleAsync(previousRecipeJson, placement, ct)
-                : ReviseHeightAsync(instruction, previousRecipeJson, ct);
+                ? ReviseHoleAsync(previousRecipeJson, placement, ct, previousStlSha256)
+                : ReviseHeightAsync(instruction, previousRecipeJson, ct, previousStlSha256);
 
     private async Task<PrintableModelResponse> RemoveLatestBoreAsync(string previousRecipeJson, string? previousStlSha256, CancellationToken ct)
     {
@@ -133,8 +151,7 @@ public sealed class PrintableDesignService
             PrintableRecipe revised = recipe with { Parts = recipe.Parts[..^1] };
             var (open, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
             ct.ThrowIfCancellationRequested();
-            if (open is null || !string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(open.Stl)),
-                    previousStlSha256, StringComparison.OrdinalIgnoreCase))
+            if (open is null || !ReproducesStl(open, previousStlSha256))
                 return Fail("hole_undo_receipt_changed",
                     "The saved recipe did not reproduce the selected STL bytes. No copy was created.");
             ct.ThrowIfCancellationRequested();
@@ -151,7 +168,8 @@ public sealed class PrintableDesignService
             "No last added through hole could be confirmed on this reference cable clip or phone stand. No copy was created.");
     }
 
-    private async Task<PrintableModelResponse> ReviseHoleAsync(string previousRecipeJson, PrintableHolePlacement placement, CancellationToken ct)
+    private async Task<PrintableModelResponse> ReviseHoleAsync(string previousRecipeJson, PrintableHolePlacement placement,
+        CancellationToken ct, string? previousStlSha256)
     {
         ct.ThrowIfCancellationRequested();
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
@@ -162,6 +180,9 @@ public sealed class PrintableDesignService
             var (initial, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
             if (initial is null)
                 return Fail("invalid_recipe", "The earlier geometry did not pass revalidation.");
+            if (previousStlSha256 is not null && !ReproducesStl(initial, previousStlSha256))
+                return ChangedSource();
+            ct.ThrowIfCancellationRequested();
             Vector2 boreCenter = initial.WorldCenter + new Vector2((float)placement.XOffsetMm, (float)placement.YOffsetMm);
             PrintablePart? cutter = PrintableStlBuilder.PlanThroughHole(recipe.Parts, boreCenter, placement.DiameterMm);
             if (cutter is null)
@@ -179,7 +200,8 @@ public sealed class PrintableDesignService
         }, ct).ConfigureAwait(false);
     }
 
-    public async Task<PrintableModelResponse> ReviseHeightAsync(string instruction, string previousRecipeJson, CancellationToken ct)
+    public async Task<PrintableModelResponse> ReviseHeightAsync(string instruction, string previousRecipeJson, CancellationToken ct,
+        string? previousStlSha256 = null)
     {
         ct.ThrowIfCancellationRequested();
         bool exact = PrintableHeightRevision.TryExactHeight(instruction, out double requestedHeight);
@@ -190,11 +212,23 @@ public sealed class PrintableDesignService
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
             return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
 
-        if (restore && (float)recipe.HeightScale == 1)
-            return Fail("height_unchanged", "The selected STL is already at its original height. No copy was created.");
-
         return await Task.Run(() =>
         {
+            PrintableMesh? current = null;
+            if (relative && !IsReferenceGeometry(recipe))
+                return Fail("unsupported_revision", "A relative height change supports only the reference cable clip or phone stand.");
+            if (previousStlSha256 is not null || relative)
+            {
+                (current, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
+                if (current is null)
+                    return Fail("not_printable", "The earlier geometry did not pass revalidation.");
+                if (previousStlSha256 is not null && !ReproducesStl(current, previousStlSha256))
+                    return ChangedSource();
+                ct.ThrowIfCancellationRequested();
+            }
+            if (restore && (float)recipe.HeightScale == 1)
+                return Fail("height_unchanged", "The selected STL is already at its original height. No copy was created.");
+
             const double tolerance = 0.02; // Millimetres; output coordinates are binary STL floats.
             const double relativeTolerance = 0.001;
             // Reset the existing recipe's output Z scale only; never go back to
@@ -203,13 +237,8 @@ public sealed class PrintableDesignService
             double previousExtent = 0;
             if (relative)
             {
-                if (!IsReferenceGeometry(recipe))
-                    return Fail("unsupported_revision", "A relative height change supports only the reference cable clip or phone stand.");
-                var (current, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
-                if (current is null)
-                    return Fail("not_printable", "The earlier geometry did not pass revalidation.");
                 // Displayed dimensions are rounded. Use the actual binary STL extent instead.
-                previousExtent = SerializedHeight(current, ct);
+                previousExtent = SerializedHeight(current!, ct);
                 requestedHeight = previousExtent + delta;
                 if (previousExtent <= 0 || requestedHeight <= 0 || requestedHeight > PrintableStlBuilder.MaximumSizeMm)
                     return Fail("not_printable", "The requested height exceeds the supported geometry bounds. The original was not changed.");
@@ -219,7 +248,8 @@ public sealed class PrintableDesignService
             }
             else if (exact)
             {
-                var (unscaled, _) = PrintableStlBuilder.Build(recipe.Parts, ct);
+                var unscaled = recipe.HeightScale == 1 && current is not null ? current
+                    : PrintableStlBuilder.Build(recipe.Parts, ct).Mesh;
                 if (unscaled is null)
                     return Fail("not_printable", "The earlier geometry did not pass revalidation.");
                 // Display height is rounded to tenths of a millimetre. Use the

@@ -84,7 +84,7 @@ public sealed class PrintableModelRequest
     public string Prompt { get; set; } = string.Empty;
     /// <summary>When supplied, revise exactly this existing recipe. Invalid revisions never fall back to new design.</summary>
     public string? PreviousRecipeJson { get; set; }
-    /// <summary>Digest of the already verified local STL. Required only for the exact bore undo.</summary>
+    /// <summary>Digest of the verified source STL. Required for every revision through the API.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PreviousStlSha256 { get; set; }
 }
