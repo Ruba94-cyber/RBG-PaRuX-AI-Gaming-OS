@@ -18,9 +18,15 @@ public static class VideoStartImageUpload
     }
 
     /// <summary>Compare image proportions to an output size without claiming the chosen graph supports it.</summary>
-    public static bool MatchesAspectRatio(int imageWidth, int imageHeight, int outputWidth, int outputHeight) =>
-        imageWidth > 0 && imageHeight > 0 && outputWidth > 0 && outputHeight > 0
-        && Math.Abs(((double)imageWidth / imageHeight) / ((double)outputWidth / outputHeight) - 1.0) <= 0.02;
+    public static bool MatchesAspectRatio(int imageWidth, int imageHeight, int outputWidth, int outputHeight)
+    {
+        if (imageWidth <= 0 || imageHeight <= 0 || outputWidth <= 0 || outputHeight <= 0) return false;
+        long sourceCross = (long)imageWidth * outputHeight;
+        long outputCross = (long)imageHeight * outputWidth;
+        // |sourceCross/outputCross - 1| <= 2%. For integer products,
+        // flooring the permitted difference is exact and avoids overflow.
+        return Math.Abs(sourceCross - outputCross) <= outputCross / 50;
+    }
 
     /// <summary>Open once, bound the allocation before reading and reject growth or truncation.</summary>
     public static async Task<byte[]> ReadPickedFileAsync(string path, CancellationToken ct)

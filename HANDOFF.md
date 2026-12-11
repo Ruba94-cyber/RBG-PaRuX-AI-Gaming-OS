@@ -1,3 +1,8 @@
+## 2026-12-11 -- Make both start-image aspect tolerance boundaries exact
+
+The Desktop advisory and Core start-image validator now compare the exact cross products of the dimensions. Both edges of the existing two-percent tolerance are inclusive, while just-outside references still refuse. Graph fit, image bytes, and media routing are unchanged.
+Both exact boundary cases previously failed. Nineteen directly compiled advisory, header-validator and bounds cases passed, plus two source syntax parses and seven directly compiled plan contracts. Native Windows preview, upload, and rendering: NOT RUN.
+
 ## 2026-12-11 -- Confirm legacy workflow queue results against the submitted revision
 
 The existing Windows Run dialog no longer equates a parseable legacy reply with a confirmed task graph. It verifies the exact saved revision, step count and distinct task IDs, and labels a mismatch or interrupted reply unconfirmed with duplicate-avoidance guidance. The legacy call is still sent once; recoverable checks and queueing policy are unchanged.

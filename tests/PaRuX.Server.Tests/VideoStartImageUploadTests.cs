@@ -31,6 +31,35 @@ public sealed class VideoStartImageUploadTests
             Assert.Throws<InvalidDataException>(() => MediaStartImageValidator.ValidateForVideo(image, width, height));
     }
 
+    [Theory]
+    [InlineData(1567, false)]
+    [InlineData(1568, true)]
+    [InlineData(1569, true)]
+    [InlineData(1631, true)]
+    [InlineData(1632, true)]
+    [InlineData(1633, false)]
+    public void Both_exact_two_percent_boundaries_are_inclusive_in_advisory_and_core(int referenceWidth, bool matches)
+    {
+        const int height = 960, outputWidth = 1600;
+        byte[] image = StartImageFixtures.Png(referenceWidth, height);
+        Assert.Equal(matches, VideoStartImageUpload.MatchesAspectRatio(referenceWidth, height, outputWidth, height));
+        if (matches)
+            Assert.Equal(referenceWidth, MediaStartImageValidator.ValidateForVideo(image, outputWidth, height).Width);
+        else
+            Assert.Throws<InvalidDataException>(() => MediaStartImageValidator.ValidateForVideo(image, outputWidth, height));
+    }
+
+    [Theory]
+    [InlineData(int.MaxValue, int.MaxValue, int.MaxValue, int.MaxValue, true)]
+    [InlineData(int.MaxValue, int.MaxValue, int.MaxValue - 1, int.MaxValue, true)]
+    [InlineData(int.MaxValue, 1, 1, int.MaxValue, false)]
+    [InlineData(1, int.MaxValue, int.MaxValue, 1, false)]
+    [InlineData(0, 960, 1600, 960, false)]
+    [InlineData(1600, int.MinValue, 1600, 960, false)]
+    public void Aspect_comparison_does_not_overflow_or_accept_nonpositive_dimensions(
+        int imageWidth, int imageHeight, int width, int height, bool matches) =>
+        Assert.Equal(matches, VideoStartImageUpload.MatchesAspectRatio(imageWidth, imageHeight, width, height));
+
     [Fact]
     public void Create_recomputes_dimension_advice_without_reopening_the_file()
     {
