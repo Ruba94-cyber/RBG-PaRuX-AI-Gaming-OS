@@ -501,6 +501,37 @@ public sealed class CandidateRecommendationServiceTests : IDisposable
         Assert.True(_fence.IsLiveExactModel(RecFx.PathOf(_proof.Challenger), _proof.Challenger.Identity.LocalSha256));
     }
 
+    [Theory]
+    [InlineData("file")]
+    [InlineData("sha")]
+    [InlineData("scope")]
+    public async Task Reviewed_previous_target_cannot_be_substituted_at_the_same_generation(string mutation)
+    {
+        Assert.True((await Promote(Service())).IsCommitted);
+        var next = RecFx.Proof("org/second", "second.gguf", 'c', "org/challenger", "challenger.gguf", 'a');
+        _proofs.Proof = next;
+        Assert.True((await Service().PromoteAsync(next.Challenger.Identity.CandidateKey, "second.gguf",
+            _store.Load().Generation, true, CancellationToken.None)).IsCommitted);
+        var before = _store.Load();
+        var status = CandidateRecommendationEndpoints.BuildStatus(before, null, false);
+        CandidateRecommendationRollbackTarget exact = Assert.IsType<CandidateRecommendationRollbackTarget>(status.PreviousTarget);
+        Assert.True(status.CanRollback);
+        Assert.Equal("challenger.gguf", exact.ManagedFileName);
+        Assert.Equal(_proof.Challenger.Identity.LocalSha256, exact.PublisherPin.Sha256);
+        var incompatible = mutation switch
+        {
+            "file" => exact with { ManagedFileName = next.Challenger.Identity.ManagedFileName },
+            "sha" => exact with { PublisherPin = exact.PublisherPin with { Sha256 = new string('f', 64) } },
+            _ => exact with { Revision = new string('f', 40) }
+        };
+        int loaded = _runtime.Loads.Count;
+        var response = await Service().RollbackAsync(before.Generation, true, CancellationToken.None, incompatible);
+        Assert.Equal("rollback_reviewed_previous_changed", response.Reason);
+        Assert.Equal(before.Generation, _store.Load().Generation);
+        Assert.Null(_store.Load().Pending);
+        Assert.Equal(loaded, _runtime.Loads.Count);
+    }
+
     [Fact]
     public async Task Rollback_without_a_previous_winner_is_refused()
     {

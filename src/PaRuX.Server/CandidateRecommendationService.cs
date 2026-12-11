@@ -317,7 +317,7 @@ internal sealed class CandidateRecommendationService
     }
 
     internal async Task<RecommendationTransitionResult> RollbackAsync(long expectedGeneration, bool consent,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, CandidateRecommendationRollbackTarget? reviewedPrevious = null)
     {
         if (Preflight(consent) is { } early) return Refuse(early, expectedGeneration);
         if (!await _single.WaitAsync(0, cancellationToken).ConfigureAwait(false))
@@ -332,6 +332,9 @@ internal sealed class CandidateRecommendationService
             if (!CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(active)
                 || !CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(target))
                 return Refuse("policy_requires_current_quality_evidence", snapshot.Generation);
+
+            if (reviewedPrevious is not null && reviewedPrevious != snapshot.GetReviewedPrevious())
+                return Refuse("rollback_reviewed_previous_changed", snapshot.Generation);
 
             await using IAsyncDisposable writer = await _runtime.AcquireWriterAsync(cancellationToken).ConfigureAwait(false);
             if (_runtime.StopRequested) return Refuse("server_stopping", expectedGeneration);

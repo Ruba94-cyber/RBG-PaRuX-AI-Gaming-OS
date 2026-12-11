@@ -163,6 +163,7 @@ namespace PaRuX.Views
         // current winner's card when Core reports a previous winner. Both always ask for confirmation.
         private CandidateRecommendationStatusResponse? _recommendationStatus;
         private string? _recommendationWithdrawalMessage;
+        private string? _recommendationRollbackMessage;
         private readonly HashSet<string> _candidatePromotable = new HashSet<string>(StringComparer.Ordinal);
         private bool _recommendationTransitionInFlight;
         private bool _candidateUtilityPolicyUnavailable = true;
@@ -2167,6 +2168,25 @@ namespace PaRuX.Views
                 _candidates.Children.Add(notice);
             }
 
+            if (RecommendationRollbackReview.Capture(_recommendationStatus) is { } rollbackReview)
+            {
+                var rollback = new Button
+                {
+                    Content = StartItalian ? "Torna alla raccomandazione precedente…" : "Go back to the previous recommendation…",
+                    IsEnabled = !_recommendationTransitionInFlight && _candidateUtilityCompareInFlight.Count == 0
+                };
+                AutomationProperties.SetAutomationId(rollback, "ModelHub_CandidateRollback_" + rollbackReview.ActiveCandidateKey);
+                rollback.Click += async (_, _) => await RollbackRecommendationAsync(rollbackReview);
+                _candidates.Children.Add(rollback);
+            }
+
+            if (_recommendationRollbackMessage is { } rollbackMessage)
+            {
+                var notice = new TextBlock { Text = rollbackMessage, TextWrapping = TextWrapping.Wrap };
+                AutomationProperties.SetLiveSetting(notice, AutomationLiveSetting.Polite);
+                _candidates.Children.Add(notice);
+            }
+
             if (_discoveryCatalog == null)
             {
                 RenderCandidatePagers(null);
@@ -2474,18 +2494,6 @@ namespace PaRuX.Views
                                 await PromoteCandidateAsync(candidate.Key, promoteFile);
                         };
                         actions.Children.Add(promote);
-                    }
-                    if (_recommendationStatus is { CanRollback: true, ActiveCandidateKey: { } activeKey }
-                        && string.Equals(activeKey, candidate.Key, StringComparison.Ordinal))
-                    {
-                        var rollback = new Button
-                        {
-                            Content = StartItalian ? "Torna alla raccomandazione precedente…" : "Go back to the previous recommendation…",
-                            IsEnabled = !_recommendationTransitionInFlight
-                        };
-                        AutomationProperties.SetAutomationId(rollback, "ModelHub_CandidateRollback_" + candidate.Key);
-                        rollback.Click += async (_, _) => await RollbackRecommendationAsync(candidate.Key);
-                        actions.Children.Add(rollback);
                     }
                     card.Children.Add(actions);
                     AddPreparedEvidenceReview(card, candidate.Key);
@@ -3155,6 +3163,12 @@ namespace PaRuX.Views
                 canPromote || canRollback ? null : "manual_pin_scoped",
                 canPromote || canRollback ? null : CandidateReasonText.Explain("manual_pin_scoped"),
                 false, canPromote, canRollback);
+            if (canRollback)
+                _recommendationStatus = _recommendationStatus with
+                {
+                    PreviousTarget = new(new string('b', 64), "previous-fixture.gguf", new string('c', 40),
+                        new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), new(new string('d', 64), 1024))
+                };
             _candidatePromotable.Clear();
             if (canPromote || !canRollback) _candidatePromotable.Add(key);
             RenderCandidates();
@@ -3200,25 +3214,38 @@ namespace PaRuX.Views
                         reviewedPin), CancellationToken.None));
         }
 
-        private async Task RollbackRecommendationAsync(string candidateKey)
+        private async Task RollbackRecommendationAsync(RecommendationRollbackReview reviewed)
         {
-            if (_recommendationTransitionInFlight || _recommendationStatus is not { CanRollback: true } status) return;
+            if (!IsLoaded || Visibility != Visibility.Visible || !_isAdvancedMode || _activeTab != ModelHubTab.Text
+                || _recommendationTransitionInFlight || _candidateUtilityCompareInFlight.Count > 0
+                || RecommendationRollbackReview.Capture(_recommendationStatus) != reviewed) return;
+            long scope = _candidateUtilityStateVersion;
+            string description = reviewed.Describe(StartItalian);
             var confirm = new ContentDialog
             {
                 Title = StartItalian ? "Tornare alla raccomandazione precedente?" : "Go back to the previous recommendation?",
-                Content = StartItalian
-                    ? "Il modello precedentemente consigliato viene caricato nuovamente dopo aver ricontrollato i suoi file e impostazioni. Le tue scelte personali dei modelli non vengono mai modificate."
-                    : "The previously recommended model is loaded again after its files and settings are re-checked."
-                        + " Your own model choices are never changed.",
+                Content = new TextBlock
+                {
+                    Text = description + "\n\n" + (StartItalian
+                        ? "Core ricontrolla i file e le impostazioni prima di caricare il modello. Le tue scelte personali non cambiano."
+                        : "Core checks the files and settings again before loading the model. Your own model choices are not changed."),
+                    TextWrapping = TextWrapping.Wrap
+                },
                 PrimaryButtonText = StartItalian ? "Torna indietro" : "Go back",
                 CloseButtonText = StartItalian ? "Mantieni corrente" : "Keep current",
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
             if (!await ConfirmRecommendationTransitionAsync(confirm)) return;
-            await RunRecommendationTransitionAsync(candidateKey, status.Generation,
+            if (!IsLoaded || Visibility != Visibility.Visible || !_isAdvancedMode || _activeTab != ModelHubTab.Text
+                || _candidateUtilityCompareInFlight.Count > 0 || scope != _candidateUtilityStateVersion
+                || RecommendationRollbackReview.Capture(_recommendationStatus) != reviewed)
+                return;
+            _recommendationRollbackMessage = null;
+            await RunRecommendationTransitionAsync(reviewed.ActiveCandidateKey, reviewed.Generation,
                 () => ModelDownloadClient.Current.RollbackCandidateRecommendationAsync(
-                    new RollbackCandidateRecommendationRequest(status.Generation, true), CancellationToken.None));
+                    RollbackCandidateRecommendationRequest.ForReviewedPrevious(reviewed.Generation, reviewed.Previous),
+                    CancellationToken.None), showRollbackResult: true);
         }
 
         private string DescribeWithdrawalBlock(string reason) => (StartItalian, reason) switch
@@ -3255,7 +3282,7 @@ namespace PaRuX.Views
         }
 
         private async Task RunRecommendationTransitionAsync(string? candidateKey, long reviewedGeneration,
-            Func<Task<CandidateRecommendationTransitionResponse>> send)
+            Func<Task<CandidateRecommendationTransitionResponse>> send, bool showRollbackResult = false)
         {
             _recommendationTransitionInFlight = true;
             RenderCandidates();
@@ -3279,6 +3306,7 @@ namespace PaRuX.Views
                 string message = RecommendationTransitionNotice.Build(receipt, observed, reviewedGeneration,
                     withdrawal, StartItalian, DescribeWithdrawalBlock);
                 if (candidateKey is null) _recommendationWithdrawalMessage = message;
+                else if (showRollbackResult) _recommendationRollbackMessage = message;
                 else
                 {
                     _candidateUtilityPairTargets.Remove(candidateKey);

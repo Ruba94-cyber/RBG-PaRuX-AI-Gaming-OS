@@ -44,6 +44,17 @@ internal sealed record CandidateRecommendationSnapshot(long Generation,
     internal CandidateRecommendationRecord? GetActiveRecord() =>
         Pending is null && Active is { } active
             && CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(active.Proof) ? active : null;
+
+    internal CandidateRecommendationRollbackTarget? GetReviewedPrevious()
+    {
+        if (GetActiveRecord() is not { } active || Previous is not { } prior
+            || !CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(prior.Proof)) return null;
+        CandidateProofIdentity identity = prior.Proof.Challenger.Identity;
+        CandidateRecommendationRollbackTarget target = new(identity.CandidateKey, identity.ManagedFileName,
+            identity.Revision, prior.PromotedUtc, new(identity.LocalSha256, identity.SizeBytes));
+        return target.IsValid() && target.CandidateKey != active.Proof.Challenger.Identity.CandidateKey ? target : null;
+    }
+
 }
 
 internal interface ICandidateRecommendationStore

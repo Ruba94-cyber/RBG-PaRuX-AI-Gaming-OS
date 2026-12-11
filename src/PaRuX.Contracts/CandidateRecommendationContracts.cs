@@ -24,7 +24,26 @@ public sealed record CandidateRecommendationStatusResponse(
     string? LastAutomaticOutcome = null,
     DateTime? LastAutomaticUtc = null,
     bool CanWithdraw = false,
-    string? WithdrawBlockCode = null);
+    string? WithdrawBlockCode = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateRecommendationRollbackTarget? PreviousTarget { get; init; }
+}
+
+/// <summary>Saved destination of a possible rollback. This snapshot does not attest current runtime admissibility.</summary>
+public sealed record CandidateRecommendationRollbackTarget(string CandidateKey, string ManagedFileName,
+    string Revision, DateTime PromotedUtc, CandidateUtilityReviewedPublisherPin PublisherPin)
+{
+    public bool IsValid() =>
+        CandidateKey is { Length: 64 } && CandidateKey.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f')
+        && ManagedFileName is { Length: > 5 and <= 240 } && ManagedFileName.Trim() == ManagedFileName
+        && ManagedFileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+        && !ManagedFileName.Any(ch => char.IsControl(ch) || char.IsSurrogate(ch)
+            || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format
+            || ch is '/' or '\\' or ':' or '<' or '>' or '"' or '|' or '?' or '*')
+        && ModelRevisionIdentity.IsValid(Revision) && PromotedUtc.Kind == DateTimeKind.Utc
+        && PromotedUtc > DateTime.UnixEpoch && PublisherPin?.IsValid() == true;
+}
 
 /// <summary>Remove the current recommendation from future routing without changing preferences or the runtime.</summary>
 public sealed record WithdrawCandidateRecommendationRequest(long ExpectedGeneration, bool Confirmed);
@@ -47,7 +66,18 @@ public sealed record PromoteCandidateRecommendationRequest(
 }
 
 /// <summary>Explicit, confirmed return to the previously recommended winner.</summary>
-public sealed record RollbackCandidateRecommendationRequest(long ExpectedGeneration, bool Confirmed);
+public sealed record RollbackCandidateRecommendationRequest(long ExpectedGeneration, bool Confirmed)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReviewedConfirmed { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateRecommendationRollbackTarget? ReviewedPrevious { get; init; }
+
+    /// <summary>An older Core sees Confirmed=false, not permission to roll back without the reviewed target.</summary>
+    public static RollbackCandidateRecommendationRequest ForReviewedPrevious(long expectedGeneration,
+        CandidateRecommendationRollbackTarget previous) => new(expectedGeneration, Confirmed: false)
+        { ReviewedConfirmed = true, ReviewedPrevious = previous };
+}
 
 /// <summary>
 /// Typed outcome of a promote, rollback or withdrawal attempt. HTTP: 200 Committed; 409 stale/blocked/refused (including a failed

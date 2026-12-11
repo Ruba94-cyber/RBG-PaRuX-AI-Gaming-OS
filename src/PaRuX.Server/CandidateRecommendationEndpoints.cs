@@ -48,7 +48,13 @@ internal static class CandidateRecommendationEndpoints
         {
             if (!CandidateUtilityEndpoints.IsDesktopLoopbackOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
             if (request is null) return Results.BadRequest(new { error = "invalid_request" });
-            return Respond(await service.RollbackAsync(request.ExpectedGeneration, request.Confirmed, cancellationToken)
+            if ((request.ReviewedConfirmed
+                    && (request.Confirmed || request.ReviewedPrevious?.IsValid() != true))
+                || (!request.ReviewedConfirmed && request.ReviewedPrevious is not null))
+                return Respond(new(RecommendationTransitionResult.Refused, "rollback_reviewed_previous_changed",
+                    request.ExpectedGeneration));
+            return Respond(await service.RollbackAsync(request.ExpectedGeneration,
+                request.ReviewedConfirmed || request.Confirmed, cancellationToken, request.ReviewedPrevious)
                 .ConfigureAwait(false));
         });
 
@@ -69,8 +75,8 @@ internal static class CandidateRecommendationEndpoints
         CandidateRecommendationRecord? active = snapshot.GetActiveRecord();
         string state = snapshot.Pending is not null ? "Pending" : active is not null ? "Active"
             : snapshot.Active is not null ? "Historical" : "None";
-        bool previousAvailable = active is not null && snapshot.Previous is { } previous
-            && CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(previous.Proof);
+        CandidateRecommendationRollbackTarget? previous = snapshot.GetReviewedPrevious();
+        bool previousAvailable = previous is not null;
         return new CandidateRecommendationStatusResponse(snapshot.Generation, state,
             active?.Proof.Challenger.Identity.CandidateKey, active?.Proof.Challenger.Identity.ManagedFileName,
             active?.Proof.Challenger.Identity.Revision, active?.PromotedUtc,
@@ -81,7 +87,8 @@ internal static class CandidateRecommendationEndpoints
             CanRollback: previousAvailable && pinReason is null && !gaming,
             lastAutomatic?.ReasonCode, lastAutomatic?.Outcome, lastAutomatic?.AtUtc,
             CanWithdraw: snapshot.Active is not null && snapshot.Pending is null && withdrawPolicyBlock is null,
-            WithdrawBlockCode: snapshot.Active is not null && snapshot.Pending is null ? withdrawPolicyBlock : null);
+            WithdrawBlockCode: snapshot.Active is not null && snapshot.Pending is null ? withdrawPolicyBlock : null)
+        { PreviousTarget = previous };
     }
 
     /// <summary>The single mapping from a coordinator result to the typed HTTP outcome (see the response contract).</summary>

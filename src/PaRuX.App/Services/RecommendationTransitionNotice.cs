@@ -59,5 +59,5 @@ internal static class RecommendationTransitionNotice
         || (withdrawal
             ? reason is ("no_current_recommendation" or "withdraw_auto_enabled" or "withdraw_policy_unavailable")
             : reason is ("promotion_reviewed_pin_missing_or_invalid" or "promotion_reviewed_pin_changed"
-                or "no_previous_winner" or "policy_requires_current_quality_evidence"));
+                or "no_previous_winner" or "rollback_reviewed_previous_changed" or "policy_requires_current_quality_evidence"));
 }

@@ -1,3 +1,5 @@
+- **BIC-16 — Review the exact prior recommendation before rollback.** Model Hub shows the saved prior filename, revision, and date independently of catalogue rows. A changed review is refused before runtime acquisition; a new request does not convey generic consent to an older Core. Twelve direct review cases and three composed in-memory Core/view controls passed. Full transaction fixtures, native WinUI and a real model rollback remain NOT RUN; automatic promotion authority is unchanged.
+
 - **BIC-10 — Conservative extensionless TypeScript dependency links.** The exact source-linked SQLite suite recorded 50 PASS / 0 FAIL / 2 NOT RUN (optional JavaScript parser unavailable); its previous resolver baseline recorded 46 PASS / 4 FAIL / 2 NOT RUN. This is not a TypeScript compiler resolver. Native Windows, real-project LSP and a repeated 50,000-file benchmark remain NOT RUN.
 
 ## 2026-12-11 -- Label previous indexed document evidence in Chat
