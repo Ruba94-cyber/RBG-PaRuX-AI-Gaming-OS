@@ -28,6 +28,7 @@ import re
 import stat
 import sys
 import unicodedata
+from urllib.parse import quote
 
 MAX_CATALOG = 8 * 1024 * 1024
 HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -92,6 +93,11 @@ def ticks(value):
     return (relative.days * 86400 + relative.seconds) * 10_000_000 + int((match[2] or "").ljust(7, "0"))
 
 
+def utf16_length(value):
+    # Core measures paths with .NET string.Length, not Unicode scalar count.
+    return len(value) + sum(ord(character) > 0xFFFF for character in value)
+
+
 def exact_candidate(catalog, key):
     rows = catalog.get("candidates")
     need(type(rows) is list and 0 < len(rows) <= 1000, "invalid_candidate_set")
@@ -108,16 +114,18 @@ def exact_candidate(catalog, key):
     parts = repo.split("/") if type(repo) is str else []
     need(len(parts) == 2 and all(PART.fullmatch(part) and ".." not in part for part in parts)
          and type(rev) is str and REVISION.fullmatch(rev) and type(file) is str
-         and 0 < len(file) <= 512 and file.lower().endswith(".gguf"), "invalid_exact_candidate_identity")
+         and 0 < utf16_length(file) <= 512 and file.lower().endswith(".gguf"), "invalid_exact_candidate_identity")
     segments = file.split("/")
-    need(len(segments) <= 16 and all(0 < len(part) <= 240 and part == part.strip() and not part.endswith(".")
+    need(len(segments) <= 16 and all(0 < utf16_length(part) <= 240 and part == part.strip() and not part.endswith(".")
          and not any(unicodedata.category(c) in ("Cc", "Cs") or c in '\\:<>"|?*#%' for c in part) for part in segments),
          "invalid_exact_candidate_path")
     expected = hashlib.sha256(f"huggingface\n{repo}\n{rev}\n{file}".encode()).hexdigest()
+    pinned_url = f"https://huggingface.co/{repo}/resolve/{rev}/{quote(file)}"
     digest = selected.get("declaredSha256")
     size = selected.get("declaredSizeBytes")
     need(expected == key and selected.get("provider") == "huggingface"
          and type(selected.get("providerAdapterVersion")) is int and selected["providerAdapterVersion"] == 1
+         and selected.get("pinnedUrl") == pinned_url
          and selected.get("lifecycle") == "Candidate" and selected.get("disposition") == "active"
          and selected.get("integrityStatus") == "unverified" and selected.get("publicUngatedVerified") is True
          and type(size) is int and 0 < size < (1 << 63)

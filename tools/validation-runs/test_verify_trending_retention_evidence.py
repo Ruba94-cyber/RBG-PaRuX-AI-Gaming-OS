@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from urllib.parse import quote
 
 SPEC = importlib.util.spec_from_file_location(
     "trending_evidence", Path(__file__).with_name("verify-trending-retention-evidence.py"))
@@ -16,12 +17,12 @@ BROAD = "2026-01-02T03:04:05.3217651Z"
 LOOKUP = "2026-01-02T03:04:06.3217652Z"
 
 
-def candidate(repo, stamp, cohorts):
-    rev, file = "f" * 40, "test.gguf"
+def candidate(repo, stamp, cohorts, file="test.gguf"):
+    rev = "f" * 40
     key = hashlib.sha256(f"huggingface\n{repo}\n{rev}\n{file}".encode()).hexdigest()
     return dict(key=key, repoId=repo, revision=rev, repoFilePath=file, provider="huggingface", providerAdapterVersion=1,
                 lifecycle="Candidate", disposition="active", integrityStatus="unverified", publicUngatedVerified=True,
-                declaredSizeBytes=105, declaredSha256="a" * 64, lastSeenUtc=stamp, discoveryCohorts=cohorts)
+                pinnedUrl=f"https://huggingface.co/{repo}/resolve/{rev}/{quote(file)}", declaredSizeBytes=105, declaredSha256="a" * 64, lastSeenUtc=stamp, discoveryCohorts=cohorts)
 
 
 class TrendingEvidenceTests(unittest.TestCase):
@@ -92,6 +93,40 @@ class TrendingEvidenceTests(unittest.TestCase):
         bad.update(revision="f" * 40, publicUngatedVerified="true")
         with self.assertRaisesRegex(VERIFY.EvidenceError, "candidate_missing_exact_public_pin"):
             self.verify()
+
+    def test_wrong_trending_download_url_refuses_even_if_unchanged(self):
+        for value in (None, "https://example.invalid/fixture.gguf",
+                      "https://huggingface.co/fixture/trending/resolve/main/test.gguf"):
+            with self.subTest(value=value):
+                self.before["candidates"][0]["pinnedUrl"] = value
+                self.after["candidates"][0]["pinnedUrl"] = value
+                with self.assertRaisesRegex(VERIFY.EvidenceError, "candidate_missing_exact_public_pin"):
+                    self.verify()
+
+    def test_lookup_requires_exact_escaped_path_without_query_or_fragment(self):
+        row = candidate("fixture/lookup", LOOKUP, [], "release 1/modèle (A).gguf")
+        self.after["candidates"][1] = row
+        self.lookup = row["key"]
+        self.assertEqual(self.lookup, self.verify()["unrelatedLookupCandidateKey"])
+        expected = row["pinnedUrl"]
+        for path in (expected + "?download=true", expected + "#other", expected.replace("%20", " ")):
+            with self.subTest(path=path):
+                row["pinnedUrl"] = path
+                with self.assertRaisesRegex(VERIFY.EvidenceError, "candidate_missing_exact_public_pin"):
+                    self.verify()
+
+    def test_file_segment_bound_counts_utf16_units_like_core(self):
+        row = candidate("fixture/lookup", LOOKUP, [], "😀" * 118 + ".gguf")
+        self.after["candidates"][1] = row
+        self.lookup = row["key"]
+        with self.assertRaisesRegex(VERIFY.EvidenceError, "invalid_exact_candidate_path"):
+            self.verify()
+
+    def test_accepts_96_character_repo_parts_like_core(self):
+        row = candidate("a" * 96 + "/" + "z" * 96, LOOKUP, [])
+        self.after["candidates"][1] = row
+        self.lookup = row["key"]
+        self.assertEqual(self.lookup, self.verify()["unrelatedLookupCandidateKey"])
 
     def test_receipt_requires_exact_actual_count_not_boolean_or_stale_count(self):
         for count in (None, True, 1, 3):

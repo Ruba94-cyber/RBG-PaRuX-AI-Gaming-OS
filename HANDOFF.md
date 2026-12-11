@@ -1,3 +1,8 @@
+## 2026-12-11 -- Bind offline Trending acceptance to the canonical file URL
+
+The saved-metadata check now reconstructs the exact immutable Hugging Face URL for the retained Trending row and the unrelated explicit lookup. An unchanged but incorrect URL no longer passes; path bounds count UTF-16 units as Core does. No URLs are opened, reported, or used to download anything. Discovery, recommendation, and AUTO authority are unchanged.
+The previous checker accepted incorrect URL fixtures and an oversized non-BMP path segment. Thirteen offline fixture tests, the unconfigured NOT RUN exit path, and seven directly compiled plan contracts passed. Native Windows discovery, provider access, download, and measured promotion: NOT RUN.
+
 ## 2026-12-11 -- Audit recoverable workflow queue requests in Corporate
 
 The control audit now includes the existing desktop-only recoverable queue request, recording only its fixed action, principal fingerprint and HTTP outcome. A repeat response does not assert a new run, and the read-only queue receipt lookup stays out of the audit. No request fields, response data or authorization changes.
