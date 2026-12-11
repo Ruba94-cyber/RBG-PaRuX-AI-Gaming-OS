@@ -5478,8 +5478,10 @@ namespace PaRuX.Views
             RenderInstalledLoras();
         }
 
-        private async Task DownloadMediaCheckpointAsync(RecommendedCheckpoint checkpoint, Button trigger)
+        private async Task DownloadMediaCheckpointAsync(RecommendedCheckpoint checkpoint, Button trigger,
+            Func<bool>? isSearchCurrent = null)
         {
+            if (isSearchCurrent?.Invoke() == false) return;
             // CreateDownloadAsync on the server awaits a real HEAD request to Hugging Face (to
             // learn the SHA-256/size) before it returns - confirmed live, this alone can take
             // several seconds. Without disabling immediately, the button stayed clickable that
@@ -5497,6 +5499,9 @@ namespace PaRuX.Views
 
                 async Task StartPinnedDownload(string revision, ModelDownloadLicenseEvidence licenseEvidence)
                 {
+                    if (isSearchCurrent?.Invoke() == false)
+                        throw new InvalidOperationException(T("This search listing is no longer current. Search again to review it.",
+                            "Il risultato non è più attuale. Ripeti la ricerca per rivederlo."));
                     var download = new ModelDownloadRequest
                     {
                         RepoId = checkpoint.HuggingFaceRepoId,

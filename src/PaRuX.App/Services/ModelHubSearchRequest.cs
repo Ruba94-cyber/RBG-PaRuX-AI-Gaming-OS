@@ -100,3 +100,27 @@ internal sealed class ModelHubSearchRequest
         }
     }
 }
+
+/// <summary>UI-owned identity of the explicit media query and its displayed result set.</summary>
+internal sealed class MediaSearchSelection
+{
+    internal sealed record Lease(string Query, string Lane);
+
+    internal string Draft { get; private set; } = string.Empty;
+    internal Lease? Current { get; private set; }
+
+    internal bool EditDraft(string text)
+    {
+        if (string.Equals(Draft, text, StringComparison.Ordinal)) return false;
+        Draft = text;
+        Retire();
+        return true;
+    }
+
+    internal Lease Begin(string query, string lane) => Current = new Lease(query, lane);
+
+    internal bool IsCurrent(Lease lease, string lane) => ReferenceEquals(Current, lease)
+        && string.Equals(lease.Lane, lane, StringComparison.OrdinalIgnoreCase);
+
+    internal void Retire() => Current = null;
+}

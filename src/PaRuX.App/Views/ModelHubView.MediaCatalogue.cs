@@ -22,11 +22,11 @@ namespace PaRuX.Views
 
         private bool _mediaLaneInitialised;
         private string _globalMediaLane = "Standard";
-        private string _mediaSearchQuery = string.Empty;
+        private readonly MediaSearchSelection _mediaSearchSelection = new();
         private MediaDiscoverySearchResponse? _mediaSearchResults;
-        private string _mediaSearchLane = string.Empty;
         private bool _mediaSearching;
         private readonly ModelHubSearchRequest _mediaSearchRequest = new();
+        private TextBox? _mediaSearchInput;
         private Button? _mediaSearchButton;
         private TextBlock? _mediaSearchStatusLine;
         private StackPanel? _mediaSearchResultPanel;
@@ -120,8 +120,17 @@ namespace PaRuX.Views
             discoveryRow.Children.Add(refreshLine);
             _media.Children.Add(discoveryRow);
 
-            var searchBox = new TextBox { PlaceholderText = T("Search media checkpoints on Hugging Face", "Cerca checkpoint multimediali su Hugging Face"), HorizontalAlignment = HorizontalAlignment.Stretch, Text = _mediaSearchQuery };
+            var searchBox = new TextBox { PlaceholderText = T("Search media checkpoints on Hugging Face", "Cerca checkpoint multimediali su Hugging Face"), HorizontalAlignment = HorizontalAlignment.Stretch, Text = _mediaSearchSelection.Draft };
             AutomationProperties.SetAutomationId(searchBox, "ModelHub_MediaDiscovery_Search");
+            _mediaSearchInput = searchBox;
+            searchBox.TextChanged += (_, _) =>
+            {
+                if (_activeTab != ModelHubTab.Media || !ReferenceEquals(_mediaSearchInput, searchBox)
+                    || !_mediaSearchSelection.EditDraft(searchBox.Text)) return;
+                InvalidatePendingMediaSearch();
+                SetMediaSearchFeedback(T("Query changed. Search to see matching listings.",
+                    "Ricerca modificata. Avvia la ricerca per vedere i modelli corrispondenti."));
+            };
             string searchLabel = T("Search", "Cerca");
             var searchButton = new Button { Content = WrappedCardActionLabel(searchLabel), IsEnabled = !_mediaSearching };
             AutomationProperties.SetName(searchButton, searchLabel);
@@ -161,9 +170,6 @@ namespace PaRuX.Views
                     if (!string.Equals(_mediaLane, captured, StringComparison.OrdinalIgnoreCase))
                     {
                         InvalidatePendingMediaSearch();
-                        _mediaSearchResults = null;
-                        _mediaSearchLane = string.Empty;
-                        _mediaSearchFeedback = string.Empty;
                     }
                     _mediaLane = captured;
                     RenderMediaCatalogue(current);
@@ -220,10 +226,15 @@ namespace PaRuX.Views
         {
             if (_mediaSearchResultPanel is not { } panel) return;
             panel.Children.Clear();
-            if (_mediaSearchResults is not { } search
-                || !string.Equals(_mediaSearchLane, _mediaLane, StringComparison.OrdinalIgnoreCase)) return;
+            if (_mediaSearchResults is not { } search || _mediaSearchSelection.Current is not { } lease
+                || !_mediaSearchSelection.IsCurrent(lease, _mediaLane)) return;
+            XamlRoot? anchor = XamlRoot;
+            bool IsCurrent() => _activeTab == ModelHubTab.Media && IsLoaded && Visibility == Visibility.Visible
+                && panel.IsLoaded && anchor != null && ReferenceEquals(XamlRoot, anchor)
+                && ReferenceEquals(panel.XamlRoot, anchor) && ReferenceEquals(_mediaSearchResultPanel, panel)
+                && ReferenceEquals(_mediaSearchResults, search) && _mediaSearchSelection.IsCurrent(lease, _mediaLane);
             foreach (MediaDiscoverySearchCandidateDto candidate in search.Candidates)
-                panel.Children.Add(BuildMediaCatalogueCard(MediaHubPresenter.Card(SearchEntry(candidate), best: false), null));
+                panel.Children.Add(BuildMediaCatalogueCard(MediaHubPresenter.Card(SearchEntry(candidate), best: false), null, IsCurrent));
         }
 
         private static MediaCatalogueEntryDto SearchEntry(MediaDiscoverySearchCandidateDto c) => new()
@@ -294,7 +305,7 @@ namespace PaRuX.Views
             return host;
         }
 
-        private UIElement BuildMediaCatalogueCard(MediaHubCard card, MediaCheckpointStatus? current)
+        private UIElement BuildMediaCatalogueCard(MediaHubCard card, MediaCheckpointStatus? current, Func<bool>? isSearchCurrent = null)
         {
             var panel = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
             panel.Children.Add(new TextBlock
@@ -320,7 +331,11 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(use, "ModelHub_UseModel_" + card.VariantId);
                 string useType = MediaSelectionPresenter.TypeFor(card.Entry.CapabilityId)!;
                 string useFile = card.Entry.FileName;
-                use.Click += async (_, _) => await UseMediaCheckpointAsync(useType, useFile, card.Title, use);
+                use.Click += async (_, _) =>
+                {
+                    if (isSearchCurrent?.Invoke() == false) return;
+                    await UseMediaCheckpointAsync(useType, useFile, card.Title, use);
+                };
                 panel.Children.Add(use);
             }
 
@@ -337,7 +352,7 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(track, "ModelHub_MediaTransfer_" + jobId);
                 track.Click += (_, _) =>
                 {
-                    if (!_media.IsLoaded || !panel.IsLoaded || _activeTab != ModelHubTab.Media
+                    if (isSearchCurrent?.Invoke() == false || !_media.IsLoaded || !panel.IsLoaded || _activeTab != ModelHubTab.Media
                         || Visibility != Visibility.Visible || panel.XamlRoot != XamlRoot || _mediaLane != currentLane) return;
                     if (MediaDiscoverTransfer.ForCatalogue(download, _downloadJobs, StartItalian) is not { } latest
                         || latest.Job.Id != jobId)
@@ -360,13 +375,17 @@ namespace PaRuX.Views
                 var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 var get = new Button { Content = "1. " + card.ActionLabel };
                 AutomationProperties.SetName(get, T("Download ", "Scarica ") + card.Title);
-                get.Click += async (_, _) => await DownloadMediaCheckpointAsync(download, get);
+                get.Click += async (_, _) => await DownloadMediaCheckpointAsync(download, get, isSearchCurrent);
                 buttons.Children.Add(get);
                 if (MediaCatalogueActionPolicy.CanInstallAutomatically(card.Entry.Support, card.Entry.Downloadable))
                 {
                     var install = new Button { Content = T("2. Install for automatic use", "2. Installa per l'uso automatico") };
                     AutomationProperties.SetName(install, T("Install ", "Installa ") + card.Title + T(" for automatic use", " per l'uso automatico"));
-                    install.Click += async (_, _) => await InstallMediaCheckpointForAutomaticAsync(download);
+                    install.Click += async (_, _) =>
+                    {
+                        if (isSearchCurrent?.Invoke() == false) return;
+                        await InstallMediaCheckpointForAutomaticAsync(download);
+                    };
                     buttons.Children.Add(install);
                 }
                 else
@@ -463,19 +482,17 @@ namespace PaRuX.Views
             }
 
             string requestedLane = _mediaLane;
-            _mediaSearchQuery = q;
+            var lease = _mediaSearchSelection.Begin(q, requestedLane);
             _mediaSearchResults = null;
-            _mediaSearchLane = string.Empty;
             _mediaSearching = true;
             button.IsEnabled = false;
             SetMediaSearchFeedback(T("Searching public model listings…", "Ricerca negli elenchi pubblici dei modelli…"));
             RenderMediaSearchResults();
             await _mediaSearchRequest.RunAsync(
-                ct => MediaCheckpointsClient.Current.SearchDiscoveryAsync(q, requestedLane, ct),
+                ct => MediaCheckpointsClient.Current.SearchDiscoveryAsync(lease.Query, lease.Lane, ct),
                 result =>
                 {
                     _mediaSearchResults = result;
-                    _mediaSearchLane = requestedLane;
                     _mediaSearchFeedback = MediaSearchResultLine(result);
                 },
                 ex => _mediaSearchFeedback = T("Media search failed: ", "Ricerca media non riuscita: ")
@@ -489,17 +506,21 @@ namespace PaRuX.Views
                     SetMediaSearchFeedback(_mediaSearchFeedback);
                     RenderMediaSearchResults();
                 },
-                () => _activeTab == ModelHubTab.Media
-                    && string.Equals(_mediaLane, requestedLane, StringComparison.OrdinalIgnoreCase));
+                () => _activeTab == ModelHubTab.Media && _mediaSearchSelection.IsCurrent(lease, _mediaLane));
         }
 
         private void InvalidatePendingMediaSearch()
         {
+            bool wasSearching = _mediaSearching;
             _mediaSearchRequest.Invalidate();
-            if (!_mediaSearching) return;
+            _mediaSearchSelection.Retire();
+            _mediaSearchResults = null;
             _mediaSearching = false;
             if (_mediaSearchButton is { } button) button.IsEnabled = true;
-            SetMediaSearchFeedback(T("Media search was interrupted.", "La ricerca multimediale è stata interrotta."));
+            SetMediaSearchFeedback(wasSearching
+                ? T("Media search was interrupted.", "La ricerca multimediale è stata interrotta.")
+                : string.Empty);
+            RenderMediaSearchResults();
         }
 
         private void SetMediaSearchFeedback(string message)

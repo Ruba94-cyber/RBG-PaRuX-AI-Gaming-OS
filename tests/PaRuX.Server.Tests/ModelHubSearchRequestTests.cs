@@ -119,7 +119,7 @@ public sealed class ModelHubSearchRequestTests
         Assert.Contains("!ReferenceEquals(_mediaSearchButton, button)", search, StringComparison.Ordinal);
         Assert.Contains("await _mediaSearchRequest.RunAsync(", search, StringComparison.Ordinal);
         Assert.Contains("() => _activeTab == ModelHubTab.Media", search, StringComparison.Ordinal);
-        Assert.Contains("string.Equals(_mediaLane, requestedLane, StringComparison.OrdinalIgnoreCase)", search, StringComparison.Ordinal);
+        Assert.Contains("_mediaSearchSelection.IsCurrent(lease, _mediaLane)", search, StringComparison.Ordinal);
         Assert.Contains("_mediaSearching = false;", search, StringComparison.Ordinal);
         Assert.Contains("if (_mediaSearchButton is { } currentButton) currentButton.IsEnabled = true;", search, StringComparison.Ordinal);
         Assert.Contains("SetMediaSearchFeedback(_mediaSearchFeedback);", search, StringComparison.Ordinal);
@@ -129,7 +129,88 @@ public sealed class ModelHubSearchRequestTests
         Assert.Contains("_mediaSearchRequest.Invalidate();", invalidate, StringComparison.Ordinal);
         Assert.Contains("InvalidatePendingMediaSearch();", Between(media, "tab.Click +=", "laneRow.Children.Add(tab)"), StringComparison.Ordinal);
         Assert.Contains("InvalidatePendingMediaSearch();", Between(hub, "public void OnHidden", "private bool _shownByCaller"), StringComparison.Ordinal);
-        Assert.Contains("if (_activeTab == ModelHubTab.Media && tab != ModelHubTab.Media) InvalidatePendingMediaSearch();", tabs, StringComparison.Ordinal);
+        string departure = Between(tabs, "if (_activeTab == ModelHubTab.Media && tab != ModelHubTab.Media)", "if (_activeTab != tab)");
+        Assert.Contains("InvalidatePendingMediaSearch();", departure, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Query_edit_undo_does_not_restore_the_previous_media_result_lease()
+    {
+        var selection = new MediaSearchSelection();
+        Assert.True(selection.EditDraft("  image v1  "));
+        var old = selection.Begin("image v1", "standard");
+        Assert.Equal("  image v1  ", selection.Draft);
+        Assert.True(selection.IsCurrent(old, "standard"));
+        Assert.False(selection.EditDraft("  image v1  "));
+        Assert.True(selection.IsCurrent(old, "standard"));
+        Assert.True(selection.EditDraft("image v2"));
+        Assert.True(selection.EditDraft("  image v1  "));
+        Assert.Null(selection.Current);
+        Assert.False(selection.IsCurrent(old, "standard"));
+        var next = selection.Begin("image v1", "standard");
+        Assert.False(selection.IsCurrent(old, "standard"));
+        Assert.True(selection.IsCurrent(next, "standard"));
+        Assert.False(selection.IsCurrent(next, "uncensored"));
+        selection.Retire();
+        Assert.Equal("  image v1  ", selection.Draft);
+        Assert.False(selection.IsCurrent(next, "standard"));
+    }
+
+    [Fact]
+    public async Task Edit_retires_late_listing_and_only_a_new_explicit_submission_can_publish()
+    {
+        var selection = new MediaSearchSelection();
+        var request = new ModelHubSearchRequest();
+        var changes = new ConcurrentQueue<string>();
+        var pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        selection.EditDraft("voice");
+        var old = selection.Begin("voice", "standard");
+        CancellationToken token = default;
+        Task previous = request.RunAsync(ct => { token = ct; return pending.Task; },
+            rows => changes.Enqueue(rows), ex => changes.Enqueue(ex.Message), () => changes.Enqueue("old idle"),
+            () => selection.IsCurrent(old, "standard"));
+
+        Assert.True(selection.EditDraft("music"));
+        request.Invalidate();
+        Assert.True(token.IsCancellationRequested);
+        pending.SetResult("old rows");
+        await previous;
+        Assert.Empty(changes);
+        var current = selection.Begin("music", "standard");
+        await request.RunAsync(_ => Task.FromResult("new rows"), rows => changes.Enqueue(rows),
+            ex => changes.Enqueue(ex.Message), () => changes.Enqueue("new idle"),
+            () => selection.IsCurrent(current, "standard"));
+        Assert.Equal(new[] { "new rows", "new idle" }, changes.ToArray());
+    }
+
+    [Fact]
+    public void Media_query_edit_preserves_draft_without_a_new_request_and_old_cards_cannot_dispatch()
+    {
+        string root = FindRepositoryRoot();
+        string media = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "Views", "ModelHubView.MediaCatalogue.cs"));
+        string hub = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "Views", "ModelHubView.cs"));
+        string edit = Between(media, "searchBox.TextChanged +=", "string searchLabel");
+        Assert.Contains("ReferenceEquals(_mediaSearchInput, searchBox)", edit);
+        Assert.Contains("_mediaSearchSelection.EditDraft(searchBox.Text)", edit);
+        Assert.Contains("InvalidatePendingMediaSearch();", edit);
+        Assert.Contains("Text = _mediaSearchSelection.Draft", media);
+        Assert.DoesNotContain("SearchDiscoveryAsync(", edit);
+        Assert.DoesNotContain("DownloadMediaCheckpointAsync(", edit);
+        string retire = Between(media, "private void InvalidatePendingMediaSearch()", "private void SetMediaSearchFeedback");
+        Assert.Contains("_mediaSearchSelection.Retire();", retire);
+        Assert.Contains("_mediaSearchResults = null;", retire);
+        Assert.Contains("RenderMediaSearchResults();", retire);
+        string render = Between(media, "private void RenderMediaSearchResults()", "private static MediaCatalogueEntryDto SearchEntry");
+        Assert.Contains("ReferenceEquals(_mediaSearchResultPanel, panel)", render);
+        Assert.Contains("ReferenceEquals(_mediaSearchResults, search)", render);
+        Assert.Contains("null, IsCurrent", render);
+        Assert.Contains("DownloadMediaCheckpointAsync(download, get, isSearchCurrent)", media);
+        string dispatch = Between(hub, "private async Task DownloadMediaCheckpointAsync", "private async Task ActivateMediaCheckpointAsync");
+        int callback = dispatch.IndexOf("async Task StartPinnedDownload", StringComparison.Ordinal);
+        int start = dispatch.IndexOf("await ModelDownloadClient.Current.StartDownloadAsync", StringComparison.Ordinal);
+        Assert.Contains("if (isSearchCurrent?.Invoke() == false) return;", dispatch[..callback]);
+        Assert.Contains("if (isSearchCurrent?.Invoke() == false)", dispatch[callback..start]);
+        Assert.Contains("ConfirmAndStartAtRevisionAsync(", dispatch);
     }
 
     private static string Between(string text, string first, string after)
