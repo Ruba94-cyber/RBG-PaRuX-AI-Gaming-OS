@@ -566,6 +566,9 @@ internal static class ChatCharacterReferencePolicy
             or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
             or StoryComicDraft or StoryComicDiscussion;
 
+    internal static bool IsComicTurn(ChatMessage message) =>
+        message.ComicStory is not null || message.CharacterReferenceAction is StoryComicDraft or StoryComicDiscussion;
+
     internal static bool IsStoryTurn(ChatMessage message) =>
         message.CharacterReferenceAction is StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
             or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear

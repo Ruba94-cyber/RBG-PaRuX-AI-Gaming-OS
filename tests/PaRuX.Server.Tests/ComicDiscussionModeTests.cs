@@ -113,6 +113,43 @@ public sealed class ComicDiscussionModeTests
         Assert.Null(mode.RebindAfterSavedRevision(owner, revision, null, null, null));
     }
 
+    [Theory]
+    [InlineData(ComicStoryChat.RewriteNarrativeEnglish)]
+    [InlineData(ComicStoryChat.RewriteNarrativeItalian)]
+    public void The_revision_seed_needs_user_text_and_targets_only_the_local_story(string seed)
+    {
+        Assert.False(ComicStoryChat.Parse(seed + " ")!.Valid);
+        var command = ComicStoryChat.Parse(seed + " Make the approach more hopeful.")!;
+        Assert.True(command.Valid);
+        Assert.True(command.ReviseNarrative);
+        Assert.False(command.ReviseEnding);
+        Assert.Equal(ComicPanelField.None, command.EditPanelField);
+    }
+
+    [Fact]
+    public void Story_edit_button_prepares_text_without_overwriting_or_replacing_history()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("Chat_ReviseComicNarrative", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string click = view[start..view.IndexOf("actions.Children.Add(revise)", start, StringComparison.Ordinal)];
+        Assert.Contains("PrepareComicNarrativeRevision(message, InputBox.Text)", click);
+        Assert.Contains("string.IsNullOrEmpty(InputBox.Text)", click);
+        Assert.Contains("InputBox.Text = seed", click);
+        Assert.DoesNotContain("SendAsync", click);
+        Assert.DoesNotContain("ContinueAsync", click);
+
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.cs"));
+        int entry = session.IndexOf("public Task ContinueAsync(", StringComparison.Ordinal);
+        int write = session.IndexOf("targetAssistant.Content = ", entry, StringComparison.Ordinal);
+        Assert.True(entry >= 0 && write > entry);
+        Assert.Contains("ChatCharacterReferencePolicy.IsComicTurn(targetAssistant)", session[entry..write]);
+    }
+
     [Fact]
     public void Normal_chat_bubble_opens_discussion_for_the_clicked_draft_without_sending()
     {

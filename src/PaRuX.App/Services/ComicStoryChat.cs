@@ -24,6 +24,9 @@ internal static class ComicStoryChat
     private static readonly string[] Italian =
         ["una", "due", "tre", "quattro", "cinque", "sei", "sette", "otto", "nove", "dieci", "undici", "dodici"];
 
+    internal const string RewriteNarrativeEnglish = "Rewrite the comic story text:";
+    internal const string RewriteNarrativeItalian = "Rielabora il racconto del fumetto:";
+
     internal static ComicDiscussionControl DiscussionControl(string text) => text.Trim().ToLowerInvariant() switch
     {
         "discuss the comic story" or "parliamo del fumetto" => ComicDiscussionControl.Enter,
@@ -71,7 +74,7 @@ internal static class ComicStoryChat
                 && ComicStoryDraft.ValidLine(value, ComicStoryDraft.PanelFieldLimit(selected)), EditPanelField: selected);
         }
 
-        foreach (var prefix in new[] { "Rewrite the comic story text", "Rielabora il racconto del fumetto", "Riscrivi il racconto del fumetto" })
+        foreach (var prefix in new[] { RewriteNarrativeEnglish[..^1], RewriteNarrativeItalian[..^1], "Riscrivi il racconto del fumetto" })
         {
             if (text.Equals(prefix, StringComparison.OrdinalIgnoreCase))
                 return new(string.Empty, 0, false, false, ReviseNarrative: true);

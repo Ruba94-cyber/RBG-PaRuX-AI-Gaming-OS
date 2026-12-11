@@ -47,6 +47,13 @@ public sealed partial class ChatSession
         return true;
     }
 
+    internal string? PrepareComicNarrativeRevision(ChatMessage target, string composer)
+    {
+        if (!string.IsNullOrEmpty(composer) || !TryBeginComicDiscussion(target) || !IsComicDiscussionActive)
+            return null;
+        return T(ComicStoryChat.RewriteNarrativeEnglish, ComicStoryChat.RewriteNarrativeItalian) + " ";
+    }
+
     internal void EndComicDiscussion()
     {
         if (_comicDiscussion is null || IsBusy || _characterIntake) return;

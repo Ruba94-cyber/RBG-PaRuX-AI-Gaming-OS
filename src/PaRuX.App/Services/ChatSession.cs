@@ -2147,7 +2147,8 @@ namespace PaRuX.Services
         /// </summary>
         public Task ContinueAsync(ChatMessage targetAssistant, string editedContent)
         {
-            if (IsBusy || targetAssistant == null || targetAssistant.Role != "assistant")
+            if (IsBusy || targetAssistant == null || targetAssistant.Role != "assistant"
+                || ChatCharacterReferencePolicy.IsComicTurn(targetAssistant))
                 return Task.CompletedTask;
 
             List<ChatMessage> msgs = Conversation.Messages;

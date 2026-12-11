@@ -604,7 +604,7 @@ namespace PaRuX.Views
         /// </summary>
         private void BeginEditingMessage(ChatMessage message)
         {
-            if (ChatSession.Current.IsBusy) return;
+            if (ChatSession.Current.IsBusy || ChatCharacterReferencePolicy.IsComicTurn(message)) return;
             Panel? panel;
             if (!_contentPanels.TryGetValue(message, out panel)) return;
             if (!_editingMessages.Add(message)) return;
@@ -1551,8 +1551,25 @@ namespace PaRuX.Views
                             "Scegli la storia corrente di questa chat quando PaRuX non è occupato né in modalità Gaming."));
                 };
                 actions.Children.Add(discuss);
+
+                Button revise = BuildActionButton("\uE70F", T("Revise story text", "Rielabora il racconto"));
+                AutomationProperties.SetAutomationId(revise, "Chat_ReviseComicNarrative");
+                revise.Click += (_, _) =>
+                {
+                    if (ChatSession.Current.PrepareComicNarrativeRevision(message, InputBox.Text) is { } seed
+                        && string.IsNullOrEmpty(InputBox.Text))
+                    {
+                        InputBox.Text = seed;
+                        InputBox.Focus(FocusState.Programmatic);
+                        InputBox.SelectionStart = InputBox.Text.Length;
+                    }
+                    else
+                        ShowTransientStatus(T("Open the current story with an empty composer to prepare a text revision.",
+                            "Apri la storia corrente con il campo di scrittura vuoto per preparare una revisione del testo."));
+                };
+                actions.Children.Add(revise);
             }
-            else
+            else if (!ChatCharacterReferencePolicy.IsComicTurn(message))
             {
                 Button regenerate = BuildActionButton("\uE72C", T("Regenerate", "Rigenera"));
                 // Use the selected reply, not the latest assistant turn in the conversation.
@@ -1568,10 +1585,13 @@ namespace PaRuX.Views
             // construction) SkillUsed has not been set yet - it arrives later via the
             // skill_selected SSE event - so IsGrillMeTurn(message) would always read false here and
             // the button would show for every turn regardless of skill.
-            Button edit = BuildActionButton("\uE70F", T("Edit and continue", "Modifica e continua"));
-            edit.Click += (s, e) => BeginEditingMessage(message);
-            actions.Children.Add(edit);
-            visuals.EditButton = edit;
+            if (!ChatCharacterReferencePolicy.IsComicTurn(message))
+            {
+                Button edit = BuildActionButton("\uE70F", T("Edit and continue", "Modifica e continua"));
+                edit.Click += (s, e) => BeginEditingMessage(message);
+                actions.Children.Add(edit);
+                visuals.EditButton = edit;
+            }
 
             Brush? ratingActiveBrush = LocalBrush("PaRuXBrandTextBrush");
             Brush? ratingQuietBrush = LocalBrush("PaRuXDotOffBrush");
