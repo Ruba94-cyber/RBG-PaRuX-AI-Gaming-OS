@@ -6,7 +6,7 @@ $tokens = $null; $errors = $null
 $path = Join-Path $PSScriptRoot 'watch-media-assistant-idle.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Watcher syntax error: $errors" }
-foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-ObservedBusyPeak', 'Test-PostReleaseVramSample')) {
+foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-ObservedBusyPeak', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -15,7 +15,7 @@ foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStamp
     . ([scriptblock]::Create($definition.Extent.Text))
 }
 function State([string]$name, $stamp = $null) {
-    return @{ state = $name; atUtc = $stamp }
+    return @{ state = $name; atUtc = $stamp; assistantUnloaded = $null; cachedModelsReleased = $null }
 }
 $count = 0
 function Check([string]$label, [int]$expected, [int]$actual) {
@@ -79,4 +79,30 @@ Check-Post 'truthy malformed confirmation does not establish settlement' $false 
 Check-Post 'unavailable final read does not establish settlement' $false $terminal $gpu $null
 Check-Post 'different adapter cannot establish settlement' $false $terminal @{ identity = 'changed'; total = 16000 } $terminal
 Check-Post 'changed capacity cannot establish settlement' $false $terminal @{ identity = 'test-adapter'; total = 8000 } $terminal
+function Check-Baseline([string]$label, [bool]$expected, $before, $after) {
+    Check $label ([int]$expected) ([int](Test-QuiescentBaselinePair $before $after))
+}
+Check-Baseline 'initial idle on both sides is a baseline' $true $idle $idle
+Check-Baseline 'same earlier terminal receipt is a baseline' $true $terminal $terminal
+Check-Baseline 'prior skipped receipt stays a quiescent observation' $true (State skipped $stamp) (State skipped $stamp)
+Check-Baseline 'new media work during baseline is not quiescent' $false $idle $busy
+Check-Baseline 'job starts and ends during baseline is not quiescent' $false $terminal (Release '2026-01-01T10:00:00.1234003Z')
+Check-Baseline 'same armed phase is still not baseline' $false $armed $armed
+Check-Baseline 'same busy phase is still not baseline' $false $busy $busy
+Check-Baseline 'changed terminal state cannot establish baseline' $false $terminal (State failed $later)
+Check-Baseline 'missing baseline status cannot establish stability' $false $idle $null
+Check-Baseline 'invalid matching receipt stamps are not stable evidence' $false (Release 'bad') (Release 'bad')
+Check-Baseline 'two terminal rows without a receipt are not stable evidence' $false (State released) (State released)
+Check-Baseline 'initial idle unexpectedly carries a timestamp' $false (State idle $later) (State idle $later)
+Check-Baseline 'same terminal stamp with changed cache evidence cannot establish baseline' $false $terminal (Release $later $false)
+Check-Baseline 'same terminal stamp with changed assistant evidence cannot establish baseline' $false $terminal (Release $later $true $false)
+$baseline = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$baseline'
+}, $true).Extent.Text
+$beforeAt = $baseline.IndexOf('Test-QuiescentBaselinePair $baselineAnchor $before', [StringComparison]::Ordinal)
+$memoryAt = $baseline.IndexOf('$gpu = Read-Vram', [StringComparison]::Ordinal)
+$afterAt = $baseline.IndexOf('Test-QuiescentBaselinePair $baselineAnchor $after', [StringComparison]::Ordinal)
+Check 'baseline loop brackets memory with one pinned quiescent phase' 1 ([int]($beforeAt -ge 0 -and
+    $beforeAt -lt $memoryAt -and $memoryAt -lt $afterAt))
 Write-Output "Passed $count offline VRAM phase checks."

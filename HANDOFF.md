@@ -1,3 +1,8 @@
+## 2026-12-11 -- Keep one quiescent phase throughout the 4B VRAM baseline
+
+The Windows idle-release watcher now brackets every baseline reading with the same quiescent Core status that preceded the five-sample window. A new job or a replaced terminal receipt during or between readings yields NOT RUN; unchanged terminal receipts do not certify assistant memory attribution. No Core lifecycle, hardware query or release threshold changed.
+Fifty-three offline phase checks and seven directly compiled plan contracts passed. The unconfigured cloud invocation exited NOT RUN without querying hardware or Core. Native Windows and real VRAM recovery: NOT RUN.
+
 ## 2026-12-11 -- Match discovered media card links to the reviewed publisher file
 
 Discovered media offers now use the same canonical immutable URL as explicit search: each path segment is escaped before it reaches the catalogue card. A missing or invalid publisher identity offers no download URL. Legacy catalogue entries, eligibility, hardware estimates and approval are unchanged.

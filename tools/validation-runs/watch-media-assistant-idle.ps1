@@ -57,6 +57,18 @@ function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $afte
     return $peak
 }
 
+function Test-QuiescentBaselinePair($before, $after) {
+    if ($null -eq $before -or $null -eq $after -or $before.state -cne $after.state -or
+        $before.state -cnotin @('idle', 'released', 'partially-released', 'not-released', 'skipped', 'failed')) { return $false }
+    if ($before.assistantUnloaded -cne $after.assistantUnloaded -or
+        $before.cachedModelsReleased -cne $after.cachedModelsReleased) { return $false }
+    if ($before.state -ceq 'idle') {
+        return ($null -eq $before.atUtc -and $null -eq $after.atUtc -and
+            $null -eq $before.assistantUnloaded -and $null -eq $before.cachedModelsReleased)
+    }
+    return (Test-ExactIdleStamp $before.atUtc $after.atUtc)
+}
+
 function Test-PostReleaseVramSample($releaseStamp, [string]$adapterIdentity, [int]$adapterTotal, $before, $gpu, $after) {
     if ($null -eq $before -or $null -eq $after -or $null -eq $gpu -or
         $gpu.identity -cne $adapterIdentity -or $gpu.total -ne $adapterTotal) { return $false }
@@ -179,10 +191,18 @@ try {
         return $eligible[0]
     }
 
+    $baselineAnchor = Read-IdleStatus
     $baseline = @(for ($i = 0; $i -lt 5; $i++) {
-        $snapshot = Read-IdleStatus
-        if ($snapshot.state -cin @('busy', 'armed')) { Complete-Observation 'NOT RUN' 'media-already-active' 2 }
-        Read-Vram
+        $before = Read-IdleStatus
+        if (-not (Test-QuiescentBaselinePair $baselineAnchor $before)) {
+            Complete-Observation 'NOT RUN' 'media-baseline-interrupted' 2
+        }
+        $gpu = Read-Vram
+        $after = Read-IdleStatus
+        if (-not (Test-QuiescentBaselinePair $baselineAnchor $after)) {
+            Complete-Observation 'NOT RUN' 'media-baseline-interrupted' 2
+        }
+        $gpu
         if ($i -lt 4) { Start-Sleep -Seconds 2 }
     })
     $device = $baseline[0].identity
