@@ -70,7 +70,7 @@ public sealed class KnowledgePdfCheckpointRecipeTests
         }
         using var reopened = fixture.Index();
         var checkpoint = reopened.GetOrCreatePdfCheckpoint("source", "synthetic.pdf", "digest", 30, true, recipe, default);
-        Assert.Equal(new KnowledgeIndex.PdfCheckpoint(17, 1, 0), checkpoint);
+        Assert.Equal(new KnowledgeIndex.PdfCheckpoint(17, 1, 15), checkpoint);
         Assert.Equal(1L, fixture.Count("kn_pdf_staging"));
         using var db = fixture.Open();
         using var tx = db.BeginTransaction();
@@ -131,9 +131,76 @@ public sealed class KnowledgePdfCheckpointRecipeTests
         fixture.StagePrefix();
         Assert.Throws<OperationCanceledException>(() => index.GetOrCreatePdfCheckpoint(
             "source", "synthetic.pdf", "digest", 30, true, Recipe(model: "second"), new CancellationToken(true)));
-        Assert.Equal(new KnowledgeIndex.PdfCheckpoint(17, 1, 0),
+        Assert.Equal(new KnowledgeIndex.PdfCheckpoint(17, 1, 15),
             index.GetOrCreatePdfCheckpoint("source", "synthetic.pdf", "digest", 30, true, original, default));
         Assert.Equal(1L, fixture.Count("kn_pdf_staging"));
+        Assert.Equal(1L, fixture.Count("kn_files"));
+    }
+
+    [Theory]
+    [InlineData("DELETE FROM kn_pdf_staging;")]
+    [InlineData("UPDATE kn_pdf_staging SET ord=1;")]
+    [InlineData("UPDATE kn_pdf_staging SET page=17;")]
+    [InlineData("UPDATE kn_pdf_staging SET page=0;")]
+    [InlineData("UPDATE kn_pdf_progress SET next_page=18;")]
+    [InlineData("UPDATE kn_pdf_progress SET next_page=32;")]
+    [InlineData("UPDATE kn_pdf_progress SET empty_pages=0;")]
+    [InlineData("UPDATE kn_pdf_progress SET empty_pages=17;")]
+    [InlineData("UPDATE kn_pdf_progress SET next_ord=4294967297;")]
+    public void Same_recipe_with_an_incomplete_prefix_restarts_only_private_staging(string brokenState)
+    {
+        using var fixture = new Fixture();
+        string recipe = Recipe();
+        using (var first = fixture.Index())
+        {
+            _ = first.GetOrCreatePdfCheckpoint("source", "synthetic.pdf", "digest", 30, true, recipe, default);
+            fixture.StagePrefix();
+            fixture.Exec(brokenState);
+        }
+        using var index = fixture.Index();
+        Assert.Equal(new KnowledgeIndex.PdfCheckpoint(1, 0, 0),
+            index.GetOrCreatePdfCheckpoint("source", "synthetic.pdf", "digest", 30, true, recipe, default));
+        Assert.Equal(0L, fixture.Count("kn_pdf_staging"));
+        Assert.Equal(1L, fixture.Count("kn_files"));
+    }
+
+    [Fact]
+    public void Rewriting_a_staged_page_inside_the_valid_range_cannot_double_count_coverage()
+    {
+        using var fixture = new Fixture();
+        string recipe = Recipe();
+        using (var first = fixture.Index())
+        {
+            _ = first.GetOrCreatePdfCheckpoint("source", "synthetic.pdf", "digest", 30, true, recipe, default);
+            fixture.StagePrefix();
+            fixture.Exec(@"UPDATE kn_pdf_progress SET next_ord=2,empty_pages=14;
+INSERT INTO kn_pdf_staging(source_id,path,ord,text,page,char_offset)
+VALUES('source','synthetic.pdf',1,'fixture next page',3,0);");
+            Assert.Equal(new KnowledgeIndex.PdfCheckpoint(17, 2, 14),
+                first.GetOrCreatePdfCheckpoint("source", "synthetic.pdf", "digest", 30, true, recipe, default));
+            fixture.Exec("UPDATE kn_pdf_staging SET page=1 WHERE ord=1;");
+        }
+        using var index = fixture.Index();
+        Assert.Equal(new KnowledgeIndex.PdfCheckpoint(1, 0, 0),
+            index.GetOrCreatePdfCheckpoint("source", "synthetic.pdf", "digest", 30, true, recipe, default));
+        Assert.Equal(0L, fixture.Count("kn_pdf_staging"));
+        Assert.Equal(1L, fixture.Count("kn_files"));
+    }
+
+    [Fact]
+    public void Valid_blank_pages_prefix_resumes_even_without_staged_passages()
+    {
+        using var fixture = new Fixture();
+        string recipe = Recipe();
+        using (var first = fixture.Index())
+        {
+            _ = first.GetOrCreatePdfCheckpoint("source", "synthetic.pdf", "digest", 30, true, recipe, default);
+            fixture.Exec("UPDATE kn_pdf_progress SET next_page=17,empty_pages=16;");
+        }
+        using var index = fixture.Index();
+        Assert.Equal(new KnowledgeIndex.PdfCheckpoint(17, 0, 16),
+            index.GetOrCreatePdfCheckpoint("source", "synthetic.pdf", "digest", 30, true, recipe, default));
+        Assert.Equal(0L, fixture.Count("kn_pdf_staging"));
         Assert.Equal(1L, fixture.Count("kn_files"));
     }
 
@@ -161,7 +228,7 @@ VALUES('source','synthetic.pdf','synthetic.pdf',3,0,'older','Structured','2000-0
             return c;
         }
 
-        internal void StagePrefix() => Exec(@"UPDATE kn_pdf_progress SET next_page=17,next_ord=1;
+        internal void StagePrefix() => Exec(@"UPDATE kn_pdf_progress SET next_page=17,next_ord=1,empty_pages=15;
 INSERT INTO kn_pdf_staging(source_id,path,ord,text,page,char_offset)
 VALUES('source','synthetic.pdf',0,'fixture prefix',1,0);");
 

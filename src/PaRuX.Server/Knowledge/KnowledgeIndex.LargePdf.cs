@@ -156,6 +156,7 @@ WHERE source_id=$s AND path=$p;";
             int stillBlank = blankPages.Count;
             if (ocr != null && blankPages.Count > 0)
             {
+                int firstOcrPassage = pending.Count;
                 try
                 {
                     IReadOnlyList<OcrPageResult> recognized = ocr.RecognizePdfPages(
@@ -182,6 +183,7 @@ WHERE source_id=$s AND path=$p;";
                     // The index must never invent OCR content or report a page
                     // as covered if Windows OCR crashed or timed out. Every
                     // affected page contributes to the documented gap count.
+                    pending.RemoveRange(firstOcrPassage, pending.Count - firstOcrPassage);
                     stillBlank = blankPages.Count;
                 }
             }
@@ -295,6 +297,9 @@ WHERE source_id=$s AND path=$p;";
             using SqliteTransaction tx = db.BeginTransaction();
             if (!PdfCheckpointIsCurrent(db, tx, sourceId, path, hash, totalPages, ocrMode, recipe, state))
                 throw PdfRecipeChanged();
+            if (state.NextPage - 1 != totalPages
+                || !PdfStagingPrefixIsComplete(db, tx, sourceId, path, totalPages, state, ct))
+                throw new InvalidDataException("Large PDF staging prefix was incomplete; retry indexing this file.");
             // This single commit keeps old content searchable until the complete
             // replacement (chunks AND FTS) is durable.
             if (existingId.HasValue)

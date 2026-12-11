@@ -1,3 +1,8 @@
+## 2026-12-11 -- Refuse incomplete large-PDF recovery prefixes
+
+Large PDF indexing checks contiguous passage ordinals and exact text-plus-blank page counts when reopening a private checkpoint and again before replacing the published index. Damaged staging restarts the same file only; it does not delete the previous searchable version. A failed OCR batch discards only its provisional OCR passages, preserving the embedded text and consistent blank counts.
+All 17 directly compiled SQLite cases passed (ten additional corruption/valid blank scenarios; 7/17 on the prior code). Three C# syntax checks and seven directly compiled plan contracts passed. Native Windows OCR and complete PDF replacement in a live index: NOT RUN.
+
 ## 2026-12-11 -- Measure the downside of the exact generated STL in Chat
 
 The interactive STL preview uses the existing verified file receipt to show a read-only sum of downward projections near Z=0. All three vertices must be in band; raised or below-plane meshes with a minimum Z outside the band cannot produce a positive receipt. The measurement uses the full triangle table, not just displayed edges, and is not an area union, adhesion, or printability judgment. There is no model request, file mutation, or change to meshing limits.

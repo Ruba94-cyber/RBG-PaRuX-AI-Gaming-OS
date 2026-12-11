@@ -56,18 +56,22 @@ FROM kn_pdf_progress WHERE source_id=$s AND path=$p;";
                     previousTotal = cursor.GetInt32(1);
                     previousOcr = cursor.GetInt32(5) != 0;
                     previousRecipe = cursor.IsDBNull(6) ? null : cursor.GetString(6);
-                    checkpoint = new PdfCheckpoint(cursor.GetInt32(2), cursor.GetInt32(3), cursor.GetInt32(4));
+                    long nextPage = cursor.GetInt64(2), nextOrdinal = cursor.GetInt64(3), emptyPages = cursor.GetInt64(4);
+                    if (nextPage is >= 1 and <= int.MaxValue && nextOrdinal is >= 0 and <= int.MaxValue
+                        && emptyPages is >= 0 and <= int.MaxValue)
+                        checkpoint = new PdfCheckpoint((int)nextPage, (int)nextOrdinal, (int)emptyPages);
                 }
             }
             if (checkpoint != null && previousHash == hash && previousTotal == pages
-                && previousOcr == ocrMode && string.Equals(previousRecipe, recipe, StringComparison.Ordinal))
+                && previousOcr == ocrMode && string.Equals(previousRecipe, recipe, StringComparison.Ordinal)
+                && PdfStagingPrefixIsComplete(db, tx, sourceId, path, pages, checkpoint, ct))
             {
                 ct.ThrowIfCancellationRequested();
                 tx.Commit();
                 return checkpoint;
             }
-            // A changed PDF invalidates staged bytes, never the previously
-            // published version in kn_files.
+            // A changed PDF or unproven staged prefix invalidates private staging,
+            // never the previously published version in kn_files.
             ExecPdf(db, tx, "DELETE FROM kn_pdf_staging WHERE source_id=$s AND path=$p;", sourceId, path);
             ExecPdf(db, tx, "DELETE FROM kn_pdf_progress WHERE source_id=$s AND path=$p;", sourceId, path);
             using var create = db.CreateCommand();
@@ -86,6 +90,32 @@ VALUES($s,$p,$h,$n,1,0,0,$ocr,$recipe);";
             tx.Commit();
             return new PdfCheckpoint(1, 0, 0);
         }
+    }
+
+    // Check once at warm reopen and once at final promotion, not at every batch.
+    // The staging primary key makes 0..N-1 plus count N proof of contiguous ordinals.
+    // The distinct staged pages and recorded blank pages must account for the entire prefix.
+    private static bool PdfStagingPrefixIsComplete(SqliteConnection db, SqliteTransaction tx,
+        string sourceId, string path, int totalPages, PdfCheckpoint checkpoint, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (checkpoint.NextPage < 1 || checkpoint.NextPage - 1 > totalPages || checkpoint.NextOrdinal < 0
+            || checkpoint.EmptyPages < 0 || checkpoint.EmptyPages >= checkpoint.NextPage)
+            return false;
+        using var check = db.CreateCommand();
+        check.Transaction = tx;
+        check.CommandText = @"SELECT COUNT(*),MIN(ord),MAX(ord),MIN(page),MAX(page),COUNT(DISTINCT page)
+FROM kn_pdf_staging WHERE source_id=$s AND path=$p;";
+        check.Parameters.AddWithValue("$s", sourceId);
+        check.Parameters.AddWithValue("$p", path);
+        using var cursor = check.ExecuteReader();
+        if (!cursor.Read()) return false;
+        ct.ThrowIfCancellationRequested();
+        if (cursor.GetInt64(0) != checkpoint.NextOrdinal
+            || cursor.GetInt64(5) != checkpoint.NextPage - 1 - checkpoint.EmptyPages) return false;
+        return checkpoint.NextOrdinal == 0 || cursor.GetInt64(1) == 0
+            && cursor.GetInt64(2) == checkpoint.NextOrdinal - 1
+            && cursor.GetInt64(3) >= 1 && cursor.GetInt64(4) < checkpoint.NextPage;
     }
 
     internal static bool PdfCheckpointIsCurrent(SqliteConnection db, SqliteTransaction tx,
