@@ -71,14 +71,17 @@ internal static class BackupImportResponsePolicy
     {
         if (path is not { Length: > 0 }) return null;
         string name = path[(path.LastIndexOfAny(new[] { '/', '\\' }) + 1)..];
-        const string prefix = "pre-restore-", suffix = "Z.zip", timestamp = "yyyyMMddTHHmmssfff";
-        if (!name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith(suffix, StringComparison.Ordinal)
-            || name.Length != prefix.Length + timestamp.Length + suffix.Length
-            || !DateTime.TryParseExact(name.AsSpan(prefix.Length, timestamp.Length), timestamp,
-                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _))
-            return null;
+        return IsCanonicalSnapshotArchiveName(name) ? new SnapshotReceipt(name, stores) : null;
+    }
 
-        return new SnapshotReceipt(name, stores);
+    internal static bool IsCanonicalSnapshotArchiveName(string? name)
+    {
+        const string prefix = "pre-restore-", suffix = "Z.zip", timestamp = "yyyyMMddTHHmmssfff";
+        return name is not null && name.StartsWith(prefix, StringComparison.Ordinal)
+            && name.EndsWith(suffix, StringComparison.Ordinal)
+            && name.Length == prefix.Length + timestamp.Length + suffix.Length
+            && DateTime.TryParseExact(name.AsSpan(prefix.Length, timestamp.Length), timestamp,
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _);
     }
 
     private static IReadOnlyList<string>? ReadSnapshotStoreLabels(JsonElement root)

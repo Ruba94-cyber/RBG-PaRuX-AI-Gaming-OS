@@ -148,6 +148,28 @@ namespace PaRuX.Services
             };
         }
 
+        internal static BackupDialogDecision RestoreUnconfirmed(bool italian) => new(
+            Title: italian ? "Ripristino non confermato" : "Restore unconfirmed",
+            Body: italian
+                ? "PaRuX non ha ricevuto conferma del ripristino. I dati potrebbero essere già cambiati. Non reimportare il backup prima di aver controllato i dati attuali e le copie di sicurezza."
+                : "PaRuX did not receive confirmation of the restore. Your data may already have changed. Do not re-import the backup before checking the current data and safety snapshots.",
+            PrimaryButtonText: "OK",
+            SecondaryButtonText: null,
+            IsPrimaryDestructive: false);
+
+        internal static BackupDialogDecision PresentServerFailure(BackupRestoreServerFailureException failure, bool italian)
+        {
+            if (failure.ErrorEnvelope is not { } envelope) return RestoreUnconfirmed(italian);
+            // Reuse the legacy Core JSON rollback grammar. An HTTP 5xx alone
+            // neither proves rollback nor grants authority to resend.
+            string message = "Backup import failed (500): " + envelope;
+            RollbackOutcome outcome = ClassifyRollback(message, out string? archive);
+            return (outcome is RollbackOutcome.Complete or RollbackOutcome.Partial or RollbackOutcome.Failed)
+                && BackupImportResponsePolicy.IsCanonicalSnapshotArchiveName(archive)
+                ? PresentRollbackOutcome(outcome, archive)
+                : RestoreUnconfirmed(italian);
+        }
+
         public static BackupDialogDecision ForRestoreSucceeded(BackupContents? restored = null) =>
             RestoreSucceeded(restored);
 
@@ -292,8 +314,9 @@ namespace PaRuX.Services
                 if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
                 foreach (JsonProperty property in document.RootElement.EnumerateObject())
                 {
-                    if (!property.NameEquals("error")) continue;
-                    if (message is not null || property.Value.ValueKind != JsonValueKind.String) return false;
+                    if (!string.Equals(property.Name, "error", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!property.NameEquals("error") || message is not null
+                        || property.Value.ValueKind != JsonValueKind.String) return false;
                     message = property.Value.GetString();
                 }
                 return !string.IsNullOrWhiteSpace(message);
@@ -313,7 +336,11 @@ namespace PaRuX.Services
         public static BackupDialogDecision ForRestoreFailure(string? errorMessage)
         {
             RollbackOutcome outcome = ClassifyRollback(errorMessage, out string? archive);
-            if (outcome == RollbackOutcome.None) return RestoreFailed(errorMessage);
+            return outcome == RollbackOutcome.None ? RestoreFailed(errorMessage) : PresentRollbackOutcome(outcome, archive);
+        }
+
+        private static BackupDialogDecision PresentRollbackOutcome(RollbackOutcome outcome, string? archive)
+        {
             if (outcome == RollbackOutcome.Complete) return RestoreFailedWithRollback(archive);
 
             BackupDialogDecision decision = outcome switch

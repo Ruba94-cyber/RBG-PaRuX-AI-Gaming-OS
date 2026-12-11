@@ -71,17 +71,61 @@ namespace PaRuX.Services
             request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
             request.Content = new ByteArrayContent(zipBytes);
             request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/zip");
-            using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            if (response.StatusCode == System.Net.HttpStatusCode.Conflict
+            return await SendImportForReceiptAsync(Http, request, ct).ConfigureAwait(false);
+        }
+
+        internal static async Task<BackupImportResponsePolicy.RestoreSuccessEvidence> SendImportForReceiptAsync(
+            HttpMessageInvoker transport, HttpRequestMessage request, CancellationToken ct)
+        {
+            // Cancellation before dispatch is not a lost receipt. Once a send has
+            // started, transport and body-read failures cannot prove no mutation.
+            ct.ThrowIfCancellationRequested();
+            System.Net.HttpStatusCode status;
+            bool success;
+            string body;
+            try
+            {
+                using HttpResponseMessage response = await transport.SendAsync(request, ct).ConfigureAwait(false);
+                status = response.StatusCode;
+                success = response.IsSuccessStatusCode;
+                body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+            {
+                // Transport diagnostics may contain local paths or response data.
+                throw new BackupRestoreUnconfirmedException();
+            }
+
+            if (status == System.Net.HttpStatusCode.Conflict
                 && BackupImportResponsePolicy.ReadIncompleteSnapshot(body) is { } refusal)
                 throw new IncompleteRollbackSnapshotException(refusal.Error, refusal.UnsnapshottableStores);
 
-            if (!response.IsSuccessStatusCode)
-                throw new LocalAiException("Backup import failed (" + (int)response.StatusCode + "): " + body);
+            if (status == System.Net.HttpStatusCode.InternalServerError)
+                throw new BackupRestoreServerFailureException(body);
+            if ((int)status is >= 500 and <= 599)
+                throw new BackupRestoreUnconfirmedException();
 
-            return BackupImportResponsePolicy.ReadSuccessEvidence(body) ?? throw new LocalAiException(
-                "Restore completion could not be confirmed. Review the current data and safety snapshots before retrying.");
+            if (!success)
+                throw new LocalAiException("Backup import failed (" + (int)status + "): " + body);
+
+            return BackupImportResponsePolicy.ReadSuccessEvidence(body) ?? throw new BackupRestoreUnconfirmedException();
+        }
+    }
+
+    /// <summary>The request may have reached Core, but completion was not confirmed.</summary>
+    internal sealed class BackupRestoreUnconfirmedException : LocalAiException
+    {
+        internal BackupRestoreUnconfirmedException() : base("Restore completion could not be confirmed.") { }
+    }
+
+    /// <summary>Core returned a server error, which may contain a reported rollback outcome.</summary>
+    internal sealed class BackupRestoreServerFailureException : LocalAiException
+    {
+        internal string? ErrorEnvelope { get; }
+
+        internal BackupRestoreServerFailureException(string envelope) : base("Core did not confirm the restore.")
+        {
+            ErrorEnvelope = envelope.Length <= 32_768 ? envelope : null;
         }
     }
 

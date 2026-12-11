@@ -1,3 +1,8 @@
+## 2026-12-11 -- Treat missing backup restore receipts as unconfirmed
+
+Windows Settings distinguishes an interrupted send or unreadable completion receipt from a known failure. It instructs the owner to check current data and safety snapshots before retrying and does not claim that a snapshot exists. A recognized rollback, exact incomplete-snapshot refusal and verified completion retain their separate paths. No second request is sent automatically.
+Fifty-three directly compiled response parser, presenter and synthetic HTTP transport checks and seven directly compiled plan contracts passed. Actual Core restore and rollback, Windows Settings and native filesystem effects: NOT RUN.
+
 ## 2026-12-11 -- Explain the exact saved Goal Mode draft failure
 
 Checking a settled Windows run now distinguishes insufficient eligible evidence, unusable local model output and a rejected evidence format. Only validated approved sources from the exact failed run may remain visible. Missing or contradictory receipts still show generic failure, never a draft. No host, retry, scheduling, Stop/Resume or publishing behavior changed.

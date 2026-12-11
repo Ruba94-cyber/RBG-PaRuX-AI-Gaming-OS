@@ -1431,6 +1431,17 @@ namespace PaRuX.Views
                 }
 
             }
+            catch (LocalAiException ex) when (ex is BackupRestoreUnconfirmedException or BackupRestoreServerFailureException)
+            {
+                Log.Write("No successful backup restore receipt: " + ex.GetType().Name);
+                if (!IsCurrent()) return;
+                var outcome = ex is BackupRestoreServerFailureException serverFailure
+                    ? BackupRestoreDecisionPresenter.PresentServerFailure(serverFailure, UiText.IsItalian)
+                    : BackupRestoreDecisionPresenter.RestoreUnconfirmed(UiText.IsItalian);
+                ShowBackupStatus(outcome.Body);
+                await ShowBackupDialogAsync(outcome);
+                return;
+            }
             catch (Exception ex)
             {
                 Log.Write("ImportBackup failed: " + ex.Message);
