@@ -141,6 +141,30 @@ internal static class ChatImageCropGeometry
         }
     }
 
+    // Use oriented source pixels, not the downsampled surface. Preserve every
+    // nonzero alpha value, including the faint edge of antialiased artwork.
+    internal static ChatImageCropBounds? TrimTransparentMargins(ReadOnlySpan<byte> pixels, int width, int height)
+    {
+        if (!IsSupportedSize(width, height) || pixels.Length != width * height * 4) return null;
+        int left = width, right = -1, top = height, bottom = -1;
+        for (int y = 0; y < height; y++)
+        {
+            ReadOnlySpan<byte> row = pixels.Slice(y * width * 4, width * 4);
+            int first = 0;
+            while (first < width && row[first * 4 + 3] == 0) first++;
+            if (first == width) continue;
+            int last = width - 1;
+            while (last > first && row[last * 4 + 3] == 0) last--;
+            if (top == height) top = y;
+            bottom = y;
+            left = Math.Min(left, first);
+            right = Math.Max(right, last);
+        }
+
+        if (right < 0 || (left == 0 && top == 0 && right == width - 1 && bottom == height - 1)) return null;
+        return new(left, top, right - left + 1, bottom - top + 1);
+    }
+
     internal static byte[] CopyBgra(byte[] pixels, int width, int height, ChatImageCropBounds area)
     {
         if (!IsInside(width, height, area) || pixels.Length != width * height * 4)

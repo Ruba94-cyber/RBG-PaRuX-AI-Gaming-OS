@@ -15,14 +15,15 @@ public sealed partial class ChatSession
         && owner.Messages.Any(message => message.Attachments?.Any(attachment => ReferenceEquals(attachment, source)) == true);
 
     internal Task<bool> SaveImageCropAsync(Conversation owner, ChatAttachment source, string selectedPath,
-        byte[] png, ChatImageCropBounds area, bool regionEdit = false) => SaveChatImageCopyAsync(
+        byte[] png, ChatImageCropBounds area, bool regionEdit = false, bool requireGamingIdle = false,
+        CancellationToken ct = default) => SaveChatImageCopyAsync(
             owner, source, selectedPath, png, regionEdit ? "region-" : "crop-",
             regionEdit
                 ? T("Locally edited copy. Only the selected area was replaced.",
                     "Copia modificata in locale. È stata sostituita soltanto l’area selezionata.")
                 : T($"Cropped copy: {area.Width} × {area.Height} px. The original is unchanged.",
                     $"Copia ritagliata: {area.Width} × {area.Height} px. L’originale è invariato."),
-            regionEdit, CancellationToken.None);
+            regionEdit || requireGamingIdle, ct);
 
     internal Task<bool> SavePaddedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, int width, int height, CancellationToken ct) =>

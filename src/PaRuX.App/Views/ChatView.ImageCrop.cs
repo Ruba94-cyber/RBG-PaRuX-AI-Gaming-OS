@@ -30,6 +30,8 @@ public sealed partial class ChatView
         if (session.IsBusy || !session.CanEditChatMedia(owner, source) || !IsChatCropSource(source) || XamlRoot is not { } root) return;
         string selectedPath = source.LocalPath;
         using var coverScope = opaqueCover ? new ImageTransformScope(this, root, session, owner, source, selectedPath) : null;
+        using var trimScope = !opaqueCover && source.MediaType == "image/png"
+            ? new ImageTransformScope(this, root, session, owner, source, selectedPath) : null;
         try
         {
             if (coverScope is not null && !coverScope.IsCurrent()) return;
@@ -67,6 +69,15 @@ public sealed partial class ChatView
             byte[] original = provider.DetachPixelData();
             if (original.Length != width * height * 4 || !CanEditSelection())
                 return;
+
+            ChatImageCropBounds? trimArea = null;
+            if (trimScope is not null && trimScope.IsCurrent() && decoder.DecoderInformation.CodecId == BitmapDecoder.PngDecoderId)
+            {
+                // A failed/revoked preset does not remove existing manual crop controls.
+                trimArea = await Task.Run(() => ChatImageCropGeometry.TrimTransparentMargins(original, width, height));
+                if (!CanEditSelection()) return;
+                if (!trimScope.IsCurrent()) trimArea = null;
+            }
 
             double factor = Math.Min(1, Math.Min(
                 (double)ChatImageCropGeometry.MaximumPreviewWidth / width,
@@ -152,6 +163,19 @@ public sealed partial class ChatView
                 content.Children.Add(presetHeading);
                 content.Children.Add(ArrangeImageViewerCommands(3, presets[0].Button, presets[1].Button, presets[2].Button));
             }
+            Button? trimMargins = null;
+            if (trimArea.HasValue)
+            {
+                trimMargins = new Button
+                {
+                    Content = T("Select nontransparent area", "Seleziona area non trasparente")
+                };
+                AutomationProperties.SetAutomationId(trimMargins, "Chat_ImageCrop_TrimTransparentMargins");
+                AutomationProperties.SetHelpText(trimMargins,
+                    T("Select the smallest rectangle that keeps all pixels with nonzero opacity. Nothing is saved yet.",
+                        "Seleziona il rettangolo più piccolo che comprende tutti i pixel con opacità non nulla. Non viene ancora salvato nulla."));
+                content.Children.Add(trimMargins);
+            }
             var customAspect = new TextBox
             {
                 Header = T("Custom aspect ratio", "Proporzioni personalizzate"),
@@ -207,6 +231,15 @@ public sealed partial class ChatView
                     Select(ReadFields());
                 };
             }
+            bool usedTrimPreset = false;
+            if (trimMargins is not null && trimArea is { } contentArea)
+                trimMargins.Click += (_, _) =>
+                {
+                    if (pointerId.HasValue || !CanMoveSelection() || trimScope?.IsCurrent() != true) return;
+                    usedTrimPreset = true;
+                    SetFields(contentArea);
+                    Select(ReadFields());
+                };
             customAspect.TextChanged += (_, _) => RefreshCustomAspect();
             applyAspect.Click += (_, _) =>
             {
@@ -315,7 +348,8 @@ public sealed partial class ChatView
             ChatImageCropBounds? reviewed = lasso.IsChecked == true && reviewedLasso is not null
                 ? ChatImageRegionPixels.LassoBounds(width, height, reviewedLasso) : ReadFields();
             if (pointerId.HasValue || reviewed is not { } area
-                || (lasso.IsChecked == true && reviewedLasso is null) || !CanEditSelection()) return;
+                || (lasso.IsChecked == true && reviewedLasso is null) || !CanEditSelection()
+                || (usedTrimPreset && trimScope?.IsCurrent() != true)) return;
             if (coverScope is not null)
             {
                 if (choice == ContentDialogResult.Primary && coverScope.IsCurrent())
@@ -337,7 +371,9 @@ public sealed partial class ChatView
                     (uint)area.Width, (uint)area.Height, 96, 96, crop);
                 await encoder.FlushAsync();
             }
-            if (!await session.SaveImageCropAsync(owner, source, selectedPath, output.ToArray(), area))
+            if (usedTrimPreset && trimScope?.IsCurrent() != true) return;
+            if (!await session.SaveImageCropAsync(owner, source, selectedPath, output.ToArray(), area,
+                requireGamingIdle: usedTrimPreset, ct: usedTrimPreset ? trimScope!.Token : default))
                 ShowTransientStatus(T("The crop was not added to this chat.", "Il ritaglio non è stato aggiunto alla chat."));
 
             Point Clamp(Point point) => new(Math.Clamp(point.X, 0, previewWidth), Math.Clamp(point.Y, 0, previewHeight));
@@ -466,6 +502,8 @@ public sealed partial class ChatView
                 foreach (var (button, presetArea) in presets)
                     button.IsEnabled = presetArea.HasValue && !pointerId.HasValue && !useOval && !useLasso;
                 RefreshCustomAspect();
+                if (trimMargins is not null)
+                    trimMargins.IsEnabled = !pointerId.HasValue && customAspect.IsEnabled && trimScope?.IsCurrent() == true;
                 // Keep the checked state while its own pointer move is active.
                 moveSelection.IsEnabled = area.HasValue && !useOval && !useLasso
                     && !pointerId.HasValue && !GamingManager.Current.IsActive;
@@ -496,7 +534,8 @@ public sealed partial class ChatView
                 info.Text = FormattableString.Invariant($"{rectangle.Width} × {rectangle.Height} px");
             }
         }
-        catch (OperationCanceledException) when (coverScope?.Token.IsCancellationRequested == true) { }
+        catch (OperationCanceledException) when (coverScope?.Token.IsCancellationRequested == true
+            || trimScope?.Token.IsCancellationRequested == true) { }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {

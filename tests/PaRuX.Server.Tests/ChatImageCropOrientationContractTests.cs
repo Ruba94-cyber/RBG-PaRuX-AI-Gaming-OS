@@ -16,8 +16,13 @@ public sealed class ChatImageCropOrientationContractTests
 
         Assert.Contains("IsSupportedSize((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight)", source);
         Assert.Contains("int width = (int)decoder.OrientedPixelWidth, height = (int)decoder.OrientedPixelHeight;", source);
-        Assert.Contains("ExifOrientationMode.RespectExifOrientation", source);
-        Assert.DoesNotContain("ExifOrientationMode.IgnoreExifOrientation", source);
+        // The source is oriented for display and crop. A separate readback of
+        // a newly encoded PNG intentionally has no source orientation to apply.
+        int sourceDecode = source.IndexOf("var provider = await decoder.GetPixelDataAsync(", StringComparison.Ordinal);
+        int decodedBytes = source.IndexOf("byte[] original = provider.DetachPixelData()", sourceDecode, StringComparison.Ordinal);
+        string decode = source[sourceDecode..decodedBytes];
+        Assert.Contains("ExifOrientationMode.RespectExifOrientation", decode);
+        Assert.DoesNotContain("ExifOrientationMode.IgnoreExifOrientation", decode);
         Assert.Contains("EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area", source);
         Assert.Contains("ChatImageCropGeometry.CopyBgra(original, width, height, area)", source);
     }

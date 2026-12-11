@@ -1,3 +1,8 @@
+## 2026-12-11 -- Select transparent PNG margins in the normal Chat crop tool
+
+The existing attachment viewer's Crop copy dialogue can select the smallest source-pixel rectangle containing all nonzero-alpha pixels of a PNG. It keeps faint fringes and interior transparent pixels, never changes the original, and leaves selection review and refinements in the existing dialogue. An exact owned view and attachment are required for use and explicit copy persistence. No dedicated chat/story control or model operation was added.
+98 direct offline cases passed, including 14 new ones, plus a separate real synthetic PNG decode/crop/re-encode pixel check through the production geometry. Five syntax checks and seven directly compiled plan contracts passed. WinUI, WIC, in-app copy persistence and native end-to-end cropping: NOT RUN.
+
 ## 2026-12-11 -- Keep a working pad when a game-profile source cannot be reopened
 
 With owner-armed forwarding already running, a changed automatic game profile first admits the exact currently selected raw controller. A missing, unreadable or different source preserves the current session and mapping without creating another pad. The successful path uses the same admitted source once; unchanged mappings still avoid reconnecting. This is not a transactional rollback for a later driver or isolation failure, and does not change owner consent, explicit re-arm, Playnite startup or controller configuration authority.
