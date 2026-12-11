@@ -87,10 +87,19 @@ public sealed partial class ChatView
             var exactFiles = new ComboBox { Header = T("File from these matches", "File tra queste corrispondenze") };
             var outline = new Button { Content = T("Show saved file declarations", "Mostra le dichiarazioni salvate del file") };
             var outlineAction = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed, Children = { exactFiles, outline } };
+            var backToMatches = new Button
+            {
+                Content = T("Back to saved matches", "Torna alle corrispondenze salvate"),
+                Visibility = Visibility.Collapsed
+            };
+            (SavedRepoSymbolSearchResult Result, string Query, string SelectedFile)? previousMatches = null;
             string[] matchedPaths = [];
             SavedRepoSymbolSearchResult? visibleResult = null;
             AutomationProperties.SetAutomationId(exactFiles, "Chat_SavedRepoSymbol_ExactFile");
             AutomationProperties.SetAutomationId(outline, "Chat_SavedRepoSymbol_Outline");
+            AutomationProperties.SetAutomationId(backToMatches, "Chat_SavedRepoSymbol_BackToMatches");
+            AutomationProperties.SetHelpText(backToMatches, T("Shows the previous saved matches without a new search.",
+                "Mostra le corrispondenze salvate precedenti senza una nuova ricerca."));
             AutomationProperties.SetAutomationId(input, "Chat_SavedRepoSymbol_Query");
             AutomationProperties.SetAutomationId(search, "Chat_SavedRepoSymbol_Search");
             AutomationProperties.SetAutomationId(status, "Chat_SavedRepoSymbol_Status");
@@ -101,6 +110,7 @@ public sealed partial class ChatView
             AutomationProperties.SetLiveSetting(copyFeedback, AutomationLiveSetting.Polite);
             panel.Children.Add(copyFeedback);
             panel.Children.Add(outlineAction);
+            panel.Children.Add(backToMatches);
             panel.Children.Add(results);
 
             void RetireMatches()
@@ -116,6 +126,8 @@ public sealed partial class ChatView
             {
                 currentRead?.Cancel();
                 currentRead = null;
+                previousMatches = null;
+                backToMatches.Visibility = Visibility.Collapsed;
                 RetireMatches();
                 results.Children.Clear();
                 status.Text = "";
@@ -132,11 +144,35 @@ public sealed partial class ChatView
                     await ReadSavedAsync("", path);
             };
 
+            backToMatches.Click += (_, _) =>
+            {
+                if (!IsCurrent() || currentRead != null || previousMatches is not { } prior
+                    || SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != prior.Query
+                    || SavedRepoSymbolSearchPolicy.RestoreMatchList(prior.Result, key, prior.Query, prior.SelectedFile) is not { } restored)
+                    return;
+                previousMatches = null;
+                backToMatches.Visibility = Visibility.Collapsed;
+                RetireMatches();
+                PublishResult(restored, null, prior.SelectedFile);
+                status.Text = T("Showing previous saved matches. No new search.", "Corrispondenze salvate precedenti. Nessuna nuova ricerca.")
+                    + "\n" + status.Text;
+                exactFiles.Focus(FocusState.Programmatic);
+            };
+
             async Task ReadSavedAsync(string query, string? exactPath)
             {
                 if (!IsCurrent() || currentRead != null || (exactPath is not null
                     && (!matchedPaths.Contains(exactPath, StringComparer.Ordinal) || !SavedRepoSymbolSearchPolicy.IsExactFileOutline(query, exactPath))))
                     return;
+                if (exactPath is not null)
+                {
+                    if (visibleResult is not { } source || SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) is not { } previousQuery
+                        || SavedRepoSymbolSearchPolicy.RestoreMatchList(source, key, previousQuery, exactPath) is null)
+                        return;
+                    previousMatches = (source, previousQuery, exactPath);
+                }
+                else previousMatches = null;
+                backToMatches.Visibility = Visibility.Collapsed;
                 using var read = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 currentRead = read;
                 read.CancelAfter(TimeSpan.FromSeconds(5));
@@ -168,84 +204,7 @@ public sealed partial class ChatView
                         status.Text = Unavailable();
                         return;
                     }
-                    if (exactPath is not null)
-                    {
-                        status.Text = T("Exact indexed file: ", "File esatto nell’indice: ") + exactPath + "\n" +
-                            (response.Status == "not_indexed"
-                                ? T("This file is no longer in the saved index.", "Il file non è più nell’indice salvato.")
-                                : response.Symbols.Count == 0
-                                    ? T("No declarations are saved for this file.", "Non ci sono dichiarazioni salvate per questo file.")
-                                    : response.Truncated
-                                        ? T("First 25 saved declarations by name. Search again to find another symbol.",
-                                            "Prime 25 dichiarazioni salvate ordinate per nome. Cerca di nuovo per trovare un altro simbolo.")
-                                        : T("Saved declarations by name. The file was not opened.",
-                                            "Dichiarazioni salvate ordinate per nome. Il file non è stato aperto."));
-                    }
-                    else
-                    {
-                        status.Text = response.Status == "not_indexed"
-                            ? T("No saved index was found for this repository.", "Nessun indice salvato per questo repository.")
-                            : response.Symbols.Count == 0
-                                ? T("No saved symbol matches.", "Nessun simbolo salvato corrisponde.")
-                                : response.Truncated
-                                    ? T("First 25 matches. Narrow the name to see other results.", "Prime 25 corrispondenze. Cerca un nome più preciso per vedere gli altri risultati.")
-                                    : T("Matches in the saved index.", "Corrispondenze nell’indice salvato.");
-                        matchedPaths = response.Symbols.Select(symbol => symbol.RelativePath).Distinct(StringComparer.Ordinal).ToArray();
-                        if (matchedPaths.Length != 0)
-                        {
-                            exactFiles.ItemsSource = matchedPaths;
-                            exactFiles.SelectedIndex = 0;
-                            outlineAction.Visibility = Visibility.Visible;
-                        }
-                    }
-                    visibleResult = response;
-                    foreach (var symbol in response.Symbols)
-                    {
-                        string location = symbol.RelativePath + (symbol.IndexedLine is int line
-                            ? T($" · indexed line {line}", $" · riga indicizzata {line}") : "");
-                        var row = new StackPanel { Spacing = 3 };
-                        row.Children.Add(new TextBlock
-                        {
-                            Text = symbol.Name + "\n" + location, TextWrapping = TextWrapping.Wrap,
-                            IsTextSelectionEnabled = true
-                        });
-                        if (SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(visibleResult, response, symbol) is not null)
-                        {
-                            string copyLabel = T("Copy indexed location", "Copia posizione indicizzata");
-                            var copy = new Button { Content = copyLabel };
-                            AutomationProperties.SetAutomationId(copy, "Chat_SavedRepoSymbol_CopyIndexedLocation");
-                            AutomationProperties.SetName(copy, copyLabel + ": " + location);
-                            AutomationProperties.SetHelpText(copy, T(
-                                "Copies only the relative path and saved line. The line may be out of date.",
-                                "Copia solo il percorso relativo e la riga salvata. La riga potrebbe non essere aggiornata."));
-                            copy.Click += (_, _) =>
-                            {
-                                if (!IsCurrent() || SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(visibleResult, response, symbol) is not { } exact)
-                                    return;
-                                bool copied;
-                                try
-                                {
-                                    var package = new DataPackage();
-                                    package.SetText(exact);
-                                    copied = Clipboard.SetContentWithOptions(package, new ClipboardContentOptions
-                                    {
-                                        IsAllowedInHistory = false,
-                                        IsRoamable = false
-                                    });
-                                }
-                                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
-                                {
-                                    copied = false;
-                                }
-                                copyFeedback.Text = copied
-                                    ? T("Copied the indexed location. The line may be out of date.",
-                                        "Posizione indicizzata copiata. La riga potrebbe non essere aggiornata.")
-                                    : T("Could not copy the indexed location.", "Impossibile copiare la posizione indicizzata.");
-                            };
-                            row.Children.Add(copy);
-                        }
-                        results.Children.Add(row);
-                    }
+                    PublishResult(response, exactPath);
                 }
                 catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException
                     or JsonException or LocalAiException or InvalidOperationException)
@@ -257,8 +216,95 @@ public sealed partial class ChatView
                     if (ReferenceEquals(currentRead, read))
                     {
                         currentRead = null;
-                        if (IsCurrent()) search.IsEnabled = SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != null;
+                        if (IsCurrent())
+                        {
+                            search.IsEnabled = SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != null;
+                            backToMatches.Visibility = previousMatches is null ? Visibility.Collapsed : Visibility.Visible;
+                        }
                     }
+                }
+            }
+
+            void PublishResult(SavedRepoSymbolSearchResult response, string? exactPath, string? selectedFile = null)
+            {
+                results.Children.Clear();
+                if (exactPath is not null)
+                {
+                    status.Text = T("Exact indexed file: ", "File esatto nell’indice: ") + exactPath + "\n" +
+                        (response.Status == "not_indexed"
+                            ? T("This file is no longer in the saved index.", "Il file non è più nell’indice salvato.")
+                            : response.Symbols.Count == 0
+                                ? T("No declarations are saved for this file.", "Non ci sono dichiarazioni salvate per questo file.")
+                                : response.Truncated
+                                    ? T("First 25 saved declarations by name. Search again to find another symbol.",
+                                        "Prime 25 dichiarazioni salvate ordinate per nome. Cerca di nuovo per trovare un altro simbolo.")
+                                    : T("Saved declarations by name. The file was not opened.",
+                                        "Dichiarazioni salvate ordinate per nome. Il file non è stato aperto."));
+                }
+                else
+                {
+                    status.Text = response.Status == "not_indexed"
+                        ? T("No saved index was found for this repository.", "Nessun indice salvato per questo repository.")
+                        : response.Symbols.Count == 0
+                            ? T("No saved symbol matches.", "Nessun simbolo salvato corrisponde.")
+                            : response.Truncated
+                                ? T("First 25 matches. Narrow the name to see other results.", "Prime 25 corrispondenze. Cerca un nome più preciso per vedere gli altri risultati.")
+                                : T("Matches in the saved index.", "Corrispondenze nell’indice salvato.");
+                    matchedPaths = response.Symbols.Select(symbol => symbol.RelativePath).Distinct(StringComparer.Ordinal).ToArray();
+                    if (matchedPaths.Length != 0)
+                    {
+                        exactFiles.ItemsSource = matchedPaths;
+                        exactFiles.SelectedIndex = selectedFile is null ? 0 : Array.IndexOf(matchedPaths, selectedFile);
+                        outlineAction.Visibility = Visibility.Visible;
+                    }
+                }
+                visibleResult = response;
+                foreach (var symbol in response.Symbols)
+                {
+                    string location = symbol.RelativePath + (symbol.IndexedLine is int line
+                        ? T($" · indexed line {line}", $" · riga indicizzata {line}") : "");
+                    var row = new StackPanel { Spacing = 3 };
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = symbol.Name + "\n" + location, TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true
+                    });
+                    if (SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(visibleResult, response, symbol) is not null)
+                    {
+                        string copyLabel = T("Copy indexed location", "Copia posizione indicizzata");
+                        var copy = new Button { Content = copyLabel };
+                        AutomationProperties.SetAutomationId(copy, "Chat_SavedRepoSymbol_CopyIndexedLocation");
+                        AutomationProperties.SetName(copy, copyLabel + ": " + location);
+                        AutomationProperties.SetHelpText(copy, T(
+                            "Copies only the relative path and saved line. The line may be out of date.",
+                            "Copia solo il percorso relativo e la riga salvata. La riga potrebbe non essere aggiornata."));
+                        copy.Click += (_, _) =>
+                        {
+                            if (!IsCurrent() || SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(visibleResult, response, symbol) is not { } exact)
+                                return;
+                            bool copied;
+                            try
+                            {
+                                var package = new DataPackage();
+                                package.SetText(exact);
+                                copied = Clipboard.SetContentWithOptions(package, new ClipboardContentOptions
+                                {
+                                    IsAllowedInHistory = false,
+                                    IsRoamable = false
+                                });
+                            }
+                            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                            {
+                                copied = false;
+                            }
+                            copyFeedback.Text = copied
+                                ? T("Copied the indexed location. The line may be out of date.",
+                                    "Posizione indicizzata copiata. La riga potrebbe non essere aggiornata.")
+                                : T("Could not copy the indexed location.", "Impossibile copiare la posizione indicizzata.");
+                        };
+                        row.Children.Add(copy);
+                    }
+                    results.Children.Add(row);
                 }
             }
 

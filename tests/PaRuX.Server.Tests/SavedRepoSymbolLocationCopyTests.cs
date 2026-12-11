@@ -84,5 +84,66 @@ public sealed class SavedRepoSymbolLocationCopyTests
         Assert.Equal(path + ":7", SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(visible, visible, row));
     }
 
+    [Fact]
+    public void Returning_to_match_list_reissues_a_new_display_identity()
+    {
+        const string key = "selected";
+        var row = new SavedRepoSymbol("Target", "src/a.cs", 27);
+        var original = new SavedRepoSymbolSearchResult(SavedRepoSymbolSearchPolicy.ScopeTag(key), "indexed", [row], false);
+        var restored = Assert.IsType<SavedRepoSymbolSearchResult>(
+            SavedRepoSymbolSearchPolicy.RestoreMatchList(original, key, "Tar", row.RelativePath));
+        Assert.Equal(original, restored);
+        Assert.NotSame(original, restored);
+        Assert.Null(SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(restored, original, row));
+        Assert.Equal("src/a.cs:27", SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(restored, restored, row));
+    }
+
+    [Theory]
+    [InlineData("other-scope")]
+    [InlineData("other-query")]
+    [InlineData("other-file")]
+    [InlineData("changed-case")]
+    [InlineData("outline")]
+    [InlineData("unavailable")]
+    public void Returning_to_matches_never_uses_an_unconfirmed_scope_or_file(string defect)
+    {
+        const string key = "selected";
+        const string path = "src/a.cs";
+        var result = new SavedRepoSymbolSearchResult(SavedRepoSymbolSearchPolicy.ScopeTag(key),
+            "indexed", [new("Target", path, 27)], false);
+        var input = defect switch
+        {
+            "outline" => result with { FileScope = path },
+            "unavailable" => result with { Status = "unavailable" },
+            _ => result
+        };
+        Assert.Null(SavedRepoSymbolSearchPolicy.RestoreMatchList(input,
+            defect == "other-scope" ? "other" : key,
+            defect == "other-query" ? "foreign" : "Tar",
+            defect == "other-file" ? "src/b.cs" : defect == "changed-case" ? "src/A.cs" : path));
+    }
+
+    [Fact]
+    public void Back_action_retires_on_query_change_and_only_repaints_previous_results()
+    {
+        const string file = "src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, file))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, file));
+        int start = view.IndexOf("backToMatches.Click +=", StringComparison.Ordinal);
+        int end = view.IndexOf("async Task ReadSavedAsync", start, StringComparison.Ordinal);
+        string handler = view[start..end];
+        Assert.Contains("!IsCurrent() || currentRead != null", handler);
+        Assert.Contains("RestoreMatchList(prior.Result, key, prior.Query, prior.SelectedFile)", handler);
+        Assert.Contains("RetireMatches();", handler);
+        Assert.Contains("PublishResult(restored, null, prior.SelectedFile)", handler);
+        Assert.DoesNotContain("Async", handler);
+        Assert.DoesNotContain("RepoIndexClient", handler);
+        int edited = view.IndexOf("input.TextChanged +=", StringComparison.Ordinal);
+        int search = view.IndexOf("search.Click +=", edited, StringComparison.Ordinal);
+        Assert.Contains("previousMatches = null", view[edited..search]);
+    }
+
     private static SavedRepoSymbolSearchResult Result(SavedRepoSymbol row) => new("scope", "indexed", [row], false);
 }

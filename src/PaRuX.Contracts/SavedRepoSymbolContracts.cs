@@ -80,6 +80,12 @@ public static class SavedRepoSymbolSearchPolicy
         return row.RelativePath + ":" + row.IndexedLine.Value.ToString(CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Reissue a previously reviewed match list with a new display identity, without contacting Core.</summary>
+    public static SavedRepoSymbolSearchResult? RestoreMatchList(SavedRepoSymbolSearchResult? captured,
+        string key, string query, string? selectedFile) =>
+        captured is { Status: "indexed" } && IsSafeRelativePath(selectedFile) && ConfirmsResult(captured, key, query)
+        && captured.Symbols.Any(symbol => symbol.RelativePath == selectedFile) ? captured with { } : null;
+
     /// <summary>An outline uses exactly an empty query, so older Core rejects it without a repository search.</summary>
     public static bool IsExactFileOutline(string? query, string? relativePath) =>
         query == "" && IsSafeRelativePath(relativePath);
