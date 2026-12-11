@@ -1,3 +1,8 @@
+## 2026-12-11 -- Export an exact narrated storyboard excerpt in normal Chat
+
+An explicit instruction such as “Export storyboard scenes 2 to 4 with narration” selects only the named contiguous revision range using the existing local assembly pipeline. Its verified clips and attached narration remain scoped before and after bounded reads; selected silent scenes stay silent, and an all-silent selection uses the existing separate silent export. Out-of-range narration is not imported. Whole-story and named single-track omission continue to use their existing paths. Nothing alters original clips or tracks and no Chat button was added.
+51 direct Windows-portable policy, synthetic local clip and source-ordering cases passed, including eight new range cases. Four syntax checks and seven directly compiled plan contracts passed. Native WinUI, actual WAV and MP4 muxing, physical output and playback: NOT RUN.
+
 ## 2026-12-11 -- Move a comic panel within the exact saved Chat draft
 
 Normal Chat recognizes an explicit bounded move such as “Move comic panel 3 to position 1”. It creates a new local text draft with the caption and description moved together, preserving the narrative and the prior revision. Invalid or retired moves cannot fall through to inference, and the same-chat reference and current discussion remain scoped. No fixed chat button, image movement, rendering, or upload was added.

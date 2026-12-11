@@ -205,10 +205,19 @@ internal static class ChatCharacterReferencePolicy
         @"\A(?:export storyboard scenes (?<first>-?[0-9]{1,10}) to (?<last>-?[0-9]{1,10}) without audio|esporta le scene dalla (?<first>-?[0-9]{1,10}) alla (?<last>-?[0-9]{1,10}) dello storyboard senza audio)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex NarratedRangeExportFollowUp = new(
+        @"\A(?:export storyboard scenes (?<first>-?[0-9]{1,10}) to (?<last>-?[0-9]{1,10}) with narration|esporta le scene dalla (?<first>-?[0-9]{1,10}) alla (?<last>-?[0-9]{1,10}) dello storyboard con narrazione)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static string? TryStoryboardMediaFollowUp(string text)
     {
         if (text.Length > 96) return null;
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        Match narratedRange = NarratedRangeExportFollowUp.Match(text);
+        if (narratedRange.Success)
+            return TrySceneNumber(narratedRange.Groups["first"].Value, out int narratedFirst)
+                && TrySceneNumber(narratedRange.Groups["last"].Value, out int narratedLast) && narratedFirst < narratedLast
+                ? FormattableString.Invariant($"assemble-narrated-range {narratedFirst} {narratedLast}") : "invalid";
         Match silentRange = SilentRangeExportFollowUp.Match(text);
         if (silentRange.Success)
             return TrySceneNumber(silentRange.Groups["first"].Value, out int first)
@@ -846,7 +855,7 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, string.Empty, source, other);
             return new("invalid", string.Empty);
         }
-        if (command == "assemble-range")
+        if (command is "assemble-range" or "assemble-narrated-range")
         {
             string[] exact = value.Split(' ');
             return !input.Any(char.IsControl) && exact.Length == 2 && TrySceneNumber(exact[0], out int first)
@@ -1313,12 +1322,17 @@ internal static class ChatCharacterReferencePolicy
     internal sealed record NarrationExportEntry(NarrationTarget Target, ChatMessage? Marker, string? Action,
         StoryNarrationReceipt? Receipt);
 
-    internal static IReadOnlyList<NarrationExportEntry>? CaptureNarrationExport(Conversation chat, Storyboard board)
+    internal static IReadOnlyList<NarrationExportEntry>? CaptureNarrationExport(Conversation chat, Storyboard board,
+        StorySceneRange? exportRange = null)
     {
-        if (chat.IsIncognito || !MatchesRenderStoryboard(chat, board) || board.Scenes.Count == 0) return null;
-        var entries = new List<NarrationExportEntry>(board.Scenes.Count);
-        foreach (var scene in board.Scenes)
+        if (chat.IsIncognito || !MatchesRenderStoryboard(chat, board) || board.Scenes.Count == 0
+            || (exportRange is { } interval && !interval.Fits(board.Scenes.Count))) return null;
+        int first = exportRange?.First ?? 1;
+        int last = exportRange?.Last ?? board.Scenes.Count;
+        var entries = new List<NarrationExportEntry>(last - first + 1);
+        for (int i = first - 1; i < last; i++)
         {
+            Scene scene = board.Scenes[i];
             var target = new NarrationTarget(chat.Id, board.ScopeId!, scene.Id, scene.RevisionId);
             var marker = LatestNarrationMarker(chat, target);
             var action = marker?.CharacterReferenceAction;
@@ -1332,15 +1346,25 @@ internal static class ChatCharacterReferencePolicy
         return entries.Any(entry => entry.Receipt is not null) ? entries.AsReadOnly() : null;
     }
 
-    internal static bool MatchesNarrationExport(Conversation chat, Storyboard board, IReadOnlyList<NarrationExportEntry> frozen)
+    internal static bool MatchesNarrationExport(Conversation chat, Storyboard board, IReadOnlyList<NarrationExportEntry> frozen,
+        StorySceneRange? exportRange = null)
     {
-        if (CaptureNarrationExport(chat, board) is not { } current || current.Count != frozen.Count) return false;
+        if (CaptureNarrationExport(chat, board, exportRange) is not { } current || current.Count != frozen.Count) return false;
         for (int i = 0; i < current.Count; i++)
             if (current[i].Target != frozen[i].Target || current[i].Action != frozen[i].Action
                 || !ReferenceEquals(current[i].Marker, frozen[i].Marker)
                 || !ReferenceEquals(current[i].Receipt, frozen[i].Receipt))
                 return false;
         return true;
+    }
+
+    internal static bool MatchesNarratedClipOrder(Storyboard board, IEnumerable<string> revisionIds,
+        StorySceneRange? exportRange)
+    {
+        if (exportRange is { } interval && !interval.Fits(board.Scenes.Count)) return false;
+        int start = (exportRange?.First ?? 1) - 1;
+        int end = exportRange?.Last ?? board.Scenes.Count;
+        return board.Scenes.Skip(start).Take(end - start).Select(scene => scene.RevisionId).SequenceEqual(revisionIds);
     }
 
     /// <summary>One existing exact track omitted from this output only, not detached or reclassified as missing.</summary>

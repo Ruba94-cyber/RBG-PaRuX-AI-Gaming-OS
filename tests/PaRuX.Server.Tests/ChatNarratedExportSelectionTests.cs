@@ -42,6 +42,55 @@ public sealed class ChatNarratedExportSelectionTests
         string action = ChatCharacterReferencePolicy.StoryNarration) =>
         Add(chat, action, "Fixture narration", board.ScopeId, board.Scenes[i].RevisionId, receipt);
 
+    [Theory]
+    [InlineData("Export storyboard scenes 2 to 4 with narration.")]
+    [InlineData("Esporta le scene dalla 2 alla 4 dello storyboard con narrazione")]
+    [InlineData("/character story assemble-narrated-range 2 4")]
+    public void Bilingual_narrated_range_has_an_exact_local_command(string input)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, hasPin: true);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        Assert.Equal(("assemble-narrated-range", 2, 4), (command.Operation, command.Number, command.Destination));
+    }
+
+    [Theory]
+    [InlineData("assemble-narrated-range 1 1")]
+    [InlineData("assemble-narrated-range 4 2")]
+    [InlineData("assemble-narrated-range 1 13")]
+    [InlineData("assemble-narrated-range 1 3 except 2")]
+    public void Ambiguous_or_invalid_ranges_cannot_export(string command) =>
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand(command).Operation);
+
+    [Fact]
+    public void Narrated_excerpt_ignores_outside_tracks_but_retires_changed_inside_markers()
+    {
+        var (chat, _) = Story();
+        Add(chat, ChatCharacterReferencePolicy.StoryScene, "Third | Noon | Rest");
+        Add(chat, ChatCharacterReferencePolicy.StoryScene, "Fourth | Dusk | Return");
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        Set(chat, board, 0, null); // An incomplete association outside the chosen interval.
+        Set(chat, board, 3, Receipt()); // An attached outside track does not license a silent excerpt.
+        var range = new ChatCharacterReferencePolicy.StorySceneRange(2, 3);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationExport(chat, board, range));
+        var inside = Set(chat, board, 1, Receipt());
+        var frozen = ChatCharacterReferencePolicy.CaptureNarrationExport(chat, board, range)!;
+        Assert.Equal(2, frozen.Count);
+        Assert.Same(inside, frozen[0].Marker);
+        Assert.Null(frozen[1].Receipt);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationExport(chat, board));
+        string[] exact = [board.Scenes[1].RevisionId, board.Scenes[2].RevisionId];
+        Assert.True(ChatCharacterReferencePolicy.MatchesNarratedClipOrder(board, exact, range));
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarratedClipOrder(board, exact.Reverse(), range));
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarratedClipOrder(board, exact, null));
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarratedClipOrder(board, exact, new(3, 5)));
+        Set(chat, board, 3, null, ChatCharacterReferencePolicy.StoryNarrationClear);
+        Assert.True(ChatCharacterReferencePolicy.MatchesNarrationExport(chat, board, frozen, range));
+        inside.CharacterStoryNarration = Receipt();
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarrationExport(chat, board, frozen, range));
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarrationExport(new Conversation(), board, frozen, range));
+    }
+
     [Fact]
     public void One_narrated_scene_with_an_explicitly_silent_scene_is_a_valid_snapshot()
     {
@@ -110,13 +159,16 @@ public sealed class ChatNarratedExportSelectionTests
         string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ChatSession.cs"));
         int begin = view.IndexOf("private async Task CheckCharacterStoryAsync", StringComparison.Ordinal);
         Assert.True(begin >= 0);
-        int freeze = view.IndexOf("CaptureNarrationExport(owner, reviewedBoard)", begin, StringComparison.Ordinal);
+        int freeze = view.IndexOf("CaptureNarrationExport(owner, reviewedBoard, exportRange)", begin, StringComparison.Ordinal);
         int preflight = view.IndexOf("await ChatCharacterReferencePolicy.BuildClipManifestAsync", begin, StringComparison.Ordinal);
-        int guard = view.IndexOf("MatchesNarrationExport(owner, reviewedBoard, reviewedNarration)", begin, StringComparison.Ordinal);
+        int guard = view.IndexOf("MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exportRange)", begin, StringComparison.Ordinal);
         int read = view.IndexOf("await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!", begin, StringComparison.Ordinal);
         int encoder = view.IndexOf("await StoryMediaClient.AssembleNarratedAsync", begin, StringComparison.Ordinal);
         int attach = view.IndexOf("AddCharacterMessage", encoder, StringComparison.Ordinal);
         Assert.True(freeze > begin && preflight > freeze && guard > preflight && read > guard && encoder > read && attach > encoder);
+        Assert.Contains("narrated: true,\n                    exportRange:",
+            view.Replace("\r\n", "\n"));
+        Assert.Contains("reviewedNarration!, cts.Token, omitted, exportRange", view[read..encoder]);
         Assert.Contains("CheckExportSelection();", view[read..encoder]);
         Assert.Contains("CheckExportSelection();", view[encoder..attach]);
         Assert.DoesNotContain("File.Delete", view[encoder..attach]);
@@ -178,7 +230,7 @@ public sealed class ChatNarratedExportSelectionTests
         string session = File.ReadAllText(Path.Combine(services, "ChatSession.cs"));
         Assert.Contains("SelectNarrationOmission(reviewedNarration, omittedNarrationScene)", session);
         Assert.Contains("omittedNarrationScene != 0 && omitted is null", session);
-        Assert.Contains("ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, cts.Token, omitted)", session);
+        Assert.Contains("ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, cts.Token, omitted, exportRange)", session);
         string reading = File.ReadAllText(Path.Combine(services, "ChatSession.StoryNarration.cs"))
             .Split("private async Task<StoryNarratedExportRequest> ReadNarratedStoryExportAsync")[1]
             .Split("private async Task RestoreStoryNarrationAsync")[0];
@@ -186,6 +238,8 @@ public sealed class ChatNarratedExportSelectionTests
         int bytes = reading.IndexOf("await ReadStoryNarrationAsync(marker, ct)", StringComparison.Ordinal);
         Assert.True(select >= 0 && bytes > select);
         Assert.Contains("omissions != (omitted is null ? 0 : 1)", reading);
+        Assert.Contains("exportRange.HasValue && omitted is not null", reading);
+        Assert.Contains("MatchesNarratedClipOrder(board, selection.Clips.Select(clip => clip.RevisionId), exportRange)", reading);
     }
 
 }

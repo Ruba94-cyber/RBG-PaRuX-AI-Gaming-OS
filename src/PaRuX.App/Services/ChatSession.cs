@@ -929,6 +929,12 @@ namespace PaRuX.Services
                 await CheckCharacterStoryAsync(assemble: false, narrated: false, sceneNumber: command.Number);
                 return;
             }
+            if (command.Operation == "assemble-narrated-range")
+            {
+                await CheckCharacterStoryAsync(assemble: true, narrated: true,
+                    exportRange: new ChatCharacterReferencePolicy.StorySceneRange(command.Number, command.Destination));
+                return;
+            }
             if (command.Operation == "assemble-range")
             {
                 await CheckCharacterStoryAsync(assemble: true, narrated: false,
@@ -1562,7 +1568,7 @@ namespace PaRuX.Services
             var reviewedScene = sceneNumber != 0 && reviewedBoard is not null
                 ? ChatCharacterReferencePolicy.NumberedScene(reviewedBoard, sceneNumber) : null;
             var reviewedNarration = assemble && narrated && reviewedBoard is not null
-                ? ChatCharacterReferencePolicy.CaptureNarrationExport(owner, reviewedBoard) : null;
+                ? ChatCharacterReferencePolicy.CaptureNarrationExport(owner, reviewedBoard, exportRange) : null;
             var omitted = reviewedNarration is not null && omittedNarrationScene != 0
                 ? ChatCharacterReferencePolicy.SelectNarrationOmission(reviewedNarration, omittedNarrationScene) : null;
             using var cts = new CancellationTokenSource();
@@ -1575,7 +1581,7 @@ namespace PaRuX.Services
             {
                 if (exportRange is { } interval)
                 {
-                    if (!assemble || narrated || sceneNumber != 0 || omittedNarrationScene != 0
+                    if (!assemble || sceneNumber != 0 || omittedNarrationScene != 0
                         || reviewedBoard is null || !interval.Fits(reviewedBoard.Scenes.Count))
                         throw new StoryMediaException("invalid_story_scene_range");
                     if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
@@ -1608,7 +1614,7 @@ namespace PaRuX.Services
                             : ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange);
                         if (!matches) throw new StoryMediaException("story_export_selection_changed");
                         if (reviewedNarration is not null
-                            && !ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration))
+                            && !ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exportRange))
                             throw new StoryMediaException("story_export_narration_changed");
                     }
 
@@ -1620,7 +1626,7 @@ namespace PaRuX.Services
                     if (narrated)
                     {
                         CheckExportSelection();
-                        var input = await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, cts.Token, omitted);
+                        var input = await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, cts.Token, omitted, exportRange);
                         CheckExportSelection();
                         movie = await StoryMediaClient.AssembleNarratedAsync(input, cts.Token);
                     }
@@ -1632,9 +1638,12 @@ namespace PaRuX.Services
                     // A retired result is not attached. Do not unlink by path after losing the reviewed scope.
                     CheckExportSelection();
                     AddCharacterMessage("assistant", ChatCharacterReferencePolicy.StorySummary,
-                        exportRange is { } exported
-                            ? T($"Exported storyboard scenes {exported.First} to {exported.Last} locally without audio. Original clips and narration were kept.",
-                                $"Esportate in locale le scene dalla {exported.First} alla {exported.Last} dello storyboard, senza audio. Clip e narrazione originali restano invariate.")
+                        exportRange is { } exported && narrated
+                            ? T($"Exported storyboard scenes {exported.First} to {exported.Last} locally with their attached narration. Scenes without narration are silent.",
+                                $"Esportate in locale le scene dalla {exported.First} alla {exported.Last} dello storyboard con la narrazione allegata. Le scene senza narrazione sono mute.")
+                            : exportRange is { } silent
+                            ? T($"Exported storyboard scenes {silent.First} to {silent.Last} locally without audio. Original clips and narration were kept.",
+                                $"Esportate in locale le scene dalla {silent.First} alla {silent.Last} dello storyboard, senza audio. Clip e narrazione originali restano invariate.")
                             : omitted is not null
                             ? T($"The local export omits narration from scene {omittedNarrationScene} only. The original scene tracks are unchanged.",
                                 $"L’esportazione locale omette solo la narrazione della scena {omittedNarrationScene}. Le tracce originali restano invariate.")
