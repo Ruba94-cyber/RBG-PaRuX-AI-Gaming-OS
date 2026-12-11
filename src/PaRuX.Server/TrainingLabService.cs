@@ -41,12 +41,14 @@ public sealed class TrainingLabService
     private sealed class Entry
     {
         public readonly object Gate = new();
+        public readonly object PersistenceGate = new();
         public readonly TrainingJobStatus Status;
         public readonly int MaxWallClockMinutes;
         public readonly TrainingJobRequest? Request;
         public readonly string? DatasetSha256;
         public readonly string? RuntimeFingerprint;
         public Process? Process;
+        public bool RunClaimed;
         public readonly RecentOutputBuffer RecentOutput = new();
 
         public Entry(
@@ -838,14 +840,9 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
     public bool Cancel(string id)
     {
         if (!_jobs.TryGetValue(id, out Entry? entry)) return false;
-        lock (entry.Gate)
-        {
-            if (IsTerminal(entry.Status.Status)) return false;
-            entry.Status.Status = "cancelled";
-            entry.Status.Stage = "Cancelled";
-            entry.Status.UpdatedUtc = DateTime.UtcNow;
-            try { entry.Process?.Kill(entireProcessTree: true); } catch { }
-        }
+        if (!TryCancelActiveTraining(entry.Gate, entry.Status, ref entry.Process, out Process? started)) return false;
+        // A concurrent exit/disposal is harmless: the exact process was already stopped.
+        try { started?.Kill(entireProcessTree: true); } catch { }
         TryPersistEntry(entry);
         return true;
     }
@@ -885,6 +882,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
 
             lock (entry.Gate)
             {
+                if (IsTerminal(entry.Status.Status)) continue;
                 entry.Status.Status = "queued";
                 entry.Status.Stage = "Recovery pending";
                 entry.Status.Error = null;
@@ -902,7 +900,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         {
             lock (entry.Gate)
             {
-                if (IsTerminal(entry.Status.Status)) return;
+                if (entry.Status.Status != "queued" || entry.RunClaimed) return;
                 entry.Status.Status = "queued";
                 entry.Status.Stage = "Recovery deferred by Gaming Mode";
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
@@ -913,7 +911,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
 
         lock (entry.Gate)
         {
-            if (IsTerminal(entry.Status.Status)) return;
+            if (entry.Status.Status != "queued" || entry.RunClaimed) return;
         }
 
         try
@@ -925,6 +923,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             {
                 lock (entry.Gate)
                 {
+                    if (entry.Status.Status != "queued" || entry.RunClaimed) return;
                     entry.Status.Status = "completed";
                     entry.Status.Stage = "Completed before Core restart";
                     entry.Status.AdapterPath = adapterPath;
@@ -953,13 +952,8 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
                 throw new InvalidDataException(
                     "The interrupted training job has no complete Trainer checkpoint. PaRuX will not silently restart it from step zero.");
 
-            lock (entry.Gate)
-            {
-                entry.Status.Status = "queued";
-                entry.Status.Stage = "Resuming from " + Path.GetFileName(checkpoint);
-                entry.Status.Error = null;
-                entry.Status.UpdatedUtc = DateTime.UtcNow;
-            }
+            if (!TryQueueTrainingRecovery(entry.Gate, entry.Status, ref entry.RunClaimed, "Resuming from " + Path.GetFileName(checkpoint)))
+                return;
             TryPersistEntry(entry);
             await RunAsync(entry, entry.Request, checkpoint).ConfigureAwait(false);
         }
@@ -967,19 +961,37 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         {
             lock (entry.Gate)
             {
-                if (entry.Status.Status != "cancelled")
-                {
-                    entry.Status.Status = "failed";
-                    entry.Status.Stage = "Recovery failed";
-                    entry.Status.Error = ex.Message;
-                    entry.Status.UpdatedUtc = DateTime.UtcNow;
-                }
+                if (entry.Status.Status != "queued" || entry.RunClaimed) return;
+                entry.Status.Status = "failed";
+                entry.Status.Stage = "Recovery failed";
+                entry.Status.Error = ex.Message;
+                entry.Status.UpdatedUtc = DateTime.UtcNow;
             }
             TryPersistEntry(entry);
         }
     }
 
     private async Task RunAsync(Entry entry, TrainingJobRequest request, string? resumeCheckpoint = null)
+    {
+        if (!TryClaimTrainingRun(entry.Gate, entry.Status, ref entry.RunClaimed)) return;
+        try { await RunClaimedTrainingAsync(entry, request, resumeCheckpoint).ConfigureAwait(false); }
+        catch (Exception ex)
+        {
+            // Only the executor holding the claim may settle unexpected preparation
+            // errors. A late duplicate recovery cannot overwrite this run's state.
+            lock (entry.Gate)
+            {
+                if (IsTerminal(entry.Status.Status)) return;
+                entry.Status.Status = "failed";
+                entry.Status.Stage = resumeCheckpoint == null ? "Training preparation failed" : "Recovery failed";
+                entry.Status.Error = ex.Message;
+                entry.Status.UpdatedUtc = DateTime.UtcNow;
+            }
+            TryPersistEntry(entry);
+        }
+    }
+
+    private async Task RunClaimedTrainingAsync(Entry entry, TrainingJobRequest request, string? resumeCheckpoint)
     {
         WriteTrainScript();
         string configPath = Path.Combine(RuntimeRoot, "run-config-" + entry.Status.Id + ".json");
@@ -994,6 +1006,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         {
             lock (entry.Gate)
             {
+                if (IsTerminal(entry.Status.Status)) return;
                 entry.Status.Status = "failed";
                 entry.Status.Stage = resumeCheckpoint == null ? "Training identity changed before start" : "Recovery identity mismatch";
                 entry.Status.Error = ex.Message;
@@ -1014,6 +1027,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             {
                 lock (entry.Gate)
                 {
+                    if (IsTerminal(entry.Status.Status)) return;
                     entry.Status.Status = "failed";
                     entry.Status.Stage = "Blocked by execution profile resource guard";
                     entry.Status.Error = admission.Message;
@@ -1027,6 +1041,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         {
             lock (entry.Gate)
             {
+                if (IsTerminal(entry.Status.Status)) return;
                 entry.Status.Status = "cancelled";
                 entry.Status.Stage = "Cancelled by Gaming Mode";
                 entry.Status.Error = null;
@@ -1039,6 +1054,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         {
             lock (entry.Gate)
             {
+                if (IsTerminal(entry.Status.Status)) return;
                 entry.Status.Status = "failed";
                 entry.Status.Stage = "Execution Profile resource admission failed";
                 entry.Status.Error = ex.Message;
@@ -1048,6 +1064,10 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             return;
         }
 
+        lock (entry.Gate)
+        {
+            if (IsTerminal(entry.Status.Status)) return;
+        }
         LaunchGpuPlan gpuPlan;
         try
         {
@@ -1059,7 +1079,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         {
             lock (entry.Gate)
             {
-                if (entry.Status.Status != "cancelled")
+                if (!IsTerminal(entry.Status.Status))
                 {
                     entry.Status.Status = "failed";
                     entry.Status.Stage = "Training GPU admission failed";
@@ -1088,6 +1108,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             {
                 lock (entry.Gate)
                 {
+                    if (IsTerminal(entry.Status.Status)) return;
                     entry.Status.Status = "failed";
                     entry.Status.Stage = "KTO physical batch resource admission failed";
                     entry.Status.Error = ex.Message;
@@ -1130,28 +1151,29 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             resume_checkpoint = resumeCheckpoint
         };
         await File.WriteAllTextAsync(configPath, JsonSerializer.Serialize(config)).ConfigureAwait(false);
-        lock (entry.Gate)
-        {
-            entry.Status.Status = "running";
-            entry.Status.Stage = resumeCheckpoint == null
-                ? "Starting " + entry.Status.Method
-                : "Resuming " + entry.Status.Method + " from " + Path.GetFileName(resumeCheckpoint);
-            entry.Status.UpdatedUtc = DateTime.UtcNow;
-        }
-        TryPersistEntry(entry);
-
         ProcessStartInfo psi = BuildTrainingProcessStartInfo(
             VenvPython, RuntimeRoot, TrainScriptPath, configPath,
             gpuPlan.Strategy, gpuPlan.ExplicitDeviceIds, gpuPlan.DeviceCount);
         using var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        lock (entry.Gate) entry.Process = process;
         using var budgetCts = new CancellationTokenSource(TimeSpan.FromMinutes(entry.MaxWallClockMinutes));
         using var executionLink = CancellationTokenSource.CreateLinkedTokenSource(_runtime.GamingCancellationToken, budgetCts.Token);
-        executionLink.Token.Register(() => { try { process.Kill(entireProcessTree: true); } catch { } });
 
         try
         {
-            process.Start();
+            if (!TryStartActiveTraining(entry.Gate, entry.Status, executionLink.Token,
+                () =>
+                {
+                    if (!process.Start()) throw new InvalidOperationException("The training process did not start.");
+                    entry.Process = process;
+                },
+                resumeCheckpoint == null
+                    ? "Starting " + entry.Status.Method
+                    : "Resuming " + entry.Status.Method + " from " + Path.GetFileName(resumeCheckpoint)))
+                return;
+            // Register against an already started process. A Gaming/timeout cancellation
+            // that happened during Start invokes the callback immediately on registration.
+            using var stop = executionLink.Token.Register(() => { try { process.Kill(entireProcessTree: true); } catch { } });
+            TryPersistEntry(entry);
             Task stdoutTask = PumpAsync(process.StandardOutput, entry);
             Task stderrTask = PumpAsync(process.StandardError, entry);
             await process.WaitForExitAsync().ConfigureAwait(false);
@@ -1159,7 +1181,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             bool justCompleted = false;
             lock (entry.Gate)
             {
-                if (entry.Status.Status == "cancelled") { }
+                if (IsTerminal(entry.Status.Status)) { }
                 else if (_runtime.GamingCancellationToken.IsCancellationRequested)
                 {
                     entry.Status.Status = "cancelled";
@@ -1222,6 +1244,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         {
             lock (entry.Gate)
             {
+                if (IsTerminal(entry.Status.Status)) return;
                 if (_runtime.GamingCancellationToken.IsCancellationRequested)
                 {
                     entry.Status.Status = "cancelled";
@@ -1234,7 +1257,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
                     entry.Status.Stage = "Stopped by execution profile budget";
                     entry.Status.Error = $"Training exceeded the active execution profile wall-clock budget of {entry.MaxWallClockMinutes} minute(s).";
                 }
-                else if (entry.Status.Status != "cancelled")
+                else if (!IsTerminal(entry.Status.Status))
                 {
                     entry.Status.Status = "failed";
                     entry.Status.Stage = "Failed";
@@ -1246,8 +1269,73 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         }
         finally
         {
-            lock (entry.Gate) entry.Process = null;
+            ClearExactTrainingProcess(entry.Gate, ref entry.Process, process);
             try { File.Delete(configPath); } catch { }
+        }
+    }
+
+    internal static bool TryClaimTrainingRun(object gate, TrainingJobStatus status, ref bool runClaimed)
+    {
+        lock (gate)
+        {
+            if (status.Status != "queued" || runClaimed) return false;
+            runClaimed = true; // this exact entry has one executor through its lifetime
+            return true;
+        }
+    }
+
+    internal static bool TryQueueTrainingRecovery(object gate, TrainingJobStatus status, ref bool runClaimed, string stage)
+    {
+        lock (gate)
+        {
+            if (status.Status != "queued" || runClaimed) return false;
+            status.Status = "queued";
+            status.Stage = stage;
+            status.Error = null;
+            status.UpdatedUtc = DateTime.UtcNow;
+            return true;
+        }
+    }
+
+    internal static bool TryCancelActiveTraining<T>(object gate, TrainingJobStatus status,
+        ref T? process, out T? started) where T : class
+    {
+        lock (gate)
+        {
+            started = null;
+            if (IsTerminal(status.Status)) return false;
+            status.Status = "cancelled";
+            status.Stage = "Cancelled";
+            status.UpdatedUtc = DateTime.UtcNow;
+            started = process;
+            return true;
+        }
+    }
+
+    internal static bool ClearExactTrainingProcess<T>(object gate, ref T? current, T expected) where T : class
+    {
+        lock (gate)
+        {
+            if (!ReferenceEquals(current, expected)) return false;
+            current = null;
+            return true;
+        }
+    }
+
+    internal static bool TryStartActiveTraining(object gate, TrainingJobStatus status, CancellationToken execution,
+        Action startAndPublish, string stage)
+    {
+        lock (gate)
+        {
+            // The existing owner Cancel also takes this exact lock. It either
+            // wins before dispatch, or can see the already started process.
+            if (status.Status != "queued") return false;
+            execution.ThrowIfCancellationRequested();
+            startAndPublish();
+            status.Status = "running";
+            status.Stage = stage;
+            status.UpdatedUtc = DateTime.UtcNow;
+            return true;
         }
     }
 
@@ -1262,7 +1350,8 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
                 (double? GpuUtilPercent, double? VramMib)? resources = sample.Loss.HasValue ? ReadResources() : null;
                 lock (entry.Gate)
                 {
-                    ApplyMetricSample(entry.Status, sample, resources);
+                    if (!IsTerminal(entry.Status.Status))
+                        ApplyMetricSample(entry.Status, sample, resources);
                 }
                 continue;
             }
@@ -1271,6 +1360,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             {
                 lock (entry.Gate)
                 {
+                    if (IsTerminal(entry.Status.Status)) continue;
                     entry.Status.CurrentStep = Math.Max(entry.Status.CurrentStep, step);
                     entry.Status.UpdatedUtc = DateTime.UtcNow;
                 }
@@ -1418,19 +1508,25 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
 
     private static void TryPersistEntry(Entry entry)
     {
-        try
+        // Serialize snapshot + durable update for this job alone. Without this,
+        // an older queued snapshot can be written after the owner's cancellation.
+        // Callers release Gate before entering this separate persistence lock.
+        lock (entry.PersistenceGate)
         {
-            PersistEntry(entry);
-            if (IsTerminal(entry.Status.Status)) TrainingRunHistoryStore.Save(RuntimeRoot, Snapshot(entry));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
-        {
-            lock (entry.Gate)
+            try
             {
-                string warning = "Training journal update failed: " + ex.Message;
-                entry.Status.Error = string.IsNullOrWhiteSpace(entry.Status.Error)
-                    ? warning
-                    : entry.Status.Error + "\n" + warning;
+                PersistEntry(entry);
+                if (IsTerminal(entry.Status.Status)) TrainingRunHistoryStore.Save(RuntimeRoot, Snapshot(entry));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+            {
+                lock (entry.Gate)
+                {
+                    string warning = "Training journal update failed: " + ex.Message;
+                    entry.Status.Error = string.IsNullOrWhiteSpace(entry.Status.Error)
+                        ? warning
+                        : entry.Status.Error + "\n" + warning;
+                }
             }
         }
     }

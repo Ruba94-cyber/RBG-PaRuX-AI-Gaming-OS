@@ -1,3 +1,8 @@
+## 2026-12-11 -- Protect a cancelled training job from late recovery and duplicate starts
+
+This commit (base `2fb651b`) fences one exact training executor, pending recovery and owner cancellation. A duplicate cannot prepare or clear the active process, and process publication shares the short final exclusion with Cancel. Per-entry durable update attempts are ordered separately from state locking. This does not certify crash recovery across OS process start or enable direct GGUF training.
+Ten focused managed cases with fake process tokens, two source syntax parses and seven plan contracts passed. Actual process, Windows and durable restart behavior: NOT RUN.
+
 ## 2026-12-11 -- Rewrite the complete comic narrative without replacing its panels
 
 This commit (base `3f328df`) adds a natural English/Italian prose-only rewrite with an exact owned parent, bounded revised text and distinct Core acknowledgement. Ordinary draft/discussion/ending protocol remains compatible. Existing art and descriptions are unchanged and might not match the new text. No external provider, actual rendering or silent scope fallback.
