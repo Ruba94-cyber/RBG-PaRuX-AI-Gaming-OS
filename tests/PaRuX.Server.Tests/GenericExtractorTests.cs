@@ -205,11 +205,71 @@ public sealed class GenericExtractorTests : IDisposable
         WriteZip(P("a.ods"), ("content.xml", $"<office:document-content {office}><office:body><office:spreadsheet><table:table table:name=\"Data\"><table:table-row><table:table-cell><text:p>h1</text:p></table:table-cell><table:table-cell><text:p>h2</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated=\"3\"/><table:table-row><table:table-cell><text:p>v1</text:p></table:table-cell><table:table-cell><text:p>v2</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"));
         var ods = StructuredDocumentExtractor.Extract(P("a.ods"));
         Assert.Equal("Data", ods.Segments[0].Position.Sheet);
-        Assert.Equal("A1:B2", ods.Segments[0].Position.CellRange);
+        Assert.Equal("A1:B5", ods.Segments[0].Position.CellRange);
 
         WriteZip(P("a.odp"), ("content.xml", $"<office:document-content {office}><office:body><office:presentation><draw:page draw:name=\"s1\"><text:p>Slide one</text:p></draw:page><draw:page draw:name=\"s2\"><text:p>Slide two</text:p></draw:page></office:presentation></office:body></office:document-content>"));
         var odp = StructuredDocumentExtractor.Extract(P("a.odp"));
         Assert.Equal(new int?[] { 1, 2 }, odp.Segments.Select(s => s.Position.Slide).ToArray());
+    }
+
+    [Fact]
+    public void Ods_repeated_rows_and_columns_survive_in_exact_citation_without_duplicate_text()
+    {
+        const string office = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"";
+        WriteZip(P("runs.ods"), ("content.xml", $"""
+            <office:document-content {office}><office:body><office:spreadsheet>
+            <table:table table:name="Data">
+            <table:table-row table:number-rows-repeated="1000000"/>
+            <table:table-row table:number-rows-repeated="3">
+            <table:table-cell table:number-columns-repeated="3"/>
+            <table:table-cell table:number-columns-repeated="2"><text:p>run value</text:p></table:table-cell>
+            <table:covered-table-cell table:number-columns-repeated="1000"/>
+            </table:table-row>
+            <table:table-row><table:table-cell><text:p>after</text:p></table:table-cell></table:table-row>
+            </table:table></office:spreadsheet></office:body></office:document-content>
+            """));
+
+        var doc = StructuredDocumentExtractor.Extract(P("runs.ods"), new ExtractionLimits(SpreadsheetRowsPerSegment: 1));
+        Assert.False(doc.Truncated);
+        Assert.Equal(new[] { "D1000001:E1000003", "A1000004:A1000004" }, doc.Segments.Select(row => row.Position.CellRange));
+        Assert.Equal(new[] { "run value", "after" }, doc.Segments.Select(row => row.Text));
+    }
+
+    [Fact]
+    public void Ods_repeat_exhaustion_preserves_only_the_admitted_coordinates()
+    {
+        const string office = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"";
+        WriteZip(P("limit.ods"), ("content.xml", $"""
+            <office:document-content {office}><office:body><office:spreadsheet>
+            <table:table table:name="Data">
+            <table:table-row table:number-rows-repeated="5"><table:table-cell><text:p>bounded run</text:p></table:table-cell></table:table-row>
+            <table:table-row><table:table-cell><text:p>outside limit</text:p></table:table-cell></table:table-row>
+            </table:table></office:spreadsheet></office:body></office:document-content>
+            """));
+        var doc = StructuredDocumentExtractor.Extract(P("limit.ods"), new ExtractionLimits(MaxSpreadsheetRows: 2));
+        Assert.True(doc.Truncated);
+        var segment = Assert.Single(doc.Segments);
+        Assert.Equal("A1:A2", segment.Position.CellRange);
+        Assert.Equal("bounded run", segment.Text);
+    }
+
+    [Fact]
+    public void Ods_unrepresentable_repeat_cannot_assign_a_fabricated_position()
+    {
+        const string office = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"";
+        WriteZip(P("bad-repeat.ods"), ("content.xml", $"""
+            <office:document-content {office}><office:body><office:spreadsheet>
+            <table:table table:name="Data">
+            <table:table-row><table:table-cell><text:p>known</text:p></table:table-cell></table:table-row>
+            <table:table-row table:number-rows-repeated="2147483647"/>
+            <table:table-row><table:table-cell><text:p>unknown position</text:p></table:table-cell></table:table-row>
+            </table:table></office:spreadsheet></office:body></office:document-content>
+            """));
+        var doc = StructuredDocumentExtractor.Extract(P("bad-repeat.ods"));
+        Assert.True(doc.Truncated);
+        var segment = Assert.Single(doc.Segments);
+        Assert.Equal("A1:A1", segment.Position.CellRange);
+        Assert.Equal("known", segment.Text);
     }
 
     [Fact]

@@ -250,14 +250,52 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
         var rowCells = new List<string>();
         var sheetBlock = new List<string>();
         string? sheetName = null;
-        int paraDepth = 0, headingLevel = 0, slide = 0, tableDepth = 0, rowNo = 0, blockFirst = 0, blockLast = 0, maxCol = 1, colIndex = 0, rowsSeen = 0;
+        int paraDepth = 0, headingLevel = 0, slide = 0, tableDepth = 0, rowNo = 0, blockFirst = 0, blockLast = 0;
+        int minCol = int.MaxValue, maxCol = 0, rowMinCol = int.MaxValue, rowMaxCol = 0;
+        int colIndex = 0, firstCellColumn = 0, rowRepeat = 1, rowsSeen = 0;
         bool inCell = false, sheetMode = false, headingOpen = false;
 
         void FlushSheet()
         {
             if (sheetBlock.Count == 0) return;
-            sink.Block(string.Join("\n", sheetBlock), sheet: sheetName, cellRange: "A" + blockFirst + ":" + StructuredDocumentExtractor.ColumnName(maxCol) + blockLast);
-            sheetBlock.Clear(); maxCol = 1;
+            sink.Block(string.Join("\n", sheetBlock), sheet: sheetName,
+                cellRange: StructuredDocumentExtractor.ColumnName(minCol) + blockFirst + ":" + StructuredDocumentExtractor.ColumnName(maxCol) + blockLast);
+            sheetBlock.Clear(); minCol = int.MaxValue; maxCol = 0;
+        }
+
+        bool SheetRow()
+        {
+            if (rowRepeat > int.MaxValue - rowNo) return StopSpreadsheetCoordinates();
+            int first = rowNo + 1;
+            rowNo += rowRepeat;
+            if (rowCells.Count == 0) return true;
+            int remaining = Math.Max(0, sink.Limits.MaxSpreadsheetRows - rowsSeen);
+            if (remaining == 0) return StopSpreadsheetCoordinates();
+            int admitted = Math.Min(remaining, rowRepeat);
+            if (sheetBlock.Count == 0) blockFirst = first;
+            blockLast = first + (admitted - 1);
+            minCol = Math.Min(minCol, rowMinCol);
+            maxCol = Math.Max(maxCol, rowMaxCol);
+            // Repeated rows carry one stored value run. Do not inflate text or
+            // memory with copies; the logical extent belongs in the citation.
+            sheetBlock.Add(string.Join("\t", rowCells));
+            rowsSeen += admitted;
+            if (sheetBlock.Count >= sink.Limits.SpreadsheetRowsPerSegment) FlushSheet();
+            return admitted == rowRepeat || StopSpreadsheetCoordinates();
+        }
+
+        bool StopSpreadsheetCoordinates()
+        {
+            sink.Truncated = true;
+            FlushSheet();
+            return false;
+        }
+
+        static bool Repeat(string? raw, out int count)
+        {
+            if (raw is null) { count = 1; return true; }
+            return int.TryParse(raw, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out count) && count > 0;
         }
 
         while (xr.Read() && !sink.Exhausted)
@@ -281,14 +319,33 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                     {
                         if (ln == "table")
                         {
-                            tableDepth++;
-                            if (sheetMode && tableDepth == 1) { sheetName = xr.GetAttribute("name", NsTable) ?? "Sheet"; rowNo = 0; }
+                            if (sheetMode && tableDepth != 0)
+                            { StopSpreadsheetCoordinates(); return; }
+                            if (!empty) tableDepth++;
+                            if (sheetMode && tableDepth == 1 && !empty)
+                            {
+                                sheetName = xr.GetAttribute("name", NsTable) ?? "Sheet";
+                                rowNo = 0;
+                            }
                         }
-                        else if (ln == "table-row") { rowCells.Clear(); colIndex = 0; }
+                        else if (ln == "table-row")
+                        {
+                            rowCells.Clear(); colIndex = 0; rowMinCol = int.MaxValue; rowMaxCol = 0;
+                            if (sheetMode && !Repeat(xr.GetAttribute("number-rows-repeated", NsTable), out rowRepeat))
+                            { StopSpreadsheetCoordinates(); return; }
+                            if (sheetMode && empty && !SheetRow()) return;
+                        }
                         else if (ln == "table-cell" || ln == "covered-table-cell")
                         {
-                            inCell = !empty; cell.Clear(); colIndex++;
-                            if (empty) { /* empty cell: no content */ }
+                            inCell = !empty; cell.Clear();
+                            if (sheetMode)
+                            {
+                                if (!Repeat(xr.GetAttribute("number-columns-repeated", NsTable), out int repeat)
+                                    || repeat > int.MaxValue - colIndex)
+                                { StopSpreadsheetCoordinates(); return; }
+                                firstCellColumn = colIndex + 1;
+                                colIndex += repeat;
+                            }
                         }
                     }
                     else if (ns == NsDraw && ln == "page")
@@ -297,7 +354,7 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                         sink.Section(null);
                         sink.Slide = slide;
                     }
-                    else if (ln == "spreadsheet") sheetMode = true;
+                    else if (ln == "spreadsheet" && ns == "urn:oasis:names:tc:opendocument:xmlns:office:1.0") sheetMode = true;
                     break;
 
                 case XmlNodeType.Text:
@@ -326,24 +383,23 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                         {
                             inCell = false;
                             string v = cell.ToString().Trim();
-                            if (v.Length > 0) { rowCells.Add(v); maxCol = Math.Max(maxCol, colIndex); }
+                            if (v.Length > 0)
+                            {
+                                rowCells.Add(v);
+                                if (sheetMode)
+                                {
+                                    rowMinCol = Math.Min(rowMinCol, firstCellColumn);
+                                    rowMaxCol = Math.Max(rowMaxCol, colIndex);
+                                }
+                            }
                         }
                         else if (xr.LocalName == "table-row")
                         {
-                            rowNo++;
-                            if (rowCells.Count > 0)
+                            if (sheetMode)
                             {
-                                string line = string.Join("\t", rowCells);
-                                if (sheetMode)
-                                {
-                                    if (++rowsSeen > sink.Limits.MaxSpreadsheetRows) { sink.Truncated = true; FlushSheet(); return; }
-                                    if (sheetBlock.Count == 0) blockFirst = rowNo;
-                                    blockLast = rowNo;
-                                    sheetBlock.Add(line);
-                                    if (sheetBlock.Count >= sink.Limits.SpreadsheetRowsPerSegment) FlushSheet();
-                                }
-                                else sink.Line(line);
+                                if (!SheetRow()) return;
                             }
+                            else if (rowCells.Count > 0) sink.Line(string.Join("\t", rowCells));
                         }
                         else if (xr.LocalName == "table") { if (sheetMode) FlushSheet(); tableDepth = Math.Max(0, tableDepth - 1); }
                     }
