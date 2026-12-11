@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 using PaRuX.Contracts;
 using Xunit;
 
@@ -11,7 +13,7 @@ public sealed class QueuedVideoRouteObservationTests
     private static MediaCheckpointEffective Checkpoint() => new("video", "ltxv-t2v-api.json",
         "first.safetensors", true, [], null,
         new(ModelCapabilityIds.VideoGenerate, ScopedRouteMode.Automatic, "first.safetensors", true, null,
-            [], "First facts"), Family.FamilyId);
+            [], "First facts"), Family.FamilyId, LoaderClass: Family.LoaderClass, LoaderInput: Family.LoaderInput);
 
     [Fact]
     public void Equivalent_observations_ignore_explanations_but_keep_the_exact_start_image_template()
@@ -86,6 +88,80 @@ public sealed class QueuedVideoRouteObservationTests
         Assert.Contains("reviewed.RequireSame(QueuedVideoRouteObservation.Observe", generator[..wait]);
         Assert.Contains("RequireCurrentVideoRoute();", generator[wait..prepare]);
         Assert.Contains("RequireCurrentVideoRoute();", generator[prepare..dispatch]);
+    }
+
+    [Theory]
+    [InlineData("first.safetensors", "CheckpointLoaderSimple", true)]
+    [InlineData("other.safetensors", "CheckpointLoaderSimple", false)]
+    [InlineData("FIRST.safetensors", "CheckpointLoaderSimple", false)]
+    [InlineData("first.safetensors", "UNETLoader", false)]
+    [InlineData("first.safetensors", "UnetLoaderGGUF", false)]
+    [InlineData(null, "CheckpointLoaderSimple", false)]
+    public void A_final_graph_must_contain_the_exact_observed_checkpoint_literal(
+        string? file, string loaderClass, bool allowed)
+    {
+        var witness = Capture(Checkpoint());
+        var graph = new JsonObject
+        {
+            ["prompt"] = new JsonObject
+            {
+                [witness.LoaderNode] = new JsonObject
+                {
+                    ["class_type"] = loaderClass,
+                    ["inputs"] = new JsonObject { [witness.LoaderInput] = file }
+                }
+            }
+        };
+        if (allowed)
+            witness.RequireSubmittedCheckpoint(graph);
+        else
+            Assert.Throws<InvalidDataException>(() => witness.RequireSubmittedCheckpoint(graph));
+    }
+
+    [Theory]
+    [InlineData("ltxv-t2v-api.json", "ltxv-i2v-api.json", false)]
+    [InlineData("wan-video-fast-api.json", "wan-video-fast-api.json", true)]
+    [InlineData("wan-video-smoke-api.json", "wan-video-smoke-api.json", true)]
+    public void The_shipped_default_keeps_its_literal_in_the_start_image_graph(
+        string textTemplate, string startImageTemplate, bool wan)
+    {
+        const string relative = "src/PaRuX.Server/Assets/config";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !Directory.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        var family = wan ? VideoFamilyContracts.Wan : VideoFamilyContracts.Ltx;
+        string config = Path.Combine(root.FullName, relative);
+        var textGraph = JsonNode.Parse(File.ReadAllText(Path.Combine(config, textTemplate)))!.AsObject();
+        var imageGraph = JsonNode.Parse(File.ReadAllText(Path.Combine(config, startImageTemplate)))!.AsObject();
+        string? selected = SubmittedMediaCheckpoint.Read(textGraph, family.LoaderNode, family.LoaderInput,
+            family.LoaderClass, allowGguf: true);
+        Assert.NotNull(selected);
+        var effective = Checkpoint() with
+        {
+            TemplateFile = textTemplate, File = selected, FamilyId = family.FamilyId, IsOverridden = false,
+            Routing = null, LoaderNode = family.LoaderNode, LoaderInput = family.LoaderInput, LoaderClass = family.LoaderClass
+        };
+        var witness = QueuedVideoRouteObservation.Capture(effective, family,
+            family.PlanJob(1280, 720, 1, 24, hasStartImage: true), MediaContentLanes.Standard, Build);
+        witness.RequireSubmittedCheckpoint(imageGraph);
+    }
+
+    [Fact]
+    public void Queued_start_image_route_reaches_each_final_clip_submission()
+    {
+        const string relative = "src/PaRuX.Server/ComfyWorkflowRunner.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string runner = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string generator = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.Server/MediaGenerationService.cs"));
+        Assert.Contains("queuedStartImageRoute: videoReference?.Route", generator);
+        int loop = runner.IndexOf("int clipIndex = i;", StringComparison.Ordinal);
+        int callback = runner.IndexOf("ct, clipProgress, clientIds, request =>", loop, StringComparison.Ordinal);
+        int observed = runner.IndexOf("submittedModels.Observe(request, contract);", callback, StringComparison.Ordinal);
+        Assert.True(loop >= 0 && callback > loop && observed > callback);
+        Assert.Contains("queuedStartImageRoute?.RequireSubmittedCheckpoint(request);", runner[callback..observed]);
+        Assert.Contains("RequireQueuedStartImageRoute();", runner[callback..observed]);
     }
 
     private static QueuedVideoRouteObservation Capture(MediaCheckpointEffective effective) =>

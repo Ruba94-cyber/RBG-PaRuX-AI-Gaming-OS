@@ -314,7 +314,8 @@ public sealed class ComfyWorkflowRunner
 
     internal async Task<MediaResult> RunVideoWithCheckpointAsync(string prompt, long seed, int width, int height,
         double durationSeconds, int fps, int steps, CancellationToken ct, IProgress<int>? progressPercent,
-        byte[]? startImage, bool skipPromptRefinement, string? mediaModelId, MediaCheckpointEffective? startImageCheckpoint)
+        byte[]? startImage, bool skipPromptRefinement, string? mediaModelId, MediaCheckpointEffective? startImageCheckpoint,
+        QueuedVideoRouteObservation? queuedStartImageRoute = null)
     {
         // Freeze the exact job family and reject impossible plans before starting the media runtime.
         MediaCheckpointEffective effective = startImageCheckpoint
@@ -323,6 +324,13 @@ public sealed class ComfyWorkflowRunner
         VideoFamilyContract contract = ResolveVideoContract(effective);
         RegistryFamily videoFamily = ResolveVideoRegistryFamily(effective, contract);
         VideoRenderPlan plan = contract.PlanJob(width, height, durationSeconds, fps, startImage != null);
+        void RequireQueuedStartImageRoute()
+        {
+            if (queuedStartImageRoute is null) return;
+            if (startImage is null)
+                throw new InvalidDataException("The reviewed start image is no longer available.");
+            queuedStartImageRoute.RequireSame(QueuedVideoRouteObservation.Observe(effective, contract, plan));
+        }
         string? referenceExtension = null;
         if (startImage != null)
         {
@@ -332,6 +340,7 @@ public sealed class ComfyWorkflowRunner
         (width, height, fps) = (plan.Width, plan.Height, plan.Fps);
         int requestedFrames = plan.RequestedFrames;
         IReadOnlyList<int> clipFrameCounts = plan.ClipFrameCounts;
+        RequireQueuedStartImageRoute();
         await EnsureMediaReadyAsync(ct);
         string frameTempDir = Path.Combine(MediaTempRoot, Guid.NewGuid().ToString("N"));
         var paths = new List<string>();
@@ -349,6 +358,7 @@ public sealed class ComfyWorkflowRunner
             Directory.CreateDirectory(frameTempDir);
             // Optional user start image: uploaded once, then attached to clip one the same way clip chaining attaches
             // the previous clip's last frame (AddWanStartImage). Its format and size were checked before queueing.
+            RequireQueuedStartImageRoute();
             string? startImageName = startImage == null ? null
                 : await UploadImageAsync(startImage, "parux-start-" + Guid.NewGuid().ToString("N") + referenceExtension, ct);
             string? previousImageName = null;
@@ -365,6 +375,10 @@ public sealed class ComfyWorkflowRunner
                 string clipPath = await RunVideoClipAsync(contract, videoFamily, effective, clipSettings,
                     ct, clipProgress, clientIds, request =>
                     {
+                        // Companion resolution and live preflight have both completed. Check the
+                        // actual loader literal before recording or submitting this specific clip.
+                        RequireQueuedStartImageRoute();
+                        queuedStartImageRoute?.RequireSubmittedCheckpoint(request);
                         if (clipIndex == 0 && clipFrameCounts.Count > 1)
                         {
                             continuationLoaders = VideoSubmissionModels.RequireContinuationReceipt(
@@ -384,6 +398,7 @@ public sealed class ComfyWorkflowRunner
                     await ExtractLastVideoFrameAsync(clipPath, framePath, ct);
                     byte[] frameBytes = await VideoContinuityFrame.ReadAsync(framePath, ct)
                         .ConfigureAwait(false);
+                    RequireQueuedStartImageRoute();
                     previousImageName = await UploadImageAsync(
                         frameBytes, "parux-continuity-" + Guid.NewGuid().ToString("N") + ".png", ct);
                 }

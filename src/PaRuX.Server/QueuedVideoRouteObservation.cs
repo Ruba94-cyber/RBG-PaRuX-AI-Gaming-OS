@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -27,6 +29,14 @@ internal sealed record QueuedVideoRouteObservation(string Lane, string Capabilit
             family.TemplateFileFor(VideoFamilyContracts.RegistryFamilyOf(family), hasStartImage: true),
             effective.LoaderNode, effective.LoaderClass, effective.LoaderInput, effective.IsCheckpointPinned,
             effective.PinnedFile, runtime, plan.Fps, plan.RequestedFrames, string.Join(",", plan.ClipFrameCounts));
+    }
+
+    internal void RequireSubmittedCheckpoint(JsonObject request)
+    {
+        string? submitted = SubmittedMediaCheckpoint.Read(request, LoaderNode, LoaderInput, LoaderClass,
+            allowGguf: true);
+        if (!string.Equals(Checkpoint, submitted, StringComparison.Ordinal))
+            throw new InvalidDataException("The final video workflow did not select the reviewed checkpoint. No clip was submitted.");
     }
 
     internal void RequireSame(QueuedVideoRouteObservation current)

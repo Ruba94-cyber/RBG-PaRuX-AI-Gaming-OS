@@ -215,7 +215,7 @@ public sealed class MediaGenerationService
                 "video" => await _comfy.RunVideoWithCheckpointAsync(request.Prompt.Trim(), seed, width, height, duration, fps, steps, runCt, liveProgress,
                     skipPromptRefinement: request.PromptAlreadyReviewed,
                     startImage: videoStartImage, mediaModelId: request.MediaModelId,
-                    startImageCheckpoint: videoCheckpoint),
+                    startImageCheckpoint: videoCheckpoint, queuedStartImageRoute: videoReference?.Route),
                 "edit" => await _comfy.RunEditAsync(request.Prompt.Trim(), seed,
                     Convert.FromBase64String(request.SourceImageBase64), "source.png", runCt, mediaModelId: request.MediaModelId),
                 "img2img" => await _comfy.RunImg2ImgAsync(request.Prompt.Trim(), seed,
