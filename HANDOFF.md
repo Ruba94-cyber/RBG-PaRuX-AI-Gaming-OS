@@ -1,3 +1,8 @@
+## 2026-12-11 -- Require the complete exact cross-repository review
+
+The existing multi-repository review checks each alias's exact authorized root and common Git directory before and after reading status and diffstat. It rejects incomplete, mismatched or oversize observations without displaying a partial cross-repository result. Review Git disables optional locks, filesystem monitor, external diff and text conversion; Apply behavior is unchanged.
+All 12 directly compiled synthetic probe and bounded output cases passed. A real local synthetic Git worktree reproduced the expected root/common-directory and status/diff shapes. Two syntax checks and seven directly compiled plan contracts passed. Native WinUI, live Core tasks, full production review and Apply: NOT RUN.
+
 ## 2026-12-11 -- Bind MCP streamed token accounting to one completion
 
 MCP streams do not publish provider counts or rates if the dispatched choice or accounting events point to different completions, use an ambiguous choice index, or never establish one content-producing choice. Fully ID-less legacy and coherent mixed reports remain supported. Answer text, tool handling and approvals are unchanged.

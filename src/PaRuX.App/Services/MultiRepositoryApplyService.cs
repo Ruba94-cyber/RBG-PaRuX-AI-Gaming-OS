@@ -100,77 +100,115 @@ namespace PaRuX.Services
             public string? PatchSha256 { get; set; }
         }
 
-        public static async Task<MultiRepositoryReviewResult> ReviewAsync(
-            AgentRepositorySetDto authorities,
-            string aggregateWorkspace,
-            CancellationToken ct)
+        public static Task<MultiRepositoryReviewResult> ReviewAsync(
+            AgentRepositorySetDto authorities, string aggregateWorkspace, CancellationToken ct) =>
+            ReviewWithReadOnlyProbeAsync(authorities, aggregateWorkspace, async (directory, token, arguments) =>
+            {
+                GitResult result = await RunGitAsync(directory, token, readOnlyReview: true, arguments).ConfigureAwait(false);
+                return new MultiRepositoryReviewProbe(result.Ok, result.Output);
+            }, ct);
+
+        internal sealed record MultiRepositoryReviewProbe(bool Success, string Output);
+
+        internal static async Task<MultiRepositoryReviewResult> ReviewWithReadOnlyProbeAsync(
+            AgentRepositorySetDto authorities, string aggregateWorkspace,
+            Func<string, CancellationToken, string[], Task<MultiRepositoryReviewProbe>> probe, CancellationToken ct)
         {
-            if (authorities == null || authorities.Repositories.Count < 2)
-                return new MultiRepositoryReviewResult(false, false, Array.Empty<RepositoryReviewEntry>(),
-                    "Multi-repository review requires at least two explicit repository authorities.", string.Empty,
-                    "Repository authority set is missing or not multi-repository.");
-            if (authorities.Repositories.Count > 16
-                || authorities.Repositories.Any(a => a == null
-                    || !CodingRepositoryAliasPolicy.IsValid(a.Alias))
-                || authorities.Repositories.Select(a => a.Alias)
-                    .Distinct(StringComparer.OrdinalIgnoreCase).Count() != authorities.Repositories.Count)
-                return new MultiRepositoryReviewResult(false, false, Array.Empty<RepositoryReviewEntry>(),
-                    "Unsafe, duplicate or excessive repository aliases.", string.Empty,
-                    "Repository authority identities failed validation before review.");
-            if (string.IsNullOrWhiteSpace(aggregateWorkspace) || !Directory.Exists(aggregateWorkspace))
-                return new MultiRepositoryReviewResult(false, false, Array.Empty<RepositoryReviewEntry>(),
-                    "The multi-repository task workspace no longer exists.", string.Empty,
-                    "Aggregate worktree directory is missing.");
+            if (authorities?.Repositories is not { Count: >= 2 } repositories)
+                return Refuse("Repository authority set is missing or not multi-repository.");
+            if (repositories.Count > 16 || repositories.Any(a => a == null || !CodingRepositoryAliasPolicy.IsValid(a.Alias))
+                || repositories.Select(a => a.Alias).Distinct(StringComparer.OrdinalIgnoreCase).Count() != repositories.Count)
+                return Refuse("Repository authority identities failed validation before review.");
+            if (!TryObserveReviewDirectory(aggregateWorkspace, out string aggregate))
+                return Refuse("Aggregate worktree directory is missing or redirected.");
 
             var reviews = new List<RepositoryReviewEntry>();
-            foreach (AgentRepositoryAuthorityDto authority in authorities.Repositories)
+            var reviewedCommonDirectories = new HashSet<string>(
+                OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            foreach (AgentRepositoryAuthorityDto authority in repositories)
             {
                 ct.ThrowIfCancellationRequested();
-                string alias;
-                try { alias = ValidateAlias(authority.Alias); }
-                catch (InvalidDataException ex)
-                {
-                    reviews.Add(new RepositoryReviewEntry(authority.Alias, false, 0, string.Empty, ex.Message));
-                    continue;
-                }
-                string worktree = Path.Combine(Path.GetFullPath(aggregateWorkspace), alias);
-                if (!Directory.Exists(worktree))
-                {
-                    reviews.Add(new RepositoryReviewEntry(alias, false, 0, string.Empty, "Task worktree is missing."));
-                    continue;
-                }
-                GitResult probe = await GitAsync(worktree, ct, "rev-parse", "--is-inside-work-tree").ConfigureAwait(false);
-                if (!probe.Ok)
-                {
-                    reviews.Add(new RepositoryReviewEntry(alias, false, 0, string.Empty,
-                        "Task alias is not a valid Git worktree: " + Bound(probe.Error, 400)));
-                    continue;
-                }
-                GitResult status = await GitAsync(worktree, ct, "status", "--porcelain=v1").ConfigureAwait(false);
-                GitResult stat = await GitAsync(worktree, ct, "diff", "--stat", "HEAD", "--").ConfigureAwait(false);
-                bool changed = status.Ok && !string.IsNullOrWhiteSpace(status.Output);
-                reviews.Add(new RepositoryReviewEntry(
-                    alias,
-                    changed,
-                    changed ? CountStatusRecords(status.Output) : 0,
-                    stat.Ok ? Bound(stat.Output.Trim(), 2_000) : string.Empty,
-                    status.Ok ? null : Bound(status.Error, 500)));
+                string alias = authority.Alias;
+                if (!TryObserveReviewDirectory(authority.WorkspaceRoot, out string target)
+                    || !TryObserveReviewDirectory(Path.Combine(aggregate, alias), out string worktree))
+                    return Refuse("An original repository or task worktree is missing or redirected.", alias);
+
+                string? common = await ReadReviewCommonDirectoryAsync(target, probe, ct).ConfigureAwait(false);
+                string? actual = await ReadReviewCommonDirectoryAsync(worktree, probe, ct).ConfigureAwait(false);
+                if (common is null || actual is null || !PathEquals(common, actual) || !reviewedCommonDirectories.Add(common))
+                    return Refuse("Task worktree does not match one exact repository authority.", alias);
+
+                var status = await probe(worktree, ct, ["status", "--porcelain=v1", "--untracked-files=all"])
+                    .ConfigureAwait(false);
+                if (!status.Success || status.Output.Length > 65_536)
+                    return Refuse("No complete status observation was available for the task worktree.", alias);
+                var stat = await probe(worktree, ct, ["diff", "--no-ext-diff", "--no-textconv", "--stat", "HEAD", "--"])
+                    .ConfigureAwait(false);
+                if (!stat.Success || stat.Output.Length > 8_192)
+                    return Refuse("No complete diff summary was available for the task worktree.", alias);
+
+                // Do not present observations if Git metadata changed around them.
+                string? after = await ReadReviewCommonDirectoryAsync(worktree, probe, ct).ConfigureAwait(false);
+                string? targetAfter = await ReadReviewCommonDirectoryAsync(target, probe, ct).ConfigureAwait(false);
+                if (after is null || targetAfter is null || !PathEquals(common, after) || !PathEquals(common, targetAfter))
+                    return Refuse("Repository authority changed during review.", alias);
+
+                bool changed = !string.IsNullOrWhiteSpace(status.Output);
+                if (!changed && !string.IsNullOrWhiteSpace(stat.Output))
+                    return Refuse("Status and diff summary did not describe the same worktree state.", alias);
+                reviews.Add(new RepositoryReviewEntry(alias, changed,
+                    changed ? CountStatusRecords(status.Output) : 0, stat.Output.Trim()));
             }
 
-            bool success = reviews.Count == authorities.Repositories.Count && reviews.All(item => item.Error == null);
             bool any = reviews.Any(item => item.HasChanges);
             string combined = string.Join("\n\n", reviews.Select(item =>
                 "[" + item.Alias + "] " + (item.HasChanges ? item.ChangedFiles + " changed file(s)" : "clean")
-                + (string.IsNullOrWhiteSpace(item.DiffStat) ? string.Empty : "\n" + item.DiffStat)
-                + (string.IsNullOrWhiteSpace(item.Error) ? string.Empty : "\nERROR: " + item.Error)));
-            string summary = success
-                ? (any
-                    ? reviews.Where(item => item.HasChanges).Sum(item => item.ChangedFiles) + " changed file(s) across "
-                        + reviews.Count(item => item.HasChanges) + " repository alias(es)."
-                    : "No uncommitted task changes across the multi-repository workspace.")
-                : "One or more repository aliases could not be reviewed safely.";
-            return new MultiRepositoryReviewResult(success, any, reviews, summary, Bound(combined, 8_000),
-                success ? null : "Review is incomplete; apply is blocked.");
+                + (string.IsNullOrEmpty(item.DiffStat) ? string.Empty : "\n" + item.DiffStat)));
+            if (combined.Length > 8_000)
+                return Refuse("The complete repository review exceeds the display limit.");
+            string summary = any
+                ? reviews.Where(item => item.HasChanges).Sum(item => item.ChangedFiles) + " changed file(s) across "
+                    + reviews.Count(item => item.HasChanges) + " repository alias(es)."
+                : "No uncommitted task changes across the multi-repository workspace.";
+            return new MultiRepositoryReviewResult(true, any, reviews, summary, combined);
+
+            static MultiRepositoryReviewResult Refuse(string reason, string? alias = null) =>
+                new(false, false, alias is null ? Array.Empty<RepositoryReviewEntry>()
+                    : new[] { new RepositoryReviewEntry(alias, false, 0, string.Empty, reason) },
+                    "Repository review is incomplete.", string.Empty, reason);
+        }
+
+        private static bool TryObserveReviewDirectory(string? requested, out string full)
+        {
+            full = string.Empty;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(requested) || !Path.IsPathFullyQualified(requested))
+                    return false;
+                full = Path.GetFullPath(requested);
+                return Directory.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) == 0;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return false;
+            }
+        }
+
+        private static async Task<string?> ReadReviewCommonDirectoryAsync(string directory,
+            Func<string, CancellationToken, string[], Task<MultiRepositoryReviewProbe>> probe, CancellationToken ct)
+        {
+            var result = await probe(directory, ct,
+                ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]).ConfigureAwait(false);
+            if (!result.Success || result.Output.Length is < 1 or > 8_192) return null;
+            string[] lines = result.Output.TrimEnd('\r', '\n').Split('\n');
+            if (lines.Length != 2) return null;
+            string top = lines[0].TrimEnd('\r');
+            string common = lines[1].TrimEnd('\r');
+            if (top.Any(char.IsControl) || common.Any(char.IsControl) || !Path.IsPathFullyQualified(top)
+                || !Path.IsPathFullyQualified(common) || !PathEquals(top, directory)
+                || !TryObserveReviewDirectory(common, out string full))
+                return null;
+            return full;
         }
 
         public static async Task<MultiRepositoryApplyResult> ApplyAsync(
@@ -757,7 +795,11 @@ namespace PaRuX.Services
             public bool Ok => ExitCode == 0;
         }
 
-        private static async Task<GitResult> GitAsync(string workingDirectory, CancellationToken ct, params string[] args)
+        private static Task<GitResult> GitAsync(string workingDirectory, CancellationToken ct, params string[] args) =>
+            RunGitAsync(workingDirectory, ct, readOnlyReview: false, args);
+
+        private static async Task<GitResult> RunGitAsync(
+            string workingDirectory, CancellationToken ct, bool readOnlyReview, string[] args)
         {
             // Agent worktrees are sandbox-writable: never run host Git there once its Git link was altered.
             if (!CodingAgentTools.IsTrustedGitWorkingDirectory(workingDirectory, out string untrusted))
@@ -771,6 +813,17 @@ namespace PaRuX.Services
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            if (readOnlyReview)
+            {
+                // Retain the executable environment, but don't inherit Git's
+                // directory/index overrides. Status must not refresh the index.
+                foreach (string variable in info.Environment.Keys.Where(
+                    key => key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
+                    info.Environment.Remove(variable);
+                info.ArgumentList.Add("--no-optional-locks");
+                info.ArgumentList.Add("-c");
+                info.ArgumentList.Add("core.fsmonitor=false");
+            }
             info.ArgumentList.Add("-C");
             info.ArgumentList.Add(workingDirectory);
             foreach (string arg in args) info.ArgumentList.Add(arg);
@@ -780,8 +833,10 @@ namespace PaRuX.Services
             {
                 process.Start();
                 processStarted = true;
-                Task<string> stdout = process.StandardOutput.ReadToEndAsync();
-                Task<string> stderr = process.StandardError.ReadToEndAsync();
+                Task<string> stdout = readOnlyReview ? ReadReviewOutputAsync(process.StandardOutput)
+                    : process.StandardOutput.ReadToEndAsync();
+                Task<string> stderr = readOnlyReview ? ReadReviewOutputAsync(process.StandardError)
+                    : process.StandardError.ReadToEndAsync();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(45));
                 try
@@ -829,6 +884,23 @@ namespace PaRuX.Services
             catch (Exception exception) { error = exception.Message; }
             await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
             return error;
+        }
+
+        internal static async Task<string> ReadReviewOutputAsync(TextReader reader)
+        {
+            const int limit = 65_536;
+            var buffer = new char[4_096];
+            var output = new StringBuilder();
+            // For this bounded read-only lane, drain excess output so a child
+            // does not block writing its pipe. Retain an over-limit sentinel
+            // and never treat a clipped prefix as a complete observation.
+            int read;
+            while ((read = await reader.ReadAsync(buffer.AsMemory()).ConfigureAwait(false)) > 0)
+            {
+                int take = Math.Min(read, limit + 1 - output.Length);
+                if (take > 0) output.Append(buffer, 0, take);
+            }
+            return output.ToString();
         }
 
         private static bool PathEquals(string left, string right)
