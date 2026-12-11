@@ -8,6 +8,48 @@ namespace PaRuX.Services;
 
 internal static class RuntimeHardwareAdvisorPresenter
 {
+    /// <summary>Read-only capacities from a complete DXGI snapshot. Not a live usage sample or a device selector.</summary>
+    internal static string BuildPhysicalInventory(RuntimeManagerHardwareStatus? hardware, bool italian)
+    {
+        string T(string en, string it) => italian ? it : en;
+        var culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
+        if (hardware is not { GpuInventoryAvailable: true, GpuInventorySource: "dxgi",
+                GpuAdapters: { Count: <= 64 } adapters } || !string.IsNullOrEmpty(hardware.GpuInventoryError)
+            || adapters.Any(adapter => adapter is null || adapter.Index < 0 || adapter.DedicatedVideoMemoryBytes < 0
+                || adapter.DedicatedSystemMemoryBytes < 0 || adapter.SharedSystemMemoryBytes < 0)
+            || adapters.Select(adapter => adapter.Index).Distinct().Count() != adapters.Count)
+            return T("Complete physical GPU inventory unavailable.", "Inventario completo delle GPU fisiche non disponibile.");
+
+        GpuAdapterStatus[] physical = adapters.Where(adapter => !adapter.IsSoftware).ToArray();
+        if (physical.Length == 0)
+            return T("Windows reported no physical graphics adapters in this inventory.",
+                "Windows non ha riportato adattatori grafici fisici in questo inventario.");
+
+        string Capacity(long bytes)
+        {
+            const long mib = 1024L * 1024;
+            return bytes is > 0 and < mib ? "<1 MiB" : (bytes / mib).ToString("N0", culture) + " MiB";
+        }
+
+        var lines = new List<string>
+        {
+            T("Windows-reported capacities, not live free or used memory. Shared RAM is not additional VRAM. Showing an adapter here does not select it or prove it is in use.",
+                "Capacità riportate da Windows, non memoria libera o in uso. La RAM condivisa non è VRAM aggiuntiva. La presenza di un adattatore non indica che sia selezionato o in uso.")
+        };
+        foreach (GpuAdapterStatus adapter in physical)
+        {
+            string name = adapter.Name is { Length: > 0 and <= 128 } label && !string.IsNullOrWhiteSpace(label)
+                && !label.Any(character => char.IsControl(character) || character is '/' or '\\' or ':'
+                    || char.GetUnicodeCategory(character) is UnicodeCategory.Format or UnicodeCategory.LineSeparator
+                        or UnicodeCategory.ParagraphSeparator)
+                ? label.Trim() : T("Graphics adapter", "Adattatore grafico");
+            lines.Add(name + T(" · dedicated video: ", " · video dedicata: ") + Capacity(adapter.DedicatedVideoMemoryBytes)
+                + T(" · dedicated system: ", " · di sistema dedicata: ") + Capacity(adapter.DedicatedSystemMemoryBytes)
+                + T(" · shared system limit: ", " · limite di sistema condiviso: ") + Capacity(adapter.SharedSystemMemoryBytes));
+        }
+        return string.Join("\n", lines);
+    }
+
     internal static string Build(RuntimeManagerHardwareStatus hardware, RuntimePerformanceProfileSelection? savedBenchmark, bool italian)
     {
         string T(string en, string it) => italian ? it : en;

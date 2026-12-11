@@ -1,3 +1,8 @@
+## 2026-12-11 -- Show separate physical GPU memory capacities in Runtime Manager
+
+An expandable Runtime Manager inventory shows each physical DXGI adapter's dedicated video memory, dedicated system memory and shared system-memory limit separately. Partial, failed or contradictory observations show unavailable. This is read-only capacity, not live use, aggregate VRAM or an active adapter claim. No extra Core read or CPU fallback change.
+The baseline lacked the inventory display. All 41 directly compiled inventory, advisor and source-wiring checks, three source syntax parses and seven directly compiled plan contracts passed. Native WinUI, real DXGI/PDH and AMD/Intel/eGPU measurements: NOT RUN.
+
 ## 2026-12-11 -- Reduce the size of an image copy from the Chat viewer
 
 The normal Chat viewer now offers a local Resize copy action. A smaller longest edge preserves proportions to the nearest pixel without cropping or padding. Bounded area sampling respects alpha; changing the input retires the preview. The verified PNG is a new same-chat copy, and the source file is opened read-only and left untouched.

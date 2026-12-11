@@ -32,6 +32,10 @@ namespace PaRuX.Views
         };
         private readonly StackPanel _components = new StackPanel { Spacing = 14 };
         private readonly TextBlock _performanceSummary = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.82 };
+        private readonly TextBlock _physicalGpuInventory = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+        };
         private readonly TextBlock _advisorSummary = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.82 };
         private readonly TextBlock _selectedModelText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 11, Opacity = 0.68 };
         private readonly ComboBox _performanceMode = new ComboBox { MinWidth = 140 };
@@ -141,6 +145,17 @@ namespace PaRuX.Views
             body.Children.Add(row);
             body.Children.Add(BuildSuggestionsCard());
             body.Children.Add(BuildPerformanceCard());
+            var physicalGpuDetails = new Expander
+            {
+                Header = T("Physical GPU memory details", "Dettagli memoria delle GPU fisiche"),
+                Content = _physicalGpuInventory,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                IsExpanded = false
+            };
+            AutomationProperties.SetAutomationId(physicalGpuDetails, "RuntimeManager_PhysicalGpuInventory_Expander");
+            AutomationProperties.SetAutomationId(_physicalGpuInventory, "RuntimeManager_PhysicalGpuInventory_Text");
+            _physicalGpuInventory.Text = RuntimeHardwareAdvisorPresenter.BuildPhysicalInventory(null, UiText.IsItalian);
+            body.Children.Add(physicalGpuDetails);
             var contextOptions = new Expander
             {
                 Header = T("Advanced context and memory tuning", "Regolazione avanzata di contesto e memoria"),
@@ -242,11 +257,13 @@ namespace PaRuX.Views
 
         private async Task RefreshCoreAsync()
         {
+            _physicalGpuInventory.Text = RuntimeHardwareAdvisorPresenter.BuildPhysicalInventory(null, UiText.IsItalian);
             SetBusy(true, "Discovering runtime components and performance state…");
             try
             {
                 List<ComponentStatus> components = await RuntimeManagerClient.Current.GetComponentsAsync(CancellationToken.None);
                 RuntimeManagerHardwareStatus runtime = await RuntimeManagerClient.Current.GetStatusAsync(CancellationToken.None);
+                _physicalGpuInventory.Text = RuntimeHardwareAdvisorPresenter.BuildPhysicalInventory(runtime, UiText.IsItalian);
                 RuntimePerformanceStatusDto performance = await RuntimeManagerClient.Current.GetPerformanceStatusAsync(CancellationToken.None);
                 List<RuntimeRegressionEvidenceDto> regressions = await RuntimeManagerClient.Current.GetRegressionEvidenceAsync(CancellationToken.None);
                 _lastRuntimeStatus = runtime;
