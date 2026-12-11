@@ -91,6 +91,29 @@ internal sealed record DiscoverMeasuredReviewReceipt(DiscoverSpeedTarget Target,
 /// This receipt cannot refresh Core evidence or authorize any model action.</summary>
 internal sealed class DiscoverMeasuredShortlistScope
 {
+    internal const int ChoiceLimit = 50;
+    internal const int ChoiceFilterLimit = 160;
+    internal static DiscoverSpeedTarget[] AdditionalChoices(DiscoverSpeedTarget first,
+        IEnumerable<string> matchingKeys, Func<string, DiscoverSpeedTarget?> read) =>
+        matchingKeys.Distinct(StringComparer.Ordinal)
+            .Where(key => key != first.CandidateKey)
+            .Select(key => (Key: key, Target: read(key)))
+            .Where(item => item.Target is { } target && target.CandidateKey == item.Key
+                && !string.Equals(target.LocalFile.FileName, first.LocalFile.FileName, StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.Target!).ToArray();
+
+    internal static (DiscoverSpeedTarget[] Items, bool HasMore) FilterChoices(
+        IEnumerable<DiscoverSpeedTarget> choices, string filter)
+    {
+        string text = filter.Trim();
+        if (text.Length > ChoiceFilterLimit) return ([], false);
+        DiscoverSpeedTarget[] matches = choices
+            .Where(target => text.Length == 0 || target.RepoId.Contains(text, StringComparison.OrdinalIgnoreCase)
+                || target.LocalFile.FileName.Contains(text, StringComparison.OrdinalIgnoreCase))
+            .Take(ChoiceLimit + 1).ToArray();
+        return (matches.Take(ChoiceLimit).ToArray(), matches.Length > ChoiceLimit);
+    }
+
     private readonly DiscoverMeasuredReviewReceipt[] _reviewed;
 
     private DiscoverMeasuredShortlistScope(DiscoverMeasuredReviewReceipt[] reviewed) => _reviewed = reviewed;

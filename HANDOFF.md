@@ -1,3 +1,8 @@
+## 2026-12-11 -- Choose the second measured challenger across Model Hub pages
+
+The optional second challenger can come from any page of the same discovery filter and cohort. A local file/repository filter narrows a bounded view and retires any previous selection when edited. Core still verifies exact receipts, pin, lane/license and cohort. No benchmark, download, promotion, authority change or provider call is started by the picker.
+The previous source-wiring contract failed before the change. All 14 directly compiled paging, chooser and receipt checks, five source syntax parses and seven directly compiled plan contracts passed. Native WinUI, actual Core, live provider and benchmarks: NOT RUN.
+
 ## 2026-12-11 -- Rotate and scale a GLB copy around its model center
 
 The Chat GLB editor can use the center of the indexed geometry instead of the world origin. Offsets apply afterward and ground mode stays separate. The source and its binary geometry are preserved, the topology is rechecked, and the existing preview receipt guards the separate save.

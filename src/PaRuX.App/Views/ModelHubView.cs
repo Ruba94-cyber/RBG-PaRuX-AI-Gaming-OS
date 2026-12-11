@@ -88,6 +88,7 @@ namespace PaRuX.Views
         private readonly StackPanel _candidates = new StackPanel { Spacing = 10 };
         private readonly ModelCandidatePaging _candidatePaging = new();
         private string[] _candidatePageKeys = Array.Empty<string>();
+        private string[] _candidateMatchingKeys = Array.Empty<string>();
         private readonly List<(StackPanel Row, Button Previous, Button Next, TextBlock Range)> _candidatePagers = new();
         private StackPanel? _body;
         private StackPanel? _candidateActions;
@@ -2111,12 +2112,14 @@ namespace PaRuX.Views
             (forward.IsEnabled ? forward : other).Focus(FocusState.Programmatic);
         }
 
-        private void TrackCandidatePageScope(string[] visibleKeys)
+        private void TrackCandidatePageScope(string[] visibleKeys, string[] matchingKeys)
         {
             // A refresh can also replace or clamp the visible page without a button click.
-            if (!_candidatePageKeys.SequenceEqual(visibleKeys, StringComparer.Ordinal))
+            if (!_candidatePageKeys.SequenceEqual(visibleKeys, StringComparer.Ordinal)
+                || !_candidateMatchingKeys.SequenceEqual(matchingKeys, StringComparer.Ordinal))
                 InvalidateCandidateUtilityComparisons();
             _candidatePageKeys = visibleKeys;
+            _candidateMatchingKeys = matchingKeys;
         }
 
         private void RenderCandidatePagers(ModelCandidatePaging.Page? page)
@@ -2163,7 +2166,7 @@ namespace PaRuX.Views
             if (_discoveryCatalog == null)
             {
                 RenderCandidatePagers(null);
-                TrackCandidatePageScope(Array.Empty<string>());
+                TrackCandidatePageScope(Array.Empty<string>(), Array.Empty<string>());
                 _candidateFilterCount.Text = StartItalian ? "Catalogo non disponibile" : "Catalog unavailable";
                 _candidates.Children.Add(new TextBlock
                 {
@@ -2180,7 +2183,8 @@ namespace PaRuX.Views
             ModelDiscoveryCandidate[] allActiveCandidates = page.AllActive;
             ModelDiscoveryCandidate[] activeCandidates = page.Items;
             string[] visibleCandidateKeys = activeCandidates.Select(item => item.Key).ToArray();
-            TrackCandidatePageScope(visibleCandidateKeys);
+            string[] matchingCandidateKeys = page.Matching.Select(item => item.Key).ToArray();
+            TrackCandidatePageScope(visibleCandidateKeys, matchingCandidateKeys);
             RenderCandidatePagers(page);
             RenderPendingCandidateNotices(allActiveCandidates);
             _candidateFilterCount.Text = (_catalogStale ? StaleCatalogMessage + " " : string.Empty)
@@ -2440,13 +2444,13 @@ namespace PaRuX.Views
                     };
                     AutomationProperties.SetAutomationId(shortlist, "ModelHub_CandidateMeasuredShortlist_" + candidate.Key);
                     AutomationProperties.SetHelpText(shortlist, StartItalian
-                        ? "Mostra solo i candidati idonei della pagina corrente."
-                        : "Shows eligible challengers on the current page only.");
+                        ? "Cerca anche nelle altre pagine del filtro e della coorte correnti."
+                        : "Also looks across other pages of the current filter and cohort.");
                     bool trendingShortlist = _cohortFilter == ModelCohortFilter.Trending;
                     shortlist.Click += async (_, _) =>
                     {
                         if (comparisonScope == _candidateUtilityStateVersion)
-                            await CompareCandidateUtilityAsync(candidate.Key, visibleCandidateKeys, trendingShortlist);
+                            await CompareCandidateUtilityAsync(candidate.Key, matchingCandidateKeys, trendingShortlist);
                     };
                     actions.Children.Add(shortlist);
                     if (_candidatePromotable.Contains(candidate.Key) && reviewedPairTarget is not null
@@ -2851,7 +2855,7 @@ namespace PaRuX.Views
         }
 
         private async Task<DiscoverSpeedTarget[]?> ChooseShortlistAsync(string candidateKey,
-            IReadOnlyList<string> visibleKeys, Func<bool> isCurrent)
+            IReadOnlyList<string> matchingKeys, Func<bool> isCurrent)
         {
             if (!isCurrent() || GetShortlistChallenger(candidateKey) is not { } first) return null;
             var options = new ComboBox
@@ -2860,20 +2864,49 @@ namespace PaRuX.Views
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
             AutomationProperties.SetAutomationId(options, "ModelHub_MeasuredShortlist_Second");
-            options.Items.Add(new ComboBoxItem { Content = StartItalian ? "Nessuno" : "None" });
-            foreach (string key in visibleKeys.Distinct(StringComparer.Ordinal))
+            DiscoverSpeedTarget[] otherChoices = DiscoverMeasuredShortlistScope.AdditionalChoices(first,
+                matchingKeys, key => GetShortlistChallenger(key));
+            var secondFilter = new TextBox
             {
-                if (key == candidateKey || GetShortlistChallenger(key) is not { } other
-                    || string.Equals(other.LocalFile.FileName, first.LocalFile.FileName, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                options.Items.Add(new ComboBoxItem
-                {
-                    Content = LimitDisplay(other.RepoId + " · " + other.LocalFile.FileName, 165), Tag = other
-                });
+                Header = StartItalian ? "Filtra secondo candidato per repository o file" : "Filter second challenger by repository or file",
+                MaxLength = DiscoverMeasuredShortlistScope.ChoiceFilterLimit,
+                Visibility = otherChoices.Length > 0 ? Visibility.Visible : Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(secondFilter, "ModelHub_MeasuredShortlist_SecondFilter");
+            var choiceStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetLiveSetting(choiceStatus, AutomationLiveSetting.Polite);
+            var noSecond = new ComboBoxItem { Content = StartItalian ? "Nessuno" : "None" };
+            bool choiceInvalidated = false;
+            bool updatingChoices = false;
+            ContentDialog? dialog = null;
+            void RenderOptions()
+            {
+                var (matches, hasMore) = DiscoverMeasuredShortlistScope.FilterChoices(otherChoices, secondFilter.Text);
+                choiceInvalidated |= options.SelectedItem is ComboBoxItem { Tag: DiscoverSpeedTarget };
+                updatingChoices = true;
+                options.Items.Clear();
+                options.Items.Add(noSecond);
+                foreach (var other in matches)
+                    options.Items.Add(new ComboBoxItem
+                    {
+                        Content = LimitDisplay(other.RepoId + " · " + other.LocalFile.FileName, 165), Tag = other
+                    });
+                // Editing the filter retires the old second selection; never submit an invisible one.
+                options.SelectedItem = choiceInvalidated ? null : noSecond;
+                options.IsEnabled = matches.Length > 0 || choiceInvalidated;
+                updatingChoices = false;
+                if (dialog is not null)
+                    dialog.IsPrimaryButtonEnabled = options.SelectedItem is not null;
+                choiceStatus.Text = matches.Length == 0
+                    ? (StartItalian ? "Nessun secondo candidato corrispondente." : "No matching second challenger.")
+                    : hasMore
+                        ? (StartItalian ? "Mostrate le prime 50 opzioni. Restringi il filtro qui sopra."
+                            : "Showing the first 50 choices. Narrow the filter above.")
+                        : string.Empty;
             }
-            options.SelectedIndex = 0;
-            options.IsEnabled = options.Items.Count > 1;
-            var dialog = new ContentDialog
+            secondFilter.TextChanged += (_, _) => RenderOptions();
+            RenderOptions();
+            dialog = new ContentDialog
             {
                 Title = StartItalian ? "Esamina fino a due candidati installati" : "Review up to two installed challengers",
                 XamlRoot = XamlRoot,
@@ -2894,13 +2927,19 @@ namespace PaRuX.Views
                         new TextBlock
                         {
                             Text = StartItalian
-                                ? "Il secondo candidato, se scelto, proviene dalla pagina corrente. Core verifica entrambi rispetto allo stesso modello attivo. Non avvia test, non cambia modello e non effettua promozioni."
-                                : "The optional second challenger comes from this page. Core checks both against the same active model. This does not start benchmarks, switch models or promote anything.",
+                                ? "Puoi scegliere il secondo candidato anche da un’altra pagina del filtro e della coorte correnti. Core verifica entrambi rispetto allo stesso modello attivo. Non avvia test, non cambia modello e non effettua promozioni."
+                                : "The second challenger may come from another page of the current filter and cohort. Core checks both against the same active model. This does not start benchmarks, switch models or promote anything.",
                             TextWrapping = TextWrapping.Wrap
                         },
-                        options
+                        secondFilter, options, choiceStatus
                     }
                 }
+            };
+            options.SelectionChanged += (_, _) =>
+            {
+                if (updatingChoices) return;
+                if (options.SelectedItem is not null) choiceInvalidated = false;
+                dialog.IsPrimaryButtonEnabled = options.SelectedItem is not null;
             };
             AutomationProperties.SetAutomationId(dialog, "ModelHub_MeasuredShortlist_Dialog");
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || !isCurrent()) return null;
@@ -2908,7 +2947,7 @@ namespace PaRuX.Views
             return options.SelectedItem switch
             {
                 ComboBoxItem { Tag: DiscoverSpeedTarget second } => new[] { first, second },
-                ComboBoxItem { Tag: null } => new[] { first },
+                ComboBoxItem item when ReferenceEquals(item, noSecond) => new[] { first },
                 _ => null
             };
         }
@@ -2937,12 +2976,12 @@ namespace PaRuX.Views
                 || GetShortlistChallenger(candidateKey) == recorded;
         }
 
-        private async Task CompareCandidateUtilityAsync(string candidateKey, IReadOnlyList<string>? shortlistVisibleKeys = null,
+        private async Task CompareCandidateUtilityAsync(string candidateKey, IReadOnlyList<string>? shortlistMatchingKeys = null,
             bool trendingShortlist = false, DiscoverSpeedTarget? reviewedPairTarget = null)
         {
             if (!IsLoaded || _candidateUtilityCompareInFlight.Count > 0 || _candidateUtilityPolicyUnavailable
                 || _candidateUtilityPolicyMutationInFlight
-                || (shortlistVisibleKeys is null && (reviewedPairTarget is null
+                || (shortlistMatchingKeys is null && (reviewedPairTarget is null
                     || GetShortlistChallenger(candidateKey) != reviewedPairTarget))) return;
             long requestId = ++_candidateUtilityRequestId;
             long stateVersion = _candidateUtilityStateVersion;
@@ -2985,9 +3024,9 @@ namespace PaRuX.Views
                     return;
                 }
 
-                if (shortlistVisibleKeys is not null)
+                if (shortlistMatchingKeys is not null)
                 {
-                    DiscoverSpeedTarget[]? chosen = await ChooseShortlistAsync(candidateKey, shortlistVisibleKeys, IsCurrentComparison);
+                    DiscoverSpeedTarget[]? chosen = await ChooseShortlistAsync(candidateKey, shortlistMatchingKeys, IsCurrentComparison);
                     if (chosen is null) return;
                     DiscoverMeasuredShortlistScope? scope =
                         DiscoverMeasuredShortlistScope.Capture(chosen, ReadMeasuredShortlistReceipt);
@@ -3090,7 +3129,7 @@ namespace PaRuX.Views
             {
                 if (IsCurrentComparison())
                     _candidateUtilityResultMessages[candidateKey] = (StartItalian ? "Confronto non disponibile: " : "Comparison unavailable: ")
-                        + (shortlistVisibleKeys is not null ? (StartItalian ? "la verifica non è disponibile" : "verification is unavailable") : LimitDisplay(ex.Message, 120)) + (StartItalian ? ". Nessun modello promosso e l'instradamento non è cambiato." : ". No model was promoted and routing did not change.");
+                        + (shortlistMatchingKeys is not null ? (StartItalian ? "la verifica non è disponibile" : "verification is unavailable") : LimitDisplay(ex.Message, 120)) + (StartItalian ? ". Nessun modello promosso e l'instradamento non è cambiato." : ". No model was promoted and routing did not change.");
             }
             finally
             {

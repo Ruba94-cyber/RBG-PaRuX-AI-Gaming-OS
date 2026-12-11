@@ -75,6 +75,41 @@ public sealed class ModelCandidatePagingTests
         Assert.Equal(52, first.Items.Concat(second.Items).Select(row => row.Key).Distinct().Count());
     }
 
+    [Fact]
+    public void Shortlist_can_find_a_pinned_candidate_beyond_the_page_without_leaving_the_cohort()
+    {
+        ModelDiscoveryCandidate[] rows = Rows(60);
+        foreach (var row in rows) row.DiscoveryCohorts = ["trending"];
+        rows[57].DiscoveryCohorts = ["recently_updated"];
+        rows[58].Disposition = "ignored";
+        rows[59].RepoFilePath = "unmatched.bin";
+        // Match by the file label, not the repository, and exclude rows that are no longer active.
+        var page = new ModelCandidatePaging().Build(rows, ".gguf", ModelCohortFilter.Trending);
+        Assert.Equal(50, page.Items.Length);
+        Assert.Equal(57, page.Matching.Count);
+        Assert.DoesNotContain(rows[55], page.Items);
+        Assert.Contains(rows[55], page.Matching);
+        Assert.DoesNotContain(rows[57], page.Matching);
+        Assert.DoesNotContain(rows[58], page.Matching);
+        Assert.DoesNotContain(rows[59], page.Matching);
+    }
+
+    [Fact]
+    public void Windows_shortlist_tracks_full_matching_scope_and_does_not_dispatch_until_explicit_review()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.cs"));
+        Assert.Contains("page.Matching.Select", view);
+        Assert.Contains("!_candidateMatchingKeys.SequenceEqual(matchingKeys", view);
+        Assert.Contains("CompareCandidateUtilityAsync(candidate.Key, matchingCandidateKeys, trendingShortlist)", view);
+        Assert.Contains("options.SelectedItem = choiceInvalidated ? null : noSecond", view);
+        Assert.Contains("if (await dialog.ShowAsync() != ContentDialogResult.Primary || !isCurrent()) return null", view);
+        Assert.Contains("scope?.MatchesCurrent(ReadMeasuredShortlistReceipt) == true", view);
+        Assert.Contains("ReadMeasuredShortlistAsync(requests, ct, trendingShortlist)", view);
+    }
+
     private static ModelDiscoveryCandidate[] Rows(int count) =>
         Enumerable.Range(0, count).Select(i => new ModelDiscoveryCandidate
         {

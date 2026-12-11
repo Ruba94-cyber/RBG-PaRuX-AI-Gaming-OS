@@ -100,6 +100,31 @@ public sealed class ModelDiscoverPolicyTests
         Assert.NotNull(DiscoverMeasuredShortlistScope.Capture([selected.Target], _ => selected));
     }
 
+    [Fact]
+    public void Shortlist_choice_filter_can_find_beyond_the_display_cap_without_substituting_files()
+    {
+        var first = ShortlistReceipt("first", 'a', "job-first").Target;
+        var last = ShortlistReceipt("specific", 'b', "job-last").Target;
+        var collision = last with
+        {
+            CandidateKey = "collision", LocalFile = first.LocalFile with { FileName = "FIRST.gguf" }
+        };
+        var inventory = Enumerable.Range(0, 52).Select(i => ShortlistReceipt("model-" + i, 'c', "job").Target)
+            .Append(first).Append(last).Append(collision).ToDictionary(item => item.CandidateKey, StringComparer.Ordinal);
+        IEnumerable<string> keys = inventory.Keys.Concat(["missing", "substitution", "specific"]);
+        var eligible = DiscoverMeasuredShortlistScope.AdditionalChoices(first, keys,
+            key => key == "substitution" ? last : inventory.GetValueOrDefault(key));
+        Assert.Equal(53, eligible.Length);
+        var (initial, hasMore) = DiscoverMeasuredShortlistScope.FilterChoices(eligible, "");
+        Assert.Equal(50, initial.Length);
+        Assert.True(hasMore);
+        Assert.DoesNotContain(last, initial);
+        var (filtered, filteredHasMore) = DiscoverMeasuredShortlistScope.FilterChoices(eligible, "  SPECIFIC.gguf  ");
+        Assert.Same(last, Assert.Single(filtered));
+        Assert.False(filteredHasMore);
+        Assert.Empty(DiscoverMeasuredShortlistScope.FilterChoices(eligible, new string('a', 161)).Items);
+    }
+
     private static DiscoverMeasuredReviewReceipt ShortlistReceipt(string key, char hash, string job)
     {
         var completed = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);

@@ -13,8 +13,9 @@ internal sealed class ModelCandidatePaging
     private int _pageIndex;
 
     internal sealed record Page(ModelDiscoveryCandidate[] AllActive, ModelDiscoveryCandidate[] Items,
-        int MatchingCount, int PageIndex)
+        IReadOnlyList<ModelDiscoveryCandidate> Matching, int PageIndex)
     {
+        internal int MatchingCount => Matching.Count;
         internal int First => Items.Length == 0 ? 0 : PageIndex * PageSize + 1;
         internal int Last => Items.Length == 0 ? 0 : First + Items.Length - 1;
         internal bool CanGoBack => PageIndex > 0;
@@ -56,6 +57,6 @@ internal sealed class ModelCandidatePaging
             .ToArray();
         _pageIndex = Math.Min(_pageIndex, matches.Length == 0 ? 0 : (matches.Length - 1) / PageSize);
         return new Page(allActive, matches.Skip(_pageIndex * PageSize).Take(PageSize).ToArray(),
-            matches.Length, _pageIndex);
+            matches, _pageIndex);
     }
 }
