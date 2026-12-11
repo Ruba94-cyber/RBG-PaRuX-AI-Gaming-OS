@@ -6,16 +6,23 @@ namespace PaRuX.Services;
 
 public sealed partial class ChatSession
 {
-    private void ApplyLiteralComicPanelEdit(ComicStoryCommand command, bool incompatibleInput, ComicDiscussionMode? discussionMode)
+    internal ComicDiscussionMode? PrepareComicPanelEdit(ChatMessage target) => CaptureComicDraft(target);
+
+    internal bool SavePreparedComicPanelEdit(ComicDiscussionMode selection, int number, ComicPanelField field, string text) =>
+        ApplyLiteralComicPanelEdit(new(text.Trim(), number, Discuss: false, Valid: true, EditPanelField: field),
+            incompatibleInput: false, discussionMode: _comicDiscussion, expectedDraft: selection);
+
+    private bool ApplyLiteralComicPanelEdit(ComicStoryCommand command, bool incompatibleInput,
+        ComicDiscussionMode? discussionMode, ComicDiscussionMode? expectedDraft = null)
     {
         Conversation owner = Conversation;
-        if (IsBusy || _characterIntake || GamingManager.Current.IsActive) return;
+        if (IsBusy || _characterIntake || GamingManager.Current.IsActive) return false;
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
         {
-            RecordStoryNotice(T("In a saved chat, specify one panel and its replacement text. Do not attach files or select a skill for this edit.",
+            if (expectedDraft is null) RecordStoryNotice(T("In a saved chat, specify one panel and its replacement text. Do not attach files or select a skill for this edit.",
                 "In una chat salvata, indica una vignetta e il testo da sostituire. Non allegare file né selezionare una skill per questa modifica."), error: true);
-            return;
+            return false;
         }
 
         var pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
@@ -24,15 +31,16 @@ public sealed partial class ChatSession
         ChatMessage? parent = LatestComicDraft(owner);
         ComicStoryDraft? draft = parent?.ComicStory;
         string? parentId = parent?.MessageId;
+        if (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, pinId, digest)) return false;
         if (parent is null || !LocalStoryboardRenderArchive.IsCanonicalId(parentId)
             || (pin is not null && (image is null || !LocalStoryboardRenderArchive.IsCanonicalId(pinId)
                 || !ChatCharacterReferencePolicy.IsDigest(digest)))
             || parent.CharacterStoryLifecycleParentId != pinId || parent.CharacterReferenceDigest != digest
             || draft?.EditPanel(command.Count, command.EditPanelField, command.Text) is not { } updated)
         {
-            RecordStoryNotice(T("This panel or text could not be used in the current comic draft. The draft and images were not changed.",
+            if (expectedDraft is null) RecordStoryNotice(T("This panel or text could not be used in the current comic draft. The draft and images were not changed.",
                 "Non è stato possibile usare questa vignetta o questo testo nella bozza corrente. Bozza e immagini non sono cambiate."), error: true);
-            return;
+            return false;
         }
 
         bool caption = command.EditPanelField == ComicPanelField.Caption;
@@ -58,10 +66,11 @@ public sealed partial class ChatSession
             var (currentImage, currentDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
             if (!ReferenceEquals(owner, Conversation) || owner.IsIncognito || IsBusy || _characterIntake || GamingManager.Current.IsActive
                 || !DiscussionMatches() || !ReferenceEquals(parent, LatestComicDraft(owner))
+                || (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest))
                 || parent.MessageId != parentId || !ReferenceEquals(parent.ComicStory, draft)
                 || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
                 || currentImage?.Id != pinId || currentDigest != digest
-                || parent.CharacterStoryLifecycleParentId != pinId || parent.CharacterReferenceDigest != digest) return;
+                || parent.CharacterStoryLifecycleParentId != pinId || parent.CharacterReferenceDigest != digest) return false;
 
             owner.Messages.Add(request);
             owner.Messages.Add(revision);
@@ -75,7 +84,7 @@ public sealed partial class ChatSession
                     owner.Messages.Remove(request);
                 }
             }
-            if (!saved) return;
+            if (!saved) return false;
             if (discussionMode is not null && ReferenceEquals(_comicDiscussion, discussionMode))
                 _comicDiscussion = discussionMode.RebindAfterSavedRevision(owner, revision, pin, pinId, digest);
         }
@@ -90,5 +99,6 @@ public sealed partial class ChatSession
             }
         }
         catch (Exception) { }
+        return true;
     }
 }

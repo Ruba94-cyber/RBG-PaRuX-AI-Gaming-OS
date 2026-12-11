@@ -76,6 +76,34 @@ public sealed class ComicPanelLiteralEditTests
         Assert.DoesNotContain("RequestComicStoryAsync", source);
     }
 
+    [Fact]
+    public void Panel_editor_is_contextual_and_saves_the_captured_draft_without_composer_or_rendering()
+    {
+        const string viewPath = "src/PaRuX.App/Views/ChatView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, viewPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, viewPath));
+        int draftActions = view.IndexOf("message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft && message.ComicStory is not null",
+            StringComparison.Ordinal);
+        int panelAction = view.IndexOf("ShowComicPanelEditorAsync(message)", StringComparison.Ordinal);
+        int ordinaryActions = view.IndexOf("else if (!ChatCharacterReferencePolicy.IsComicTurn(message))", draftActions, StringComparison.Ordinal);
+        Assert.True(draftActions >= 0 && panelAction > draftActions && panelAction < ordinaryActions);
+
+        string editor = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.ComicPanelEditor.cs"));
+        Assert.Contains("session.PrepareComicPanelEdit(message)", editor);
+        Assert.Contains("ContentDialogResult.Primary && XamlRoot == root", editor);
+        Assert.Contains("session.SavePreparedComicPanelEdit(selection", editor);
+        Assert.Contains("Does not generate or change images", editor);
+        Assert.DoesNotContain("InputBox", editor);
+        Assert.DoesNotContain("SendAsync", editor);
+
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
+        Assert.Contains("expectedDraft: selection", session);
+        Assert.Contains("expectedDraft.Matches(owner, parent, pin, pinId, digest)", session);
+        Assert.Contains("expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest)", session);
+    }
+
     private static ComicStoryDraft Fixture() => new("A lantern", "The light fades. She heads home.", "Use the same blue coat.",
         [new(1, "First caption.", "First picture."), new(2, "Old second caption.", "Old second picture."),
         new(3, "Third caption.", "Third picture.")]);

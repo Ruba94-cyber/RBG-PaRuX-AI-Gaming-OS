@@ -1,3 +1,8 @@
+## 2026-12-11 -- Edit a comic panel's text directly from its draft
+
+A contextual Chat action opens a panel and field selector with the current caption or image description. Saving uses the existing local checkpoint, creates a new revision, keeps the composer unchanged, and refuses stale drafts or changed references. Existing illustrations and previous versions are untouched; there is no renderer or upload.
+Forty-five directly compiled checks passed (39 repository cases and six entry-point fixtures with in-memory storage/platform collaborators), plus four source syntax parses and seven directly compiled plan contracts. Native WinUI, actual SQLite persistence for the dialog, panel image generation and image editing: NOT RUN.
+
 ## 2026-12-11 -- Explain unmet latency margins beside shortlist speed
 
 Model Hub now names which measured latency margin each exact challenger missed: first token, response completion, or both. The legacy wire shape still works and inconsistent details cannot certify a shortlist. The evaluator's winner decision, benchmark measurements and AUTO authority are unchanged.

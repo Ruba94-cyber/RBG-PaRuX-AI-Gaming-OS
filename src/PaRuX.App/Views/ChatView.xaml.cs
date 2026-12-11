@@ -1568,6 +1568,11 @@ namespace PaRuX.Views
                             "Apri la storia corrente con il campo di scrittura vuoto per preparare una revisione del testo."));
                 };
                 actions.Children.Add(revise);
+
+                Button editPanel = BuildActionButton("\uE8EC", T("Edit comic panel text", "Modifica testo vignetta"));
+                AutomationProperties.SetAutomationId(editPanel, "Chat_EditComicPanelText");
+                editPanel.Click += async (_, _) => await ShowComicPanelEditorAsync(message);
+                actions.Children.Add(editPanel);
             }
             else if (!ChatCharacterReferencePolicy.IsComicTurn(message))
             {

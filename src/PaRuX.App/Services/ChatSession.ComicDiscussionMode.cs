@@ -23,25 +23,31 @@ public sealed partial class ChatSession
         return ReferenceEquals(mode, _comicDiscussion) && mode.Matches(owner, LatestComicDraft(owner), pin, image?.Id, digest);
     }
 
-    internal bool TryBeginComicDiscussion(ChatMessage target)
+    private ComicDiscussionMode? CaptureComicDraft(ChatMessage target)
     {
         Conversation owner = Conversation;
         if (owner.IsIncognito || IsBusy || _characterIntake || GamingManager.Current.IsActive
             || !ReferenceEquals(target, LatestComicDraft(owner))
             || target.ComicStory is not { } draft || !LocalStoryboardRenderArchive.IsCanonicalId(target.MessageId)
             || !draft.IsValid(draft.Panels?.Length ?? 0))
-            return false;
+            return null;
 
         ChatMessage? pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
         var (image, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
         if ((pin is not null && (image is null || !LocalStoryboardRenderArchive.IsCanonicalId(image.Id)
                 || !ChatCharacterReferencePolicy.IsDigest(digest)))
             || target.CharacterStoryLifecycleParentId != image?.Id || target.CharacterReferenceDigest != digest)
-            return false;
+            return null;
 
+        return new(owner, target, draft, pin, image?.Id, digest);
+    }
+
+    internal bool TryBeginComicDiscussion(ChatMessage target)
+    {
+        if (CaptureComicDraft(target) is not { } captured) return false;
         if (!IsComicDiscussionActive)
         {
-            _comicDiscussion = new(owner, target, draft, pin, image?.Id, digest);
+            _comicDiscussion = captured;
             RaiseState();
         }
         return true;
