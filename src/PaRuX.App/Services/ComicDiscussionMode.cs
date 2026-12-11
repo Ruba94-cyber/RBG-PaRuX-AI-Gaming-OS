@@ -30,7 +30,7 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
         && live.Messages.Count > 0 && ReferenceEquals(live.Messages[^1], revision) && live.Messages.Contains(draftMessage)
         && revision.CharacterStoryPromptEditId == _draftId && ChatCharacterReferencePolicy.IsOwnedBy(live, revision)
         && revision.CharacterStoryLifecycleParentId == pinAttachmentId && revision.CharacterReferenceDigest == pinDigest
-        && revision.ComicStory is { } updated && updated.IsValid(draft.Panels.Length)
+        && revision.ComicStory is { } updated && ComicDraftRevisionShape.Matches(draft, updated)
         ? new(live, revision, updated, livePin, attachmentId, digest) : null;
 
     internal ComicStoryDiscussionTurn[] Recent() => _recent.ToArray();
@@ -76,7 +76,7 @@ internal static class ComicPreviousDraft
             || prior is null || prior.MessageId != previousId
             || prior.CharacterStoryLifecycleParentId != current.CharacterStoryLifecycleParentId
             || prior.CharacterReferenceDigest != current.CharacterReferenceDigest
-            || prior.ComicStory is not { } previous || !previous.IsValid(currentPanels.Length)
+            || prior.ComicStory is not { } previous || !ComicDraftRevisionShape.Matches(previous, currentDraft)
             || previous.Title != currentDraft.Title || previous.Continuity != currentDraft.Continuity
             || (previous.Narrative == currentDraft.Narrative && previous.Panels.SequenceEqual(currentPanels)))
             return null;
@@ -87,4 +87,20 @@ internal static class ComicPreviousDraft
     private static bool IsOwnedDraft(Conversation owner, ChatMessage candidate) =>
         candidate.Role == "assistant" && candidate.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
         && ChatCharacterReferencePolicy.IsOwnedBy(owner, candidate);
+}
+
+internal static class ComicDraftRevisionShape
+{
+    internal static bool Matches(ComicStoryDraft former, ComicStoryDraft latter)
+    {
+        if (!former.IsValid(former.Panels?.Length ?? 0) || !latter.IsValid(latter.Panels?.Length ?? 0)) return false;
+        int difference = former.Panels!.Length - latter.Panels!.Length;
+        if (difference == 0) return true;
+        if (Math.Abs(difference) != 1 || former.Title != latter.Title || former.Narrative != latter.Narrative
+            || former.Continuity != latter.Continuity) return false;
+        ComicStoryDraft longer = difference == 1 ? former : latter, shorter = difference == 1 ? latter : former;
+        // A count change is only an exact single deletion or the inverse when restoring the prior draft.
+        return Enumerable.Range(1, longer.Panels.Length).Any(number =>
+            longer.RemovePanel(number) is { } reduced && reduced.Panels.SequenceEqual(shorter.Panels));
+    }
 }

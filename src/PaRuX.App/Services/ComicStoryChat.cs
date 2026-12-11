@@ -5,10 +5,10 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative;
-    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue;
+    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || RemovePanel;
     internal bool RevisesSavedDraft => RevisesText || EditsPanels;
 }
 
@@ -22,6 +22,10 @@ internal static class ComicStoryChat
 
     private static readonly Regex MovePanel = new(
         @"\A(?:move comic panel (?<from>[1-9][0-9]?) to position (?<to>[1-9][0-9]?)|sposta la vignetta (?<from>[1-9][0-9]?) del fumetto alla posizione (?<to>[1-9][0-9]?))\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex RemovePanel = new(
+        @"\A(?:remove comic panel (?<number>[1-9][0-9]?)|rimuovi la vignetta (?<number>[1-9][0-9]?) dal fumetto)\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly string[] English =
@@ -52,6 +56,17 @@ internal static class ComicStoryChat
             int to = int.Parse(positions.Groups["to"].Value, CultureInfo.InvariantCulture);
             return new(string.Empty, from, false, from <= ComicStoryDraft.MaximumPanels
                 && to <= ComicStoryDraft.MaximumPanels && from != to, MovePanelTo: to);
+        }
+
+        if (Starts("Remove comic panel ") || text.Equals("Remove comic panel", StringComparison.OrdinalIgnoreCase)
+            || (Starts("Rimuovi la vignetta ")
+            && text.Contains(" dal fumetto", StringComparison.OrdinalIgnoreCase)))
+        {
+            Match? number = text.Length <= 96 ? RemovePanel.Match(text) : null;
+            if (number?.Success != true)
+                return new(string.Empty, 0, false, false, RemovePanel: true);
+            int ordinal = int.Parse(number.Groups["number"].Value, CultureInfo.InvariantCulture);
+            return new(string.Empty, ordinal, false, ordinal <= ComicStoryDraft.MaximumPanels, RemovePanel: true);
         }
 
         foreach (var (prefix, field, words) in new[]

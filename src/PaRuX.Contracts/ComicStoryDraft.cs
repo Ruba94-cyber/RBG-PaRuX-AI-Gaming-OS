@@ -77,6 +77,15 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
             row.Number == index + 1 ? row : row with { Number = index + 1 }).ToArray() };
     }
 
+    /// <summary>Remove one panel from a new text draft without changing its narrative or the original draft.</summary>
+    public ComicStoryDraft? RemovePanel(int number)
+    {
+        if (!IsValid(Panels?.Length ?? 0) || Panels!.Length == 1 || number < 1 || number > Panels.Length)
+            return null;
+        return this with { Panels = Panels.Where(row => row.Number != number).Select((row, index) =>
+            row.Number == index + 1 ? row : row with { Number = index + 1 }).ToArray() };
+    }
+
     public const int MaximumEndingLength = 480;
 
     [System.Text.Json.Serialization.JsonIgnore]
