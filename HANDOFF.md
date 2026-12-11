@@ -1,3 +1,8 @@
+## 2026-12-11 -- Distinguish unavailable dedicated VRAM usage from measured zero
+
+Runtime Manager now says when no trustworthy dedicated-VRAM usage sample is available for a detected eligible dedicated accelerator. A valid zero remains an explicit observation. A bad current sample cannot borrow nested legacy data; shared-memory, CPU and incomplete inventory keep their separate states. This does not start a probe, select an adapter, change routing or attest model allocations.
+48 direct presenter cases passed (seven new), plus two C# syntax checks and seven directly compiled plan contracts. Native Windows DXGI/PDH, AMD/Intel/RTX usage and WinUI: NOT RUN.
+
 ## 2026-12-11 -- Refuse malformed buffered assistant replies in Ollama compatibility
 
 Native buffered Chat and Generate validate the local provider's response envelope before reporting completion. Application errors, malformed assistant replies and tool results that Generate cannot represent use the existing redacted failure path, not synthetic success. Valid explicit empty text, omitted legacy role, requested thinking and supported Chat tool-only replies remain accepted; streaming, OpenAI and generation authority are unchanged.

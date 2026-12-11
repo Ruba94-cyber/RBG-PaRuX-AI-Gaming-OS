@@ -313,6 +313,45 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
         Assert.DoesNotContain("of dedicated VRAM in use", RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: false));
     }
 
+    [Theory]
+    [InlineData(0x1002, "amd", "missing", true)]
+    [InlineData(0x8086, "intel", "bad-source", true)]
+    [InlineData(0x8086, "intel", "negative", true)]
+    [InlineData(0x1002, "amd", "zero", false)]
+    [InlineData(0x8086, "intel", "incomplete", false)]
+    [InlineData(0x1002, "amd", "shared", false)]
+    [InlineData(0x8086, "intel", "cpu", false)]
+    public void Verified_dedicated_hardware_distinguishes_unavailable_usage_from_zero(
+        int vendorId, string vendor, string evidence, bool unavailable)
+    {
+        const long dedicated = 8L * 1024 * 1024 * 1024;
+        var hardware = new RuntimeManagerHardwareStatus
+        {
+            GpuInventoryAvailable = evidence != "incomplete",
+            GpuAdapters = [new GpuAdapterStatus { VendorId = (uint)vendorId, DedicatedVideoMemoryBytes = dedicated }],
+            AcceleratorProfile = new RuntimeAcceleratorProfile
+            {
+                Vendor = vendor, GpuPresent = true, AcceleratorEligible = evidence != "cpu",
+                SharedMemoryPrimary = evidence == "shared", Backend = "text-vulkan", DedicatedVideoMemoryBytes = dedicated
+            },
+            DedicatedVramUsage = evidence switch
+            {
+                "zero" => new(0, "windows-system-dedicated-usage"),
+                "negative" => new(-1, "windows-system-dedicated-usage"),
+                "bad-source" => new(200, "estimate"),
+                _ => null
+            }
+        };
+        if (evidence == "bad-source") hardware.TextLoad = new RuntimeTextLoadReport
+            { VramUsedMib = 1024, VramUsedSource = "windows-system-dedicated-usage" };
+        string en = RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: false);
+        string it = RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: true);
+        Assert.Equal(unavailable, en.Contains("dedicated VRAM usage is unavailable", StringComparison.Ordinal));
+        Assert.Equal(unavailable, it.Contains("VRAM dedicata non è disponibile", StringComparison.Ordinal));
+        Assert.Equal(evidence == "zero", en.Contains("0 MiB of dedicated VRAM in use", StringComparison.Ordinal));
+        Assert.DoesNotContain("1,024 MiB", en);
+    }
+
     [Fact]
     public void Root_status_carries_the_same_bounded_observation_before_the_residency_branch()
     {

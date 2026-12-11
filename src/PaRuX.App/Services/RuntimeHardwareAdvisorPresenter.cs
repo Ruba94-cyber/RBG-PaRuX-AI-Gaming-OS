@@ -119,6 +119,11 @@ internal static class RuntimeHardwareAdvisorPresenter
                 $"Memoria: l’ultimo campione ({source}) ha rilevato {amount} MiB di VRAM dedicata in uso su un adattatore grafico. Non è RAM condivisa né memoria allocata dal modello di testo e non identifica il suo adattatore attivo."));
         }
 
+        else if (backend != null && accelerator is { SharedMemoryPrimary: false, DedicatedVideoMemoryBytes: > 0 }
+            && hardware.GpuAdapters.Any(adapter => !adapter.IsSoftware && adapter.DedicatedVideoMemoryBytes > 0))
+            recommendations.Add(T("Memory: dedicated VRAM usage is unavailable for this sample. That is not a measured zero or evidence of the active inference adapter.",
+                "Memoria: l’utilizzo della VRAM dedicata non è disponibile per questo campione. Non equivale a zero misurato e non identifica l’adattatore attivo."));
+
         bool canRecommendGpuTuning = backend != null && !hardware.GamingActive && !hardware.GamingShutdownPending;
         if (savedBenchmark is { DecodeTokensPerSecond: > 0 } && double.IsFinite(savedBenchmark.DecodeTokensPerSecond))
         {
