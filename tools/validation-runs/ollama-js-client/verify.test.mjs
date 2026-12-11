@@ -52,7 +52,10 @@ async function fixture(work) {
             case '/api/v1/conversations': json(403, { error: 'scope denied' }); return;
             case '/api/generate':
                 res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
-                res.end('{"response":"demo","done":false}\n{"response":"","done":true}\n');
+                res.end([
+                    { response: 'demo', done: false },
+                    { response: '', done: true, done_reason: server.generateDoneReason }
+                ].map(value => JSON.stringify(value)).join('\n') + '\n');
                 return;
             case '/api/chat':
                 res.on('close', () => { cancelled = !res.writableEnded; });
@@ -96,6 +99,20 @@ test('with opt-in, accepts a complete stream and actively aborts a separate open
         assert.equal(exit, 0, JSON.stringify(report));
         assert.deepEqual(report.checks.map(row => row.status), Array(8).fill('PASS'));
         assert.equal(cancelled(), true);
+    });
+});
+
+test('completion rejects explicit failures even after visible text', async () => {
+    await fixture(async ({ url, server }) => {
+        for (const [reason, status] of [
+            ['error', 'FAIL'], ['cancelled', 'FAIL'], ['content_filter', 'FAIL'],
+            ['tool_calls', 'FAIL'], ['unrecognized', 'FAIL'], ['stop', 'PASS'], ['length', 'PASS']
+        ]) {
+            server.generateDoneReason = reason;
+            const { exit, report } = await invoke(url, '--live-chat');
+            assert.equal(report.checks.find(row => row.check === 'complete_stream')?.status, status, reason);
+            assert.equal(exit, status === 'PASS' ? 0 : 1, reason);
+        }
     });
 });
 

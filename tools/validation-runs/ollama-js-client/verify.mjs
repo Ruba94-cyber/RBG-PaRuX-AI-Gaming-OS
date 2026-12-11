@@ -139,6 +139,12 @@ async function main() {
                         if (done || ++count > 128) throw new Error('Invalid stream framing');
                         text ||= typeof chunk.response === 'string' && chunk.response.trim().length > 0;
                         done = chunk.done === true;
+                        // Token-capped replies still complete the requested
+                        // stream. An explicit error or other non-text outcome
+                        // must not certify completion, even after visible text.
+                        const reason = chunk.done_reason;
+                        if (done && reason != null && reason !== 'stop' && reason !== 'length')
+                            throw new Error('Unsuccessful stream termination');
                     }
                     if (!done || !text) throw new Error('Stream did not complete');
                 } finally { client.abort(); }

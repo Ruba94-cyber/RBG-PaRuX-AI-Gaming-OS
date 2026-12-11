@@ -1,3 +1,8 @@
+## 2026-12-11 -- Refuse unsuccessful Ollama JavaScript stream endings
+
+The pinned JavaScript SDK probe no longer passes a text stream that ends with an explicit error, cancellation or another unsupported termination, even after it yielded visible content. Normal stop, the configured token cap and older streams without a reason remain accepted. Client cancellation, credential scope and Core behavior are unchanged.
+The error case falsely passed before the change. All five Node tests passed with the real locked Ollama 0.6.4 SDK and a synthetic loopback server, including seven explicit termination subcases; two syntax checks and seven directly compiled plan contracts passed. Actual Core, native Windows, live model inference and physical cancellation: NOT RUN.
+
 ## 2026-12-11 -- Refuse unsuccessful Ollama Python text-completion receipts
 
 The Python acceptance runner no longer lets buffered text or an earlier streamed chunk turn an explicit error, cancellation or unsupported termination into PASS. Normal stop, the configured token cap and older replies with no reason still pass when the reply is otherwise complete. No bridge, network, cancellation or authorization behavior changed.
