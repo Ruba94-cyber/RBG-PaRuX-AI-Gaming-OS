@@ -120,9 +120,12 @@ public sealed partial class ChatSession
                 ? T("Only the story text was rewritten. The previous draft, captions, image descriptions and existing images were kept. They may no longer fit the revised story.",
                     "È stato rielaborato solo il racconto. La bozza precedente, le didascalie, le descrizioni e le immagini esistenti restano invariate e potrebbero non corrispondere più alla storia.")
                 : null;
+            string? observedModel = ComicStoryResponse.IsDisplayModelFile(result.ModelFile) ? result.ModelFile : null;
             var answer = new ChatMessage
             {
                 Role = "assistant",
+                ModelId = observedModel,
+                Locality = observedModel is null ? null : "local",
                 Content = updated is { } newDraft ? FormatComicDraft(newDraft, command.ReviseEnding, textOnlyNotice: narrativeNotice) : result.Reply!,
                 MessageId = Guid.NewGuid().ToString("N"),
                 CharacterReferenceAction = command.Discuss ? ChatCharacterReferencePolicy.StoryComicDiscussion

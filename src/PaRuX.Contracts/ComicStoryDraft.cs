@@ -176,4 +176,15 @@ public sealed record ComicStoryRequest(string RequestId, string Subject, int Pan
 }
 public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft, string? Reply,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool EndingRevision = false,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NarrativeRevision = false);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NarrativeRevision = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelFile { get; init; }
+
+    /// <summary>A display-safe basename from the admitted managed local runtime, not a lane or hardware certificate.</summary>
+    public static bool IsDisplayModelFile(string? file) => file is { Length: > 5 and <= 240 }
+        && file.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && ComicStoryDraft.ValidLine(file, 240)
+        && !file.Any(ch => ch is '/' or '\\' or ':' or '<' or '>' or '"' or '|' or '?' or '*'
+            || char.GetUnicodeCategory(ch) is System.Globalization.UnicodeCategory.LineSeparator
+                or System.Globalization.UnicodeCategory.ParagraphSeparator);
+}

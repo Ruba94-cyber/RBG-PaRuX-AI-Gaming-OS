@@ -52,6 +52,9 @@ internal static class ComicStoryDraftEndpoints
                 () => ReadAutomaticProfile() == profile, context.RequestAborted);
         if (ReadAutomaticProfile() != profile) return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
         if (output is null) return Results.StatusCode(503);
+        string? modelFile = output.Backend is "text-cuda" or "text-vulkan"
+            && ComicStoryResponse.IsDisplayModelFile(output.ModelFile) ? output.ModelFile : null;
+        IResult Ok(ComicStoryResponse response) => Results.Ok(response with { ModelFile = modelFile });
         if (discussion)
         {
             try
@@ -59,20 +62,20 @@ internal static class ComicStoryDraftEndpoints
                 var exact = JsonSerializer.Deserialize<Reply>(output.Content, Json);
                 if (request.ReviseNarrative)
                     return request.DiscussDraft!.RewriteNarrative(exact?.ReplyText) is not null
-                        ? Results.Ok(new ComicStoryResponse(request.RequestId, null, exact!.ReplyText, NarrativeRevision: true))
+                        ? Ok(new ComicStoryResponse(request.RequestId, null, exact!.ReplyText, NarrativeRevision: true))
                         : Results.UnprocessableEntity();
                 if (request.ReviseEnding)
                     return request.DiscussDraft!.RewriteEnding(exact?.ReplyText) is not null
-                        ? Results.Ok(new ComicStoryResponse(request.RequestId, null, exact!.ReplyText, EndingRevision: true))
+                        ? Ok(new ComicStoryResponse(request.RequestId, null, exact!.ReplyText, EndingRevision: true))
                         : Results.UnprocessableEntity();
                 return ComicStoryDraft.ValidLine(exact?.ReplyText, 1600)
-                    ? Results.Ok(new ComicStoryResponse(request.RequestId, null, exact!.ReplyText))
+                    ? Ok(new ComicStoryResponse(request.RequestId, null, exact!.ReplyText))
                     : Results.UnprocessableEntity();
             }
             catch (JsonException) { return Results.UnprocessableEntity(); }
         }
         return ComicStoryDraft.Read(output.Content, request.PanelCount) is { } draft
-            ? Results.Ok(new ComicStoryResponse(request.RequestId, draft, null)) : Results.UnprocessableEntity();
+            ? Ok(new ComicStoryResponse(request.RequestId, draft, null)) : Results.UnprocessableEntity();
     }
 
     private static string? ReadAutomaticProfile()
