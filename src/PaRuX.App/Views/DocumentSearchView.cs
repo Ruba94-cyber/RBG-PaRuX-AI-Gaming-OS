@@ -49,9 +49,10 @@ namespace PaRuX.Views
         };
         private readonly Button _clearResultFilter = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private readonly Button _clearDocumentGroup = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
+        private readonly CheckBox _hidePreviousVersions = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private string? _selectedDocumentGroup;
         private readonly TextBlock _resultFilterStatus = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
-        private readonly List<(string FileName, string Citation, Border Card, string? Group, Button? RestrictToGroup)> _resultRows = new();
+        private readonly List<(string FileName, string Citation, Border Card, string? Group, Button? RestrictToGroup, bool Previous)> _resultRows = new();
         private DocumentSearchOpenFeedback.ResultList? _displayedResults;
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         private readonly DispatcherTimer _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -244,9 +245,19 @@ namespace PaRuX.Views
                 ApplyReturnedResultFilter();
                 _resultFilter.Focus(FocusState.Programmatic);
             };
+            string hidePreviousLabel = T("Hide previous indexed copies", "Nascondi le copie indicizzate precedenti");
+            _hidePreviousVersions.Content = new TextBlock { Text = hidePreviousLabel, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetName(_hidePreviousVersions, hidePreviousLabel);
+            AutomationProperties.SetAutomationId(_hidePreviousVersions, "DocSearch_HidePreviousIndexedCopies");
+            AutomationProperties.SetHelpText(_hidePreviousVersions, T(
+                "Hides only results explicitly marked as previous. The remaining results are indexed text, not a check of the current file.",
+                "Nasconde solo i risultati contrassegnati come precedenti. Gli altri risultati sono testo indicizzato, non una verifica del file corrente."));
+            _hidePreviousVersions.Checked += (_, _) => ApplyReturnedResultFilter();
+            _hidePreviousVersions.Unchecked += (_, _) => ApplyReturnedResultFilter();
             root.Children.Add(_resultFilter);
             root.Children.Add(_clearResultFilter);
             root.Children.Add(_clearDocumentGroup);
+            root.Children.Add(_hidePreviousVersions);
             root.Children.Add(_resultFilterStatus);
             root.Children.Add(_results);
 
@@ -734,6 +745,8 @@ namespace PaRuX.Views
             _displayedResults = null;
             _selectedDocumentGroup = null;
             _clearDocumentGroup.Visibility = Visibility.Collapsed;
+            _hidePreviousVersions.Visibility = Visibility.Collapsed;
+            _hidePreviousVersions.IsChecked = false;
             _resultRows.Clear();
             _results.Children.Clear();
             _resultFilter.Text = string.Empty;
@@ -747,13 +760,17 @@ namespace PaRuX.Views
         {
             if (!_shown || _displayedResults is not { } displayed || !_openFeedback.IsDisplayed(displayed)
                 || _resultRows.Count == 0) return;
+            bool canFilterVersions = _resultRows.Any(row => row.Previous);
+            _hidePreviousVersions.Visibility = canFilterVersions ? Visibility.Visible : Visibility.Collapsed;
+            bool filteringVersions = canFilterVersions && _hidePreviousVersions.IsChecked == true;
             int showing = 0;
             bool changedSubset = false;
             var visibleGroupCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var row in _resultRows)
             {
                 bool matches = DocumentSearchResultFilter.Matches(row.FileName, row.Citation, _resultFilter.Text)
-                    && DocumentSearchResultFilter.MatchesDocumentGroup(_selectedDocumentGroup, row.Group);
+                    && DocumentSearchResultFilter.MatchesDocumentGroup(_selectedDocumentGroup, row.Group)
+                    && DocumentSearchResultFilter.MatchesVersion(row.Previous, filteringVersions);
                 if (matches && row.Group is { } group)
                     visibleGroupCounts[group] = visibleGroupCounts.TryGetValue(group, out int count) ? count + 1 : 1;
                 var desired = matches ? Visibility.Visible : Visibility.Collapsed;
@@ -774,13 +791,17 @@ namespace PaRuX.Views
             bool filteringDocument = _selectedDocumentGroup != null;
             _clearResultFilter.Visibility = filteringText ? Visibility.Visible : Visibility.Collapsed;
             _clearDocumentGroup.Visibility = filteringDocument ? Visibility.Visible : Visibility.Collapsed;
-            _resultFilterStatus.Visibility = filteringDocument || filteringText ? Visibility.Visible : Visibility.Collapsed;
-            _resultFilterStatus.Text = !filteringDocument && !filteringText ? string.Empty
+            bool filtering = filteringDocument || filteringText || filteringVersions;
+            _resultFilterStatus.Visibility = filtering ? Visibility.Visible : Visibility.Collapsed;
+            _resultFilterStatus.Text = !filtering ? string.Empty
                 : showing == 0
-                    ? T($"None of the {_resultRows.Count} returned results match this filter. Clear it to see them again.",
-                        $"Nessuno dei {_resultRows.Count} risultati corrisponde al filtro. Azzeralo per rivederli.")
+                    ? T($"None of the {_resultRows.Count} returned results match the active filters. Clear a filter to see more results.",
+                        $"Nessuno dei {_resultRows.Count} risultati corrisponde ai filtri attivi. Disattiva un filtro per vedere più risultati.")
                     : T($"Showing {showing} of {_resultRows.Count} returned results. No new search.",
                         $"Visualizzati {showing} di {_resultRows.Count} risultati. Nessuna nuova ricerca.");
+            if (filteringVersions)
+                _resultFilterStatus.Text += T(" The current files were not checked.",
+                    " Non è stata verificata la versione corrente dei file.");
         }
 
         private void CancelPendingSearch()
@@ -965,7 +986,8 @@ namespace PaRuX.Views
                         restrictToGroup = button;
                         item.Children.Add(button);
                     }
-                    _resultRows.Add((hit.FileName, hit.Citation, card, hit.ReturnedDocumentGroup, restrictToGroup));
+                    _resultRows.Add((hit.FileName, hit.Citation, card, hit.ReturnedDocumentGroup, restrictToGroup,
+                        hit.IsPreviousIndexedVersion));
                     _results.Children.Add(card);
                 }
                 _resultFilter.Visibility = _resultRows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

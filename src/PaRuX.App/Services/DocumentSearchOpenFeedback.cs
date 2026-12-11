@@ -74,7 +74,7 @@ internal static class DocumentSearchExcerpt
 }
 
 
-/// <summary>Local filtering of only the returned result labels, never paths, excerpts or the index.</summary>
+/// <summary>Local filtering only of the displayed result metadata, never paths, excerpts or the index.</summary>
 internal static class DocumentSearchResultFilter
 {
     internal const int MaximumLength = 200;
@@ -85,6 +85,11 @@ internal static class DocumentSearchResultFilter
 
     internal static bool MatchesDocumentGroup(string? active, string? row) =>
         active == null || string.Equals(active, row, StringComparison.Ordinal);
+
+    // False includes an older Core that omitted the flag; neither case
+    // attests that the indexed bytes still match the file on disk.
+    internal static bool MatchesVersion(bool explicitlyPrevious, bool hidePrevious) =>
+        !hidePrevious || !explicitlyPrevious;
 
     internal static bool Matches(string? fileName, string? citation, string text)
     {

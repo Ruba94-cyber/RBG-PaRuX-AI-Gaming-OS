@@ -19,6 +19,36 @@ public sealed class DocumentSearchOpenFeedbackTests
         Assert.Equal(third, DocumentSearchResultFilter.Matches("report.pdf", "page 1", filter));
     }
 
+    [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, true)]
+    public void Version_filter_hides_only_explicitly_previous_copies(bool previous, bool hidePrevious, bool visible) =>
+        Assert.Equal(visible, DocumentSearchResultFilter.MatchesVersion(previous, hidePrevious));
+
+    [Fact]
+    public void Version_filter_preserves_text_and_document_scope_and_can_restore_an_empty_group()
+    {
+        const string previousGroup = "d772353755534d44b2c27ed3b7a24ddd";
+        const string indexedGroup = "d772353755534d44b2c27ed3b7a24ddf";
+        var rows = new[] {
+            (Citation: "p. 7", Group: previousGroup, Previous: true),
+            (Citation: "p. 7", Group: indexedGroup, Previous: false),
+            (Citation: "p. 8", Group: previousGroup, Previous: true)
+        };
+        int CountMatches(string? active, string filter, bool hidePrevious) => rows.Count(row =>
+            DocumentSearchResultFilter.Matches("manual.pdf", row.Citation, filter)
+            && DocumentSearchResultFilter.MatchesDocumentGroup(active, row.Group)
+            && DocumentSearchResultFilter.MatchesVersion(row.Previous, hidePrevious));
+        Assert.Equal(0, CountMatches(previousGroup, "p. 7", true));
+        Assert.Equal(1, CountMatches(previousGroup, "p. 7", false));
+        Assert.Equal(1, CountMatches(indexedGroup, "p. 7", true));
+        Assert.Equal(2, CountMatches(null, "p. 7", false));
+        Assert.Equal(1, CountMatches(null, "p. 7", true));
+        Assert.Equal(0, CountMatches(indexedGroup, "p. 8", false));
+    }
+
     [Fact]
     public void Returned_filter_refuses_an_over_limit_label_query()
     {
@@ -50,6 +80,35 @@ public sealed class DocumentSearchOpenFeedbackTests
         Assert.Contains("card.Visibility == Visibility.Visible", search);
         Assert.Contains("CanUseRow() && isCurrent()", search);
         Assert.Contains("DocSearch_ClearResultFilter_Button", view);
+    }
+
+    [Fact]
+    public void Windows_version_filter_is_scoped_to_displayed_hits_and_resets_without_requerying()
+    {
+        const string file = "src/PaRuX.App/Views/DocumentSearchView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, file))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, file));
+        string client = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/KnowledgeClient.cs"));
+        Assert.Contains("previous.ValueKind == JsonValueKind.True", client);
+        Assert.Contains("_hidePreviousVersions.Checked += (_, _) => ApplyReturnedResultFilter();", view);
+        Assert.Contains("_hidePreviousVersions.Unchecked += (_, _) => ApplyReturnedResultFilter();", view);
+        int start = view.IndexOf("private void RetireDisplayedResults()", StringComparison.Ordinal);
+        int filterStart = view.IndexOf("private void ApplyReturnedResultFilter()", start, StringComparison.Ordinal);
+        int end = view.IndexOf("private void CancelPendingSearch()", filterStart, StringComparison.Ordinal);
+        Assert.Contains("_displayedResults = null;", view[start..filterStart]);
+        Assert.Contains("_hidePreviousVersions.IsChecked = false;", view[start..filterStart]);
+        string filter = view[filterStart..end];
+        Assert.Contains("_openFeedback.IsDisplayed(displayed)", filter);
+        Assert.Contains("_resultRows.Any(row => row.Previous)", filter);
+        Assert.Contains("MatchesVersion(row.Previous, filteringVersions)", filter);
+        Assert.Contains("if (changedSubset) _openFeedback.RetirePendingOpen();", filter);
+        Assert.Contains("The current files were not checked.", filter);
+        Assert.DoesNotContain("SearchAsync", filter);
+        Assert.DoesNotContain("DocumentOpener", filter);
+        Assert.DoesNotContain("SetSearchScope(", filter);
+        Assert.DoesNotContain("_selectedDocumentGroup = null;", filter);
     }
 
     [Fact]
