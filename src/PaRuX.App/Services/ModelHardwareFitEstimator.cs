@@ -168,7 +168,7 @@ namespace PaRuX.Services
             string basis = kvBytes.HasValue ? "measured-kv-cache" : "file-size-heuristic";
             long? reducedContextThatFits = null;
             List<GpuAdapterStatus> adapters = (hardware.GpuAdapters ?? new List<GpuAdapterStatus>())
-                .Where(adapter => !adapter.IsSoftware && adapter.DedicatedVideoMemoryBytes > 0)
+                .Where(adapter => adapter is { IsSoftware: false, DedicatedVideoMemoryBytes: > 0 })
                 .OrderByDescending(adapter => adapter.DedicatedVideoMemoryBytes)
                 .ToList();
 
@@ -180,7 +180,6 @@ namespace PaRuX.Services
             List<GpuAdapterStatus> acceleratorAdapters = adapters;
             GpuAdapterStatus? preferred;
             long preferredBytes;
-            long totalDedicated;
             if (accelerator != null)
             {
                 // The server's normalized adapter/backend choice is authoritative. Do not
@@ -198,23 +197,27 @@ namespace PaRuX.Services
                     : sharedMemoryPrimary
                         ? Math.Min(Math.Max(0, accelerator.SharedSystemMemoryLimitBytes), usableRam)
                         : Math.Max(0, accelerator.DedicatedVideoMemoryBytes);
-                totalDedicated = sharedMemoryPrimary ? 0
-                    : acceleratorAdapters.Sum(adapter => Math.Max(0, adapter.DedicatedVideoMemoryBytes));
             }
             else
             {
                 // Compatibility with older Core builds and existing offline callers.
                 preferred = adapters.FirstOrDefault();
                 preferredBytes = preferred?.DedicatedVideoMemoryBytes ?? 0;
-                totalDedicated = adapters.Sum(adapter => Math.Max(0, adapter.DedicatedVideoMemoryBytes));
             }
 
             // Older/NVIDIA-only hosts may have a valid CUDA total even if DXGI inventory failed.
             if (accelerator == null && preferredBytes <= 0 && hardware.GpuDetected && hardware.VramTotalMib > 0)
             {
                 preferredBytes = hardware.VramTotalMib * MiB;
-                totalDedicated = Math.Max(totalDedicated, preferredBytes);
             }
+
+            // A split estimate needs one complete, internally coherent inventory. A UMA
+            // reservation cannot count as another device's independent dedicated capacity.
+            var independent = sharedMemoryPrimary ? default
+                : IndependentDedicatedCapacity(hardware, acceleratorAdapters);
+            long totalDedicated = sharedMemoryPrimary ? 0
+                : Math.Max(preferred is not null && GpuMemoryTopology.IsSharedMemoryPrimary(preferred)
+                    ? 0 : preferredBytes, independent.Bytes);
 
             // No accelerator figure and no RAM figure: the verdict is unknown, never a guessed zero.
             if (preferredBytes <= 0 && usableRam <= 0)
@@ -312,7 +315,7 @@ namespace PaRuX.Services
             }
 
             long aggregateComfortable = (long)(totalDedicated * ComfortableGpuFraction);
-            bool aggregateWouldFit = acceleratorAdapters.Count > 1 && runtimeBytes <= aggregateComfortable;
+            bool aggregateWouldFit = independent.Count > 1 && runtimeBytes <= aggregateComfortable;
 
             // Prefer the honest multi-GPU warning over saying ordinary offload when multiple cards
             // together have enough capacity: independent VRAM pools are not one contiguous pool.
@@ -375,6 +378,30 @@ namespace PaRuX.Services
                         : " The KV cache could not be computed from this file's metadata, so the footprint uses a conservative proportional estimate.")
                 };
             }
+        }
+
+        private static (int Count, long Bytes) IndependentDedicatedCapacity(
+            RuntimeManagerHardwareStatus hardware, IReadOnlyList<GpuAdapterStatus> candidates)
+        {
+            if (!hardware.GpuInventoryAvailable || !string.IsNullOrEmpty(hardware.GpuInventoryError)
+                || hardware.GpuAdapters is not { Count: <= 64 } inventory) return default;
+            var ids = new HashSet<int>();
+            foreach (GpuAdapterStatus item in inventory)
+            {
+                if (item is null || item.Index < 0 || !ids.Add(item.Index) || item.DedicatedVideoMemoryBytes < 0
+                    || item.SharedSystemMemoryBytes < 0) return default;
+            }
+
+            long bytes = 0;
+            int count = 0;
+            foreach (GpuAdapterStatus candidate in candidates)
+            {
+                if (GpuMemoryTopology.IsSharedMemoryPrimary(candidate)) continue;
+                if (candidate.DedicatedVideoMemoryBytes > long.MaxValue - bytes) return default;
+                bytes += candidate.DedicatedVideoMemoryBytes;
+                count++;
+            }
+            return (count, bytes);
         }
 
         internal static long CalculateUsableSystemRam(long totalRamBytes)

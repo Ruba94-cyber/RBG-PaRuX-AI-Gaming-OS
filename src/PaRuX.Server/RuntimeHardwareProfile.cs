@@ -37,8 +37,6 @@ public static class RuntimeHardwareProfileResolver
     private const uint NvidiaVendorId = 0x10DE;
     private const uint AmdVendorId = 0x1002;
     private const uint IntelVendorId = 0x8086;
-    private const long IntegratedDedicatedMemoryCeilingBytes = 2L * 1024 * 1024 * 1024;
-    private const long MeaningfulSharedMemoryBytes = 2L * 1024 * 1024 * 1024;
     private static readonly GpuInventoryService SharedInventory = new();
     private static readonly RuntimeGpuInventoryCache Inventory = new(SharedInventory.GetStatus, TimeProvider.System);
 
@@ -153,7 +151,7 @@ public static class RuntimeHardwareProfileResolver
         long sharedLimit = profileAdapter == null ? 0 : Math.Max(0, profileAdapter.SharedSystemMemoryBytes);
         if (ram > 0 && sharedLimit > ram) sharedLimit = ram;
 
-        bool sharedMemoryPrimary = profileAdapter != null && IsSharedMemoryPrimary(profileAdapter);
+        bool sharedMemoryPrimary = profileAdapter != null && GpuMemoryTopology.IsSharedMemoryPrimary(profileAdapter);
         // For an iGPU the small DXGI "dedicated" reservation is not a standalone capacity pool.
         // Preserve the raw figure in GpuInventoryStatus, but do not feed it into capacity math where
         // it would be added to the same system RAM that backs the shared aperture.
@@ -201,18 +199,7 @@ public static class RuntimeHardwareProfileResolver
     }
 
     private static bool IsLikelyDiscrete(GpuAdapterStatus adapter) =>
-        adapter.DedicatedVideoMemoryBytes > IntegratedDedicatedMemoryCeilingBytes;
-
-    private static bool IsSharedMemoryPrimary(GpuAdapterStatus adapter)
-    {
-        long dedicated = Math.Max(0, adapter.DedicatedVideoMemoryBytes);
-        long shared = Math.Max(0, adapter.SharedSystemMemoryBytes);
-        bool integratedVendor = adapter.VendorId is AmdVendorId or IntelVendorId;
-        return integratedVendor
-            && dedicated <= IntegratedDedicatedMemoryCeilingBytes
-            && shared >= MeaningfulSharedMemoryBytes
-            && shared > dedicated;
-    }
+        adapter.DedicatedVideoMemoryBytes > GpuMemoryTopology.IntegratedDedicatedMemoryCeilingBytes;
 
     private static string VendorName(uint? vendorId) => vendorId switch
     {

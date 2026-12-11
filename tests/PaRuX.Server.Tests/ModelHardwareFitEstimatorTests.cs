@@ -87,6 +87,85 @@ public sealed class ModelHardwareFitEstimatorTests
         Assert.Equal(16 * GiB, estimate.TotalDedicatedGpuBytes);
     }
 
+    [Theory]
+    [InlineData(0x1002u, "amd")]
+    [InlineData(0x8086u, "intel")]
+    public void Integrated_reserve_does_not_make_a_same_vendor_multi_GPU_split_look_possible(uint vendor, string name)
+    {
+        var hardware = MixedHardware(vendor, name, secondIsUma: true);
+        // 6.3 GiB needs about 8.06 GiB: fits below neither the 8-GiB card's ceiling
+        // nor its comfortable capacity but would fit the incorrectly summed 10-GiB pool.
+        var fit = ModelHardwareFitEstimator.Estimate((long)(6.3 * GiB), hardware);
+
+        Assert.Equal(ModelHardwareFitTier.PartialOffload, fit.Tier);
+        Assert.Equal(8 * GiB, fit.TotalDedicatedGpuBytes);
+        Assert.False(fit.RequiresExplicitMultiGpuSplit);
+        Assert.False(fit.UsesSharedSystemMemory);
+        Assert.Equal(8 * GiB, fit.PreferredGpuDedicatedBytes);
+    }
+
+    [Theory]
+    [InlineData(0x1002u)]
+    [InlineData(0x8086u)]
+    public void Core_and_Client_keep_the_same_shared_memory_classification(uint vendor)
+    {
+        var hardware = MixedHardware(vendor, vendor == 0x1002 ? "amd" : "intel", secondIsUma: true);
+        var inventory = new GpuInventoryStatus { Available = true, Adapters = hardware.GpuAdapters };
+        var runtime = new RuntimeManagerStatus { RamTotalBytes = 32 * GiB,
+            Backends = [new RuntimeBackendStatus { Backend = "text-vulkan", Installed = true }] };
+        RuntimeHardwareProfile discrete = RuntimeHardwareProfileResolver.Resolve(runtime, inventory);
+        Assert.True(discrete.AcceleratorEligible);
+        Assert.False(discrete.SharedMemoryPrimary);
+        Assert.Equal(8 * GiB, discrete.DedicatedVideoMemoryBytes);
+        inventory.Adapters = [hardware.GpuAdapters[1]];
+        RuntimeHardwareProfile uma = RuntimeHardwareProfileResolver.Resolve(runtime, inventory);
+        Assert.True(uma.AcceleratorEligible);
+        Assert.True(uma.SharedMemoryPrimary);
+        Assert.Equal(0, uma.DedicatedVideoMemoryBytes);
+        Assert.Equal(16 * GiB, uma.SharedSystemMemoryLimitBytes);
+    }
+
+    [Theory]
+    [InlineData("complete", true)]
+    [InlineData("missing", false)]
+    [InlineData("error", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("unknown-index", false)]
+    [InlineData("negative-capacity", false)]
+    public void Split_estimate_requires_complete_distinct_discrete_rows(string scenario, bool canSplit)
+    {
+        var hardware = MixedHardware(0x1002, "amd", secondIsUma: false);
+        switch (scenario)
+        {
+            case "complete": hardware.GpuAdapters[1].Name = hardware.GpuAdapters[0].Name; break;
+            case "missing": hardware.GpuInventoryAvailable = false; break;
+            case "error": hardware.GpuInventoryError = "Incomplete test snapshot."; break;
+            case "duplicate": hardware.GpuAdapters[1].Index = hardware.GpuAdapters[0].Index; break;
+            case "unknown-index": hardware.GpuAdapters[1].Index = -1; break;
+            case "negative-capacity": hardware.GpuAdapters[1].SharedSystemMemoryBytes = -1; break;
+        }
+        var fit = ModelHardwareFitEstimator.Estimate(11 * GiB, hardware);
+        Assert.Equal(canSplit, fit.RequiresExplicitMultiGpuSplit);
+        Assert.Equal(canSplit ? ModelHardwareFitTier.MultiGpuSplitPossible : ModelHardwareFitTier.PartialOffload, fit.Tier);
+        Assert.Equal((canSplit ? 16 : 8) * GiB, fit.TotalDedicatedGpuBytes);
+        Assert.Equal(8 * GiB, fit.PreferredGpuDedicatedBytes);
+    }
+
+    private static RuntimeManagerHardwareStatus MixedHardware(uint vendor, string name, bool secondIsUma)
+    {
+        var hardware = Hardware(32, 8, secondIsUma ? 2 : 8);
+        hardware.GpuAdapters[0].VendorId = vendor;
+        hardware.GpuAdapters[1].VendorId = vendor;
+        hardware.GpuAdapters[1].SharedSystemMemoryBytes = 16 * GiB;
+        hardware.AcceleratorProfile = new RuntimeAcceleratorProfile
+        {
+            GpuPresent = true, AcceleratorEligible = true, Backend = "text-vulkan", Vendor = name,
+            AdapterName = hardware.GpuAdapters[0].Name, DedicatedVideoMemoryBytes = 8 * GiB,
+            UsableSystemRamBytes = 24 * GiB
+        };
+        return hardware;
+    }
+
     [Fact]
     public void Model_is_not_recommended_when_gpu_plus_reserved_ram_are_insufficient()
     {

@@ -25,6 +25,22 @@ public sealed class GpuAdapterStatus
     public string? DriverVersion { get; set; }
 }
 
+/// <summary>Shared capacity heuristic; a small UMA reservation is not an independent VRAM pool.</summary>
+internal static class GpuMemoryTopology
+{
+    internal const long IntegratedDedicatedMemoryCeilingBytes = 2L * 1024 * 1024 * 1024;
+
+    internal static bool IsSharedMemoryPrimary(GpuAdapterStatus adapter)
+    {
+        long dedicated = Math.Max(0, adapter.DedicatedVideoMemoryBytes);
+        long shared = Math.Max(0, adapter.SharedSystemMemoryBytes);
+        return (adapter.VendorId is 0x1002 or 0x8086)
+            && dedicated <= IntegratedDedicatedMemoryCeilingBytes
+            && shared >= IntegratedDedicatedMemoryCeilingBytes
+            && shared > dedicated;
+    }
+}
+
 /// <summary>Complete GPU inventory for the host. The aggregate fields are sums over every adapter
 /// returned in <see cref="Adapters"/>; LargestDedicatedVideoMemoryBytes considers only non-software
 /// adapters because an emulated adapter is not a GPU execution budget, and independent GPUs are
