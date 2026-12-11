@@ -83,32 +83,42 @@ internal sealed class MediaDiscoveryService
     {
         InternetSettingsService? internet = _internetSettings;
         if (string.IsNullOrWhiteSpace(query)) return new("empty", "Enter a search query.", Array.Empty<MediaDiscoveredCandidate>());
-        if (internet?.GetEnabled() != true) return new("internet_disabled", "Internet access is disabled.", Array.Empty<MediaDiscoveredCandidate>());
+        if (internet is null) return new("internet_disabled", "Internet access is disabled.", []);
+        CancellationToken internetSwitchOffToken = internet.SwitchOffToken;
+        if (internetSwitchOffToken.IsCancellationRequested)
+            return new("internet_disabled", "Internet access is disabled.", []);
+
+        // Compare token identity as well as cancellation: the switch replaces the
+        // token when re-enabled, and notifies old callbacks outside its lock.
+        bool OriginalInternetPeriodIsCurrent() =>
+            !internetSwitchOffToken.IsCancellationRequested && internet.SwitchOffToken == internetSwitchOffToken;
+        static LiveSearchResult InternetOff() =>
+            new("cancelled_internet_off", "Search cancelled when Internet access was switched off.", []);
         if (ModelNetworkPolicy.IsOffline()) return new("offline", "Offline mode is active.", Array.Empty<MediaDiscoveredCandidate>());
         if (_isGamingActive?.Invoke() == true) return new("skipped_gaming", "Media discovery is paused during Gaming mode.", Array.Empty<MediaDiscoveredCandidate>());
 
         string cacheKey = query.Trim().ToLowerInvariant();
         DateTime now = _utcNow();
+        ct.ThrowIfCancellationRequested();
         lock (_liveCache)
         {
+            if (!OriginalInternetPeriodIsCurrent()) return InternetOff();
             // Both lanes ask for the same query back to back: reuse a COMPLETE answer for a few minutes instead of searching twice.
             if (_liveCache.TryGetValue(cacheKey, out var cached) && now >= cached.At && now - cached.At < LiveResultReuse)
                 return cached.Result;
         }
 
-        CancellationToken internetSwitchOffToken = internet.SwitchOffToken;
+        using var permission = CancellationTokenSource.CreateLinkedTokenSource(ct, internetSwitchOffToken);
         using var budget = new CancellationTokenSource(_liveSearchBudget);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, internetSwitchOffToken, budget.Token);
-        bool BudgetExpired() => budget.IsCancellationRequested && !ct.IsCancellationRequested && !internetSwitchOffToken.IsCancellationRequested;
-        static LiveSearchResult InternetOff() =>
-            new("cancelled_internet_off", "Search cancelled when Internet access was switched off.", Array.Empty<MediaDiscoveredCandidate>());
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(permission.Token, budget.Token);
+        bool BudgetExpired() => budget.IsCancellationRequested && !ct.IsCancellationRequested && OriginalInternetPeriodIsCurrent();
 
         // Phase 1: one search request per query variant (stops as soon as enough repositories are known).
         List<(MediaRepoSummary Repo, string Tag)> eligible;
         int conflicts;
         string? incompleteLookup;
         try { (eligible, conflicts, incompleteLookup) = await CollectLiveRepositoriesAsync(query, linked.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (internetSwitchOffToken.IsCancellationRequested && !ct.IsCancellationRequested) { return InternetOff(); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && !OriginalInternetPeriodIsCurrent()) { return InternetOff(); }
         catch (OperationCanceledException) when (BudgetExpired())
         {
             return new("search_timeout", "Search incomplete: Hugging Face did not answer within the time limit. This is not a \"no results\" answer; try again.",
@@ -116,16 +126,21 @@ internal sealed class MediaDiscoveryService
         }
         catch (MediaDiscoveryFetchException ex)
         {
+            ct.ThrowIfCancellationRequested();
+            if (!OriginalInternetPeriodIsCurrent()) return InternetOff();
             return new("search_failed", "Search incomplete: Hugging Face could not be queried (" + ex.Code + "). This is not a \"no results\" answer.",
                 Array.Empty<MediaDiscoveredCandidate>());
         }
 
+        ct.ThrowIfCancellationRequested();
+        if (!OriginalInternetPeriodIsCurrent()) return InternetOff();
         if (eligible.Count == 0)
         {
             if (conflicts > 0 || incompleteLookup is not null)
                 return new("search_incomplete", IncompleteLookupMessage(conflicts, incompleteLookup),
                     Array.Empty<MediaDiscoveredCandidate>());
-            return Remember(cacheKey, now, new("empty", "No runnable media checkpoints matched the query.", Array.Empty<MediaDiscoveredCandidate>()));
+            return Remember(cacheKey, now, new("empty", "No runnable media checkpoints matched the query.", []),
+                OriginalInternetPeriodIsCurrent, InternetOff);
         }
 
         // Phase 2: inspect only the most relevant repositories, a few at a time, all under the same global deadline.
@@ -153,16 +168,29 @@ internal sealed class MediaDiscoveryService
                     Interlocked.Increment(ref inspected);
                 }).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (internetSwitchOffToken.IsCancellationRequested && !ct.IsCancellationRequested) { return InternetOff(); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && !OriginalInternetPeriodIsCurrent()) { return InternetOff(); }
         catch (OperationCanceledException) when (BudgetExpired()) { timedOut = true; }
 
+        ct.ThrowIfCancellationRequested();
+        if (!OriginalInternetPeriodIsCurrent()) return InternetOff();
         List<MediaDiscoveredCandidate> results = found.OrderByDescending(c => c.Downloads).ThenBy(c => c.Key, StringComparer.Ordinal).ToList();
         // The live search can surface GGUF name hints, but the persisted
         // catalogue accepts only header-inspected safetensors (or reviewed
         // dedicated assets). A GGUF hit must not discard the valid siblings.
         MediaDiscoveredCandidate[] persistable = results.Where(c =>
             c.Path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (persistable.Length > 0) await TryPersistLiveResultsAsync(persistable, now, ct).ConfigureAwait(false);
+        try
+        {
+            if (persistable.Length > 0)
+                await TryPersistLiveResultsAsync(persistable, now, permission.Token, OriginalInternetPeriodIsCurrent)
+                    .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && !OriginalInternetPeriodIsCurrent())
+        {
+            return InternetOff();
+        }
+        ct.ThrowIfCancellationRequested();
+        if (!OriginalInternetPeriodIsCurrent()) return InternetOff();
 
         int done = Volatile.Read(ref inspected);
         int failures = Volatile.Read(ref failed);
@@ -181,7 +209,7 @@ internal sealed class MediaDiscoveryService
                 IncompleteLookupMessage(conflicts, incompleteLookup) + " " + scope + ".", results);
         return Remember(cacheKey, now, results.Count == 0
             ? new("empty", "No runnable media checkpoints matched the query (" + scope + ").", results)
-            : new("ok", scope + ".", results));
+            : new("ok", scope + ".", results), OriginalInternetPeriodIsCurrent, InternetOff);
     }
 
     private static string IncompleteLookupMessage(int conflicts, string? lookupError)
@@ -195,10 +223,12 @@ internal sealed class MediaDiscoveryService
         return "Search incomplete: " + string.Join(" ", reasons);
     }
 
-    private LiveSearchResult Remember(string key, DateTime now, LiveSearchResult result)
+    private LiveSearchResult Remember(string key, DateTime now, LiveSearchResult result,
+        Func<bool> originalInternetPeriodIsCurrent, Func<LiveSearchResult> internetOff)
     {
         lock (_liveCache)
         {
+            if (!originalInternetPeriodIsCurrent()) return internetOff();
             if (_liveCache.Count >= 16)
                 foreach (string stale in _liveCache.OrderBy(kv => kv.Value.At).Take(_liveCache.Count - 15).Select(kv => kv.Key).ToList())
                     _liveCache.Remove(stale);
@@ -266,11 +296,13 @@ internal sealed class MediaDiscoveryService
 
     /// <summary>Saves verified live results into the catalogue when the store is free. A long feed refresh holds the store gate;
     /// the search then returns its results without waiting for it (they are still shown, only not remembered).</summary>
-    private async Task TryPersistLiveResultsAsync(IReadOnlyList<MediaDiscoveredCandidate> found, DateTime now, CancellationToken ct)
+    private async Task TryPersistLiveResultsAsync(IReadOnlyList<MediaDiscoveredCandidate> found, DateTime now,
+        CancellationToken ct, Func<bool> originalInternetPeriodIsCurrent)
     {
         if (!await _gate.WaitAsync(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false)) return;
         try
         {
+            if (!originalInternetPeriodIsCurrent()) return;
             MediaDiscoveryCatalog catalog = _store.Load();
             foreach (MediaDiscoveredCandidate c in found)
             {
@@ -294,7 +326,7 @@ internal sealed class MediaDiscoveryService
             }
             Prune(catalog, now);
             ct.ThrowIfCancellationRequested();
-            _store.Save(catalog);
+            if (originalInternetPeriodIsCurrent()) _store.Save(catalog);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { }
         finally { _gate.Release(); }
