@@ -23,14 +23,16 @@ namespace PaRuX.Views
         /// verified worktree receipt is rechecked immediately before application.
         /// A selected subset has not itself passed the full task's test suite.
         /// </summary>
-        private async Task ReviewSingleFileHunksAsync(ChatMessage message, Button trigger)
+        private async Task ReviewSingleFileHunksAsync(ChatMessage message, Button trigger,
+            CodingPublishedFindingTarget? finding = null, string? observedReview = null)
         {
             ChatSession session = ChatSession.Current;
             if (message.CodeTaskId is not string taskId || string.IsNullOrWhiteSpace(taskId)
                 || CurrentAnchor() is not XamlRoot anchor)
                 return;
             var ownership = new CodingSelectiveHunkReviewOwnership(session.Conversation, message, taskId, anchor);
-            XamlRoot? CurrentAnchor() => IsLoaded && trigger.IsLoaded ? trigger.XamlRoot : null;
+            XamlRoot? CurrentAnchor() => IsLoaded && trigger.IsLoaded && ReferenceEquals(XamlRoot, trigger.XamlRoot)
+                ? trigger.XamlRoot : null;
             bool IsCurrent() => ownership.Matches(session.Conversation, CurrentAnchor());
             void OnAnchorUnloaded(object sender, RoutedEventArgs args) => ownership.Invalidate();
 
@@ -109,6 +111,21 @@ namespace PaRuX.Views
                         "No bounded tracked changes are available for selective review.",
                         "Nessuna modifica tracciata disponibile per la revisione selettiva."));
                     return;
+                }
+
+                if (finding is not null)
+                {
+                    if (observedReview is null || finding.ExactChangedPath(changed) is not { } findingPath)
+                    {
+                        ShowTransientStatus(GameUi.T(
+                            "The finding does not match an exact current tracked change. No other file was opened.",
+                            "Il risultato non corrisponde a una modifica tracciata attuale. Non è stato aperto un altro file."));
+                        return;
+                    }
+
+                    await ViewPublishedFindingFileDiffAsync(taskId, finding, findingPath, observedReview, verified,
+                        worktree, authority, anchor, IsCurrent);
+                    return; // A published finding never enters the selective apply flow.
                 }
 
                 var filePicker = new ComboBox
@@ -395,6 +412,78 @@ namespace PaRuX.Views
                     trigger.Content = GameUi.T("Selected hunks applied — run tests",
                         "Blocchi applicati — esegui i test");
             }
+        }
+
+        private async Task ViewPublishedFindingFileDiffAsync(string taskId, CodingPublishedFindingTarget finding,
+            string path, string observedReview, string verified, string worktree, AgentRepositorySetDto authority,
+            XamlRoot anchor, Func<bool> isCurrent)
+        {
+            void ShowStale() => ShowTransientStatus(GameUi.T(
+                "The finding or verified diff changed. Reopen the current review before previewing it.",
+                "Il risultato o il diff verificato è cambiato. Riapri la revisione attuale prima di visualizzarlo."));
+
+            CodingHunkDiffRead first = await CodingHunkReviewDiffReader.ReadAsync(worktree, path, CancellationToken.None);
+            if (!isCurrent()) return;
+            if (!first.Ready)
+            {
+                ShowTransientStatus(first.Explanation);
+                return;
+            }
+
+            AgentTaskDto current = await AgentOrchestratorClient.Current.GetAsync(taskId, CancellationToken.None);
+            if (!isCurrent()) return;
+            if (!CodingPublishedFindingTarget.MatchesPublishedReview(current, taskId, verified, observedReview))
+            {
+                ShowStale();
+                return;
+            }
+
+            CodingHunkDiffRead repeated = await CodingHunkReviewDiffReader.ReadAsync(worktree, path, CancellationToken.None);
+            if (!isCurrent()) return;
+            string? finalFingerprint = await FingerprintReviewedTaskDiffAsync(
+                authority, worktree, false, CancellationToken.None);
+            if (!isCurrent()) return;
+            if (finding.ReadOnlyPreview(first, repeated, verified, finalFingerprint) is not { } hunks)
+            {
+                ShowStale();
+                return;
+            }
+
+            var text = new StackPanel { Spacing = 8, MaxWidth = 740 };
+            text.Children.Add(new TextBlock
+            {
+                Text = finding.DisplayPath + "\n" + GameUi.T(
+                    $"Published finding lines {finding.StartLine}–{finding.EndLine} (may be out of date). Read only.",
+                    $"Righe segnalate {finding.StartLine}–{finding.EndLine} (potrebbero non essere aggiornate). Sola lettura."),
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
+            });
+            foreach (var hunk in hunks)
+            {
+                text.Children.Add(new TextBlock
+                {
+                    Text = hunk.Header + "\n" + hunk.Body,
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 11,
+                    IsTextSelectionEnabled = true,
+                    TextWrapping = TextWrapping.NoWrap
+                });
+            }
+            var preview = new ContentDialog
+            {
+                XamlRoot = anchor,
+                Title = GameUi.T("Published finding file diff", "Diff del file segnalato"),
+                Content = new ScrollViewer
+                {
+                    Content = text, MaxHeight = 460,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                },
+                CloseButtonText = GameUi.T("Close", "Chiudi"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            AutomationProperties.SetAutomationId(preview, "Chat_CodingTask_FindingDiffDialog");
+            if (isCurrent()) await preview.ShowAsync();
         }
     }
 }

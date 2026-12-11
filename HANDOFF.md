@@ -1,3 +1,8 @@
+## 2026-12-11 -- Open a published coding finding's exact file diff read-only
+
+A contextual action shows the bounded full diff of the finding's current verified tracked file. It requires the exact published review, one matching path, matching diff reads and a fresh verified worktree fingerprint. Stale or ambiguous cases refuse without a fallback file. Published line numbers are labeled historical; no Apply or Undo is exposed.
+The baseline lacked the contextual action. All 121 directly compiled policy/parser, regression and source-wiring checks, four source syntax parses and seven directly compiled plan contracts passed. Native WinUI/FlaUI, task Core, live Git worktree and DPI: NOT RUN.
+
 ## 2026-12-11 -- Export a finished storyboard range directly from Chat
 
 An explicit local Chat request can export just a consecutive range of finished scenes without audio. The current conversation and exact ordered clip receipts are verified; incomplete scenes outside the range do not block it. Original clips and narration stay unchanged, and no new generation, download or renderer is involved.

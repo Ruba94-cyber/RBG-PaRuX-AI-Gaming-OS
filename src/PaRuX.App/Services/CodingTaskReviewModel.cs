@@ -73,6 +73,65 @@ namespace PaRuX.Services
         }
     }
 
+    /// <summary>A published location is a read-only navigation hint, never a path or apply authorization.</summary>
+    internal sealed record CodingPublishedFindingTarget(string RelativePath, string DisplayPath, int StartLine, int EndLine)
+    {
+        internal static HashSet<string> UniquePublishedIds(IEnumerable<AgentReviewFindingStatusDto> findings)
+        {
+            var unique = new HashSet<string>(StringComparer.Ordinal);
+            var duplicates = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var finding in findings)
+            {
+                if (finding?.Id is not { Length: 16 } id || id.Any(c => !IsLowerHex(c))) continue;
+                if (!unique.Add(id)) duplicates.Add(id);
+            }
+            unique.ExceptWith(duplicates);
+            return unique;
+
+            static bool IsLowerHex(char c) => c is >= '0' and <= '9' or >= 'a' and <= 'f';
+        }
+
+        internal static CodingPublishedFindingTarget? From(AgentReviewFindingStatusDto finding, IReadOnlySet<string> uniqueIds)
+        {
+            if (finding.Id is null || !uniqueIds.Contains(finding.Id) || finding.State is not ("open" or "accepted")
+                || !string.IsNullOrEmpty(finding.OutdatedReason) || finding.StartLine < 1 || finding.EndLine < finding.StartLine
+                || CodingHunkReviewPlanner.FormatPickerPath(finding.File) is not { } display)
+                return null;
+            return new(finding.File, display, finding.StartLine, finding.EndLine);
+        }
+
+        internal string? ExactChangedPath(IReadOnlyList<string> changed)
+        {
+            string? exact = null;
+            foreach (string path in changed)
+            {
+                if (!string.Equals(path, RelativePath, StringComparison.OrdinalIgnoreCase)) continue;
+                if (exact is not null || !string.Equals(path, RelativePath, StringComparison.Ordinal)) return null;
+                exact = path;
+            }
+            return exact;
+        }
+
+        internal IReadOnlyList<CodingHunkReviewPlanner.PickerHunkText>? ReadOnlyPreview(
+            CodingHunkDiffRead first, CodingHunkDiffRead repeated, string verified, string? current)
+        {
+            if (!CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(verified, current)
+                || !first.Ready || !repeated.Ready || string.IsNullOrWhiteSpace(first.Diff)
+                || !string.Equals(first.Diff, repeated.Diff, StringComparison.Ordinal)
+                || !first.Hunks.SequenceEqual(repeated.Hunks)
+                || repeated.Hunks.Any(hunk => !string.Equals(hunk.RelativePath, RelativePath, StringComparison.Ordinal)))
+                return null;
+            return CodingHunkReviewPlanner.FormatPickerHunks(repeated.Hunks);
+        }
+
+        internal static bool MatchesPublishedReview(
+            AgentTaskDto task, string taskId, string verified, string observedReview) =>
+            !string.IsNullOrWhiteSpace(observedReview)
+            && string.Equals(observedReview, task.ReviewStatusJson, StringComparison.Ordinal)
+            && CodingTaskApplyAdmissionPolicy.MatchesVerifiedWorkspace(
+                verified, CodingTaskApplyAdmissionPolicy.TryGetVerifiedWorkspaceFingerprint(task, taskId));
+    }
+
     public sealed class CodingReviewFileItem
     {
         public string RelativePath { get; set; } = string.Empty;

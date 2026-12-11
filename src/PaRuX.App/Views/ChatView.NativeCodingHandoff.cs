@@ -949,6 +949,8 @@ namespace PaRuX.Views
             if (status.Findings is { Count: > 0 })
             {
                 var allPages = new CodingReviewFindingPages(status.Findings.Where(finding => finding != null));
+                HashSet<string>? navigableFindingIds = CodingTaskApplyAdmissionPolicy.CanApply(task, message.CodeTaskId)
+                    ? CodingPublishedFindingTarget.UniquePublishedIds(status.Findings) : null;
                 CodingReviewFindingPages? openPages = null;
                 CodingReviewFindingPages CurrentPages() =>
                     (region.FindingsOpenOnly ? openPages ??= allPages.OnlyOpen() : allPages)
@@ -1015,6 +1017,21 @@ namespace PaRuX.Views
                             TextWrapping = TextWrapping.Wrap,
                             Opacity = finding.State == "fixed" ? 0.6 : 0.9
                         });
+                        if (navigableFindingIds is not null && task.ReviewStatusJson is { } observedReview
+                            && CodingPublishedFindingTarget.From(finding, navigableFindingIds) is { } target)
+                        {
+                            var preview = AutoId(new Button
+                            {
+                                Content = T("View finding file diff", "Vedi diff del file segnalato"),
+                                Padding = new Thickness(10, 4, 10, 4)
+                            }, "CodingTask_Findings_ViewDiff");
+                            SetCodingActionHelp(preview, T(
+                                "Read only. Opens the exact tracked file's verified changes. Published lines may be out of date.",
+                                "Sola lettura. Mostra le modifiche verificate del file tracciato esatto. Le righe segnalate potrebbero non essere aggiornate."));
+                            preview.Click += async (_, _) =>
+                                await ReviewSingleFileHunksAsync(message, preview, target, observedReview);
+                            rows.Children.Add(preview);
+                        }
                     }
 
                     int offset = page * CodingReviewFindingPages.PageSize;
