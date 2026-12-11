@@ -458,27 +458,84 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true
             });
+            var filter = new TextBox
+            {
+                Header = GameUi.T("Filter hunks by changed text", "Filtra blocchi per testo modificato"),
+                MaxLength = CodingHunkReviewPlanner.MaximumChangedTextFilterLength
+            };
+            AutomationProperties.SetAutomationId(filter, "Chat_CodingTask_FindingDiffFilter");
+            AutomationProperties.SetHelpText(filter, GameUi.T(
+                "Search added or removed lines in this verified snapshot. Matching blocks keep their context.",
+                "Cerca nelle righe aggiunte o rimosse di questa istantanea verificata. I blocchi corrispondenti mantengono il contesto."));
+            var clearFilter = new Button
+            {
+                Content = GameUi.T("Clear diff filter", "Azzera filtro diff"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(clearFilter, "Chat_CodingTask_FindingDiffClearFilter");
+            var filterStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetLiveSetting(filterStatus, AutomationLiveSetting.Polite);
+            AutomationProperties.SetAutomationId(filterStatus, "Chat_CodingTask_FindingDiffFilterStatus");
+            text.Children.Add(filter);
+            text.Children.Add(clearFilter);
+            text.Children.Add(filterStatus);
+            var diffBlocks = new StackPanel { Spacing = 8 };
+            var diffScroll = new ScrollViewer
+            {
+                Content = diffBlocks,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            var reviewedContent = new Grid { MaxHeight = 460, RowSpacing = 8 };
+            reviewedContent.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            reviewedContent.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            reviewedContent.Children.Add(text);
+            Grid.SetRow(diffScroll, 1);
+            reviewedContent.Children.Add(diffScroll);
+            var rows = new List<(CodingHunkReviewPlanner.PickerHunkText Hunk, TextBlock Block)>();
             foreach (var hunk in hunks)
             {
-                text.Children.Add(new TextBlock
+                var block = new TextBlock
                 {
                     Text = hunk.Header + "\n" + hunk.Body,
                     FontFamily = new FontFamily("Consolas"),
                     FontSize = 11,
                     IsTextSelectionEnabled = true,
                     TextWrapping = TextWrapping.NoWrap
-                });
+                };
+                diffBlocks.Children.Add(block);
+                rows.Add((hunk, block));
             }
+            filter.TextChanged += (_, _) =>
+            {
+                if (!isCurrent()) return;
+                int visibleCount = 0;
+                foreach (var (hunk, block) in rows)
+                {
+                    bool visible = CodingHunkReviewPlanner.MatchesChangedText(hunk, filter.Text);
+                    block.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                    if (visible) visibleCount++;
+                }
+                diffScroll.ChangeView(null, 0, null, true);
+                clearFilter.IsEnabled = filter.Text.Length != 0;
+                filterStatus.Visibility = clearFilter.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+                filterStatus.Text = visibleCount == 0
+                    ? GameUi.T("No changed lines match. Clear the filter to see all blocks.",
+                        "Nessuna riga modificata corrisponde. Azzera il filtro per vedere tutti i blocchi.")
+                    : GameUi.T($"Showing {visibleCount} of {rows.Count} blocks in the verified snapshot.",
+                        $"Mostrati {visibleCount} blocchi su {rows.Count} nell’istantanea verificata.");
+            };
+            clearFilter.Click += (_, _) =>
+            {
+                if (!isCurrent()) return;
+                filter.Text = string.Empty;
+                filter.Focus(FocusState.Programmatic);
+            };
             var preview = new ContentDialog
             {
                 XamlRoot = anchor,
                 Title = GameUi.T("Published finding file diff", "Diff del file segnalato"),
-                Content = new ScrollViewer
-                {
-                    Content = text, MaxHeight = 460,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-                },
+                Content = reviewedContent,
                 CloseButtonText = GameUi.T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Close
             };

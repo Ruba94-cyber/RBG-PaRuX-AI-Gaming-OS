@@ -147,6 +147,94 @@ public sealed class CodingPublishedFindingDiffTests
         Assert.DoesNotContain("ApplyAsync", dialog);
     }
 
+    [Theory]
+    [InlineData("removedValue", true)]
+    [InlineData("nEw[vAlUe]", true)]
+    [InlineData("headerOnly", false)]
+    [InlineData("contextOnly", false)]
+    [InlineData("\\ No newline", false)]
+    [InlineData("+New[Value]", false)]
+    [InlineData("oldSuffix\nnewPrefix", false)]
+    [InlineData("new.*", false)]
+    [InlineData(" ", true)]
+    [InlineData("", true)]
+    public void Read_only_find_in_diff_matches_literal_displayed_changed_text_only(string query, bool expected)
+    {
+        const string body = """
+            diff --git a/src/Worker.cs b/src/Worker.cs
+            index 1234..5678 100644
+            --- a/src/Worker.cs
+            +++ b/src/Worker.cs
+            @@ -9,2 +9,2 @@ headerOnly
+             contextOnly
+            -removedValue oldSuffix
+            +newPrefix New[Value]
+            \ No newline at end of file
+            """;
+        var first = Read(body);
+        var target = Target(Finding());
+        var hunks = target.ReadOnlyPreview(first, first, Fingerprint, Fingerprint);
+        Assert.NotNull(hunks);
+        var hunk = Assert.Single(hunks);
+        Assert.Equal(expected, CodingHunkReviewPlanner.MatchesChangedText(hunk, query));
+        Assert.Contains("contextOnly", hunk.Body);
+    }
+
+    [Fact]
+    public void Filtering_keeps_original_hunk_order_and_context_and_clear_restores_all()
+    {
+        const string body = """
+            diff --git a/src/Worker.cs b/src/Worker.cs
+            index 1234..5678 100644
+            --- a/src/Worker.cs
+            +++ b/src/Worker.cs
+            @@ -9,2 +9,2 @@
+             first context
+            -old
+            +visibleTarget
+            @@ -19 +19 @@ visibleTarget in header
+            -old
+            +other
+            @@ -29,2 +29,2 @@
+             third context
+            -visibleTarget
+            +something else
+            """;
+        var first = Read(body);
+        var hunks = Target(Finding()).ReadOnlyPreview(first, first, Fingerprint, Fingerprint);
+        Assert.NotNull(hunks);
+        var visible = hunks.Where(h => CodingHunkReviewPlanner.MatchesChangedText(h, "visibleTarget")).ToArray();
+        Assert.Equal(new[] { hunks[0], hunks[2] }, visible);
+        Assert.Contains("first context", visible[0].Body);
+        Assert.Contains("third context", visible[1].Body);
+        Assert.Equal(hunks, hunks.Where(h => CodingHunkReviewPlanner.MatchesChangedText(h, "")).ToArray());
+        Assert.False(CodingHunkReviewPlanner.MatchesChangedText(hunks[0],
+            new string('x', CodingHunkReviewPlanner.MaximumChangedTextFilterLength + 1)));
+    }
+
+    [Fact]
+    public void Native_filter_consumes_only_admitted_snapshot_never_a_new_request_or_apply()
+    {
+        const string relativePath = "src/PaRuX.App/Views/ChatView.SelectiveHunkReview.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relativePath))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relativePath));
+        int admission = view.IndexOf("finding.ReadOnlyPreview(first, repeated, verified, finalFingerprint)", StringComparison.Ordinal);
+        int start = view.IndexOf("filter.TextChanged +=", admission, StringComparison.Ordinal);
+        int end = view.IndexOf("var preview = new ContentDialog", start, StringComparison.Ordinal);
+        string filter = view[start..end];
+        Assert.Contains("if (!isCurrent()) return;", filter);
+        Assert.Contains("MatchesChangedText(hunk, filter.Text)", filter);
+        Assert.Contains("block.Visibility", filter);
+        Assert.Contains("filter.Text = string.Empty;", filter);
+        Assert.DoesNotContain("GetAsync", filter);
+        Assert.DoesNotContain("ReadAsync", filter);
+        Assert.DoesNotContain("ApplyAsync", filter);
+        Assert.DoesNotContain("Fingerprint", filter);
+        Assert.Contains("Chat_CodingTask_FindingDiffFilter", view[admission..start]);
+    }
+
     private static CodingHunkDiffRead Read(string diff) => new(true, "", diff, CodingHunkReviewPlanner.Parse(diff));
 
     private static CodingPublishedFindingTarget Target(AgentReviewFindingStatusDto row) =>

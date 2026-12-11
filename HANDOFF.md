@@ -1,3 +1,8 @@
+## 2026-12-11 -- Find changed text inside an exact verification diff
+
+The existing read-only finding file preview can search the displayed added and removed lines of the exact admitted snapshot. Headers and unchanged context do not satisfy the filter; matching blocks retain their complete context and original order. Clear restores the full preview. A retired observation cannot filter, and no new Git/API reads, Apply controls or file changes were added.
+133 direct parser, review and source-wiring cases passed, including 12 added controls. Three syntax checks and seven directly compiled plan contracts passed. Native WinUI, clipboard/keyboard focus, real Git task/worktree and Apply: NOT RUN.
+
 ## 2026-12-11 -- Restore previous workflow steps into a new local draft
 
 The existing version history can seed a draft of the same workflow with the immediately previous revision's steps. The saved source and exact current head must both remain in the live snapshot and have an unambiguous relationship. A save is a separate explicit new revision of the current head; it does not overwrite history, schedule or run anything. The current workflow name and description are retained by default and the existing Core stale-parent write and receipt guards still apply.

@@ -266,6 +266,29 @@ namespace PaRuX.Services
 
         public sealed record PickerHunkText(string Header, string Body);
 
+        internal const int MaximumChangedTextFilterLength = 120;
+
+        /// <summary>Search only visible added/deleted text, never header or context lines.</summary>
+        internal static bool MatchesChangedText(PickerHunkText hunk, string? query)
+        {
+            if (string.IsNullOrEmpty(query)) return true;
+            if (query.Length > MaximumChangedTextFilterLength
+                || query.Any(ch => char.IsControl(ch) || ch is '\u2028' or '\u2029'))
+                return false;
+            if (string.IsNullOrWhiteSpace(query)) return true;
+
+            ReadOnlySpan<char> remaining = hunk.Body.AsSpan();
+            while (!remaining.IsEmpty)
+            {
+                int newline = remaining.IndexOf('\n');
+                ReadOnlySpan<char> line = newline < 0 ? remaining : remaining[..newline];
+                remaining = newline < 0 ? default : remaining[(newline + 1)..];
+                if (!line.IsEmpty && line[0] is ('+' or '-')
+                    && line[1..].Contains(query.AsSpan(), StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
         /// <summary>Renders all picker labels, changed lines and context without touching source.
         /// A single shared display budget fails closed rather than hiding later blocks.</summary>
         public static IReadOnlyList<PickerHunkText>? FormatPickerHunks(IReadOnlyList<CodingReviewHunk> hunks)
