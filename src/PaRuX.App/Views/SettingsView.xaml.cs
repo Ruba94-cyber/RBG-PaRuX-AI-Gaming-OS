@@ -4376,6 +4376,12 @@ namespace PaRuX.Views
                 }
                 if (IsCurrent()) TtsStatus.Text = status;
             }
+            catch (LocalTtsFilesUnavailableException)
+            {
+                if (IsCurrent())
+                    TtsStatus.Text = T("The selected local voice or its dependencies are missing. No files were downloaded. Check Speech setup or choose another voice.",
+                        "La voce locale selezionata o le sue dipendenze mancano. Nessun file è stato scaricato. Controlla la configurazione vocale o scegli un’altra voce.");
+            }
             catch (Exception ex)
             {
                 Log.Write("Voice preview failed: " + ex.GetType().Name);

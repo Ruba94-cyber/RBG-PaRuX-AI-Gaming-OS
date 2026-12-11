@@ -20,6 +20,11 @@ internal static class SpeechSynthesisAttempt
             result = await warm(outputPath, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
+        catch (LocalSpeechAssetsUnavailableException)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw;
+        }
         catch
         {
             ct.ThrowIfCancellationRequested();

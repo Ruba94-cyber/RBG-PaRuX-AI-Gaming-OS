@@ -10,6 +10,20 @@ public static class SpeechTranscriptionFailure
 
     /// <summary>Recognize only the bounded local-asset refusal envelope from the transcription endpoint.</summary>
     public static bool IsLocalAssetsUnavailableResponse(HttpStatusCode status, string? json)
+        => SpeechAssetFailureResponse.Matches(status, json, LocalAssetsUnavailable);
+}
+
+public static class SpeechSynthesisFailure
+{
+    public const string LocalAssetsUnavailable = "speech_assets_missing";
+
+    public static bool IsLocalAssetsUnavailableResponse(HttpStatusCode status, string? json) =>
+        SpeechAssetFailureResponse.Matches(status, json, LocalAssetsUnavailable);
+}
+
+internal static class SpeechAssetFailureResponse
+{
+    internal static bool Matches(HttpStatusCode status, string? json, string expectedCode)
     {
         if (status != HttpStatusCode.ServiceUnavailable || json is not { Length: > 0 and <= 512 })
             return false;
@@ -23,7 +37,7 @@ public static class SpeechTranscriptionFailure
             JsonElement root = document.RootElement;
             return root.ValueKind == JsonValueKind.Object && root.EnumerateObject().Count() == 2
                 && root.TryGetProperty("code", out JsonElement code) && code.ValueKind == JsonValueKind.String
-                && code.GetString() == LocalAssetsUnavailable
+                && code.GetString() == expectedCode
                 && root.TryGetProperty("error", out JsonElement error) && error.ValueKind == JsonValueKind.String
                 && !string.IsNullOrWhiteSpace(error.GetString());
         }

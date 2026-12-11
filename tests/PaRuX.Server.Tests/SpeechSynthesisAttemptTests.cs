@@ -86,6 +86,48 @@ public sealed class SpeechSynthesisAttemptTests : IDisposable
         Assert.Equal(0, retries);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verified_local_asset_refusal_never_retries_or_consumes_partial_audio(bool cancelled)
+    {
+        using var cts = new CancellationTokenSource();
+        Task Dispatch() => SpeechSynthesisAttempt.ExecuteAsync(_work.FullName,
+            async (file, _) =>
+            {
+                await File.WriteAllBytesAsync(file, new byte[] { 1, 2 });
+                if (cancelled) cts.Cancel();
+                throw new LocalSpeechAssetsUnavailableException();
+            }, (_, _) => throw new IOException("An asset refusal must not dispatch the fallback."), cts.Token);
+
+        if (cancelled)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(Dispatch);
+        else
+            await Assert.ThrowsAsync<LocalSpeechAssetsUnavailableException>(Dispatch);
+        Assert.False(File.Exists(Path.Combine(_work.FullName, SpeechSynthesisAttempt.FallbackOutputName)));
+    }
+
+    [Theory]
+    [InlineData("synthesize", """{"ok":false,"code":"speech_assets_missing"}""", true)]
+    [InlineData("transcribe", """{"ok":false,"code":"speech_assets_missing"}""", false)]
+    [InlineData("synthesize", """{"ok":true,"code":"speech_assets_missing"}""", false)]
+    [InlineData("synthesize", """{"ok":false,"code":"local_stt_assets_unavailable"}""", false)]
+    [InlineData("synthesize", """{"ok":false,"ok":true,"code":"speech_assets_missing"}""", false)]
+    [InlineData("synthesize", """{"ok":false,"code":"speech_assets_missing","duration":1}""", false)]
+    [InlineData("synthesize", "null", false)]
+    public void Only_the_exact_synthesis_asset_refusal_is_terminal(string mode, string json, bool expected) =>
+        Assert.Equal(expected, OfflineKokoroWorkerPolicy.IsMissingAssetsReply(mode, JsonSerializer.Deserialize<JsonElement>(json)));
+
+    [Theory]
+    [InlineData(503, """{"error":"local fixture","code":"speech_assets_missing"}""", true)]
+    [InlineData(409, """{"error":"local fixture","code":"speech_assets_missing"}""", false)]
+    [InlineData(503, """{"error":"local fixture","code":"local_stt_assets_unavailable"}""", false)]
+    [InlineData(503, """{"error":"","code":"speech_assets_missing"}""", false)]
+    [InlineData(503, """{"error":"a","error":"b","code":"speech_assets_missing"}""", false)]
+    [InlineData(503, """{"error":"local fixture","code":"speech_assets_missing","duration":1}""", false)]
+    public void Preview_can_distinguish_only_the_typed_unavailable_http_response(int status, string json, bool expected) =>
+        Assert.Equal(expected, PaRuX.Contracts.SpeechSynthesisFailure.IsLocalAssetsUnavailableResponse((System.Net.HttpStatusCode)status, json));
+
     [Fact]
     public void The_service_dispatches_both_attempts_with_the_same_selected_voice()
     {

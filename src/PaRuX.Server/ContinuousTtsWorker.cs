@@ -436,7 +436,7 @@ for raw in sys.stdin:
             "id": request_id,
             "type": "error",
             "sequence": sequence,
-            "errorCode": "speech_assets_missing" if missing else None,
+            "errorCode": LOCAL_KOKORO_ASSETS_CODE if missing else None,
             "error": "The selected local speech assets are unavailable." if missing else str(exc)[:800],
         })
 """;

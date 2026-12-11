@@ -353,7 +353,12 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
             ["-I", "-X", "utf8", ScriptPath, "synthesize", textPath, voice, outputPath], ct, TimeSpan.FromMinutes(3),
             admission: _admission, generation: generation, onlyLocalProbe: true);
         if (exitCode != 0) throw new InvalidOperationException("Synthesis failed: " + Trim(stderr.Length > 0 ? stderr : stdout));
-        return ParseLastJsonObject(stdout);
+        JsonElement result = ParseLastJsonObject(stdout);
+        ct.ThrowIfCancellationRequested();
+        _admission.Check(generation);
+        if (OfflineKokoroWorkerPolicy.IsMissingAssetsReply("synthesize", result))
+            throw new LocalSpeechAssetsUnavailableException();
+        return result;
     }
 
     private SpeechWarmWorker GetWorker(string mode)
@@ -675,8 +680,7 @@ def synthesize(KPipeline, sf, np, pipelines, text_path, voice, output_path):
     except Exception as exc:
         if not is_local_kokoro_asset_failure(exc):
             raise
-        raise RuntimeError('The selected voice or its local dependencies are unavailable. '
-                           'No speech assets were downloaded.') from None
+        raise LocalKokoroAssetsUnavailable('The selected local speech assets are unavailable.') from None
     if not total_samples:
         raise ValueError('The selected voice returned no playable audio.')
     # 'duration' is the audio length (SynthesizeResponse.DurationSeconds); generation time is separate.
@@ -696,7 +700,10 @@ if mode == 'transcribe':
 
 elif mode == 'synthesize':
     KPipeline, sf, np = load_tts_modules()
-    payload = synthesize(KPipeline, sf, np, {}, sys.argv[2], sys.argv[3], sys.argv[4])
+    try:
+        payload = synthesize(KPipeline, sf, np, {}, sys.argv[2], sys.argv[3], sys.argv[4])
+    except LocalKokoroAssetsUnavailable:
+        payload = {'ok': False, 'code': LOCAL_KOKORO_ASSETS_CODE}
     print(json.dumps(payload), flush=True)
 
 elif mode == 'worker-transcribe':
@@ -731,6 +738,8 @@ elif mode == 'worker-synthesize':
             payload = synthesize(KPipeline, sf, np, pipelines, request['textPath'], request['voice'], request['outputPath'])
             payload['ok'] = True
             print(json.dumps(payload), flush=True)
+        except LocalKokoroAssetsUnavailable:
+            print(json.dumps({'ok': False, 'code': LOCAL_KOKORO_ASSETS_CODE}), flush=True)
         except Exception as exc:
             print(json.dumps({'ok': False, 'error': str(exc)[:800]}), flush=True)
 

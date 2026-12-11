@@ -1,3 +1,8 @@
+## 2026-12-11 -- Explain missing local voice assets without retrying synthesis
+
+The Kokoro one-shot and resident worker emit an exact typed refusal for unavailable local assets. A verified refusal never triggers the one-shot fallback, and cancellation and Gaming fences remain authoritative; other worker failures retain the existing fallback. The standard preview shows a localized recovery hint rather than a playback error. No download, installation or activation.
+The previous fallback launched once after a definitive missing-assets fixture; after the change it launched zero times. Twenty-one named source-linked managed cases, six embedded Python worker protocol fixtures, ten source syntax parses and seven plan contracts passed. Actual Core HTTP, Kokoro inference, native WinUI and playback: NOT RUN.
+
 ## 2026-12-11 -- Require exact saved citation evidence before displaying ready research drafts
 
 This commit unifies the Windows initial and exact settled review checks. An unapproved or out-of-budget saved collection is withheld; an unsupported draft citation withholds only the draft, with validated sources and known non-ready outcomes preserved. No new searches, changes, or publication.

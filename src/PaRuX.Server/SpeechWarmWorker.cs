@@ -78,6 +78,13 @@ internal sealed class SpeechWarmWorker : IDisposable
 
                 using JsonDocument document = await ReadOutputAsync(process, timeoutCts.Token).ConfigureAwait(false);
                 JsonElement root = document.RootElement;
+                if (OfflineKokoroWorkerPolicy.IsMissingAssetsReply(_mode, root))
+                {
+                    timeoutCts.Token.ThrowIfCancellationRequested();
+                    _admission.Check(generation);
+                    MediaModelProcessRevocation.ThrowIfRevoked(process);
+                    throw new LocalSpeechAssetsUnavailableException();
+                }
                 if (!root.TryGetProperty("ok", out JsonElement ok) || !ok.GetBoolean())
                 {
                     if (IsLocalSttAssetsRefusal(_mode, root))

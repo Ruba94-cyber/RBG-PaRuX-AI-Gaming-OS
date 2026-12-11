@@ -3271,6 +3271,11 @@ app.MapPost("/api/v1/speech/synthesize", async (SynthesizeRequest request, Speec
     catch (SpeechUnavailableDuringGamingException gaming) { return Results.Json(new { error = gaming.Message, code = SpeechUnavailableDuringGamingException.ErrorCode }, statusCode: StatusCodes.Status409Conflict); }
     catch (TextRuntimeStateUnavailableException unavailable) { return TextRuntimeUnavailableResponse.Result(unavailable); }
     catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
+    catch (LocalSpeechAssetsUnavailableException exception)
+    {
+        return Results.Json(new { error = exception.Message, code = SpeechSynthesisFailure.LocalAssetsUnavailable },
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
     catch (InvalidOperationException exception) { return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status503ServiceUnavailable); }
 });
 

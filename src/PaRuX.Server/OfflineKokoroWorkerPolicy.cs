@@ -1,12 +1,23 @@
+using System.Text.Json;
+using PaRuX.Contracts;
+
 namespace PaRuX.Server;
 
 internal static class OfflineKokoroWorkerPolicy
 {
-    internal const string MissingAssetsCode = "speech_assets_missing";
+    internal const string MissingAssetsCode = SpeechSynthesisFailure.LocalAssetsUnavailable;
     internal const string MissingAssetsMessage =
         "The selected voice or its local dependencies are unavailable. No speech assets were downloaded.";
 
-    internal const string PythonSource = """
+    internal static bool IsMissingAssetsReply(string mode, JsonElement root) =>
+        mode == "synthesize" && root.ValueKind == JsonValueKind.Object
+        && root.EnumerateObject().Count() == 2
+        && root.TryGetProperty("ok", out JsonElement ok) && ok.ValueKind == JsonValueKind.False
+        && root.TryGetProperty("code", out JsonElement code) && code.ValueKind == JsonValueKind.String
+        && code.GetString() == MissingAssetsCode;
+
+    internal static string PythonSource => "LOCAL_KOKORO_ASSETS_CODE = '" + MissingAssetsCode + "'\n" + PythonPolicy;
+    private const string PythonPolicy = """
 class LocalKokoroAssetsUnavailable(RuntimeError):
     pass
 
