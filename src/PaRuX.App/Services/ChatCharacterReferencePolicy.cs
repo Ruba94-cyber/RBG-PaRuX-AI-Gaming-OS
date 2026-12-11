@@ -201,10 +201,19 @@ internal static class ChatCharacterReferencePolicy
         @"\A(?:export the storyboard with narration except scene (?<scene>[0-9]{1,2})|esporta lo storyboard con narrazione tranne la scena (?<scene>[0-9]{1,2}))\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex SilentRangeExportFollowUp = new(
+        @"\A(?:export storyboard scenes (?<first>-?[0-9]{1,10}) to (?<last>-?[0-9]{1,10}) without audio|esporta le scene dalla (?<first>-?[0-9]{1,10}) alla (?<last>-?[0-9]{1,10}) dello storyboard senza audio)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static string? TryStoryboardMediaFollowUp(string text)
     {
         if (text.Length > 96) return null;
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        Match silentRange = SilentRangeExportFollowUp.Match(text);
+        if (silentRange.Success)
+            return TrySceneNumber(silentRange.Groups["first"].Value, out int first)
+                && TrySceneNumber(silentRange.Groups["last"].Value, out int last) && first < last
+                ? FormattableString.Invariant($"assemble-range {first} {last}") : "invalid";
         Match omitNarration = OmitNarrationExportFollowUp.Match(text);
         if (omitNarration.Success)
             return TrySceneNumber(omitNarration.Groups["scene"].Value, out int omitted)
@@ -826,6 +835,13 @@ internal static class ChatCharacterReferencePolicy
                 && TrySceneNumber(args[1], out int other) && source != other)
                 return new(command, string.Empty, source, other);
             return new("invalid", string.Empty);
+        }
+        if (command == "assemble-range")
+        {
+            string[] exact = value.Split(' ');
+            return !input.Any(char.IsControl) && exact.Length == 2 && TrySceneNumber(exact[0], out int first)
+                && TrySceneNumber(exact[1], out int last) && first < last
+                ? new(command, string.Empty, first, last) : new("invalid", string.Empty);
         }
         if (command == "narration-range")
         {
@@ -1662,18 +1678,27 @@ internal static class ChatCharacterReferencePolicy
         internal int Order { get; } = order;
     }
 
+    internal readonly record struct StorySceneRange(int First, int Last)
+    {
+        internal bool Fits(int sceneCount) => First >= 1 && Last > First && Last <= sceneCount && Last <= MaximumScenes;
+    }
+
     internal const long MaximumStoryClipBytes = 256L * 1024 * 1024;
 
     internal static async Task<StoryClipManifest> BuildClipManifestAsync(Conversation chat, long imageLimit,
-        string managedVideoRoot, CancellationToken ct, string? revisionId = null)
+        string managedVideoRoot, CancellationToken ct, string? revisionId = null, StorySceneRange? exportRange = null)
     {
         var board = ReadStoryboard(chat);
         if (board == null || board.Scenes.Count == 0) throw new StoryClipCheckException("empty", 0);
+        if (exportRange is { } interval && (revisionId != null || !interval.Fits(board.Scenes.Count)))
+            throw new StoryClipCheckException("range", 0);
         var inputs = new List<SceneClipInput>();
         var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var jobs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
-        for (int i = 0; i < board.Scenes.Count; i++)
+        int first = exportRange?.First ?? 1;
+        int last = exportRange?.Last ?? board.Scenes.Count;
+        for (int i = first - 1; i < last; i++)
         {
             ct.ThrowIfCancellationRequested();
             Scene scene = board.Scenes[i];
@@ -1728,17 +1753,22 @@ internal static class ChatCharacterReferencePolicy
 
     // Recheck the selected records without opening a second time or claiming current-byte proof.
     // The local preflight and Core each independently verify the bytes they actually read.
-    internal static bool MatchesStoryExportSelection(Conversation chat, Storyboard before, StoryClipManifest manifest, long imageLimit)
+    internal static bool MatchesStoryExportSelection(Conversation chat, Storyboard before, StoryClipManifest manifest, long imageLimit,
+        StorySceneRange? exportRange = null)
     {
         if (before.Scenes.Count == 0 || !MatchesRenderStoryboard(chat, before)
-            || manifest.LocalSelection.Count != before.Scenes.Count || manifest.Clips.Count != before.Scenes.Count)
-            return false;
-        for (int i = 0; i < before.Scenes.Count; i++)
+            || (exportRange is { } interval && !interval.Fits(before.Scenes.Count))) return false;
+        int first = exportRange?.First ?? 1;
+        int last = exportRange?.Last ?? before.Scenes.Count;
+        int count = last - first + 1;
+        if (manifest.LocalSelection.Count != count || manifest.Clips.Count != count) return false;
+        for (int i = 0; i < count; i++)
         {
+            int order = first + i;
             SceneClipInput expected = manifest.LocalSelection[i];
             try
             {
-                var (receipt, clip) = ReadRecordedSceneClip(chat, before, imageLimit, before.Scenes[i], i + 1);
+                var (receipt, clip) = ReadRecordedSceneClip(chat, before, imageLimit, before.Scenes[order - 1], order);
                 if (receipt != expected.Receipt || manifest.Clips[i] != receipt || clip.Id != expected.AttachmentId
                     || !string.Equals(clip.LocalPath, expected.RecordedPath, StringComparison.Ordinal))
                     return false;

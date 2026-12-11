@@ -68,6 +68,111 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         Assert.Equal("changed", error.Code);
     }
 
+    [Theory]
+    [InlineData("Export storyboard scenes 2 to 4 without audio.")]
+    [InlineData("Esporta le scene dalla 2 alla 4 dello storyboard senza audio")]
+    [InlineData("/character story assemble-range 2 4")]
+    public void Exact_bilingual_range_requests_stay_in_the_same_chat_story_route(string text)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var (action, prompt) = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, action);
+            var parsed = ChatCharacterReferencePolicy.ParseStoryCommand(prompt);
+            Assert.Equal(("assemble-range", 2, 4), (parsed.Operation, parsed.Number, parsed.Destination));
+        }
+    }
+
+    [Theory]
+    [InlineData("Export storyboard scenes 3 to 2 without audio")]
+    [InlineData("Esporta le scene dalla 0 alla 2 dello storyboard senza audio")]
+    [InlineData("Export storyboard scenes 2 to 13 without audio")]
+    [InlineData("/character story assemble-range 2 2")]
+    [InlineData("/character story assemble-range 1 3 4")]
+    [InlineData("/character story assemble-range 1	2")]
+    public void Invalid_range_requests_cannot_start_an_unrelated_job(string text)
+    {
+        var (action, prompt) = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, true);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, action);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand(prompt).Operation);
+    }
+
+    [Fact]
+    public void A_question_about_range_export_stays_ordinary_chat() =>
+        Assert.Null(ChatCharacterReferencePolicy.Parse("Can I export storyboard scenes 2 to 4 without audio?", RouteKind.ChatNormal, true).Action);
+
+    [Fact]
+    public async Task Exact_range_exports_only_selected_verified_clips_between_unfinished_neighbors()
+    {
+        var fixture = RangeFixture();
+        var range = new ChatCharacterReferencePolicy.StorySceneRange(2, 3);
+        string before = JsonSerializer.Serialize(fixture.Chat);
+        var originalBytes = fixture.Clips.Select(clip => File.ReadAllBytes(clip.Clip.LocalPath)).ToArray();
+
+        var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(fixture.Chat, ImageLimit,
+            _root.FullName, default, exportRange: range);
+
+        Assert.Equal(new[] { 2, 3 }, manifest.Clips.Select(receipt => receipt.Order));
+        Assert.Equal(fixture.Board.Scenes.Skip(1).Take(2).Select(scene => scene.RevisionId), manifest.Clips.Select(receipt => receipt.RevisionId));
+        Assert.Equal(fixture.Clips.Select(clip => clip.Reply.MediaJobId), manifest.Clips.Select(receipt => receipt.JobId));
+        Assert.True(ChatCharacterReferencePolicy.MatchesStoryExportSelection(fixture.Chat, fixture.Board, manifest, ImageLimit, range));
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryExportSelection(fixture.Chat, fixture.Board, manifest, ImageLimit));
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryExportSelection(fixture.Chat, fixture.Board, manifest, ImageLimit, new(1, 2)));
+        Assert.Equal(before, JsonSerializer.Serialize(fixture.Chat));
+        for (int i = 0; i < originalBytes.Length; i++)
+            Assert.Equal(originalBytes[i], File.ReadAllBytes(fixture.Clips[i].Clip.LocalPath));
+
+        var full = await Assert.ThrowsAsync<ChatCharacterReferencePolicy.StoryClipCheckException>(() =>
+            ChatCharacterReferencePolicy.BuildClipManifestAsync(fixture.Chat, ImageLimit, _root.FullName, default));
+        Assert.Equal(("missing", 1), (full.Code, full.Order));
+    }
+
+    [Fact]
+    public async Task Range_refuses_out_of_board_conflicting_stale_or_foreign_selections()
+    {
+        var fixture = RangeFixture();
+        var range = new ChatCharacterReferencePolicy.StorySceneRange(2, 3);
+        var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(fixture.Chat, ImageLimit,
+            _root.FullName, default, exportRange: range);
+        var outside = await Assert.ThrowsAsync<ChatCharacterReferencePolicy.StoryClipCheckException>(() =>
+            ChatCharacterReferencePolicy.BuildClipManifestAsync(fixture.Chat, ImageLimit, _root.FullName, default, exportRange: new(2, 5)));
+        Assert.Equal(("range", 0), (outside.Code, outside.Order));
+        var both = await Assert.ThrowsAsync<ChatCharacterReferencePolicy.StoryClipCheckException>(() =>
+            ChatCharacterReferencePolicy.BuildClipManifestAsync(fixture.Chat, ImageLimit, _root.FullName, default,
+                fixture.Board.Scenes[1].RevisionId, range));
+        Assert.Equal("range", both.Code);
+
+        Conversation newOwner = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(fixture.Chat))!;
+        newOwner.Id = Guid.NewGuid().ToString("N");
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryExportSelection(newOwner, fixture.Board, manifest, ImageLimit, range));
+        Add(fixture.Chat, ChatCharacterReferencePolicy.StoryMove, "1").CharacterStorySceneId = fixture.Board.Scenes[2].Id;
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryExportSelection(fixture.Chat, fixture.Board, manifest, ImageLimit, range));
+    }
+
+    [Fact]
+    public void Desktop_passes_the_range_only_to_the_existing_silent_route_after_verification()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        int command = view.IndexOf("if (command.Operation == \"assemble-range\")", StringComparison.Ordinal);
+        Assert.True(command >= 0);
+        string dispatch = view[command..view.IndexOf("if (command.Operation is \"check\"", command, StringComparison.Ordinal)];
+        Assert.Contains("CheckCharacterStoryAsync(assemble: true, narrated: false", dispatch);
+        Assert.Contains("StorySceneRange(command.Number, command.Destination)", dispatch);
+        int start = view.IndexOf("private async Task CheckCharacterStoryAsync", StringComparison.Ordinal);
+        int end = view.IndexOf("internal async Task ProvisionStoryRuntimeFromPickerAsync", start, StringComparison.Ordinal);
+        string verify = view[start..end];
+        Assert.Contains("cts.Token, reviewedScene?.RevisionId, exportRange", verify);
+        Assert.Contains("MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange)", verify);
+        Assert.Contains("movie = await StoryMediaClient.AssembleAsync(selection, cts.Token)", verify);
+        Assert.DoesNotContain("StoryMediaClient.ProvisionRuntimeAsync", verify);
+        Assert.DoesNotContain("SendCharacterTurnAsync", verify);
+        Assert.DoesNotContain("File.Delete(movie.LocalPath)", verify);
+    }
+
     [Fact]
     public void Desktop_rechecks_both_export_variants_and_retires_results_without_deleting_paths()
     {
@@ -109,6 +214,20 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
         var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(chat, ImageLimit, _root.FullName, default);
         return new(chat, board, manifest, clips);
+    }
+
+    private (Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board, (ChatMessage Reply, ChatAttachment Clip)[] Clips) RangeFixture()
+    {
+        var chat = new Conversation();
+        var pin = Image();
+        Add(chat, ChatCharacterReferencePolicy.Pin, "Pin", pin, StartDigest);
+        Add(chat, ChatCharacterReferencePolicy.StoryStart, "Local range fixture");
+        Add(chat, ChatCharacterReferencePolicy.StoryScene, "First unfinished | Still | Wait");
+        var second = Add(chat, ChatCharacterReferencePolicy.StoryScene, "Second | Dawn | Walk").MessageId!;
+        var third = Add(chat, ChatCharacterReferencePolicy.StoryScene, "Third | Noon | Run").MessageId!;
+        Add(chat, ChatCharacterReferencePolicy.StoryScene, "Fourth unfinished | Dark | Stop");
+        var clips = new[] { MakeClip(chat, second, pin, 2), MakeClip(chat, third, pin, 3) };
+        return (chat, ChatCharacterReferencePolicy.ReadStoryboard(chat)!, clips);
     }
 
     private ChatAttachment Image()

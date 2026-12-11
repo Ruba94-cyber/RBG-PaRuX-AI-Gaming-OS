@@ -928,6 +928,12 @@ namespace PaRuX.Services
                 await CheckCharacterStoryAsync(assemble: false, narrated: false, sceneNumber: command.Number);
                 return;
             }
+            if (command.Operation == "assemble-range")
+            {
+                await CheckCharacterStoryAsync(assemble: true, narrated: false,
+                    exportRange: new ChatCharacterReferencePolicy.StorySceneRange(command.Number, command.Destination));
+                return;
+            }
             if (command.Operation is "check" or "assemble" or "assemble-narrated" or "assemble-narrated-except")
             {
                 await CheckCharacterStoryAsync(assemble: command.Operation != "check",
@@ -984,7 +990,10 @@ namespace PaRuX.Services
                 for (int i = 0; i < board.Scenes.Count; i++)
                     lines.Add(DescribeStoryboardScene(board, board.Scenes[i], i + 1));
                 if (board.Scenes.Count == 0) lines.Add(StoryHelp());
-                else if (HistoryStore.ReadStoryRenderResume(Conversation) is { } paused)
+                if (board.Scenes.Count >= 2)
+                    lines.Add(T("To export just two or more consecutive finished scenes, say: Export storyboard scenes 1 to 2 without audio.",
+                        "Per esportare solo due o più scene consecutive già pronte, scrivi: Esporta le scene dalla 1 alla 2 dello storyboard senza audio."));
+                if (board.Scenes.Count > 0 && HistoryStore.ReadStoryRenderResume(Conversation) is { } paused)
                 {
                     var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
                     if (pin != null && digest != null
@@ -1544,7 +1553,8 @@ namespace PaRuX.Services
             "End Gaming Mode before verifying this scene with the local Core.",
             "Esci dalla modalità Gaming prima di verificare questa scena con il Core locale.");
 
-        private async Task CheckCharacterStoryAsync(bool assemble, bool narrated, int sceneNumber = 0, int omittedNarrationScene = 0)
+        private async Task CheckCharacterStoryAsync(bool assemble, bool narrated, int sceneNumber = 0, int omittedNarrationScene = 0,
+            ChatCharacterReferencePolicy.StorySceneRange? exportRange = null)
         {
             Conversation owner = Conversation;
             var reviewedBoard = assemble || sceneNumber != 0 ? ChatCharacterReferencePolicy.ReadStoryboard(owner) : null;
@@ -1562,6 +1572,13 @@ namespace PaRuX.Services
             RaiseState();
             try
             {
+                if (exportRange is { } interval)
+                {
+                    if (!assemble || narrated || sceneNumber != 0 || omittedNarrationScene != 0
+                        || reviewedBoard is null || !interval.Fits(reviewedBoard.Scenes.Count))
+                        throw new StoryMediaException("invalid_story_scene_range");
+                    if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
+                }
                 if (assemble && narrated && reviewedNarration is null)
                     throw new StoryMediaException("invalid_story_narration");
                 if (omittedNarrationScene != 0 && omitted is null)
@@ -1573,7 +1590,7 @@ namespace PaRuX.Services
                         throw new StoryMediaException("story_check_selection_changed");
                 }
                 var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
-                    AppPaths.GeneratedVideosDir, cts.Token, reviewedScene?.RevisionId);
+                    AppPaths.GeneratedVideosDir, cts.Token, reviewedScene?.RevisionId, exportRange);
                 cts.Token.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(owner, Conversation)) return;
                 if (assemble)
@@ -1585,8 +1602,10 @@ namespace PaRuX.Services
                         cts.Token.ThrowIfCancellationRequested();
                         if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(cts.Token);
                         if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
-                        if (!ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit))
-                            throw new StoryMediaException("story_export_selection_changed");
+                        bool matches = exportRange is null
+                            ? ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit)
+                            : ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange);
+                        if (!matches) throw new StoryMediaException("story_export_selection_changed");
                         if (reviewedNarration is not null
                             && !ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration))
                             throw new StoryMediaException("story_export_narration_changed");
@@ -1612,7 +1631,10 @@ namespace PaRuX.Services
                     // A retired result is not attached. Do not unlink by path after losing the reviewed scope.
                     CheckExportSelection();
                     AddCharacterMessage("assistant", ChatCharacterReferencePolicy.StorySummary,
-                        omitted is not null
+                        exportRange is { } exported
+                            ? T($"Exported storyboard scenes {exported.First} to {exported.Last} locally without audio. Original clips and narration were kept.",
+                                $"Esportate in locale le scene dalla {exported.First} alla {exported.Last} dello storyboard, senza audio. Clip e narrazione originali restano invariate.")
+                            : omitted is not null
                             ? T($"The local export omits narration from scene {omittedNarrationScene} only. The original scene tracks are unchanged.",
                                 $"L’esportazione locale omette solo la narrazione della scena {omittedNarrationScene}. Le tracce originali restano invariate.")
                             : narrated
@@ -1681,6 +1703,7 @@ namespace PaRuX.Services
                 if (!ReferenceEquals(owner, Conversation)) return;
                 string detail = ex.Code switch
                 {
+                    "range" => T("The selected scene range is no longer available.", "L’intervallo di scene selezionato non è più disponibile."),
                     "empty" => T("Add at least one scene before running the check.", "Aggiungi almeno una scena prima del controllo."),
                     "missing" => T("Generate a completed clip for the current version of this scene.", "Genera una clip completa per la versione corrente di questa scena."),
                     "path" => T("The clip is missing or outside PaRuX’s managed video folder.", "La clip manca o non è nella cartella video gestita da PaRuX."),
@@ -1697,6 +1720,8 @@ namespace PaRuX.Services
                 if (!ReferenceEquals(owner, Conversation)) return;
                 RecordStoryNotice(ex.Code switch
                 {
+                    "invalid_story_scene_range" => T("Choose two or more consecutive scenes from the current storyboard, in increasing order.",
+                        "Scegli due o più scene consecutive dello storyboard corrente, in ordine crescente."),
                     "story_runtime_unavailable" => T("Set up the offline story encoder with /character story runtime in the main desktop chat.",
                         "Configura il codificatore offline con /character story runtime nella chat desktop principale."),
                     "story_check_selection_changed" => T("The selected scene or its clip changed. No report was attached.",

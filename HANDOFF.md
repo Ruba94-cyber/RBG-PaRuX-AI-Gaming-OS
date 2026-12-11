@@ -1,3 +1,8 @@
+## 2026-12-11 -- Export a finished storyboard range directly from Chat
+
+An explicit local Chat request can export just a consecutive range of finished scenes without audio. The current conversation and exact ordered clip receipts are verified; incomplete scenes outside the range do not block it. Original clips and narration stay unchanged, and no new generation, download or renderer is involved.
+Three parser examples failed on baseline. All 32 directly compiled range and full/single-clip regression checks, three source syntax parses and seven directly compiled plan contracts passed. Native Windows, real Core and encoded MP4 output: NOT RUN.
+
 ## 2026-12-11 -- Filter already-returned Document Search results
 
 The Windows Documents results can be filtered by filename or citation without another search. The view shows an exact displayed count and a clear action, preserves result order and expanded excerpts, and retires a pending review if the visible subset changes. Hidden cards cannot start document opens. A new search or changed inputs clear the filter.
